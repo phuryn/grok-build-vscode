@@ -20538,6 +20538,17 @@ ${fullText}`
       readDraft(id) {
         return composerSessionId === id && !composerExpectedSessionId ? input.value : undefined;
       },
+      // Every unsent draft this chat holds, as [id, text]: the ones left in
+      // conversations it showed earlier, and the composer's own.
+      readDrafts() {
+        const all = new Map();
+        for (const [id, draft] of composerDrafts) if (draft?.text) all.set(id, draft.text);
+        if (composerSessionId && !composerExpectedSessionId) {
+          if (input.value) all.set(composerSessionId, input.value);
+          else all.delete(composerSessionId);
+        }
+        return [...all];
+      },
       restoreDraft(id, text) {
         if (composerSessionId !== id || composerExpectedSessionId) return false;
         handleHostMessage({ type: "restoreComposer", sessionId: id, text, draft: true }, false);

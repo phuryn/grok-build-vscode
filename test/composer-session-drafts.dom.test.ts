@@ -28,6 +28,26 @@ it("restores a browser pane draft only into its confirmed composer and leaves fo
   expect(doc.activeElement).toBe(other);
 });
 
+it("lists a browser pane's unsent drafts, the composer's own included", () => {
+  const split = { renderer: undefined as unknown as { readDrafts: () => [string, string][] } };
+  const { window, doc } = bootWebview({
+    remote: true,
+    beforeScripts: win => Object.assign(win, { grokBrowserChat: split }),
+  });
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  const focus = (sessionId: string) => dispatch(window, { type: "sessionName", sessionId, name: sessionId, cwd: "/repo" });
+  focus("a");
+  input.value = "left in A";
+  focus("b");
+  expect(split.renderer.readDrafts()).toEqual([["a", "left in A"]]);
+  input.value = "typing in B";
+  expect(split.renderer.readDrafts()).toEqual([["a", "left in A"], ["b", "typing in B"]]);
+  // Back on A, the composer is A's draft; emptied, nothing is left to keep for it.
+  focus("a");
+  input.value = "";
+  expect(split.renderer.readDrafts()).toEqual([["b", "typing in B"]]);
+});
+
 it("keeps a new editor's draft when the selected model starts a different provider ID", () => {
   const { window, doc, posted } = bootWebview({ vscode: true,
     beforeScripts: win => { win.document.body.dataset.editorChat = "true"; },
