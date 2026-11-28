@@ -922,9 +922,12 @@ inherits the session and its queued prompt.
 The browser's desktop layout can place several remote chats beside one Projects
 rail. Each added chat is a same-origin frame running the regular browser client
 with its own socket and a pane-scoped logical tab token, transcript cache and
-outbox. The relay page owns pane placement and uses the existing
-`resumeSession` action to open each conversation. Closing a pane releases its
-socket and keeps its unsent draft in the page for reopening.
+outbox. The relay page routes Projects opens to the last-used chat or focuses a
+chat that already owns the conversation. The browser tab stores pane order,
+grid sizes and drafts in session storage. Closing the primary chat claims the
+first added chat's conversation through the existing `resumeSession` action
+and releases the added socket after the host confirms the move. Below 900 px
+only the primary chat is visible and the hidden panes withdraw presence.
 
 Fresh remote tabs choose the current authorized workspace, falling back to another
 open folder. Reconnecting tabs revalidate restored selections and sessions before

@@ -979,6 +979,7 @@
     function isOverlay() {
       if (mount.presentation === "overlay") return true;
       if (mount.presentation !== "responsive") return false;
+      if (mount.dockLayout?.()) return false;
       if (!dockHostIsDisplayed()) return true;
       const breakpoint = Number(mount.breakpointPx) || MOBILE_BREAKPOINT;
       return typeof win.matchMedia === "function" && win.matchMedia("(max-width: " + breakpoint + "px)").matches;

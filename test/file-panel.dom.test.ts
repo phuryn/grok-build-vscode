@@ -595,6 +595,43 @@ describe("shared file-panel component", () => {
     panel.destroy();
   });
 
+  it("uses the browser tile layout even when the responsive viewport wants a full-page overlay", async () => {
+    const window = new Window({ url: "https://example.test/" });
+    const document = window.document;
+    const dockHost = document.createElement("aside");
+    document.body.append(dockHost);
+    let dockLayout: { overlay: boolean; minWidth: number; maxWidth: number } | undefined = {
+      overlay: false, minWidth: 200, maxWidth: 200,
+    };
+    const panel = createFilePanel({
+      access: { currentScope: async () => null, list: async () => ({ ok: true, entries: [] }) },
+      document,
+      window,
+      mount: { dockHost, presentation: "responsive", breakpointPx: 2000, dockLayout: () => dockLayout },
+    });
+    try {
+      panel.setOpen(true);
+      expect(panel.element.parentElement).toBe(dockHost);
+      expect(panel.isOverlay()).toBe(false);
+      expect(panel.resizer.hidden).toBe(false);
+
+      dockLayout = { overlay: true, minWidth: 160, maxWidth: 220 };
+      panel.refreshPresentation();
+      expect(panel.element.parentElement).toBe(dockHost);
+      expect(panel.isOverlay()).toBe(false);
+      expect(panel.resizer.hidden).toBe(true);
+      expect(panel.setWidth(280, false)).toBe(220);
+
+      dockLayout = undefined;
+      panel.refreshPresentation();
+      expect(panel.element.parentElement).toBe(document.body);
+      expect(panel.isOverlay()).toBe(true);
+    } finally {
+      panel.destroy();
+      await window.happyDOM.close();
+    }
+  });
+
   it("refreshes a stamp for Overwrite but refuses a different file identity", async () => {
     let reads = 0;
     const h = harness({

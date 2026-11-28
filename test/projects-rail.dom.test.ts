@@ -89,6 +89,51 @@ async function untilRailNote(doc: Document, text: string, ms = 2000): Promise<vo
 }
 
 describe("projects rail", () => {
+  it("paints browser pane destinations in place and routes Enter after trying an existing pane", () => {
+    const split = {
+      renderer: undefined as unknown as {
+        setRailTarget: (target: { sessionId: string; openIds: Set<string> } | null) => void;
+      },
+      focusOpen: vi.fn(() => false),
+      openInLastUsed: vi.fn(() => true),
+    };
+    const { doc, window, posted } = bootWebview({
+      remote: true,
+      beforeScripts: (w: any) => {
+        withRail(w);
+        w.grokBrowserChat = split;
+      },
+    });
+    const cwd = repos[0].cwd;
+    dispatch(window, { type: "repos", entries: repos, selectedCwd: cwd, activeCwd: cwd });
+    dispatch(window, {
+      ...sessionsFrame([row("main", cwd, "Main"), row("side", cwd, "Side"), row("next", cwd, "Next")]),
+      activeId: "main",
+    });
+    const main = doc.querySelector<HTMLElement>('.rail-session[data-session-id="main"]')!;
+    const side = doc.querySelector<HTMLElement>('.rail-session[data-session-id="side"]')!;
+    const next = doc.querySelector<HTMLElement>('.rail-session[data-session-id="next"]')!;
+    next.focus();
+    split.renderer.setRailTarget({ sessionId: "side", openIds: new Set(["main", "side"]) });
+    expect(main.classList.contains("open")).toBe(true);
+    expect(main.getAttribute("aria-description")).toBe("Open in another chat");
+    expect(main.hasAttribute("aria-current")).toBe(false);
+    expect(side.classList.contains("active")).toBe(true);
+    expect(side.getAttribute("aria-current")).toBe("true");
+    expect(doc.activeElement).toBe(next);
+
+    split.focusOpen.mockReturnValueOnce(true);
+    click(window, main);
+    expect(split.openInLastUsed).not.toHaveBeenCalled();
+    next.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(split.openInLastUsed).toHaveBeenCalledWith({ id: "next", cwd, repoCwd: cwd, displayName: "Next" });
+    expect(posted.some(msg => msg.type === "resumeSession")).toBe(false);
+
+    split.renderer.setRailTarget(null);
+    expect(doc.querySelector('.rail-session[data-session-id="main"]')?.getAttribute("aria-current")).toBe("true");
+    expect(doc.querySelector('.rail-session[data-session-id="side"]')?.hasAttribute("aria-description")).toBe(false);
+  });
+
   it("delegates beside gestures and uses the ordinary open path at capacity", () => {
     const split = {
       splitEnabled: () => true,
@@ -425,6 +470,21 @@ describe("projects rail", () => {
     expect(posted.filter((message) => message.type === "resumeSession").at(-1)).toMatchObject({ id: "a2" });
     expect(doc.querySelectorAll(".rail-session.active")).toHaveLength(1);
     expect((doc.querySelector(".rail-session.active") as HTMLElement).dataset.sessionId).toBe("a2");
+  });
+
+  // With one chat nothing else is open, so only the active row is highlighted.
+  // A render that marked every other row "open in another chat" shaded the
+  // whole rail on every surface.
+  it("marks no row open in another chat when only one chat is showing", () => {
+    const { doc, window } = boot();
+    dispatch(window, {
+      ...sessionsFrame([row("a1", "/work/alpha", "One", 9), row("a2", "/work/alpha", "Two", 8)]),
+      activeId: "a1",
+    });
+
+    expect(doc.querySelectorAll(".rail-session.active")).toHaveLength(1);
+    expect(doc.querySelectorAll(".rail-session.open")).toHaveLength(0);
+    expect(doc.querySelectorAll(".rail-session[aria-description]")).toHaveLength(0);
   });
 
   // Two empty projects tie on activity, and the tie used to break on the

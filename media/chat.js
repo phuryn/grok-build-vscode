@@ -7923,7 +7923,9 @@
     railTransitionTimer = setTimeout(() => {
       railTransitionTimer = null;
       if (state.railTransition && state.railTransition.token === token) {
+        const timedOut = state.railTransition;
         abortRailTransition();
+        if (timedOut.kind === "resume") browserChat?.resumeTimedOut?.(timedOut.sessionId);
       }
     }, ms);
     renderRail();
@@ -9884,6 +9886,42 @@
 
   let desktopRailTarget;
   let desktopRailResume;
+  let browserRailTarget;
+
+  function paintRailSelection(row, active, open) {
+    // Coerce: toggle(name, undefined) flips the class instead of removing it,
+    // and `open` is undefined whenever no split is showing.
+    active = !!active;
+    open = !!open;
+    row.classList.toggle("active", active);
+    row.classList.toggle("open", open);
+    if (active) row.setAttribute("aria-current", "true");
+    else row.removeAttribute("aria-current");
+    if (open) row.setAttribute("aria-description", l10n("Open in another chat"));
+    else row.removeAttribute("aria-description");
+  }
+
+  function paintBrowserRailSelection(row) {
+    const id = row.dataset.sessionId;
+    const active = !!id && id === browserRailTarget.sessionId;
+    paintRailSelection(row, active, !active && browserRailTarget.openIds.has(id));
+  }
+
+  function setBrowserRailTarget(target) {
+    const previous = browserRailTarget;
+    browserRailTarget = target;
+    if (!target) {
+      if (previous) renderRail();
+      return;
+    }
+    if (previous?.sessionId === target.sessionId && previous?.openIds.size === target.openIds.size &&
+        [...target.openIds].every(id => previous.openIds.has(id))) return;
+    // Selection can change when the user tabs out of Projects. Keep the row,
+    // its focus and any open menu in place while changing the highlight.
+    for (const row of rail()?.querySelectorAll(".rail-session[data-session-id]") || []) {
+      paintBrowserRailSelection(row);
+    }
+  }
 
   function renderRailSessionRow(s, repo, opts) {
     const row = document.createElement("div");
@@ -9894,7 +9932,7 @@
     const active = desktopRailTarget?.editor ? s.id === desktopRailTarget.sessionId : mainActive;
     const open = !active && (desktopRailTarget?.hasPanes || desktopRailTarget?.editor)
       && desktopRailTarget.openSessionIds.has(s.id);
-    row.className = "rail-session" + (active ? " active" : open ? " open" : "");
+    row.className = "rail-session";
     row.dataset.sessionId = s.id || "";
     row.title = sessionRowName(s);
     // The row is the primary control, so it has to behave like one: reachable by
@@ -9903,8 +9941,8 @@
     // point of the rail — were the only thing a keyboard could not reach.
     row.setAttribute("role", "button");
     row.tabIndex = 0;
-    if (active) row.setAttribute("aria-current", "true");
-    if (open) row.setAttribute("aria-description", l10n("Open in another chat"));
+    if (browserRailTarget) paintBrowserRailSelection(row);
+    else paintRailSelection(row, active, open);
     row.onkeydown = (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       // Only when the ROW itself has focus. The pin button lives inside it and
@@ -10233,7 +10271,8 @@
       if (browserChat) {
         const target = { id: s.id, cwd: s.cwd || repo.cwd, repoCwd: repo.cwd, displayName: sessionRowName(s) };
         const modified = (event?.ctrlKey || event?.metaKey) && !event.target?.closest?.("button");
-        if (((beside || modified) && browserChat.openBeside?.(target)) || browserChat.focusOpen(target)) {
+        if (((beside || modified) && browserChat.openBeside?.(target)) ||
+            browserChat.focusOpen(target) || browserChat.openInLastUsed?.(target)) {
           event?.preventDefault();
           return;
         }
@@ -20442,46 +20481,77 @@ ${fullText}`
     });
   }
 
+  let browserSplitFiles = false;
+  let browserFilesLayout;
+  let browserFilesWidth = 280;
+  let browserFilesObserver;
+
   if (browserChat) {
     const chatBody = document.getElementById("chat-main-row");
+    const close = document.getElementById("browser-pane-close");
     const paneActions = ["session-history", "session-new"].map(id => document.getElementById(id));
+    const setLocked = locked => {
+      if (chatBody) chatBody.inert = locked;
+      for (const button of paneActions) if (button) button.disabled = locked;
+      const files = document.getElementById("files-browse-btn");
+      if (files) files.disabled = locked;
+    };
     browserChat.renderer = {
       labels: { columns: l10n("Resize chat columns"), rows: l10n("Resize chat rows") },
       openSettings: opts => openSettingsOverlay(null, opts),
+      setRailTarget: setBrowserRailTarget,
+      setSplitFiles: setBrowserSplitFiles,
+      zoom: () => chatZoomFactor(document),
+      binding(id) {
+        if (!id || state.activeSessionId !== id) return null;
+        const remembered = rememberedRemoteSession?.id === id ? rememberedRemoteSession : null;
+        const record = activeSessionRecord();
+        return {
+          id,
+          cwd: remembered?.cwd || record?.cwd || state.activeRepoCwd || state.cwd,
+          repoCwd: remembered?.repoCwd || record?.repoCwd || state.selectedRepoCwd || state.cwd,
+          displayName: displayedSessionName(record),
+          restorable: !!remembered,
+        };
+      },
       focus() {
         if (!chatBody?.inert) input.focus({ preventScroll: true });
       },
       resume(target) {
         startRailResumeTransition(target.id, target.cwd, target.repoCwd, target.displayName);
+        if (!sameCwd(target.repoCwd, state.selectedRepoCwd)) forgetRememberedSessionByChoice();
         postResumeSession(target.id, target.cwd, { claim: true });
       },
       finishOpening(opened) {
         document.documentElement.removeAttribute("data-browser-pane-pending");
-        chatBody.inert = !opened;
-        for (const button of paneActions) if (button) button.disabled = !opened;
+        setLocked(!opened);
+      },
+      setLocked,
+      setClosable(visible, disabled = false) {
+        if (!close) return;
+        close.hidden = !visible;
+        close.disabled = disabled;
       },
       confirmClose() {
         return !state.composingIME && (state.filesBrowse.component?.confirmClose() ?? true);
       },
       readDraft(id) {
-        return composerSessionId === id && !composerExpectedSessionId ? input.value : "";
+        return composerSessionId === id && !composerExpectedSessionId ? input.value : undefined;
       },
       restoreDraft(id, text) {
         if (composerSessionId !== id || composerExpectedSessionId) return false;
-        handleHostMessage({ type: "restoreComposer", sessionId: id, text, draft: true });
+        handleHostMessage({ type: "restoreComposer", sessionId: id, text, draft: true }, false);
         return true;
       },
     };
-    if (browserPane) {
-      chatBody.inert = true;
-      for (const button of paneActions) if (button) button.disabled = true;
-      const close = document.getElementById("browser-pane-close");
-      close.hidden = false;
+    if (browserPane) setLocked(true);
+    if (close) {
       close.innerHTML = ICON.x;
       close.title = l10n("Close chat pane");
       close.setAttribute("aria-label", close.title);
-      close.onclick = () => void browserPane.close();
+      close.onclick = () => void browserChat.close?.();
     }
+    browserChat.watch?.(document);
   }
 
   // Submit a message with explicit text — the send half of sendOrStop without
@@ -21585,7 +21655,7 @@ ${fullText}`
     "providerState", "githubState", "mcpServers", "mcpConnectors", "remoteStatus", "telemetryEnabled", "thumbsFeedback", "grokUpdateStatus", "initialized",
   ]);
 
-  function handleHostMessage(msg) {
+  function handleHostMessage(msg, focusDraft = true) {
     if (!msg || typeof msg !== "object") return;
     observeInputNeededSound(msg);
     observePreferences(msg);
@@ -22319,7 +22389,7 @@ ${fullText}`
           for (const chip of msg.chips) merged.set(chip.id, chip);
           setComposerRestoredChips([...merged.values()]);
         }
-        if (!(msg.draft && (desktopChatPane || (desktopConversations && desktopRailTarget?.hasPanes)))) input.focus();
+        if (focusDraft && !(msg.draft && (desktopChatPane || (desktopConversations && desktopRailTarget?.hasPanes)))) input.focus();
         updateSlash();
         updateMention();
         renderInputHighlight();
@@ -24296,6 +24366,42 @@ ${fullText}`
   // presence); local VS Code / desktop never mount it even when the host
   // advertises the flag.
 
+  function setBrowserSplitFiles(active) {
+    if (active === browserSplitFiles) return;
+    browserSplitFiles = active;
+    const tile = document.getElementById("chat-column");
+    const composer = document.querySelector(".composer");
+    if (active && tile && composer && typeof ResizeObserver === "function") {
+      browserFilesObserver = new ResizeObserver(fitBrowserFiles);
+      browserFilesObserver.observe(tile);
+      browserFilesObserver.observe(composer);
+    } else {
+      browserFilesObserver?.disconnect();
+      browserFilesObserver = undefined;
+    }
+    fitBrowserFiles();
+  }
+
+  function fitBrowserFiles() {
+    const tile = document.getElementById("chat-column");
+    const panel = state.filesBrowse.component;
+    if (!tile || !panel) return;
+    const zoom = chatZoomFactor(document);
+    const width = tile.getBoundingClientRect().width / zoom;
+    if (browserSplitFiles && !width) return;
+    browserFilesLayout = browserSplitFiles ? browserChat.filesLayout(width) : undefined;
+    const compact = browserFilesLayout?.overlay === true;
+    tile.classList.toggle("browser-files-compact", compact);
+    if (compact) {
+      const composerHeight = document.querySelector(".composer")?.getBoundingClientRect().height || 0;
+      tile.style.setProperty("--browser-files-composer-height", (composerHeight / zoom) + "px");
+    } else {
+      tile.style.removeProperty("--browser-files-composer-height");
+    }
+    panel.refreshPresentation();
+    panel.setWidth(browserFilesWidth, false);
+  }
+
   function remoteFilesBrowseAvailable() {
     return IS_REMOTE && !!(state.hostCaps && state.hostCaps.browseProjectFiles);
   }
@@ -24683,6 +24789,7 @@ ${fullText}`
           overlayTopFrom: () => remoteFilesButtonHost(),
           toggleHost: remoteFilesButtonHost(),
           presentation: "responsive",
+          dockLayout: browserChat?.filesLayout ? () => browserFilesLayout : undefined,
           id: "files-browse-panel",
           // Same content-area maximize as desktop. The panel hides the control
           // while it is an overlay (phone / <900) and toggles the shared body
@@ -24713,12 +24820,17 @@ ${fullText}`
         // replies. Background work must never strand the next explicit read.
         // Older hosts retain their entry/reconnect/turn-end refresh behavior.
         pollChanges: () => remoteFileRequestIdsSupported === true,
+        preferences: browserChat?.filesLayout ? {
+          getWidth: () => browserFilesWidth,
+          setWidth: width => { browserFilesWidth = width; },
+        } : undefined,
         initialOpen,
         onPresentationChanged: reportLayerDepth,
         onOpenChanged: (open) => {
           state.filesBrowse.open = open;
           document.body.classList.toggle("files-browse-open", open);
           try { sessionStorage.setItem(filesOpenKey, open ? "1" : "0"); } catch (_) { /* private mode */ }
+          browserChat?.filesChanged?.(open);
           // Creation calls this before returning the dismissible component.
           if (state.filesBrowse.component) reportLayerDepth();
         },
@@ -24726,6 +24838,7 @@ ${fullText}`
       state.filesBrowse.component = panel;
       panel.toggleElement.id = "files-browse-btn";
       panel.toggleElement.classList.add("icon-btn");
+      if (browserSplitFiles) fitBrowserFiles();
       reportLayerDepth();
     }
     placeRemoteFilesButton(panel.toggleElement);

@@ -3,6 +3,31 @@ import { bootWebview, click, dispatch } from "./webview-harness";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 
+it("restores a browser pane draft only into its confirmed composer and leaves focus alone", () => {
+  const split = {
+    renderer: undefined as unknown as {
+      readDraft: (id: string) => string | undefined;
+      restoreDraft: (id: string, value: string) => boolean;
+    },
+  };
+  const { window, doc } = bootWebview({
+    remote: true,
+    beforeScripts: win => Object.assign(win, { grokBrowserChat: split }),
+  });
+  dispatch(window, {
+    type: "sessions", activeId: "side", offset: 0, dots: {},
+    entries: [{ id: "side", displayName: "Side", cwd: "/repo", updatedAt: 1, numMessages: 2 }],
+  });
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  const other = doc.querySelector<HTMLButtonElement>("#history-btn")!;
+  other.focus();
+  expect(split.renderer.restoreDraft("other", "Wrong draft")).toBe(false);
+  expect(split.renderer.readDraft("other")).toBeUndefined();
+  expect(split.renderer.restoreDraft("side", "Draft for the promoted chat")).toBe(true);
+  expect(input.value).toBe("Draft for the promoted chat");
+  expect(doc.activeElement).toBe(other);
+});
+
 it("keeps a new editor's draft when the selected model starts a different provider ID", () => {
   const { window, doc, posted } = bootWebview({ vscode: true,
     beforeScripts: win => { win.document.body.dataset.editorChat = "true"; },
