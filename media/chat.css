@@ -4710,8 +4710,11 @@ textarea#input {
   background: var(--vscode-foreground); opacity: .75;
   transform: translateX(-50%);
 }
-@media (hover: none), (pointer: coarse), (max-width: 480px) {
+@media (hover: none), (pointer: coarse) {
   #context-popover .context-compact-guide { display: none; }
+}
+@media (max-width: 480px) {
+  :where(:root:not([data-browser-pane])) #context-popover .context-compact-guide { display: none; }
 }
 .context-compact {
   display: block; width: calc(100% - 16px); margin: 2px 8px 8px;

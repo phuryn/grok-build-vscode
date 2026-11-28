@@ -89,6 +89,55 @@ async function untilRailNote(doc: Document, text: string, ms = 2000): Promise<vo
 }
 
 describe("projects rail", () => {
+  it("delegates beside gestures and uses the ordinary open path at capacity", () => {
+    const split = {
+      splitEnabled: () => true,
+      canOpenBeside: vi.fn(() => true),
+      openBeside: vi.fn(() => true),
+      focusOpen: vi.fn(() => false),
+    };
+    const { doc, window, posted } = bootWebview({
+      remote: true,
+      beforeScripts: (w: any) => {
+        withRail(w);
+        w.grokBrowserChat = split;
+      },
+    });
+    const cwd = repos[0].cwd;
+    const target = row("beside", "/work/alpha-tree", "Beside");
+    dispatch(window, { type: "repos", entries: repos, selectedCwd: cwd, activeCwd: cwd });
+    dispatch(window, sessionsFrame([target]));
+    const el = doc.querySelector('.rail-session[data-session-id="beside"]')!;
+    click(window, menuItem(openMenu(window, el), "Open to the side")!);
+    for (const modifiers of [{ ctrlKey: true }, { metaKey: true }]) {
+      el.dispatchEvent(new window.MouseEvent("click", { ...modifiers, bubbles: true, cancelable: true }));
+    }
+    const middle = () => el.dispatchEvent(new window.MouseEvent("auxclick", {
+      button: 1, bubbles: true, cancelable: true,
+    }));
+    middle();
+    expect(split.openBeside).toHaveBeenCalledTimes(4);
+    expect(split.openBeside).toHaveBeenLastCalledWith({
+      id: target.id, cwd: target.cwd, repoCwd: cwd, displayName: "Beside",
+    });
+    expect(posted.some(m => m.type === "resumeSession")).toBe(false);
+
+    split.canOpenBeside.mockReturnValue(false);
+    split.openBeside.mockReturnValue(false);
+    expect(menuItem(openMenu(window, el), "Open to the side")).toBeUndefined();
+    split.focusOpen.mockReturnValueOnce(true);
+    click(window, el);
+    expect(posted.some(m => m.type === "resumeSession")).toBe(false);
+    middle();
+    expect(posted).toContainEqual({ type: "resumeSession", id: target.id, cwd: target.cwd, claim: true });
+
+    // A middle press would start the browser's autoscroll in a scrollable rail,
+    // which then never fires auxclick; the row cancels it.
+    const press = new window.MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true });
+    el.querySelector(".rail-session-name")!.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+  });
+
   it("offers phone handoff for a nonfocused desktop worktree row, never for remotes", () => {
     for (const remote of [false, true]) {
       const { window, doc, posted } = bootWebview({ remote, beforeScripts: withRail });

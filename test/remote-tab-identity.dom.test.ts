@@ -40,6 +40,29 @@ const TOKEN_KEY = "grok.remote.tabToken:default";
 const OWNER_KEY = "grok.remote.tabOwner:default";
 const SESSION_KEY = "grok.remote.tabSession:default";
 
+it("keeps an added pane's identity and restore outside the primary tab keys", async () => {
+  const scope = "device:parent-token:pane-slot";
+  const saved = { id: "pane-conversation", repoCwd: "/work/pane", cwd: "/work/pane" };
+  const { window } = bootWebview({
+    remote: true,
+    beforeScripts: (w: Window) => {
+      Object.assign(w, { grokBrowserPane: { scope } });
+      w.sessionStorage.setItem(TOKEN_KEY, "primary-token");
+      w.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ id: "primary", repoCwd: "/work/main" }));
+      w.sessionStorage.setItem("grok.remote.tabSession:" + scope, JSON.stringify(saved));
+    },
+  });
+  const token = await (window as unknown as { __grokTabTokenReady: Promise<string> }).__grokTabTokenReady;
+  expect(token).toBeTruthy();
+  expect(token).not.toBe("primary-token");
+  expect(window.sessionStorage.getItem("grok.remote.tabToken:" + scope)).toBe(token);
+  expect(window.sessionStorage.getItem("grok.remote.tabOwner:" + scope)).toBeTruthy();
+  expect(window.sessionStorage.getItem(TOKEN_KEY)).toBe("primary-token");
+  expect(window.sessionStorage.getItem(OWNER_KEY)).toBeNull();
+  // `ready` carries the same `finalToken` that resolves __grokTabTokenReady; the
+  // harness drops startup messages, so the token above is the check.
+});
+
 /**
  * A BroadcastChannel that delivers after a stated delay, so "the incumbent
  * answered in time" and "the incumbent answered late" are two runs of one test

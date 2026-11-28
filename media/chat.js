@@ -1,4 +1,5 @@
 (function () {
+  if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
   const { l10n, l10nHostDialog } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
   const editorChat = document.body.dataset.editorChat === "true";
@@ -181,6 +182,8 @@
   const IS_DESKTOP_CLIENT = !!window.grokDesktopShell;
   const desktopChatPane = IS_DESKTOP_CLIENT && editorChat;
   const desktopConversations = IS_DESKTOP_CLIENT && !IS_REMOTE && !editorChat ? window.grokDesktopConversations : undefined;
+  const browserChat = IS_REMOTE ? window.grokBrowserChat : undefined;
+  const browserPane = IS_REMOTE ? window.grokBrowserPane : undefined;
   function openDesktopRailChat(id, cwd, beside) {
     window.__grokCloseCompactProjects?.();
     if (beside) desktopConversations.openBeside(id, cwd);
@@ -211,7 +214,7 @@
   const INPUT_NEEDED_SOUND_KEY = "grok.remote.inputNeededSound";
   const REMOTE_TTS_KEY = "grok.remote.tts";
   const REMOTE_TTS_SUMMARY_KEY = "grok.remote.ttsSummary";
-  const REMOTE_STORAGE_SUFFIX = (
+  const REMOTE_STORAGE_SUFFIX = browserPane?.scope || (
     typeof location !== "undefined"
       ? new URLSearchParams(location.search || "").get("device") || "default"
       : "default"
@@ -4060,6 +4063,7 @@
   }
 
   function openSettingsOverlay(opener, opts) {
+    if (browserPane) return browserPane.openSettings(opts);
     const api = window.GrokSettings;
     window.GrokVoiceSettings?.install(api);
     if (!api || typeof api.mount !== "function") return;
@@ -6547,7 +6551,7 @@
         // Whole row is the click target; the rename/delete buttons below
         // stopPropagation so they don't also trigger a resume.
         row.onclick = () => {
-          if (active) { closePopovers(); return; }
+          if (active || browserChat?.focusOpen({ id: s.id })) { closePopovers(); return; }
           startRailResumeTransition(s.id, s.cwd, s.cwd, s.displayName);
           postResumeSession(s.id, s.cwd, { claim: true });
           closePopovers();
@@ -6703,7 +6707,7 @@
 
   /** Host shipped a rail surface (desktop multi-folder / AFK Pilot page). */
   function railMount() {
-    return document.getElementById("projects-rail");
+    return browserPane ? null : document.getElementById("projects-rail");
   }
 
   /**
@@ -9989,11 +9993,15 @@
       const menuKey = "session:" + (s.id || cwdKey(s.cwd || repo.cwd));
       const menuItems = () => {
         const items = railSessionMenuItems(s, repo, mainActive);
-        if (desktopConversations?.openBeside && s.id && s.id !== railConfirmedTarget()?.id) {
+        if ((desktopConversations?.openBeside || browserChat?.canOpenBeside?.()) &&
+            s.id && s.id !== railConfirmedTarget()?.id) {
           items.unshift({
             label: l10n("Open to the side"),
             icon: ICON.columns2,
-            onSelect: () => openDesktopRailChat(s.id, s.cwd || repo.cwd, true),
+            onSelect: () => {
+              if (desktopConversations) openDesktopRailChat(s.id, s.cwd || repo.cwd, true);
+              else railSessionOpener(s, repo, mainActive)(undefined, true);
+            },
           });
         }
         return items;
@@ -10010,11 +10018,17 @@
       wireRailRowContextMenu(row, () => menuBtn, menuItems, menuKey);
     }
     row.onclick = railSessionOpener(s, repo, mainActive);
+    // A browser starts middle-click autoscroll in a scrollable rail, and then
+    // never fires auxclick. Cancelling the press keeps the gesture an open.
+    row.addEventListener("mousedown", (event) => {
+      if (event.button === 1 && browserChat?.splitEnabled?.() && !event.target.closest("button")) event.preventDefault();
+    });
     row.addEventListener("auxclick", (event) => {
-      if (desktopConversations?.openBeside && event.button === 1 && !event.target.closest("button") && !isRailPendingRow(s)) {
-        event.preventDefault();
-        openDesktopRailChat(s.id, s.cwd || repo.cwd, true);
-      }
+      if (event.button !== 1 || event.target.closest("button") || isRailPendingRow(s)) return;
+      if (!desktopConversations?.openBeside && !browserChat?.splitEnabled?.()) return;
+      event.preventDefault();
+      if (desktopConversations?.openBeside) openDesktopRailChat(s.id, s.cwd || repo.cwd, true);
+      else railSessionOpener(s, repo, mainActive)(event, true);
     });
     return row;
   }
@@ -10214,8 +10228,16 @@
   /** Opening a rail row is the same act wherever the row is drawn, so both the
    *  full row and the capability-stripped one share it. */
   function railSessionOpener(s, repo, active) {
-    return (event) => {
+    return (event, beside = false) => {
       if (isRailPendingRow(s)) return;
+      if (browserChat) {
+        const target = { id: s.id, cwd: s.cwd || repo.cwd, repoCwd: repo.cwd, displayName: sessionRowName(s) };
+        const modified = (event?.ctrlKey || event?.metaKey) && !event.target?.closest?.("button");
+        if (((beside || modified) && browserChat.openBeside?.(target)) || browserChat.focusOpen(target)) {
+          event?.preventDefault();
+          return;
+        }
+      }
       if (desktopConversations?.openBeside && (event?.ctrlKey || event?.metaKey) && !event.target?.closest?.("button")) {
         event.preventDefault();
         openDesktopRailChat(s.id, s.cwd || repo.cwd, true);
@@ -20420,6 +20442,48 @@ ${fullText}`
     });
   }
 
+  if (browserChat) {
+    const chatBody = document.getElementById("chat-main-row");
+    const paneActions = ["session-history", "session-new"].map(id => document.getElementById(id));
+    browserChat.renderer = {
+      labels: { columns: l10n("Resize chat columns"), rows: l10n("Resize chat rows") },
+      openSettings: opts => openSettingsOverlay(null, opts),
+      focus() {
+        if (!chatBody?.inert) input.focus({ preventScroll: true });
+      },
+      resume(target) {
+        startRailResumeTransition(target.id, target.cwd, target.repoCwd, target.displayName);
+        postResumeSession(target.id, target.cwd, { claim: true });
+      },
+      finishOpening(opened) {
+        document.documentElement.removeAttribute("data-browser-pane-pending");
+        chatBody.inert = !opened;
+        for (const button of paneActions) if (button) button.disabled = !opened;
+      },
+      confirmClose() {
+        return !state.composingIME && (state.filesBrowse.component?.confirmClose() ?? true);
+      },
+      readDraft(id) {
+        return composerSessionId === id && !composerExpectedSessionId ? input.value : "";
+      },
+      restoreDraft(id, text) {
+        if (composerSessionId !== id || composerExpectedSessionId) return false;
+        handleHostMessage({ type: "restoreComposer", sessionId: id, text, draft: true });
+        return true;
+      },
+    };
+    if (browserPane) {
+      chatBody.inert = true;
+      for (const button of paneActions) if (button) button.disabled = true;
+      const close = document.getElementById("browser-pane-close");
+      close.hidden = false;
+      close.innerHTML = ICON.x;
+      close.title = l10n("Close chat pane");
+      close.setAttribute("aria-label", close.title);
+      close.onclick = () => void browserPane.close();
+    }
+  }
+
   // Submit a message with explicit text — the send half of sendOrStop without
   // reading the composer. Used by the busy-queue flush and by continuous voice
   // ("grok send"), whose composer is cleared separately so the mic can keep
@@ -24592,9 +24656,10 @@ ${fullText}`
           path: request.path,
         });
       }
+      const filesOpenKey = "grok.remote.filesOpen" + (browserPane ? ":" + REMOTE_STORAGE_SUFFIX : "");
       let initialOpen = false;
       try {
-        initialOpen = sessionStorage.getItem("grok.remote.filesOpen") === "1"
+        initialOpen = sessionStorage.getItem(filesOpenKey) === "1"
           && !remoteUsesTouchComposer();
       } catch (_) { /* private mode */ }
       panel = shared.createFilePanel({
@@ -24653,7 +24718,7 @@ ${fullText}`
         onOpenChanged: (open) => {
           state.filesBrowse.open = open;
           document.body.classList.toggle("files-browse-open", open);
-          try { sessionStorage.setItem("grok.remote.filesOpen", open ? "1" : "0"); } catch (_) { /* private mode */ }
+          try { sessionStorage.setItem(filesOpenKey, open ? "1" : "0"); } catch (_) { /* private mode */ }
           // Creation calls this before returning the dismissible component.
           if (state.filesBrowse.component) reportLayerDepth();
         },
@@ -24669,7 +24734,7 @@ ${fullText}`
     return true;
   }
   function remoteFilesButtonHost() {
-    if (document.body.classList.contains("has-rail")) {
+    if (browserPane || document.body.classList.contains("has-rail")) {
       const head = document.getElementById("session-head");
       if (head) return head;
     }

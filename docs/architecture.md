@@ -919,6 +919,13 @@ be reclaimed by either surface. During startup, priming or host-owned queued wor
 the logical-tab binding across a pre-handshake `client-left`, so the same-token replacement
 inherits the session and its queued prompt.
 
+The browser's desktop layout can place several remote chats beside one Projects
+rail. Each added chat is a same-origin frame running the regular browser client
+with its own socket and a pane-scoped logical tab token, transcript cache and
+outbox. The relay page owns pane placement and uses the existing
+`resumeSession` action to open each conversation. Closing a pane releases its
+socket and keeps its unsent draft in the page for reopening.
+
 Fresh remote tabs choose the current authorized workspace, falling back to another
 open folder. Reconnecting tabs revalidate restored selections and sessions before
 starting a provider; a closed selection is replaced with an open folder, or left
