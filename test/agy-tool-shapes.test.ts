@@ -222,6 +222,14 @@ describe("Antigravity subagents, as subagent cards with their own work inside", 
     expect(next[4].childSessionId).toBeUndefined();
   });
 
+  it("an older server's `<session id>:N` edit is the parent's and leaves the window rule in place", () => {
+    const { feed } = session();
+    // Older servers ran an approved edit under a second id, `<session id>:1`.
+    const out = feed([read(`${childA}:1`, "notes.txt"), ...launch("first", "Reader"), read("call_2", "README.md")]);
+    expect(out[0].childSessionId).toBeUndefined();
+    expect(out.at(-1)!.childSessionId).toBe(child("first"));
+  });
+
   it("agy 1.5.19: the tool comes from `name`, a launch's flat arguments make its card, and `/C:/` paths lose the slash", () => {
     const notes = "C:\\work\\proj\\notes.txt";
     const [launched, edited] = run([

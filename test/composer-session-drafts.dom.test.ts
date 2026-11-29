@@ -48,6 +48,25 @@ it("lists a browser pane's unsent drafts, the composer's own included", () => {
   expect(split.renderer.readDrafts()).toEqual([["b", "typing in B"]]);
 });
 
+it("keeps what was typed while a browser pane's conversation is still opening", () => {
+  const split = {
+    renderer: undefined as unknown as {
+      readDrafts: () => [string, string][];
+      resume: (target: { id: string; cwd: string; repoCwd: string; displayName: string }) => void;
+    },
+  };
+  const { window, doc } = bootWebview({
+    remote: true,
+    beforeScripts: win => Object.assign(win, { grokBrowserChat: split }),
+  });
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  dispatch(window, { type: "sessionName", sessionId: "a", name: "a", cwd: "/repo" });
+  // Pick another conversation; the host has not confirmed it yet when the pane closes.
+  split.renderer.resume({ id: "b", cwd: "/repo", repoCwd: "/repo", displayName: "B" });
+  input.value = "typed while B opens";
+  expect(split.renderer.readDrafts()).toEqual([["b", "typed while B opens"]]);
+});
+
 it("keeps a new editor's draft when the selected model starts a different provider ID", () => {
   const { window, doc, posted } = bootWebview({ vscode: true,
     beforeScripts: win => { win.document.body.dataset.editorChat = "true"; },

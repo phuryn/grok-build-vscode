@@ -426,8 +426,11 @@ function agySubagentInput(raw: Record<string, unknown>): { description?: string;
   };
 }
 
-/** A subagent's call id on newer servers: `<child conversation id>:call_…`. */
-const AGY_CHILD_CALL = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):/i;
+/**
+ * A subagent's call id on newer servers: `<child conversation id>:call_…`. Only that
+ * shape: older servers ran an approved edit under `<session id>:N`, the parent's own.
+ */
+const AGY_CHILD_CALL = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):call_/i;
 
 /** The stream id a subagent card collects its child's calls under. */
 export function agySubagentSessionId(launchId: string): string {

@@ -20539,11 +20539,13 @@ ${fullText}`
         return composerSessionId === id && !composerExpectedSessionId ? input.value : undefined;
       },
       // Every unsent draft this chat holds, as [id, text]: the ones left in
-      // conversations it showed earlier, and the composer's own.
+      // conversations it showed earlier, and the composer's own. While a
+      // conversation is still opening the composer already belongs to it, so
+      // what was typed during the load is kept under that conversation.
       readDrafts() {
         const all = new Map();
         for (const [id, draft] of composerDrafts) if (draft?.text) all.set(id, draft.text);
-        if (composerSessionId && !composerExpectedSessionId) {
+        if (composerSessionId) {
           if (input.value) all.set(composerSessionId, input.value);
           else all.delete(composerSessionId);
         }
