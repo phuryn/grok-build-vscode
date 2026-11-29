@@ -10,7 +10,7 @@
 
 ### Changed
 
-- **New pictures in the README and on the Marketplace page:** Antigravity, Grok Build and Claude Code side by side in VS Code, a phone going through all six agents, and fresh shots of steering, the context popover, subagents, split view and tool calls. The extension package no longer carries the README's pictures, so it is about 2.8 MB smaller.
+- **New pictures in the README and on the Marketplace page:** Antigravity, Grok Build and Claude Code side by side in VS Code, a phone going through all six agents, and fresh shots of steering, the context popover, subagents, split view and tool calls. The extension package no longer carries the README's pictures, so it is about a quarter smaller.
 
 ### Fixed
 
