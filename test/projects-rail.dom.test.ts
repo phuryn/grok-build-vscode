@@ -3148,6 +3148,43 @@ describe("the project icon picker", () => {
     ).toBe(search);
   });
 
+  it("opens on the live row when the rail rebuilt while its menu was open", () => {
+    // The host re-sends the catalog whenever files change, so the rail can
+    // rebuild between opening a project's menu and choosing an item. The item
+    // still held the menu button the row was built with; a picker opened on
+    // that detached node was placed against nothing, and the next resize --
+    // the keyboard its own search box raises on a phone -- closed it as if its
+    // row were gone. Both pickers take their anchor from the same menu.
+    for (const [label, selector] of [["Set icon", ".repo-icon-picker"], ["Set color", ".rail-color-picker"]]) {
+      const h = bootWebview({ remote: true, beforeScripts: withRail });
+      dispatch(h.window, {
+        type: "repos",
+        entries: withMarks(),
+        selectedCwd: "/work/alpha",
+        activeCwd: "/work/alpha",
+      });
+      const alpha = h.doc.querySelectorAll(".rail-repo")[repoNames(h.doc).indexOf("alpha")];
+      const menu = openMenu(h.window, alpha.querySelector(".rail-repo-head") as HTMLElement);
+      dispatch(h.window, {
+        type: "repos",
+        entries: withMarks(repos).map((r) =>
+          r.cwd === "/work/gamma" ? { ...r, label: "renamed" } : r),
+        selectedCwd: "/work/alpha",
+        activeCwd: "/work/alpha",
+      });
+      expect(repoNames(h.doc), "the rail did not rebuild, so this proves nothing").toContain("renamed");
+      const item = menuItem(menu, label);
+      expect(item, `the menu that survived the rebuild offers no ${label}`).not.toBe(undefined);
+      click(h.window, item as HTMLElement);
+      expect(h.doc.querySelector(selector), `${label} opened nothing`).not.toBe(null);
+      h.window.dispatchEvent(new h.window.Event("resize"));
+      expect(
+        h.doc.querySelector(selector),
+        `${label}: a resize closed the picker opened after a rebuild -- it was anchored to the replaced row`,
+      ).not.toBe(null);
+    }
+  });
+
   it("closes rather than strands itself when its anchor is gone", () => {
     // The other half of the rule: follow the anchor while it exists, and give
     // up when a rebuild has taken the row away, rather than leaving a fixed

@@ -6855,6 +6855,14 @@
     return document.querySelector('[data-rail-menu-key="' + esc + '"]');
   }
 
+  /** A menu item keeps the button it was built with, and a rebuild while the
+   *  menu was open replaced that node. Follow the key to the live one; null
+   *  when the row itself is gone. */
+  function liveRailAnchor(el, key) {
+    if (el && el.isConnected) return el;
+    return railPopoverAnchorFor(key || (el && el.dataset && el.dataset.railMenuKey) || "");
+  }
+
   /** Just the menu. Every dismissal wants the pickers gone with it -- except a
    *  resize, which is usually the on-screen keyboard opening underneath a
    *  picker the user is working in. */
@@ -6931,6 +6939,7 @@
    *  setRepoColor; capability-gated by railColorSupported. */
   function openRepoColorPicker(anchor, repo) {
     closeRailColorPicker();
+    anchor = liveRailAnchor(anchor);
     if (!anchor || !repo) return;
     railColorPickerAnchorEl = anchor;
     const current = repoColorOf(repo);
@@ -7001,6 +7010,7 @@
    */
   function openRepoIconPicker(anchor, repo) {
     closeRailIconPicker();
+    anchor = liveRailAnchor(anchor);
     if (!anchor || !repo) return;
     const builder = typeof globalThis !== "undefined" ? globalThis.GrokRepoIconPicker : null;
     if (!builder) return;
