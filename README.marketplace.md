@@ -4,9 +4,7 @@
 
 **Six coding agents in your editor's sidebar: Grok Build (Grok 4.7), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol) and DeepSeek (V4 Pro).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and steer any of them from your phone or any browser while away from your desk.
 
-![Grok Build in VS Code, choosing Grok 4.7 and its reasoning effort](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/grok_4.7.png)
-
-![The Projects rail beside a conversation running a deep-research workflow, with context and subscription usage open](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/rail.png)
+![AFK Pilot in VS Code: Antigravity on Gemini 4 Neon, Grok Build on Grok 4.7 and Claude Code on Opus 5.5 side by side, with the Projects rail](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/three_agents.webp)
 
 ---
 
@@ -185,7 +183,7 @@ A **projects rail** lists your projects — the folders you open, create, clone 
 
 While a device is linked or a local agent turn is in flight, the extension also **keeps the machine awake** (`caffeinate` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux) so a turn you kicked off from your phone isn't cut short by idle sleep. The display still sleeps — only system sleep is blocked — and the lock is released when neither a linked device nor an active local turn needs it. Turn it off with `grok.remote.keepAwake`. A **closed laptop lid can still suspend** the machine; these wake locks do not change the operating system's lid-close policy.
 
-![AFK Pilot — your Grok agent from any browser](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/remote.webp)
+<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/remote.webp" width="380" alt="AFK Pilot on a phone, going through conversations on Grok Build, Claude Code, Muse Code, Codex, Antigravity and DeepSeek">
 
 </details>
 
@@ -196,7 +194,7 @@ A message you send mid-turn **never cancels** anything. By default it **queues**
 
 Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code CLI that offers it); on DeepSeek the Steer button never appears and anything you send while it works simply queues. A steer carries your text and the files you attached to that message — images included, where that agent accepts them; where it doesn't, the whole message is queued rather than sent without its pixels, and the chat tells you so. What it leaves out is the ambient editor selection: the running turn already has the version it started with.
 
-![A queued message with the Steer button](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/steer.png)
+<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/queue_steer.webp" width="440" alt="A Grok turn with a subagent still running and a queued message offering Steer">
 
 </details>
 
@@ -207,7 +205,7 @@ Click the **context donut** for `used / window (%)` — said in thousands (milli
 
 In **Settings → General**, **Compact at a token limit** lets you choose 200K, 300K, 400K, 500K, or 750K tokens of context. The switch starts off and the preset starts at 300K. The computer running the agent stores the preference, and you can change it there or from a linked phone. Each agent applies it through its own compaction settings when its process starts: a new conversation, or one reopened from history, gets the current setting, while a conversation that is still running keeps the one it started with. It is a target, not a hard cap. Grok Build applies it only once it knows the model's context window, as a percentage of that window, so a larger window later moves the token count; Claude Code leaves compaction off if you turned it off in Claude Code. The context meter shows the threshold when the host can work it out and names the agent if its own threshold comes first. Antigravity uses its existing compaction behavior.
 
-![The context popover — window usage, billed totals, and Compact](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/context.png)
+<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/context_usage.webp" width="440" alt="The context popover on Claude Code: window usage, Compact conversation, and the 5-hour and weekly subscription windows">
 
 </details>
 
@@ -254,7 +252,7 @@ Switch from the bottom toolbar — even mid-turn, so you can flip to **Auto acce
 
 When Grok, Claude Code, Codex, Muse Code or Antigravity delegates work to a subagent, the chat shows a card with the same quiet header as a workflow: an icon, "Subagent", the task, its status and a timer. Open it for the subagent's activity where the agent streams it (Grok, Codex, Claude Code, Muse Code, and Antigravity's tool calls; Codex, Claude Code and Muse Code bring it back when you reopen the conversation), its result — which reads like a reply and has a copy button — and the tokens it used where the agent reports them. Background subagents included: their result folds back into the card when it lands. Antigravity reports no result of its own, so its card settles when the turn ends. A Claude Code subagent running in the background, and a subagent Muse Code spawns on its own (outside a workflow), have **Stop**: it ends that subagent and the main turn keeps going.
 
-![A subagent call rendered as a card in the chat](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/subagents.png)
+<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/subagent_card.webp" width="440" alt="Muse Code sending two subagents in parallel, one card open with its activity, result and tokens">
 
 </details>
 
@@ -299,6 +297,8 @@ The green/red dot is an **unread badge** — it survives a VS Code restart and c
 
 **In a browser on a computer**, connected to your desk or cloud machine, open a conversation beside the page's own chat the same ways, in a window at least 900 px wide with a mouse or trackpad. Chats wrap into rows when the columns run out of room, and each keeps its own draft, queue and Files panel. A plain click opens a conversation in the chat you used last, or focuses it where it is already open, and reloading the tab brings the chats back. In a narrower window or on a touch screen the page is a single chat again, and the other conversations keep running.
 
+![Two Grok Build conversations side by side in VS Code editor tabs, with the Projects rail](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/split_view.webp)
+
 </details>
 
 <details>
@@ -331,7 +331,7 @@ Hover a message you sent → **Rewind** (or **AFK Pilot: Rewind Conversation**),
 
 Every action appears as a category-iconed row, batched and summarized ("Explored 5 items", "Edited 2 files"); a failed tool turns red with the reason. Edits show a `+N −M` change count and expand to an inline diff at the file's real line numbers; shell commands expand to an **IN/OUT block** with the full command and its complete output — exactly what Grok received, exit code included. In Coding purpose, a turn that changed files ends with a **Changed N files** card rolling up every path and its `+N −M`; tap a row for **one diff covering everything the turn did to that file** — taken against what the file looked like before the agent touched it, not before its last edit — and on a desk **open diff** puts that in its own editor tab. Where a diff cannot be taken honestly (a folder that is not a git repository, a repository busy with another command, a project you switched away from between sending and tapping) the row falls back to the tool call that made the edit; a turn from a conversation you have reloaded says so at the foot of the card instead, because the before-state is kept only while the session stays open. The card starts collapsed; click its header to reveal the file list and, where available, the Open Changes button. **Expand diff card** (`grok.expandDiffCard`) sets its own default independently of tool details, and applies live to existing cards. On a phone or browser the choice is stored on that device. To audit an Auto-accept run, pre-expand everything with `grok.expandCommandOutputs`, or **AFK Pilot: Expand All Tool Details** from the Command Palette.
 
-![A tool batch with a command expanded to its IN/OUT block](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/tool_calls.png)
+<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/tool_batch.webp" width="440" alt="A Codex turn: a failed typecheck expanded to its IN/OUT block, a batch of reads and edits, and the Changed 2 files card">
 
 </details>
 

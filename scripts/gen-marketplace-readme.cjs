@@ -23,9 +23,7 @@ const header = `# AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Co
 
 **Six coding agents in your editor's sidebar: Grok Build (Grok 4.7), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol) and DeepSeek (V4 Pro).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and steer any of them from your phone or any browser while away from your desk.
 
-![Grok Build in VS Code, choosing Grok 4.7 and its reasoning effort](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/grok_4.7.png)
-
-![The Projects rail beside a conversation running a deep-research workflow, with context and subscription usage open](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/rail.png)
+![AFK Pilot in VS Code: Antigravity on Gemini 4 Neon, Grok Build on Grok 4.7 and Claude Code on Opus 5.5 side by side, with the Projects rail](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/three_agents.webp)
 
 ---
 
@@ -108,6 +106,11 @@ function absoluteLinks(markdown) {
     .replace(
       /\((docs\/screenshots\/[^)]+)\)/g,
       "(https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/$1)",
+    )
+    // Portrait pictures are <img width> tags, so the same rewrite for src.
+    .replace(
+      /src="(docs\/screenshots\/[^"]+)"/g,
+      'src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/$1"',
     )
     .replace(/\]\((docs\/[^)]+)\)/g, "](https://github.com/phuryn/grok-build-vscode/blob/main/$1)")
     .replace(/\]\((research\/[^)]+)\)/g, "](https://github.com/phuryn/grok-build-vscode/blob/main/$1)")
