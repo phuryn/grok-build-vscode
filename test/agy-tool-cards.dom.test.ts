@@ -138,4 +138,37 @@ describe("Antigravity tool cards in the renderer", () => {
       expect(doc.querySelector(".msg.agent")!.querySelector("a")?.textContent).toBe("grok-remote");
     }
   });
+
+  // agy 1.5.19 (research/agy-1519-probe.cjs): every update carries the tool's
+  // `name`; titles read "Run invoke_subagent" and "File notes.txt"; a child's
+  // calls are `<child id>:call_…`; arguments are `Path` and flat Role/Prompt;
+  // a finished call's Windows paths come back as `/C:/…`.
+  it("agy 1.5.19: the subagent card holds its child's command, and the parent's read and edit name their file", () => {
+    const { window, doc } = bootWebview();
+    const backend = new AgyBackend();
+    const launch = "call_2452243290396131510";
+    const child = "10d67444-18de-45b6-9c96-1790abcdb578:call_89662967";
+    const notes = "C:\\work\\proj\\notes.txt";
+    const subagent = { Model: "inherit", Prompt: "Run Write-Output probe-subagent and report it.", Role: "Probe Subagent", TypeName: "general" };
+    feed(window, backend, [
+      { sessionUpdate: "tool_call", toolCallId: launch, name: "invoke_subagent", status: "in_progress", kind: "other", title: "Run invoke_subagent", rawInput: subagent },
+      { sessionUpdate: "tool_call_update", toolCallId: launch, name: "invoke_subagent", status: "completed", kind: "other", title: "Run invoke_subagent", rawInput: subagent },
+      { sessionUpdate: "tool_call", toolCallId: child, name: "run_command", status: "pending", kind: "execute", title: "Write-Output probe-subagent", rawInput: { CommandLine: "Write-Output probe-subagent" } },
+      { sessionUpdate: "tool_call_update", toolCallId: child, name: "run_command", status: "completed", kind: "execute", title: "Write-Output probe-subagent", rawOutput: { combinedOutput: "probe-subagent\n", exitCode: 0 } },
+      { sessionUpdate: "tool_call", toolCallId: "call_1", name: "read_file", status: "in_progress", kind: "read", title: "File notes.txt", rawInput: { Path: notes }, locations: [{ path: notes }] },
+      { sessionUpdate: "tool_call_update", toolCallId: "call_1", name: "read_file", status: "completed", kind: "read", title: "File /C:/work/proj/notes.txt", rawInput: { Path: notes }, locations: [{ path: "/C:/work/proj/notes.txt" }], rawOutput: "1: probe notes" },
+      { sessionUpdate: "tool_call", toolCallId: "call_2", name: "edit_file", status: "in_progress", kind: "edit", title: "File notes.txt", rawInput: { Path: notes, Target: "line two", Replacement: "line 2" }, locations: [{ path: notes }] },
+      { sessionUpdate: "tool_call_update", toolCallId: "call_2", name: "edit_file", status: "completed", kind: "edit", title: "File /C:/work/proj/notes.txt", rawInput: { Path: notes, Target: "line two", Replacement: "line 2" },
+        locations: [{ path: "/C:/work/proj/notes.txt" }], content: [{ type: "diff", path: "/C:/work/proj/notes.txt", oldText: "line two", newText: "line 2" }], rawOutput: {} },
+    ]);
+    dispatch(window, { type: "messageChunk", text: "ok" });
+    const card = doc.querySelector(".subagent-card")!;
+    expect(card.querySelector(".subagent-title")!.textContent).toBe("Probe Subagent");
+    expect([...card.querySelectorAll(".subagent-tool")].map((row) => row.textContent).join(" ")).toContain("Write-Output");
+    expect(card.textContent).not.toContain("notes.txt");
+    const shown = labels(doc).join(" | ");
+    expect(shown).toContain("Read notes.txt");
+    expect(shown).toContain("Edit notes.txt");
+    expect(shown).not.toContain("/C:");
+  });
 });

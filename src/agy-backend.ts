@@ -1,9 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { discoverAgySkills, rewriteAgyPrompt } from "./agy-skills";
 import type { AgyUsageMeter } from "./agy-usage";
-import type { PromptContentBlock, SlashCommand } from "./acp";
+import type { PromptContentBlock } from "./acp";
 import { isCliFile } from "./cli-path";
 import { normalizeAdapterPromptResult } from "./acp-dispatch";
 import type {
@@ -294,14 +293,24 @@ export class AgyToolCallMerger {
 }
 
 /**
- * Antigravity names its tool only in a call's title -- "Run edit_file?" while
- * it awaits approval, "Running edit_file" as it runs and in replayed history --
- * and a command is titled with the command line itself.
+ * Older Antigravity servers name the tool only in a call's title -- "Run
+ * edit_file?" while it awaits approval, "Running edit_file" as it runs and in
+ * replayed history -- and a command is titled with the command line itself.
  */
 export function agyToolNameFromTitle(title: unknown): string | undefined {
   if (typeof title !== "string") return undefined;
   const match = /^(?:Run ([a-z][a-z0-9_]*)\?|Running ([a-z][a-z0-9_]*))$/.exec(title.trim());
   return match ? match[1] ?? match[2] : undefined;
+}
+
+/**
+ * The tool a call runs. Newer servers send it as `name` on every update and
+ * title calls "Run invoke_subagent" or "File notes.txt" instead (measured,
+ * 1.5.19, research/agy-1519-probe.cjs); older ones name it only in the title.
+ */
+function agyToolName(call: any): string | undefined {
+  const name = call?.name;
+  return typeof name === "string" && /^[A-Za-z][A-Za-z0-9_-]*$/.test(name) ? name : agyToolNameFromTitle(call?.title);
 }
 
 /** The renderer's own names for what an Antigravity tool does. */
@@ -360,13 +369,13 @@ export function agyRendererInput(tool: string | undefined, raw: Record<string, u
       add("cwd", firstText(raw, "Cwd", "working_dir", "workingDir"));
       break;
     case "view_file":
-      add("file_path", firstText(raw, "AbsolutePath", "absolute_path", "FilePath"));
+      add("file_path", firstText(raw, "AbsolutePath", "absolute_path", "FilePath", "Path"));
       add("start_line", firstNumber(raw, "StartLine"));
       add("end_line", firstNumber(raw, "EndLine"));
       break;
     case "edit_file":
     case "write_file":
-      add("file_path", firstText(raw, "TargetFile", "target_file", "FilePath", "AbsolutePath"));
+      add("file_path", firstText(raw, "TargetFile", "target_file", "FilePath", "AbsolutePath", "Path"));
       break;
     case "list_dir":
       add("target_directory", firstText(raw, "DirectoryPath", "directory_path", "SearchDirectory"));
@@ -404,7 +413,9 @@ function agyCommandOutput(rawOutput: unknown): unknown {
  * the card's title is the role and its task the prompt.
  */
 function agySubagentInput(raw: Record<string, unknown>): { description?: string; prompt?: string; subagent_type?: string } | undefined {
-  const entries = Array.isArray(raw.Subagents) ? raw.Subagents.filter((entry) => entry && typeof entry === "object") as Record<string, unknown>[] : [];
+  // Newer servers launch one child per call, its fields flat on the call (1.5.19).
+  const list = Array.isArray(raw.Subagents) ? raw.Subagents : firstText(raw, "Role", "Prompt") ? [raw] : [];
+  const entries = list.filter((entry) => entry && typeof entry === "object") as Record<string, unknown>[];
   if (!entries.length) return undefined;
   const roles = entries.map((entry) => firstText(entry, "Role")).filter((role): role is string => !!role);
   const prompts = entries.map((entry) => firstText(entry, "Prompt")).filter((prompt): prompt is string => !!prompt);
@@ -414,6 +425,9 @@ function agySubagentInput(raw: Record<string, unknown>): { description?: string;
     ...(firstText(entries[0], "TypeName") ? { subagent_type: firstText(entries[0], "TypeName") } : {}),
   };
 }
+
+/** A subagent's call id on newer servers: `<child conversation id>:call_…`. */
+const AGY_CHILD_CALL = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):/i;
 
 /** The stream id a subagent card collects its child's calls under. */
 export function agySubagentSessionId(launchId: string): string {
@@ -436,6 +450,12 @@ export function agySubagentSessionId(launchId: string): string {
  * settles when the turn that launched it ends (or, replayed, at the next
  * user message or the end of the load). The server streams calls only inside
  * a turn, so nothing can arrive for a card between turns.
+ *
+ * Newer servers name the child: its call ids read `<child conversation id>:call_…`
+ * while the parent's stay `call_…` (measured, 1.5.19, research/agy-1519-probe.cjs).
+ * Once such an id has arrived, the window is no longer needed: a named child's
+ * calls go to the card it was first given (the oldest open card no child holds
+ * yet), and every unnamed call is the parent's, however long the turn runs.
  */
 export class AgyToolCallShapes {
   private readonly tools = new Map<string, string>();
@@ -445,11 +465,15 @@ export class AgyToolCallShapes {
   private readonly childOf = new Map<string, string>();
   /** Calls first seen with no window open: the parent's. */
   private readonly parentCalls = new Set<string>();
+  /** This turn's named children, each with the card it was given. */
+  private readonly childCards = new Map<string, string>();
+  /** The server names its children, so unnamed calls are the parent's. */
+  private namedChildren = false;
 
   normalize(update: any): { update: any; childSessionId?: string } {
     const id = typeof update?.toolCallId === "string" ? update.toolCallId : undefined;
     if (!id) return { update };
-    const titled = agyToolNameFromTitle(update.title);
+    const titled = agyToolName(update);
     if (titled) this.tools.set(id, titled);
     else if (update.kind === "execute" && !this.tools.has(id)) this.tools.set(id, "run_command");
     const tool = this.tools.get(id);
@@ -469,6 +493,7 @@ export class AgyToolCallShapes {
       sessionUpdate: "tool_call_update", toolCallId, kind: "subagent", tool: "invoke_subagent", status, rawOutput: { output: "" },
     }));
     this.openCards = [];
+    this.childCards.clear();
     return settled;
   }
 
@@ -476,13 +501,28 @@ export class AgyToolCallShapes {
     const known = this.childOf.get(id);
     if (known) return known;
     if (this.parentCalls.has(id)) return undefined;
-    const open = this.openCards.at(-1);
+    const child = AGY_CHILD_CALL.exec(id)?.[1];
+    if (child) this.namedChildren = true;
+    else if (this.namedChildren) {
+      this.parentCalls.add(id);
+      return undefined;
+    }
+    const open = child ? this.childCard(child) : this.openCards.at(-1);
     if (open) {
       this.childOf.set(id, open);
       return open;
     }
     this.parentCalls.add(id);
     return undefined;
+  }
+
+  private childCard(child: string): string | undefined {
+    const given = this.childCards.get(child);
+    if (given) return given;
+    const held = new Set(this.childCards.values());
+    const card = this.openCards.find((open) => !held.has(open)) ?? this.openCards.at(-1);
+    if (card) this.childCards.set(child, card);
+    return card;
   }
 
   private shape(update: any, tool: string, raw: Record<string, unknown> | undefined): any {
@@ -533,8 +573,20 @@ export function normalizeAgyPermissionParams(params: any): any {
   const toolCall = params?.toolCall;
   const raw = agyRawInput(toolCall?.rawInput);
   if (!raw) return params;
-  const tool = agyToolNameFromTitle(toolCall.title) ?? (toolCall.kind === "execute" ? "run_command" : undefined);
+  const tool = agyToolName(toolCall) ?? (toolCall.kind === "execute" ? "run_command" : undefined);
   return { ...params, toolCall: { ...toolCall, rawInput: agyRendererInput(tool, raw) } };
+}
+
+/** Newer servers report a finished call's Windows paths as `/C:/…` (1.5.19); a diff opened from that finds no file. */
+function agyWindowsPaths(update: any): any {
+  const fix = (value: unknown) => typeof value === "string" && /^\/[A-Za-z]:\//.test(value) ? value.slice(1) : value;
+  const locations = Array.isArray(update.locations)
+    ? update.locations.map((location: any) => typeof location?.path === "string" ? { ...location, path: fix(location.path) } : location)
+    : update.locations;
+  const content = Array.isArray(update.content)
+    ? update.content.map((block: any) => block?.type === "diff" && typeof block.path === "string" ? { ...block, path: fix(block.path) } : block)
+    : update.content;
+  return { ...update, ...(locations !== undefined ? { locations } : {}), ...(content !== undefined ? { content } : {}) };
 }
 
 export function normalizeAgyUpdate(update: any, meta: any, toolCalls: AgyToolCallMerger, shapes = new AgyToolCallShapes()): BackendUpdate {
@@ -554,7 +606,7 @@ export function normalizeAgyUpdate(update: any, meta: any, toolCalls: AgyToolCal
     return { update, meta, contextUsed: update.used, contextWindow: update.size };
   }
   if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-    const merged = toolCalls.accept(update);
+    const merged = toolCalls.accept(agyWindowsPaths(update));
     if (!merged) return { meta };
     const shaped = shapes.normalize(merged);
     return { update: shaped.update, meta, ...(shaped.childSessionId ? { childSessionId: shaped.childSessionId } : {}) };
@@ -658,19 +710,13 @@ export class AgyBackend implements AcpBackend<"agy"> {
   readonly provider = "agy" as const;
   readonly processName = "Antigravity CLI";
   readonly usesClientPlanGate = false;
-  readonly backgroundCommands = true;
   nativeApprovalModes = false;
   pickerModes?: (keyof typeof AGY_CLI_MODE_IDS)[];
   private cliHistory = false;
   private printUsageAvailable = false;
-  rewritePrompt = rewriteAgyPrompt;
   private readonly toolCalls = new AgyToolCallMerger();
   private readonly shapes = new AgyToolCallShapes();
   private thinkingLevels?: string[];
-  private geminiHome?: string;
-  private nativeCommands: SlashCommand[] = [];
-  private skills: SlashCommand[] = [];
-  private skillsScan?: Promise<SlashCommand[]>;
 
   constructor(private readonly options: AgyBackendOptions = {}) {}
 
@@ -679,9 +725,9 @@ export class AgyBackend implements AcpBackend<"agy"> {
   }
 
   spawn(options: BackendSpawnOptions): BackendSpawnSpec {
-    this.geminiHome = this.options.geminiDir ?? path.resolve(agyGeminiHome(options.env));
+    const geminiHome = this.options.geminiDir ?? path.resolve(agyGeminiHome(options.env));
     const args = ["acp"];
-    if (this.options.profile === "server" || this.options.geminiDir) args.push("--gemini-dir", this.geminiHome);
+    if (this.options.profile === "server" || this.options.geminiDir) args.push("--gemini-dir", geminiHome);
     if (this.options.profile === "server") args.push("--app-data-dir", "antigravity-acp");
     if (/\.[cm]?js$/i.test(options.cliPath)) {
       return { command: process.execPath, args: [options.cliPath, ...args], env: { ...options.env, ELECTRON_RUN_AS_NODE: "1" }, shell: false };
@@ -690,9 +736,6 @@ export class AgyBackend implements AcpBackend<"agy"> {
   }
 
   sessionParams(cwd: string): Record<string, unknown> {
-    this.nativeCommands = [];
-    this.skills = [];
-    this.skillsScan = undefined;
     return agySessionParams(cwd);
   }
 
@@ -704,18 +747,6 @@ export class AgyBackend implements AcpBackend<"agy"> {
 
   readSubscriptionUsage() {
     return (this.printUsageAvailable && this.options.usageMeter?.read()) || Promise.resolve([]);
-  }
-
-  async availableCommands(cwd: string): Promise<SlashCommand[]> {
-    const scan = this.skillsScan ??= discoverAgySkills(cwd, this.geminiHome ?? agyGeminiHome());
-    const skills = await scan;
-    if (scan === this.skillsScan) this.skills = skills;
-    return this.mergedCommands();
-  }
-
-  private mergedCommands(): SlashCommand[] {
-    const nativeNames = new Set(this.nativeCommands.map(command => command.name.toLowerCase()));
-    return [...this.nativeCommands, ...this.skills.filter(skill => !nativeNames.has(skill.name))];
   }
 
   normalizeSessionResponse(response: any): any {
@@ -746,12 +777,9 @@ export class AgyBackend implements AcpBackend<"agy"> {
       const currentModeId = this.pickerMode(update.currentModeId);
       return currentModeId ? { update: { ...update, currentModeId }, meta } : { meta };
     }
-    const normalized = normalizeAgyUpdate(update, meta, this.toolCalls, this.shapes);
-    if (normalized.update?.sessionUpdate === "available_commands_update" && Array.isArray(normalized.update.availableCommands)) {
-      this.nativeCommands = normalized.update.availableCommands.filter((command: any) => typeof command?.name === "string");
-      normalized.update.availableCommands = this.mergedCommands();
-    }
-    return normalized;
+    // The CLI lists every skill it loads in available_commands_update and runs a leading
+    // `/name` itself (agy 1.5.19, research/agy-1519-probe.cjs), so its list is the menu.
+    return normalizeAgyUpdate(update, meta, this.toolCalls, this.shapes);
   }
   turnEnded(outcome: "completed" | "cancelled" | "failed"): any[] { return this.shapes.settle(outcome); }
   normalizePermissionParams(params: any): any { return normalizeAgyPermissionParams(params); }

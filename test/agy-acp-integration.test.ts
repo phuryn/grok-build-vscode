@@ -115,24 +115,25 @@ describe("Antigravity over ACP (real subprocess, fake CLI)", () => {
     expect(reopened.currentModeId).toBe("acceptEdits");
   });
 
-  it("merges skills with native commands and rewrites only authored skill picks on the wire", async () => {
+  // The CLI advertises every skill it loads and runs `/name` itself (agy 1.5.19), so the
+  // menu is its list alone: a skill folder it skips must not appear, and the prompt is sent as typed.
+  it("shows only the CLI's own commands and sends a typed skill name unchanged", async () => {
     signIn(home);
     for (const name of ["review", "compact", "native-check", "plan", "logout"]) {
-      const folder = path.join(cwd, ".agents", "skills", name);
+      const folder = path.join(cwd, ".gemini", "skills", name);
       fs.mkdirSync(folder, { recursive: true });
       fs.writeFileSync(path.join(folder, "SKILL.md"), `---\nname: ${name}\ndescription: A project skill\n---\n`);
     }
     const agy = client({ FAKE_AGY_EXTENDED_CATALOG: "1" }, { methodId: "oauth-personal" });
     await agy.start();
     await agy.newSession();
-    await vi.waitFor(() => expect(agy.availableCommands.map(command => command.name)).toEqual(["plan", "compact", "native-check", "review"]));
+    await vi.waitFor(() => expect(agy.availableCommands.map(command => command.name)).toEqual(["plan", "compact", "native-check"]));
     expect(agy.availableCommands[2]).toEqual({ name: "native-check", description: "Native command for the collision test" });
     const blocks = [{ type: "text", text: "Attached context /review \n\nPlease /review these notes" }] as const;
     await agy.prompt([...blocks], ["Please /review these notes"]);
     expect(received().find(entry => entry.method === "session/prompt").params.prompt).toEqual([
-      { type: "text", text: "Attached context /review \n\nPlease [Use the review skill with lookup_skill and follow its instructions] these notes" },
+      { type: "text", text: "Attached context /review \n\nPlease /review these notes" },
     ]);
-    expect(blocks[0].text).toBe("Attached context /review \n\nPlease /review these notes");
   });
 
   it("classifies a signed-out session/new as a credential error", async () => {

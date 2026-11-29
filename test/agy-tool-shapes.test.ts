@@ -199,6 +199,48 @@ describe("Antigravity subagents, as subagent cards with their own work inside", 
     expect(backend.turnEnded("completed")).toEqual([]);
   });
 
+  // agy 1.5.19 names the child in its call ids (research/agy-1519-probe.cjs, subagent run).
+  const childA = "10d67444-18de-45b6-9c96-1790abcdb578";
+  const childB = "6a91437d-0000-4000-8000-000000000001";
+
+  it("named children: their calls go to their own cards, and the parent's calls stay out for the rest of the turn", () => {
+    const { backend, feed } = session();
+    const out = feed([
+      ...launch("first", "Reader"), ...launch("second", "Counter"),
+      read(`${childA}:call_1`, "notes.txt"), read(`${childB}:call_2`, "README.md"),
+      read("call_3", "app.js"), done(`${childA}:call_1`), read(`${childA}:call_4`, "package.json"), done("call_3"),
+    ]);
+    const routed = out.slice(6).map((entry) => [entry.update.toolCallId, entry.childSessionId]);
+    expect(routed).toEqual([
+      [`${childA}:call_1`, child("first")], [`${childB}:call_2`, child("second")],
+      ["call_3", undefined], [`${childA}:call_1`, child("first")], [`${childA}:call_4`, child("first")], ["call_3", undefined],
+    ]);
+    expect(backend.turnEnded("completed").map((update) => update.toolCallId)).toEqual(["first", "second"]);
+    // The next turn's child takes the next turn's card, not one that has settled.
+    const next = feed([...launch("third", "Reader"), read(`${childA}:call_5`, "notes.txt"), read("call_6", "notes.txt")]);
+    expect(next[3].childSessionId).toBe(child("third"));
+    expect(next[4].childSessionId).toBeUndefined();
+  });
+
+  it("agy 1.5.19: the tool comes from `name`, a launch's flat arguments make its card, and `/C:/` paths lose the slash", () => {
+    const notes = "C:\\work\\proj\\notes.txt";
+    const [launched, edited] = run([
+      { sessionUpdate: "tool_call", toolCallId: "call_9", name: "invoke_subagent", title: "Run invoke_subagent", kind: "other", status: "in_progress",
+        rawInput: { Model: "inherit", Prompt: "Count the files.", Role: "Counter", TypeName: "general" } },
+      { sessionUpdate: "tool_call_update", toolCallId: "call_8", name: "edit_file", title: "File /C:/work/proj/notes.txt", kind: "edit", status: "completed",
+        rawInput: { Path: notes, Target: "a", Replacement: "b" }, locations: [{ path: "/C:/work/proj/notes.txt" }],
+        content: [{ type: "diff", path: "/C:/work/proj/notes.txt", oldText: "a", newText: "b" }] },
+    ]);
+    expect(launched).toMatchObject({ kind: "subagent", tool: "invoke_subagent", title: "Counter", rawInput: { description: "Counter", prompt: "Count the files." } });
+    expect(edited).toMatchObject({ tool: "edit_file", rawInput: { file_path: notes }, locations: [{ path: "C:/work/proj/notes.txt" }], content: [{ path: "C:/work/proj/notes.txt" }] });
+    // A permission request names its tool the same way.
+    const asked = normalizeAgyPermissionParams({ toolCall: { toolCallId: "call_7", name: "write_file", title: "File new.txt", kind: "edit", rawInput: { Path: notes, Content: "x" } } });
+    expect(asked.toolCall.rawInput.file_path).toBe(notes);
+    // A POSIX path is left as it is.
+    expect(run([{ sessionUpdate: "tool_call", toolCallId: "call_6", name: "read_file", title: "File a", kind: "read", status: "in_progress", locations: [{ path: "/home/a/notes.txt" }] }])[0].locations)
+      .toEqual([{ path: "/home/a/notes.txt" }]);
+  });
+
   it("replay: the same grouping from history, each card settled when the next user message starts a turn and at the end of the load", () => {
     const { backend, feed } = session();
     const replayed = (id: string, role: string) => ({ sessionUpdate: "tool_call", toolCallId: id, title: "Running invoke_subagent", kind: "other", status: "completed",
