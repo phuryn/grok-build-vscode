@@ -76,7 +76,7 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 - **A full GUI for agents that ship as terminal CLIs.** Grok Build, Muse Code and DeepSeek get the same chat, cards and history as the rest.
 - **Your phone as a remote for every agent.** Follow a running turn, approve a permission, answer a question, steer, or connect an agent, from [afkpilot.com](https://afkpilot.com). The computer dials out, so there is no port to open, and it stays awake while a phone is linked.
 - **Steer without stopping.** A message you send mid-turn queues by default, and **Steer** puts it into the running turn without losing the tool work in flight.
-- **One compaction limit for every agent.** Choose 200K to 750K tokens once in Settings, and Grok Build, Muse Code, Claude Code, Codex and DeepSeek each compact by that point through their own settings.
+- **One compaction limit, set once.** Choose 200K to 750K tokens in Settings, and Grok Build, Muse Code, Claude Code, Codex and DeepSeek each compact by that point through their own settings.
 - **Voice for every agent.** Dictate with live transcription from xAI, OpenAI or Google, and say *"grok send"* to submit hands-free.
 - **One answer to "is my work safe to walk away from?"** The Changes view says whether anything is uncommitted or unpushed, with one button to commit and push.
 
@@ -448,7 +448,7 @@ AFK Pilot follows VS Code's display language: Simplified Chinese when VS Code ru
 | `grok.voiceOpenAiModel` | `"gpt-live-transcribe"` | OpenAI Realtime transcription model. |
 | `grok.voiceGoogleApiKey` | `""` | Gemini API key for Google dictation. Empty uses the Gemini API key saved for Antigravity, then `GEMINI_API_KEY` / `GOOGLE_API_KEY`. A Google sign-in does not include transcription API access. |
 | `grok.voiceApiKey` | `""` | Optional xAI key override. Empty = `GROK_VOICE_API_KEY` / `XAI_API_KEY` from `.env` or the host environment, then your cached `grok login` token. See [docs/voice-setup.md](https://github.com/phuryn/grok-build-vscode/blob/main/docs/voice-setup.md). |
-| `grok.ffmpegPath` | `""` | Path to `ffmpeg` for microphone recording. Empty = use `ffmpeg` from `PATH`. |
+| `grok.ffmpegPath` | `""` | Path to `ffmpeg` for microphone recording. Empty = use `ffmpeg` from `PATH`, then the usual Homebrew and MacPorts folders on macOS, or system, Snap and Flatpak folders on Linux. |
 | `grok.voiceInputDevice` | `""` | Microphone device override. Empty = system default (Windows auto-detects the first DirectShow audio device). |
 | `grok.voiceSendPhrase` | `"grok send"` | Spoken phrase that auto-submits when it ends a transcription. Empty = disable hands-free sending. |
 | `grok.voiceKeyterms` | `[]` | Words or phrases that bias streaming recognition toward code and project vocabulary. Sent to the selected backend with each streaming connection; up to 100 terms of 50 characters, including the send phrase and `Grok`. |
