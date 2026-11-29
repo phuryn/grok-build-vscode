@@ -47,15 +47,18 @@ Token counts come from two places in 1.5.15. Each model call sends a `usage_upda
 
 ## Skills in the slash menu
 
-The 1.5.2 server resolves `GEMINI_HOME/config/skills`, the project's
-`.gemini/skills`, `GEMINI_HOME/antigravity-cli/skills`, and the project's
-`.agents/skills`, in that order. It passes them as harness skill paths. The
-host scans those same folders once in the background on open or reopen. The
-scan reads at most 128 entries per root and 16 KiB of each frontmatter, and lists
-at most 100 skills. Malformed entries are skipped and native commands own their
-names. The CLI's ACP prompt parser only tokenizes SDK built-ins. The picker
-uses the same slash syntax as other agents, and AFK expands selected names in
-the outbound text into a request to load the skill via `lookup_skill`. The subprocess fixture checks the resulting ACP prompt.
+The CLI lists every skill it loads in `available_commands_update`, beside its
+own commands: the project's `.agents/skills` up to the repository root,
+`~/.agents/skills`, `~/.gemini/config/skills` and its app-data `skills`
+(measured on 1.5.19, `research/agy-1519-probe.cjs`). A prompt that starts with
+`/name` runs that skill; the CLI does it itself. So the menu is the CLI's list
+and the prompt goes as typed.
+
+Releases before 4.17.18 scanned folders of their own (the retired 1.5.2 server's
+roots, among them a project `.gemini/skills` the CLI does not read) and rewrote a
+picked skill into a request to load it with `lookup_skill`, a tool the CLI no
+longer has. `restoreAgySkillShortcuts` turns that bracketed request back into
+`/name` when one of those earlier turns is edited or forked.
 
 ### The working folder
 
@@ -84,7 +87,15 @@ nothing.
 
 ### Tool calls: the harness's field names, the renderer's
 
-Older transcripts can name a tool only in a call's title -- `Run edit_file?` awaiting
+Since 1.5.19 every update carries the tool's `name` (`run_command`,
+`read_file`, `edit_file`, `write_file`, `invoke_subagent`,
+`mcp_<server>_<tool>`), and titles read "Run invoke_subagent", "File notes.txt"
+or the command line; the name is read first. Reads, edits and writes name their
+file `Path`, and a finished call reports a Windows path as `/C:/...` (locations,
+the diff's path, the title), which the backend turns back into `C:/...` so an
+opened diff finds its file.
+
+Older servers and transcripts name a tool only in a call's title -- `Run edit_file?` awaiting
 approval, `Running edit_file` as it runs and in replayed history -- and titles a
 command with its command line. Its arguments use the harness's own names, which
 the renderer (shared with the phone) does not read: a command row showed "Run"
@@ -141,3 +152,12 @@ between turns; a child still busy when its parent's turn ended would surface
 in the next turn, indistinguishable from the parent's own calls. Measured
 live: one launch, nine child calls (five commands, four reads) in its card,
 the parent's text unbroken, the card done at the turn's end.
+
+1.5.19 changed two things (`research/agy-1519-probe.cjs`). A launch's arguments
+come flat on the call (`Role`, `Prompt`, `TypeName`, `Model`) rather than as a
+`Subagents` list; both shapes are read. And a child's call ids now name the
+child, `<child conversation id>:call_...`, while the parent's stay `call_...`.
+Once such an id has arrived, a named child's calls go to the card it was first
+given (the oldest open card no child holds yet) and every unnamed call is the
+parent's, however long the turn runs; servers that send no named id keep the
+window rule above.

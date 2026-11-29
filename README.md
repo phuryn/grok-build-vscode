@@ -339,6 +339,8 @@ The green/red dot is an **unread badge** — it survives a VS Code restart and c
 
 **In the standalone app**, open a chat beside the others the same ways. Every open chat shares the window: chats fill columns from left to right, up to three rows per column, each with its own Files panel. Drag the lines between columns, between stacked chats, and between a chat and its Files to resize them. Double-click a line between columns to reset the column widths, a line between stacked chats to reset that column's heights, or the line beside Files to set Files to 280 px, or less where the chat is narrow. The layout comes back with the window's chats after a restart.
 
+**In a browser on a computer**, connected to your desk or cloud machine, open a conversation beside the page's own chat the same ways, in a window at least 900 px wide with a mouse or trackpad. Chats wrap into rows when the columns run out of room, and each keeps its own draft, queue and Files panel. A plain click opens a conversation in the chat you used last, or focuses it where it is already open, and reloading the tab brings the chats back. In a narrower window or on a touch screen the page is a single chat again, and the other conversations keep running.
+
 </details>
 
 <details>
