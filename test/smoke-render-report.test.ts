@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import grokCapture from "./fixtures/smoke-grok-capture.json";
+import agyCapture from "./fixtures/smoke-agy-1519.json";
 import { extractPromptMeta } from "../src/acp-dispatch";
 import { parseFeedbackEnabledMeta } from "../src/feedback";
 import { readFileSync } from "node:fs";
@@ -57,7 +58,7 @@ describe("source-derived boundary vocabulary", () => {
       const example = { _meta: { "invented": true } }; const prose = '_meta.notRead';`))
       .toEqual(["agentTimestampMs", "claudeCode", "muse/workflow"]);
   });
-  it.each(["grok", "codex", "claude", "muse"])("covers real %s boundaries from current source", provider => {
+  it.each(["grok", "codex", "claude", "muse", "agy"])("covers real %s boundaries from current source", provider => {
     const known = knownBoundaries(root, provider);
     expect(known.methods.values).toContain("session/update");
     expect(known.methods.values).toContain("session/request_permission");
@@ -69,6 +70,40 @@ describe("source-derived boundary vocabulary", () => {
 });
 
 describe("recorded boundary samples and unknown net", () => {
+  it("classifies the signed-in agy wire shapes and still rejects unknown kinds", () => {
+    const receive = (message: unknown) => ({ direction: "receive", message });
+    const updates = new Map<string, unknown>([
+      ...agyCapture.notificationKinds.map(sessionUpdate => [sessionUpdate, { sessionUpdate }] as const),
+      [agyCapture.commands.sessionUpdate, agyCapture.commands],
+    ]);
+    const events = [
+      receive({ result: agyCapture.initialize }), receive({ result: agyCapture.session }), receive(agyCapture.writeRequest),
+      ...[...updates.values(), ...agyCapture.readUpdates, ...agyCapture.calls].map(update => receive({ method: "session/update", params: { update } })),
+    ];
+    const known = knownBoundaries(root, "agy");
+    const audit = classifyBoundaries(events, known);
+    expect(audit.unhandled).toEqual([]);
+    expect(audit.ignored).toContainEqual(expect.objectContaining({ kind: "antigravity", reason: expect.stringContaining("src/agy-backend.ts") }));
+    expect(audit.ignored).toContainEqual(expect.objectContaining({ kind: "session_info_update", reason: expect.stringContaining("listSessions") }));
+    expect(audit.seen.map((row: any) => row.kind)).toEqual(expect.arrayContaining([
+      "session/request_permission", "config_option_update", "available_commands_update", "tool_call_update", "user_message_chunk",
+    ]));
+    const drift = receive({ method: "_agy/future_method", params: { update: { sessionUpdate: "future_update", _meta: { futureAgy: {} } } } });
+    expect(classifyBoundaries([...events, drift], known).unhandled.map((row: any) => row.kind)).toEqual(
+      expect.arrayContaining(["_agy/future_method", "future_update", "futureAgy"]));
+    expect(classifyBoundaries([receive({ result: { _meta: { constructor: {} } } })], known).unhandled)
+      .toEqual([expect.objectContaining({ kind: "constructor", status: "UNKNOWN" })]);
+  });
+
+  it("allows agy's result-less done card only with rendered child tools and a parent reply", () => {
+    const card = { kind: "subagent", terminal: true, result: "", childTools: 1, activity: "Read the scratch file", header: { status: "done" } };
+    const scenario = { name: "subagent", result: "PASS", pageErrors: [], resultEvidence: [{ reported: false }],
+      opened: { cards: [card], finalReply: "ok" } };
+    expect(() => assertRenderedScenario(scenario, "agy")).not.toThrow();
+    expect(() => assertRenderedScenario(scenario, "claude")).toThrow(/non-empty result/);
+    expect(() => assertRenderedScenario({ ...scenario, opened: { ...scenario.opened, cards: [{ ...card, childTools: 0 }] } }, "agy")).toThrow(/child tools/);
+    expect(completeRenderScenarios([], "agy").find((s: any) => s.name === "workflow")).toMatchObject({ result: "N/A" });
+  });
   it("classifies the nine captured Codex annotations and duplicate usage against executable source", () => {
     expect(codexMetadata.updates).toHaveLength(9);
     const known = knownBoundaries(root, "codex");

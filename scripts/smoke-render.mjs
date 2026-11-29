@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { bounded, timeoutMs, selectSmokeModel, selectSmokeEffort, desktopSmokeCatalog, smokeScenario, SUBAGENT_PROMPT, WORKFLOW_PROMPT, GROK_WORKFLOW_PROMPT, delegationAttempted } from "./acp-smoke.mjs";
-import { STOP_SCENARIOS } from "./acp-smoke.mjs";
+import { STOP_SCENARIOS, agySubagentPrompt, agyChildCall, agyCommandApproval, agySmokeEnv, selectAgySmokeEffort } from "./acp-smoke.mjs";
 import { knownBoundaries, classifyBoundaries, readRenderedChat, assertRenderedScenario, renderReportMarkdown, completeRenderScenarios, cardResultEvidence, smokeOutcome } from "./smoke-render-report.mjs";
 import { desktopLaunch, parseTrace, desktopFacts, promptCompletion, modelRowIndex, deliveryChunk } from "./smoke-page-driver.mjs";
 import { cleanupBudget, closeDesktop } from "./smoke-cleanup.mjs";
@@ -26,7 +26,9 @@ async function waitFor(read, label, ms) {
 
 /** Existing live commands call this after their protocol checks. It spends credits. */
 export async function runRenderSmoke(provider, evidenceParent, cliOverride, selectedScenario) {
-  assert(["grok", "codex", "claude", "muse"].includes(provider), "unknown render provider");
+  assert(["grok", "codex", "claude", "muse", "agy"].includes(provider), "unknown render provider");
+  const agy = provider === "agy";
+  const reason = error => String(error.message);
   assert(!STOP_SCENARIOS.includes(selectedScenario) || ["claude", "muse"].includes(provider), "card Stop requires --provider=claude or --provider=muse");
   for (const key of Object.keys(process.env)) assert(!/^GROK_TEST_.*(?:ADAPTER|CLI).*PATH$/.test(key) || !process.env[key], `refusing fixture override ${key}`);
   const { _electron: electron } = await import("playwright");
@@ -34,7 +36,9 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
   fs.mkdirSync(output, { recursive: true });
   const known = knownBoundaries(root, provider);
   const report = { provider, route: "real Electron desktop → AcpClient → GrokSidebar → ElectronWebview → media/chat.js (Playwright)",
-    limitations: [known.limitation, "Temporary desktop profile/workspace; provider homes, logins and shared client-state remain real. Extension-upgrade update stamp is seeded; normal desktop behavior is otherwise unchanged. Additional live prompts are sent through the page."],
+    limitations: [known.limitation, agy
+      ? "Temporary desktop profile, client-state and workspace. agy's default Google sign-in is used with updates disabled. CLI stderr and desktop host logs are omitted. Authenticate records contain only the method and outcome, and JSON-RPC error data is omitted."
+      : "Temporary desktop profile/workspace; provider homes, logins and shared client-state remain real. Extension-upgrade update stamp is seeded; normal desktop behavior is otherwise unchanged. Additional live prompts are sent through the page."],
     scenarios: [], boundaries: { seen: [], unhandled: [], ignored: [] }, known };
   const rpcMs = timeoutMs(process.env.ACP_SMOKE_RPC_TIMEOUT_MS, 90_000);
   const turnMs = timeoutMs(process.env.ACP_SMOKE_TURN_TIMEOUT_MS, 180_000);
@@ -44,6 +48,7 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "grok-render-smoke-")));
   const workspace = path.join(scratch, "workspace"), profile = path.join(scratch, "profile");
   let app, page, proc;
+  let env;
   const pageErrors = [];
   let failure;
   const readEvents = () => {
@@ -64,19 +69,29 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
   try {
     fs.mkdirSync(workspace); fs.mkdirSync(profile);
     const locator = provider === "grok" ? require("../out/cli-locator.js").locateGrokCli
+      : agy ? require("../out/agy-backend.js").locateAgyCli
       : require(`../out/${provider}-cli-locator.js`)[`locate${provider[0].toUpperCase() + provider.slice(1)}Cli`];
-    const env = { ...process.env };
+    env = agy ? agySmokeEnv(process.env, require("../out/agy-auth.js").agyCredentialEnv) : { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (/^ACP_SMOKE_RENDER_AGY$/i.test(key) || (agy && /^GROK_HOME$/i.test(key))) delete env[key];
+    }
+    if (agy) {
+      env.GROK_HOME = path.join(scratch, "grok-home");
+      env.ACP_SMOKE_RENDER_AGY = "1";
+    }
     const pathKey = Object.keys(env).find(k => k.toLowerCase() === "path") || "PATH";
     env[pathKey] = (env[pathKey] || "").split(path.delimiter).filter(p => !/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(p)).join(path.delimiter);
     const configuredPath = cliOverride || process.env[`${provider.toUpperCase()}_CLI_PATH`] || (provider === "grok" ? process.env.GROK_BIN : undefined);
-    const cli = provider === "grok" ? locator(configuredPath || "", env) : locator({ env, configuredPath });
+    const cli = provider === "grok" ? locator(configuredPath || "", env) : agy ? locator(env) : locator({ env, configuredPath });
     assert(cli && !/fake-|[\\/]fixtures[\\/]/i.test(cli), `no real ${provider} CLI located`);
-    const config = { [`grok.${provider === "grok" ? "cliPath" : `${provider}CliPath`}`]: cli,
+    if (agy && cliOverride) assert.equal(fs.realpathSync(cli), fs.realpathSync(cliOverride), "desktop agy locator changed after the direct smoke");
+    const config = { ...(agy ? { "grok.defaultMode": "agent" } : { [`grok.${provider === "grok" ? "cliPath" : `${provider}CliPath`}`]: cli }),
       "grok.telemetry.enabled": false, "grok.includeActiveFileByDefault": false,
       "grok.readRepliesAloud": false, "grok.soundNotifications": false, "grok.desktop.tray": false };
     fs.writeFileSync(path.join(profile, "config.json"), JSON.stringify(config));
     fs.writeFileSync(path.join(profile, "globalState.json"), JSON.stringify({ "grok.providerConnections.v2": { [provider]: true },
       "grok.cliUpdateExtVersion": require("../package.json").version,
+      ...(agy ? { "grok.agyCliLastUpdateVersion": require("../package.json").version, "grok.agySignInMethod": "google" } : {}),
       // Muse 1.4.25 spawns a native (stoppable) subagent only in a trusted workspace; Allow all trusts it.
       ...(provider === "muse" && selectedScenario === "stop subagent" ? { "grok.defaultMuseMode": "yolo" } : {}) }));
     app = await electron.launch({ ...desktopLaunch(root, require("electron"), workspace, profile, output, env), timeout: rpcMs });
@@ -135,13 +150,18 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
       await closePicker();
     };
     // Real permission controls, using the exact option advertised by the host.
+    let agyCommandTurn;
     const approve = async () => {
       const cards = page.locator(".card.permission:not(.resolved)");
-      for (let i = 0; i < await cards.count(); i++) {
-        const card = cards.nth(i), id = await card.getAttribute("data-perm-req-id");
-        const request = readEvents().findLast(e => e.direction === "host-to-webview" && e.message.type === "permissionRequest" && String(e.message.req?.id) === id)?.message.req;
-        const option = request?.options?.find(o => o.kind === "allow_once");
-        assert(option, `permission ${id} has no allow_once option; inspect desktop-wire.jsonl`);
+      for (const card of (await cards.all()).reverse()) {
+        const id = await card.getAttribute("data-perm-req-id");
+        const request = readEvents().slice(agyCommandTurn?.from ?? 0)
+          .findLast(e => e.direction === "host-to-webview" && e.message.type === "permissionRequest" && String(e.message.req?.id) === id)?.message.req;
+        const option = agy
+          ? agyChildCall(request?.toolCall?.toolCallId) && agyCommandApproval(request, agyCommandTurn?.sessionId)
+          : request?.options?.find(o => o.kind === "allow_once");
+        assert(option, agy ? `agy permission ${id} is not a one-time request for the child smoke command; inspect desktop-wire.jsonl`
+          : `permission ${id} has no allow_once option; inspect desktop-wire.jsonl`);
         await card.locator(".card-actions").getByRole("button", { name: option.name, exact: true }).click({ timeout: rpcMs });
       }
     };
@@ -170,6 +190,9 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
       for (let i = 0; i < await headers.count(); i++) if (await headers.nth(i).getAttribute("aria-disabled") !== "true") await headers.nth(i).click();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
       scenario.opened = await snapshot();
+      if (agy && scenario.name === "subagent" && scenario.result === "PASS") {
+        assert(scenario.opened.cards.every(card => !/^Invoke subagent$/i.test(card.result.trim())), "agy launch receipt appeared as the subagent result");
+      }
       scenario.resultEvidence = cardResultEvidence(scenario.opened.cards, readEvents().slice(scenario.trace?.from ?? 0), { provider });
       scenario.pageErrors = [...pageErrors, ...readEvents().filter(e => e.direction === "page-error").map(e => e.message.text)];
       await page.screenshot({ path: path.join(output, `${scenario.name.replaceAll(" ", "-")}.png`), fullPage: true });
@@ -185,12 +208,13 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
       if (status()?.provider !== provider) await providerRow.click();
       await closePicker();
       const live = await waitPage(async () => { const s = status(); return s?.provider === provider && s.sessionId !== previous && s.models?.length && await settled() && s; }, `${provider} desktop session/model catalog`, rpcMs);
-      const selection = selectSmokeModel(desktopSmokeCatalog(live), process.env[`ACP_SMOKE_${provider.toUpperCase()}_MODEL`]);
+      const selection = selectSmokeModel(desktopSmokeCatalog(live), process.env[`ACP_SMOKE_${provider.toUpperCase()}_MODEL`], { requireEconomy: agy });
       await chooseModel(live.models.find(m => m.modelId === selection.modelId));
       const switched = await waitPage(async () => { const s = status(); return s?.modelId === selection.modelId && await settled() && s; }, `${provider} desktop model acknowledgement`, rpcMs);
       const model = switched.models.find(m => m.modelId === selection.modelId);
-      selection.effort = selectSmokeEffort(switched, { _meta: { reasoningEfforts: model.reasoningEfforts } },
-        process.env[`ACP_SMOKE_${provider.toUpperCase()}_EFFORT`]).effort;
+      selection.effort = agy ? selectAgySmokeEffort(switched, process.env.ACP_SMOKE_AGY_EFFORT)
+        : selectSmokeEffort(switched, { _meta: { reasoningEfforts: model.reasoningEfforts } },
+          process.env[`ACP_SMOKE_${provider.toUpperCase()}_EFFORT`]).effort;
       if (selection.effort && switched.effort !== selection.effort) {
         await picker();
         const effort = page.locator("#gear-popover .effort-strip-stop");
@@ -268,6 +292,10 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
     for (const name of names) {
       const scenario = { name, result: "PASS", pageErrors: [] };
       report.scenarios.push(scenario);
+      if (name === "workflow" && agy) {
+        Object.assign(scenario, { result: "N/A", reason: "agy has no ACP workflow feature" });
+        continue;
+      }
       if (selectedScenario && name !== selectedScenario) {
         Object.assign(scenario, { result: "NOT RUN", reason: "excluded by --scenario; not release validation" });
         continue;
@@ -286,7 +314,8 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
           assertRenderedScenario(scenario);
           continue;
         }
-        await send(name === "plain reply" ? "Do not use tools. Reply with the single word ready." : name === "subagent" ? SUBAGENT_PROMPT : provider === "grok" ? GROK_WORKFLOW_PROMPT : WORKFLOW_PROMPT);
+        if (agy && name === "subagent") agyCommandTurn = scenario.trace;
+        await send(name === "plain reply" ? "Do not use tools. Reply with the single word ready." : name === "subagent" ? (agy ? agySubagentPrompt() : SUBAGENT_PROMPT) : provider === "grok" ? GROK_WORKFLOW_PROMPT : WORKFLOW_PROMPT);
         if (provider === "muse" && name === "workflow") {
           deliveryProbe = { from, clientId: client.clientId, sessionId: client.sessionId };
           await page.locator("#input").fill("Do not use tools. Reply with the single word ok for this new prompt.");
@@ -299,12 +328,31 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
           const current = await snapshot();
           if (!delegationAttempted(frames, name) && !current.cards.some(c => c.kind === name)) {
             Object.assign(scenario, { result: "INCONCLUSIVE", reason: "model did not delegate (no retry); inspect wire and reply" });
-          } else await waitPage(async () => { const s = await snapshot(); const cards = s.cards.filter(c => c.kind === name); return cards.length && cards.every(c => c.terminal || (provider === "claude" && c.kind === "subagent" && c.settled && c.header.status === "in background")); }, `${name} rendered settled card`, workflowMs);
+          } else {
+            await waitPage(async () => { const s = await snapshot(); const cards = s.cards.filter(c => c.kind === name); return cards.length && cards.every(c => c.terminal || (provider === "claude" && c.kind === "subagent" && c.settled && c.header.status === "in background")); }, `${name} rendered settled card`, workflowMs);
+            if (agy) {
+              const parent = (await snapshot()).cards.filter(c => c.kind === "subagent");
+              assert.equal(parent.length, 1, "agy should render one card for the launch");
+              assert(parent[0].childSessionId, "rendered agy card lacks the child stream ID");
+              const events = readEvents().slice(from);
+              const child = events.filter(e => e.direction === "receive" && e.clientId === client.clientId
+                && e.message.params?.sessionId === client.sessionId && agyChildCall(e.message.params.update?.toolCallId))
+                .map(e => e.message.params.update.toolCallId);
+              if (!child.length) throw Object.assign(new Error("agy delegated but emitted no named child tool calls"),
+                { code: "NOT_OBSERVED" });
+              const posted = events.filter(e => e.direction === "host-to-webview").map(e => e.message);
+              for (const id of new Set(child)) {
+                const calls = posted.filter(m => m.call?.toolCallId === id);
+                assert(calls.some(m => m.event === "toolCall") && calls.every(m => m.type === "childStream" && m.childSessionId === parent[0].childSessionId),
+                  "agy child call failed to reach its card or reached the parent");
+              }
+            }
+          }
         }
         // Flush actual renderer frame coalescing before reading the answer.
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         await capture(scenario);
-        assertRenderedScenario(scenario);
+        assertRenderedScenario(scenario, provider);
         if (provider === "claude" && name === "subagent" && scenario.result === "PASS") {
           // Judge each card against what the host sent it: a child that only
           // handed back (SubagentHandback, no prose) leaves no text to show.
@@ -324,10 +372,11 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
           }
         }
       } catch (error) {
-        Object.assign(scenario, { result: error.code === "NOT_OBSERVED" ? "INCONCLUSIVE" : "FAIL", reason: String(error.message), stack: error.stack });
+        Object.assign(scenario, { result: error.code === "NOT_OBSERVED" ? "INCONCLUSIVE" : "FAIL", reason: reason(error), stack: error.stack });
         failure ??= error;
-        await capture(scenario).catch(e => scenario.pageErrors.push(String(e)));
-      } finally { save(); }
+        // Only capture agy chat once startup/authentication has succeeded.
+        if (!agy || scenario.trace) await capture(scenario).catch(e => scenario.pageErrors.push(reason(e)));
+      } finally { agyCommandTurn = undefined; save(); }
 
       if (provider === "muse" && name === "workflow") {
         const delivery = { name: "delivery prompt", result: "PASS", pageErrors: [], trace: scenario.trace };
@@ -352,29 +401,46 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
     if (provider !== "muse") report.scenarios.push({ name: "delivery prompt", result: "N/A", reason: "Muse-specific admission regression", pageErrors: [] });
   } catch (error) {
     failure ??= error;
-    report.scenarios.push({ name: "desktop setup", result: "FAIL", reason: String(error.message), pageErrors: [...pageErrors] });
+    report.scenarios.push({ name: "desktop setup", result: "FAIL", reason: reason(error), pageErrors: [...pageErrors] });
   } finally {
     if (app) {
       try {
         const cleanup = await closeDesktop(app, proc, { budgetMs: cleanupMs, provider,
-          record: (direction, message) => fs.appendFileSync(path.join(output, "desktop-wire.jsonl"), JSON.stringify({ at: new Date().toISOString(), direction, message }) + "\n") });
+          record: (direction, message) => fs.appendFileSync(path.join(output, "desktop-wire.jsonl"),
+            JSON.stringify({ at: new Date().toISOString(), direction, message }) + "\n") });
         report.cleanup = cleanup;
         report.scenarios.push(cleanup);
         if (cleanup.result === "FAIL") throw new Error(cleanup.reason);
       } catch (error) {
         failure ??= error;
-        if (!report.cleanup) report.scenarios.push({ name: "cleanup", result: "FAIL", reason: String(error.message), pageErrors: [] });
+        if (!report.cleanup) report.scenarios.push({ name: "cleanup", result: "FAIL", reason: reason(error), pageErrors: [] });
         try { if (proc && proc.exitCode === null && proc.signalCode === null) {
           if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { windowsHide: true, timeout: 10_000 });
           else proc.kill("SIGKILL");
-        } } catch (killError) { report.scenarios.push({ name: "process cleanup", result: "FAIL", reason: String(killError.message), pageErrors: [] }); }
+        } } catch (killError) { report.scenarios.push({ name: "process cleanup", result: "FAIL", reason: reason(killError), pageErrors: [] }); }
+      }
+    }
+    if (agy) {
+      try {
+        const { removeAgyConversation } = require("../out/agy-backend.js");
+        const events = readEvents();
+        const requests = new Set(events.filter(e => e.direction === "send" && e.provider === "agy" && e.message.method === "session/new"
+          && typeof e.message.params?.cwd === "string" && !path.relative(workspace, e.message.params.cwd))
+          .map(e => `${e.clientId}:${e.message.id}`));
+        const sessions = new Set(events.filter(e => e.direction === "receive" && !e.message.method && requests.has(`${e.clientId}:${e.message.id}`))
+          .map(e => e.message.result?.sessionId).filter(Boolean));
+        for (const id of sessions) removeAgyConversation("cli", id, env);
+        report.limitations.push(`Best-effort cleanup invoked for ${sessions.size} desktop smoke conversation(s).`);
+      } catch (error) {
+        failure ??= error;
+        report.scenarios.push({ name: "conversation cleanup", result: "FAIL", reason: reason(error), pageErrors: [] });
       }
     }
     try {
       const relative = path.relative(fs.realpathSync(os.tmpdir()), scratch);
       assert(relative && !relative.startsWith("..") && !path.isAbsolute(relative) && path.basename(scratch).startsWith("grok-render-smoke-"), "refusing cleanup outside OS-temp render scratch");
       fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
-    } catch (error) { failure ??= error; report.scenarios.push({ name: "scratch cleanup", result: "FAIL", reason: String(error.message), pageErrors: [] }); }
+    } catch (error) { failure ??= error; report.scenarios.push({ name: "scratch cleanup", result: "FAIL", reason: reason(error), pageErrors: [] }); }
     report.scenarios = completeRenderScenarios(report.scenarios, provider, undefined, selectedScenario);
     save();
     console.log(renderReportMarkdown(report));
@@ -389,7 +455,7 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const provider = process.argv.slice(2).find(arg => arg.startsWith("--provider="))?.slice(11);
-  assert(provider, "usage: npm run smoke:render -- --provider=grok|codex|claude|muse");
+  assert(provider, "usage: npm run smoke:render -- --provider=grok|codex|claude|muse|agy");
   const parent = path.join(root, ".verification/acp-smoke"); fs.mkdirSync(parent, { recursive: true });
   const output = fs.mkdtempSync(path.join(parent, "render-"));
   const scenario = smokeScenario(process.argv.slice(2), ["plain reply", "subagent", "workflow", ...STOP_SCENARIOS]);

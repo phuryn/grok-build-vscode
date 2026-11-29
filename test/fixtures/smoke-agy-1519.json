@@ -1,0 +1,447 @@
+{
+  "source": "Selected Antigravity 1.5.19 frames from research/agy-1519-probe.cjs. Scratch paths and free-form payloads are minimized.",
+  "initialize": {
+    "protocolVersion": 1,
+    "agentInfo": {
+      "name": "Antigravity ACP Server",
+      "version": "1.5.19"
+    },
+    "agentCapabilities": {
+      "loadSession": true,
+      "load_session": true,
+      "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "sessionCapabilities": {
+        "resume": {},
+        "close": {},
+        "load": {},
+        "list": {},
+        "additionalDirectories": {}
+      },
+      "session_capabilities": {
+        "resume": {},
+        "close": {},
+        "load": {},
+        "list": {},
+        "additionalDirectories": {}
+      },
+      "auth": {
+        "logout": {}
+      },
+      "_meta": {
+        "antigravity": {
+          "tier": true,
+          "systemPrompt": {
+            "append": true
+          }
+        }
+      }
+    },
+    "authMethods": [
+      {
+        "id": "oauth-personal"
+      },
+      {
+        "id": "oauth-business"
+      },
+      {
+        "id": "gemini-api-key"
+      },
+      {
+        "id": "agent-platform"
+      }
+    ]
+  },
+  "session": {
+    "configOptions": [
+      {
+        "id": "model",
+        "category": "model",
+        "currentValue": "gemini-4-neon",
+        "options": [
+          {
+            "value": "gemini-4-neon",
+            "name": "Gemini 4 Neon"
+          },
+          {
+            "value": "gemini-4-carbon",
+            "name": "Gemini 4 Carbon"
+          },
+          {
+            "value": "gemini-4-argon",
+            "name": "Gemini 4 Argon"
+          },
+          {
+            "value": "gemini-4-hydrogen",
+            "name": "Gemini 4 Hydrogen"
+          },
+          {
+            "value": "gemini-pro-orchestrator-neon",
+            "name": "Orchestrator (Neon)"
+          },
+          {
+            "value": "gemini-pro-orchestrator",
+            "name": "Orchestrator (Carbon)"
+          },
+          {
+            "value": "gemini-pro-orchestrator-argon",
+            "name": "Orchestrator (Argon)"
+          },
+          {
+            "value": "gemini-3.8-flash",
+            "name": "Gemini 3.8 Flash"
+          },
+          {
+            "value": "claude-opus-5-5",
+            "name": "Claude Opus 5.5"
+          },
+          {
+            "value": "claude-sonnet-5-5",
+            "name": "Claude Sonnet 5.5"
+          },
+          {
+            "value": "gpt-oss-120b-medium",
+            "name": "GPT-OSS 120B (Medium)"
+          }
+        ]
+      },
+      {
+        "id": "thought_level",
+        "category": "thought_level",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Extra"
+          }
+        ]
+      },
+      {
+        "id": "mode",
+        "category": "mode",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default"
+          },
+          {
+            "value": "accept-edits",
+            "name": "Accept edits"
+          },
+          {
+            "value": "auto",
+            "name": "Auto"
+          },
+          {
+            "value": "plan",
+            "name": "Plan"
+          }
+        ]
+      }
+    ],
+    "models": {
+      "availableModels": [
+        {
+          "modelId": "gemini-4-neon-high"
+        },
+        {
+          "modelId": "gemini-4-neon-xhigh"
+        },
+        {
+          "modelId": "gemini-4-neon-medium"
+        },
+        {
+          "modelId": "gemini-4-neon-low"
+        },
+        {
+          "modelId": "gemini-4-carbon-medium"
+        },
+        {
+          "modelId": "gemini-4-carbon-high"
+        },
+        {
+          "modelId": "gemini-4-carbon-low"
+        },
+        {
+          "modelId": "gemini-4-argon-medium"
+        },
+        {
+          "modelId": "gemini-4-argon-high"
+        },
+        {
+          "modelId": "gemini-4-argon-low"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-high"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-xhigh"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-medium"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-low"
+        },
+        {
+          "modelId": "gemini-pro-orchestrator-neon"
+        },
+        {
+          "modelId": "gemini-pro-orchestrator"
+        },
+        {
+          "modelId": "gemini-pro-orchestrator-argon"
+        },
+        {
+          "modelId": "gemini-3.8-flash-high"
+        },
+        {
+          "modelId": "gemini-3.8-flash-medium"
+        },
+        {
+          "modelId": "gemini-3.8-flash-low"
+        },
+        {
+          "modelId": "claude-opus-5-5-low"
+        },
+        {
+          "modelId": "claude-opus-5-5-medium"
+        },
+        {
+          "modelId": "claude-opus-5-5-high"
+        },
+        {
+          "modelId": "claude-sonnet-5-5-low"
+        },
+        {
+          "modelId": "claude-sonnet-5-5-medium"
+        },
+        {
+          "modelId": "claude-sonnet-5-5-high"
+        },
+        {
+          "modelId": "gpt-oss-120b-medium"
+        }
+      ]
+    },
+    "_meta": {
+      "antigravity": {}
+    }
+  },
+  "afterModel": {
+    "configOptions": [
+      {
+        "id": "model",
+        "category": "model",
+        "currentValue": "gemini-3.8-flash",
+        "options": [
+          {
+            "value": "gemini-3.8-flash",
+            "name": "Gemini 3.8 Flash"
+          }
+        ]
+      },
+      {
+        "id": "thought_level",
+        "category": "thought_level",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
+        ]
+      }
+    ]
+  },
+  "commands": {
+    "sessionUpdate": "available_commands_update",
+    "availableCommands": [
+      {
+        "name": "compact",
+        "description": "Compact the conversation now (summarize history to free up the context window)."
+      },
+      {
+        "name": "probe-proj",
+        "description": "Probe project skill for discovery checks."
+      }
+    ]
+  },
+  "readUpdates": [
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_9997951168086333051",
+      "name": "read_file",
+      "kind": "read",
+      "status": "in_progress",
+      "title": "File notes.txt",
+      "rawInput": {
+        "Path": "C:/scratch/notes.txt"
+      },
+      "locations": [
+        {
+          "path": "C:/scratch/notes.txt"
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_9997951168086333051",
+      "name": "read_file",
+      "kind": "read",
+      "status": "completed",
+      "title": "File /C:/scratch/notes.txt",
+      "rawInput": {
+        "Path": "C:/scratch/notes.txt"
+      },
+      "locations": [
+        {
+          "path": "/C:/scratch/notes.txt"
+        }
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_2452243290396131510",
+      "name": "invoke_subagent",
+      "kind": "other",
+      "status": "in_progress",
+      "title": "Run invoke_subagent",
+      "rawInput": {
+        "Model": "inherit",
+        "Prompt": "Use the scratch tool, then reply ok.",
+        "Role": "Probe Subagent",
+        "TypeName": "self"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_2452243290396131510",
+      "name": "invoke_subagent",
+      "kind": "other",
+      "status": "completed",
+      "title": "Run invoke_subagent",
+      "rawInput": {
+        "Model": "inherit",
+        "Prompt": "Use the scratch tool, then reply ok.",
+        "Role": "Probe Subagent",
+        "TypeName": "self"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "10d67444-18de-45b6-9c96-1790abcdb578:call_8966296765085328117",
+      "name": "run_command",
+      "kind": "execute",
+      "status": "pending",
+      "title": "Run command",
+      "rawInput": {
+        "CommandLine": "Write-Output probe-subagent"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "10d67444-18de-45b6-9c96-1790abcdb578:call_8966296765085328117",
+      "name": "run_command",
+      "kind": "execute",
+      "status": "in_progress",
+      "title": "Run command",
+      "rawInput": {
+        "CommandLine": "Write-Output probe-subagent"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "10d67444-18de-45b6-9c96-1790abcdb578:call_8966296765085328117",
+      "name": "run_command",
+      "kind": "execute",
+      "status": "completed",
+      "title": "Run command",
+      "rawInput": {
+        "CommandLine": "Write-Output probe-subagent"
+      }
+    }
+  ],
+  "writeRequest": {
+    "jsonrpc": "2.0",
+    "method": "session/request_permission",
+    "params": {
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "deny",
+          "name": "Deny",
+          "kind": "reject_once"
+        }
+      ],
+      "toolCall": {
+        "toolCallId": "call_4179030688021620290",
+        "name": "write_file",
+        "kind": "edit",
+        "title": "File probe-new.txt",
+        "rawInput": {
+          "Path": "C:/scratch/permission-write.txt"
+        }
+      }
+    },
+    "id": "2"
+  },
+  "notificationKinds": [
+    "available_commands_update",
+    "usage_update",
+    "config_option_update",
+    "session_info_update",
+    "agent_thought_chunk",
+    "tool_call",
+    "tool_call_update",
+    "agent_message_chunk",
+    "user_message_chunk"
+  ],
+  "completedWrite": {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "call_4179030688021620290",
+    "name": "write_file",
+    "kind": "edit",
+    "status": "completed",
+    "rawInput": {
+      "Path": "C:/scratch/permission-write.txt"
+    },
+    "content": [
+      {
+        "type": "diff",
+        "path": "/C:/scratch/permission-write.txt",
+        "newText": "probe new\n"
+      }
+    ]
+  }
+}

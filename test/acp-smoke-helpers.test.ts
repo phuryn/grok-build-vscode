@@ -3,14 +3,21 @@ import { normalizeCodexPermissionParams, normalizeCodexUpdate } from "../src/cod
 import { CodexBackend } from "../src/codex-backend";
 import { ClaudeBackend } from "../src/claude-backend";
 import { MuseBackend } from "../src/muse-backend";
+import { AgyBackend } from "../src/agy-backend";
+import { adapterCompactSignal } from "../src/acp-dispatch";
+import { agyCredentialEnv } from "../src/agy-auth";
+import { join } from "node:path";
 import { grokBackend } from "../src/grok-backend";
 import { parseRunProgressUpdate } from "../src/run-progress";
 import claudeWorkflow from "./fixtures/claude-async-workflow.json";
 import claudeBackground from "./fixtures/claude-background-subagent.json";
 import liveCatalogs from "./fixtures/smoke-live-catalogs.json";
 import grokCapture from "./fixtures/smoke-grok-capture.json";
+import agyCapture from "./fixtures/smoke-agy-1519.json";
 // @ts-expect-error Standalone release script intentionally has no declaration file.
 import { selectGrokLaneModel } from "../scripts/acp-smoke.mjs";
+// @ts-expect-error Standalone release script intentionally has no declaration file.
+import { agySmokeEnv, agySmokeCommand, agyCommandApproval, agyWriteApproval, matchesCliVersion, selectAgySmokeEffort, checkAgySkill, checkAgyRead, checkAgyWriteDiff, checkAgySubagent, checkAgyCommandCompletion, checkAgyCompact } from "../scripts/acp-smoke.mjs";
 const { isSubagentToolCall } = require("../media/webview-helpers.js");
 // The entry guard makes this import pure: npm test never starts a real CLI.
 // @ts-expect-error Standalone release script intentionally has no declaration file.
@@ -96,6 +103,139 @@ function framesFor(backend: any, updates: any[], seedBackend: any = backend) {
       seedWorkflow: parseRunProgressUpdate(seed) });
   });
 }
+
+describe("Antigravity release smoke on 1.5.19 frames", () => {
+  it("recognizes the native bare version and launches ACP with the default profile", () => {
+    expect(matchesCliVersion("agy", agyCapture.initialize.agentInfo.version + "\r\n")).toBe(true);
+    for (const invalid of ["agy 1.5.19", "1.5", "1.5.19\nmore output"]) expect(matchesCliVersion("agy", invalid)).toBe(false);
+    expect(matchesCliVersion("codex", "codex-cli 1.5.19")).toBe(true);
+    expect(matchesCliVersion("codex", "1.5.19")).toBe(false);
+    const env = agySmokeEnv({ HOME: "/real-home", GEMINI_HOME: "/real-profile", GemINi_Api_KEY: "fake-key",
+      GOOGLE_API_KEY: "another-fake-key", AGY_CLI_DISABLE_AUTO_UPDATE: "0" }, agyCredentialEnv);
+    const cliPath = join(process.cwd(), "agy.exe");
+    expect(new AgyBackend().spawn({ cliPath, cwd: process.cwd(), env })).toEqual({
+      command: cliPath, args: ["acp"], shell: false,
+      env: { HOME: "/real-home", GEMINI_HOME: "/real-profile", AGY_CLI_DISABLE_AUTO_UPDATE: "1", BROWSER: "none" },
+    });
+  });
+
+  it("chooses the advertised economy family and uses the post-switch thought-level menu", () => {
+    const backend = new AgyBackend();
+    const session = backend.normalizeSessionResponse(agyCapture.session);
+    expect(selectSmokeModel(session, undefined, { requireEconomy: true })).toMatchObject({ modelId: "gemini-3.8-flash" });
+    expect(selectSmokeModel(session, "gemini-4-neon", { requireEconomy: true })).toMatchObject({ modelId: "gemini-4-neon" });
+    expect(() => selectSmokeModel(session, "gemini-3.8-flash-low", { requireEconomy: true })).toThrow(/not in the advertised/);
+    const costly = { models: { availableModels: [{ modelId: "gemini-pro" }] } };
+    expect(() => selectSmokeModel(costly, undefined, { requireEconomy: true })).toThrow(/no recognizable economy/);
+    expect(backend.configState(agyCapture.afterModel, {})).toMatchObject({ modelId: "gemini-3.8-flash", reasoningEffort: "high" });
+    expect(selectAgySmokeEffort(agyCapture.afterModel)).toBe("low");
+    expect(selectAgySmokeEffort(agyCapture.afterModel, "low")).toBe("low");
+    expect(() => selectAgySmokeEffort(agyCapture.afterModel, "ultra")).toThrow(/not advertised/);
+    expect(() => selectAgySmokeEffort({ configOptions: [] }, "low")).toThrow(/did not advertise/);
+    expect(backend.setModel("scratch", "gemini-3.8-flash")).toMatchObject({
+      method: "session/set_config_option", params: { configId: "model", value: "gemini-3.8-flash" },
+    });
+    expect(backend.setReasoningEffort("scratch", "gemini-3.8-flash", "low")).toMatchObject({
+      method: "session/set_config_option", params: { configId: "thought_level", value: "low" },
+    });
+  });
+
+  it("requires the project skill on the wire and once in the backend's normalized menu", () => {
+    const name = "probe-proj", description = "Probe project skill for discovery checks.";
+    const raw = agyCapture.commands;
+    const { update } = new AgyBackend().normalizeUpdate(raw, undefined);
+    expect(checkAgySkill({ raw, update }, name, description)).toContain("valid normalized menu row");
+    expect(update.availableCommands.find((c: any) => c.name === "compact")._meta).toEqual({ "afk/compact": true });
+    const skill = update.availableCommands.find((c: any) => c.name === name);
+    for (const availableCommands of [[], [skill, skill], [{ ...skill, description: "" }], [{ ...skill, input: { hint: 1 } }]]) {
+      expect(() => checkAgySkill({ raw, update: { ...update, availableCommands } }, name, description)).toThrow();
+    }
+    expect(() => checkAgySkill({ raw: { ...raw, availableCommands: [] }, update }, name, description)).toThrow();
+  });
+
+  it("checks a named read, Path, and the completed Windows location against the normalizer", () => {
+    const frames = framesFor(new AgyBackend(), agyCapture.readUpdates.map(raw => ({ raw })));
+    expect(checkAgyRead(frames, "C:/scratch/notes.txt", true)).toContain("Path and locations normalized");
+    frames[1].update.locations[0].path = frames[1].raw.locations[0].path;
+    expect(() => checkAgyRead(frames, "C:/scratch/notes.txt", true)).toThrow(/not normalized/);
+    const write = framesFor(new AgyBackend(), [{ raw: agyCapture.completedWrite }]);
+    expect(() => checkAgyWriteDiff(write, "C:/scratch/permission-write.txt")).not.toThrow();
+    write[0].update.content[0].path = "C:/another-file.txt";
+    expect(() => checkAgyWriteDiff(write, "C:/scratch/permission-write.txt")).toThrow(/diff path/);
+  });
+
+  it.each([
+    ["win32", "Write-Output afk-acp-smoke"],
+    ["linux", "echo afk-acp-smoke"],
+  ])("only approves the fixed %s command once in the prompt's session", (platform, command) => {
+    expect(agySmokeCommand(platform)).toBe(command);
+    const child = agyCapture.calls.find(c => c.name === "run_command")!;
+    const toolCall = { ...child, rawInput: { CommandLine: command } };
+    const once = { kind: "allow_once", optionId: "allow", name: "Allow" };
+    const always = { kind: "allow_always", optionId: "always", name: "Always allow" };
+    const params = { toolCall, sessionId: "parent", options: [always, once] };
+    expect(agyCommandApproval(params, "parent", platform)).toBe(once);
+    expect(agyCommandApproval(new AgyBackend().normalizePermissionParams(params), "parent", platform)).toBe(once);
+    expect(agyCommandApproval(params, "other", platform)).toBeUndefined();
+    expect(agyCommandApproval(params, undefined, platform)).toBeUndefined();
+    expect(agyCommandApproval({ ...params, options: [always] }, "parent", platform)).toBeUndefined();
+    for (const invalid of [
+      { ...toolCall, kind: "edit" },
+      { ...toolCall, name: "other_command" },
+      { ...toolCall, rawInput: { CommandLine: command + " && echo extra" } },
+      { ...toolCall, rawInput: { CommandLine: command, command: "echo extra" } },
+    ]) expect(agyCommandApproval({ ...params, toolCall: invalid }, "parent", platform)).toBeUndefined();
+  });
+
+  it("requires a completed normalized command on the approved call ID", () => {
+    const command = agySmokeCommand();
+    const rawFrames = agyCapture.calls.filter(c => c.name === "run_command")
+      .map(raw => ({ raw: { ...raw, rawInput: { CommandLine: command } } }));
+    const frames = framesFor(new AgyBackend(), rawFrames);
+    const id = rawFrames[0].raw.toolCallId;
+    expect(() => checkAgyCommandCompletion(frames, "parent", id)).not.toThrow();
+    expect(() => checkAgyCommandCompletion(frames, "parent", id + "-other")).toThrow(/did not complete/);
+    expect(() => checkAgyCommandCompletion(frames.slice(0, -1), "parent", id)).toThrow(/did not complete/);
+  });
+
+  it("passes agy 1.5.19 compact admission with increasing usage and no completion signal", () => {
+    const result = { stopReason: "end_turn" };
+    const usage = { sessionUpdate: "usage_update", used: 18071 };
+    const detail = checkAgyCompact(result, [usage], 16534, "1.5.19", adapterCompactSignal);
+    expect(detail).toContain("16534 → 18071");
+    expect(detail).toContain("agy 1.5.19 sends no compaction signal over ACP");
+    expect(checkAgyCompact(result, [], undefined, "1.5.19", adapterCompactSignal)).toContain("not reported → not reported");
+    expect(() => checkAgyCompact({ stopReason: "cancelled" }, [], 16534, "1.5.19", adapterCompactSignal)).toThrow(/end_turn/);
+    expect(() => checkAgyCompact({ ...result, error: { message: "rejected" } }, [], 16534, "1.5.19", adapterCompactSignal)).toThrow(/error/);
+    const chunks = ["Compacting ", "failed"].map(text => ({ sessionUpdate: "agent_message_chunk", content: { text } }));
+    expect(() => checkAgyCompact(result, [usage, ...chunks], 16534, "1.5.19", adapterCompactSignal)).toThrow(/compaction failed/);
+    const failed = { sessionUpdate: "tool_call_update", status: "failed", _meta: { contextCompaction: true } };
+    expect(() => checkAgyCompact(result, [failed], 16534, "1.5.19", adapterCompactSignal)).toThrow(/compaction failed/);
+  });
+
+  it("only allows one-shot writes to the designated scratch file in the smoke's permission turn", () => {
+    const raw = agyCapture.writeRequest.params;
+    const path = join(process.cwd(), "permission-write.txt");
+    const params = { ...raw, sessionId: "scratch", toolCall: { ...raw.toolCall, rawInput: { Path: path } } };
+    expect(agyWriteApproval(params, process.cwd(), "scratch")).toMatchObject({ kind: "allow_once" });
+    expect(agyWriteApproval(params, process.cwd(), undefined)).toBeUndefined();
+    expect(agyWriteApproval({ ...params, options: [{ kind: "allow_always", optionId: "always" }] }, process.cwd(), "scratch")).toBeUndefined();
+    expect(agyWriteApproval({ ...params, toolCall: { ...params.toolCall, rawInput: { Path: "../permission-write.txt" } } },
+      process.cwd(), "scratch")).toBeUndefined();
+  });
+
+  it("requires the named child tool stream on the normalized parent card", () => {
+    const backend = new AgyBackend();
+    const frames = framesFor(backend, agyCapture.calls.map(raw => ({ raw })));
+    const settled = backend.turnEnded("completed");
+    expect(checkAgySubagent(frames, "parent", isSubagentToolCall, settled)).toContain("named child tool frames");
+    expect(() => checkAgySubagent([], "parent", isSubagentToolCall, [])).toThrow(/model did not delegate/);
+    expect(() => checkAgySubagent(frames.slice(0, 2), "parent", isSubagentToolCall, settled)).toThrow(/no named child tool calls/);
+    expect(() => checkAgySubagent(frames, "parent", isSubagentToolCall, [])).toThrow(/did not settle/);
+    frames[2].childSessionId = undefined;
+    expect(() => checkAgySubagent(frames, "parent", isSubagentToolCall, settled)).toThrow(/did not route/);
+  });
+});
 
 it("Claude smoke accepts settled background, but requires a result when the card claims done", () => {
   const backend = new ClaudeBackend();

@@ -55,6 +55,11 @@ describe("page-driven desktop launch and disk facts", () => {
     const index = models.findIndex(m => m.modelId === "muse-spark-1.3-contributor");
     expect(modelRowIndex(rows, models[index], "muse")).toBe(index);
   });
+  it("matches agy's advertised label and ID in the real picker", () => {
+    const modelId = "gemini-3.8-flash";
+    const name = "Gemini 3.8 Flash";
+    expect(modelRowIndex([{ provider: "agy", name, title: modelId }], { modelId, name }, "agy")).toBe(0);
+  });
   it("requires fresh unsolicited text after successful workflow and launch completion", () => {
     const done = { direction: "host-to-webview", message: { type: "runProgress", update: { done: true } } };
     const events = [sent(), done, reply(), chunk(10000)];
@@ -69,11 +74,12 @@ describe("page-driven desktop launch and disk facts", () => {
 });
 
 describe("passive trace forwarding", () => {
-  function fixture(record = vi.fn()) {
+  function fixture(record = vi.fn(), agyRun = false) {
+    const hostLog = vi.fn();
     class Client {
-      provider = "codex"; sessionId = "s"; currentModelId = "gpt-6-luna"; currentReasoningEffort = "low";
+      provider = agyRun ? "agy" : "codex"; sessionId = "s"; currentModelId = "gpt-6-luna"; currentReasoningEffort = "low";
       availableModels = [{ modelId: "gpt-6-luna" }];
-      opts = { log: vi.fn() };
+      opts = { log: hostLog };
       backend = { normalizeUpdate: vi.fn((raw: any) => ({ update: raw })) };
       emit = vi.fn();
       start() { return "started"; }
@@ -86,8 +92,8 @@ describe("passive trace forwarding", () => {
       async setReasoningEffort() { return true; }
     }
     class Webview { postMessage(message: any) { return message; } }
-    installTrace({ AcpClient: Client, ElectronWebview: Webview }, record);
-    return { client: new Client(), webview: new Webview(), record };
+    installTrace({ AcpClient: Client, ElectronWebview: Webview }, record, { agyRun });
+    return { client: new Client(), webview: new Webview(), record, hostLog };
   }
   it("forwards originals, records post-ack facts, and never answers permissions", async () => {
     const { client, webview, record } = fixture();
@@ -104,6 +110,37 @@ describe("passive trace forwarding", () => {
     const raw = { sessionUpdate: "tool_call" };
     expect(client.handleSessionUpdate(raw)).toBe(raw);
     expect(client.backend.normalizeUpdate(raw)).toEqual({ update: raw });
+  });
+  it("records ordinary agy wire and webview text with narrow authentication and error-data exclusions", () => {
+    const { client, webview, record, hostLog } = fixture(vi.fn(), true);
+    client.start();
+    const secret = "synthetic credential";
+    client.opts.log(secret);
+    expect(hostLog).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+    for (const [id, result] of [[1, { result: { credential: secret } }], [2, { error: { code: -1, message: secret } }]] as const) {
+      const request = { jsonrpc: "2.0", id, method: "authenticate", params: { credential: secret } };
+      expect(client.writeLine(request)).toBe(request);
+      expect(record).toHaveBeenLastCalledWith("send", { jsonrpc: "2.0", id, method: "authenticate" }, { provider: "agy", clientId: 1 });
+      const line = JSON.stringify({ jsonrpc: "2.0", id, ...result });
+      expect(client.onLine(line)).toBe(line);
+      expect(record).toHaveBeenLastCalledWith("receive", { jsonrpc: "2.0", id, requestMethod: "authenticate", success: id === 1 },
+        { provider: "agy", clientId: 1 });
+    }
+    const echoed = { type: "error", text: `Failed to start: ${secret}` };
+    expect(webview.postMessage(echoed)).toBe(echoed);
+    expect(record).toHaveBeenLastCalledWith("host-to-webview", { type: "error", text: "Antigravity authentication failed." }, {});
+    const onboarding = { type: "onboarding", provider: "agy", device: { status: "waiting", url: secret } };
+    expect(webview.postMessage(onboarding)).toBe(onboarding);
+    expect(record).toHaveBeenLastCalledWith("host-to-webview", { ...onboarding, device: { status: "waiting" } }, {});
+    const permission = { type: "permissionRequest", req: { toolCall: { rawInput: { CommandLine: "Write-Output afk-acp-smoke" } } } };
+    expect(webview.postMessage(permission)).toBe(permission);
+    expect(record).toHaveBeenLastCalledWith("host-to-webview", permission, {});
+    const failure = { id: 3, error: { code: -32000, message: "quota exceeded", data: { credential: secret } } };
+    const line = JSON.stringify(failure);
+    expect(client.onLine(line)).toBe(line);
+    expect(record).toHaveBeenLastCalledWith("receive", { id: 3, error: { code: -32000, message: "quota exceeded" } }, { provider: "agy", clientId: 1 });
+    expect(JSON.stringify(record.mock.calls)).not.toContain(secret);
   });
   it("propagates rejected operations and trace write faults, with no false acknowledgement", async () => {
     const { client, record } = fixture();

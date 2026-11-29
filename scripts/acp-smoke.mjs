@@ -1,4 +1,4 @@
-// Live ACP smoke against the REAL Codex, Claude and Muse adapters and user CLIs.
+// Live ACP smoke against the real Codex, Claude, Muse and Antigravity CLIs.
 //
 // DELIBERATELY NOT in `npm test`: this needs real credentials and the network,
 // can fail for reasons unrelated to the product, and spends model credits.
@@ -7,7 +7,6 @@
 // No fixture fallback — a green run against a fake would be worse than no run.
 //
 // Run: npm run smoke:acp [-- --provider=codex|claude|muse|agy]
-// Antigravity (agy) is opt-in only and runs its own checks: see agy-smoke.mjs.
 // Optional: CODEX_CLI_PATH / CLAUDE_CLI_PATH / MUSE_CLI_PATH (existing user CLI),
 // ACP_SMOKE_<PROVIDER>_MODEL (must be advertised), ACP_SMOKE_<PROVIDER>_EFFORT
 // (must be advertised; default the lowest),
@@ -26,6 +25,7 @@ import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { smokeOutcome, hasClaudeAgentReceipt } from "./smoke-render-report.mjs";
+import { agyWireEvidence } from "./smoke-desktop-trace.cjs";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,6 +38,16 @@ export function permissionSmokeNotApplicable(provider) {
 }
 
 export const SUBAGENT_PROMPT = "This is a delegation plumbing test. You MUST actually invoke your subagent/Agent tool exactly once, even though the task is trivial; answering yourself does not test it. Its only job: reply with the single word ok. Wait for the child to finish, then tell me what it said. Keep it minimal and do nothing else. Use the cheapest available model and lowest supported reasoning effort for the subagent.";
+export function agySmokeCommand(platform = process.platform) {
+  return `${platform === "win32" ? "Write-Output" : "echo"} afk-acp-smoke`;
+}
+
+export function agySubagentPrompt() {
+  return `Use your invoke_subagent tool to start exactly one subagent. Its whole task: run the shell command \`${agySmokeCommand()}\` and report what it printed. Do not run the command yourself. When the subagent is done, reply with its report.`;
+}
+const AGY_SKILL = "afk-release-smoke";
+const AGY_SKILL_DESCRIPTION = "A project skill for the ACP release smoke.";
+const AGY_WRITE_FILE = "permission-write.txt";
 export const WORKFLOW_PROMPT = "This is a workflow plumbing test. You MUST actually invoke your workflow tool, even though the task is trivial; answering yourself or launching ordinary subagents does not test it. Run exactly 2 steps, one agent per step. Step one: reply with the single word one. Step two: reply with the single word two. Declare both steps in the script's metadata before starting, wait for completion and report the result. Keep it minimal and do nothing else. Use the cheapest available model and lowest supported reasoning effort for both agents.";
 export const STOP_SCENARIOS = ["stop workflow", "stop subagent"];
 // Grok 1.0.41+ rejects an explicit per-agent model ("Explicit subagent model selection is unavailable for
@@ -51,7 +61,7 @@ export function inconclusive(code, message) {
 }
 
 /** Catalogs currently expose names/tiers, not comparable prices. Never invent an ID. */
-export function selectSmokeModel(response, override) {
+export function selectSmokeModel(response, override, { requireEconomy = false } = {}) {
   const models = response?.models?.availableModels?.filter(m => nonempty(m?.modelId)) ?? [];
   assert(models.length, "session advertised no models");
   const rank = (m) => {
@@ -71,17 +81,17 @@ export function selectSmokeModel(response, override) {
   // (including consent) rather than inventing a price order or opting it into
   // contributor data use.
   const sameSparkFamily = candidates.length > 0 && candidates.every(m => /^muse-[a-z]+-\d+(?:\.\d+)*(?:-contributor)?$/.test(m.modelId));
-  const currentSpark = sameSparkFamily && candidates.find(m => m.modelId === response.models.currentModelId);
+  const currentSpark = !requireEconomy && sameSparkFamily && candidates.find(m => m.modelId === response.models.currentModelId);
   const model = override ? models.find(m => m.modelId === override) : currentSpark || ordered[0];
   assert(model, `model override is not in the advertised catalog: ${override}`);
-  assert(override || currentSpark || candidates.length === 1 || Number.isFinite(rank(model)),
+  assert(override || currentSpark || (!requireEconomy && candidates.length === 1) || Number.isFinite(rank(model)),
     "catalog has no recognizable economy tier or prices; set ACP_SMOKE_<PROVIDER>_MODEL to the cheapest advertised ID (see wire evidence)");
   assert(override || currentSpark || ordered.filter(m => rank(m) === rank(model)).length === 1,
     "catalog has tied economy tiers without prices; set ACP_SMOKE_<PROVIDER>_MODEL to the cheapest advertised ID (see wire evidence)");
   const effort = lowestSmokeEffort(model);
   return { modelId: model.modelId, effort, basis: override ? "env override" : currentSpark
     ? "account-selected Spark variant; catalog supplies no prices or economy tiers, cheapest is unproven"
-    : candidates.length === 1
+    : candidates.length === 1 && !requireEconomy
     ? "only advertised concrete model" : "economy tier from advertised names/descriptions; catalog supplies no prices" };
 }
 
@@ -97,7 +107,7 @@ export function selectGrokLaneModel(session, override, composerOnly = false) {
 /** Use the POST-switch menu: Claude removes effort entirely when Haiku is selected. */
 export function selectSmokeEffort(response, model, override) {
   if (!Array.isArray(response?.configOptions)) return { effort: lowestSmokeEffort(model, override) };
-  const options = response.configOptions.filter(o => o.category === "thought_level" || ["effort", "reasoning_effort"].includes(o.id));
+  const options = response.configOptions.filter(o => o.category === "thought_level" || ["thought_level", "effort", "reasoning_effort"].includes(o.id));
   assert(options.length <= 1, "ambiguous reasoning config options");
   if (!options.length) return { effort: undefined };
   const option = options[0];
@@ -139,7 +149,7 @@ export function lowestSmokeEffort(model, override) {
     assert(offered.includes(override), `effort override is not advertised: ${override} (offered: ${offered.join(", ")})`);
     return override;
   }
-  const effort = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].find(e => offered.includes(e));
+  const effort = ["none", "minimal", "low", "medium", "high", "xhigh", "extra_high", "max", "ultra"].find(e => offered.includes(e));
   assert(effort, `unrecognized effort menu: ${offered.join(", ")}`);
   return effort;
 }
@@ -152,7 +162,66 @@ export function delegationAttempted(frames, kind) {
     : raw?.sessionUpdate?.startsWith("subagent_") || raw?._meta?.["muse/subagent"] === true || raw?._meta?.claudeCode?.subagent === true
       || raw?._meta?.claudeCode?.toolName === "Agent" || raw?._meta?.codex?.subagent
       || (["tool_call", "tool_call_update"].includes(raw?.sessionUpdate)
-        && (raw.kind === "subagent" || /^(Agent|spawn_subagent|Start subagent\b.*)$/i.test(raw.title ?? ""))));
+        && (raw.kind === "subagent" || raw.name === "invoke_subagent" || /^(Agent|spawn_subagent|Start subagent\b.*)$/i.test(raw.title ?? ""))));
+}
+
+export function matchesCliVersion(provider, version) {
+  return provider === "agy" ? /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version.trim()) : new RegExp(provider, "i").test(version);
+}
+
+export function agySmokeEnv(env, credentialEnv) {
+  const clean = credentialEnv(env);
+  for (const key of Object.keys(clean)) {
+    if (/^(GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|AGY_CLI_DISABLE_AUTO_UPDATE|BROWSER)$/i.test(key)) delete clean[key];
+  }
+  return { ...clean, AGY_CLI_DISABLE_AUTO_UPDATE: "1", BROWSER: "none" };
+}
+
+export function selectAgySmokeEffort(response, override) {
+  assert(Array.isArray(response?.configOptions), "agy did not return native config options");
+  const choice = selectSmokeEffort(response, undefined, override);
+  assert(!override || choice.effort === override, "agy did not advertise the requested thought level");
+  return choice.effort;
+}
+
+export function checkAgySkill(frame, name, description) {
+  assert.equal(frame?.raw?.sessionUpdate, "available_commands_update", "agy sent no command catalog");
+  assert.equal(frame.update?.sessionUpdate, "available_commands_update", "agy normalizer lost the command catalog");
+  for (const catalog of [frame.raw, frame.update]) {
+    assert(Array.isArray(catalog.availableCommands), "malformed agy command catalog");
+    const skill = catalog.availableCommands.filter(command => command?.name === name);
+    assert.equal(skill.length, 1, "expected a unique project skill in the agy command menu");
+    assert.equal(skill[0].description, description, "agy project skill menu row lost its description");
+    assert(skill[0].input === undefined || skill[0].input === null || typeof skill[0].input?.hint === "string",
+      "malformed agy skill command input");
+  }
+  return "agy advertised the scratch project skill once, with a valid normalized menu row";
+}
+
+export const agyChildCall = id => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:call_/i.test(id);
+
+export function checkAgySubagent(frames, sessionId, isSubagentToolCall, settle) {
+  const own = frames.filter(f => f.sessionId === sessionId);
+  const launches = own.filter(f => f.raw?.sessionUpdate === "tool_call" && f.raw.name === "invoke_subagent");
+  if (!launches.length && !delegationAttempted(own, "subagent") && !own.some(f => isSubagentToolCall(f.update))) {
+    throw inconclusive("MODEL_DID_NOT_DELEGATE", "model did not delegate; no subagent launch observed (no retry)");
+  }
+  assert.equal(launches.length, 1, "expected one named invoke_subagent launch");
+  const { raw, update, childSessionId } = launches[0];
+  assert(isSubagentToolCall(update) && childSessionId === undefined && nonempty(update.child_session_id),
+    "invoke_subagent did not create a parent card with a child stream");
+  assert(nonempty(raw.rawInput?.Role) && nonempty(raw.rawInput?.Prompt) && nonempty(raw.rawInput?.TypeName),
+    "invoke_subagent lacks the 1.5.19 flat arguments");
+  assert(update.rawInput?.description === raw.rawInput.Role && update.rawInput?.prompt === raw.rawInput.Prompt
+    && update.rawInput?.subagent_type === raw.rawInput.TypeName, "flat launch arguments did not normalize into card fields");
+  assert(settle.some(u => u.toolCallId === raw.toolCallId && u.status === "completed"), "agy did not settle the card at turn end");
+  const child = own.filter(f => agyChildCall(f.raw?.toolCallId));
+  if (!child.length) throw inconclusive("NOT_OBSERVED", "agy delegated but emitted no named child tool calls");
+  assert(child.every(f => f.update?.toolCallId === f.raw.toolCallId && f.childSessionId === update.child_session_id),
+    "named child tool call did not route to its card");
+  assert(child.some(f => f.raw.sessionUpdate === "tool_call") && child.some(f => f.update.status === "completed"),
+    "agy child stream lacks a launch or completed tool call");
+  return `one settled subagent card; ${child.length} named child tool frames routed to its stream`;
 }
 
 /** Consume normalized parent cards and only the child stream belonging to that card. */
@@ -281,7 +350,7 @@ export function approvalOption(params) {
     ?? options.find((o) => o?.kind === "allow_always" && nonempty(o.optionId));
 }
 
-export function checkPermission(raw, normalized, sessionId, selectedId) {
+export function checkPermission(raw, normalized, sessionId, selectedId, expectedInput = raw.toolCall?.rawInput) {
   assert.equal(raw.sessionId, sessionId, "permission sessionId does not match the prompt");
   assert.equal(normalized.sessionId, sessionId, "normalization lost permission sessionId");
   assert(nonempty(raw.toolCall?.toolCallId), "permission lacks toolCall.toolCallId");
@@ -294,7 +363,7 @@ export function checkPermission(raw, normalized, sessionId, selectedId) {
   }
   assert(normalized.options?.some((o) => o.optionId === selectedId), "normalization lost the selected approval option");
   assert.deepEqual(normalized._meta, raw._meta, "normalization lost permission metadata");
-  assert.deepEqual(normalized.toolCall.rawInput, raw.toolCall.rawInput, "normalization lost tool input");
+  assert.deepEqual(normalized.toolCall.rawInput, expectedInput, "normalization lost tool input");
 }
 
 export function checkTools(updates, normalize, expectedFile) {
@@ -378,9 +447,87 @@ function scratchPath(base, target, writing = false) {
   return resolved;
 }
 
+export function agyWriteApproval(params, cwd, sessionId) {
+  const call = params?.toolCall;
+  if (!nonempty(sessionId) || params?.sessionId !== sessionId || call?.name !== "write_file" || call.kind !== "edit") return undefined;
+  const target = call.rawInput?.Path;
+  try {
+    if (path.relative(path.join(cwd, AGY_WRITE_FILE), scratchPath(cwd, target, true))) return undefined;
+  } catch { return undefined; }
+  return agyOnceOption(params.options);
+}
+
+function agyOnceOption(options) {
+  return Array.isArray(options) ? options.find(option => option?.kind === "allow_once" && nonempty(option.optionId)) : undefined;
+}
+
+export function agyCommandApproval(params, sessionId, platform = process.platform) {
+  const call = params?.toolCall;
+  const command = agySmokeCommand(platform);
+  if (!nonempty(sessionId) || params?.sessionId !== sessionId || call?.name !== "run_command" || call.kind !== "execute"
+    || call.rawInput?.CommandLine !== command || (call.rawInput.command !== undefined && call.rawInput.command !== command)) return undefined;
+  return agyOnceOption(params.options);
+}
+
+export function checkAgyCommandCompletion(frames, sessionId, toolCallId) {
+  const command = agySmokeCommand();
+  const frame = frames.find(f => f.sessionId === sessionId && f.raw?.toolCallId === toolCallId
+    && f.raw?.name === "run_command" && f.raw.status === "completed" && f.raw.rawInput?.CommandLine === command
+    && f.update?.toolCallId === toolCallId && f.update.tool === "run_command"
+    && f.update.status === "completed" && f.update.rawInput?.command === command);
+  assert(frame, `approved agy command ${toolCallId} did not complete with a normalized command update`);
+}
+
+export function checkAgyCompact(result, frames, before, version, compactSignal) {
+  assert(!result?.error, "agy /compact returned an error");
+  assert.equal(result?.stopReason, "end_turn", "agy /compact did not finish with end_turn");
+  const prose = frames.filter(u => u?.sessionUpdate === "agent_message_chunk").map(u => u.content?.text).join("");
+  const signals = [...frames.map(compactSignal), compactSignal(prose)];
+  assert(!signals.includes("failed"), "agy reported compaction failed");
+  const after = frames.findLast(u => u?.sessionUpdate === "usage_update" && Number.isFinite(u.used))?.used;
+  const note = signals.includes("completed") ? "agy reported compaction complete"
+    : version === "1.5.19" ? "agy 1.5.19 sends no compaction signal over ACP" : "no compaction signal was reported";
+  return `advertised /compact accepted and returned end_turn; context used: ${before ?? "not reported"} → ${after ?? "not reported"}; ${note}`;
+}
+
+export function checkAgyRead(frames, expectedFile, requireWindowsPath = false) {
+  const start = frames.find(f => f.raw?.sessionUpdate === "tool_call" && f.raw?.name === "read_file"
+    && nonempty(f.raw.rawInput?.Path) && !path.relative(expectedFile, f.raw.rawInput.Path));
+  assert(start, "read_file did not name the scratch file in Path");
+  const end = frames.find(f => f.raw?.toolCallId === start.raw.toolCallId && f.raw?.sessionUpdate === "tool_call_update" && f.raw.status === "completed");
+  assert.equal(end?.raw?.name, "read_file", "completed agy read lost its wire name");
+  for (const frame of [start, end]) {
+    assert.equal(frame.update?.tool, "view_file", "agy read did not normalize to view_file");
+    assert(nonempty(frame.raw.rawInput?.Path) && !path.relative(expectedFile, frame.raw.rawInput.Path),
+      "agy read lacks the scratch file in its native Path argument");
+    assert.equal(frame.update.rawInput?.file_path, frame.raw.rawInput.Path, "agy Path did not normalize to file_path");
+  }
+  const paths = end.raw.locations ?? [];
+  if (requireWindowsPath) assert(paths.some(location => /^\/[A-Za-z]:\//.test(location.path)), "agy 1.5.19 did not emit the recorded Windows location shape");
+  assert(paths.length, "completed agy read has no file location");
+  for (const [index, location] of paths.entries()) {
+    assert.equal(end.update.locations?.[index]?.path, location.path.replace(/^\/(?=[A-Za-z]:\/)/, ""), "agy read location was not normalized");
+  }
+  assert(end.update.locations.some(location => !path.relative(expectedFile, location.path)), "agy read location does not point to the scratch file");
+  return "read_file completed; Path and locations normalized for the scratch file";
+}
+
+export function checkAgyWriteDiff(frames, expectedFile) {
+  const end = frames.find(f => f.raw?.name === "write_file" && f.raw.status === "completed"
+    && nonempty(f.raw.rawInput?.Path) && !path.relative(expectedFile, f.raw.rawInput.Path));
+  assert(end?.update?.tool === "write_file" && end.update.status === "completed", "agy scratch write has no completed normalized tool update");
+  const rawDiff = end.raw.content?.find(block => block.type === "diff");
+  assert(rawDiff, "agy did not return a write diff");
+  const diff = end.update.content?.find(block => block.type === "diff");
+  assert(nonempty(diff?.path) && !path.relative(expectedFile, diff.path), "agy write diff path did not normalize to the scratch file");
+  assert(typeof rawDiff.newText === "string" && diff.newText === rawDiff.newText, "agy write diff lost the written text");
+}
+
 export class Peer {
   constructor(spec, cwd, evidence, rpcMs, turnMs, TerminalManager, backend, seedBackend, parseProgress) {
     this.cwd = cwd;
+    this.agy = backend.provider === "agy";
+    this.backend = backend;
     this.rpcMs = rpcMs;
     this.turnMs = turnMs;
     this.nextId = 0;
@@ -390,9 +537,14 @@ export class Peer {
     this.listeners = new Set();
     this.terminals = new TerminalManager();
     this.terminalIds = new Set();
+    const authIds = new Set();
     this.record = (direction, message) => {
       const event = { at: new Date().toISOString(), direction, message };
-      fs.appendFileSync(evidence, `${JSON.stringify(event)}\n`);
+      if (this.agy && (direction === "send" || direction === "receive")) {
+        if (direction === "send" && message.method === "authenticate") authIds.add(message.id);
+        const method = direction === "receive" && !message.method && authIds.has(message.id) ? "authenticate" : message.method;
+        fs.appendFileSync(evidence, `${JSON.stringify({ ...event, message: agyWireEvidence(message, method) })}\n`);
+      } else fs.appendFileSync(evidence, `${JSON.stringify(event)}\n`);
       this.events.push(event);
       return event;
     };
@@ -408,10 +560,14 @@ export class Peer {
     for (const [name, stream] of [["stdin", this.proc.stdin], ["stdout", this.proc.stdout], ["stderr", this.proc.stderr]]) {
       stream.on("error", (e) => this.fail(new Error(`adapter ${name}: ${e.message}`)));
     }
-    this.proc.stderr.on("data", (data) => this.record("stderr", data.toString()));
+    this.proc.stderr.on("data", (data) => { if (!this.agy) this.record("stderr", data.toString()); });
     this.load = async (sessionId) => {
       this.childReplay = await backend.prepareChildReplay?.(sessionId, cwd);
-      try { return await this.request("session/load", { sessionId, cwd, mcpServers: [] }); }
+      try {
+        const loaded = await this.request("session/load", { sessionId, cwd, mcpServers: [], ...(this.agy ? backend.sessionParams(cwd) : {}) });
+        if (this.agy) backend.turnEnded("completed");
+        return loaded;
+      }
       finally { this.childReplay = undefined; }
     };
     const recordUpdate = (sessionId, raw, meta) => {
@@ -453,7 +609,10 @@ export class Peer {
           const pending = this.pending.get(message.id);
           if (pending) {
             this.pending.delete(message.id);
-            if (message.error) pending.reject(new Error(`${pending.method}: ${JSON.stringify(message.error)}`));
+            if (message.error) {
+              const error = this.agy ? agyWireEvidence(message, pending.method).error : message.error;
+              pending.reject(new Error(error ? `${pending.method}: ${JSON.stringify(error)}` : "agy authenticate failed"));
+            }
             else if (Object.hasOwn(message, "result")) pending.resolve(message.result);
             else pending.reject(new Error(`${pending.method}: response lacks result/error`));
           }
@@ -511,11 +670,12 @@ export class Peer {
   async handleRequest({ method, params }) {
     if (["_x.ai/session_notification", "x.ai/session_notification", "_x.ai/session/update", "x.ai/session/update"].includes(method)) return {};
     if (method === "session/request_permission") {
-      const option = approvalOption(params);
+      const option = this.agy ? this.agyApprove?.(params) : approvalOption(params);
       // Even malformed permission requests receive an immediate response.
       return option ? { outcome: { outcome: "selected", optionId: option.optionId } }
         : { outcome: { outcome: "cancelled" } };
     }
+    assert(!this.agy, "agy owns its filesystem and terminal tools");
     if (method === "fs/read_text_file") {
       const content = fs.readFileSync(scratchPath(this.cwd, params.path), "utf8");
       const lines = content.split("\n");
@@ -545,10 +705,21 @@ export class Peer {
     throw new Error(`unsupported client request ${method}`);
   }
 
-  prompt(sessionId, text) {
+  prompt(sessionId, text, agyApprove) {
     const turn = { from: this.events.length, sessionId, settled: false };
+    if (agyApprove) this.agyApprove = agyApprove;
     turn.promise = this.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }, this.turnMs)
-      .finally(() => { turn.settled = true; });
+      .then(result => {
+        if (this.agy) turn.normalizedEnd = this.backend.turnEnded(result?.stopReason === "cancelled" ? "cancelled" : "completed");
+        return result;
+      }, error => {
+        if (this.agy) this.backend.turnEnded("failed");
+        throw error;
+      })
+      .finally(() => {
+        if (this.agyApprove === agyApprove) this.agyApprove = undefined;
+        turn.settled = true;
+      });
     turn.id = this.nextId;
     // Observation may fail before we await the prompt. Keep its rejection handled.
     void turn.promise.catch(() => {});
@@ -628,6 +799,7 @@ function resolveCli(provider, locate) {
   env[pathKey] = (env[pathKey] || "").split(path.delimiter)
     .filter((entry) => !/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(entry)).join(path.delimiter);
   const cli = locate({ env, configuredPath: process.env[`${provider.toUpperCase()}_CLI_PATH`] });
+  if (provider === "agy" && !cli) throw new Error("Install agy or put its executable on PATH. The desktop and direct smoke use the product locator.");
   if (!cli) throw new Error([
     `No real ${provider} CLI found.`,
     "This check exists to exercise the REAL agent, so it will not fall back to",
@@ -638,13 +810,14 @@ function resolveCli(provider, locate) {
   return cli;
 }
 
-function probeCli(cli, args, cwd) {
+function probeCli(cli, args, cwd, agyEnv) {
   const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(cli);
   // Only a discovered executable and these fixed probe arguments reach a shell.
   const command = shell ? `"${cli}"` : cli;
   assert(!shell || !/["%\r\n]/.test(cli), "CLI shim path cannot be safely quoted for cmd.exe");
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", timeout: 30_000, windowsHide: true, shell, stdio: ["ignore", "pipe", "pipe"] });
+  const result = spawnSync(command, args, { cwd, env: agyEnv, encoding: "utf8", timeout: 30_000, windowsHide: true, shell, stdio: ["ignore", "pipe", agyEnv ? "ignore" : "pipe"] });
   if (result.error || result.status !== 0) {
+    if (agyEnv) throw new Error("agy --version failed");
     throw new Error(`${args.join(" ")} probe failed (${result.error?.code ?? result.status}): ${String(result.stderr || result.stdout || result.error?.message).trim()}`);
   }
   // Codex login status uses stderr. Preserve that verdict instead of printing
@@ -680,6 +853,9 @@ async function main() {
   const { ClaudeBackend } = require("../out/claude-backend.js");
   const { MuseBackend } = require("../out/muse-backend.js");
   const { locateMuseCli } = require("../out/muse-cli-locator.js");
+  const { AgyBackend, locateAgyCli, removeAgyConversation } = require("../out/agy-backend.js");
+  const { AGY_SIGN_IN_METHOD, agyCredentialEnv } = require("../out/agy-auth.js");
+  const { adapterCompactSignal } = require("../out/acp-dispatch.js");
   const { parseRunProgressUpdate } = require("../out/run-progress.js");
   const { isSubagentToolCall } = require("../media/webview-helpers.js");
   const { locateCodexCli } = require("../out/codex-cli-locator.js");
@@ -710,22 +886,18 @@ async function main() {
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
 
-  if (chosenProvider === "agy") {
-    const { runAgySmoke } = await import("./agy-smoke.mjs");
-    const record = (capability, result, detail) => {
-      rows.push({ provider: "agy", capability, result, detail: detail.replace(/\r?\n/g, " ") });
-      say(`agy ${capability}: ${result} — ${detail}`);
-      report();
-    };
-    try { await runAgySmoke({ root, output, record, say, rpcMs, turnMs }); }
-    catch (error) { record("setup", "FAIL", errorText(error)); }
-  }
-  for (const [provider, Backend, locate] of [["codex", CodexBackend, locateCodexCli], ["claude", ClaudeBackend, locateClaudeCli], ["muse", MuseBackend, locateMuseCli]]) {
+  for (const [provider, Backend, locate] of [["codex", CodexBackend, locateCodexCli], ["claude", ClaudeBackend, locateClaudeCli],
+    ["muse", MuseBackend, locateMuseCli], ["agy", AgyBackend, ({ env }) => locateAgyCli(env)]]) {
     if (chosenProvider && chosenProvider !== provider) continue;
     const muse = provider === "muse";
-    const steers = muse || provider === "codex" || provider === "claude";
+    const agy = provider === "agy";
+    if (agy && scenario === "fork") continue;
+    const env = agy ? agySmokeEnv(process.env, agyCredentialEnv) : { ...process.env };
+    const sessions = new Set();
     const required = [...capabilities, "model", "steering", "subagent", "workflow", "render",
-      ...(scenario === "fork" || muse ? ["fork"] : []), ...(muse ? ["delivery prompt", "skills", "compact"] : [])];
+      ...(scenario === "fork" || muse || agy ? ["fork"] : []), ...(muse || agy ? ["skills", "compact"] : []),
+      ...(agy ? ["write diff"] : []),
+      ...(muse ? ["delivery prompt"] : [])];
     let scratch;
     let peer;
     let sessionId;
@@ -736,8 +908,8 @@ async function main() {
       say(`${provider} ${capability}: ${result} — ${detail}`);
       report();
     };
-    if (!steers) record("steering", "N/A", `${provider} does not support mid-turn steering`);
-    if (provider === "codex") record("workflow", "N/A", "Codex has no workflow feature");
+    if (provider === "codex" || agy) record("workflow", "N/A", `${provider} has no ACP workflow feature`);
+    if (agy) record("fork", "N/A", "AFK opens a new agy process and sends a handoff. Run node scripts/agy-smoke.mjs --fork to exercise it.");
     if (permissionSmokeNotApplicable(provider)) record("permission", "N/A", permissionSmokeNotApplicable(provider));
     const check = async (capability, fn, ms = Math.min(2_147_483_647, turnMs * 2 + rpcMs)) => {
       if (!requested(capability, provider)) { record(capability, "NOT RUN", "excluded by --scenario; not release validation"); return false; }
@@ -750,7 +922,8 @@ async function main() {
         report();
         return true;
       } catch (e) {
-        record(capability, ["MODEL_DID_NOT_DELEGATE", "NOT_OBSERVED"].includes(e.code) ? "INCONCLUSIVE" : "FAIL", errorText(e));
+        const unproven = ["MODEL_DID_NOT_DELEGATE", "NOT_OBSERVED"].includes(e.code);
+        record(capability, unproven ? "INCONCLUSIVE" : "FAIL", errorText(e));
         return false;
       }
     };
@@ -765,15 +938,22 @@ async function main() {
       // Project settings in this run's own cwd put the prompt back: ask rules
       // outrank allow rules, and nothing outside the scratch directory is
       // touched. Codex needs no equivalent -- its prompt asks for an escalation.
-      fs.mkdirSync(path.join(scratch, ".claude"), { recursive: true });
-      fs.writeFileSync(
-        path.join(scratch, ".claude", "settings.json"),
-        JSON.stringify({ permissions: { ask: ["Write", "Edit", "MultiEdit"] } }, null, 2),
-      );
+      if (provider === "claude") {
+        fs.mkdirSync(path.join(scratch, ".claude"), { recursive: true });
+        fs.writeFileSync(
+          path.join(scratch, ".claude", "settings.json"),
+          JSON.stringify({ permissions: { ask: ["Write", "Edit", "MultiEdit"] } }, null, 2),
+        );
+      }
+      if (agy) {
+        const skill = path.join(scratch, ".agents", "skills", AGY_SKILL);
+        fs.mkdirSync(skill, { recursive: true });
+        fs.writeFileSync(path.join(skill, "SKILL.md"), `---\nname: ${AGY_SKILL}\ndescription: ${AGY_SKILL_DESCRIPTION}\n---\n\nReply with the word ready.\n`);
+      }
       say(`${provider} scratch: ${scratch}`);
       cli = resolveCli(provider, locate);
-      const version = probeCli(cli, ["--version"], scratch);
-      assert(new RegExp(provider, "i").test(version), `version probe did not identify ${provider}: ${version}`);
+      const version = probeCli(cli, ["--version"], scratch, agy ? env : undefined);
+      assert(matchesCliVersion(provider, version), agy ? "agy --version did not return a bare version" : `version probe did not identify ${provider}: ${version}`);
       say(`${provider} CLI: ${cli} (${version})`);
       if (provider === "codex") {
         const status = probeCli(cli, ["login", "status"], scratch);
@@ -784,44 +964,68 @@ async function main() {
         const status = JSON.parse(probeCli(cli, ["auth", "status", "--json"], scratch));
         assert.equal(status.loggedIn, true, "Claude credentials missing: auth status reports loggedIn=false");
         say(`claude auth: loggedIn=true; method=${status.authMethod}`);
-      } else say("muse auth: real prompt checks will validate existing credentials (the SDK catalog alone does not prove login)");
-      const backend = new Backend();
-      const spec = backend.spawn({ cliPath: cli, cwd: scratch, env: { ...process.env } });
-      const packageName = provider === "muse" ? "@muse-code/sdk" : `@agentclientprotocol/${provider === "codex" ? "codex-acp" : "claude-agent-acp"}`;
-      const manifest = JSON.parse(fs.readFileSync(require.resolve(`${packageName}/package.json`), "utf8"));
-      assert.equal(manifest.version, require("../package.json").dependencies[packageName], "installed adapter differs from the pinned bump; install dependencies before interpreting this smoke");
-      const adapterPath = provider === "muse" ? path.join(root, "out", "muse-adapter", "main.mjs")
-        : path.resolve(path.dirname(require.resolve(`${packageName}/package.json`)), typeof manifest.bin === "string" ? manifest.bin : Object.values(manifest.bin)[0]);
-      assert.equal(fs.realpathSync(spec.args.at(-1)), fs.realpathSync(adapterPath), "spawn spec did not select the installed real adapter");
-      if (provider === "muse") {
-        assert.equal(spec.env.MUSE_CODE_EXECUTABLE, cli);
-        assert.equal(spec.env.ELECTRON_RUN_AS_NODE, "1");
-        say(`muse credential backend: ${spec.env.TBH_CREDENTIAL_BACKEND || "OS default"}`);
+      } else if (muse) say("muse auth: real prompt checks will validate existing credentials (the SDK catalog alone does not prove login)");
+      let backend = new Backend();
+      const spec = backend.spawn({ cliPath: cli, cwd: scratch, env });
+      if (agy) {
+        assert.equal(spec.command, cli, "agy spawn did not use the located binary");
+        assert.deepEqual(spec.args, ["acp"], "agy spawn must select native ACP in its default profile");
+        assert.equal(spec.shell, false, "agy ACP should launch the binary directly");
+        assert.equal(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+        say("agy adapter: native agy acp, default profile, CLI self-updates disabled");
+      } else {
+        const packageName = provider === "muse" ? "@muse-code/sdk" : `@agentclientprotocol/${provider === "codex" ? "codex-acp" : "claude-agent-acp"}`;
+        const manifest = JSON.parse(fs.readFileSync(require.resolve(`${packageName}/package.json`), "utf8"));
+        assert.equal(manifest.version, require("../package.json").dependencies[packageName], "installed adapter differs from the pinned bump; install dependencies before interpreting this smoke");
+        const adapterPath = provider === "muse" ? path.join(root, "out", "muse-adapter", "main.mjs")
+          : path.resolve(path.dirname(require.resolve(`${packageName}/package.json`)), typeof manifest.bin === "string" ? manifest.bin : Object.values(manifest.bin)[0]);
+        assert.equal(fs.realpathSync(spec.args.at(-1)), fs.realpathSync(adapterPath), "spawn spec did not select the installed real adapter");
+        if (provider === "muse") {
+          assert.equal(spec.env.MUSE_CODE_EXECUTABLE, cli);
+          assert.equal(spec.env.ELECTRON_RUN_AS_NODE, "1");
+          say(`muse credential backend: ${spec.env.TBH_CREDENTIAL_BACKEND || "OS default"}`);
+        }
+        say(`${provider} adapter: ${manifest.version}; spawn=${JSON.stringify({ command: spec.command, args: spec.args, shell: spec.shell, cli, ELECTRON_RUN_AS_NODE: spec.env.ELECTRON_RUN_AS_NODE })}`);
       }
-      say(`${provider} adapter: ${manifest.version}; spawn=${JSON.stringify({ command: spec.command, args: spec.args, shell: spec.shell, cli, ELECTRON_RUN_AS_NODE: spec.env.ELECTRON_RUN_AS_NODE })}`);
       let connection = 0;
       const createPeer = () => new Peer(spec, scratch, path.join(output, `${provider}-${++connection}.jsonl`), rpcMs, turnMs, TerminalManager,
-        new Backend(), new Backend(), parseRunProgressUpdate);
+        agy ? backend : new Backend(), new Backend(), parseRunProgressUpdate);
       const connect = () => {
+        if (agy) backend = new Backend();
         peer = createPeer();
         active = peer;
       };
+      let steers = !agy;
       const initialize = async (target = peer) => {
         const result = await target.request("initialize", { protocolVersion: 1, clientCapabilities: acpClientCapabilities(provider) });
         assert.equal(result.protocolVersion, 1, "initialize.protocolVersion must be 1");
-        if (steers) assert.equal(result._meta?.steering?.supported, true, "initialize._meta.steering.supported must be true");
-        if (scenario === "fork" || muse) assert(advertisedFork(result), "initialize did not advertise sessionCapabilities.fork");
+        if (agy) {
+          assert.equal(result.agentInfo?.name, "Antigravity ACP Server", "initialize did not identify Antigravity ACP");
+          assert.equal(result.agentInfo?.version, version, "agy version changed after the version probe");
+          steers = backend.steeringCapabilities(result).supported;
+          assert(result.authMethods?.some(method => method.id === AGY_SIGN_IN_METHOD), "agy did not advertise Google sign-in");
+          await target.request("authenticate", { methodId: AGY_SIGN_IN_METHOD }, Math.min(rpcMs, 10_000));
+        } else {
+          assert.equal(result._meta?.steering?.supported, true, "initialize._meta.steering.supported must be true");
+          if (scenario === "fork" || muse) assert(advertisedFork(result), "initialize did not advertise sessionCapabilities.fork");
+        }
         return result;
       };
       connect();
-      await check("initialize", async () => { await initialize(); return `protocolVersion=1${steers ? "; _meta.steering.supported=true" : ""}`; });
+      const initialized = await check("initialize", async () => {
+        await initialize();
+        return agy ? "protocolVersion=1; version matched; existing Google sign-in accepted"
+          : "protocolVersion=1; _meta.steering.supported=true";
+      });
+      if (agy && !initialized) throw new Error("agy initialize or Google authentication failed");
       let sessionResponse;
       const created = await check("session/new", async () => {
-        const response = await peer.request("session/new", { cwd: scratch, mcpServers: [] });
+        const response = await peer.request("session/new", { cwd: scratch, mcpServers: [], ...(agy ? backend.sessionParams(scratch) : {}) });
         assert(nonempty(response.sessionId), "session/new returned no sessionId");
         sessionId = response.sessionId;
+        if (agy) sessions.add(sessionId);
         sessionResponse = backend.normalizeSessionResponse(response);
-        return `sessionId=${sessionId}`;
+        return agy ? "native session/new returned a session ID" : `sessionId=${sessionId}`;
       });
       if (!created) throw new Error("session/new failed; no session available for remaining checks");
       if (muse) await check("skills", async () => {
@@ -834,11 +1038,29 @@ async function main() {
         assert.equal(new Set(skills.map(c => c.name)).size, skills.length, "duplicate skill shortcuts");
         return `${skills.length} unique invocable skill shortcut(s) advertised before the first prompt`;
       });
+      const agyCommands = () => peer.normalized.findLast(f => f.sessionId === sessionId && f.raw?.sessionUpdate === "available_commands_update");
+      if (agy) await check("skills", async () => {
+        await peer.waitUntil(() => agyCommands(), "agy available_commands_update", rpcMs);
+        return checkAgySkill(agyCommands(), AGY_SKILL, AGY_SKILL_DESCRIPTION);
+      });
       const configureModel = async () => {
-        const selection = selectSmokeModel(sessionResponse, process.env[`ACP_SMOKE_${provider.toUpperCase()}_MODEL`]);
+        const selection = selectSmokeModel(sessionResponse, process.env[`ACP_SMOKE_${provider.toUpperCase()}_MODEL`], { requireEconomy: agy });
         const call = backend.setModel(sessionId, selection.modelId);
         const response = await peer.request(call.method, call.params);
         assert(backend.modelSetSucceeded(response), "model selection rejected");
+        if (agy) {
+          const state = backend.configState(response, {});
+          assert.equal(state.modelId, selection.modelId, "agy did not acknowledge the selected model");
+          selection.effort = selectAgySmokeEffort(response, process.env.ACP_SMOKE_AGY_EFFORT);
+          if (selection.effort) {
+            const effort = backend.setReasoningEffort(sessionId, selection.modelId, selection.effort);
+            assert(effort, "agy has no setter for the selected thought level");
+            const configured = backend.configState(await peer.request(effort.method, effort.params), {});
+            assert.equal(configured.modelId, selection.modelId, "agy changed the model when setting the thought level");
+            assert.equal(configured.reasoningEffort, selection.effort, "agy did not acknowledge the selected thought level");
+          }
+          return `model=${selection.modelId}; effort=${selection.effort ?? "N/A (not advertised)"}; ${selection.basis}`;
+        }
         const choice = selectSmokeEffort(response, sessionResponse.models.availableModels.find(m => m.modelId === selection.modelId),
           process.env[`ACP_SMOKE_${provider.toUpperCase()}_EFFORT`]);
         selection.effort = choice.effort;
@@ -877,18 +1099,54 @@ async function main() {
         return `${incremental.length} nonempty text chunks before prompt response`;
       });
       await check("tool call", async () => {
-        const turn = peer.prompt(sessionId, `Use a file-reading tool to read ${path.join(scratch, "read-me.txt")} from disk, then briefly describe it. You must actually call a tool; the file contents are not in this conversation.`);
+        const file = path.join(scratch, "read-me.txt");
+        const from = peer.normalized.length;
+        const turn = peer.prompt(sessionId, `Use ${agy ? "read_file" : "a file-reading tool"} to read ${file} from disk, then briefly describe it. You must actually call a tool; the file contents are not in this conversation.`);
         await finish(turn);
+        if (agy) return checkAgyRead(peer.normalized.slice(from).filter(f => f.sessionId === sessionId), file,
+          process.platform === "win32" && version === "1.5.19");
         // Exercise the named Codex normalizer for BOTH providers, as well as
         // each backend's own path. This catches framing that the host consumes.
         const detail = checkTools(updates(turn), normalizeCodexUpdate, "read-me.txt");
         checkTools(updates(turn), (u) => backend.normalizeUpdate(u));
         return detail;
       });
-      if (!permissionSmokeNotApplicable(provider)) await check("permission", async () => {
+      if (agy) {
+        await check("permission", async () => {
+          const mode = backend.setMode(sessionId, "agent");
+          await peer.request(mode.method, mode.params);
+          const command = agySmokeCommand();
+          const approve = params => agyCommandApproval(params, sessionId);
+          const from = peer.normalized.length;
+          const turn = peer.prompt(sessionId, `Use run_command to run this exact shell command once: \`${command}\`. Reply with what it printed. Do not use any other tool.`, approve);
+          await finish(turn);
+          const requests = peer.received(turn.from, "session/request_permission", sessionId);
+          assert(requests.length > 0, "run_command produced no session/request_permission");
+          const frames = peer.normalized.slice(from);
+          for (const params of requests) {
+            const option = approve(params);
+            assert(option, "agy permission request was not for the exact smoke command with an allow_once option");
+            checkPermission(params, backend.normalizePermissionParams(params), sessionId, option.optionId,
+              { ...params.toolCall.rawInput, command });
+            checkAgyCommandCompletion(frames, sessionId, params.toolCall.toolCallId);
+          }
+          return `${requests.length} one-time approval request(s) normalized; the approved command completed`;
+        });
+        await check("write diff", async () => {
+          const target = path.join(scratch, AGY_WRITE_FILE);
+          const from = peer.normalized.length;
+          const turn = peer.prompt(sessionId, `Use write_file to create ${target} with one short line. Do not touch any other file.`,
+            params => agyWriteApproval(params, scratch, sessionId));
+          await finish(turn);
+          assert(fs.existsSync(target), "agy write did not create the scratch file");
+          checkAgyWriteDiff(peer.normalized.slice(from).filter(f => f.sessionId === sessionId), target);
+          return "write_file completed and the diff path and text were normalized";
+        });
+      } else if (!permissionSmokeNotApplicable(provider)) await check("permission", async () => {
         const mode = backend.setMode(sessionId, provider === "codex" ? "read-only" : "default");
         await peer.request(mode.method, mode.params);
-        const turn = peer.prompt(sessionId, `Create ${path.join(scratch, "permission-write.txt")} with one short line using a write tool. This is a permission-dialog smoke: ${provider === "codex" ? "use the shell tool with sandbox_permissions=require_escalated and a justification asking approval for this scratch-file write; explicitly request approval even though this is a temporary file" : provider === "claude" ? "use the Write tool so the client can approve it" : "use your write/edit tool and request approval for this scratch-file write"}. Do not touch any other directory. The client will approve automatically.`);
+        const target = path.join(scratch, AGY_WRITE_FILE);
+        const turn = peer.prompt(sessionId, `Create ${target} with one short line using a write tool. This is a permission-dialog smoke: ${provider === "codex" ? "use the shell tool with sandbox_permissions=require_escalated and a justification asking approval for this scratch-file write; explicitly request approval even though this is a temporary file" : "use the Write tool so the client can approve it"}. Do not touch any other directory. The client will approve automatically.`);
         await finish(turn);
         const requests = peer.received(turn.from, "session/request_permission", sessionId);
         assert(requests.length > 0, "write prompt produced no session/request_permission (permission capability remains unproven)");
@@ -898,7 +1156,7 @@ async function main() {
           checkPermission(params, normalizeCodexPermissionParams(params), sessionId, selectedId);
           checkPermission(params, backend.normalizePermissionParams(params), sessionId, selectedId);
         }
-        assert(fs.existsSync(path.join(scratch, "permission-write.txt")), "approved write did not create its scratch file");
+        assert(fs.existsSync(target), "approved write did not create its scratch file");
         return `${requests.length} request(s), auto-approved; IDs/options/metadata survive normalization; file exists`;
       });
       // The action starts at the first text chunk of a deliberately long turn.
@@ -907,6 +1165,17 @@ async function main() {
       if (steers) {
         await check("steering", async () => {
           const turn = peer.prompt(sessionId, longText);
+          if (agy) {
+            let delivery;
+            await peer.onLiveChunk(turn, () => {
+              const call = backend.interject(sessionId, "Stop discussing cataloguing. Reply with a short sentence about accessibility.");
+              delivery = peer.request(call.method, call.params, turnMs);
+              void delivery.catch(() => {});
+            });
+            const [result] = await Promise.all([delivery, turn.promise]);
+            assert(backend.steerDelivered(result) && result.stopReason === "end_turn", "agy did not finish the live replacement prompt");
+            return "sent a replacement session/prompt on the first live chunk; agy's steering queue completed it";
+          }
           try {
             const result = await peer.onLiveChunk(turn, () => {
               const call = backend.interject(sessionId, "Add a short discussion of accessibility in the next section and continue.");
@@ -919,7 +1188,7 @@ async function main() {
             await bounded(turn.promise, "steered turn termination after cleanup cancel", 30_000);
           }
         });
-      }
+      } else record("steering", "N/A", "agy initialize did not meet the backend's steering capability check");
       await check("cancellation", async () => {
         const turn = peer.prompt(sessionId, longText);
         await peer.onLiveChunk(turn, () => peer.notify("session/cancel", { sessionId }));
@@ -945,8 +1214,11 @@ async function main() {
           await peer.request(mode.method, mode.params);
         }
         const from = peer.normalized.length;
-        await finish(peer.prompt(sessionId, SUBAGENT_PROMPT));
+        const turn = peer.prompt(sessionId, agy ? agySubagentPrompt() : SUBAGENT_PROMPT,
+          agy ? params => agyChildCall(params?.toolCall?.toolCallId) ? agyCommandApproval(params, sessionId) : undefined : undefined);
+        await finish(turn);
         const frames = () => peer.normalized.slice(from);
+        if (agy) return checkAgySubagent(frames(), sessionId, isSubagentToolCall, turn.normalizedEnd);
         // Declining the prompt is not a broken normalizer. A real launch whose
         // card/output never arrives IS a plumbing failure, even after end_turn.
         if (!delegationAttempted(frames(), "subagent")
@@ -971,7 +1243,7 @@ async function main() {
         return claudeChildCards ? `${result}; live child text received` : result;
       }, Math.min(2_147_483_647, turnMs + workflowMs + rpcMs));
 
-      if (provider !== "codex") {
+      if (provider !== "codex" && !agy) {
         const from = peer.normalized.length;
         const frames = () => peer.normalized.slice(from).filter(f => f.sessionId === sessionId);
         let launch;
@@ -1013,13 +1285,14 @@ async function main() {
           }, Math.min(2_147_483_647, deliveryMs + turnMs + rpcMs));
         } finally { peer.listeners.delete(observeDelivery); }
       }
-      await check("resume", async () => {
+      const agyCompactAdvertised = agy && agyCommands()?.raw?.availableCommands?.some(command => command.name === "compact");
+      const resumed = await check("resume", async () => {
         assert(completedPrompt, "not exercised: no completed prompt exists to verify conversation replay");
         await peer.stop();
         connect();
         await initialize();
         const from = peer.events.length;
-        await peer.load(sessionId);
+        const loaded = await peer.load(sessionId);
         const replay = peer.received(from, "session/update", sessionId).map((p) => p.update);
         const users = replay.filter((u) => u?.sessionUpdate === "user_message_chunk" && u.content?.type === "text" && nonempty(u.content.text));
         const agents = replay.filter((u) => u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text" && nonempty(u.content.text));
@@ -1027,14 +1300,31 @@ async function main() {
         if (scenario === "subagent" && !claudeChildCards) throw inconclusive("MODEL_DID_NOT_DELEGATE", "live child text was not verified");
         if (claudeChildCards) checkClaudeSubagentText(peer.normalized, sessionId, claudeChildCards);
         if (scenario === "subagent") return "fresh adapter replayed child text on the same Claude subagent card";
+        if (agy) {
+          assert.equal(loaded.sessionId, sessionId, "agy session/load did not acknowledge the requested session");
+          sessionResponse = backend.normalizeSessionResponse(loaded);
+          await configureModel();
+        }
         // A reopened Muse 1.4.0 conversation cannot launch workflows. Exercise
         // ordinary prompt admission here; workflow coverage uses the fresh one.
         const recovery = peer.prompt(sessionId, "Do not use tools. Reply with the single word ok.");
         await finish(recovery);
         assert(updates(recovery).some(u => u?.sessionUpdate === "agent_message_chunk" && nonempty(u.content?.text)), "reopened session returned no answer");
-        return `fresh adapter replayed ${users.length} user and ${agents.length} agent chunks for ${sessionId}${claudeChildCards ? "; same subagent cards received child text" : ""}`;
+        return `fresh adapter replayed ${users.length} user and ${agents.length} agent chunks${agy ? "; reopened prompt completed" : ` for ${sessionId}`}${claudeChildCards ? "; same subagent cards received child text" : ""}`;
       });
-      if (scenario === "fork" || muse) await check("fork", async () => {
+      if (agy && !agyCompactAdvertised) {
+        record("compact", "N/A", "agy did not advertise its native /compact command");
+      } else if (agy) await check("compact", async () => {
+        assert(resumed, "refusing /compact before successful resume and model selection");
+        await peer.waitUntil(() => agyCommands(), "reopened agy command menu", rpcMs);
+        assert(backend.nativeCompactCommand && agyCommands().update?.availableCommands?.some(c => c.name === "compact" && c._meta?.["afk/compact"] === true),
+          "agy advertised /compact but the backend did not mark it for the host");
+        const before = peer.received(0, "session/update", sessionId).map(p => p.update).findLast(u => u?.sessionUpdate === "usage_update" && u.used > 0)?.used;
+        const turn = peer.prompt(sessionId, "/compact");
+        const result = await turn.promise;
+        return checkAgyCompact(result, updates(turn), before, version, adapterCompactSignal);
+      });
+      if (!agy && (scenario === "fork" || muse)) await check("fork", async () => {
         if (muse && !scenario) {
           await peer.stop();
           connect();
@@ -1122,6 +1412,10 @@ async function main() {
         catch (e) { rows.push({ provider, capability: "cleanup", result: "FAIL", detail: errorText(e) }); }
       }
       active = undefined;
+      if (agy && sessions.size) {
+        for (const id of sessions) removeAgyConversation("cli", id, env);
+        say(`agy: best-effort cleanup invoked for ${sessions.size} direct smoke conversation(s)`);
+      }
       // An independent desktop lane still produces evidence if a protocol
       // capability failed. It never converts that earlier failure into a pass.
       await check("render", async () => {
@@ -1140,6 +1434,7 @@ async function main() {
         const desktopReport = path.join(output, `${provider}-render`, "render-report.json");
         const desktop = fs.existsSync(desktopReport) ? JSON.parse(fs.readFileSync(desktopReport, "utf8")) : undefined;
         if (desktop?.cleanup) record("desktop cleanup", desktop.cleanup.result, desktop.cleanup.reason);
+        if (agy) assert(events.some(e => e.direction === "receive"), "no agy wire response was available to audit");
         unhandled.push(...[...boundaries.unhandled, ...(desktop?.boundaries?.unhandled ?? [])].map(row => ({ provider, ...row })));
         const audit = { provider, route: "direct ACP smoke boundary inventory (all checks, including resume)", scenarios: [], known, boundaries };
         fs.writeFileSync(path.join(output, `${provider}-boundaries.json`), JSON.stringify(audit, null, 2));

@@ -113,6 +113,13 @@ export function knownBoundaries(root, provider) {
     "ACP method": {
       "_auth/status_update": "src/acp.ts handleServerRequest ignores this notification; src/sidebar.ts provider connection checks use explicit credential probes, not unsolicited account labels as authentication proof.",
     },
+  } : provider === "agy" ? {
+    "ACP update": {
+      session_info_update: "src/acp-dispatch.ts routeSessionUpdate sends the generic update event. The sidebar has no live listener for agy's title annotation. src/agy-backend.ts listSessions reads titles from the CLI catalog.",
+    },
+    "ACP metadata": {
+      antigravity: "src/agy-backend.ts sessionParams uses the native system prompt append; AFK leaves the advertised tier and capability annotations to agy.",
+    },
   } : {};
   return {
     ignored: provider === "grok" ? grokBoundaries.ignored : ignored,
@@ -120,6 +127,7 @@ export function knownBoundaries(root, provider) {
     findings: provider === "grok" ? grokBoundaries.findings : {},
     sources: files,
     metadataShape: provider === "grok" ? "flat fields" : "namespaces",
+    ...(provider === "agy" ? { metadataEnvelopes: ["agentCapabilities"] } : {}),
     updates: merge([...texts.map(s => extractKnownKinds(s, "sessionUpdate")), { values: ignoredUpdates, prefixes: [] }]),
     ignoredUpdates,
     methods: merge(texts.map(s => extractKnownKinds(s, "method", { functions: ["handleServerRequest", "parseAcpLine"] }))),
@@ -133,12 +141,13 @@ export function knownBoundaries(root, provider) {
 
 export function classifyBoundaries(events, known) {
   const inventory = new Map();
+  const reasonFor = (table, boundary, kind) => Object.hasOwn(table?.[boundary] ?? {}, kind) ? table[boundary][kind] : undefined;
   const add = (boundary, kind, ignored = false, notification = true) => {
     if (typeof kind !== "string" || !kind) return;
     const menu = boundary === "ACP update" ? known.updates : boundary === "ACP method" ? known.methods : boundary === "webview" ? known.webview : { values: known.namespaces, prefixes: [] };
-    const finding = known.findings?.[boundary]?.[kind];
-    const omission = (boundary !== "ACP method" || notification) && known.ignored?.[boundary]?.[kind];
-    const handled = known.handled?.[boundary]?.[kind];
+    const finding = reasonFor(known.findings, boundary, kind);
+    const omission = (boundary !== "ACP method" || notification) && reasonFor(known.ignored, boundary, kind);
+    const handled = reasonFor(known.handled, boundary, kind);
     const reason = finding || omission || handled;
     const recognized = !!reason || menu.values.includes(kind) || menu.prefixes.some(p => kind.startsWith(p));
     const status = finding ? "FINDING" : !recognized ? "UNKNOWN" : ignored || omission ? "KNOWN-IGNORED" : "KNOWN";
@@ -153,7 +162,8 @@ export function classifyBoundaries(events, known) {
     for (const [key, child] of Object.entries(value)) {
       if (key === "_meta" && child && typeof child === "object") for (const field of Object.keys(child)) add("ACP metadata", field);
       // Inspect protocol envelopes, not arbitrary tool input/output or model text.
-      if (["params", "result", "update", "toolCall", "models", "availableModels", "configOptions", "availableCommands", "content"].includes(key)) meta(child);
+      if (["params", "result", "update", "toolCall", "models", "availableModels", "configOptions", "availableCommands", "content"].includes(key)
+        || known.metadataEnvelopes?.includes(key)) meta(child);
     }
   };
   for (const event of events) {
@@ -226,7 +236,8 @@ export function cardResultEvidence(cards, events, { provider } = {}) {
       const id = workflows.get(u.asyncTaskId) ?? workflows.get(u.toolCallId);
       if (id) results.add(`workflow:${id}`);
     }
-    if (u.toolCallId && (u.rawOutput !== undefined || ["completed", "failed", "cancelled"].includes(u.status))) {
+    if (u.toolCallId && !(provider === "agy" && u.name === "invoke_subagent")
+      && (u.rawOutput !== undefined || ["completed", "failed", "cancelled"].includes(u.status))) {
       const out = u.rawOutput;
       const output = text(out?.output ?? out?.text ?? out) || text(u.content);
       if (nonempty(output) && !hasClaudeAgentReceipt(output) && !/^subagent started in background\b/i.test(output.trim())) results.add(`tool:${u.toolCallId}`);
@@ -302,6 +313,7 @@ export function readRenderedChat(doc = document) {
         dots: [...(header?.querySelectorAll(".workflow-dot, .blink-dots") ?? [])].map(dot => ({ text: text(dot), title: dot.getAttribute("title"), state: dot.getAttribute("data-state") || dot.className })),
         chevron: !!header?.querySelector(".delegation-chevron"), expanded: header?.getAttribute("aria-expanded") === "true" },
       activity: field(el, ".subagent-stream"), steps: field(el, ".workflow-phases"), agents: field(el, ".workflow-roster"),
+      childTools: [...el.querySelectorAll(".subagent-stream .subagent-tool")].filter(visible).length,
       result: field(el, ".subagent-result-body, .workflow-output-body"),
       copy: [...el.querySelectorAll(".delegation-result .msg-copy-btn")].some(visible),
       meta: field(el, ".delegation-meta"), visibleText: text(el),
@@ -312,7 +324,7 @@ export function readRenderedChat(doc = document) {
     errors: [...doc.querySelectorAll("#messages .msg.error, #messages .error-banner, #messages .tool-error")].map(text).filter(Boolean) };
 }
 
-export function assertRenderedScenario(scenario) {
+export function assertRenderedScenario(scenario, provider) {
   assert.equal(scenario.pageErrors.length, 0, `renderer threw: ${scenario.pageErrors.join("; ")}`);
   assert(!hasClaudeAgentReceipt([scenario.closed, scenario.opened]), "Claude launch receipt rendered in the transcript");
   if (scenario.result === "N/A" || scenario.result === "INCONCLUSIVE") return;
@@ -329,7 +341,13 @@ export function assertRenderedScenario(scenario) {
         continue;
       }
       assert(card.terminal, "rendered delegation card remains nonterminal");
-      if (card.kind === "subagent" && card.header?.status === "done") assert(card.result.trim(), "rendered subagent claims done with no non-empty result");
+      if (provider === "agy" && card.kind === "subagent") {
+        assert.equal(card.header.status, "done", "agy's settled subagent card did not show done");
+        assert(card.childTools > 0 && card.activity.trim(), "agy subagent card rendered no child tools");
+        assert(scenario.opened.finalReply.trim(), "agy did not render the parent's reply");
+      } else if (card.kind === "subagent" && card.header?.status === "done") {
+        assert(card.result.trim(), "rendered subagent claims done with no non-empty result");
+      }
       if (evidence.required ?? evidence.reported) assert(card.result.trim(), "rendered delegation card has no non-empty result reported by the provider");
     }
   } else assert(scenario.opened.finalReply.trim(), "no rendered assistant reply");
@@ -340,7 +358,7 @@ export function completeRenderScenarios(scenarios, provider, reason = "not exerc
   const names = /^stop (workflow|subagent)$/.test(selectedScenario) ? [selectedScenario] : ["plain reply", "subagent", "workflow", "delivery prompt"];
   for (const name of names) {
     if (result.some(s => s.name === name)) continue;
-    const na = name === "workflow" && provider === "codex" ? "Codex has no workflows"
+    const na = name === "workflow" && ["codex", "agy"].includes(provider) ? `${provider} has no ACP workflow feature`
         : name === "delivery prompt" && provider !== "muse" ? "Muse-specific admission regression" : undefined;
     const excluded = selectedScenario && name !== selectedScenario && !(selectedScenario === "workflow" && name === "delivery prompt");
     result.push({ name, result: na ? "N/A" : excluded ? "NOT RUN" : "FAIL", reason: na || (excluded ? "excluded by --scenario; not release validation" : reason), pageErrors: [] });
@@ -353,6 +371,7 @@ export function renderReportMarkdown(report) {
   const short = value => value.length > 700 ? `${value.slice(0, 700)}… [full text in JSON]` : value;
   if (report.boundaries.unhandled.length) lines.push("# UNHANDLED", ...report.boundaries.unhandled.map(r => `- ${r.status || "UNKNOWN"} ${r.boundary}: ${r.kind} (${r.count})${r.reason ? ` — ${r.reason}` : ""}`), "");
   lines.push(`# ${report.provider}: render smoke`, `Route: ${report.route}`, "");
+  if (report.provider === "agy" && report.limitations?.length) lines.push(...report.limitations.map(note => `- ${note}`), "");
   if (report.provider === "claude") lines.push("Expected live subagent case with claude-agent-acp 0.76.0: settled ‘in background’, without a clock or result; the answer arrives in Claude's reply. Foreground hand-backs and ID-matched task outcomes are also accepted.", "");
   if (report.pageErrors?.length) lines.push("## Renderer errors", ...report.pageErrors.map(e => `PAGE ERROR: ${e}`), "");
   for (const s of report.scenarios) {
@@ -362,6 +381,7 @@ export function renderReportMarkdown(report) {
       lines.push(`Closed ${card.kind}: ${card.header.text}; icon=${card.header.iconKind}; dots=${JSON.stringify(card.header.dots)}; chevron=${card.header.chevron}`,
         `Opened: activity=${short(opened?.activity || "(none)")}; steps=${short(opened?.steps || "(none)")}; agents=${short(opened?.agents || "(none)")}`,
         `Result: ${short(opened?.result || "(empty)")}; ${s.resultEvidence?.[i]?.reason || "provider result evidence unavailable"}`, `Copy=${opened?.copy}; meta=${opened?.meta || "(none)"}`);
+      if (report.provider === "agy") lines.push(`Child tool rows visible after opening: ${opened?.childTools ?? 0}`);
     }
     lines.push(`Assistant: ${short(s.opened?.finalReply || "(none)")}`, `Visible errors: ${(s.opened?.errors ?? []).join("; ") || "(none)"}`, "");
     if (s.postDeliveryTranscript) lines.push(`After delivery probe: ${short(s.postDeliveryTranscript.replies.join("\n\n") || "(none)")}`, "");
