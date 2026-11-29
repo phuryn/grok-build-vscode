@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.17.18 — 2026-11-29
+
+**Chats side by side in a browser, and Antigravity on agy 1.5.19.**
+
+### Added
+
+- **Conversations side by side in a browser.** In a browser on a computer, **Open to the side** in a Projects row's menu, Ctrl/Cmd-click or middle-click opens a conversation in a chat beside the page's own, as in the desktop app. Each chat keeps its own draft, queue and Files panel; a plain click goes to the chat you used last, and reloading the tab brings the chats back. A conversation already open is focused instead of opened twice. VS Code and the desktop app are unchanged.
+
+### Changed
+
+- **New pictures in the README and on the Marketplace page:** Antigravity, Grok Build and Claude Code side by side in VS Code, a phone going through all six agents, and fresh shots of steering, the context popover, subagents, split view and tool calls. The extension package no longer carries the README's pictures, so it is about 2.8 MB smaller.
+
+### Fixed
+
+- **Antigravity subagents on agy 1.5.19.** A subagent gets its card again, with the commands it ran inside it. On 1.5.19 the card was missing and the subagent's work landed among the main agent's.
+- **Antigravity file rows on agy 1.5.19** name their file ("Read notes.txt", "Edit notes.txt"), and on Windows an edit's diff opens the file again.
+- **Antigravity's / menu lists the skills agy loads**, `~/.agents/skills` among them, and a picked skill goes to agy as you typed it. The menu used to list skills from folders agy does not read, such as a project's `.gemini/skills`, and sent a picked one as a request agy could no longer follow.
+- **A project's icon and colour pickers stay open on a phone.** When the project list refreshed while a project's menu was open, the picker opened from it closed again as soon as the keyboard came up.
+- **Compact on a DeepSeek conversation** now says DeepSeek compacts on its own, instead of pointing at a `/compact` command DeepSeek does not have.
+
 ## 4.17.17 — 2026-11-28
 
 **Split view, and the desktop app is called AFK Pilot.**
