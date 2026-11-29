@@ -290,3 +290,24 @@ describe("DeepSeek desk boundary and credentials", () => {
     expect(s.postLocal).toHaveBeenCalledWith({ type: "composerDraftSession", draftId: "draft", sessionId: "s" });
   });
 });
+
+describe("the Compact command on a DeepSeek conversation", () => {
+  // DeepSeek advertises no /compact and compacts on its own, so the generic
+  // "type /compact" hint would send the user to a command that is not there.
+  it("says DeepSeek compacts on its own instead of pointing at /compact", () => {
+    const s = host();
+    s.host.showInformationMessage = vi.fn(async () => undefined);
+    s.compactCurrentSession();
+    expect(s.host.showInformationMessage).toHaveBeenCalledWith(
+      "DeepSeek compacts the conversation on its own as it fills. It has no /compact command.");
+  });
+
+  it("keeps the /compact hint for agents that have the command", () => {
+    const s = host();
+    s.focused.provider = "grok";
+    s.host.showInformationMessage = vi.fn(async () => undefined);
+    s.compactCurrentSession();
+    expect(s.host.showInformationMessage).toHaveBeenCalledWith(
+      "Type /compact in the composer to compress the conversation.");
+  });
+});

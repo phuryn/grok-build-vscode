@@ -162,6 +162,7 @@
   "Declared in this machine's Grok config files. Grok only.": "Declared in this machine's Grok config files. Grok only.",
   "Declared in this machine's Grok config files. Grok only. These are managed on the host machine only.": "Declared in this machine's Grok config files. Grok only. These are managed on the host machine only.",
   "DeepSeek API key": "DeepSeek API key",
+  "DeepSeek compacts the conversation on its own as it fills. It has no /compact command.": "DeepSeek compacts the conversation on its own as it fills. It has no /compact command.",
   "DeepSeek is connected.": "DeepSeek is connected.",
   "Default folder": "Default folder",
   "Delete": "Delete",

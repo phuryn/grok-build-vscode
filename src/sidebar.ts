@@ -5206,7 +5206,12 @@ export class GrokSidebar {
   compactCurrentSession(): void {
     const tab = this.lastEditorChat;
     if (tab) this.revealEditorComposer(tab);
-    void this.host.showInformationMessage(this.l10n("Type /compact in the composer to compress the conversation."));
+    // DeepSeek offers no /compact: it compacts on its own as the context
+    // fills, so the usual hint would send the user to a command that is not there.
+    const provider = (tab?.session ?? this.focused).provider;
+    void this.host.showInformationMessage(this.l10n(provider === "deepseek"
+      ? "DeepSeek compacts the conversation on its own as it fills. It has no /compact command."
+      : "Type /compact in the composer to compress the conversation."));
   }
 
   /**

@@ -162,6 +162,7 @@
   "Declared in this machine's Grok config files. Grok only.": "在本机的 Grok 配置文件中声明。仅限 Grok。",
   "Declared in this machine's Grok config files. Grok only. These are managed on the host machine only.": "在本机的 Grok 配置文件中声明。仅限 Grok。只能在主机上管理。",
   "DeepSeek API key": "DeepSeek API 密钥",
+  "DeepSeek compacts the conversation on its own as it fills. It has no /compact command.": "DeepSeek 会在上下文填满时自动压缩会话，没有 /compact 命令。",
   "DeepSeek is connected.": "DeepSeek 已连接。",
   "Default folder": "默认文件夹图标",
   "Delete": "删除",
