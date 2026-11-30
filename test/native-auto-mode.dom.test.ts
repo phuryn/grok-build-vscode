@@ -50,6 +50,19 @@ describe("native Auto mode in the picker", () => {
       expect(labels(h.doc)).not.toContain("Auto accept");
     });
 
+  // Pawel, 2026-11-30: "are those identical icons?" Accept edits wore Auto's shield.
+  it.each([["claude", ["agent", "auto", "plan", "yolo"]], ["agy", ["agent", "acceptEdits", "auto", "plan", "yolo"]],
+    ["codex", ["agent", "askApproval", "plan", "yolo"]]])("gives every %s mode its own icon (%j)", (provider, modes) => {
+    const h = bootWebview();
+    dispatch(h.window, { type: "providerState", providers: [{ id: provider as string, connected: true }] });
+    dispatch(h.window, { type: "session", sessionId: "c", provider, models: [] });
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes });
+    openModes(h);
+    const icons = [...h.doc.querySelectorAll("#mode-popover .mode-item-icon")].map((el) => el.innerHTML);
+    expect(icons).toHaveLength(modes.length);
+    expect(new Set(icons).size).toBe(icons.length);
+  });
+
   it.each(["grok", "codex", "deepseek"])("keeps the name Auto accept for %s, which has no Auto of its own", (provider) => {
     const h = bootWebview();
     dispatch(h.window, { type: "session", sessionId: "c", provider, models: [] });
