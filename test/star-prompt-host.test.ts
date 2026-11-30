@@ -145,7 +145,9 @@ describe("Star on GitHub host flow", () => {
     await h.send();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(h.frames().map(msg => msg.phase)).toEqual(["check", "offer", "close"]);
-    expect(h.readMeta).toHaveBeenCalledOnce();
+    // The check reads the sent counts once; each send also reads the meta once, to
+    // refuse a chat that continued in another (provider-continuation.test.ts).
+    expect(h.readMeta).toHaveBeenCalledTimes(1 + h.client.prompt.mock.calls.length);
     expect(gh.execFile.mock.calls.map(call => call[1])).toEqual([READ_ARGS]);
   });
 

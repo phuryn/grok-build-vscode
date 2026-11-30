@@ -221,6 +221,9 @@
       : "default"
   );
   const REMOTE_SESSION_KEY = "grok.remote.tabSession:" + REMOTE_STORAGE_SUFFIX;
+  /** The agent this device's host last named, so a reopened tab's composer can
+   *  say "Ask Codex…" before the host answers instead of guessing Grok. */
+  const REMOTE_AGENT_KEY = "grok.remote.lastAgent:" + REMOTE_STORAGE_SUFFIX;
   /**
    * "The user CHOSE to leave that conversation, and has not landed on another."
    *
@@ -600,6 +603,7 @@
     agy: l10n("Ask {0}…", "Antigravity"),
     deepseek: l10n("Ask {0}…", "DeepSeek"),
   };
+  const COMPOSER_PLACEHOLDER_UNNAMED = l10n("Ask the agent…");
   const EFFORT_LABELS = {
     none: l10n("None"),
     minimal: l10n("Minimal"),
@@ -858,6 +862,10 @@
     // Transcript stays; composer and turn controls freeze until Continue here
     // (a claim) or a different conversation is opened.
     sessionSuperseded: null,
+    /** {id, title, cwd} of the conversation this one continued in, when the
+     *  host says so. Such a conversation is kept to read: its composer gives
+     *  way to a card leading to the new one (owner, 2026-11-30). */
+    sessionContinuedIn: null,
     /** Desktop update rail — `updateAvailable` (notice) or `updateReady` (restart). */
     appUpdate: null,
     cloudHostUpdate: null,
@@ -11558,6 +11566,7 @@
     state.startupStatus = null;
     renderStartupStatus();
     clearSessionSuperseded();
+    setSessionContinuedIn(null);
     stopProcessingCue();
     cancelPendingSpeech();
     // The transcript is about to be emptied wholesale; drop the reference so a
@@ -12922,7 +12931,7 @@
     // A conversation another tab has taken is frozen: these act on it, so they
     // are disabled rather than merely dimmed. Visible, so the transcript still
     // reads normally, but genuinely unclickable.
-    const frozen = !!state.sessionSuperseded;
+    const frozen = composerClosed();
     users.forEach((el, i) => {
       el.dataset.userBubbleIndex = String(prefixCount + i);
       const isLast = i === users.length - 1;
@@ -15311,9 +15320,29 @@ ${fullText}`
     refreshUserRewindButtons();
   }
 
+  /** Nothing can be written here: another tab holds this conversation, or it
+   *  continued in another one. */
+  function composerClosed() {
+    return !!state.sessionSuperseded || !!state.sessionContinuedIn;
+  }
+
+  /** The host names, on every sessionName, the conversation this one continued
+   *  in. A new start clears it (resetForNewSession) so a new chat opened from
+   *  here never waits on a closed composer. */
+  function setSessionContinuedIn(link, cwd) {
+    const next = link && typeof link.id === "string" && typeof link.title === "string"
+      ? { id: link.id, title: link.title, cwd: cwd || "" } : null;
+    const prev = state.sessionContinuedIn;
+    if (!next && !prev) return;
+    if (next && prev && next.id === prev.id && next.title === prev.title && next.cwd === prev.cwd) return;
+    state.sessionContinuedIn = next;
+    renderSessionSupersededBanner();
+  }
+
   function renderSessionSupersededBanner() {
     let el = document.getElementById("session-superseded-banner");
-    if (!state.sessionSuperseded) {
+    const continued = !state.sessionSuperseded && state.sessionContinuedIn;
+    if (!state.sessionSuperseded && !continued) {
       if (el) el.remove();
       document.body.classList.remove("session-superseded");
       setComposerFrozen(false);
@@ -15339,6 +15368,21 @@ ${fullText}`
     el.replaceChildren();
     const title = document.createElement("p");
     title.className = "session-superseded-title";
+    if (continued) {
+      // The handoff row stays the last thing in the transcript, because
+      // nothing can be added after it; this card says why the composer went.
+      title.textContent = l10n("This conversation continued in another");
+      const body = document.createElement("p");
+      body.className = "session-superseded-body";
+      body.textContent = l10n("It stays here to read. To carry on, open {0}.", continued.title);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "session-superseded-btn";
+      btn.textContent = l10n("Open the new conversation");
+      btn.onclick = () => postResumeSession(continued.id, continued.cwd, { claim: true });
+      el.append(title, body, btn);
+      return;
+    }
     title.textContent = "This conversation moved to another tab";
     const body = document.createElement("p");
     body.className = "session-superseded-body";
@@ -17860,8 +17904,26 @@ ${fullText}`
     return `${agentName(true)} is working`;
   }
 
+  // The agent the composer asks. While one is starting, the agent the startup
+  // strip names; then the one the host named. Before the host has said, a hint:
+  // the desk's page carries the agent from the host that drew it, and a phone
+  // remembers the one its host last named. With neither, "Ask the agent…":
+  // a guess of Grok is wrong for everyone using another agent.
+  function composerAgent() {
+    const starting = state.startupStatus && state.startupStatus.provider;
+    if (typeof starting === "string" && starting) return shownProvider(starting);
+    if (state.activeProviderNamed) return state.activeProvider;
+    let hint = "";
+    if (IS_REMOTE) {
+      try { hint = window.localStorage.getItem(REMOTE_AGENT_KEY) || ""; } catch { /* unavailable */ }
+    } else {
+      hint = input.dataset.agent || "";
+    }
+    return Object.prototype.hasOwnProperty.call(COMPOSER_PLACEHOLDER, hint) ? hint : "";
+  }
+
   function syncProviderVoice() {
-    input.placeholder = COMPOSER_PLACEHOLDER[state.activeProvider] || COMPOSER_PLACEHOLDER.grok;
+    input.placeholder = COMPOSER_PLACEHOLDER[composerAgent()] || COMPOSER_PLACEHOLDER_UNNAMED;
     if (!state.grokkingEl) return;
     const label = state.grokkingEl.querySelector(".grokking-label");
     if (label) label.textContent = activityVerb();
@@ -19673,9 +19735,10 @@ ${fullText}`
       sendBtn.title = l10n("Opening the new chat…");
       sendBtn.classList.add("initializing");
       sendBtn.disabled = true;
-    } else if (state.sessionSuperseded) {
+    } else if (composerClosed()) {
       sendBtn.innerHTML = ICON.arrowUp;
-      sendBtn.title = l10n("This conversation is open in another tab");
+      sendBtn.title = state.sessionSuperseded ? l10n("This conversation is open in another tab")
+        : l10n("This conversation continued in another");
       sendBtn.disabled = true;
       if (newBtn) {
         newBtn.disabled = false;
@@ -19734,7 +19797,7 @@ ${fullText}`
   function queueFromComposer() {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
     if (continuationCarry) return true;
-    if (state.sessionSuperseded) return true;
+    if (composerClosed()) return true;
     if (state.pendingPaste > 0) return true;
     const t = input.value.trim();
     const chips = explicitVisibleChips(state.chips);
@@ -19992,7 +20055,7 @@ ${fullText}`
       return;
     }
     if (state.contextWindowSelection?.changing) return;
-    if (state.sessionSuperseded) return;
+    if (composerClosed()) return;
     if (state.onboardingMode === "no-project") return;
     if (state.busy) {
       // Typed text signals send-intent — queue it; text present never cancels.
@@ -20160,7 +20223,7 @@ ${fullText}`
   }
 
   function toggleMic() {
-    if (state.sessionSuperseded || state.localVoiceBusy ||
+    if (composerClosed() || state.localVoiceBusy ||
         (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked))) return;
     if (IS_REMOTE) {
       toggleBrowserMic();
@@ -20735,7 +20798,7 @@ ${fullText}`
   // back to the queue, which is the safe home for the text either way.
   // Attachments use the backend's steering content (same encoder as a send).
   function queueOutgoing(text, chips) {
-    if (state.sessionSuperseded) return;
+    if (composerClosed()) return;
     const attachments = Array.isArray(chips) ? chips : explicitVisibleChips(state.chips);
     if (hostWait.snapshot()) {
       queuedWaits.add({ text, chipIds: visibleChipIds(attachments), sessionId: state.activeSessionId,
@@ -20875,7 +20938,7 @@ ${fullText}`
       steerBtn.onpointerdown = (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (state.sessionSuperseded) return;
+        if (composerClosed()) return;
         // steerSend first so the host can snapshot the queue before this
         // clear races (webview handlers are not serialized across awaits).
         const msg = { type: "steerSend", text, fromQueue: true };
@@ -22587,6 +22650,7 @@ ${fullText}`
           ...msg, startedAt: Date.now() - (Number.isFinite(msg.elapsedMs) ? Math.max(0, msg.elapsedMs) : 0),
         } : null;
         renderStartupStatus();
+        syncProviderVoice();
         const welcomeStatus = $("welcome-version");
         if (welcomeStatus) setWelcomeStatus(welcomeStatus.dataset.status || welcomeStatus.textContent, welcomeStatus.classList.contains("welcome-status-busy"));
         updateSendButton();
@@ -22646,6 +22710,7 @@ ${fullText}`
         state.currentModelId = msg.currentModelId;
         state.activeProvider = shownProvider(msg.provider);
         state.activeProviderNamed = typeof msg.provider === "string" && !!msg.provider;
+        if (IS_REMOTE && state.activeProviderNamed) storeRemotePref(REMOTE_AGENT_KEY, state.activeProvider);
         // modeChanged is posted before session, so the button was painted for
         // the previous provider. Repaint once this frame names the new one.
         updateModeBtn(state.currentModeId);
@@ -22746,6 +22811,7 @@ ${fullText}`
         // different conversation. See noteHostIdentityKnown.
         noteHostIdentityKnown(msg.sessionId);
         renderContinuationLinks(next.cwd, msg.continuedFrom, msg.continuedIn);
+        setSessionContinuedIn(msg.continuedIn, next.cwd);
         next.hasHistory = msg.hasHistory === true;
         // Same conversation coming back: do not rebuild the header. Different
         // at all: paint immediately. A held resync that turns out to be a
@@ -23809,7 +23875,7 @@ ${fullText}`
         // a spinner and is disabled (no interrupt option); when false (or
         // omitted) the button shows a stop icon and clicks cancel the in-flight
         // CLI work.
-        if (!msg.value) { state.startupStatus = null; renderStartupStatus(); }
+        if (!msg.value) { state.startupStatus = null; renderStartupStatus(); syncProviderVoice(); }
         state.busy = !!msg.value;
         if (!contextPopover.hidden) renderContextPopover();
         state.busyLocked = !!msg.locked;

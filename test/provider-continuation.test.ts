@@ -167,6 +167,16 @@ describe("provider picker host continuation", () => {
   });
   afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
 
+  it("keeps the chat that continued to read: a send there is refused and handed back", async () => {
+    await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
+    host.emit.mockClear();
+    const handBack = vi.fn();
+    await host.handleAdmittedSend("one more thing", false, source, "local", undefined, undefined, undefined, undefined, handBack);
+    expect(handBack).toHaveBeenCalledTimes(1);
+    expect(host.emit).toHaveBeenCalledWith(source, { type: "error", text: "This conversation continued in Fix login 3." });
+    expect(source.buffer.some((m: HostMsg) => m.type === "userMessage" && m.text === "one more thing")).toBe(false);
+  });
+
   it("advances the same sidebar while preserving the original chat, checkout and both links", async () => {
     const original = [...source.buffer];
     await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");

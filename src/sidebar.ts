@@ -3811,7 +3811,7 @@ export class GrokSidebar {
       localResourceRoots: this.chatLocalResourceRoots(),
     };
     this.chatReadyForHandoff = false;
-    view.webview.html = this.getHtml(view.webview);
+    view.webview.html = this.getHtml(view.webview, false, this.focused.provider);
     // Message handlers run async; without this catch a throw (e.g. an fs error
     // in an image-attach path) becomes a silent unhandled rejection and the
     // user's action just... does nothing.
@@ -4654,7 +4654,7 @@ export class GrokSidebar {
       if (!this.desktopPaneLayoutFrozen) this.forgetEditorChat(tab);
     });
     tab.listeners = disposeAll(messages, config, ...(viewState ? [viewState] : []), ...(closed ? [closed] : []));
-    panel.webview.html = this.getHtml(panel.webview, true);
+    panel.webview.html = this.getHtml(panel.webview, true, tab.session.provider);
   }
 
   private reportEditorChatFailure(tab: EditorChatTab): void {
@@ -5085,7 +5085,7 @@ export class GrokSidebar {
   }
 
   private continuationMeta(id: string | undefined) {
-    return id ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id] : undefined;
+    return id ? this.state?.get<SessionMetaOverrides>(SESSION_META_KEY, {})?.[id] : undefined;
   }
 
   /** Opens the new chat in the view that shows the one being left. False when that view moved on meanwhile. */
@@ -21501,6 +21501,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // turn ended while another was focused). Only the focused session may spawn
     // a client on demand; a background target without one has nothing to talk to.
     const session = target ?? this.focused;
+    // A chat that continued in another is kept to read; current pages close its
+    // composer, so only a page drawn before that reaches this.
+    const continuedIn = this.continuationMeta(session.activeSessionId)?.continuedIn;
+    if (continuedIn) {
+      onPreflightFailure?.();
+      this.emit(session, { type: "error", text: this.l10n("This conversation continued in {0}.").replace("{0}", continuedIn.title) });
+      return;
+    }
     // Claim a send on the fork source before any preflight await can outlast the fork.
     if (session.forkInFlight && session.provider === "codex") {
       if (!queuedSendCommit) this.divertRacingSend(session, text, bare, this.composerChipsForSend(session, requestedChips));
@@ -26971,7 +26979,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 </html>`;
   }
 
-  private getHtml(webview: HostWebview, editorChat = false): string {
+  /** `agent` is the conversation's agent as far as the host knows when it draws
+   *  the page, so the composer names it before the session frame arrives
+   *  rather than guessing Grok (chat.js reads `data-agent`). */
+  private getHtml(webview: HostWebview, editorChat = false, agent: AcpProvider = this.focused.provider): string {
     const nonce = getNonce();
     const strings = this.host.webviewStrings;
     const l10n = webviewHtmlText(strings);
@@ -27113,7 +27124,7 @@ ${fileShellOpen}
       <div id="attachments" class="attachments"></div>
       <div class="composer-input-wrap">
         <div id="input-highlight" class="input-highlight" aria-hidden="true" dir="auto"></div>
-        <textarea id="input" placeholder="${l10n("Ask {0}...").replace("{0}", "Grok")}" rows="2" dir="auto"></textarea>
+        <textarea id="input" placeholder="${l10n("Ask {0}...").replace("{0}", providerDisplayName(agent))}" data-agent="${agent}" rows="2" dir="auto"></textarea>
       </div>
       <div class="composer-toolbar">
         <div class="toolbar-left">

@@ -1871,7 +1871,8 @@ describe("Grokking… indicator (waiting placeholder)", () => {
   it("uses the active provider's composer placeholder and updates it live on an empty session", () => {
     const h = bootWebview();
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
-    expect(input.placeholder).toBe("Ask Grok…");
+    // Before the host names the agent it never guesses Grok (composer-agent.dom.test.ts).
+    expect(input.placeholder).toBe("Ask the agent…");
 
     dispatch(h.window, {
       type: "session", sessionId: "c1", models: [], currentModelId: "gpt-5.6-sol", provider: "codex",
