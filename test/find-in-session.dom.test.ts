@@ -443,7 +443,13 @@ describe("find in conversation — large transcript", () => {
     const ms = Date.now() - t0;
     expect(api(window).matchCount()).toBeGreaterThan(0);
     expect(doc.querySelectorAll("mark").length).toBe(0);
-    expect(ms, `find over ${n * 2} bubbles took ${ms}ms`).toBeLessThan(1000);
+    // The bound catches a walk that grows with the square of the transcript, not
+    // a slow machine. Measured on a 20-core laptop (2026-11-30): 299-338 ms with
+    // this file alone, 1,100-1,176 ms inside the full suite's 15 workers, which
+    // failed the old 1,000 ms bound on two release runs in a row. 4,000 ms is
+    // about 3x the loaded time, while a walk over every bubble for each bubble
+    // does 160 times the work here.
+    expect(ms, `find over ${n * 2} bubbles took ${ms}ms`).toBeLessThan(4000);
   });
 
   // The harness's own contract, because the previous version of it silently
