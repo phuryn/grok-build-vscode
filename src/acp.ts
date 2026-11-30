@@ -165,6 +165,9 @@ export interface ModelInfo {
   reasoningEfforts?: string[];
 }
 
+/** Updates that show a turn running. A command list or usage figure can arrive before the agent takes the prompt. */
+const TURN_OUTPUT_UPDATES = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
+
 /** A model's `_meta.reasoningEfforts` as the values the picker may offer. */
 export function offeredEffortValues(list: unknown): string[] | undefined {
   if (!Array.isArray(list)) return undefined;
@@ -373,6 +376,8 @@ export class AcpClient extends EventEmitter {
   agyHandoffDispatched = false;
   replayedAgyHandoff = false;
   lastPromptStopReason: string | undefined;
+  /** The last prompt's turn showed the agent working (a reply, a thought, a tool call, a plan). */
+  lastPromptShowedOutput = false;
 
   readonly provider: AcpProvider;
   readonly usesClientPlanGate: boolean;
@@ -1063,6 +1068,7 @@ export class AcpClient extends EventEmitter {
     const manualCompact = /^\/compact(?:\s|$)/i.test(firstText);
     if (manualCompact) this.manualCompactPrompt = true;
     if (this.ownsSteeringQueue) this.replaceablePrompt = turn;
+    this.lastPromptShowedOutput = false;
     try {
       let reply = this.request("session/prompt", {
         sessionId: this.sessionId,
@@ -1857,6 +1863,8 @@ export class AcpClient extends EventEmitter {
         u = { ...u, content: { ...u.content, text } };
       }
     }
+    if (!this.loadingSessionId && TURN_OUTPUT_UPDATES.has(u?.sessionUpdate) && !isForeignSessionUpdate(sessionId, this.sessionId))
+      this.lastPromptShowedOutput = true;
     if (this.replaceablePrompt && u?.sessionUpdate === "user_message_chunk") return;
     const delegationSession = this.loadingSessionId ?? this.sessionId;
     if (this.routeHookUpdate(u, meta, sessionId)) return;

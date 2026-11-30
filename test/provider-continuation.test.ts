@@ -212,18 +212,35 @@ describe("provider picker host continuation", () => {
     expect(host.reportRequester).toHaveBeenCalledWith(undefined, "warning", expect.stringContaining("Wait for"));
   });
 
-  it("resolves the pending handoff from persisted meta and spends it once the CLI has it, even when stopped", async () => {
+  it("resolves the pending handoff from persisted meta and spends it once the agent worked on it, even when stopped", async () => {
     await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
     const restored = new Session();
     restored.provider = "claude";
     restored.activeSessionId = "target-id";
-    const client = { sessionId: "target-id", continuation: true, lastPromptStopReason: "cancelled", prompt: vi.fn(async () => ({})) };
+    const client = { sessionId: "target-id", continuation: true, lastPromptStopReason: "cancelled", lastPromptShowedOutput: true,
+      prompt: vi.fn(async () => ({})) };
     const pending = meta["target-id"].promptHandoff;
     await host.promptWithHandoff(restored, client, "Try it", undefined, "");
     expect(client.prompt).toHaveBeenLastCalledWith("Try it", undefined, "", pending);
     expect(meta["target-id"].promptHandoff).toBeNull();
     await host.promptWithHandoff(restored, client, "And now?", undefined, "");
     expect(client.prompt).toHaveBeenLastCalledWith("And now?");
+  });
+
+  it("keeps the handoff for the next send when Stop lands before the agent shows any work", async () => {
+    await host.onAdmittedMessage({ type: "setModel", modelId: "gpt", provider: "codex" }, "local");
+    const restored = new Session();
+    restored.provider = "codex";
+    restored.activeSessionId = "target-id";
+    const client = { sessionId: "target-id", continuation: true, lastPromptStopReason: "cancelled", lastPromptShowedOutput: false,
+      prompt: vi.fn(async () => ({})) };
+    const pending = meta["target-id"].promptHandoff;
+    await host.promptWithHandoff(restored, client, "Try it", undefined, "");
+    expect(meta["target-id"].promptHandoff).toBe(pending);
+    client.lastPromptStopReason = "end_turn";
+    await host.promptWithHandoff(restored, client, "Try again", undefined, "");
+    expect(client.prompt).toHaveBeenLastCalledWith("Try again", undefined, "", pending);
+    expect(meta["target-id"].promptHandoff).toBeNull();
   });
 
   it("keeps the handoff for the next send when the prompt never reached the CLI", async () => {
@@ -241,7 +258,10 @@ describe("provider picker host continuation", () => {
     await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
     const before = structuredClone(meta);
     host.startSession = vi.fn(async () => {}); // e.g. a declined trust prompt: no chat comes up
+    host.postLocal = vi.fn();
     await host.onAdmittedMessage({ type: "setModel", modelId: "gpt", provider: "codex" }, "local");
+    // The view held Send for the new chat; the warning gives it back and says why.
+    expect(host.postLocal).toHaveBeenCalledWith({ type: "hostNotice", level: "warning", text: "The new chat did not start." });
     expect(meta["target-id"]).toEqual(before["target-id"]);
     expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3" } });
     await expect(fs.stat(meta["target-id"].continuationFile!)).resolves.toBeTruthy();
@@ -316,5 +336,16 @@ describe("ACP continuation replay", () => {
     client.on("userMessageChunk", text => received.push(text));
     for (const text of chunks) replay.handleSessionUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text } }, {}, "fixture");
     expect(received).toEqual(["Authored text"]);
+  });
+
+  it("counts a turn as started only when the agent shows work in its own session", () => {
+    const client = new AcpClient({ cwd: process.cwd(), cliPath: process.execPath, log: () => {} });
+    const live = client as any;
+    live.sessionId = "own";
+    live.handleSessionUpdate({ sessionUpdate: "available_commands_update", availableCommands: [] }, {}, "own");
+    live.handleSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi" } }, {}, "another");
+    expect(client.lastPromptShowedOutput).toBe(false);
+    live.handleSessionUpdate({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Reading" } }, {}, "own");
+    expect(client.lastPromptShowedOutput).toBe(true);
   });
 });

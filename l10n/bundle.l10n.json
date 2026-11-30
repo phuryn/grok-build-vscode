@@ -639,6 +639,7 @@
   "The agent asked to leave plan mode, but did not include the plan text.": "The agent asked to leave plan mode, but did not include the plan text.",
   "The conversation and its history are removed. This cannot be undone.": "The conversation and its history are removed. This cannot be undone.",
   "The folder this {0} window has open": "The folder this {0} window has open",
+  "The new chat did not start.": "The new chat did not start.",
   "These apps are available to Grok, Codex, and Claude on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.": "These apps are available to Grok, Codex, and Claude on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.",
   "These apps are available to Grok, Codex, and Claude. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.": "These apps are available to Grok, Codex, and Claude. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.",
   "These apps are connected on the machine running this workspace. Connecting and disconnecting are done there, not from this page.": "These apps are connected on the machine running this workspace. Connecting and disconnecting are done there, not from this page.",

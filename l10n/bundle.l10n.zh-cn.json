@@ -639,6 +639,7 @@
   "The agent asked to leave plan mode, but did not include the plan text.": "agent 请求退出计划模式，但未附上计划内容。",
   "The conversation and its history are removed. This cannot be undone.": "对话及其历史记录会被移除。此操作无法撤销。",
   "The folder this {0} window has open": "此 {0} 窗口打开的文件夹",
+  "The new chat did not start.": "新聊天未能启动。",
   "These apps are available to Grok, Codex, and Claude on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.": "这些应用可供运行此工作区的机器上的 Grok、Codex 和 Claude 使用。登录在此浏览器中打开；GitHub 使用你在此处粘贴的令牌。凭据保存在那台机器上，而不是本机。",
   "These apps are available to Grok, Codex, and Claude. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.": "这些应用可供 Grok、Codex 和 Claude 使用。大多数会打开浏览器登录；GitHub 使用你在此处粘贴的令牌。凭据保留在本机。",
   "These apps are connected on the machine running this workspace. Connecting and disconnecting are done there, not from this page.": "这些应用在运行此工作区的机器上连接。连接和断开连接都在那台机器上操作，不能在此页面进行。",

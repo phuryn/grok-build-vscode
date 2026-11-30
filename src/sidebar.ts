@@ -5107,8 +5107,16 @@ export class GrokSidebar {
     // Startup can return without a chat (a declined trust prompt). Only a chat that recorded this
     // handoff counts; until then the one being left keeps its links and its unsent handoff.
     const file = spawn.continuation?.file;
-    return !!file && Object.entries(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {}))
+    const started = !!file && Object.entries(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {}))
       .some(([key, meta]) => key !== id && meta.continuationFile === file);
+    if (!started) {
+      // The view waits with Send held for the new chat; a warning releases it and says why nothing came up.
+      const text = this.l10n("The new chat did not start.");
+      if (requester) this.reportRequester(requester, "warning", text);
+      else if (tab) this.emitEditorSession(tab.session, { type: "hostNotice", level: "warning", text });
+      else this.postLocal({ type: "hostNotice", level: "warning", text });
+    }
+    return started;
   }
 
   private async continueWithProvider(session: Session, provider: AcpProvider, modelId: string, requester?: RemoteRequester): Promise<void> {
@@ -7199,8 +7207,10 @@ Only continue if you trust this code.`,
     const result = handoff || session.provider === "agy" ? await client.prompt(blocks, authored, pastedText, handoff)
       : pastedText ? await client.prompt(blocks, authored, pastedText)
       : authored ? await client.prompt(blocks, authored) : await client.prompt(blocks);
-    // A returned prompt reached the CLI, so a continuation's handoff is spent even when the turn was stopped.
-    if (id && handoff && (client.continuation || client.lastPromptStopReason !== "cancelled")) await this.consumePromptHandoff(id);
+    // A stopped turn spends a continuation's handoff only once the agent showed it working: Stop during a
+    // CLI's warm-up (Codex refreshes its skills first) returns before the agent took the prompt.
+    if (id && handoff && (client.lastPromptStopReason !== "cancelled" || (client.continuation && client.lastPromptShowedOutput)))
+      await this.consumePromptHandoff(id);
     return result;
   }
 
