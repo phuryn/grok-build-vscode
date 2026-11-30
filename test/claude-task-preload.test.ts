@@ -17,8 +17,12 @@ beforeAll(() => {
   out = mkdtempSync(join(root, ".tmp-claude-task-preload-"));
   const env = { ...process.env };
   delete env.NODE_OPTIONS;
+  // A whole-project compile. Measured on a 20-core laptop (2026-11-30): the file
+  // takes 19 s alone, and inside the full suite's 15 workers the compile ran
+  // past the old 60 s limit on two release runs of 4.17.19. 180 s leaves room
+  // for that load; a compile that never finishes still fails here.
   const compiled = spawnSync(process.execPath, [require.resolve("typescript/bin/tsc"), "-p", ".", "--outDir", out], {
-    cwd: root, env, encoding: "utf8", timeout: 60_000,
+    cwd: root, env, encoding: "utf8", timeout: 180_000,
   });
   expect(compiled.error).toBeUndefined();
   expect(compiled.status, compiled.stdout + compiled.stderr).toBe(0);
@@ -35,7 +39,7 @@ beforeAll(() => {
   }
   expect(spec.args[0]).toBe("--import");
   expect(spec.args.at(-1)).toMatch(/claude-agent-acp[\\/]dist[\\/]/);
-}, 65_000);
+}, 185_000);
 
 afterAll(() => {
   if (out) rmSync(out, { recursive: true, force: true });
