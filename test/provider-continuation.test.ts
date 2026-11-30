@@ -232,6 +232,51 @@ describe("provider picker host continuation", () => {
     expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3" } });
     await expect(fs.stat(meta["target-id"].continuationFile!)).resolves.toBeTruthy();
   });
+
+  describe("in an editor tab", () => {
+    let tab: { session: Session };
+    let handed: (string | undefined)[];
+    beforeEach(() => {
+      handed = [];
+      tab = { session: source };
+      Object.assign(host, {
+        editorDrafts: new Map(),
+        editorChatFor: (session: Session) => session === tab.session ? tab : undefined,
+        writeEditorWorkspaceState: vi.fn(),
+        // The tab is rebound in place, which parks the bound draft under the chat being left.
+        newEditorSession: vi.fn(async (existing: { session: Session }, _cwd: string, spawn: any) => {
+          host.parkBoundEditorDraft(existing);
+          const next = new Session();
+          next.provider = spawn.provider;
+          next.cwd = spawn.cwd;
+          existing.session = next;
+          await host.startSession(undefined, next, "replace", undefined, { modelId: spawn.modelId, continuation: spawn.continuation });
+          handed.push(spawn.draft);
+        }),
+      });
+    });
+
+    it("moves typed text to the new chat and leaves the original its attachments", async () => {
+      const chip = { id: "chip-1", name: "login.png" } as never;
+      host.editorDrafts.set(source, { text: "Now the happy path", chips: [chip] });
+      await host.switchModel("sonnet", source, undefined, "claude");
+      expect(tab.session).not.toBe(source);
+      expect(handed).toEqual(["Now the happy path"]);
+      expect(host.editorDrafts.get("source-id")).toEqual({ text: "", chips: [chip] });
+    });
+
+    it("carries an unsent continuation's text to the next agent and parks nothing for the chat it replaces", async () => {
+      ids.push("target-id", "second-id");
+      await host.switchModel("sonnet", source, undefined, "claude");
+      const unsent = tab.session;
+      host.editorDrafts.set(unsent, { text: "Start with the tests", chips: [] });
+      await host.switchModel("gpt", unsent, undefined, "codex");
+      expect(tab.session.provider).toBe("codex");
+      expect(handed).toEqual([undefined, "Start with the tests"]);
+      expect(meta["target-id"]).toBeUndefined();
+      expect(host.editorDrafts.has("target-id")).toBe(false);
+    });
+  });
 });
 
 describe("ACP continuation replay", () => {

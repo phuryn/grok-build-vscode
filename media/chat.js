@@ -7817,7 +7817,9 @@
     const timer = setTimeout(() => {
       if (continuationCarry?.timer === timer) endContinuationCarry();
     }, Number(window.__grokRailTransitionTimeoutMs) > 0 ? Number(window.__grokRailTransitionTimeoutMs) : RAIL_NEW_TRANSITION_TIMEOUT_MS);
-    continuationCarry = { from: composerSessionId, timer };
+    // The new chat names the one it continues: this chat, or for an unsent continuation, its source.
+    const source = messagesEl.querySelector(".continuation-link.from")?.dataset.sessionId;
+    continuationCarry = { from: composerSessionId, continues: [composerSessionId, source].filter(Boolean), timer };
     updateSendButton();
   }
 
@@ -22675,6 +22677,9 @@ ${fullText}`
           && prev.cwd === next.cwd
           && (prev.repoCwd || "") === (next.repoCwd || ""));
         state.sessionName = next;
+        // A chat opened some other way (a refused start, then another project) does not get the carried text.
+        if (continuationCarry && msg.sessionId && msg.sessionId !== continuationCarry.from
+            && !continuationCarry.continues.includes(msg.continuedFrom?.id)) endContinuationCarry();
         // Host-confirmed identity only. Optimistic rail clicks never write here.
         confirmComposerSession(msg.sessionId);
         state.activeSessionId = msg.sessionId;

@@ -422,6 +422,7 @@
   "OpenAI: key available. xAI: needs a key or Grok sign-in.": "OpenAI: key available. xAI: needs a key or Grok sign-in.",
   "OpenAI: needs an API key. xAI: credential available.": "OpenAI: needs an API key. xAI: credential available.",
   "OpenAI: needs an API key. xAI: needs a key or Grok sign-in.": "OpenAI: needs an API key. xAI: needs a key or Grok sign-in.",
+  "Opening the new chat…": "Opening the new chat…",
   "Opens Google's sign-in page in your browser.": "Opens Google's sign-in page in your browser.",
   "Optional comment — {0} decides what to do with it": "Optional comment — {0} decides what to do with it",
   "Or install it yourself, or install the OpenAI ChatGPT extension for VS Code:": "Or install it yourself, or install the OpenAI ChatGPT extension for VS Code:",

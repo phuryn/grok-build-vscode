@@ -100,6 +100,48 @@ describe("model picker provider marks and manage-providers", () => {
     await h.window.happyDOM.close();
   });
 
+  function pickSonnetWithText(h: ReturnType<typeof bootWebview>, id: string, text: string, extra: object = {}) {
+    dispatch(h.window, { type: "providerState", providerContinuation: true, providers: [
+      { id: "grok", connected: true }, { id: "claude", connected: true },
+    ] });
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "sessionName", sessionId: id, name: "Fix login", cwd: "/work", hasHistory: true, ...extra });
+    dispatch(h.window, { type: "userMessage", text: "Fix login" });
+    const input = $(h.doc, "input") as HTMLTextAreaElement;
+    input.value = text;
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    openModelPicker(h, [
+      { provider: "grok", modelId: "grok-build", name: "Grok Build" },
+      { provider: "claude", modelId: "sonnet", name: "Sonnet" },
+    ]);
+    click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Sonnet"))!);
+    expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(true);
+    return input;
+  }
+
+  it.each([false, true])("keeps the text with its chat when a chat that does not continue it opens, remote=%s", async remote => {
+    const h = bootWebview({ remote });
+    const input = pickSonnetWithText(h, "a", "For project A");
+    // The start was refused without a notice, then a chat in another project was opened.
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "sessionName", sessionId: "other", name: "Other project", cwd: "/elsewhere", hasHistory: true });
+    expect(input.value).toBe("");
+    expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(false);
+    dispatch(h.window, { type: "sessionName", sessionId: "a", name: "Fix login", cwd: "/work", hasHistory: true });
+    expect(input.value).toBe("For project A");
+    await h.window.happyDOM.close();
+  });
+
+  it("carries the text when an unsent continuation moves to another agent", async () => {
+    const h = bootWebview({ remote: true });
+    const input = pickSonnetWithText(h, "u", "Start with the tests", { continuedFrom: { id: "s", title: "Fix login" } });
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "sessionName", sessionId: "n", name: "Fix login 2", cwd: "/work", continuedFrom: { id: "s", title: "Fix login" } });
+    expect(input.value).toBe("Start with the tests");
+    expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(false);
+    await h.window.happyDOM.close();
+  });
+
   it.each([false, true])("keeps continuation links at the transcript edges and resumes in place, remote=%s", async remote => {
     const h = bootWebview({ remote });
     const msg = { type: "sessionName", sessionId: "b", name: "Fix login 2", cwd: "/worktree",

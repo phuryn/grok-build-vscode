@@ -5124,6 +5124,9 @@ export class GrokSidebar {
       return;
     }
     const tab = this.editorChatFor(session);
+    // An editor tab's typed text was written for the agent just picked, so it goes to the new chat, as the
+    // sidebar's and the phone's composers do. Attachments stay with the chat they were added in.
+    const typed = tab && !requester ? this.editorDrafts?.get(session)?.text || undefined : undefined;
     const cwd = this.sessionCwd(session);
     const project = session.worktree?.sourceGitRoot || cwd;
     const title = this.sessionDisplayName(session);
@@ -5138,7 +5141,8 @@ export class GrokSidebar {
       if (!session.hasHistory && unsent?.promptHandoff && unsent.continuationFile && unsent.continuedFrom) {
         const continuation = { parent: unsent.continuedFrom, name: unsent.customName?.trim() || title,
           file: unsent.continuationFile, prompt: unsent.promptHandoff };
-        if (!await this.spawnContinuation(session, id, { provider, modelId, cwd, worktree: session.worktree, continuation }, tab, requester)) return;
+        const spawn = { provider, modelId, cwd, worktree: session.worktree, continuation, draft: typed };
+        if (!await this.spawnContinuation(session, id, spawn, tab, requester)) return;
         await this.updateSessionMeta(current => {
           if (!current[id]) return null;
           const next = { ...current };
@@ -5146,6 +5150,8 @@ export class GrokSidebar {
           return next;
         });
         this.sessionCache.delete(id);
+        // Nothing can reopen the unsent chat now, so nothing stays parked for it.
+        if (tab) this.takeParkedEditorDraftForId(id);
         return;
       }
       const names = this.buildSessionsList(project, { limit: Number.MAX_SAFE_INTEGER }, null).entries.map(row => row.displayName);
@@ -5165,8 +5171,13 @@ export class GrokSidebar {
         id, cwd, provider: session.provider, deepseekHarness: session.deepseekHarness, buffer: session.buffer,
       });
       const prompt = continuationPrompt(session.buffer, providerDisplayName(session.provider), file);
-      const spawn = { provider, modelId, cwd, worktree: session.worktree, continuation: { parent: { id, title }, name, file, prompt } };
+      const spawn = { provider, modelId, cwd, worktree: session.worktree, continuation: { parent: { id, title }, name, file, prompt }, draft: typed };
       if (!await this.spawnContinuation(session, id, spawn, tab, requester)) return;
+      if (typed) {
+        // The text moved; the chat left keeps only its attachments.
+        const parked = this.takeParkedEditorDraftForId(id);
+        if (parked?.chips.length) this.parkEditorDraftForId(id, { text: "", chips: parked.chips }, true);
+      }
       if (this.continuationMeta(id)?.continuedIn) this.postSessionName(session);
     } catch (error) {
       this.host.appendLine(`[continuation] could not start the new chat: ${errorDetail(error)}`);
