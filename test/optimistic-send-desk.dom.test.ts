@@ -87,6 +87,20 @@ describe("the desk paints its own send before the host answers", () => {
     expect(placeholders(doc)).toBe(1);
   });
 
+  it("leaves a send of attachments alone to the host's echo", () => {
+    const { window, doc, posted } = bootWebview();
+    dispatch(window, { type: "setBusy", value: false });
+    const chip = { id: "image", path: "/image.png", relPath: "Image #1", imageIndex: 1, mimeType: "image/png" };
+    dispatch(window, { type: "chips", chips: [chip] });
+
+    send(doc, "");
+    expect(posted.filter((p) => p.type === "send").map((p) => p.text)).toEqual([""]);
+    // Nothing for the host to hand back if the agent does not start, so no placeholder.
+    expect(placeholders(doc)).toBe(0);
+    dispatch(window, { type: "setBusy", value: false });
+    expect(placeholders(doc)).toBe(0);
+  });
+
   it("the next send after a handed-back one is painted and answered normally", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "setBusy", value: false });

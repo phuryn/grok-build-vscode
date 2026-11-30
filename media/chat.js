@@ -20111,7 +20111,10 @@ ${fullText}`
       state.pendingSubmissionChipIds = visibleChipIds(visibleChips);
     }
     state.pendingSubmissionText = text;
-    showOptimisticSend(text, visibleChips);
+    // The desk paints a send that carries text. One of attachments alone has no
+    // text for the host to hand back, so a send it refused (the agent did not
+    // start) would leave the placeholder up; it shows when the host echoes it.
+    if (IS_REMOTE || text) showOptimisticSend(text, visibleChips);
     // Chips are host-owned state (every mutation routes through the host and
     // comes back via postChips) — the host snapshots its own copy on send.
     if (sendWait) sendWait.cancel();
