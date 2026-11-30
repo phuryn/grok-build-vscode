@@ -13,6 +13,20 @@ import type { SessionMetaOverrides } from "../src/sessions";
 import { GrokSidebar } from "../src/sidebar";
 import type { HostMsg } from "../src/protocol";
 
+// Lets a test act while the host is writing the handoff file, as a person typing meanwhile would.
+const whileWriting = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }));
+vi.mock("../src/provider-continuation", async importOriginal => {
+  const real = await importOriginal<typeof import("../src/provider-continuation")>();
+  return {
+    ...real,
+    writeContinuationTranscript: async (...args: Parameters<typeof real.writeContinuationTranscript>) => {
+      const file = await real.writeContinuationTranscript(...args);
+      whileWriting.run?.();
+      return file;
+    },
+  };
+});
+
 const fixture = (...records: unknown[]) => records.map(record => JSON.stringify(record)).join("\n") + "\n";
 const hello: HostMsg = { type: "userMessage", text: "Fix the login" };
 const reply: HostMsg = { type: "messageChunk", text: "I found the broken redirect." };
@@ -263,6 +277,18 @@ describe("provider picker host continuation", () => {
       expect(tab.session).not.toBe(source);
       expect(handed).toEqual(["Now the happy path"]);
       expect(host.editorDrafts.get("source-id")).toEqual({ text: "", chips: [chip] });
+    });
+
+    it("moves the text as it stands when the tab moves on, not as it stood at the pick", async () => {
+      host.editorDrafts.set(source, { text: "Now the happy path", chips: [] });
+      whileWriting.run = () => host.editorDrafts.set(source, { text: "Now the happy path, then the errors", chips: [] });
+      try {
+        await host.switchModel("sonnet", source, undefined, "claude");
+      } finally {
+        whileWriting.run = undefined;
+      }
+      expect(handed).toEqual(["Now the happy path, then the errors"]);
+      expect(host.editorDrafts.has("source-id")).toBe(false);
     });
 
     it("carries an unsent continuation's text to the next agent and parks nothing for the chat it replaces", async () => {
