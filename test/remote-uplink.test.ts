@@ -1,10 +1,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostMsg } from "../src/protocol";
 import { pathsEqual } from "../src/worktree";
-import { REMOTE_PROTO_VERSION } from "../src/remote-frames";
+import { REMOTE_PROTO_VERSION, type E2eAccept, type SealedHostMsg } from "../src/remote-frames";
+import { open, seal } from "../src/remote-e2e";
+import vectors from "./fixtures/e2e-v1-vectors.json";
 
 const wsMock = vi.hoisted(() => {
   const sockets: any[] = [];
@@ -389,6 +392,277 @@ describe("RemoteUplink client identity and targeted sends", () => {
       t: "msg", clientId: "tab", msg: { type: "send", text: "hello" },
     })))).not.toThrow();
     expect(logs).toContain("[remote] dropped malformed client message: bad frame");
+    uplink.dispose();
+  });
+});
+
+describe("RemoteUplink E2E sessions", () => {
+  beforeEach(() => { wsMock.sockets.length = 0; });
+
+  const tab = "encrypted-tab";
+  const submissionId = "01234567-89ab-cdef-0123-456789abcdef";
+  const chunk = { type: "messageChunk", text: "private reply" } as const;
+  const deviceMsg = { type: "clearMessages" } as const;
+  const update = { type: "cloudHostUpdateState", state: "updating", installed: "0.1.0" } as const;
+
+  function start(overrides?: Parameters<typeof makeUplink>[0]) {
+    const uplink = makeUplink(overrides);
+    uplink.start();
+    return { uplink, ws: wsMock.sockets[0] as InstanceType<typeof wsMock.FakeWebSocket> };
+  }
+
+  function relay(ws: InstanceType<typeof wsMock.FakeWebSocket>, frame: object) {
+    ws.emit("message", JSON.stringify(frame));
+  }
+
+  function ready(ws: InstanceType<typeof wsMock.FakeWebSocket>, clientId: string, key?: string) {
+    relay(ws, { t: "client-ready", clientId, e2e: key === undefined ? undefined : { v: 1, key } });
+    return JSON.parse(ws.sent.at(-1)!);
+  }
+
+  async function browserKeys(accept: E2eAccept, browser = vectors.client) {
+    const { subtle } = webcrypto;
+    expect(accept).toEqual({ type: "e2eAccept", v: 1, key: expect.stringMatching(/^[A-Za-z0-9_-]{87}$/),
+      k: expect.stringMatching(/^[A-Za-z0-9_-]{16}$/) });
+    const curve = { name: "ECDH", namedCurve: "P-256" };
+    const own = await subtle.importKey("jwk", browser.privateJwk, curve, false, ["deriveBits"]);
+    const peer = await subtle.importKey("raw", Buffer.from(accept.key, "base64url"), curve, false, []);
+    const secret = await subtle.deriveBits({ name: "ECDH", public: peer }, own, 256);
+    const ikm = await subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
+    const info = Buffer.from(`afkpilot-e2e-v1|${browser.publicKey}|${accept.key}`);
+    const hash = Buffer.from(await subtle.digest("SHA-256", info));
+    expect(accept.k).toBe(hash.subarray(0, 12).toString("base64url"));
+    const keys = Buffer.from(await subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: Buffer.alloc(0), info }, ikm, 512));
+    return { c2h: keys.subarray(0, 32), h2c: keys.subarray(32), k: accept.k };
+  }
+
+  function expectSealed(msg: SealedHostMsg, keys: Awaited<ReturnType<typeof browserKeys>>, n: number, inner: HostMsg) {
+    expect(msg).toEqual({ type: "sealed", k: keys.k, n, c: expect.any(String) });
+    expect(JSON.parse(open(keys.h2c, n, msg.c))).toEqual(inner);
+  }
+
+  function envelope(keys: Awaited<ReturnType<typeof browserKeys>>, n: number, inner: { type: string; submissionId?: string }) {
+    return { type: inner.type, submissionId: inner.submissionId, k: keys.k, n, sealed: seal(keys.c2h, n, inner) };
+  }
+
+  it("sends e2eAccept first, seals only authorized snapshot content, then flushes ready-time deliveries", async () => {
+    const { uplink, ws } = start({
+      snapshot: () => [deviceMsg, { type: "sessionName", cwd: "/closed", name: "secret", sessionId: "id" }, chunk],
+      onClientReady: (clientId) => uplink.broadcastTo([clientId], { type: "restoreComposer", text: "draft" }, "/work/open"),
+    });
+    relay(ws, { t: "client-ready", clientId: tab, e2e: { v: 1, key: vectors.client.publicKey } });
+    expect(ws.sent).toHaveLength(2);
+    const snapshot = JSON.parse(ws.sent[0]);
+    expect(snapshot).toMatchObject({ t: "snapshot", clientId: tab });
+    expect(snapshot.msgs).toHaveLength(3);
+    const keys = await browserKeys(snapshot.msgs[0]);
+    expectSealed(snapshot.msgs[1], keys, 1, deviceMsg);
+    expectSealed(snapshot.msgs[2], keys, 2, chunk);
+    const deferred = JSON.parse(ws.sent[1]);
+    expect(deferred).toMatchObject({ t: "host-to", clientIds: [tab] });
+    expectSealed(deferred.msg, keys, 3, { type: "restoreComposer", text: "draft" });
+    uplink.dispose();
+  });
+
+  it("seals separately for each encrypted tab and groups legacy recipients after scope checks", async () => {
+    const { uplink, ws } = start({ auth: {
+      ...openAuth(), scopeCwdForClient: (id) => id === "other-project" ? "/elsewhere" : "/work/open",
+    } });
+    const first = ready(ws, tab, vectors.client.publicKey);
+    const second = ready(ws, "second", vectors.host.publicKey);
+    const keys = await browserKeys(first.msgs[0]);
+    const otherKeys = await browserKeys(second.msgs[0], vectors.host);
+    ready(ws, "old-a");
+    ready(ws, "old-b");
+    ready(ws, "other-project");
+    ws.sent.length = 0;
+
+    uplink.deliver({ clientIds: [tab, "second", "old-a", "old-b", "other-project", tab], scopeCwd: "/work/open" }, chunk);
+    expect(ws.sent.map((raw) => JSON.parse(raw).clientIds)).toEqual([[tab], ["second"], ["old-a", "old-b"]]);
+    expectSealed(JSON.parse(ws.sent[0]).msg, keys, 1, chunk);
+    expectSealed(JSON.parse(ws.sent[1]).msg, otherKeys, 1, chunk);
+    expect(JSON.parse(ws.sent[2]).msg).toEqual(chunk);
+
+    ws.sent.length = 0;
+    relay(ws, { t: "clients", count: 6 }); // One connected browser has yet to send client-ready.
+    uplink.broadcast(deviceMsg, "/work/open");
+    expect(ws.sent.map((raw) => JSON.parse(raw).clientIds)).toEqual([[tab], ["second"], ["old-a", "old-b", "other-project"]]);
+    expectSealed(JSON.parse(ws.sent[0]).msg, keys, 2, deviceMsg);
+    expectSealed(JSON.parse(ws.sent[1]).msg, otherKeys, 2, deviceMsg);
+    expect(JSON.parse(ws.sent[2]).msg).toEqual(deviceMsg);
+    uplink.dispose();
+  });
+
+  it("waits for every cloud update write in mixed mode and propagates a write error", async () => {
+    const { uplink, ws } = start();
+    const keys = await browserKeys(ready(ws, tab, vectors.client.publicKey).msgs[0]);
+    ready(ws, "old");
+    ws.sent.length = 0;
+    const writes: Array<(error?: Error) => void> = [];
+    ws.send = (raw, done) => { ws.sent.push(raw); writes.push(done!); };
+    const done = vi.fn();
+    const published = uplink.publishCloudUpdate(update).then(done);
+    expect(ws.sent).toHaveLength(2);
+    expect(JSON.parse(ws.sent[0]).clientIds).toEqual([tab]);
+    expectSealed(JSON.parse(ws.sent[0]).msg, keys, 1, update);
+    expect(JSON.parse(ws.sent[1])).toEqual({ t: "host-to", clientIds: ["old"], msg: update });
+    writes[0]();
+    await Promise.resolve();
+    expect(done).not.toHaveBeenCalled();
+    writes[1]();
+    await published;
+    expect(done).toHaveBeenCalledOnce();
+    const failed = uplink.publishCloudUpdate(update);
+    writes[2](new Error("write failed"));
+    writes[3]();
+    await expect(failed).rejects.toThrow("write failed");
+    uplink.dispose();
+  });
+
+  it("keeps old relays' token, plaintext snapshot, targeted writes, and host fan-out", async () => {
+    const onClientReady = vi.fn();
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ snapshot: () => [chunk], onClientReady, onClientMessage });
+    relay(ws, { t: "client-ready", clientId: "old", tabToken: submissionId });
+    relay(ws, { t: "msg", clientId: "old", msg: { type: "send", text: "legacy" } });
+    uplink.broadcastTo(["old"], chunk);
+    uplink.broadcast(chunk, "/work/open");
+    await uplink.publishCloudUpdate(update);
+    expect(onClientReady).toHaveBeenCalledWith("old", submissionId);
+    expect(onClientMessage).toHaveBeenCalledWith("old", { type: "send", text: "legacy" });
+    expect(ws.sent.map((raw) => JSON.parse(raw))).toEqual([
+      { t: "snapshot", clientId: "old", msgs: [chunk] },
+      { t: "host-to", clientIds: ["old"], msg: chunk },
+      { t: "host", msg: chunk },
+      { t: "host", msg: update },
+    ]);
+    uplink.dispose();
+  });
+
+  it("keeps both counters on a repeated key and resets them when the key changes", async () => {
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ snapshot: () => [chunk], onClientMessage });
+    const first = ready(ws, tab, vectors.client.publicKey);
+    const keys = await browserKeys(first.msgs[0]);
+    const oldMsg = envelope(keys, 2, { type: "cancel" });
+    relay(ws, { t: "msg", clientId: tab, msg: oldMsg });
+    const repeat = ready(ws, tab, vectors.client.publicKey);
+    expect(repeat.msgs[0]).toEqual(first.msgs[0]);
+    expectSealed(repeat.msgs[1], keys, 2, chunk);
+    relay(ws, { t: "msg", clientId: tab, msg: oldMsg });
+    expect(onClientMessage).toHaveBeenCalledOnce();
+
+    const replacement = ready(ws, tab, vectors.host.publicKey);
+    const newKeys = await browserKeys(replacement.msgs[0], vectors.host);
+    expect(replacement.msgs[0].key).not.toBe(first.msgs[0].key);
+    expect(replacement.msgs[0].k).not.toBe(first.msgs[0].k);
+    expectSealed(replacement.msgs[1], newKeys, 1, chunk);
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(newKeys, 1, { type: "cancel" }) });
+    expect(onClientMessage).toHaveBeenCalledTimes(2);
+    uplink.dispose();
+  });
+
+  it("uses the same validation and dispatch for decrypted and plaintext messages", async () => {
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ onClientMessage });
+    const keys = await browserKeys(ready(ws, tab, vectors.client.publicKey).msgs[0]);
+    const send = { type: "send", submissionId, text: "prompt", chips: [{ id: "file", path: "/private" }] };
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 1, send) });
+    relay(ws, { t: "msg", clientId: tab, msg: send });
+    const malformed = { ...send, text: 42 };
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 2, malformed) });
+    relay(ws, { t: "msg", clientId: tab, msg: malformed });
+    const validated = { ...send, chips: [{ id: "file", path: "", relPath: "", hidden: false }] };
+    expect(onClientMessage.mock.calls).toEqual([[tab, validated], [tab, validated]]);
+    uplink.dispose();
+  });
+
+  it("drops authenticated type, submissionId and authored-comment mismatches and records their counters", async () => {
+    const log = vi.fn();
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ log, onClientMessage });
+    const keys = await browserKeys(ready(ws, tab, vectors.client.publicKey).msgs[0]);
+    const plan = { type: "exitPlanAnswer", requestId: 7, verdict: "approved", comment: " private comment " };
+    const send = { type: "send", submissionId, text: "private prompt" };
+    for (const msg of [
+      { ...envelope(keys, 1, send), type: "exitPlanAnswer" },
+      { ...envelope(keys, 2, send), submissionId: "different" },
+      { ...envelope(keys, 3, send), submissionId: undefined },
+      envelope(keys, 4, plan),
+      { ...envelope(keys, 5, plan), authored: false },
+    ]) relay(ws, { t: "msg", clientId: tab, msg });
+
+    relay(ws, { t: "msg", clientId: tab, msg: { ...envelope(keys, 5, plan), authored: true } });
+    expect(onClientMessage).not.toHaveBeenCalled();
+    expect(ws.sent).toHaveLength(1);
+    expect(log.mock.calls).toEqual(Array.from({ length: 5 }, () => ["[remote] dropped invalid encrypted client message"]));
+    const blank = { ...plan, comment: " \n " };
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 7, blank) });
+    relay(ws, { t: "msg", clientId: tab, msg: { ...envelope(keys, 8, plan), authored: true } });
+    expect(onClientMessage.mock.calls).toEqual([[tab, blank], [tab, plan]]);
+    uplink.dispose();
+  });
+
+  it("bounces unknown sessions and auth failures to the sender, then silently drops replay and reorder", async () => {
+    const log = vi.fn();
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ log, onClientMessage });
+    const keys = await browserKeys(ready(ws, tab, vectors.client.publicKey).msgs[0]);
+    const send = { type: "send", submissionId, text: "prompt" };
+    const valid = envelope(keys, 3, send);
+    ws.sent.length = 0;
+    relay(ws, { t: "msg", clientId: tab, msg: { ...valid, k: "unknown" } });
+    const badTag = Buffer.from(valid.sealed, "base64");
+    badTag[badTag.length - 1] ^= 1;
+    relay(ws, { t: "msg", clientId: tab, msg: { ...valid, sealed: badTag.toString("base64") } });
+    relay(ws, { t: "msg", clientId: tab, msg: valid });
+    relay(ws, { t: "msg", clientId: tab, msg: { ...valid, sealed: "invalid" } });
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 2, send) });
+    relay(ws, { t: "client-left", clientId: tab });
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 4, { type: "cancel" }) });
+    const bounce = { t: "host-to", clientIds: [tab], msg: { type: "e2eStale", submissionId } };
+    expect(ws.sent.map((raw) => JSON.parse(raw))).toEqual([
+      bounce, bounce, { ...bounce, msg: { type: "e2eStale" } },
+    ]);
+    expect(onClientMessage.mock.calls).toEqual([[tab, send]]);
+    expect(log).not.toHaveBeenCalled();
+    uplink.dispose();
+  });
+
+  it("clears keys on uplink loss and keeps prior encrypted tabs out of plaintext writes until ready", async () => {
+    vi.useFakeTimers();
+    const { uplink, ws } = start({ snapshot: () => [chunk] });
+    try {
+      const first = ready(ws, tab, vectors.client.publicKey);
+      ws.emit("close", 1006);
+      await vi.advanceTimersByTimeAsync(2_000);
+      const reconnected = wsMock.sockets[1];
+      reconnected.emit("open");
+      relay(reconnected, { t: "clients", count: 1 });
+      uplink.broadcast(chunk, "/work/open");
+      uplink.broadcastTo([tab], chunk);
+      expect(reconnected.sent.map((raw: string) => JSON.parse(raw).t)).toEqual(["hello"]);
+
+      const replacement = ready(reconnected, tab, vectors.client.publicKey);
+      const keys = await browserKeys(replacement.msgs[0]);
+      expect(replacement.msgs[0].k).not.toBe(first.msgs[0].k);
+      expectSealed(replacement.msgs[1], keys, 1, chunk);
+    } finally {
+      uplink.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("withholds content for a syntactically valid key that is not a P-256 point", () => {
+    const log = vi.fn();
+    const { uplink, ws } = start({ snapshot: () => [chunk], log });
+    const invalidPoint = Buffer.alloc(65);
+    invalidPoint[0] = 4;
+    relay(ws, { t: "client-ready", clientId: tab, e2e: { v: 1, key: invalidPoint.toString("base64url") } });
+    uplink.broadcastTo([tab], chunk);
+    uplink.broadcast(chunk, "/work/open");
+    expect(ws.sent).toEqual([]);
+    expect(log.mock.calls).toEqual([["[remote] could not send client snapshot"]]);
     uplink.dispose();
   });
 });

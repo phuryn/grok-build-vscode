@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import vectors from "./fixtures/e2e-v1-vectors.json";
 import {
   REMOTE_PROTO_VERSION,
   helloFrame,
@@ -122,6 +123,26 @@ describe("parseRelayFrame", () => {
         clientId: "c1",
         tabToken,
       }))).toBeNull();
+    }
+  });
+
+  it("passes a valid E2E offer and drops a malformed offer without rejecting client-ready", () => {
+    const ready = { t: "client-ready", clientId: "tab", tabToken: "0123456789abcdef01234567" };
+    const e2e = { v: 1, key: vectors.client.publicKey };
+    expect(parseRelayFrame(JSON.stringify({ ...ready, e2e }))).toEqual({ ...ready, e2e });
+    for (const malformed of [undefined, null, { ...e2e, v: 2 }, { ...e2e, key: 42 },
+      { ...e2e, key: `${e2e.key}=` }, { ...e2e, key: `+${e2e.key.slice(1)}` }]) {
+      expect(parseRelayFrame(JSON.stringify({ ...ready, e2e: malformed }))).toEqual(ready);
+    }
+  });
+
+  it("passes a sealed envelope before ordinary message validation and checks its required fields", () => {
+    const msg = { type: "send", submissionId: "sub-1", k: vectors.k, n: 1, sealed: vectors.samples[0].c };
+    const wrap = (payload: unknown) => JSON.stringify({ t: "msg", clientId: "tab", msg: payload });
+    expect(parseRelayFrame(wrap(msg))).toEqual({ t: "msg", clientId: "tab", msg });
+    for (const malformed of [{ type: undefined }, { k: 42 }, { sealed: true }, { n: 0 }, { n: 1.5 },
+      { n: Number.MAX_SAFE_INTEGER + 1 }]) {
+      expect(parseRelayFrame(wrap({ ...msg, text: "legacy payload", ...malformed }))).toBeNull();
     }
   });
 

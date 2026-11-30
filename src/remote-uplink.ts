@@ -11,6 +11,7 @@
 
 import WebSocket from "ws";
 import type { HostMsg, WebviewMsg } from "./protocol";
+import { createKeyPair, deriveHostSession, open, seal } from "./remote-e2e";
 import {
   buildUplinkUrl,
   helloFrame,
@@ -19,6 +20,7 @@ import {
   snapshotFrame,
   workingFrame,
   parseRelayFrame,
+  parseRemoteWebviewMsg,
   nextBackoffMs,
   refusalRetryMs,
   CLOSE_BAD_TOKEN,
@@ -26,7 +28,11 @@ import {
   INITIAL_BACKOFF_MS,
   connectionWasHealthy,
   redactRelayUrl,
+  type E2eOffer,
   type RelayClientSource,
+  type SealedHostMsg,
+  type SealedWebviewMsg,
+  type UplinkFrame,
 } from "./remote-frames";
 import {
   isSelfScopedOutbound,
@@ -152,6 +158,23 @@ export function filterAuthorizedOutbound(
   });
 }
 
+type E2eSession = ReturnType<typeof deriveHostSession> & {
+  clientPublicKey: string;
+  received: number;
+  sent: number;
+};
+
+type ClientTransport =
+  | { mode: "legacy" }
+  | { mode: "blocked" }
+  | { mode: "pending"; deliveries: Array<{ target: RemoteDeliveryTarget; msg: HostMsg }> }
+  | { mode: "encrypted"; session: E2eSession };
+
+function sealForClient(session: E2eSession, msg: HostMsg): SealedHostMsg {
+  const n = ++session.sent;
+  return { type: "sealed", k: session.k, n, c: seal(session.h2cKey, n, msg) };
+}
+
 export class RemoteUplink {
   private ws?: WebSocket;
   deviceId?: string;
@@ -170,6 +193,7 @@ export class RemoteUplink {
   private awaitingRosterCount = false;
   private workingTimer?: NodeJS.Timeout;
   private reconnectRoster?: { expected: number; clientIds: Set<string> };
+  private readonly clientTransports = new Map<string, ClientTransport>();
 
   constructor(private readonly opts: RemoteUplinkOptions) {}
 
@@ -214,8 +238,11 @@ export class RemoteUplink {
 
   async publishCloudUpdate(msg: Extract<HostMsg, { type: "cloudHostUpdateState" }>): Promise<void> {
     if (!this.authorizeWrite(msg, undefined)) throw new Error("Update state is not authorized");
-    if (!this.connected && msg.state !== "updating") return;
-    await this.writeBeforeExit(hostFrame(msg));
+    if (!this.connected) {
+      if (msg.state === "updating") throw new Error("Uplink disconnected");
+      return;
+    }
+    await Promise.all(this.broadcastFrames(msg).map((frame) => this.writeBeforeExit(frame)));
   }
 
   private writeBeforeExit(frame: unknown): Promise<void> {
@@ -252,7 +279,7 @@ export class RemoteUplink {
     if (!this.authorizeWrite(msg, scopeCwd)) return;
     if (this.ws?.readyState === WebSocket.OPEN) {
       try {
-        this.ws.send(JSON.stringify(hostFrame(msg)));
+        for (const frame of this.broadcastFrames(msg)) this.ws.send(JSON.stringify(frame));
       } catch {
         /* teardown race; reconnect handles it */
       }
@@ -276,7 +303,12 @@ export class RemoteUplink {
    * set — ownership is per-client.
    */
   deliver(target: RemoteDeliveryTarget, msg: HostMsg): void {
-    const unique = [...new Set(target.clientIds)];
+    const unique = [...new Set(target.clientIds)].filter((id) => {
+      const client = this.clientTransports.get(id);
+      if (client?.mode !== "pending") return true;
+      client.deliveries.push({ target: { clientIds: [id], scopeCwd: target.scopeCwd }, msg });
+      return false;
+    });
     if (!unique.length) return;
     if (this.ws?.readyState !== WebSocket.OPEN) {
       this.opts.log(`[remote] could not send ${msg.type} (uplink is not connected)`);
@@ -310,11 +342,7 @@ export class RemoteUplink {
       }
       if (!owners.length) return;
       if (!this.authorizeWrite(outbound, scopeCwd)) return;
-      try {
-        this.ws.send(JSON.stringify(hostToFrame(owners, outbound)));
-      } catch {
-        this.opts.log(`[remote] could not send ${outbound.type} (uplink write failed)`);
-      }
+      this.writeTargeted(this.ws, owners, outbound);
       return;
     }
 
@@ -323,11 +351,7 @@ export class RemoteUplink {
     if (unique.length === 1) {
       const scope = this.opts.auth.scopeCwdForClient(unique[0]);
       if (!this.authorizeWrite(outbound, scope)) return;
-      try {
-        this.ws.send(JSON.stringify(hostToFrame(unique, outbound)));
-      } catch {
-        this.opts.log(`[remote] could not send ${outbound.type} (uplink write failed)`);
-      }
+      this.writeTargeted(this.ws, unique, outbound);
       return;
     }
     const allowed: string[] = [];
@@ -341,15 +365,42 @@ export class RemoteUplink {
       }
     }
     if (!allowed.length) return;
+    this.writeTargeted(this.ws, allowed, outbound);
+  }
+
+  private writeTargeted(ws: WebSocket, clientIds: string[], msg: HostMsg): void {
     try {
-      this.ws.send(JSON.stringify(hostToFrame(allowed, outbound)));
+      for (const frame of this.targetedFrames(clientIds, msg)) ws.send(JSON.stringify(frame));
     } catch {
-      this.opts.log(`[remote] could not send ${outbound.type} (uplink write failed)`);
+      this.opts.log(`[remote] could not send ${msg.type} (uplink write failed)`);
     }
+  }
+
+  private targetedFrames(clientIds: string[], msg: HostMsg): UplinkFrame[] {
+    const frames: UplinkFrame[] = [];
+    const legacy: string[] = [];
+    for (const id of clientIds) {
+      const client = this.clientTransports.get(id);
+      if (client?.mode === "encrypted") frames.push(hostToFrame([id], sealForClient(client.session, msg)));
+      else if (!client || client.mode === "legacy") legacy.push(id);
+    }
+    if (legacy.length) frames.push(hostToFrame(legacy, msg));
+    return frames;
+  }
+
+  private broadcastFrames(msg: HostMsg): UplinkFrame[] {
+    const ready: string[] = [];
+    let requiresTargeting = false;
+    for (const [id, client] of this.clientTransports) {
+      if (client.mode !== "legacy") requiresTargeting = true;
+      if (client.mode === "legacy" || client.mode === "encrypted") ready.push(id);
+    }
+    return requiresTargeting ? this.targetedFrames(ready, msg) : [hostFrame(msg)];
   }
 
   dispose(): void {
     this.disposed = true;
+    this.clientTransports.clear();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
     if (this.workingTimer) clearInterval(this.workingTimer);
@@ -401,6 +452,75 @@ export class RemoteUplink {
     return kept;
   }
 
+  private sendSnapshot(ws: WebSocket, clientId: string, tabToken?: string, offer?: E2eOffer): void {
+    const previous = this.clientTransports.get(clientId);
+    const pending: Extract<ClientTransport, { mode: "pending" }> = { mode: "pending", deliveries: [] };
+    this.clientTransports.set(clientId, offer ? pending : { mode: "legacy" });
+    try {
+      let session: E2eSession | undefined;
+      if (offer) {
+        session = previous?.mode === "encrypted" && previous.session.clientPublicKey === offer.key
+          ? previous.session
+          : { ...deriveHostSession(createKeyPair(), offer.key), clientPublicKey: offer.key, received: 0, sent: 0 };
+      }
+      this.opts.onClientReady?.(clientId, tabToken);
+      const msgs = this.authorizedSnapshot(clientId, this.opts.snapshot(clientId));
+      if (!session) {
+        ws.send(JSON.stringify(snapshotFrame(clientId, msgs)));
+        return;
+      }
+      const { hostPublicKey: key, k } = session;
+      ws.send(JSON.stringify(snapshotFrame(clientId, [
+        { type: "e2eAccept", v: 1, key, k },
+        ...msgs.map((msg) => sealForClient(session, msg)),
+      ])));
+      this.clientTransports.set(clientId, { mode: "encrypted", session });
+    } catch {
+      if (offer) this.clientTransports.set(clientId, { mode: "blocked" });
+      this.opts.log("[remote] could not send client snapshot");
+      return;
+    }
+    // Ready can synchronously emit transient messages (for example a draft
+    // restore). Deliver them with current authorization after the handshake.
+    for (const { target, msg } of pending.deliveries) this.deliver(target, msg);
+  }
+
+  private openClientMessage(ws: WebSocket, clientId: string, envelope: SealedWebviewMsg): WebviewMsg | null {
+    const client = this.clientTransports.get(clientId);
+    const session = client?.mode === "encrypted" ? client.session : undefined;
+    const { k, n, sealed, type, submissionId, authored } = envelope;
+    const correlation = typeof submissionId === "string" && submissionId.length > 0 ? submissionId : undefined;
+    const stale = () => ws.send(JSON.stringify(hostToFrame([clientId], {
+      type: "e2eStale", ...(correlation !== undefined ? { submissionId: correlation } : {}),
+    })));
+    if (!session || session.k !== k) {
+      stale();
+      return null;
+    }
+    if (n <= session.received) return null;
+    let plaintext: string;
+    try {
+      plaintext = open(session.c2hKey, n, sealed);
+    } catch {
+      stale();
+      return null;
+    }
+    session.received = n;
+    try {
+      const inner: unknown = JSON.parse(plaintext);
+      if (typeof inner === "object" && inner !== null) {
+        const value = inner as Record<string, unknown>;
+        const hasComment = value.type === "exitPlanAnswer" && typeof value.comment === "string" && value.comment.trim().length > 0;
+        if (value.type === type && correlation === submissionId && value.submissionId === submissionId &&
+            (!hasComment || authored === true)) return parseRemoteWebviewMsg(inner);
+      }
+    } catch {
+      /* invalid JSON after successful authentication */
+    }
+    this.opts.log("[remote] dropped invalid encrypted client message");
+    return null;
+  }
+
   private connect(): void {
     if (this.disposed) return;
     const url = buildUplinkUrl(this.opts.relayUrl, this.opts.token);
@@ -429,18 +549,7 @@ export class RemoteUplink {
           this.opts.onStatusChanged?.();
           return;
         case "client-ready":
-          // The relay-side twin of the LAN bridge's ready->snapshot: catch this
-          // one browser client up, routed back through the relay by clientId.
-          // Authorization runs HERE on the snapshot payload — the only path that
-          // does not go through broadcast/broadcastTo.
-          try {
-            this.opts.onClientReady?.(frame.clientId, frame.tabToken);
-            const rawSnap = this.opts.snapshot(frame.clientId);
-            const msgs = this.authorizedSnapshot(frame.clientId, rawSnap);
-            ws.send(JSON.stringify(snapshotFrame(frame.clientId, msgs)));
-          } catch {
-            /* teardown race */
-          }
+          this.sendSnapshot(ws, frame.clientId, frame.tabToken, frame.e2e);
           if (this.reconnectRoster) {
             this.reconnectRoster.clientIds.add(frame.clientId);
             this.finishRosterIfComplete();
@@ -448,12 +557,14 @@ export class RemoteUplink {
           return;
         case "msg":
           try {
-            this.opts.onClientMessage(frame.clientId, frame.msg);
+            const msg = "sealed" in frame.msg ? this.openClientMessage(ws, frame.clientId, frame.msg) : frame.msg;
+            if (msg) this.opts.onClientMessage(frame.clientId, msg);
           } catch (e) {
             this.opts.log(`[remote] dropped malformed client message: ${(e as Error)?.message ?? String(e)}`);
           }
           return;
         case "client-left":
+          this.clientTransports.delete(frame.clientId);
           this.opts.onClientLeft?.(frame.clientId);
           this.reconnectRoster?.clientIds.delete(frame.clientId);
           return;
@@ -472,7 +583,14 @@ export class RemoteUplink {
       }
     });
     ws.on("close", (code) => {
-      if (this.disposed) return;
+      if (this.disposed || this.ws !== ws) return;
+      this.ws = undefined;
+      // Rekey on the next uplink. Until its roster is replayed, surviving
+      // encrypted tabs must stay out of plaintext fan-out and targeted writes.
+      for (const [id, client] of this.clientTransports) {
+        if (client.mode === "legacy") this.clientTransports.delete(id);
+        else this.clientTransports.set(id, { mode: "blocked" });
+      }
       this.deviceId = undefined;
       this.viewerCount = 0;
       this.opts.onStatusChanged?.();
@@ -537,6 +655,9 @@ export class RemoteUplink {
     const roster = this.reconnectRoster;
     if (!roster || roster.clientIds.size < roster.expected) return;
     this.reconnectRoster = undefined;
+    for (const [id, client] of this.clientTransports) {
+      if (client.mode === "blocked" && !roster.clientIds.has(id)) this.clientTransports.delete(id);
+    }
     this.opts.onClientRoster?.([...roster.clientIds]);
   }
 }

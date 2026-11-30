@@ -88,7 +88,8 @@ Separate from telemetry: when **Thumbs feedback to SpaceXAI** is on (`grok.thumb
 Google) and is **opt-in per use**. Capture starts when you click the mic. In
 VS Code and on the desktop, ffmpeg captures locally in the extension host. In AFK
 Pilot, the browser sends ephemeral raw PCM through the linked relay connection to
-that same host; it is never persisted or content-logged. Explicit local batch mode
+that same host, with the encryption described under [Remote Control](#remote-control-afk-pilot).
+The host does not persist or content-log this audio. Explicit local batch mode
 writes a temporary WAV and removes it after transcription.
 
 The host sends the following to the selected backend to produce the transcript:
@@ -142,5 +143,11 @@ Settings → Connectors on this computer. OAuth apps open a browser; those token
 ## Remote Control (AFK Pilot)
 
 Also separate from telemetry, and **entirely opt-in**: nothing runs until you explicitly link this machine (gear → *Remote Control* → **Sign in**). Once linked, the extension keeps an outbound connection to the [AFK Pilot](https://afkpilot.com) service so *your own* paired devices (your phone, another browser) can see and drive this workspace's chat. Live messages, replies, tool activity, and generated images flow through the service while a device is linked; a reconnect snapshot contains only the last 10 user messages and the events within that retained window, while the desk webview keeps its full buffer. The machine introduces itself by **hostname + OS** (e.g. "Dell (Windows 11)") — your workspace path is deliberately not part of it.
+
+When the browser, relay, and host support end-to-end encryption, each browser tab and the linked host automatically encrypt message contents before sending them through the relay. This covers prompts, replies, reconnect history, tool activity, files, images, and voice audio carried by Remote Control. The tab and host keep the encryption keys in memory. Older browsers, relays, or hosts can still connect using the original transport, where TLS protects each connection and the relay can read the messages it forwards.
+
+The relay can see when a browser connects and disconnects, message sizes and timing, browser-to-host message types and submission IDs, and whether a plan answer includes a non-blank comment. Encrypted host-to-browser messages show the envelope type `sealed` and conceal the underlying message type. The browser's `ready`, `presence`, `transportProbe`, and `wakeDemand` frames go to the relay in plaintext, as do routing metadata, key exchange messages, and stale-session replies.
+
+This first phase protects message contents if the relay reads, logs, or stores the traffic. The relay serves the browser page, and the exchanged keys have no device verification. A relay that actively substitutes a key could read the messages.
 
 **Unlink this device** (`AFK Pilot: Unlink this device` in the Command Palette) removes the device token locally and revokes it on your account — after that, nothing connects. If you never link a device, none of this exists. AFK Pilot's own data handling is covered by its policies at [afkpilot.com](https://afkpilot.com).

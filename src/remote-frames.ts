@@ -2,6 +2,7 @@ import { isInternalProvider } from "./acp-backend";
 import { isModelPinId } from "./model-pins";
 import { isModeId } from "./mode-prefs";
 import { isPastedText, isPasteTextId } from "./chips";
+import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
 // Extension <-> relay wire contract (Phase 1, topology B — the extension dials
 // OUT to a relay; browsers connect to the same relay; the relay ferries the
 // existing HostMsg/WebviewMsg protocol between them).
@@ -9,8 +10,8 @@ import { isPastedText, isPasteTextId } from "./chips";
 // Pure: types + parse/build helpers only, unit-testable grok-free. The relay
 // repo keeps its own mirror of these frame shapes — the contract is these
 // little envelopes, deliberately tiny so the mirror can't drift far. Browsers
-// speak raw HostMsg/WebviewMsg JSON (the Phase-0 shim unchanged); only the
-// extension<->relay leg wraps them in frames so the relay can route per client.
+// speak HostMsg/WebviewMsg JSON or the E2E envelopes below. The extension<->relay
+// leg wraps them in frames so the relay can route per client.
 
 import { WEBVIEW_MESSAGE_TYPES, type HostMsg, type WebviewMsg } from "./protocol";
 
@@ -49,12 +50,26 @@ export const CLOUD_ENVIRONMENT_ENV = "GROK_CLOUD_ENVIRONMENT";
 /** The parenthetical a cloud environment shows in the device picker. */
 export const CLOUD_CLIENT_LABEL = "by afkpilot.com";
 
+export type E2eOffer = { v: 1; key: string };
+export type E2eAccept = { type: "e2eAccept"; v: 1; key: string; k: string };
+export type E2eStale = { type: "e2eStale"; submissionId?: string };
+export type SealedHostMsg = { type: "sealed"; k: string; n: number; c: string };
+export type SealedWebviewMsg = {
+  type: string;
+  submissionId?: unknown;
+  authored?: unknown;
+  k: string;
+  n: number;
+  sealed: string;
+};
+type HostToClientMsg = HostMsg | E2eAccept | E2eStale | SealedHostMsg;
+
 /** extension -> relay */
 export type UplinkFrame =
   | { t: "hello"; proto: number; device?: { name?: string }; client?: RelayClientMeta }
   | { t: "host"; msg: HostMsg }
-  | { t: "host-to"; clientIds: string[]; msg: HostMsg }
-  | { t: "snapshot"; clientId: string; msgs: HostMsg[] }
+  | { t: "host-to"; clientIds: string[]; msg: HostToClientMsg }
+  | { t: "snapshot"; clientId: string; msgs: HostToClientMsg[] }
   /**
    * "I am mid-turn." No payload, no side effect at the other end — its only job
    * is to ARRIVE. A cloud machine is held awake by traffic on its uplink, and a
@@ -78,9 +93,9 @@ export type UplinkFrame =
 /** relay -> extension */
 export type RelayFrame =
   | { t: "self"; deviceId: string }
-  | { t: "client-ready"; clientId: string; tabToken?: string }
+  | { t: "client-ready"; clientId: string; tabToken?: string; e2e?: E2eOffer }
   | { t: "client-left"; clientId: string }
-  | { t: "msg"; clientId: string; msg: WebviewMsg }
+  | { t: "msg"; clientId: string; msg: WebviewMsg | SealedWebviewMsg }
   | { t: "clients"; count: number };
 
 export function helloFrame(deviceName?: string, clientSource?: RelayClientSource): UplinkFrame {
@@ -98,11 +113,11 @@ export function hostFrame(msg: HostMsg): UplinkFrame {
   return { t: "host", msg };
 }
 
-export function hostToFrame(clientIds: string[], msg: HostMsg): UplinkFrame {
+export function hostToFrame(clientIds: string[], msg: HostToClientMsg): UplinkFrame {
   return { t: "host-to", clientIds, msg };
 }
 
-export function snapshotFrame(clientId: string, msgs: HostMsg[]): UplinkFrame {
+export function snapshotFrame(clientId: string, msgs: HostToClientMsg[]): UplinkFrame {
   return { t: "snapshot", clientId, msgs };
 }
 
@@ -124,23 +139,28 @@ export function parseRelayFrame(raw: string): RelayFrame | null {
     case "self":
       return typeof f.deviceId === "string" && f.deviceId.trim().length > 0 && f.deviceId.length <= 256
         ? { t: "self", deviceId: f.deviceId } : null;
-    case "client-ready":
+    case "client-ready": {
       if (typeof f.clientId !== "string") return null;
       if (
         f.tabToken !== undefined &&
         (typeof f.tabToken !== "string" || !REMOTE_TAB_TOKEN_RE.test(f.tabToken))
       ) return null;
+      const e2e = parseE2eOffer(f.e2e);
       return {
         t: "client-ready",
         clientId: f.clientId,
         ...(f.tabToken !== undefined ? { tabToken: f.tabToken } : {}),
+        ...(e2e ? { e2e } : {}),
       };
+    }
     case "client-left":
       return typeof f.clientId === "string" ? { t: "client-left", clientId: f.clientId } : null;
     case "msg":
       if (typeof f.clientId !== "string") return null;
       {
-        const msg = parseRemoteWebviewMsg(f.msg);
+        const msg = typeof f.msg === "object" && f.msg !== null && "sealed" in f.msg
+          ? parseSealedWebviewMsg(f.msg as Record<string, unknown>)
+          : parseRemoteWebviewMsg(f.msg);
         return msg ? { t: "msg", clientId: f.clientId, msg } : null;
       }
     case "clients":
@@ -149,6 +169,22 @@ export function parseRelayFrame(raw: string): RelayFrame | null {
     default:
       return null;
   }
+}
+
+function parseE2eOffer(raw: unknown): E2eOffer | undefined {
+  if (!raw || typeof raw !== "object") return;
+  const { v, key } = raw as Record<string, unknown>;
+  if (v === 1 && typeof key === "string" && E2E_PUBLIC_KEY_RE.test(key)) return { v, key };
+}
+
+function parseSealedWebviewMsg(msg: Record<string, unknown>): SealedWebviewMsg | null {
+  const { type, submissionId, authored, k, n, sealed } = msg;
+  if (typeof type !== "string" || typeof k !== "string" || typeof sealed !== "string" ||
+      typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0) return null;
+  return { type, k, n, sealed,
+    ...(submissionId !== undefined ? { submissionId } : {}),
+    ...(authored !== undefined ? { authored } : {}),
+  };
 }
 
 const WEBVIEW_TYPE_SET = new Set<string>(WEBVIEW_MESSAGE_TYPES);
@@ -204,7 +240,7 @@ function isRemoteUploadName(value: unknown): value is string {
     REMOTE_UPLOAD_EXTENSION_RE.test(value);
 }
 
-function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
+export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
   if (typeof msg !== "object" || msg === null) return null;
   const value = msg as Record<string, unknown>;
   if (typeof value.type !== "string" || !WEBVIEW_TYPE_SET.has(value.type)) return null;

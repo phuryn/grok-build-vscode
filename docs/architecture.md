@@ -244,6 +244,29 @@ Settings editor**, whose `ready` handshake requests fresh status after mounting.
 Field presence detects handoff support; a renderer on an older host uses the
 existing linked portal / unlinked sign-in behavior without QR.
 
+**Remote transport encryption.** A browser that offers an E2E v1 public key on
+`ready` receives a plaintext `e2eAccept` first in its snapshot. `RemoteUplink`
+uses `remote-e2e.ts` to derive separate AES-256-GCM keys for each direction from
+P-256 ECDH and HKDF. The uplink seals each authorized snapshot and live message
+for its recipient after the existing `remote-policy.ts` checks. When the uplink
+has encrypted clients, device-wide updates go only to ready clients and each
+encrypted copy has its own `host-to` frame. Clients that offer no key keep the
+legacy plaintext payloads inside TLS. A repeated `client-ready` with the same
+key keeps the session and counters. A new key or uplink reconnect creates a new
+session. `client-left` releases it, and uplink close clears the keys and blocks
+plaintext delivery to formerly encrypted clients until readiness is replayed.
+
+Incoming ciphertext is authenticated and checked for replay and agreement with
+its visible type, submission ID and comment marker before passing through the
+ordinary remote message parser and the same host policy as plaintext. The relay
+can see browser connectivity, frame sizes and timing, inbound message types and
+submission IDs, and whether a plan answer has a non-blank comment. It sees the
+`sealed` wrapper on outbound messages and the browser's plaintext `ready`,
+`presence`, `transportProbe`, and `wakeDemand` traffic. The relay also sees the
+key exchange, `e2eStale` replies, and routing frames. This phase protects contents
+against relay inspection or storage. The relay serves the browser page and device keys are
+unverified, so active key substitution can expose the contents.
+
 `remoteHandoff { requestId, sessionId?, repoCwd?, source, action? }` asks the host
 for a code (or opens it externally). The host resolves the requested id against
 live sessions and history catalogs, validates project ownership, and replies with

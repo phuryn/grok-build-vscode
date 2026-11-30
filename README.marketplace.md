@@ -176,6 +176,8 @@ The **Remote control** phone button in the chat’s top bar is always available 
 
 Once linked, click **Remote control** and scan the QR code to continue **this conversation** on your phone. **Copy link** and **Open in browser** use the same conversation link, including its project and worktree directory. The code is generated on this machine; session coordinates stay in the URL fragment. A green dot means a phone or browser is connected. Keep this app open while you are away; it stays awake, and AFK Pilot never stores prompts or code. Until the relay has supplied this machine's identity, the popover shows "Generating QR code…"; **Open in browser** then opens AFK Pilot itself (one linked machine goes straight to its chat, more than one stops on the device picker). If another window of the app holds the link, the popover says so.
 
+Remote Control encrypts message contents end to end when the browser, relay, and host support it. The privacy notes explain what the relay can see and how older clients connect. [Remote Control privacy](https://github.com/phuryn/grok-build-vscode/blob/main/docs/privacy.md#remote-control-afk-pilot)
+
 **Continue on phone…** in a desktop or VS Code Projects session menu opens the code for that row, even when another chat is focused. Settings → Remote control shows **This machine** live and **Continue on phone → Show code** for the focused conversation; the Command Palette also has **AFK Pilot: Continue on Phone**. Account management and the existing sign-in explainer remain available there. Remotes do not offer the desk’s handoff button.
 
 
