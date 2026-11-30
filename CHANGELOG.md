@@ -11,7 +11,7 @@
 ### Changed
 
 - **Bypass permissions.** For Claude and Antigravity, which have their own Auto mode, Auto accept is now called Bypass permissions, so the two are never confused. Antigravity offers it beside its own Auto again.
-- **New Claude chats start in Claude's Auto, and Antigravity chats that would start in Auto accept start in Antigravity's Auto where the CLI offers it**: on a new install, or when Auto accept was picked in another agent. They start in Bypass permissions only when you picked it in that agent. Auto accept picked in Grok used to start Claude chats in Bypass permissions.
+- **Claude, and Antigravity where its CLI offers Auto, start in Bypass permissions only when you picked it in that agent.** Where Auto accept would otherwise apply (picked in another agent such as Grok, or Antigravity's default on a new install), they start in their own Auto. A mode you picked in the agent itself still wins. Auto accept picked in Grok used to start Claude chats in Bypass permissions.
 - **Accept edits has its own icon** in the mode menu instead of sharing Auto's shield.
 
 ## 4.17.18 — 2026-11-29
