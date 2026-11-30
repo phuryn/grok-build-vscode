@@ -45,12 +45,15 @@ export function modelRowIndex(rows, model, provider) {
   // Mirrors chat.js and its shipped label helper. A row is its provider and its
   // displayed name. The hover text is no identity: chat.js shows one only when
   // it adds something (a description other than the name, or a label cut at 28
-  // characters), and Muse contributor versions share one description. It only
-  // breaks a tie between two names cut to the same 28 characters.
+  // characters), and Muse contributor versions share one description. A name
+  // cut at 28 characters is shared by every label that starts the same way, so
+  // there the hover, which chat.js then always sets, must name this model too.
   const label = webviewHelpers.modelPickerLabel(model) || model.modelId;
-  const displayed = label.length > 28 ? label.slice(0, 28) + "…" : label;
+  const truncated = label.length > 28;
+  const displayed = truncated ? label.slice(0, 28) + "…" : label;
+  const description = typeof model.description === "string" ? model.description.trim() : "";
   let matches = rows.map((row, index) => ({ row, index })).filter(({ row }) => row.provider === provider && row.name === displayed);
-  if (matches.length > 1) matches = matches.filter(({ row }) => row.title === label || (!!model.description && row.title === model.description));
+  if (truncated || matches.length > 1) matches = matches.filter(({ row }) => row.title === label || (!!description && row.title === description));
   assert.equal(matches.length, 1, `expected one visible picker row for ${provider}/${model.modelId}, found ${matches.length}`);
   return matches[0].index;
 }

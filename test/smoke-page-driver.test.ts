@@ -67,6 +67,11 @@ describe("page-driven desktop launch and disk facts", () => {
     const displayed = long("one").name.slice(0, 28) + "…";
     const rows = [{ provider: "codex", name: displayed, title: long("one").name }, { provider: "codex", name: displayed, title: long("two").name }];
     expect(modelRowIndex(rows, long("two"), "codex")).toBe(1);
+    // The intended row missing: the lookalike left over is not taken for it.
+    expect(() => modelRowIndex([rows[0]], long("two"), "codex")).toThrow(/found 0/);
+    // A cut name whose hover is the model's own description still matches.
+    const described = { ...long("two"), description: "Fast and cheap" };
+    expect(modelRowIndex([{ provider: "codex", name: displayed, title: "Fast and cheap" }], described, "codex")).toBe(0);
   });
   it("requires fresh unsolicited text after successful workflow and launch completion", () => {
     const done = { direction: "host-to-webview", message: { type: "runProgress", update: { done: true } } };
