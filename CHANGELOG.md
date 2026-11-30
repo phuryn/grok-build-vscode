@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.17.20 — 2026-11-30
+
+**End-to-end encryption for Remote Control in a browser.**
+
+### Added
+
+- **End-to-end encryption between a browser tab and this host.** Over Remote Control, what you send and what the agent answers are encrypted in the browser and on the host, so the relay in between carries them without being able to read them. The chat's header says **Encrypted**. A browser page or host from before this release still connects, unencrypted, and the header says **Not encrypted** and why.
+
+### Changed
+
+- **A conversation that continued with another agent stays open to read.** In place of its composer, a card opens the new chat, and its rewind, edit and fork buttons are off, so nothing you send can land in the old chat by mistake.
+
+### Fixed
+
+- **The composer no longer says "Ask Grok…" before it knows the agent.** While a chat starts it names the agent being started, or the agent you used last there, and otherwise says "Ask the agent…".
+
 ## 4.17.19 — 2026-11-30
 
 **Continue a conversation with another agent.**

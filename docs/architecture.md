@@ -204,6 +204,10 @@ in session/history frames through `HostMsg` to the shared webview and browser cl
 The `providerContinuation` field on `providerState` enables cross-provider rows
 in existing chats. The host stores reciprocal IDs in `grok.sessionMeta` and
 publishes the links on `sessionName`. They use the existing `resumeSession` route.
+A chat that continued in another is read-only: the renderer swaps its composer for
+the superseded card, here pointing at the new chat, and disables rewind, edit and
+fork. The host's send path refuses a send into it and hands the text back, so an
+older client cannot write there either.
 Picking another agent's row asks in a dialog before it opens the new chat.
 `provider-continuation.ts` saves the available native post-compaction record or the
 rendered buffer in global storage. The ACP prompt prepends a private text block
@@ -392,8 +396,11 @@ When the panel opens (or you click **+** for a new session):
 
 The sidebar and shared chat renderer keep ordinary unsent text in webview-local, per-session drafts for the lifetime of the webview. Rail/history picks and New switch those drafts at the gesture. Transcript replay preserves them. Each New carries a `draftId`, and the host's targeted `composerDraftSession` reply binds that draft to its assigned session id even after another navigation or New. VS Code editor tabs use the host-bound drafts described below. Edit delivers text and files together through targeted `restoreComposer`. Restored file ids resolve against host-owned `Session.restoredChips`, outside the shared attachment buffer. If the requester leaves during rewind, `queuedDraft` and `queuedDraftChips` park together and `restorePersistedDraft` returns them to the next focusing surface.
 
-The composer unlocks as soon as the session is live. Its placeholder follows the
-session provider (**Ask Grok…** / **Ask Codex…** / **Ask Claude…** / **Ask Muse…**).
+The composer unlocks as soon as the session is live. Its placeholder names the
+agent (**Ask Grok…** / **Ask Codex…** / **Ask Claude…** / **Ask Muse…**): the one a
+startup strip is starting, else the session provider the host named, else a hint
+(the agent the desk page was drawn with, or the last agent a phone saw on that
+device), else **Ask the agent…**. It never guesses Grok.
 While a user turn is waiting, the shared activity row uses provider-specific copy,
 then is replaced in place by the first thought / message / tool card.
 

@@ -407,7 +407,7 @@ Type `/imagine <prompt>` (or `/imagine-video <prompt>`) and the result renders *
 <details>
 <summary><strong>Model picker</strong> — switch models or continue with another provider</summary>
 
-Click the model chip in the composer once the models have loaded. Most model changes within a provider apply live. Pick another connected provider in an idle conversation to open a linked chat in the same worktree, on the desk or from your phone. Your next message gives the new provider the earlier transcript and a short excerpt. Use **Continued from** and **Continued in** to move between the chats. Picking another provider in an empty chat switches it in place.
+Click the model chip in the composer once the models have loaded. Most model changes within a provider apply live. Pick another connected provider in an idle conversation to open a linked chat in the same worktree, on the desk or from your phone. Your next message gives the new provider the earlier transcript and a short excerpt. Use **Continued from** and **Continued in** to move between the chats. The earlier chat stays open to read: in place of its composer, a card opens the new chat. Picking another provider in an empty chat switches it in place.
 
 Pin a favorite model from its row. The next time you open the picker, pinned models appear first, across your connected agents.
 
