@@ -11460,6 +11460,11 @@
     state.planHistoryQueue = plans.inChunk;
     state.permissionHistoryQueue = perms.inChunk;
     for (const m of chunk) handleHostMessage(m);
+    // The prompt that ends this page's last turn is in the live transcript, and a
+    // load that marks no turn end (Claude's does not) leaves that turn open, so
+    // commit it here, as the end of a full replay does. Otherwise its buffered
+    // reply never renders.
+    if (state.activeAgentEl || state.activeThoughtEl || state.activeToolGroupEl) commitAgentTurn();
     if (state.turnAgentActionsEl?.querySelector(".msg-fork-btn")) revealTurnFooter();
     flushPlanHistory();
     flushPermissionHistory();
@@ -17008,13 +17013,15 @@ ${fullText}`
       cancelled: update.cancelled || /^(cancelled|cleared|stopped)$/.test(update.phase) };
     const id = String(update.id);
     let el = state.runProgressCards.get(id);
-    // Loading older transcript pages must not rewind a live run or its pin.
-    if (state.historyHydrating && el) return;
+    // Loading older transcript pages must not rewind a live run or its pin. A
+    // card this page created is not live: it takes the rest of its own updates.
+    if (state.historyHydrating && el && el._historyPark !== historyPark) return;
     if (!el) {
       detachAgentBubble();
       el = document.createElement("div");
       el.className = "run-progress-card workflow-card";
       el.dataset.runId = id;
+      el._historyPark = historyPark;
       state.runProgressCards.set(id, el);
       appendTranscriptChild(el);
     }
@@ -22521,6 +22528,9 @@ ${fullText}`
             child.remove();
           }
           syncHistoryHead();
+          // Nothing is left on screen to scroll, so nothing would ask for the
+          // turns that survived above it: load them now.
+          loadEarlierHistory(false);
         } else {
           const users = liveTranscriptQueryAll(".msg.user:not(.queued)")
             .filter((el) => el.dataset.steer !== "1");
@@ -23552,13 +23562,17 @@ ${fullText}`
         // Replayed (on re-focus) right after the buffered exitPlanRequest, or
         // live right after the user's verdict — collapse the matching card if
         // it's still actionable. Idempotent: a live click already collapsed it.
-        const cards = liveTranscriptQueryAll(".card.plan");
+        const cards = historyPark
+          ? [...historyPark.querySelectorAll(".card.plan")]
+          : liveTranscriptQueryAll(".card.plan");
         const el = cards.find((c) => c.dataset.planReqId === String(msg.requestId) && !c.classList.contains("resolved"));
         if (el) resolvePlanCardEl(el, msg.verdict);
         break;
       }
       case "questionResolved": {
-        const el = liveTranscriptQueryAll(".card.question")
+        const el = (historyPark
+          ? [...historyPark.querySelectorAll(".card.question")]
+          : liveTranscriptQueryAll(".card.question"))
           .find((c) => c.dataset.questionReqId === String(msg.requestId));
         if (el) el._resolveQuestion(msg.outcome);
         break;

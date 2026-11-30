@@ -5,6 +5,7 @@
 ### Fixed
 
 - **Resizing the chat no longer stalls on a long conversation (#238).** A reopened conversation now shows its last 30 prompts instead of 80, and earlier ones load as you scroll up, as before. Every shown message is laid out again while you drag the panel's edge, so a long history of long answers made the drag freeze.
+- **Scrolling back through a long conversation shows all of it.** With some agents, Claude among them, the reply at the edge of each page of earlier messages came back blank. A finished workflow on such a page showed as still running, and a plan or question you had answered offered its buttons again. A rewind to a prompt above the part on screen left the chat empty until you reopened it.
 
 ## 4.17.21 — 2026-11-30
 
