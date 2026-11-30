@@ -902,7 +902,7 @@ describe("mode picker (the plan-gate entry path)", () => {
   // YOLO is Grok Build's own word; other providers get their own name for the
   // mode, or none.
   it.each([
-    ["claude", "Claude automatically approves all permission requests (Bypass permissions)"],
+    ["claude", "Claude automatically approves all permission requests"],
     ["agy", "Antigravity automatically approves all permission requests"],
   ])("describes Auto accept for %s without YOLO", (provider, description) => {
     const { window, doc } = bootWebview();

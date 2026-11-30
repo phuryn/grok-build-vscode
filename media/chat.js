@@ -1263,7 +1263,11 @@
   };
   // Each provider's own name for what Auto accept runs it in. Antigravity's
   // is not named here: the host answers its requests itself.
-  const AUTO_ACCEPT_NATIVE_NAMES = { grok: "YOLO", claude: "Bypass permissions" };
+  const AUTO_ACCEPT_NATIVE_NAMES = { grok: "YOLO" };
+  // Beside an agent's own Auto (Claude's, Antigravity's), Auto accept is named
+  // for what it does, so the two are never confused.
+  const BYPASS_PROVIDERS = new Set(["claude", "agy"]);
+  const BYPASS_MODE_META = { icon: ICON.zap, label: l10n("Bypass permissions") };
   const MUSE_MODE_META = {
     yolo: { icon: ICON.zap, label: l10n("Allow all"), description: l10n("No prompts; everything runs.") },
     agent: { icon: ICON.shieldQuestion, label: l10n("Prompt unmatched"), description: l10n("Prompt for anything no rule matches (the interactive default).") },
@@ -1572,6 +1576,7 @@
   }
 
   function modeMeta(id) {
+    if (id === "yolo" && BYPASS_PROVIDERS.has(state.activeProvider)) return BYPASS_MODE_META;
     const dictionary = offersMuseModes() ? MUSE_MODE_META : MODE_META;
     return Object.hasOwn(dictionary, id) ? dictionary[id] : { icon: ICON.bot, label: l10n("Unknown mode") };
   }

@@ -15,14 +15,14 @@ const labels = (doc: Document) => [...doc.querySelectorAll("#mode-popover .mode-
 const descs = (doc: Document) => [...doc.querySelectorAll("#mode-popover .mode-item-desc")].map((el) => el.textContent);
 
 describe("native Auto mode in the picker", () => {
-  it.each([{}, { remote: true }])("offers Claude's Auto beside Agent, Plan and Auto accept, and posts it (%j)", (surface) => {
+  it.each([{}, { remote: true }])("offers Claude's Auto beside Agent, Plan and Bypass permissions, and posts it (%j)", (surface) => {
     const h = bootWebview(surface);
     dispatch(h.window, { type: "providerState", providers: [{ id: "claude", connected: true }] });
     dispatch(h.window, { type: "session", sessionId: "c", provider: "claude", models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "auto", modes: ["agent", "auto", "plan", "yolo"] });
     expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Auto mode");
     openModes(h);
-    expect(labels(h.doc)).toEqual(["Agent mode", "Auto mode", "Plan mode", "Auto accept"]);
+    expect(labels(h.doc)).toEqual(["Agent mode", "Auto mode", "Plan mode", "Bypass permissions"]);
     expect(descs(h.doc)[1]).toBe("Claude decides which actions are safe to run and asks you about the rest");
     click(h.window, h.doc.querySelectorAll(".mode-popover-item")[0]);
     expect(h.posted).toContainEqual({ type: "setMode", modeId: "agent" });
@@ -34,7 +34,27 @@ describe("native Auto mode in the picker", () => {
     dispatch(h.window, { type: "session", sessionId: "c", provider: "claude", models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "agent" });
     openModes(h);
-    expect(labels(h.doc)).toEqual(["Agent mode", "Plan mode", "Auto accept"]);
+    expect(labels(h.doc)).toEqual(["Agent mode", "Plan mode", "Bypass permissions"]);
+  });
+
+  // Pawel, 2026-11-30: "call it Bypass ... Same for Agy, so people don't confuse it with Auto".
+  it.each([["claude", ["agent", "auto", "plan", "yolo"]], ["agy", ["agent", "acceptEdits", "auto", "plan", "yolo"]], ["agy", ["agent", "yolo"]]])(
+    "names %s's Auto accept Bypass permissions, in the footer too (%j)", (provider, modes) => {
+      const h = bootWebview();
+      dispatch(h.window, { type: "providerState", providers: [{ id: provider as string, connected: true }] });
+      dispatch(h.window, { type: "session", sessionId: "c", provider, models: [] });
+      dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes });
+      expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Bypass permissions");
+      openModes(h);
+      expect(labels(h.doc).at(-1)).toBe("Bypass permissions");
+      expect(labels(h.doc)).not.toContain("Auto accept");
+    });
+
+  it.each(["grok", "codex", "deepseek"])("keeps the name Auto accept for %s, which has no Auto of its own", (provider) => {
+    const h = bootWebview();
+    dispatch(h.window, { type: "session", sessionId: "c", provider, models: [] });
+    dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "yolo"] });
+    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Auto accept");
   });
 });
 

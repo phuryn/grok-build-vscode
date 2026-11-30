@@ -1105,7 +1105,7 @@ describe("startSession bounded spawn retry", () => {
     expect(install).toHaveBeenCalledOnce();
     complete({ binary: "fake agy", version: "1.5.8" });
     expect((await Promise.all([first, second])).map(client => client.pickerModes)).toEqual([
-      ["agent", "acceptEdits", "auto", "plan"], ["agent", "acceptEdits", "auto", "plan"],
+      ["agent", "acceptEdits", "auto", "plan", "yolo"], ["agent", "acceptEdits", "auto", "plan", "yolo"],
     ]);
     expect(startControl.agyPrograms).toEqual(["cli", "cli"]);
   });
@@ -1201,7 +1201,7 @@ describe("startSession bounded spawn retry", () => {
     const delivered = sidebar.posted.filter((m: HostMsg) => m.type === "modeChanged").map((m: any) => m.modeId);
     expect(delivered.length).toBeGreaterThan(0);
     expect(new Set(delivered)).toEqual(new Set(["auto"]));
-    expect(client.pickerModes).toEqual(["agent", "acceptEdits", "auto", "plan"]);
+    expect(client.pickerModes).toEqual(["agent", "acceptEdits", "auto", "plan", "yolo"]);
     expect(client.currentModeId).toBe("auto");
     expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
     expect(sidebar.focused.autoApprove).toBe(false);
@@ -1275,11 +1275,30 @@ describe("startSession bounded spawn retry", () => {
     await sidebar.startSession();
     await sidebar.setMode("auto", sidebar.focused);
     expect(sidebar.state.get("grok.defaultModeByProvider")).toEqual({ agy: "auto" });
-    // Auto accept is not offered beside Antigravity's Auto, so a stale request does nothing.
-    await sidebar.setMode("yolo", sidebar.focused);
-    expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
     await sidebar.setMode("agent", sidebar.focused);
     expect(update.mock.calls.filter(([key]) => key === "defaultMode").map(([, value]) => value)).toEqual(["agent"]);
+  });
+
+  // Pawel, 2026-11-30: keep it beside Antigravity's Auto, "call it Bypass ... so people don't confuse it with Auto".
+  it("offers Bypass permissions beside Antigravity's Auto and starts the next chat in it once picked", async () => {
+    const sidebar = googleAgySidebar();
+    sidebar.installedAgyCli.mockReturnValue("fake agy");
+    const client = await sidebar.startSession();
+    expect(client.pickerModes).toEqual(["agent", "acceptEdits", "auto", "plan", "yolo"]);
+    await sidebar.setMode("yolo", sidebar.focused);
+    expect(sidebar.displayMode(sidebar.focused)).toBe("yolo");
+    expect(sidebar.focused.autoApprove).toBe(true);
+    expect(sidebar.state.get("grok.defaultModeByProvider")).toEqual({ agy: "yolo" });
+    const next = new Session();
+    next.provider = "agy";
+    next.cwd = "/repo";
+    sidebar.focused = next;
+    expect(sidebar.displayMode(next)).toBe("yolo");
+    sidebar.posted.length = 0;
+    const nextClient = await sidebar.startSession(undefined, next);
+    expect(new Set(sidebar.posted.filter((m: HostMsg) => m.type === "modeChanged").map((m: any) => m.modeId))).toEqual(new Set(["yolo"]));
+    expect(nextClient.currentModeId).toBe("agent");
+    expect(next.autoApprove).toBe(true);
   });
 
   it("answers only allow once in an older CLI's Auto accept and leaves plan reviews for the person", async () => {
@@ -1358,11 +1377,30 @@ describe("startSession bounded spawn retry", () => {
       expect(sidebar.focused.autoApprove).toBe(false);
     });
 
-    it.each(["agent", "yolo"])("keeps an explicit %s", async (mode) => {
-      const sidebar = claudeSidebar(mode);
+    it("keeps an explicit agent", async () => {
+      const sidebar = claudeSidebar("agent");
       await sidebar.startSession(undefined, sidebar.focused);
       expect(startControl.setModes).toEqual([]);
-      expect(modes(sidebar).at(-1)).toMatchObject({ modeId: mode });
+      expect(modes(sidebar).at(-1)).toMatchObject({ modeId: "agent" });
+    });
+
+    // Pawel, 2026-11-30: "make sure the default is Claude's Auto not Bypass".
+    // The shared default is set by a pick in any agent, so only Claude's own pick starts Bypass permissions.
+    it("starts in Auto, not Bypass permissions, when Auto accept was picked in another agent", async () => {
+      const sidebar = claudeSidebar("yolo");
+      await sidebar.startSession(undefined, sidebar.focused);
+      expect(startControl.setModes).toEqual(["claude:auto"]);
+      expect(modes(sidebar).map((message: any) => message.modeId)).not.toContain("yolo");
+      expect(sidebar.focused.autoApprove).toBe(false);
+    });
+
+    it("starts in Bypass permissions when it was picked in Claude", async () => {
+      const sidebar = claudeSidebar("yolo");
+      await sidebar.state.update("grok.defaultModeByProvider", { claude: "yolo" });
+      await sidebar.startSession(undefined, sidebar.focused);
+      expect(startControl.setModes).toEqual([]);
+      expect(modes(sidebar).at(-1)).toMatchObject({ modeId: "yolo" });
+      expect(sidebar.focused.autoApprove).toBe(true);
     });
 
     it("settles once on Agent mode when the model has no Auto, and does not ask again this run", async () => {

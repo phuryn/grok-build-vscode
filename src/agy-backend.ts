@@ -759,9 +759,9 @@ export class AgyBackend implements AcpBackend<"agy"> {
     const modes = selectValues(configOption(response?.configOptions, "mode"));
     const offered = (Object.keys(AGY_CLI_MODE_IDS) as (keyof typeof AGY_CLI_MODE_IDS)[])
       .filter(mode => modes.includes(AGY_CLI_MODE_IDS[mode]));
-    // Antigravity's own Auto replaces our Auto accept, which answers every request
-    // itself: a CLI that offers Auto is never shown both.
-    this.pickerModes = offered.includes("auto") ? offered.filter(mode => mode !== "yolo") : offered;
+    // Our Auto accept ("yolo", named Bypass permissions here) stays beside Antigravity's
+    // own Auto: the host answers every request itself in it, and says so by its name.
+    this.pickerModes = offered;
     this.nativeApprovalModes = this.pickerModes.includes("agent");
     return normalizeAgySessionResponse(response);
   }

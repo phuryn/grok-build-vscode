@@ -107,16 +107,16 @@ describe("Antigravity session setup", () => {
     expect(new AgyBackend().sessionParams(cwd)).toEqual(agySessionParams(cwd));
   });
 
-  // Pawel, 2026-11-30: "make sure we don't present our custom auto mode when
-  // providers auto mode is available".
-  it("offers Antigravity's own Auto in place of our Auto accept, and Auto accept only without it", () => {
+  // Pawel, 2026-11-30: keep Auto accept beside Antigravity's Auto, named Bypass
+  // permissions in the picker, and never hide it.
+  it("offers our Auto accept with or without Antigravity's own Auto", () => {
     const modes = (values: string[]) => {
       const backend = new AgyBackend();
       backend.normalizeSessionResponse({ configOptions: [{ id: "mode", currentValue: "default", type: "select",
         options: values.map(value => ({ value, name: value })) }] });
       return backend.pickerModes;
     };
-    expect(modes(["default", "accept-edits", "auto", "plan"])).toEqual(["agent", "acceptEdits", "auto", "plan"]);
+    expect(modes(["default", "accept-edits", "auto", "plan"])).toEqual(["agent", "acceptEdits", "auto", "plan", "yolo"]);
     expect(modes(["default", "accept-edits", "plan"])).toEqual(["agent", "acceptEdits", "plan", "yolo"]);
   });
 

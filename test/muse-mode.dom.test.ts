@@ -130,7 +130,8 @@ describe("Muse Agent / Auto accept", () => {
     connect(h);
     dispatch(h.window, { type: "session", sessionId: "s", provider, models: [] });
     const modes = provider === "codex" ? ["agent", "yolo"] : ["agent", "plan", "yolo"];
-    const labels = provider === "codex" ? ["Agent mode", "Auto accept"] : ["Agent mode", "Plan mode", "Auto accept"];
+    const yolo = provider === "claude" ? "Bypass permissions" : "Auto accept";
+    const labels = provider === "codex" ? ["Agent mode", yolo] : ["Agent mode", "Plan mode", yolo];
     for (const advertised of [undefined, modes]) {
       dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: advertised });
       openModes(h);
@@ -234,7 +235,7 @@ describe("Muse Agent / Auto accept", () => {
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
     dispatch(h.window, { type: "session", sessionId: "c", provider: "claude", currentModelId: "c", models: [] });
     openModes(h);
-    expect(labelsOf(h.doc)).toEqual(["Agent mode", "Plan mode", "Auto accept"]);
+    expect(labelsOf(h.doc)).toEqual(["Agent mode", "Plan mode", "Bypass permissions"]);
     expect(descsOf(h.doc).every((desc) => desc.startsWith("Claude"))).toBe(true);
   });
 
