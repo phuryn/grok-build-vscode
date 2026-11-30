@@ -1197,6 +1197,10 @@ describe("startSession bounded spawn retry", () => {
     const client = await sidebar.startSession();
     expect(modes[0]).toEqual({ modeId: "auto", autoApprove: false });
     expect(modes.map(mode => mode.modeId)).not.toContain("yolo");
+    // What the composer actually receives, the CLI's own Agent report at session/new included.
+    const delivered = sidebar.posted.filter((m: HostMsg) => m.type === "modeChanged").map((m: any) => m.modeId);
+    expect(delivered.length).toBeGreaterThan(0);
+    expect(new Set(delivered)).toEqual(new Set(["auto"]));
     expect(client.pickerModes).toEqual(["agent", "acceptEdits", "auto", "plan"]);
     expect(client.currentModeId).toBe("auto");
     expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
@@ -1213,6 +1217,14 @@ describe("startSession bounded spawn retry", () => {
       inspect: () => undefined, update: vi.fn(async () => {}),
     });
     expect(sidebar.displayMode(sidebar.focused)).toBe("yolo");
+  });
+
+  it("starts an Antigravity key chat in Agent when Auto was picked under Google, since a key brings no Auto", async () => {
+    const sidebar = googleAgySidebar();
+    await sidebar.state.update("grok.defaultModeByProvider", { agy: "auto" });
+    expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
+    await sidebar.state.update("grok.agySignInMethod", "api-key");
+    expect(sidebar.displayMode(sidebar.focused)).toBe("agent");
   });
 
   // Pawel, 2026-11-23: "I choosed Auto for Gemini and the next Gemini session

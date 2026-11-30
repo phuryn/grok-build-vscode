@@ -5373,8 +5373,11 @@ See design doc for the full state machine diagram.`;
     // Antigravity's own modes, switched to right after session/new. A Google
     // sign-in brings its own Auto in place of our Auto accept, so a chat set to
     // start in Auto accept starts in its Auto (a key, or a CLI without one, keeps Auto accept).
-    if (provider === "agy" && (mode === "auto" || mode === "acceptEdits")) return mode;
-    if (provider === "agy" && mode === "yolo") return this.agyMethod() === "google" ? "auto" : "yolo";
+    // A key has no Auto, so an Auto picked under Google starts a key chat in Agent.
+    if (provider === "agy" && mode === "acceptEdits") return mode;
+    if (provider === "agy" && (mode === "auto" || mode === "yolo")) {
+      return this.agyMethod() === "google" ? "auto" : mode === "yolo" ? "yolo" : "agent";
+    }
     return startsInYolo(mode, false) ? "yolo" : startsInNativeAuto(provider, mode, false) ? "auto" : "agent";
   }
 
@@ -5382,6 +5385,7 @@ See design doc for the full state machine diagram.`;
   private displayMode(session: Session = this.focused): string {
     if (!session.client && !session.priming && !session.activeSessionId && !session.hasHistory
       && !session.planActive && !session.autoApprove && !session.nativeAuto) return this.newSessionMode(session.provider);
+    if (session.priming && session.startMode) return session.startMode;
     if (session.provider === "muse") return session.client?.currentModeId ?? session.musePosture?.mode ?? "agent";
     if (session.provider === "agy" && session.client?.pickerModes && session.autoApprove && !session.planActive) return "yolo";
     if (session.client?.nativeApprovalModes && session.client.currentModeId) return session.client.currentModeId;
@@ -13617,6 +13621,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // session/new. Starting toward its own Auto, the host answers nothing itself
     // meanwhile; a CLI that turns out to have no Auto gets Auto accept then.
     const agyFirstMode = session.provider === "agy" && !resumeId ? this.newSessionMode("agy") : undefined;
+    session.startMode = agyFirstMode;
     session.autoApprove = session.musePosture ? session.musePosture.mode === "yolo"
       : (rememberedYolo && agyFirstMode !== "auto") || configAutoApprove;
     session.planActive = false;
@@ -14723,6 +14728,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           const wanted = this.defaultModeForProvider("agy");
           const mode = wanted === "yolo" && client.pickerModes?.includes("auto") ? "auto" : wanted;
           if (mode !== "agent" && isModeId(mode)) await this.setAgyCliMode(session, client, mode, undefined, false);
+          if (gen === session.gen && session.startMode) {
+            session.startMode = undefined;
+            this.postMode(session);
+          }
         }
         if (nativeAutoStart && gen === session.gen) await this.startNativeAuto(session, client);
         if (rememberedYolo && session.provider === "codex" && gen === session.gen) await this.startCodexFullAccess(session, client);

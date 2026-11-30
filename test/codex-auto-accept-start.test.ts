@@ -59,6 +59,10 @@ it("applies remembered Auto accept only after creating a new Codex chat", () => 
     "const wanted = this.defaultModeForProvider(\"agy\");",
     "const mode = wanted === \"yolo\" && client.pickerModes?.includes(\"auto\") ? \"auto\" : wanted;",
     "if (mode !== \"agent\" && isModeId(mode)) await this.setAgyCliMode(session, client, mode, undefined, false);",
+    "if (gen === session.gen && session.startMode) {",
+    "session.startMode = undefined;",
+    "this.postMode(session);",
+    "}",
     "}",
     "if (nativeAutoStart && gen === session.gen) await this.startNativeAuto(session, client);",
   ]);

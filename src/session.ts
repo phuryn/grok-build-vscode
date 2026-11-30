@@ -156,6 +156,9 @@ export class Session {
   nativeAuto = false;
   /** The agent answered an Auto request with its fallback; see onNativeAutoMode. */
   nativeAutoFellBack = false;
+  /** While a new Antigravity chat starts: the mode it switches to after
+   *  session/new, shown instead of the CLI's own Agent report in between. */
+  startMode?: string;
   deepseekHarness?: "default" | "minimal";
   musePosture?: import("./mode-prefs").MusePosture;
   /** Launch fact, never changed by a live approval-mode switch. */
