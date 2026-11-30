@@ -5370,11 +5370,11 @@ See design doc for the full state machine diagram.`;
     const mode = this.defaultModeForProvider(provider);
     if (provider === "muse") return musePosture(mode, false, undefined, this.museSettings(), !!museSandboxUnavailable(isCloudEnvironment())).mode;
     if (provider === "codex" && mode === "askApproval") return mode;
-    // Antigravity's own modes, switched to right after session/new. Its CLI offers
-    // its own Auto in place of our Auto accept, so a chat set to start in Auto
-    // accept starts in its Auto (an older CLI without one keeps Auto accept).
+    // Antigravity's own modes, switched to right after session/new. A Google
+    // sign-in brings its own Auto in place of our Auto accept, so a chat set to
+    // start in Auto accept starts in its Auto (a key, or a CLI without one, keeps Auto accept).
     if (provider === "agy" && (mode === "auto" || mode === "acceptEdits")) return mode;
-    if (provider === "agy" && mode === "yolo") return "auto";
+    if (provider === "agy" && mode === "yolo") return this.agyMethod() === "google" ? "auto" : "yolo";
     return startsInYolo(mode, false) ? "yolo" : startsInNativeAuto(provider, mode, false) ? "auto" : "agent";
   }
 
@@ -13613,7 +13613,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       !!session.museSandboxUnavailable,
     ) : undefined;
     session.museShellSandbox = session.musePosture ? museShellSandboxEnabled(session.musePosture, !!session.museSandboxUnavailable) : undefined;
-    session.autoApprove = session.musePosture ? session.musePosture.mode === "yolo" : rememberedYolo || configAutoApprove;
+    // A new Antigravity chat says from the start the mode it switches to after
+    // session/new. Starting toward its own Auto, the host answers nothing itself
+    // meanwhile; a CLI that turns out to have no Auto gets Auto accept then.
+    const agyFirstMode = session.provider === "agy" && !resumeId ? this.newSessionMode("agy") : undefined;
+    session.autoApprove = session.musePosture ? session.musePosture.mode === "yolo"
+      : (rememberedYolo && agyFirstMode !== "auto") || configAutoApprove;
     session.planActive = false;
     if (!warmDeepSeekResume) session.hasHistory = !!resumeId;
     session.suppressContent = false;
@@ -13669,7 +13674,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, { type: "sessionTarget", provider: session.provider,
         ...(modelId ? { modelId, effort: this.defaultEffortForProvider(session.provider, modelId) } : {}) });
     }
-    this.emit(session, sessionModeMessage(session, session.musePosture?.mode ?? (session.autoApprove ? "yolo" : session.nativeAuto ? "auto" : "agent")));
+    this.emit(session, sessionModeMessage(session, session.musePosture?.mode ?? agyFirstMode
+      ?? (session.autoApprove ? "yolo" : session.nativeAuto ? "auto" : "agent")));
     if (configAutoApprove) this.noticeAlwaysApproveOnce(this.sessionCwd(session));
     if (resumeId && !warmDeepSeekResume) this.emit(session, { type: "clearMessages" });
 

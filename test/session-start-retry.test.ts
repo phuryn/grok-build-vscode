@@ -1187,13 +1187,32 @@ describe("startSession bounded spawn retry", () => {
     }
     // The first paint, before the CLI starts, already says Auto.
     expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
+    // ...and so does every frame while it starts, with nothing answered for the user meanwhile.
+    const modes: { modeId: string; autoApprove: boolean }[] = [];
+    const emit = sidebar.emit.bind(sidebar);
+    sidebar.emit = (session: Session, message: HostMsg) => {
+      if (message.type === "modeChanged") modes.push({ modeId: message.modeId, autoApprove: session.autoApprove });
+      return emit(session, message);
+    };
     const client = await sidebar.startSession();
+    expect(modes[0]).toEqual({ modeId: "auto", autoApprove: false });
+    expect(modes.map(mode => mode.modeId)).not.toContain("yolo");
     expect(client.pickerModes).toEqual(["agent", "acceptEdits", "auto", "plan"]);
     expect(client.currentModeId).toBe("auto");
     expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
     expect(sidebar.focused.autoApprove).toBe(false);
     // The start is not a pick: an older CLI without Auto still starts in Auto accept.
     expect(sidebar.state.get("grok.defaultModeByProvider")).toBeUndefined();
+  });
+
+  it("starts an Antigravity key chat set to Auto accept in Auto accept, since a key brings no Auto", async () => {
+    const sidebar = googleAgySidebar();
+    await sidebar.state.update("grok.agySignInMethod", "api-key");
+    sidebar.host.getConfiguration.mockReturnValue({
+      get: (key: string, fallback: unknown) => key === "defaultMode" ? "yolo" : fallback,
+      inspect: () => undefined, update: vi.fn(async () => {}),
+    });
+    expect(sidebar.displayMode(sidebar.focused)).toBe("yolo");
   });
 
   // Pawel, 2026-11-23: "I choosed Auto for Gemini and the next Gemini session
