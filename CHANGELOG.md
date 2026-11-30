@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.17.22 — 2026-11-30
+
+### Fixed
+
+- **Resizing the chat no longer stalls on a long conversation (#238).** A reopened conversation now shows its last 30 prompts instead of 80, and earlier ones load as you scroll up, as before. Every shown message is laid out again while you drag the panel's edge, so a long history of long answers made the drag freeze.
+
 ## 4.17.21 — 2026-11-30
 
 ### Fixed
