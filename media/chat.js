@@ -24065,6 +24065,9 @@ ${fullText}`
         }
         addError(msg.text, msg.code);
         break;
+      case "continuationCarry":
+        beginContinuationCarry(); // The command palette picked another agent for this chat.
+        break;
       case "hostNotice":
         if (msg.level === "warning") endContinuationCarry(); // A refused continuation is reported this way on a phone.
         addPlanNotice(msg.text);

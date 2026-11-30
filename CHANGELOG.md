@@ -6,7 +6,7 @@
 
 ### Added
 
-- **End-to-end encryption between a browser tab and this host.** Over Remote Control, what you send and what the agent answers are encrypted in the browser and on the host, so the relay in between carries them without being able to read them. The chat's header says **Encrypted**. A browser page or host from before this release still connects, unencrypted, and the header says **Not encrypted** and why.
+- **End-to-end encryption between a browser tab and this host.** Over Remote Control, what you send and what the agent answers are encrypted in the browser and on the host, and the relay in between passes them on as ciphertext. The chat's header says **Encrypted**. Devices do not yet verify each other's keys, so a relay that swapped them while you connect could still read the messages. A host from before this release still connects, unencrypted, and the header says **Not encrypted** and why; a browser tab opened before the update shows no lock until you reload it.
 
 ### Changed
 

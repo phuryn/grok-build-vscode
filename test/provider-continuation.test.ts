@@ -157,7 +157,7 @@ describe("provider picker host continuation", () => {
       clearSettledCliUpdates: () => {}, stopSplitSidebarVoice: () => {},
       persistWorktreeBinding: async () => {}, sweepEmptySessions: () => {},
       postRepoCatalog: () => {}, postSessionsList: () => {},
-      emit: vi.fn(), postSessionName: vi.fn(), reportRequester: vi.fn(),
+      emit: vi.fn(), postSessionName: vi.fn(), reportRequester: vi.fn(), postLocal: vi.fn(),
       startSession: vi.fn(async (_id, target: Session, _intent, _clock, opts) => {
         target.activeSessionId = ids.shift() ?? "target-id";
         target.client = { sessionId: target.activeSessionId, continuation: !!opts.continuation } as never;
@@ -175,6 +175,18 @@ describe("provider picker host continuation", () => {
     expect(handBack).toHaveBeenCalledTimes(1);
     expect(host.emit).toHaveBeenCalledWith(source, { type: "error", text: "This conversation continued in Fix login 3." });
     expect(source.buffer.some((m: HostMsg) => m.type === "userMessage" && m.text === "one more thing")).toBe(false);
+  });
+
+  it("asks the sidebar to carry its typed text when the command palette continues its chat", async () => {
+    await host.switchModel("sonnet", source, undefined, "claude");
+    expect(host.postLocal).toHaveBeenCalledWith({ type: "continuationCarry" });
+    expect(host.postLocal.mock.invocationCallOrder[0]).toBeLessThan(host.startSession.mock.invocationCallOrder[0]);
+    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3" } });
+  });
+
+  it("leaves a phone's typed text to the phone", async () => {
+    await host.switchModel("sonnet", source, { clientId: "phone" } as never, "claude");
+    expect(host.postLocal).not.toHaveBeenCalledWith({ type: "continuationCarry" });
   });
 
   it("advances the same sidebar while preserving the original chat, checkout and both links", async () => {

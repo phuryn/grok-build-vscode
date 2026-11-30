@@ -113,6 +113,27 @@ describe("model picker provider marks and manage-providers", () => {
     await h.window.happyDOM.close();
   });
 
+  it("moves typed text into the chat the command palette continued in", async () => {
+    const h = bootWebview();
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "sessionName", sessionId: "a", name: "Fix login", cwd: "/work", hasHistory: true });
+    dispatch(h.window, { type: "userMessage", text: "Fix login" });
+    const input = $(h.doc, "input") as HTMLTextAreaElement;
+    input.value = "Now try the happy path";
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    dispatch(h.window, { type: "continuationCarry" });
+    expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(true);
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "sessionName", sessionId: "b", name: "Fix login 2", cwd: "/work", continuedFrom: { id: "a", title: "Fix login" } });
+    expect(input.value).toBe("Now try the happy path");
+    expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(false);
+    // The chat left is read-only now, and keeps no copy hidden behind its card.
+    dispatch(h.window, { type: "sessionName", sessionId: "a", name: "Fix login", cwd: "/work", hasHistory: true,
+      continuedIn: { id: "b", title: "Fix login 2" } });
+    expect(input.value).toBe("");
+    await h.window.happyDOM.close();
+  });
+
   it("releases Send and keeps the text when the phone is told the continuation was refused", async () => {
     const h = bootWebview({ remote: true });
     dispatch(h.window, { type: "providerState", providerContinuation: true, providers: [

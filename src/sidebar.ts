@@ -5136,6 +5136,9 @@ export class GrokSidebar {
     // sidebar's and the phone's composers do. Attachments stay with the chat they were added in. Read it
     // just before the tab moves on: the composer stays editable while the transcript is written.
     const typedNow = () => tab && !requester ? this.editorDrafts?.get(session)?.text || undefined : undefined;
+    // The sidebar keeps its typed text in the page. Its own picker carries it into the new chat; the command
+    // palette's Pick Model asks for the same, or the text would stay in a chat that is now read-only.
+    if (!tab && !requester) this.postLocal({ type: "continuationCarry" });
     const cwd = this.sessionCwd(session);
     const project = session.worktree?.sourceGitRoot || cwd;
     const title = this.sessionDisplayName(session);

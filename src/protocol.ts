@@ -996,6 +996,9 @@ export type HostMsg =
   // conversation another tab now holds — see resumeSession.claim.
   | { type: "error"; text: string; resumeFailed?: { id: string }; code?: HostErrorCode }
   | { type: "hostNotice"; level: "info" | "warning"; text: string }
+  // The command palette's Pick Model continues the sidebar's chat in another agent: the sidebar carries
+  // its typed text into the new chat, as its own picker does. Local only.
+  | { type: "continuationCarry" }
   | { type: "xaiNotification"; update?: unknown }
   // Persisted xAI lifecycle (method _x.ai/session/update): subagent spawn/finish
   // plus replayed turn_completed, whose timestamp finalizes the agent footer.
@@ -1688,7 +1691,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   subscriptionUsage: true,
   planNotice: true, autoCompactNotice: true, planBlocked: true, promptComplete: true, contextUsage: true, agentReset: true,
   agentError: true, agentEnd: true, exit: true, setBusy: true, summarizing: true,
-  sessionContext: true, clearMessages: true, onboarding: true, error: true, hostNotice: true,
+  sessionContext: true, clearMessages: true, onboarding: true, error: true, hostNotice: true, continuationCarry: true,
   xaiNotification: true, subagentUpdate: true, childStream: true, runProgress: true, commandOutput: true, expandCommandOutputs: true, steerByDefault: true, promptNav: true, autoCompactSettings: true, pinLiveWorkflows: true, expandDiffCard: true, showTurnDuration: true,
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,
   setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true,
