@@ -11230,10 +11230,13 @@
   }
 
   // Last N counted user bubbles render on open; earlier turns prepend on scroll
-  // (#102). 80 is several screens even on a phone, 8× the remote snapshot of 10,
-  // and small conversations fall through unchanged. Tests may shrink it via
-  // `window.__grokHistoryWindow`.
-  const HISTORY_WINDOW_USER_TURNS = 80;
+  // (#102). 30 is still many screens even on a phone, 3× the remote snapshot of
+  // 10, and small conversations fall through unchanged. It was 80 until #238:
+  // every rendered turn is laid out again on each resize, so long markdown
+  // answers made dragging the panel edge freeze (80 such turns re-laid out in
+  // 111-217 ms, 30 in 51-100 ms, measured in VS Code 1.147). Tests may shrink it
+  // via `window.__grokHistoryWindow`.
+  const HISTORY_WINDOW_USER_TURNS = 30;
   const HISTORY_PREPEND_USER_TURNS = 40;
   const HISTORY_PREPEND_PX = 720;
   let historyPark = null;
