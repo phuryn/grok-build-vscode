@@ -40,7 +40,7 @@
   "configuration.grok.claudeCliPath.description": "Anthropic Claude Code CLI（`claude`）的路径。留空 = 先在 PATH 上自动发现，再查找常见的用户 bin 位置。身份验证仍保留在 Anthropic 自己的 CLI 中。",
   "configuration.grok.askToAddProjects.description": "第一次在某个不属于你项目的文件夹的对话中发消息时，询问是否将其加入“项目”。关闭后不再询问；“此文件夹不再询问”只对该文件夹生效。",
   "configuration.grok.defaultModel.description": "新会话使用的模型 ID。留空 = CLI 默认。如果会话的 agent 没有该模型，会被替换为 CLI 回退到的模型（不弹提示）。",
-  "configuration.grok.defaultMode.description": "尚未为其选择过模式的 agent 在新对话中使用的模式。每个 agent 的新对话都以上次为它选择的模式开始（计划模式永远不会被保留）；此设置跟随你在 Agent 模式、Claude 的 Auto 模式和自动批准之间的最后一次切换。留空时，已有安装保持 Agent 模式，新安装的 Grok 和 Antigravity 以自动批准开始，Muse 以 Allow all 开始。Claude 在所有安装中都使用 Auto 模式，Codex 都使用 Agent 模式。Windows 和云主机上不提供 Muse 的 On request。如果 Claude Code 的 Auto 模式对当前模型不可用，对话保持 Agent 模式。",
+  "configuration.grok.defaultMode.description": "尚未为其选择过模式的 agent 在新对话中使用的模式。每个 agent 的新对话都以上次为它选择的模式开始（计划模式永远不会被保留）；此设置跟随你在 Agent 模式、Claude 的 Auto 模式和自动批准之间的最后一次切换。留空时，已有安装保持 Agent 模式，新安装的 Grok 和 Antigravity 以自动批准开始，Muse 以 Allow all 开始；提供自己 Auto 模式的 Antigravity CLI 则以该模式开始。Claude 在所有安装中都使用 Auto 模式，Codex 都使用 Agent 模式。Windows 和云主机上不提供 Muse 的 On request。如果 Claude Code 的 Auto 模式对当前模型不可用，对话保持 Agent 模式。",
   "configuration.grok.defaultMode.enumDescriptions.empty": "新安装：Grok/Antigravity 用自动批准，Muse 用 Allow all。已有安装保持 Agent 模式。Claude 在所有安装中都用 Auto 模式，Codex 都用 Agent 模式。",
   "configuration.grok.defaultMode.enumDescriptions.agent": "Agent 模式（Muse 为 Prompt unmatched）",
   "configuration.grok.defaultMode.enumDescriptions.auto": "有 Auto 模式的 agent 使用 Auto 模式（Claude Code 自行判断哪些安全、其余才询问）；其他使用 Agent 模式",

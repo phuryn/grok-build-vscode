@@ -402,6 +402,42 @@ describe("the model chip while models load", () => {
     expectClosedDoor(h);
   });
 
+  it("shows the new chat's agent, model and modes while that agent starts, not the chat left", () => {
+    const h = starting("vscode");
+    const opus = { provider: "claude", modelId: "opus", name: "Opus 5", reasoningEffort: "medium", reasoningEfforts: ["low", "medium", "high"] };
+    dispatch(h.window, { type: "session", sessionId: "s1", provider: "grok", currentModelId: "grok-build", models: [...structuredClone(models), opus] });
+    dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
+    expect(chipOf(h).textContent).toBe("Grok BuildHigh");
+    // Opus picked in a chat with history: the host opens a new chat and names it before Claude is up.
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "sessionTarget", provider: "claude", modelId: "opus", effort: "high" });
+    dispatch(h.window, { type: "modeChanged", modeId: "auto", modes: ["agent", "auto", "plan", "yolo"] });
+    dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    expect(chipOf(h).textContent).toBe("Opus 5High");
+    expectClosedDoor(h);
+    expect(h.doc.querySelector("#mode-btn .btn-label")?.textContent).toBe("Auto mode");
+    // Claude reports what it actually runs, and the chip opens on its catalog.
+    dispatch(h.window, { type: "session", sessionId: "s2", provider: "claude", currentModelId: "opus", models: [opus] });
+    dispatch(h.window, { type: "modelChanged", modelId: "opus", effort: "high" });
+    dispatch(h.window, { type: "setBusy", value: false });
+    expect(chipOf(h).disabled).toBe(false);
+    expect(chipOf(h).textContent).toBe("Opus 5High");
+  });
+
+  it("says Loading for a new chat on another agent whose model it cannot name yet", () => {
+    const h = starting("vscode");
+    dispatch(h.window, { type: "session", sessionId: "s1", provider: "grok", currentModelId: "grok-build", models: structuredClone(models) });
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "sessionTarget", provider: "claude" });
+    expect(chipOf(h).textContent).toBe("Loading…");
+    // The same agent with no model named keeps what the footer shows.
+    const same = starting("vscode");
+    dispatch(same.window, { type: "session", sessionId: "s1", provider: "grok", currentModelId: "grok-build", models: structuredClone(models) });
+    dispatch(same.window, { type: "clearMessages" });
+    dispatch(same.window, { type: "sessionTarget", provider: "grok" });
+    expect(chipOf(same).textContent).toBe("Grok BuildHigh");
+  });
+
   it("never stays shut: a failed start, a signed-out agent and the failsafe all open it", async () => {
     const failed = starting("vscode");
     dispatch(failed.window, { type: "error", text: "Failed to start" });

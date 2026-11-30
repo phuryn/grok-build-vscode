@@ -11,6 +11,15 @@ import { normalizeClaudeSessionResponse } from "../src/claude-backend";
 const $ = (doc: Document, id: string) => doc.getElementById(id) as HTMLElement;
 const modelBtn = (doc: Document) => doc.querySelector(".model-picker-row") as HTMLButtonElement;
 const pickerItems = (doc: Document) => [...doc.querySelectorAll("#gear-popover .toolbar-popover-item")];
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/** Picks another agent's model: the row asks first, and `answer` is the button pressed. */
+async function pickContinuation(h: ReturnType<typeof bootWebview>, name: string, answer: "Continue" | "Cancel" = "Continue") {
+  click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes(name))!);
+  const button = [...h.doc.querySelectorAll<HTMLButtonElement>(".confirm-overlay .confirm-btn")].find(el => el.textContent === answer);
+  expect(button, `the ${answer} button`).toBeTruthy();
+  click(h.window, button!);
+  await settle();
+}
 
 function openModelPicker(h: ReturnType<typeof bootWebview>, models: object[], extra: object = {}) {
   dispatch(h.window, {
@@ -37,11 +46,37 @@ describe("model picker provider marks and manage-providers", () => {
     ]);
     const sonnet = [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Sonnet"));
     if (capability) {
-      expect(sonnet?.textContent).toContain("Continue in a new chat");
+      // Pawel, 2026-11-30: "I also don't like 'Continue in a new chat' labels
+      // everywhere. Can't we display a popup to confirm the action?"
+      expect(sonnet?.textContent).not.toContain("Continue in a new chat");
       click(h.window, sonnet!);
-      expect(h.posted).toContainEqual({ type: "setModel", modelId: "sonnet", provider: "claude" });
       expect($(h.doc, "gear-popover").hidden).toBe(true);
+      expect(h.doc.querySelector(".confirm-overlay .confirm-title")?.textContent).toBe("Continue with Sonnet?");
+      expect(h.doc.querySelector(".confirm-overlay .confirm-body")?.textContent)
+        .toBe("Claude picks up this conversation in a new chat. This one stays in your history.");
+      click(h.window, [...h.doc.querySelectorAll<HTMLButtonElement>(".confirm-overlay .confirm-btn")].find(el => el.textContent === "Cancel")!);
+      await settle();
+      expect(h.doc.querySelector(".confirm-overlay")).toBeNull();
+      expect(h.posted.filter(m => m.type === "setModel")).toEqual([]);
+      click(h.window, $(h.doc, "gear-btn"));
+      await pickContinuation(h, "Sonnet");
+      expect(h.posted).toContainEqual({ type: "setModel", modelId: "sonnet", provider: "claude" });
     } else expect(sonnet).toBeUndefined();
+    await h.window.happyDOM.close();
+  });
+
+  it("names the agent, not its stand-in row, when its models are still loading", async () => {
+    const h = bootWebview();
+    dispatch(h.window, { type: "providerState", providerContinuation: true, providers: [
+      { id: "grok", connected: true }, { id: "claude", connected: true },
+    ] });
+    dispatch(h.window, { type: "userMessage", text: "Fix login" });
+    openModelPicker(h, [
+      { provider: "grok", modelId: "grok-build", name: "Grok Build" },
+      { provider: "claude", modelId: "", name: "Claude default", defaultImplied: true },
+    ]);
+    click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Claude default"))!);
+    expect(h.doc.querySelector(".confirm-overlay .confirm-title")?.textContent).toBe("Continue with Claude?");
     await h.window.happyDOM.close();
   });
 
@@ -62,7 +97,7 @@ describe("model picker provider marks and manage-providers", () => {
       { provider: "grok", modelId: "grok-build", name: "Grok Build" },
       { provider: "claude", modelId: "sonnet", name: "Sonnet" },
     ]);
-    click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Sonnet"))!);
+    await pickContinuation(h, "Sonnet");
     expect(send.disabled).toBe(true);
     const enter = () => input.dispatchEvent(new (h.window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     enter();
@@ -92,7 +127,7 @@ describe("model picker provider marks and manage-providers", () => {
       { provider: "grok", modelId: "grok-build", name: "Grok Build" },
       { provider: "claude", modelId: "sonnet", name: "Sonnet" },
     ]);
-    click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Sonnet"))!);
+    await pickContinuation(h, "Sonnet");
     expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(true);
     dispatch(h.window, { type: "hostNotice", level: "warning", text: "Wait for the current turn or session setup to finish before switching providers." });
     expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(false);
@@ -100,7 +135,7 @@ describe("model picker provider marks and manage-providers", () => {
     await h.window.happyDOM.close();
   });
 
-  function pickSonnetWithText(h: ReturnType<typeof bootWebview>, id: string, text: string, extra: object = {}) {
+  async function pickSonnetWithText(h: ReturnType<typeof bootWebview>, id: string, text: string, extra: object = {}) {
     dispatch(h.window, { type: "providerState", providerContinuation: true, providers: [
       { id: "grok", connected: true }, { id: "claude", connected: true },
     ] });
@@ -114,14 +149,14 @@ describe("model picker provider marks and manage-providers", () => {
       { provider: "grok", modelId: "grok-build", name: "Grok Build" },
       { provider: "claude", modelId: "sonnet", name: "Sonnet" },
     ]);
-    click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Sonnet"))!);
+    await pickContinuation(h, "Sonnet");
     expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(true);
     return input;
   }
 
   it.each([false, true])("keeps the text with its chat when a chat that does not continue it opens, remote=%s", async remote => {
     const h = bootWebview({ remote });
-    const input = pickSonnetWithText(h, "a", "For project A");
+    const input = await pickSonnetWithText(h, "a", "For project A");
     // The start was refused without a notice, then a chat in another project was opened.
     dispatch(h.window, { type: "clearMessages" });
     dispatch(h.window, { type: "sessionName", sessionId: "other", name: "Other project", cwd: "/elsewhere", hasHistory: true });
@@ -134,7 +169,7 @@ describe("model picker provider marks and manage-providers", () => {
 
   it("carries the text when an unsent continuation moves to another agent", async () => {
     const h = bootWebview({ remote: true });
-    const input = pickSonnetWithText(h, "u", "Start with the tests", { continuedFrom: { id: "s", title: "Fix login" } });
+    const input = await pickSonnetWithText(h, "u", "Start with the tests", { continuedFrom: { id: "s", title: "Fix login" } });
     dispatch(h.window, { type: "clearMessages" });
     dispatch(h.window, { type: "sessionName", sessionId: "n", name: "Fix login 2", cwd: "/work", continuedFrom: { id: "s", title: "Fix login" } });
     expect(input.value).toBe("Start with the tests");
@@ -324,6 +359,33 @@ describe("model picker provider marks and manage-providers", () => {
     // Only the label changed: the row is still the vendor's `default` value.
     expect(models.currentModelId).toBe("default");
     expect(models.availableModels[0]).toMatchObject({ modelId: "default", name: "Default (Opus 5.5)" });
+  });
+
+  // The owner, 2026-11-30: hovers showed JSON or the model's name again.
+  it("hovers a model row only with text the row does not already show", () => {
+    const h = bootWebview();
+    dispatch(h.window, { type: "providerState", providers: [
+      { id: "grok", connected: true }, { id: "deepseek", connected: true }, { id: "agy", connected: true },
+    ] });
+    openModelPicker(h, [
+      { provider: "grok", modelId: "grok-build", name: "Grok Build", description: "Best for long coding tasks" },
+      { provider: "grok", modelId: "grok-route", name: "Grok Route", description: '["grok-route","grok-route"]' },
+      { provider: "grok", modelId: "grok-long", name: "Grok Build Long Context Preview Edition" },
+      // DeepSeek's id is its route, and a catalog entry may carry no description.
+      { provider: "deepseek", modelId: '["deepseek-official","deepseek-flash"]', name: "DeepSeek V4 Flash" },
+      { provider: "agy", modelId: "gemini-4-carbon", name: "Gemini 4 Carbon", description: "gemini-4-carbon" },
+    ]);
+    const rows = [...h.doc.querySelectorAll<HTMLElement>("#gear-popover .model-picker-row")];
+    const hover = (name: string) => {
+      const row = rows.find((el) => el.querySelector(".model-picker-name")?.textContent === name);
+      if (!row) throw new Error(`no row "${name}" among ${rows.map((el) => el.querySelector(".model-picker-name")?.textContent).join(" | ")}`);
+      return row.title;
+    };
+    expect(hover("Grok Build")).toBe("Best for long coding tasks");
+    expect(hover("DeepSeek V4 Flash")).toBe("");
+    expect(hover("Gemini 4 Carbon")).toBe("");
+    expect(hover("Grok Route")).toBe("");
+    expect(hover("Grok Build Long Context Prev…")).toBe("Grok Build Long Context Preview Edition");
   });
 });
 

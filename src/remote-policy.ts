@@ -1055,6 +1055,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   cliUpdating: "mirror",
   startupStatus: "mirror",
   session: "mirror",
+  sessionTarget: "mirror",
   // Conversation names are already exposed in the remote history list, so
   // the focused-name update has the same display-only sensitivity.
   sessionName: "mirror",
@@ -1293,6 +1294,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   sessionRemoved: "message-cwd",
   // Session-scoped live + restore payload — requires authorized session/repo cwd.
   session: "scope",
+  sessionTarget: "scope",
   sessionDot: "scope",
   chips: "scope",
   pasteTextSettled: "none",

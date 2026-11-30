@@ -398,7 +398,7 @@ describe("one page-local waiting strip", () => {
     click(h.window, h.doc.getElementById("gear-btn")!);
     expect(requests(h, "setEffort")).toHaveLength(1);
     click(h.window, h.doc.getElementById("gear-btn")!);
-    const model = [...h.doc.querySelectorAll(".toolbar-popover-item")].find((el) => el.getAttribute("title") === "another-model");
+    const model = [...h.doc.querySelectorAll(".toolbar-popover-item")].find((el) => el.textContent?.includes("Another model"));
     click(h.window, model!);
     expect(requests(h, "setModel")).toHaveLength(0);
     click(h.window, h.doc.getElementById("gear-btn")!);

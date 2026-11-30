@@ -5370,8 +5370,11 @@ See design doc for the full state machine diagram.`;
     const mode = this.defaultModeForProvider(provider);
     if (provider === "muse") return musePosture(mode, false, undefined, this.museSettings(), !!museSandboxUnavailable(isCloudEnvironment())).mode;
     if (provider === "codex" && mode === "askApproval") return mode;
-    // Antigravity's own modes, switched to right after session/new.
+    // Antigravity's own modes, switched to right after session/new. Its CLI offers
+    // its own Auto in place of our Auto accept, so a chat set to start in Auto
+    // accept starts in its Auto (an older CLI without one keeps Auto accept).
     if (provider === "agy" && (mode === "auto" || mode === "acceptEdits")) return mode;
+    if (provider === "agy" && mode === "yolo") return "auto";
     return startsInYolo(mode, false) ? "yolo" : startsInNativeAuto(provider, mode, false) ? "auto" : "agent";
   }
 
@@ -13657,6 +13660,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // calls startSession as its own retry, and a reset would let an entitlement
     // failure (#58) pay a full restart+resend cycle on every prompt. Only a clean
     // turn re-arms it.
+    // A new chat names its agent and model now, before the mode frame below, so
+    // the composer shows them (and that agent's mode names) through the start
+    // instead of the chat that was left. A reopened chat's model is the agent's to report.
+    if (!resumeId) {
+      const modelId = opts.modelId || this.providerDefaultForProject(this.sessionCwd(session), session.provider)
+        || this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[session.provider]?.currentModelId || undefined;
+      this.emit(session, { type: "sessionTarget", provider: session.provider,
+        ...(modelId ? { modelId, effort: this.defaultEffortForProvider(session.provider, modelId) } : {}) });
+    }
     this.emit(session, sessionModeMessage(session, session.musePosture?.mode ?? (session.autoApprove ? "yolo" : session.nativeAuto ? "auto" : "agent")));
     if (configAutoApprove) this.noticeAlwaysApproveOnce(this.sessionCwd(session));
     if (resumeId && !warmDeepSeekResume) this.emit(session, { type: "clearMessages" });
@@ -14702,7 +14714,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const newAt = clock.now();
         await client.newSession(defaultModel || undefined);
         if (agyMethod && gen === session.gen) {
-          const mode = this.defaultModeForProvider("agy");
+          const wanted = this.defaultModeForProvider("agy");
+          const mode = wanted === "yolo" && client.pickerModes?.includes("auto") ? "auto" : wanted;
           if (mode !== "agent" && isModeId(mode)) await this.setAgyCliMode(session, client, mode, undefined, false);
         }
         if (nativeAutoStart && gen === session.gen) await this.startNativeAuto(session, client);
@@ -22474,6 +22487,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  the mode picker on reconnect. */
   private static readonly TRANSIENT_TYPES = new Set([
     "startupStatus",
+    // A start's guess at its model; the `session` frame that follows is the record.
+    "sessionTarget",
     "sessionGoal",
     "restoreComposer", "focusInput", "findInSession", "openModePopover",
     "uiConfirmRequest", "uiConfirmResolved",

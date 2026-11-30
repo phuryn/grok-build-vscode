@@ -1527,6 +1527,19 @@
     return s.length > max ? s.slice(0, max) + "…" : s;
   }
 
+  /** A model row's hover, only when it says more than the row: never a raw id
+   *  (DeepSeek's is a JSON route), nor a description that repeats the name.
+   *  Muse's notice stays: hover is the only place a desk shows it. A name cut
+   *  short shows in full. */
+  function modelRowHover(m, label) {
+    const plain = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const text = typeof m.description === "string" ? m.description.trim() : "";
+    const adds = !!text && !/^[[{]/.test(text)
+      && ![m.modelId, m.name, label].some((s) => s && plain(s) === plain(text));
+    if (adds) return text;
+    return label.length > 28 ? label : "";
+  }
+
   function escapeHtml(s) {
     return String(s)
       .replace(/&/g, "&amp;")
@@ -4797,30 +4810,33 @@
           `<span class="model-picker-name">${escapeHtml(truncate(label, 28))}</span>` +
         `</span>` +
         (active ? '<span class="popover-check" aria-hidden="true">✓</span>' : "");
-      el.title = m.description || m.modelId;
+      const hover = modelRowHover(m, label);
+      if (hover) el.title = hover;
       if (modelProvider === "muse" && m.description && m.modelId) {
         const description = document.createElement("span");
         description.className = "model-picker-description";
         description.textContent = m.description;
         el.appendChild(description);
       }
-      if (continues) {
-        const detail = document.createElement("span");
-        detail.className = "model-picker-description model-picker-continuation";
-        detail.textContent = l10n("Continue in a new chat");
-        el.appendChild(detail);
-      }
       el.disabled = modelSelectionLocked();
       el.setAttribute("role", "radio");
       el.setAttribute("aria-checked", String(active));
       el.onclick = (e) => {
         e.stopPropagation();
-        if (continues) {
-          // Keep the current agent in the composer until the new chat binds.
-          closePopovers();
+        if (!continues) { previewModel(m); return; }
+        // Another agent opens a new chat, so it asks first rather than labelling
+        // every row. The current agent stays in the composer until that chat binds.
+        closePopovers();
+        uiConfirm({
+          // A row standing in for a list still loading ("Codex default") is the agent itself.
+          title: l10n("Continue with {0}?", m.modelId ? label : providerDisplayName(modelProvider)),
+          body: l10n("{0} picks up this conversation in a new chat. This one stays in your history.", providerDisplayName(modelProvider)),
+          confirmLabel: l10n("Continue"),
+        }).then((ok) => {
+          if (!ok || modelSelectionLocked()) return;
           beginContinuationCarry();
           vscode.postMessage({ type: "setModel", modelId: m.modelId, provider: modelProvider });
-        } else previewModel(m);
+        });
       };
       const row = document.createElement("div");
       row.className = "model-picker-option";
@@ -5469,6 +5485,13 @@
     gearBtn.hidden = false;
     syncModelChip();
     if (railGear) railGear.hidden = !railGearLive();
+  }
+
+  /** The agent a host frame names, as this page can show it: one it does not
+   *  offer reads as Grok, as it always has. */
+  function shownProvider(id) {
+    return id === "codex" || id === "claude" || id === "muse" && museAvailable
+      || id === "agy" && agyAdvertised || id === "deepseek" && deepseekAdvertised ? id : "grok";
   }
 
   function currentModel() {
@@ -22614,8 +22637,7 @@ ${fullText}`
 
         state.subscriptionWindows = [];
         state.currentModelId = msg.currentModelId;
-        state.activeProvider = msg.provider === "codex" || msg.provider === "claude" || msg.provider === "muse" && museAvailable
-          || msg.provider === "agy" && agyAdvertised || msg.provider === "deepseek" && deepseekAdvertised ? msg.provider : "grok";
+        state.activeProvider = shownProvider(msg.provider);
         state.activeProviderNamed = typeof msg.provider === "string" && !!msg.provider;
         // modeChanged is posted before session, so the button was painted for
         // the previous provider. Repaint once this frame names the new one.
@@ -22655,6 +22677,32 @@ ${fullText}`
           updateDonut(0);
         }
         reportRemotePreferences();
+        break;
+      }
+      case "sessionTarget": {
+        // A new chat names its agent and model before the agent is up, so the
+        // footer shows the chat being opened, held, rather than the one left.
+        // The mode frame that follows then reads under this agent's names, and
+        // `session` replaces all of it with what the agent actually reports.
+        const provider = shownProvider(msg.provider);
+        if (typeof msg.modelId === "string" && msg.modelId) {
+          state.currentModelId = msg.modelId;
+          state.effort = typeof msg.effort === "string" ? msg.effort : "";
+        } else if (provider !== state.activeProvider) {
+          state.currentModelId = undefined;
+          state.effort = "";
+        }
+        state.activeProvider = provider;
+        state.activeProviderNamed = true;
+        updateModeBtn(state.currentModeId);
+        renderQueuedBlocks();
+        syncFeedbackButtons();
+        syncProviderVoice();
+        renderMic();
+        renderCodexUpdateNudge();
+        setModelCatalogPending(true);
+        refreshModelControls();
+        renderProviderSignInCard();
         break;
       }
       case "sessionGoal":

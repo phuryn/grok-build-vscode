@@ -38,6 +38,8 @@ const startControl = {
   agyPrograms: [] as string[],
   agyCliNeedsLogin: false,
   agyCliInitialMode: "agent",
+  // The modes agy 1.5.19 offers (test/fixtures/smoke-agy-1519.json).
+  agyCliModes: ["default", "accept-edits", "auto", "plan"],
 };
 
 vi.mock("../src/acp", async (importOriginal) => {
@@ -87,7 +89,7 @@ vi.mock("../src/acp", async (importOriginal) => {
     async newSession(): Promise<{ sessionId: string }> {
       if (this.provider === "agy") {
         this.opts.backend.normalizeSessionResponse({ configOptions: [{ id: "mode", currentValue: "default",
-          options: ["default", "accept-edits", "auto", "plan"].map(value => ({ name: value, value })) }] });
+          options: startControl.agyCliModes.map(value => ({ name: value, value })) }] });
         this.pickerModes = this.opts.backend.pickerModes;
         this.nativeApprovalModes = this.opts.backend.nativeApprovalModes;
         this.currentModeId = startControl.agyCliInitialMode;
@@ -401,6 +403,27 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.posted.find((message: HostMsg) => message.type === "modeChanged")).toMatchObject({ modeId: expected });
     expect(sidebar.displayMode(session)).toBe(expected);
     expect(sidebar.host.getConfiguration().update).not.toHaveBeenCalled();
+  });
+
+  it("names a new chat's agent, model and effort before its mode, and a reopened chat's not at all", async () => {
+    const sidebar = makeSidebar("/repo");
+    const session = sidebar.focused;
+    session.provider = "claude";
+    sidebar.connectedProviders = () => ["claude"];
+    sidebar.usableProviders = () => ["claude"];
+    sidebar.providerConnectionState = { claude: true };
+    await sidebar.state.update("grok.defaultEffortByProvider", { claude: "high" });
+    await sidebar.startSession(undefined, session, "replace", undefined, { modelId: "opus" });
+    const types = sidebar.posted.map((message: HostMsg) => message.type);
+    expect(sidebar.posted.find((message: HostMsg) => message.type === "sessionTarget"))
+      .toEqual({ type: "sessionTarget", provider: "claude", modelId: "opus", effort: "high" });
+    expect(types.indexOf("sessionTarget")).toBeLessThan(types.indexOf("modeChanged"));
+    // A live-only guess: a later replay of the buffer never repaints the footer with it.
+    expect(session.buffer.some((message: HostMsg) => message.type === "sessionTarget")).toBe(false);
+
+    sidebar.posted.length = 0;
+    await sidebar.startSession("old-chat", session);
+    expect(sidebar.posted.some((message: HostMsg) => message.type === "sessionTarget")).toBe(false);
   });
 
   it.each(["agent", "yolo", "onRequest", "denyUnmatched"])("applies the Windows launch rule to remembered %s and catalog processes", async mode => {
@@ -870,6 +893,7 @@ describe("startSession bounded spawn retry", () => {
     startControl.explicitAuth = [];
     startControl.agyCliNeedsLogin = false;
     startControl.agyCliInitialMode = "agent";
+    startControl.agyCliModes = ["default", "accept-edits", "auto", "plan"];
   });
 
   it.each([undefined, "saved-session"])("a new/load start (%s) clears grants even when reusing a Session object", async (resumeId) => {
@@ -1081,7 +1105,7 @@ describe("startSession bounded spawn retry", () => {
     expect(install).toHaveBeenCalledOnce();
     complete({ binary: "fake agy", version: "1.5.8" });
     expect((await Promise.all([first, second])).map(client => client.pickerModes)).toEqual([
-      ["agent", "acceptEdits", "auto", "plan", "yolo"], ["agent", "acceptEdits", "auto", "plan", "yolo"],
+      ["agent", "acceptEdits", "auto", "plan"], ["agent", "acceptEdits", "auto", "plan"],
     ]);
     expect(startControl.agyPrograms).toEqual(["cli", "cli"]);
   });
@@ -1149,21 +1173,27 @@ describe("startSession bounded spawn retry", () => {
     expect(desk.startDeviceLogin).toHaveBeenCalledWith("agy", "fake agy", undefined, { remote: false, agyProfile: "server" });
   });
 
-  it.each(["remembered", "new install"])("applies %s Auto accept to a CLI chat without changing native mode", async source => {
+  // Pawel, 2026-11-30: "make sure we don't present our custom auto mode when
+  // providers auto mode is available". Antigravity's Auto replaces Auto accept.
+  it.each(["remembered", "new install"])("starts a chat set to %s Auto accept in Antigravity's own Auto", async source => {
     const sidebar = googleAgySidebar();
     sidebar.installedAgyCli.mockReturnValue("fake agy");
     sidebar.defaultModeCohort = source === "new install" ? "new" : "existing";
     if (source === "remembered") {
-      startControl.agyCliInitialMode = "auto";
       sidebar.host.getConfiguration.mockReturnValue({
         get: (key: string, fallback: unknown) => key === "defaultMode" ? "yolo" : fallback,
         inspect: () => undefined, update: vi.fn(async () => {}),
       });
     }
+    // The first paint, before the CLI starts, already says Auto.
+    expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
     const client = await sidebar.startSession();
-    expect(client.pickerModes).toEqual(["agent", "acceptEdits", "auto", "plan", "yolo"]);
-    expect(client.currentModeId).toBe("agent");
-    expect(sidebar.displayMode(sidebar.focused)).toBe("yolo");
+    expect(client.pickerModes).toEqual(["agent", "acceptEdits", "auto", "plan"]);
+    expect(client.currentModeId).toBe("auto");
+    expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
+    expect(sidebar.focused.autoApprove).toBe(false);
+    // The start is not a pick: an older CLI without Auto still starts in Auto accept.
+    expect(sidebar.state.get("grok.defaultModeByProvider")).toBeUndefined();
   });
 
   // Pawel, 2026-11-23: "I choosed Auto for Gemini and the next Gemini session
@@ -1204,7 +1234,7 @@ describe("startSession bounded spawn retry", () => {
   });
 
   // ...and the reverse: Antigravity's Auto never becomes the shared Auto that starts Claude in its own.
-  it("keeps an Antigravity Auto pick out of the shared setting; Agent and Auto accept still reach it", async () => {
+  it("keeps an Antigravity Auto pick out of the shared setting; Agent still reaches it", async () => {
     const sidebar = googleAgySidebar();
     sidebar.installedAgyCli.mockReturnValue("fake agy");
     const update = vi.fn(async () => {});
@@ -1214,18 +1244,22 @@ describe("startSession bounded spawn retry", () => {
     await sidebar.startSession();
     await sidebar.setMode("auto", sidebar.focused);
     expect(sidebar.state.get("grok.defaultModeByProvider")).toEqual({ agy: "auto" });
+    // Auto accept is not offered beside Antigravity's Auto, so a stale request does nothing.
     await sidebar.setMode("yolo", sidebar.focused);
+    expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
     await sidebar.setMode("agent", sidebar.focused);
-    expect(update.mock.calls.filter(([key]) => key === "defaultMode").map(([, value]) => value)).toEqual(["yolo", "agent"]);
+    expect(update.mock.calls.filter(([key]) => key === "defaultMode").map(([, value]) => value)).toEqual(["agent"]);
   });
 
-  it("answers only allow once in CLI Auto accept and leaves plan reviews for the person", async () => {
+  it("answers only allow once in an older CLI's Auto accept and leaves plan reviews for the person", async () => {
+    startControl.agyCliModes = ["default", "accept-edits", "plan"];
     const sidebar = googleAgySidebar();
     sidebar.installedAgyCli.mockReturnValue("fake agy");
     const client = await sidebar.startSession();
     const session = sidebar.focused;
-    await sidebar.setMode("auto", session);
-    expect(client.currentModeId).toBe("auto");
+    expect(client.pickerModes).toEqual(["agent", "acceptEdits", "plan", "yolo"]);
+    await sidebar.setMode("acceptEdits", session);
+    expect(client.currentModeId).toBe("acceptEdits");
     expect(session.autoApprove).toBe(false);
     await sidebar.setMode("yolo", session);
     expect(client.currentModeId).toBe("agent");

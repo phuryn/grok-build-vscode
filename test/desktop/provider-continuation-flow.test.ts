@@ -131,11 +131,29 @@ describe("provider continuation in real Electron", () => {
       .toEqual(["grok", "codex"]);
     // Codex may still be warming its model list; its default row is enough.
     const sol = page.locator("#gear-popover .toolbar-popover-item").filter({ has: page.locator(".provider-codex") }).first();
-    expect(await sol.locator(".model-picker-continuation").innerText()).toBe("Continue in a new chat");
-    const grokRows = page.locator("#gear-popover .toolbar-popover-item").filter({ has: page.locator(".provider-grok") });
-    expect(await grokRows.locator(".model-picker-continuation").count()).toBe(0);
     await capture(page, "1-picker", () => openModelPicker(page));
-    await sol.click();
+    // Another agent's row asks before it opens a new chat; Grok's rows switch in place.
+    const confirm = page.locator(".confirm-overlay");
+    const openConfirm = async () => {
+      await openModelPicker(page);
+      await sol.click();
+      await confirm.waitFor({ state: "visible", timeout: 10_000 });
+    };
+    // The dialog covers the theme toggle, so each theme gets its own dialog, cancelled with Escape.
+    for (const theme of screenshots ? ["light", "dark"] as const : []) {
+      await setTheme(page, theme);
+      await openConfirm();
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: path.join(screenshots!, `1b-confirm-${theme}.png`) });
+      await page.keyboard.press("Escape");
+      await confirm.waitFor({ state: "hidden" });
+    }
+    await openConfirm();
+    // The row may be Codex's stand-in while its list loads ("Codex default"): the dialog names the agent.
+    expect(await confirm.locator(".confirm-title").innerText()).not.toContain(" default?");
+    expect(await confirm.locator(".confirm-body").innerText())
+      .toBe("Codex picks up this conversation in a new chat. This one stays in your history.");
+    await confirm.locator(".confirm-btn").filter({ hasText: /^Continue$/ }).click();
 
     const from = page.locator("#messages .continuation-link.from");
     await from.waitFor({ state: "visible", timeout: 30_000 });

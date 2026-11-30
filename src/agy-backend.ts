@@ -757,8 +757,11 @@ export class AgyBackend implements AcpBackend<"agy"> {
       this.thinkingLevels = selectValues(configOption(response.configOptions, EFFORT_ID));
     }
     const modes = selectValues(configOption(response?.configOptions, "mode"));
-    this.pickerModes = (Object.keys(AGY_CLI_MODE_IDS) as (keyof typeof AGY_CLI_MODE_IDS)[])
+    const offered = (Object.keys(AGY_CLI_MODE_IDS) as (keyof typeof AGY_CLI_MODE_IDS)[])
       .filter(mode => modes.includes(AGY_CLI_MODE_IDS[mode]));
+    // Antigravity's own Auto replaces our Auto accept, which answers every request
+    // itself: a CLI that offers Auto is never shown both.
+    this.pickerModes = offered.includes("auto") ? offered.filter(mode => mode !== "yolo") : offered;
     this.nativeApprovalModes = this.pickerModes.includes("agent");
     return normalizeAgySessionResponse(response);
   }
