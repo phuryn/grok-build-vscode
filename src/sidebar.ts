@@ -5104,7 +5104,11 @@ export class GrokSidebar {
       if (this.focused !== session) return false;
       await this.newFocusedSession("local", undefined, undefined, spawn);
     }
-    return true;
+    // Startup can return without a chat (a declined trust prompt). Only a chat that recorded this
+    // handoff counts; until then the one being left keeps its links and its unsent handoff.
+    const file = spawn.continuation?.file;
+    return !!file && Object.entries(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {}))
+      .some(([key, meta]) => key !== id && meta.continuationFile === file);
   }
 
   private async continueWithProvider(session: Session, provider: AcpProvider, modelId: string, requester?: RemoteRequester): Promise<void> {
@@ -7183,7 +7187,8 @@ Only continue if you trust this code.`,
     const result = handoff || session.provider === "agy" ? await client.prompt(blocks, authored, pastedText, handoff)
       : pastedText ? await client.prompt(blocks, authored, pastedText)
       : authored ? await client.prompt(blocks, authored) : await client.prompt(blocks);
-    if (id && handoff && client.lastPromptStopReason !== "cancelled") await this.consumePromptHandoff(id);
+    // A returned prompt reached the CLI, so a continuation's handoff is spent even when the turn was stopped.
+    if (id && handoff && (client.continuation || client.lastPromptStopReason !== "cancelled")) await this.consumePromptHandoff(id);
     return result;
   }
 

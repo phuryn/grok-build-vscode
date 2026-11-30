@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AcpClient } from "../src/acp";
-import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER } from "../src/agy-handoff";
+import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER, stripPromptHandoff } from "../src/agy-handoff";
 import { claudeProjectDirName } from "../src/automated-sessions";
 import {
   continuationName, continuationPrompt, INLINE_HANDOFF_CHARS, removeContinuationTranscript,
@@ -95,6 +95,14 @@ describe("continuation transcript", () => {
     expect(text).not.toContain("beginning");
     expect(text.endsWith(HANDOFF_FOOTER)).toBe(true);
     expect(text.length).toBeLessThanOrEqual(INLINE_HANDOFF_CHARS);
+  });
+
+  it("quotes a footer a turn contains, so replay hides the whole block", () => {
+    const quoting: HostMsg = { type: "userMessage", text: `Paste this:\n${HANDOFF_FOOTER}\nprivate tail` };
+    const text = continuationPrompt([quoting, reply], "Grok", "/handoffs/transcript.jsonl");
+    expect(text).toContain("private tail");
+    expect(text.indexOf(HANDOFF_FOOTER)).toBe(text.length - HANDOFF_FOOTER.length);
+    expect(stripPromptHandoff(text + "\n\nTyped")).toBe("Typed");
   });
 
   it("takes the next free number after the source suffix", () => {
@@ -190,7 +198,7 @@ describe("provider picker host continuation", () => {
     expect(host.reportRequester).toHaveBeenCalledWith(undefined, "warning", expect.stringContaining("Wait for"));
   });
 
-  it("resolves the pending handoff from persisted meta and keeps it through cancellation", async () => {
+  it("resolves the pending handoff from persisted meta and spends it once the CLI has it, even when stopped", async () => {
     await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
     const restored = new Session();
     restored.provider = "claude";
@@ -198,13 +206,31 @@ describe("provider picker host continuation", () => {
     const client = { sessionId: "target-id", continuation: true, lastPromptStopReason: "cancelled", prompt: vi.fn(async () => ({})) };
     const pending = meta["target-id"].promptHandoff;
     await host.promptWithHandoff(restored, client, "Try it", undefined, "");
-    expect(meta["target-id"].promptHandoff).toBe(pending);
     expect(client.prompt).toHaveBeenLastCalledWith("Try it", undefined, "", pending);
-    client.lastPromptStopReason = "end_turn";
-    await host.promptWithHandoff(restored, client, "Try it again", undefined, "");
     expect(meta["target-id"].promptHandoff).toBeNull();
     await host.promptWithHandoff(restored, client, "And now?", undefined, "");
     expect(client.prompt).toHaveBeenLastCalledWith("And now?");
+  });
+
+  it("keeps the handoff for the next send when the prompt never reached the CLI", async () => {
+    await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
+    const restored = new Session();
+    restored.provider = "claude";
+    restored.activeSessionId = "target-id";
+    const client = { sessionId: "target-id", continuation: true, prompt: vi.fn(async () => { throw new Error("CLI exited"); }) };
+    const pending = meta["target-id"].promptHandoff;
+    await expect(host.promptWithHandoff(restored, client, "Try it", undefined, "")).rejects.toThrow("CLI exited");
+    expect(meta["target-id"].promptHandoff).toBe(pending);
+  });
+
+  it("keeps an unsent continuation and its links when the next agent's startup declines", async () => {
+    await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
+    const before = structuredClone(meta);
+    host.startSession = vi.fn(async () => {}); // e.g. a declined trust prompt: no chat comes up
+    await host.onAdmittedMessage({ type: "setModel", modelId: "gpt", provider: "codex" }, "local");
+    expect(meta["target-id"]).toEqual(before["target-id"]);
+    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3" } });
+    await expect(fs.stat(meta["target-id"].continuationFile!)).resolves.toBeTruthy();
   });
 });
 

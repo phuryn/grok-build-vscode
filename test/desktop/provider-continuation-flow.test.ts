@@ -124,6 +124,8 @@ describe("provider continuation in real Electron", () => {
     await waitText(page, page.locator("#messages"), /\bok\b/);
     await page.locator("body:not(.turn-busy)").waitFor({ timeout: 30_000 });
 
+    // Typed first, then the agent picked: the text is meant for the new agent and goes with it.
+    await page.locator("#input").fill(codexPrompt);
     await openModelPicker(page);
     expect((await page.locator(".model-provider-heading").allInnerTexts()).map((text) => text.toLowerCase()))
       .toEqual(["grok", "codex"]);
@@ -143,9 +145,9 @@ describe("provider continuation in real Electron", () => {
     await page.locator(".rail-session.active .provider-codex").first().waitFor({ timeout: 30_000 });
     // The link names the source chat, whose title is its first prompt; no turn of it is copied.
     expect(await page.locator("#messages .msg").count()).toBe(0);
+    expect(await page.locator("#input").inputValue()).toBe(codexPrompt);
     await capture(page, "2-new-chat");
 
-    await page.locator("#input").fill(codexPrompt);
     await page.locator("#send-btn").click();
     await page.locator(".msg.user").filter({ hasText: codexPrompt }).last().waitFor({ timeout: 30_000 });
     for (const answer of [/Allow once/i, /Revise/i]) {
@@ -168,6 +170,7 @@ describe("provider continuation in real Electron", () => {
     await waitText(page, page.locator("#messages"), grokPrompt);
     expect(await into.innerText()).toMatch(/^Continued in .+ 2$/);
     await page.locator(".rail-session.active .provider-grok").first().waitFor({ timeout: 30_000 });
+    expect(await page.locator("#input").inputValue()).toBe("");
     await capture(page, "4-source");
 
     await into.click();

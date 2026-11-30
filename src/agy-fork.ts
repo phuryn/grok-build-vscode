@@ -233,6 +233,12 @@ export function buildAgyForkHandoff(
   return formatHandoff(turns, options?.header ?? HEADER, options?.budget ?? BUDGET, options?.recent);
 }
 
+/** A turn that quotes the footer must not end the block early: replay strips up to the first one. */
+const QUOTED_FOOTER = "(" + FOOTER.slice(1, -1) + ")";
+function defuseFooter(text: string): string {
+  return text.includes(FOOTER) ? text.split(FOOTER).join(QUOTED_FOOTER) : text;
+}
+
 /**
  * Everything when it fits. Otherwise the words come first: turns are chosen
  * by their words alone, as before commands were carried, so a command never
@@ -242,7 +248,7 @@ export function buildAgyForkHandoff(
  */
 function formatHandoff(allTurns: Turn[], header: string, budget: number, recent = false): string {
   const turns = allTurns.filter(turn => renderParts(turn.parts, "output").trim());
-  const render = (detail: Detail) => turns.map(({ role, parts }) => `${role}: ${renderParts(parts, detail)}\n`);
+  const render = (detail: Detail) => turns.map(({ role, parts }) => `${role}: ${defuseFooter(renderParts(parts, detail))}\n`);
   const full = render("output");
   const lines = render("lines");
   const words = render("words").map((text, i) => renderParts(turns[i].parts, "words").trim() ? text : lines[i]);

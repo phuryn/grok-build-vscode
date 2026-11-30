@@ -7,6 +7,7 @@
   let tracksLocalChatFocus = editorChat;
   let editorChatBinding;
   let editorChatRestoreBlocked = false;
+  let continuationCarry = null; // { from, timer } while a continuation's new chat opens
   let editorDraftSignature;
   let desktopMainDraftScope;
   let desktopMainDraftSignature;
@@ -4817,6 +4818,7 @@
         if (continues) {
           // Keep the current agent in the composer until the new chat binds.
           closePopovers();
+          beginContinuationCarry();
           vscode.postMessage({ type: "setModel", modelId: m.modelId, provider: modelProvider });
         } else previewModel(m);
       };
@@ -7805,9 +7807,45 @@
     updateSendButton();
   }
 
+  // Picking another agent in a chat with history opens a new chat for it. What
+  // the composer holds was typed for that agent, so it moves to the new chat,
+  // and Send waits until the chat binds: a send in the gap would reach the
+  // agent being left. Bounded like a New, since the host sends nothing between.
+  // The state is declared beside editorChatRestoreBlocked: updateSendButton reads it at startup.
+  function beginContinuationCarry() {
+    endContinuationCarry();
+    const timer = setTimeout(() => {
+      if (continuationCarry?.timer === timer) endContinuationCarry();
+    }, Number(window.__grokRailTransitionTimeoutMs) > 0 ? Number(window.__grokRailTransitionTimeoutMs) : RAIL_NEW_TRANSITION_TIMEOUT_MS);
+    continuationCarry = { from: composerSessionId, timer };
+    updateSendButton();
+  }
+
+  function endContinuationCarry() {
+    if (!continuationCarry) return;
+    clearTimeout(continuationCarry.timer);
+    continuationCarry = null;
+    updateSendButton();
+  }
+
   function switchComposerDraft(sessionId, completingLoad = false) {
     if (composerSessionId === sessionId) return;
     recalledPrompt = null;
+    if (continuationCarry && sessionId && continuationCarry.from === composerSessionId) {
+      // Restored attachments are held by the chat being left, so they stay
+      // parked with it; the text goes on with the composer.
+      if (composerSessionId !== null) {
+        if (composerRestoredChips.length) composerDrafts.set(composerSessionId, { text: "", chips: composerRestoredChips });
+        else composerDrafts.delete(composerSessionId);
+      }
+      setComposerRestoredChips([]);
+      composerSessionId = sessionId;
+      endContinuationCarry();
+      slashPopover.hidden = true;
+      hideMention();
+      renderInputHighlight();
+      return;
+    }
     // Keystrokes during a load belong to the conversation being opened, even
     // when its identity arrives after the transcript. They are kept, merged after
     // any saved draft, and never replaced. Only a load that began on an empty
@@ -7840,6 +7878,8 @@
   function confirmComposerSession(sessionId) {
     if (!sessionId) return; // A loading host can temporarily have no active id.
     if (editorChat) {
+      // An editor tab keeps its composer across chats, so a continuation's text is already there.
+      if (continuationCarry && continuationCarry.from !== sessionId) endContinuationCarry();
       composerSessionId = sessionId;
       syncFocusedRemoteHandoff();
       return;
@@ -7894,6 +7934,7 @@
    */
   function startRailTransition(fields) {
     if (editorChat) return; // The host binding commits editor navigation.
+    endContinuationCarry(); // Navigating elsewhere: the text stays with the chat it was typed in.
     composerLoadDraft = null;
     if (state.sessionSuperseded) clearSessionSuperseded();
     clearRailTransitionTimer();
@@ -19595,6 +19636,11 @@ ${fullText}`
       sendBtn.innerHTML = ICON.arrowUp;
       sendBtn.title = l10n("Could not open this conversation.");
       sendBtn.disabled = true;
+    } else if (continuationCarry) {
+      sendBtn.innerHTML = ICON.spinner;
+      sendBtn.title = l10n("Opening the new chat…");
+      sendBtn.classList.add("initializing");
+      sendBtn.disabled = true;
     } else if (state.sessionSuperseded) {
       sendBtn.innerHTML = ICON.arrowUp;
       sendBtn.title = l10n("This conversation is open in another tab");
@@ -19655,6 +19701,7 @@ ${fullText}`
   // turn into a cancel (#37). A composer holding only an attachment is send-intent.
   function queueFromComposer() {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
+    if (continuationCarry) return true;
     if (state.sessionSuperseded) return true;
     if (state.pendingPaste > 0) return true;
     const t = input.value.trim();
@@ -19887,6 +19934,7 @@ ${fullText}`
 
   function sendOrStop(event) {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
+    if (continuationCarry) return;
     // A model or effort the picker is still SHOWING belongs to this send. The
     // document's own click listener flushes on the way out, but it sits on the
     // bubble phase -- this button's handler runs first, so without this line
@@ -23848,6 +23896,7 @@ ${fullText}`
         // it (a flicker, not work loss). Leaving a stranded highlight forever
         // would be worse.
         if (state.railTransition) abortRailTransition();
+        endContinuationCarry();
         if (state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {
           state.queuedSubmissionPending = false;
           state.queuedSubmissionRejected = true;
@@ -23891,6 +23940,7 @@ ${fullText}`
         addError(msg.text, msg.code);
         break;
       case "hostNotice":
+        if (msg.level === "warning") endContinuationCarry(); // A refused continuation is reported this way on a phone.
         addPlanNotice(msg.text);
         break;
       case "xaiNotification":

@@ -45,6 +45,61 @@ describe("model picker provider marks and manage-providers", () => {
     await h.window.happyDOM.close();
   });
 
+  it.each([false, true])("moves typed text into the continuation and holds Send until it binds, remote=%s", async remote => {
+    const h = bootWebview({ remote });
+    dispatch(h.window, { type: "providerState", providerContinuation: true, providers: [
+      { id: "grok", connected: true }, { id: "claude", connected: true },
+    ] });
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "sessionName", sessionId: "a", name: "Fix login", cwd: "/work", hasHistory: true });
+    dispatch(h.window, { type: "userMessage", text: "Fix login" });
+    const input = $(h.doc, "input") as HTMLTextAreaElement;
+    const send = $(h.doc, "send-btn") as HTMLButtonElement;
+    input.value = "Now try the happy path";
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    expect(send.disabled).toBe(false);
+    openModelPicker(h, [
+      { provider: "grok", modelId: "grok-build", name: "Grok Build" },
+      { provider: "claude", modelId: "sonnet", name: "Sonnet" },
+    ]);
+    click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Sonnet"))!);
+    expect(send.disabled).toBe(true);
+    const enter = () => input.dispatchEvent(new (h.window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    enter();
+    click(h.window, send);
+    expect(h.posted.filter(m => m.type === "send")).toEqual([]);
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "sessionName", sessionId: "b", name: "Fix login 2", cwd: "/work", continuedFrom: { id: "a", title: "Fix login" } });
+    expect(input.value).toBe("Now try the happy path");
+    expect(send.disabled).toBe(false);
+    // The text moved; the chat it was typed in keeps no copy.
+    dispatch(h.window, { type: "sessionName", sessionId: "a", name: "Fix login", cwd: "/work", hasHistory: true });
+    expect(input.value).toBe("");
+    await h.window.happyDOM.close();
+  });
+
+  it("releases Send and keeps the text when the phone is told the continuation was refused", async () => {
+    const h = bootWebview({ remote: true });
+    dispatch(h.window, { type: "providerState", providerContinuation: true, providers: [
+      { id: "grok", connected: true }, { id: "claude", connected: true },
+    ] });
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "sessionName", sessionId: "a", name: "Fix login", cwd: "/work", hasHistory: true });
+    dispatch(h.window, { type: "userMessage", text: "Fix login" });
+    const input = $(h.doc, "input") as HTMLTextAreaElement;
+    input.value = "Keep me";
+    openModelPicker(h, [
+      { provider: "grok", modelId: "grok-build", name: "Grok Build" },
+      { provider: "claude", modelId: "sonnet", name: "Sonnet" },
+    ]);
+    click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Sonnet"))!);
+    expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(true);
+    dispatch(h.window, { type: "hostNotice", level: "warning", text: "Wait for the current turn or session setup to finish before switching providers." });
+    expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(false);
+    expect(input.value).toBe("Keep me");
+    await h.window.happyDOM.close();
+  });
+
   it.each([false, true])("keeps continuation links at the transcript edges and resumes in place, remote=%s", async remote => {
     const h = bootWebview({ remote });
     const msg = { type: "sessionName", sessionId: "b", name: "Fix login 2", cwd: "/worktree",
