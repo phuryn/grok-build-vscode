@@ -42,7 +42,7 @@ describe("page-driven desktop launch and disk facts", () => {
     expect(() => promptCompletion([sent(), { ...reply(), message: { id: 6, error: { message: "busy" } } }], 0, 1, "s")).toThrow(/busy/);
     expect(() => promptCompletion([sent(), reply(1, { stopReason: "cancelled" })], 0, 1, "s")).toThrow(/complete normally/);
   });
-  it("matches provider and full row title; never guesses at a truncated/ambiguous label", () => {
+  it("matches provider and displayed name; never guesses between two identical rows", () => {
     const model = { modelId: "gpt-6-luna", description: "Fast and affordable model for easier tasks" };
     expect(modelRowIndex([{ provider: "grok", name: model.modelId, title: model.description }, { provider: "codex", name: model.modelId, title: model.description }], model, "codex")).toBe(1);
     expect(modelRowIndex([{ provider: "muse", name: "muse-spark-1.3", title: "muse-spark-1.3" }], { modelId: "muse-spark-1.3" }, "muse")).toBe(0);
@@ -59,6 +59,14 @@ describe("page-driven desktop launch and disk facts", () => {
     const modelId = "gemini-3.8-flash";
     const name = "Gemini 3.8 Flash";
     expect(modelRowIndex([{ provider: "agy", name, title: modelId }], { modelId, name }, "agy")).toBe(0);
+    // chat.js leaves the hover empty when it would only repeat the name.
+    expect(modelRowIndex([{ provider: "agy", name, title: "" }], { modelId, name }, "agy")).toBe(0);
+  });
+  it("tells apart two names cut to the same 28 characters by their full label", () => {
+    const long = (tail: string) => ({ modelId: `m-${tail}`, name: `A very long model display name ${tail}` });
+    const displayed = long("one").name.slice(0, 28) + "…";
+    const rows = [{ provider: "codex", name: displayed, title: long("one").name }, { provider: "codex", name: displayed, title: long("two").name }];
+    expect(modelRowIndex(rows, long("two"), "codex")).toBe(1);
   });
   it("requires fresh unsolicited text after successful workflow and launch completion", () => {
     const done = { direction: "host-to-webview", message: { type: "runProgress", update: { done: true } } };

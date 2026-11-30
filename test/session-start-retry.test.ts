@@ -1026,6 +1026,30 @@ describe("startSession bounded spawn retry", () => {
     expect(startControl.starts).toBe(0);
   });
 
+  it("keeps Ask for approval when an unsent Codex continuation reopens under a new id", async () => {
+    // Codex published the continuation's id before anything reached its disk,
+    // so the reopen loads nothing and the host moves the chat to a fresh id.
+    // The approval choice moves with it and must be applied from there.
+    const sidebar = makeSidebar("/repo");
+    const session = sidebar.focused as Session;
+    session.provider = "codex";
+    sidebar.providerConnectionState = { grok: false, codex: true };
+    sidebar.connectedProviders = vi.fn(() => ["codex"]);
+    delete sidebar.updateSessionMeta;
+    await sidebar.state.update("grok.sessionMeta", {
+      "old-chat": { provider: "codex", promptHandoff: "Carried over from Grok", codexAskApproval: true },
+    });
+    startControl.setModes = [];
+    startControl.loadFailuresRemaining = 1;
+    expect(await sidebar.startSession("old-chat", session)).toBeDefined();
+    await sidebar.sessionMetaWrites;
+    expect(session.activeSessionId).toBe("new-session");
+    const meta = sidebar.state.get("grok.sessionMeta", {});
+    expect(meta["old-chat"]).toBeUndefined();
+    expect(meta["new-session"]).toMatchObject({ codexAskApproval: true });
+    expect(startControl.setModes).toContain("codex:askApproval");
+  });
+
   it.each([false, true])("drops Codex startup events without transcript side effects (child: %s)", async (child) => {
     const sidebar = makeSidebar("/repo");
     const session = sidebar.focused as Session;

@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.17.19 — 2026-11-30
+
+**Continue a conversation with another agent.**
+
+### Added
+
+- **Continue a chat with another agent.** In an idle conversation, pick another connected agent's model in the model picker and the conversation continues in a new chat with that agent, in the same project and worktree, on the desk or from your phone. Your next message gives the new agent the earlier conversation, and **Continued from** and **Continued in** take you between the two chats. Text you had typed moves with you. In an empty chat, picking another agent still switches it in place.
+
+### Changed
+
+- **Bypass permissions.** For Claude and Antigravity, which have their own Auto mode, Auto accept is now called Bypass permissions, so the two are never confused. Antigravity offers it beside its own Auto again.
+- **New Claude chats start in Claude's Auto, and new Antigravity chats in Antigravity's Auto where the CLI offers it.** They start in Bypass permissions only when you picked it in that agent. Auto accept picked in Grok used to start Claude chats in Bypass permissions.
+- **Accept edits has its own icon** in the mode menu instead of sharing Auto's shield.
+
 ## 4.17.18 — 2026-11-29
 
 **Chats side by side in a browser, and Antigravity on agy 1.5.19.**

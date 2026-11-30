@@ -14686,7 +14686,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         clock.record("replay(post)", clock.elapsed(replayAt));
         if (session.provider === "deepseek" && !warmDeepSeekResume) this.emit(session, { type: "planNotice", text: DEEPSEEK_COLD_REOPEN });
         session.activeSessionId = replacedUnsent ? client.sessionId : resumeId;
-        if (session.provider === "codex" && gen === session.gen) await this.restoreCodexApproval(session, client, resumeId);
+        // A replaced unsent continuation's metadata moved to its new id.
+        if (session.provider === "codex" && gen === session.gen) await this.restoreCodexApproval(session, client, session.activeSessionId ?? resumeId);
         if (!warmDeepSeekResume) session.titleGenerated = true; // existing session, name already in storage
 
         // Plan-gate restoration: the CLI replays its own current_mode_update
