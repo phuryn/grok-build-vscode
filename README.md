@@ -403,9 +403,9 @@ Type `/imagine <prompt>` (or `/imagine-video <prompt>`) and the result renders *
 </details>
 
 <details>
-<summary><strong>Model picker</strong> — switch models live, no restart</summary>
+<summary><strong>Model picker</strong> — switch models or continue with another provider</summary>
 
-Click the model chip in the composer to open the model picker (it opens once the conversation's models have loaded). The list comes from your CLI and is read again about once a day; switching is live in most cases. (A few models belong to a different agent and need a quick restart — the extension detects that and carries your context forward.)
+Click the model chip in the composer once the models have loaded. Most model changes within a provider apply live. Pick another connected provider in an idle conversation to open a linked chat in the same worktree, on the desk or from your phone. Your next message gives the new provider the earlier transcript and a short excerpt. Use **Continued from** and **Continued in** to move between the chats. Picking another provider in an empty chat switches it in place.
 
 Pin a favorite model from its row. The next time you open the picker, pinned models appear first, across connected agents in a new chat and within the current agent in a conversation.
 

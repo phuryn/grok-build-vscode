@@ -197,11 +197,18 @@ In an ungrouped picker, a separator divides pinned models from the remaining
 models when both are present. Choosing a model chooses the backend and persists
 it in the session's `grok.sessionMeta` override. Absent metadata means Grok for older installations.
 An empty conversation may switch providers through the same discard-and-restart
-path on the desk and remotely. After the first user turn the provider is immutable,
-and the picker is provider-local; the host also infers the owner of a cached model
-from older provider-blind clients and rejects a cross-provider live pick with a
-targeted notice before it reaches an adapter. The additive `provider` field travels
+path on the desk and remotely. An idle conversation with history continues in a new
+chat using the selected provider, in the same view and worktree. The host infers the
+owner of a cached model for older provider-blind requests. The additive `provider` field travels
 in session/history frames through `HostMsg` to the shared webview and browser client.
+The `providerContinuation` field on `providerState` enables cross-provider rows
+in existing chats. The host stores reciprocal IDs in `grok.sessionMeta` and
+publishes the links on `sessionName`. They use the existing `resumeSession` route.
+`provider-continuation.ts` saves the available native post-compaction record or the
+rendered buffer in global storage. The ACP prompt prepends a private text block
+to the next ordinary send and the host strips it during replay. The continuation
+owns the file through deletion, including after the first send consumes the block.
+
 Every remote snapshot also carries the relay-safe `providerState` frame
 (`id` + `connected`, optional `needsLogin`, plus CLI/adapter version facts probed only while that provider is connected). The inline, `currentColor` provider marks appear only
 when more than one provider is connected. In mixed-provider history and rail rows

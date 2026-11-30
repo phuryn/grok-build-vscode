@@ -567,7 +567,7 @@ export type HostMsg =
       /** Antigravity CLI availability, version and install progress. Absent on older hosts. */
       agyCli?: { installed: boolean; version?: string; installing?: boolean; reason?: string };
       /** Cloud Antigravity: accepts the phone's loopback address through paste-code login. */
-      googleSignInPaste?: boolean }[]; checking?: boolean }
+      googleSignInPaste?: boolean }[]; checking?: boolean; providerContinuation?: true }
   /** Grok's grok.com + user-level MCP inventory (`_x.ai/mcp/list`; project-file
    *  servers omitted). The desk keeps launch recipes and `configFile`; remotes
    *  receive `projectMcpServerForRemote` (page fields only — no `tag`).
@@ -678,7 +678,8 @@ export type HostMsg =
   // alone falls back to that directory's leaf — and if the leaf happens to match
   // another project's name, it presents one project's conversation as another's.
   // Optional and additive: a client that never sees it keeps its old fallback.
-  | { type: "sessionName"; sessionId: string; name: string; cwd: string; repoCwd?: string; turnForkSupported?: boolean }
+  | { type: "sessionName"; sessionId: string; name: string; cwd: string; repoCwd?: string; turnForkSupported?: boolean;
+      hasHistory?: true; continuedFrom?: { id: string; title: string }; continuedIn?: { id: string; title: string } }
   | { type: "sessionGoal"; sessionId: string; goal: SessionGoal | null }
   | { type: "composerDraftSession"; draftId: string; sessionId: string }
   | { type: "contextWindowSelection"; selection: ContextWindowSelection }

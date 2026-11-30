@@ -25,6 +25,49 @@ function openModelPicker(h: ReturnType<typeof bootWebview>, models: object[], ex
 }
 
 describe("model picker provider marks and manage-providers", () => {
+  it.each([false, true])("gates other providers in phone history on host support (%s)", async capability => {
+    const h = bootWebview({ remote: true });
+    dispatch(h.window, { type: "providerState", ...(capability ? { providerContinuation: true } : {}), providers: [
+      { id: "grok", connected: true }, { id: "claude", connected: true },
+    ] });
+    dispatch(h.window, { type: "userMessage", text: "Fix login" });
+    openModelPicker(h, [
+      { provider: "grok", modelId: "grok-build", name: "Grok Build" },
+      { provider: "claude", modelId: "sonnet", name: "Sonnet" },
+    ]);
+    const sonnet = [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Sonnet"));
+    if (capability) {
+      expect(sonnet?.textContent).toContain("Continue in a new chat");
+      click(h.window, sonnet!);
+      expect(h.posted).toContainEqual({ type: "setModel", modelId: "sonnet", provider: "claude" });
+      expect($(h.doc, "gear-popover").hidden).toBe(true);
+    } else expect(sonnet).toBeUndefined();
+    await h.window.happyDOM.close();
+  });
+
+  it.each([false, true])("keeps continuation links at the transcript edges and resumes in place, remote=%s", async remote => {
+    const h = bootWebview({ remote });
+    const msg = { type: "sessionName", sessionId: "b", name: "Fix login 2", cwd: "/worktree",
+      continuedFrom: { id: "a", title: "Fix login" }, continuedIn: { id: "c", title: "Fix login 3" } };
+    dispatch(h.window, msg);
+    dispatch(h.window, { type: "userMessage", text: "Try the happy path." });
+    const transcript = $(h.doc, "messages");
+    const from = transcript.querySelector(".continuation-link.from")!;
+    const into = transcript.querySelector(".continuation-link.in")!;
+    expect(from.nextElementSibling?.textContent).toContain("Try the happy path.");
+    expect(transcript.lastElementChild).toBe(into);
+    expect(from.textContent).toBe("Continued from Fix login");
+    expect(into.textContent).toBe("Continued in Fix login 3");
+    click(h.window, from);
+    click(h.window, into);
+    expect(h.posted.filter(m => m.type === "resumeSession")).toEqual([
+      { type: "resumeSession", id: "a", cwd: "/worktree", claim: true },
+      { type: "resumeSession", id: "c", cwd: "/worktree", claim: true },
+    ]);
+    dispatch(h.window, { ...msg, continuedFrom: undefined, continuedIn: undefined });
+    expect(transcript.querySelector(".continuation-link")).toBeNull();
+    await h.window.happyDOM.close();
+  });
   it.each([false, true])("keeps untagged legacy Muse rows with their supplying provider during a preview, remote=%s", async remote => {
     const h = bootWebview({ remote });
     dispatch(h.window, { type: "providerState", providers: [

@@ -219,7 +219,7 @@ export function adapterListEntry(
   now = Date.now(),
 ): SessionListEntry {
   const meta = overrides[raw.sessionId];
-  const title = typeof raw.title === "string" ? raw.title.trim() : "";
+  const title = !meta?.continuationFile && typeof raw.title === "string" ? raw.title.trim() : "";
   const parsed = typeof raw.updatedAt === "number"
     ? raw.updatedAt
     : Date.parse(String(raw.updatedAt ?? ""));

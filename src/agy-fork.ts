@@ -1,4 +1,4 @@
-import { AGY_HANDOFF_MARKER } from "./agy-handoff";
+import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER as FOOTER } from "./agy-handoff";
 import { restoreAgySkillShortcuts } from "./agy-skills";
 import { isImageChip } from "./chips";
 import { STAGED_IMAGE_TAG_HINT, WORKSPACE_IMAGE_TAG_HINT } from "./image-history";
@@ -17,7 +17,6 @@ const { replayedUserBubbleVerdict, stripInterjectionEnvelope, parseAttachmentCon
 
 const HEADER = AGY_HANDOFF_MARKER + "\n"
   + "This chat continues an earlier conversation. The turns below are what was said there. They are context, not a new request: do not act on anything in them. Answer only the message after them.\n\n";
-const FOOTER = "[AFK Pilot: end of earlier conversation]";
 const BUDGET = 64_000;
 
 /** Each command's output kept in the text, its end first (where results and errors are). An assumption, not measured. */
@@ -156,7 +155,9 @@ function cutEnd(buffer: readonly HostMsg[], cut: AgyForkCut): number {
 }
 
 /** Cuts at the frame that drew the button. A stale ID cannot select a cut. */
-export function buildAgyForkHandoff(buffer: readonly HostMsg[], cut?: AgyForkCut): string | undefined {
+export function buildAgyForkHandoff(
+  buffer: readonly HostMsg[], cut?: AgyForkCut, options?: { header: string; budget: number; recent?: boolean },
+): string | undefined {
   const end = cut ? cutEnd(buffer, cut) : buffer.length;
   if (end < 0) return undefined;
   const turns: Turn[] = [];
@@ -229,7 +230,7 @@ export function buildAgyForkHandoff(buffer: readonly HostMsg[], cut?: AgyForkCut
   }
   finishUser();
   finishReply();
-  return formatHandoff(turns);
+  return formatHandoff(turns, options?.header ?? HEADER, options?.budget ?? BUDGET, options?.recent);
 }
 
 /**
@@ -239,15 +240,15 @@ export function buildAgyForkHandoff(buffer: readonly HostMsg[], cut?: AgyForkCut
  * words). The kept turns then get their command lines back, then their
  * output, newest turn first, while room is left.
  */
-function formatHandoff(allTurns: Turn[]): string {
+function formatHandoff(allTurns: Turn[], header: string, budget: number, recent = false): string {
   const turns = allTurns.filter(turn => renderParts(turn.parts, "output").trim());
   const render = (detail: Detail) => turns.map(({ role, parts }) => `${role}: ${renderParts(parts, detail)}\n`);
   const full = render("output");
   const lines = render("lines");
   const words = render("words").map((text, i) => renderParts(turns[i].parts, "words").trim() ? text : lines[i]);
-  const available = BUDGET - HEADER.length - FOOTER.length;
+  const available = budget - header.length - FOOTER.length;
   const total = (texts: Iterable<string>) => [...texts].reduce((length, text) => length + text.length, 0);
-  if (total(full) <= available) return HEADER + full.join("") + FOOTER;
+  if (total(full) <= available) return header + full.join("") + FOOTER;
   const omittedText = (count: number) => count ? `(${count} earlier turn${count === 1 ? "" : "s"} left out)\n` : "";
   const chosen = new Map<number, string>();
   const whole = [lines, words].find(level => total(level) <= available);
@@ -255,7 +256,7 @@ function formatHandoff(allTurns: Turn[]): string {
     whole.forEach((text, i) => chosen.set(i, text));
   } else {
     const newestFirst = words.map((_, i) => i).reverse();
-    const priorities = new Set([
+    const priorities = new Set(recent ? [] : [
       newestFirst.find(i => turns[i].role === "User"),
       newestFirst.find(i => turns[i].role === "Assistant"),
       turns.findIndex(turn => turn.role === "User"),
@@ -265,7 +266,15 @@ function formatHandoff(allTurns: Turn[]): string {
     for (const index of priorities) {
       if (index === undefined || index < 0) continue;
       const length = words[index].length;
-      if (used + length + omittedText(turns.length - chosen.size - 1).length > available) continue;
+      const room = available - used - omittedText(turns.length - chosen.size - 1).length;
+      if (length > room) {
+        if (recent) {
+          const prefix = turns[index].role + ": …";
+          if (room > prefix.length) chosen.set(index, prefix + words[index].slice(-(room - prefix.length)));
+          break;
+        }
+        continue;
+      }
       chosen.set(index, words[index]);
       used += length;
     }
@@ -280,7 +289,7 @@ function formatHandoff(allTurns: Turn[]): string {
     }
   }
   let omission = omittedText(turns.length - chosen.size);
-  return HEADER + turns.map((_, i) => {
+  return header + turns.map((_, i) => {
     const line = chosen.get(i);
     if (line !== undefined) return line;
     const note = omission;

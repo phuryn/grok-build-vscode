@@ -80,10 +80,12 @@ describe("turn end refreshes the project preview", () => {
     const start = src.indexOf("private async handleAdmittedSend(");
     expect(start).toBeGreaterThan(-1);
     const body = src.slice(start, src.indexOf("\n  private ", start + 1));
-    const prompt = body.indexOf("await client.prompt(");
+    // The prompt goes through promptWithHandoff, which adds a continuation's first-prompt handoff.
+    const prompt = body.indexOf("await this.promptWithHandoff(");
     // The one before the prompt is the send, and also stamps `sentAt`.
     const stamps = [...body.matchAll(/this\.noteSessionActivity\(session(?:, true)?\)/g)].map((match) => match.index!);
-    expect(body).toMatch(/this\.noteSessionActivity\(session, true\)[\s\S]*await client\.prompt\(/);
+    expect(prompt).toBeGreaterThan(-1);
+    expect(body).toMatch(/this\.noteSessionActivity\(session, true\)[\s\S]*await this\.promptWithHandoff\(/);
     expect(stamps.length).toBeGreaterThanOrEqual(2);
     expect(stamps[0]).toBeLessThan(prompt);
     expect(stamps.some((index) => index > prompt)).toBe(true);

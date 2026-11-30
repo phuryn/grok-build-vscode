@@ -59,6 +59,12 @@ export interface SessionMetaOverride {
   agyProgram?: import("./agy-backend").AgyProfile;
   /** Host-only first-prompt block. Null records a fork whose handoff was consumed. */
   agyForkHandoff?: string | null;
+  /** File and first-prompt block owned by a cross-provider continuation. */
+  continuationFile?: string;
+  promptHandoff?: string | null;
+  continuationModel?: string;
+  continuedFrom?: { id: string; title: string };
+  continuedIn?: { id: string; title: string };
   /** Settled reply IDs observed live, matched by ID on adapter replay. */
   forkReplyIds?: string[];
   deepseekHarness?: "default" | "minimal";
@@ -1039,7 +1045,7 @@ function buildEntry(
     id,
     cwd: sessCwd,
     displayName,
-    rawSummary,
+    rawSummary: override?.continuationFile ? autoName : rawSummary,
     customName,
     updatedAt,
     createdAt,

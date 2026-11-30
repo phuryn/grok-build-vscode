@@ -1,0 +1,223 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AcpClient } from "../src/acp";
+import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER } from "../src/agy-handoff";
+import { claudeProjectDirName } from "../src/automated-sessions";
+import {
+  continuationName, continuationPrompt, INLINE_HANDOFF_CHARS, removeContinuationTranscript,
+  sliceNativeTranscript, writeContinuationTranscript,
+} from "../src/provider-continuation";
+import { Session } from "../src/session";
+import type { SessionMetaOverrides } from "../src/sessions";
+import { GrokSidebar } from "../src/sidebar";
+import type { HostMsg } from "../src/protocol";
+
+const fixture = (...records: unknown[]) => records.map(record => JSON.stringify(record)).join("\n") + "\n";
+const hello: HostMsg = { type: "userMessage", text: "Fix the login" };
+const reply: HostMsg = { type: "messageChunk", text: "I found the broken redirect." };
+
+describe("continuation transcript", () => {
+  let dir: string;
+  beforeEach(async () => { dir = await fs.mkdtemp(path.join(process.cwd(), "node_modules", ".continuation-")); });
+  afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+  it("keeps Grok's already-compacted history and drops only ciphertext", () => {
+    const summary = { role: "user", synthetic_reason: "compaction_meta", summary: "See compaction/INDEX.md" };
+    const reasoning = { role: "assistant", content: [{ summary: "Why", encrypted_content: "ciphertext" }] };
+    expect(sliceNativeTranscript("grok", fixture(summary, reasoning)))
+      .toBe(fixture(summary, { role: "assistant", content: [{ summary: "Why" }] }));
+    expect(sliceNativeTranscript("grok", '{ "role": "user", "content": "login" }\n'))
+      .toBe('{ "role": "user", "content": "login" }\n');
+  });
+
+  it("keeps Claude's last compact boundary and subsequent readable summary", () => {
+    const before = { type: "user", message: { content: "Setup" } };
+    const boundary = { type: "system", subtype: "compact_boundary", compactMetadata: { trigger: "manual" } };
+    const summary = { type: "user", isCompactSummary: true, message: { content: "I fixed the tests" } };
+    const after = { type: "assistant", message: { content: "Next step" } };
+    expect(sliceNativeTranscript("claude", fixture(before, boundary, before, boundary, summary, after)))
+      .toBe(fixture(boundary, summary, after));
+    expect(sliceNativeTranscript("claude", fixture(before, after))).toBe(fixture(before, after));
+  });
+
+  it("keeps Codex response items, retained context and readable reasoning", () => {
+    const meta = { type: "session_meta", payload: { cwd: "/repo" } };
+    const context = { type: "turn_context", payload: { turn_id: "1" } };
+    const response = { type: "response_item", payload: { type: "reasoning", summary: ["why"] } };
+    const compacted = { type: "compacted", payload: {
+      replacement_history: [
+        { type: "message", content: "Keep this" }, { type: "compaction", encrypted_content: "ciphertext" },
+      ],
+      retained_context: { user_messages: ["Fix me"], assistant_messages: ["Done"] },
+    } };
+    const clean = { ...compacted, payload: { ...compacted.payload, replacement_history: compacted.payload.replacement_history.slice(0, 1) } };
+    const event = { type: "event_msg", payload: { type: "item_completed" } };
+    expect(sliceNativeTranscript("codex", fixture(meta, context, compacted, response, compacted, event,
+      { type: "token_count" }, { type: "token_usage_record" }, context,
+      { ...response, payload: { ...response.payload, encrypted_content: "ciphertext" } })))
+      .toBe(fixture(clean, context, response));
+    expect(sliceNativeTranscript("codex", fixture(meta, event, context, response))).toBe(fixture(meta, context, response));
+  });
+
+  it.each(["grok", "claude", "codex"] as const)("locates a %s record and writes its native format", async provider => {
+    const id = "fixture-id", cwd = path.join(dir, "repo");
+    const env = { GROK_HOME: path.join(dir, "grok"), CLAUDE_CONFIG_DIR: path.join(dir, "claude"), CODEX_HOME: path.join(dir, "codex") };
+    const sources = {
+      grok: path.join(env.GROK_HOME, "sessions", "C%3A%5CExample", id, "chat_history.jsonl"),
+      claude: path.join(env.CLAUDE_CONFIG_DIR, "projects", claudeProjectDirName(cwd), id + ".jsonl"),
+      codex: path.join(env.CODEX_HOME, "sessions", "2026", "11", "30", `rollout-2026-11-30T12-00-00-${id}.jsonl`),
+    };
+    const text = fixture({ type: "user", message: "fixture" });
+    await fs.mkdir(path.dirname(sources[provider]), { recursive: true });
+    await fs.writeFile(sources[provider], text);
+    const file = await writeContinuationTranscript(dir, { id, cwd, provider, buffer: [] }, env);
+    expect(file).toMatch(/transcript\.jsonl$/);
+    expect(await fs.readFile(file, "utf8")).toBe(text);
+    await removeContinuationTranscript(dir, file);
+    await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await fs.readFile(sources[provider], "utf8")).toBe(text);
+  });
+
+  it.each(["grok", "claude", "codex", "agy", "muse", "deepseek"] as const)("uses rendered text without a readable %s record", async provider => {
+    const file = await writeContinuationTranscript(dir, { id: "absent", cwd: dir, provider, buffer: [hello, reply] },
+      { GROK_HOME: dir, CODEX_HOME: dir, CLAUDE_CONFIG_DIR: dir });
+    expect(file).toMatch(/transcript\.md$/);
+    expect(await fs.readFile(file, "utf8")).toContain("User: Fix the login\nAssistant: I found the broken redirect.");
+  });
+
+  it("keeps the most recent words and shortens oversized turns", () => {
+    const large: HostMsg = { type: "userMessage", text: "beginning" + "x".repeat(INLINE_HANDOFF_CHARS * 2) + " recent question" };
+    const text = continuationPrompt([hello, large, reply], "Grok", "/handoffs/transcript.jsonl");
+    expect(text).toMatch(/^\[AFK Pilot: earlier conversation\]\nRead the following transcript by Grok: \/handoffs\/transcript\.jsonl\nYou continue in the same work tree\./);
+    expect(text).toContain("recent question");
+    expect(text).toContain("I found the broken redirect.");
+    expect(text).not.toContain("beginning");
+    expect(text.endsWith(HANDOFF_FOOTER)).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(INLINE_HANDOFF_CHARS);
+  });
+
+  it("takes the next free number after the source suffix", () => {
+    expect(continuationName("Fix login", ["Fix login 2", "Fix login 4"])).toBe("Fix login 3");
+    expect(continuationName("Fix login 2", ["Fix login", "Fix login 3", "Fix login 4"])).toBe("Fix login 5");
+    expect(continuationName("OAuth 1", [])).toBe("OAuth 1 2");
+  });
+});
+
+describe("provider picker host continuation", () => {
+  let dir: string;
+  let meta: SessionMetaOverrides;
+  let host: any;
+  let source: Session;
+  let ids: string[];
+  beforeEach(async () => {
+    ids = [];
+    dir = await fs.mkdtemp(path.join(process.cwd(), "node_modules", ".continue-host-"));
+    source = new Session();
+    source.provider = "muse";
+    source.activeSessionId = "source-id";
+    source.hasHistory = true;
+    source.cwd = path.join(dir, "checkout");
+    source.worktree = { path: source.cwd, label: "login", sourceGitRoot: dir };
+    source.buffer = [hello, reply];
+    meta = { "source-id": { customName: "Fix login" } };
+    host = Object.create(GrokSidebar.prototype);
+    Object.assign(host, {
+      state: { get: (_key: string) => meta, update: async (_key: string, value: SessionMetaOverrides) => { meta = value; } },
+      sessionMetaWrites: Promise.resolve(),
+      context: { globalStorageUri: { fsPath: dir } },
+      host: { appendLine: vi.fn(), showErrorMessage: vi.fn() },
+      focused: source, pool: new Set([source]), worktreeCache: [], sessionCache: new Map(),
+      workspaceRoot: () => dir, connectedProviders: () => ["muse", "claude", "codex"],
+      editorChatFor: () => undefined, editorSessions: () => [],
+      buildSessionsList: () => ({ entries: [{ displayName: "Fix login 2" }] }),
+      allAdapterCatalogs: () => [], sessionCwdsForRepo: () => [dir, source.cwd],
+      clearSettledCliUpdates: () => {}, stopSplitSidebarVoice: () => {},
+      persistWorktreeBinding: async () => {}, sweepEmptySessions: () => {},
+      postRepoCatalog: () => {}, postSessionsList: () => {},
+      emit: vi.fn(), postSessionName: vi.fn(), reportRequester: vi.fn(),
+      startSession: vi.fn(async (_id, target: Session, _intent, _clock, opts) => {
+        target.activeSessionId = ids.shift() ?? "target-id";
+        target.client = { sessionId: target.activeSessionId, continuation: !!opts.continuation } as never;
+        await host.recordProviderContinuation(target, opts.continuation, opts.modelId);
+      }),
+    });
+  });
+  afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+  it("advances the same sidebar while preserving the original chat, checkout and both links", async () => {
+    const original = [...source.buffer];
+    await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
+    const target: Session = host.focused;
+    expect(target).not.toBe(source);
+    expect(target.provider).toBe("claude");
+    expect(target.worktree).toEqual(source.worktree);
+    expect(source.buffer).toEqual(original);
+    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3" } });
+    expect(host.sessionContinuationLinks("target-id")).toEqual({ continuedFrom: { id: "source-id", title: "Fix login" } });
+    expect(meta["target-id"]).toMatchObject({ customName: "Fix login 3", providerCwd: source.cwd, sourceGitRoot: dir,
+      continuationModel: "sonnet", worktreeLabel: "login", promptHandoff: expect.stringContaining("Fix the login") });
+    const file = meta["target-id"].continuationFile!;
+    expect(await fs.readFile(file, "utf8")).toContain("I found the broken redirect.");
+    await host.removeSessionContinuationMeta(["source-id"]);
+    await expect(fs.stat(file)).resolves.toBeTruthy();
+    expect(host.sessionContinuationLinks("target-id")).toEqual({});
+    await host.removeSessionContinuationMeta(["target-id"]);
+    await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("moves an unsent continuation to the newly picked agent with the original transcript", async () => {
+    ids.push("target-id", "second-id");
+    await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
+    const unsent: Session = host.focused;
+    const { continuationFile: file, promptHandoff: prompt } = meta["target-id"];
+    await host.onAdmittedMessage({ type: "setModel", modelId: "gpt", provider: "codex" }, "local");
+    expect(host.focused).not.toBe(unsent);
+    expect(host.focused.provider).toBe("codex");
+    expect(meta["target-id"]).toBeUndefined();
+    expect(meta["second-id"]).toMatchObject({ customName: "Fix login 3", continuationFile: file, promptHandoff: prompt,
+      continuedFrom: { id: "source-id", title: "Fix login" }, continuationModel: "gpt" });
+    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "second-id", title: "Fix login 3" } });
+    expect(await fs.readFile(file!, "utf8")).toContain("I found the broken redirect.");
+  });
+
+  it.each(["working", "replay", "permission"] as const)("refuses switching during %s", async busy => {
+    if (busy === "working") source.status = "working";
+    if (busy === "replay") source.replaying = true;
+    if (busy === "permission") source.pendingPermissions.set("request", {} as never);
+    await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
+    expect(host.startSession).not.toHaveBeenCalled();
+    expect(host.reportRequester).toHaveBeenCalledWith(undefined, "warning", expect.stringContaining("Wait for"));
+  });
+
+  it("resolves the pending handoff from persisted meta and keeps it through cancellation", async () => {
+    await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");
+    const restored = new Session();
+    restored.provider = "claude";
+    restored.activeSessionId = "target-id";
+    const client = { sessionId: "target-id", continuation: true, lastPromptStopReason: "cancelled", prompt: vi.fn(async () => ({})) };
+    const pending = meta["target-id"].promptHandoff;
+    await host.promptWithHandoff(restored, client, "Try it", undefined, "");
+    expect(meta["target-id"].promptHandoff).toBe(pending);
+    expect(client.prompt).toHaveBeenLastCalledWith("Try it", undefined, "", pending);
+    client.lastPromptStopReason = "end_turn";
+    await host.promptWithHandoff(restored, client, "Try it again", undefined, "");
+    expect(meta["target-id"].promptHandoff).toBeNull();
+    await host.promptWithHandoff(restored, client, "And now?", undefined, "");
+    expect(client.prompt).toHaveBeenLastCalledWith("And now?");
+  });
+});
+
+describe("ACP continuation replay", () => {
+  const handoff = `${AGY_HANDOFF_MARKER}\nPrivate content\n${HANDOFF_FOOTER}`;
+  it.each([[handoff, "Authored text"], [handoff + "\n\nAuthored text"]])("strips the handoff before emitting replayed user chunks (%j)", (...chunks) => {
+    const client = new AcpClient({ cwd: process.cwd(), cliPath: process.execPath, log: () => {} });
+    const replay = client as any;
+    replay.loadingSessionId = "fixture";
+    replay.loadingChildSessionIds = new Set();
+    const received: string[] = [];
+    client.on("userMessageChunk", text => received.push(text));
+    for (const text of chunks) replay.handleSessionUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text } }, {}, "fixture");
+    expect(received).toEqual(["Authored text"]);
+  });
+});

@@ -14,6 +14,7 @@ import { AgyBackend, agyProfile, agyProfileDir, agySessionsFor, listAgyCatalog, 
 import { FIRST_PROMPT_EDIT } from "./fork-points";
 import { buildAgyForkHandoff } from "./agy-fork";
 import { AGY_HANDOFF_MARKER } from "./agy-handoff";
+import { continuationName, continuationPrompt, removeContinuationLinks, removeContinuationTranscript, writeContinuationTranscript } from "./provider-continuation";
 import { restoreAgySkillShortcuts } from "./agy-skills";
 import { installAgyCli, readAgyCliVersion, updateAgyCliOnUpgrade } from "./agy-cli-lifecycle";
 import { AgyUsageMeter } from "./agy-usage";
@@ -909,7 +910,15 @@ function guessMediaMime(p: string): string {
 }
 
 /** A new chat that names its own agent, model and folder (first-prompt Edit). */
-type NewChatSpawn = { provider: AcpProvider; modelId?: string; cwd: string; draft: string };
+type ProviderContinuation = { parent: { id: string; title: string }; name: string; file: string; prompt: string };
+type NewChatSpawn = {
+  provider: AcpProvider; modelId?: string; cwd: string; draft?: string;
+  continuation?: ProviderContinuation; worktree?: Session["worktree"];
+};
+type StartSessionOptions = {
+  silent?: boolean; canReplace?: () => boolean; modelId?: string; deepseekHarness?: DeepSeekHarness;
+  agyRemoteClientId?: string; continuation?: ProviderContinuation;
+};
 
 export class GrokSidebar {
   public static readonly viewId = "grok.chat";
@@ -3231,7 +3240,7 @@ export class GrokSidebar {
    * restarts them; the next send respawns each with the new one.
    */
   private async connectAgy(method: AgySignInMethod, binary: string, session: Session, requester?: RemoteRequester): Promise<void> {
-    const profile = this.agyProfileForChat(session.hasHistory || this.pendingAgyForkHandoff(session) ? session.activeSessionId : undefined, method);
+    const profile = this.agyProfileForChat(session.hasHistory || this.pendingPromptHandoff(session) ? session.activeSessionId : undefined, method);
     const deskRemote = !!requester && !isCloudEnvironment();
     if (method === "google" && deskRemote && !(await this.agyGoogleAvailable(profile))) {
       await this.postAgyChoice("Sign in with Google on the workspace computer, or use a Gemini API key here.", requester);
@@ -3437,6 +3446,7 @@ export class GrokSidebar {
     const button = isCloudEnvironment() ? {} : { keepsCliSignIn: true as const };
     return {
       type: "providerState",
+      providerContinuation: true,
       providers: [
         { id: "deepseek", connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true,
           keySource: this.deepseekKeySource, ...(needsLogin.deepseek ? { needsLogin: true } : {}), ...(located.deepseek ? { cliVersion: DEEPSEEK_VERSION } : {}) },
@@ -3689,27 +3699,15 @@ export class GrokSidebar {
     // connected agent appeared in the picker only after a New session, which is
     // exactly what the owner saw with Codex. Push the catalog again once the
     // models actually exist.
-    // A provider the cache had NOTHING for is a newly connected agent, and it
-    // must appear in the picker of the conversation the person is looking at —
-    // not only in an empty one. The owner connected Codex from a session with
-    // history and it stayed missing until he reloaded (2026-08-31). Adding
-    // options cannot disturb a live thread: the current model is re-sent
-    // unchanged, so nothing about the running conversation moves.
-    const providerIsNew = !current[provider] || (current[provider].models ?? []).length === 0;
+    // An open chat uses its live models and the latest catalog for other providers.
     if (quiet && sameModelList(current[provider]?.models, clean)) return stored;
     void Promise.resolve(stored).then(() => {
-      const sessions = providerIsNew
-        ? this.sessionsForModelRefresh()
-        : this.emptySessionsForModelRefresh();
-      for (const session of sessions) this.postSessionModels(session);
+      for (const session of this.sessionsForModelRefresh()) this.postSessionModels(session);
     });
     return stored;
   }
 
-  /** Sessions whose picker may be refreshed in place: no history, so there is
-   *  nothing a changed model list could disturb. */
-  /** Every session with a live client. Used only when a provider appears for
-   *  the first time, where the change is purely additive. */
+  /** Every session with a live client can pick a model from the shared catalog. */
   private sessionsForModelRefresh(): Session[] {
     const seen = new Set<Session>();
     for (const session of [this.focused, ...this.pool]) {
@@ -3719,24 +3717,6 @@ export class GrokSidebar {
     return [...seen].filter((session) => session.client?.sessionId);
   }
 
-  private emptySessionsForModelRefresh(): Session[] {
-    const seen = new Set<Session>();
-    for (const session of [this.focused, ...this.pool]) {
-      if (!session || seen.has(session)) continue;
-      seen.add(session);
-    }
-    return [...seen].filter((session) => !session.hasHistory && !this.pendingAgyForkHandoff(session) && session.client?.sessionId);
-  }
-
-  /**
-   * Re-post the model catalog for a session already on screen.
-   *
-   * Connecting a second agent used to leave the picker stale until the user
-   * clicked New session — on a session that was already new. An empty
-   * conversation has nothing to protect, so its catalog is refreshed in place;
-   * one with history is left alone, because changing the model list under a
-   * live thread is a different thing entirely.
-   */
   /**
    * The identity frame for a conversation that is already live.
    *
@@ -3751,12 +3731,6 @@ export class GrokSidebar {
    * 2026-09-01 — the model picker showing the right model while everything
    * around it showed the wrong agent is exactly this frame's absence).
    *
-   * The same omission the `sessionName` note in focusSession records, one field
-   * over: send the small identity frame the client needs, rather than rebuild a
-   * catalog to carry it.
-   *
-   * `newSession: false` — a re-focus is not a new conversation, matching what
-   * startSession passes for a resume.
    */
   private sessionIdentityFrame(session: Session): HostMsg | undefined {
     const client = session.client;
@@ -3794,14 +3768,14 @@ export class GrokSidebar {
     });
   }
 
-  private modelsForSession(session: Session, ownModels: readonly any[], currentModelId?: string, newSession = false): ProviderModelInfo[] {
+  private modelsForSession(session: Session, ownModels: readonly any[], currentModelId?: string, includeEmptyCatalog = false): ProviderModelInfo[] {
     const windows = this.state.get<ModelContextWindows>(MODEL_CONTEXT_WINDOWS_KEY, {});
-    if (!newSession) return withRememberedWindows(ownModels.map((model) => ({ ...model, provider: session.provider })), windows, session.provider);
+    if (!ownModels.length && !includeEmptyCatalog) return [];
     return withRememberedWindows(modelsForConnectedProviders(
       // Usable, not connected: a provider that cannot answer contributes no
       // rows to the picker, so its heading and its stale cached models go with
       // it (owner, 2026-08-17: "Not connected => Not visible").
-      this.usableProviders(),
+      [...new Set([session.provider, ...this.usableProviders()])],
       this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {}),
       { provider: session.provider, models: ownModels, currentModelId },
     ), windows, session.provider);
@@ -4759,10 +4733,13 @@ export class GrokSidebar {
   private async newEditorSession(existing: EditorChatTab | undefined, cwd: string, spawn?: NewChatSpawn): Promise<void> {
     const session = this.newLocalSession();
     this.setSessionCwd(session, spawn?.cwd ?? cwd, this.workspaceRoot());
+    if (spawn?.worktree) session.worktree = spawn.worktree;
     session.provider = spawn?.provider ?? this.defaultProviderForProject(this.sessionCwd(session));
     const tab = this.showEditorConversation(session, spawn ? existing : this.reusableEditor(existing));
     if (!tab) return;
-    await this.startSession(undefined, session, "replace", undefined, spawn?.modelId ? { modelId: spawn.modelId } : undefined);
+    await this.startSession(undefined, session, "replace", undefined, spawn?.continuation
+      ? { modelId: spawn.modelId, continuation: spawn.continuation }
+      : spawn?.modelId ? { modelId: spawn.modelId } : undefined);
     if (spawn?.draft) this.restoreComposerFor(session, undefined, spawn.draft, undefined, true, tab);
     if (!spawn && tab.ready && this.editorChatFor(session) === tab) this.restoreClosedDesktopDraft(session, tab);
     this.sweepEmptySessions(this.sessionCwd(session));
@@ -4995,7 +4972,7 @@ export class GrokSidebar {
       session,
       session.client.availableModels,
       session.client.currentModelId,
-      !session.hasHistory,
+      true,
     );
     const items = models.map((m) => ({
       label: `${providerDisplayName(m.provider)} · ${m.name ?? m.modelId}`,
@@ -5025,21 +5002,16 @@ export class GrokSidebar {
     provider: AcpProvider = session.provider,
   ): Promise<void> {
     const client = session.client;
+    const id = session.activeSessionId;
+    const pendingFork = this.pendingPromptHandoff(session);
+    if (provider !== session.provider && (session.hasHistory || pendingFork || session.client?.continuation)) {
+      await this.continueWithProvider(session, provider, modelId, requester);
+      return;
+    }
     // Ignore switches fired during session startup. The webview disables the
     // control while busy; this is the backstop for a click already in flight.
     if (!client || session.priming) return;
-    const pendingFork = this.pendingAgyForkHandoff(session);
     if (provider !== session.provider) {
-      if (session.hasHistory || pendingFork) {
-        const current = providerDisplayName(session.provider);
-        const requested = providerDisplayName(provider);
-        this.reportRequester(
-          requester,
-          "warning",
-          `This ${current} conversation can only use ${current} models. Start a new conversation to switch to ${requested}.`,
-        );
-        return;
-      }
       if (!this.connectedProviders().includes(provider)) {
         this.reportRequester(requester, "warning", `${providerDisplayName(provider)} is not connected.`);
         return;
@@ -5062,7 +5034,7 @@ export class GrokSidebar {
     }
     if (modelId === client.currentModelId) return;
     if (!modelId) {
-      if (session.hasHistory || pendingFork) return;
+      if (session.hasHistory || pendingFork || this.continuationMeta(id)?.continuationFile) return;
       const discardId = session.activeSessionId;
       await this.rememberProjectProvider(this.sessionCwd(session), provider, undefined);
       if (provider === "grok") await this.rememberGrokConfig("defaultModel", "");
@@ -5112,6 +5084,98 @@ export class GrokSidebar {
     }
   }
 
+  private continuationMeta(id: string | undefined) {
+    return id ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id] : undefined;
+  }
+
+  /** Opens the new chat in the view that shows the one being left. False when that view moved on meanwhile. */
+  private async spawnContinuation(
+    session: Session, id: string, spawn: NewChatSpawn, tab: EditorChatTab | undefined, requester?: RemoteRequester,
+  ): Promise<boolean> {
+    if (session.activeSessionId !== id || session.deleted) return false;
+    if (requester) {
+      const clientId = this.resolveRemoteRequester(requester);
+      if (!clientId || this.remoteClients.active(clientId) !== session) return false;
+      await this.newRemoteSession(clientId, true, undefined, spawn);
+    } else if (tab) {
+      if (this.editorChatFor(session) !== tab) return false;
+      await this.newEditorSession(tab, spawn.cwd, spawn);
+    } else {
+      if (this.focused !== session) return false;
+      await this.newFocusedSession("local", undefined, undefined, spawn);
+    }
+    return true;
+  }
+
+  private async continueWithProvider(session: Session, provider: AcpProvider, modelId: string, requester?: RemoteRequester): Promise<void> {
+    const id = session.activeSessionId;
+    if (!id || session.priming || sessionHasWorkInFlight(session) || session.replaying
+      || session.suppressContent || session.pendingPermissions.size || session.forkInFlight
+      || session.client?.contextWindowSelection?.changing) {
+      this.reportRequester(requester, "warning", this.l10n("Wait for the current turn or session setup to finish before switching providers."));
+      return;
+    }
+    if (!this.connectedProviders().includes(provider)) {
+      this.reportRequester(requester, "warning", this.l10n("{0} is not connected.").replace("{0}", providerDisplayName(provider)));
+      return;
+    }
+    const tab = this.editorChatFor(session);
+    const cwd = this.sessionCwd(session);
+    const project = session.worktree?.sourceGitRoot || cwd;
+    const title = this.sessionDisplayName(session);
+    const storage = this.context.globalStorageUri.fsPath;
+    let file: string | undefined;
+    session.forkInFlight = true;
+    try {
+      const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+      // Nothing sent yet in a continuation: move its handoff to the newly picked agent
+      // rather than continuing an empty chat.
+      const unsent = overrides[id];
+      if (!session.hasHistory && unsent?.promptHandoff && unsent.continuationFile && unsent.continuedFrom) {
+        const continuation = { parent: unsent.continuedFrom, name: unsent.customName?.trim() || title,
+          file: unsent.continuationFile, prompt: unsent.promptHandoff };
+        if (!await this.spawnContinuation(session, id, { provider, modelId, cwd, worktree: session.worktree, continuation }, tab, requester)) return;
+        await this.updateSessionMeta(current => {
+          if (!current[id]) return null;
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+        this.sessionCache.delete(id);
+        return;
+      }
+      const names = this.buildSessionsList(project, { limit: Number.MAX_SAFE_INTEGER }, null).entries.map(row => row.displayName);
+      const cwds = this.sessionCwdsForRepo(project, overrides);
+      // Include cold adapter rows beyond the visible history horizon and unsent continuations.
+      for (const catalog of this.allAdapterCatalogs()) {
+        for (const entry of catalog.flat()) {
+          if (cwds.some(allowed => pathsEqual(allowed, entry.cwd))) names.push(entry.displayName);
+        }
+      }
+      for (const meta of Object.values(overrides)) {
+        const dir = meta.worktreePath ?? meta.providerCwd;
+        if (meta.customName && dir && cwds.some(allowed => pathsEqual(allowed, dir))) names.push(meta.customName.trim());
+      }
+      const name = continuationName(title, names);
+      file = await writeContinuationTranscript(storage, {
+        id, cwd, provider: session.provider, deepseekHarness: session.deepseekHarness, buffer: session.buffer,
+      });
+      const prompt = continuationPrompt(session.buffer, providerDisplayName(session.provider), file);
+      const spawn = { provider, modelId, cwd, worktree: session.worktree, continuation: { parent: { id, title }, name, file, prompt } };
+      if (!await this.spawnContinuation(session, id, spawn, tab, requester)) return;
+      if (this.continuationMeta(id)?.continuedIn) this.postSessionName(session);
+    } catch (error) {
+      this.host.appendLine(`[continuation] could not start the new chat: ${errorDetail(error)}`);
+      this.reportRequester(requester, "error", this.l10n("Could not continue this chat on the selected provider."));
+    } finally {
+      session.forkInFlight = false;
+      if (session.queuedSends.length) void this.maybeFlushQueuedSends(session);
+      if (file && !Object.values(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})).some(meta => meta.continuationFile === file)) {
+        await this.removeHandoffFile(file);
+      }
+    }
+  }
+
   /** Apply a reasoning-effort change: live where the CLI honors one, by restart
    *  where it does not. Reached from the picker's own `setEffort`, and from a
    *  `setModel` that carries a level because the picker's close changed both.
@@ -5153,7 +5217,7 @@ export class GrokSidebar {
       }
     }
 
-    if (this.pendingAgyForkHandoff(session)) {
+    if (this.pendingPromptHandoff(session)) {
       await this.rememberProviderEffort(session.provider, newLevel, session.client?.currentModelId);
       await this.startSession(session.activeSessionId, session);
       return;
@@ -6658,7 +6722,7 @@ Only continue if you trust this code.`,
     if ((session.provider === "muse" || session.client?.ownsSteeringQueue) && fromQueue
       && (!takeQueue || authored !== queuedSendsText(session.queuedSends))) return;
 
-    if (!session.client || !session.activeSessionId || this.pendingAgyForkHandoff(session)) {
+    if (!session.client || !session.activeSessionId || this.pendingPromptHandoff(session)) {
       // Queue until the first turn has taken the handoff, or if there is no turn to steer.
       // Deliberately NOT flagged for a relay round-trip: the relay meters
       // steerSend on ingress exactly like send, so this text is already paid
@@ -7092,29 +7156,92 @@ Only continue if you trust this code.`,
     return !steer && session.forkPoints.observed.size ? randomUUID() : undefined;
   }
 
-  private pendingAgyForkHandoff(session: Session): string | undefined {
-    if (session.provider !== "agy" || !session.activeSessionId) return undefined;
-    return this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[session.activeSessionId]?.agyForkHandoff ?? undefined;
+  private pendingPromptHandoff(session: Session, client = session.client): string | undefined {
+    // Only an agy chat or a continuation can carry one: no meta read on every other send.
+    if (session.provider !== "agy" && !client?.continuation) return undefined;
+    const meta = this.continuationMeta(session.activeSessionId);
+    return meta?.promptHandoff ?? (session.provider === "agy" ? meta?.agyForkHandoff ?? undefined : undefined);
   }
 
-  private async consumeAgyForkHandoff(id: string): Promise<void> {
+  private async consumePromptHandoff(id: string): Promise<void> {
     try {
-      await this.updateSessionMeta(current => current[id]?.agyForkHandoff
-        ? { ...current, [id]: { ...current[id], agyForkHandoff: null } }
-        : null);
+      await this.updateSessionMeta(current => {
+        const entry = current[id];
+        if (!entry?.promptHandoff && !entry?.agyForkHandoff) return null;
+        return { ...current, [id]: { ...entry, ...(entry.promptHandoff ? { promptHandoff: null } : { agyForkHandoff: null }) } };
+      });
     } catch {
-      this.host.appendLine("[fork] could not clear the Antigravity handoff");
+      this.host.appendLine("[continuation] could not clear the first-prompt handoff");
     }
   }
 
-  private async promptAgy(
-    session: Session, client: AcpClient, blocks: Parameters<AcpClient["prompt"]>[0], authored: readonly string[], pastedText: string,
+  private async promptWithHandoff(
+    session: Session, client: AcpClient, blocks: Parameters<AcpClient["prompt"]>[0], authored: readonly string[] | undefined, pastedText: string,
   ): Promise<PromptResultMeta> {
     const id = client.sessionId;
-    const handoff = client.replayedAgyHandoff ? undefined : this.pendingAgyForkHandoff(session);
-    const result = await client.prompt(blocks, authored, pastedText, handoff);
-    if (id && handoff && client.lastPromptStopReason !== "cancelled") await this.consumeAgyForkHandoff(id);
+    const handoff = client.replayedAgyHandoff ? undefined : this.pendingPromptHandoff(session, client);
+    const result = handoff || session.provider === "agy" ? await client.prompt(blocks, authored, pastedText, handoff)
+      : pastedText ? await client.prompt(blocks, authored, pastedText)
+      : authored ? await client.prompt(blocks, authored) : await client.prompt(blocks);
+    if (id && handoff && client.lastPromptStopReason !== "cancelled") await this.consumePromptHandoff(id);
     return result;
+  }
+
+  private async recordProviderContinuation(session: Session, continuation: ProviderContinuation, modelId: string | undefined): Promise<void> {
+    const id = session.activeSessionId;
+    if (!id) throw new Error("The provider did not return a session id.");
+    const { parent, name, file, prompt } = continuation;
+    const worktree = session.worktree;
+    await this.updateSessionMeta(current => ({
+      ...current,
+      [parent.id]: { ...current[parent.id], continuedIn: { id, title: name } },
+      [id]: {
+        ...current[id], customName: name, activeAt: Date.now(),
+        provider: session.provider, providerCwd: this.sessionCwd(session),
+        continuedFrom: parent, continuationFile: file, promptHandoff: prompt, continuationModel: modelId,
+        ...(worktree ? { worktreePath: worktree.path, worktreeLabel: worktree.label, sourceGitRoot: worktree.sourceGitRoot } : {}),
+      },
+    }));
+    this.sessionCache.delete(id);
+  }
+
+  private async removeHandoffFile(file: string): Promise<void> {
+    try {
+      await removeContinuationTranscript(this.context.globalStorageUri.fsPath, file);
+    } catch (error) {
+      this.host.appendLine(`[continuation] could not remove handoff file: ${errorDetail(error)}`);
+    }
+  }
+
+  private async removeSessionContinuationMeta(ids: readonly string[]): Promise<void> {
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const deleted = new Set(ids);
+    const affected = Object.entries(overrides).filter(([id, meta]) => !deleted.has(id)
+      && ((meta.continuedFrom && deleted.has(meta.continuedFrom.id)) || (meta.continuedIn && deleted.has(meta.continuedIn.id))));
+    if (!affected.length && !ids.some(id => overrides[id])) return;
+    for (const id of ids) {
+      const file = overrides[id]?.continuationFile;
+      if (file) await this.removeHandoffFile(file);
+    }
+    await this.updateSessionMeta(current => removeContinuationLinks(current, ids));
+    if (!affected.length) return;
+    const affectedIds = new Set(affected.map(([id]) => id));
+    for (const session of new Set([this.focused, ...this.pool, ...this.editorSessions()])) {
+      if (session.activeSessionId && affectedIds.has(session.activeSessionId)) this.postSessionName(session);
+    }
+  }
+
+  private async replaceUnsentContinuation(oldId: string, id: string): Promise<void> {
+    await this.updateSessionMeta(current => {
+      const next = { ...current, [id]: { ...current[id], ...current[oldId] } };
+      delete next[oldId];
+      for (const [key, meta] of Object.entries(next)) {
+        if (meta.continuedIn?.id === oldId) next[key] = { ...meta, continuedIn: { ...meta.continuedIn, id } };
+        if (meta.continuedFrom?.id === oldId) next[key] = { ...next[key], continuedFrom: { ...meta.continuedFrom, id } };
+      }
+      return next;
+    });
+    this.sessionCache.delete(oldId);
   }
 
   private async forkFocusedSession(
@@ -12104,7 +12231,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // it unusable, and handing the empty session to it there would start a
       // session against an agent that just refused to authenticate.
       const nowUsable = this.usableProviders();
-      const pendingFork = this.pendingAgyForkHandoff(session);
+      const pendingFork = this.pendingPromptHandoff(session);
       const strandedOnUnusable = !session.hasHistory && !pendingFork
         && !nowUsable.includes(session.provider)
         && nowUsable.includes(provider);
@@ -13203,7 +13330,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     target: Session = this.focused,
     intent: SessionStartIntent = "replace",
     clock?: OpenClock,
-    opts: { silent?: boolean; canReplace?: () => boolean; modelId?: string; deepseekHarness?: DeepSeekHarness; agyRemoteClientId?: string } = {},
+    opts: StartSessionOptions = {},
   ): Promise<AcpClient | undefined> {
     return this.withCloudHostWork(async () => {
       if (target.provider === "muse") await this.museCliChange;
@@ -13220,7 +13347,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     /** A start the PERSON did not ask for. Its failure belongs wherever the
      *  caller is reporting, never as a red banner in a conversation they were
      *  only looking at. The caller reads the undefined return instead. */
-    opts: { silent?: boolean; canReplace?: () => boolean; modelId?: string; deepseekHarness?: DeepSeekHarness; agyRemoteClientId?: string } = {},
+    opts: StartSessionOptions = {},
   ): Promise<AcpClient | undefined> {
     // Read the caller's clock BEFORE this function can add to it: the load
     // reservation, the workspace-switch queue, the cwd resolution, the
@@ -13622,7 +13749,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (gen !== session.gen) return undefined;
     const env = agyMethod ? agyCredentialEnv(process.env, agyKey)
       : session.provider === "grok" ? this.buildEnv(cwd) : { ...process.env, ...(deepseekCredential?.key ? { DEEPSEEK_API_KEY: deepseekCredential.key } : {}) };
-    const defaultModel = opts.modelId ?? this.providerDefaultForProject(cwd, session.provider) ?? "";
+    const savedContinuation = this.continuationMeta(resumeId);
+    const handoffFile = opts.continuation?.file ?? savedContinuation?.continuationFile;
+    const unsentContinuation = savedContinuation?.promptHandoff && savedContinuation.sentAt === undefined;
+    const defaultModel = opts.modelId ?? (unsentContinuation ? savedContinuation.continuationModel : undefined)
+      ?? this.providerDefaultForProject(cwd, session.provider) ?? "";
     const compaction = this.autoCompactSettings();
     const compactAt = compaction.enabled ? compaction.tokens : undefined;
     let modelWindow: number | undefined;
@@ -13671,6 +13802,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       mcpServers: (onDispose) => supportsClientMcpServers(session.provider) ? this.hostMcpServersFor(session, onDispose) : [],
       ...(agyMethod ? { initializeTimeoutMs: 4_000 } : {}),
       ...(agyMethod && resumeId ? { agyFork: this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.agyForkHandoff !== undefined } : {}),
+      ...(handoffFile ? { continuation: true, ...(session.provider === "claude" ? { claudeHandoffDirectory: path.dirname(handoffFile) } : {}) } : {}),
       ...(agyKey ? { startupAuth: { methodId: AGY_KEY_METHOD } } : {}),
       ...(session.provider === "grok"
         ? { grokVersion: grokHandshakeVersion, grokVersionVerified }
@@ -13762,8 +13894,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, {
         type: "session",
         sessionId: res.sessionId,
-        models: this.modelsForSession(session, client.availableModels, client.currentModelId,
-          !resumeId || (session.historyEventCount === 0 && session.userMessageCount === 0 && !this.pendingAgyForkHandoff(session))),
+        models: this.modelsForSession(session, client.availableModels, client.currentModelId, true),
         currentModelId: client.currentModelId,
         worktree: !!session.worktree,
         provider: session.provider,
@@ -13781,8 +13912,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (gen !== session.gen || !title.trim()) return;
       const sid = client.sessionId ?? session.activeSessionId;
       if (!sid) return;
-      if (session.provider === "agy" && (title.includes(AGY_HANDOFF_MARKER)
-        || this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[sid]?.agyForkHandoff !== undefined)) return;
+      if (handoffFile || title.includes(AGY_HANDOFF_MARKER)) return;
+      if (session.provider === "agy" && this.continuationMeta(sid)?.agyForkHandoff !== undefined) return;
       session.agentTitle = capAutoName(title);
       void this.updateSessionMeta((current) => {
         const entry = current[sid];
@@ -14454,20 +14585,29 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
         const loadAt = clock.now();
         let replayAt = 0;
+        let replacedUnsent = false;
         const load = async () => {
           try {
             await client.loadSession(resumeId, defaultModel || undefined);
           } catch (e) {
+            // Claude and Codex may publish an id before there is anything on
+            // disk. A continuation that has never sent can safely get a new id.
+            if (unsentContinuation && !session.historyEventCount && !session.userMessageCount && !client.isCredentialError(e)) {
+              const { sessionId } = await client.newSession(defaultModel || undefined);
+              await this.replaceUnsentContinuation(resumeId, sessionId);
+              replacedUnsent = true;
+            } else {
             // A resumed session's agent is fixed by its history, so a cross-agent
             // default model (e.g. a Composer model while resuming a grok-build
             // session, or vice-versa) can't be applied with a live set_model — it
             // errors MODEL_SWITCH_INCOMPATIBLE_AGENT. The session itself already
             // loaded and replayed; just keep its own model instead of letting the
             // whole resume crash with "Grok exited (code null)".
-            if (!isIncompatibleAgentError(e)) throw e;
-            this.host.appendLine(
-              `[resume] kept the session's own model; default '${defaultModel}' needs a different agent`,
-            );
+              if (!isIncompatibleAgentError(e)) throw e;
+              this.host.appendLine(
+                `[resume] kept the session's own model; default '${defaultModel}' needs a different agent`,
+              );
+            }
           }
           // Events stream during session/load; replay(post) is the host wrap-up
           // after the RPC settles (no webview-complete signal exists). `new` is
@@ -14481,10 +14621,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // replayed messages makes this an untouched, switchable conversation.
         if (session.provider === "deepseek") await load();
         else await this.replayLoadedHistory(session, load, resumeId);
-        if (client.replayedAgyHandoff) await this.consumeAgyForkHandoff(resumeId);
+        if (client.replayedAgyHandoff) await this.consumePromptHandoff(resumeId);
         clock.record("replay(post)", clock.elapsed(replayAt));
         if (session.provider === "deepseek" && !warmDeepSeekResume) this.emit(session, { type: "planNotice", text: DEEPSEEK_COLD_REOPEN });
-        session.activeSessionId = resumeId;
+        session.activeSessionId = replacedUnsent ? client.sessionId : resumeId;
         if (session.provider === "codex" && gen === session.gen) await this.restoreCodexApproval(session, client, resumeId);
         if (!warmDeepSeekResume) session.titleGenerated = true; // existing session, name already in storage
 
@@ -14545,6 +14685,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         clock.record("load", 0);
         clock.record("replay(post)", 0);
         session.activeSessionId = client.sessionId;
+        if (opts.continuation && gen === session.gen) {
+          await this.recordProviderContinuation(session, opts.continuation, defaultModel);
+        }
       }
       if (gen !== session.gen) { client.dispose(); session.client = undefined; return undefined; }
       if (agyMethod === "google" && agyHistory) this.agyGoogleAuthenticated[agyHistory] = true;
@@ -15460,10 +15603,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "setModel": {
-        if (session.provider === "grok" && (session.priming || turnIsInFlight(session) || session.client?.contextWindowSelection?.changing)) break;
         const provider = isInternalProvider(msg.provider)
           ? msg.provider
           : this.providerForRequestedModel(msg.modelId, session.provider);
+        const continuing = provider !== session.provider && (session.hasHistory || this.pendingPromptHandoff(session) || this.continuationMeta(session.activeSessionId)?.continuationFile);
+        if (!continuing && session.provider === "grok" && (session.priming || turnIsInFlight(session) || session.client?.contextWindowSelection?.changing)) break;
         const { effort } = msg;
         // One close, one message, and at most ONE restart. The level is
         // remembered BEFORE the switch, against the provider the switch aims
@@ -15486,7 +15630,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           const before = session.activeSessionId;
           if (typeof effort === "string") await this.rememberProviderEffort(provider, effort, msg.modelId || undefined);
           await this.switchModel(msg.modelId, session, requester, provider);
-          if (typeof effort === "string" && session.activeSessionId === before) {
+          if (!continuing && typeof effort === "string" && session.activeSessionId === before) {
             await this.applyEffort(effort, session, origin, clientId, requester);
           }
         })(), tab ? session : undefined);
@@ -17714,6 +17858,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // conversation is still looked up in them.
     const now = Date.now();
     const adapter = cached.filter((entry) => withinHistoryHorizon(entry.updatedAt, now));
+    let continuationCwds: string[] | undefined;
+    const cachedIds = new Set(adapter.map(entry => entry.id));
+    for (const [id, meta] of Object.entries(overrides)) {
+      if (!meta.promptHandoff || meta.sentAt !== undefined || !meta.provider || !usesAdapterHistory(meta.provider)
+        || !meta.providerCwd || cachedIds.has(id)) continue;
+      continuationCwds ??= this.sessionCwdsForRepo(cwd, overrides);
+      if (!continuationCwds.some(allowed => pathsEqual(meta.providerCwd!, allowed))) continue;
+      adapter.push({
+        ...adapterListEntry({ sessionId: id, cwd: meta.providerCwd }, overrides, meta.provider),
+        worktreeLabel: meta.worktreeLabel,
+      });
+    }
     for (const session of this.pool) {
       if (!usesAdapterHistory(session.provider) || !session.activeSessionId || !pathsEqual(this.sessionCwd(session), cwd)) continue;
       if (session.provider === "deepseek" && !this.deepseekSessionHasPrompt(session.activeSessionId, overrides)) continue;
@@ -17955,7 +18111,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Both dsh homes are host-managed. Creation/rename/listing alone says
     // nothing about prompts; keep failed sends as well as completed turns.
     // sentAt also counts: records written before deepseekPrompted existed.
-    return overrides[id]?.deepseekPrompted === true || typeof overrides[id]?.sentAt === "number"
+    return !!overrides[id]?.continuationFile || overrides[id]?.deepseekPrompted === true || typeof overrides[id]?.sentAt === "number"
       || [...this.pool].some((s) => s.provider === "deepseek" && s.activeSessionId === id && s.userMessageCount > 0);
   }
 
@@ -18245,6 +18401,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const onDisk = new Set(index.map((e) => e.id));
       const seen = new Set(pageEntries.map((e) => e.id));
       const synthetic: SessionListEntry[] = [];
+      for (const [id, meta] of Object.entries(overrides)) {
+        if (!meta.promptHandoff || meta.sentAt !== undefined || (meta.provider && meta.provider !== "grok")
+          || !meta.providerCwd || onDisk.has(id) || seen.has(id) || !repoCwdKeys.has(normalizeFsPath(meta.providerCwd))) continue;
+        synthetic.push({
+          ...adapterListEntry({ sessionId: id, cwd: meta.providerCwd }, overrides, "grok"),
+          worktreeLabel: meta.worktreeLabel,
+        });
+        seen.add(id);
+      }
       for (const s of this.pool) {
         const id = s.activeSessionId;
         if (!id || onDisk.has(id) || seen.has(id)) continue;
@@ -18362,6 +18527,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       sessionId: id,
       name,
       cwd,
+      ...this.sessionContinuationLinks(id),
+      ...(session.hasHistory || this.continuationMeta(id)?.continuationFile ? { hasHistory: true } : {}),
       ...(session.provider === "agy" || session.client?.supportsTurnFork?.() ? { turnForkSupported: true } : {}),
       ...(owner && !pathsEqual(owner, cwd) ? { repoCwd: owner } : {}),
     };
@@ -18371,6 +18538,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     this.emitEditorSession(session, message);
     this.sendRemoteSession(session, message);
+  }
+
+  private sessionContinuationLinks(id: string): Pick<Extract<HostMsg, { type: "sessionName" }>, "continuedFrom" | "continuedIn"> {
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const entry = overrides[id];
+    const titled = (link: NonNullable<typeof entry.continuedFrom>) => ({
+      id: link.id, title: overrides[link.id]?.customName?.trim() || link.title,
+    });
+    return {
+      ...(entry?.continuedFrom ? { continuedFrom: titled(entry.continuedFrom) } : {}),
+      ...(entry?.continuedIn ? { continuedIn: titled(entry.continuedIn) } : {}),
+    };
   }
 
   private postSessionRemoved(id: string | undefined, cwd: string): void {
@@ -18543,6 +18722,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       (cwd, allowed) => sessionCwdBelongsToRepo(cwd, allowed, pathsEqual),
     );
     const provider = live?.provider ?? overrides[id]?.provider ?? cachedAdapter?.provider ?? "grok";
+    const continuationCwd = overrides[id]?.continuationFile && overrides[id]?.providerCwd;
+    if (continuationCwd && sessionCwdBelongsToRepo(continuationCwd, allowedCwds, pathsEqual)) return { cwd: continuationCwd };
     if (provider && usesAdapterHistory(provider)) {
       return cachedAdapter ? { cwd: cachedAdapter.cwd } : { reason: "gone", repoCwd: selectedCwd };
     }
@@ -18976,11 +19157,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.removePlanReviews(id); // snapshots live outside grok's session dir
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     await this.removeUploadsForSessions([id], overrides);
-    if (overrides[id]) {
-      const next = { ...overrides };
-      delete next[id];
-      void this.state.update(SESSION_META_KEY, next);
-    }
+    await this.removeSessionContinuationMeta([id]);
     // Re-home only the surfaces that were looking at it. The next row in the
     // list they were looking at is the home; a blank session is minted only
     // when that list is empty. Watchers share that same home. A viewer of a
@@ -19247,17 +19424,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Purge our meta overrides + read cache for every removed id.
     if (removed.length) {
       await this.removeUploadsForSessions(removed, overrides);
-      const next = { ...overrides };
-      let changed = false;
       for (const id of removed) {
         this.sessionCache.delete(id);
         this.removePlanReviews(id);
-        if (next[id]) {
-          delete next[id];
-          changed = true;
-        }
       }
-      if (changed) await this.state.update(SESSION_META_KEY, next);
+      await this.removeSessionContinuationMeta(removed);
     }
 
     // Tear down only ownerless live pool members whose history was deleted.
@@ -21315,7 +21486,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const priorClient = session.client;
     const agyRemoteClientId = session.provider === "agy" && origin === "remote" && (!priorClient || priorClient.agyHandoffDispatched)
       ? this.remoteClients.clientsForActiveValue(session)[0] : undefined;
-    if (priorClient?.agyHandoffDispatched && this.pendingAgyForkHandoff(session)) {
+    if (priorClient?.agyHandoffDispatched && this.pendingPromptHandoff(session)) {
       // A lost reply or cancel leaves delivery uncertain. Reload through the
       // normal session path before retrying, so a persisted handoff wins.
       await this.startSession(session.activeSessionId, session, "replace", undefined, {
@@ -21550,13 +21721,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           this.rememberAdapterContext(session, { compacted: true });
         }
       }
-      const meta = session.provider === "agy"
-        ? await this.promptAgy(session, client, promptBlocks, contributions?.map(item => item.text) ?? [text], pastedText)
-        : pastedText
-        ? await client.prompt(promptBlocks, session.provider === "deepseek" ? contributions?.map(item => item.text) ?? [text] : undefined, pastedText)
-        : session.provider === "deepseek"
-        ? await client.prompt(promptBlocks, contributions?.map(item => item.text) ?? [text])
-        : await client.prompt(promptBlocks);
+      const authored = session.provider === "agy" || session.provider === "deepseek"
+        ? contributions?.map(item => item.text) ?? [text] : undefined;
+      const meta = await this.promptWithHandoff(session, client, promptBlocks, authored, pastedText);
       if (gen !== session.gen) {
         this.emitAbandonedSend(session);
         return;
@@ -21764,9 +21931,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.setStatus(session, "working");
     session.adapterTurnCallUsed = [];
     try {
-      const meta = session.provider === "agy"
-        ? await this.promptAgy(session, client, promptBlocks, [displayText], pastedText)
-        : pastedText ? await client.prompt(promptBlocks, undefined, pastedText) : await client.prompt(promptBlocks);
+      const meta = await this.promptWithHandoff(session, client, promptBlocks,
+        session.provider === "agy" ? [displayText] : undefined, pastedText);
       if (gen !== session.gen) {
         this.emitAbandonedSend(session);
         return true;
@@ -23161,7 +23327,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private sessionIsReusableEmpty(session: Session): boolean {
     return !!session.activeSessionId
       && !session.hasHistory
-      && !this.pendingAgyForkHandoff(session)
+      && !this.pendingPromptHandoff(session)
       && !session.worktree
       && session.chips.length === 0
       && !this.editorDrafts?.has(session.activeSessionId)
@@ -23461,7 +23627,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // never auto-delete it as an empty session, even before the first
     // message (that's what made creating/leaving a worktree replace the current
     // one). It's removed only via Remove worktree.
-    if (cur.hasHistory || busy || cur.chips.length > 0 || cur.worktree) return; // real/active work — keep it parked & alive
+    if (cur.hasHistory || busy || cur.chips.length > 0 || cur.worktree || this.continuationMeta(cur.activeSessionId)?.continuationFile) return;
     // Still starting: `hasHistory` is the flag that says "this conversation is
     // real, do not delete it", and on a RESUME it is set at the very end of
     // startSession — after the client has already reported the session id and
@@ -23511,7 +23677,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       current.priming ||
       current.queuedSends.length > 0 ||
       current.chips.length > 0 ||
-      current.worktree
+      current.worktree ||
+      this.continuationMeta(current.activeSessionId)?.continuationFile
     ) return;
     // Co-attached elsewhere (the VS Code view, or — defensively — another
     // tab): the session is still on screen there; only this tab lets go.
@@ -24607,6 +24774,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     } else {
       this.focused = this.newLocalSession();
       this.setSessionCwd(this.focused, targetCwd, this.workspaceRoot());
+      if (spawn?.worktree) this.focused.worktree = spawn.worktree;
       this.focused.provider = spawn?.provider ?? this.defaultProviderForProject(targetCwd);
       // The webview toolbar button clears its own DOM before posting newSession,
       // but the Command Palette command lands here directly — without this clear
@@ -24615,7 +24783,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(this.focused, { type: "clearMessages" });
       const created = this.focused;
       opened = created;
-      await this.startSession(undefined, created, "replace", undefined, spawn?.modelId ? { modelId: spawn.modelId } : {});
+      await this.startSession(undefined, created, "replace", undefined, spawn?.continuation
+        ? { modelId: spawn.modelId, continuation: spawn.continuation }
+        : spawn?.modelId ? { modelId: spawn.modelId } : {});
       if (created.activeSessionId) onCreated?.(created.activeSessionId);
       if (spawn) await this.handSpawnDraft(created, spawn, "local");
     }
@@ -24698,11 +24868,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     const session = new Session();
     this.setSessionCwd(session, cwd, this.workspaceRoot());
+    if (spawn?.worktree) session.worktree = spawn.worktree;
     session.provider = spawn?.provider ?? this.defaultProviderForProject(cwd);
     this.remoteClients.setActive(clientId, session);
     this.emit(session, { type: "clearMessages" });
     await this.startSession(undefined, session, "replace", undefined, {
-      agyRemoteClientId: clientId, ...(spawn?.modelId ? { modelId: spawn.modelId } : {}),
+      agyRemoteClientId: clientId, ...(spawn?.modelId || spawn?.continuation ? { modelId: spawn.modelId } : {}),
+      ...(spawn?.continuation ? { continuation: spawn.continuation } : {}),
     });
     if (session.activeSessionId) onCreated?.(session.activeSessionId);
     if (spawn) await this.handSpawnDraft(session, spawn, { clientId });
@@ -24854,7 +25026,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       sameCwd: pathsEqual,
     });
     const provider = overrides[id]?.provider ?? "grok";
-    const actualCwd = provider && usesAdapterHistory(provider)
+    const continuationCwd = overrides[id]?.continuationFile && overrides[id]?.providerCwd;
+    const actualCwd = continuationCwd
+      ? allowedCwds.find(candidate => pathsEqual(candidate, continuationCwd))
+      : usesAdapterHistory(provider)
       ? resumeCandidates.find((candidate) => allowedCwds.some((allowed) => pathsEqual(candidate, allowed)))
       : findSessionCatalogCwd({
           fs: defaultFs,
@@ -25335,7 +25510,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       cachedCwd: o?.providerCwd ?? this.sessionCache.get(id)?.entry.cwd,
       sameCwd: pathsEqual,
     });
-    const cwd = usesAdapterHistory(session.provider)
+    const continuationCwd = o?.continuationFile && o.providerCwd;
+    const cwd = continuationCwd
+      ? trustedCwds.find(candidate => pathsEqual(candidate, continuationCwd))
+      : usesAdapterHistory(session.provider)
       ? candidates.find((candidate) => trustedCwds.some((trusted) => pathsEqual(candidate, trusted)))
       : findSessionCatalogCwd({
           fs: defaultFs,
@@ -26409,6 +26587,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         sessionId: session.activeSessionId,
         name: this.sessionDisplayName(session),
         cwd: sessionCwd,
+        ...this.sessionContinuationLinks(session.activeSessionId),
+        ...(session.hasHistory || this.continuationMeta(session.activeSessionId)?.continuationFile ? { hasHistory: true } : {}),
         ...(session.provider === "agy" || session.client?.supportsTurnFork?.() ? { turnForkSupported: true } : {}),
       });
     }

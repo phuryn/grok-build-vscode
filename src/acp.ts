@@ -6,7 +6,7 @@ import type { WebviewMsg } from "./protocol";
 import { GrokHookCalls } from "./grok-hooks";
 import { appendPastedTextContext } from "./prompt-builder";
 import { HIDDEN_EFFORTS } from "./mode-prefs";
-import { isAgyHandoff } from "./agy-handoff";
+import { isAgyHandoff, stripPromptHandoff } from "./agy-handoff";
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface, Interface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -133,6 +133,8 @@ export interface AcpClientOptions {
   redactInbound?: (text: string) => string;
   /** The provider history may contain a private first-prompt block. */
   agyFork?: boolean;
+  continuation?: boolean;
+  claudeHandoffDirectory?: string;
   /**
    * Host-owned MCP servers for `session/new` and `session/load`. A getter is
    * read at request time so a Connect that lands after construct still applies.
@@ -367,6 +369,7 @@ export class AcpClient extends EventEmitter {
   private forkAdvertised = false;
   private creatingEmptyFork = false;
   private privateAgyFork = false;
+  private privateContinuation = false;
   agyHandoffDispatched = false;
   replayedAgyHandoff = false;
   lastPromptStopReason: string | undefined;
@@ -674,6 +677,7 @@ export class AcpClient extends EventEmitter {
       cwd: this.opts.cwd,
       mcpServers: await this.mcpServersForSession(),
       ...this.backend.sessionParams?.(this.opts.cwd),
+      ...this.handoffSessionParams(),
     });
     const res = this.backend.normalizeSessionResponse(raw);
     this.sessionId = res.sessionId;
@@ -758,6 +762,7 @@ export class AcpClient extends EventEmitter {
     this.loadingSessionId = sessionId;
     this.replayedAgyHandoff = false;
     if (this.provider === "agy" && this.opts.agyFork) this.privateAgyFork = true;
+    this.privateContinuation = this.opts.continuation === true;
     this.currentGoal = undefined;
     this.hookCalls.reset();
     let raw: any;
@@ -769,7 +774,9 @@ export class AcpClient extends EventEmitter {
           this.opts.log(`[acp] Could not read child history for session ${sessionId}: ${(error as Error).message}`);
         }
       }
-      raw = await this.request(resumeOnly || this.provider === "deepseek" ? "session/resume" : "session/load", { sessionId, cwd: this.opts.cwd, mcpServers, ...this.backend.sessionParams?.(this.opts.cwd) });
+      raw = await this.request(resumeOnly || this.provider === "deepseek" ? "session/resume" : "session/load", {
+        sessionId, cwd: this.opts.cwd, mcpServers, ...this.backend.sessionParams?.(this.opts.cwd), ...this.handoffSessionParams(),
+      });
       // The replay is the session's past turns; whatever the backend still
       // holds open from it is settled, inside the host's replay window.
       this.endTurn("completed");
@@ -813,6 +820,8 @@ export class AcpClient extends EventEmitter {
   }
 
   get nativeApprovalModes(): boolean { return this.backend.nativeApprovalModes === true; }
+  /** Opened as another agent's continuation, so the first prompt may carry its handoff. */
+  get continuation(): boolean { return this.opts.continuation === true; }
   get pickerModes() { return this.backend.pickerModes; }
   get hasNativeCompactCommand(): boolean {
     return this.backend.nativeCompactCommand === true && this.availableCommands.some(command => command.name === "compact");
@@ -1001,7 +1010,12 @@ export class AcpClient extends EventEmitter {
     }
   }
 
-  async prompt(textOrBlocks: string | PromptContentBlock[], authoredTexts?: readonly string[], pastedText = "", agyHandoff?: string): Promise<PromptResultMeta> {
+  private handoffSessionParams(): Record<string, unknown> {
+    return this.provider === "claude" && this.opts.claudeHandoffDirectory
+      ? { additionalDirectories: [this.opts.claudeHandoffDirectory] } : {};
+  }
+
+  async prompt(textOrBlocks: string | PromptContentBlock[], authoredTexts?: readonly string[], pastedText = "", handoff?: string): Promise<PromptResultMeta> {
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
     const firstText = typeof textOrBlocks === "string" ? textOrBlocks : textOrBlocks[0]?.type === "text" ? textOrBlocks[0].text : "";
     if (this.provider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(firstText) && !this.availableCommands.some(c => c.name === "context-window"))
@@ -1039,10 +1053,10 @@ export class AcpClient extends EventEmitter {
     if (pastedText && prompt[0]?.type === "text") {
       prompt = [{ ...prompt[0], text: appendPastedTextContext(prompt[0].text, pastedText) }, ...prompt.slice(1)];
     }
-    const carriesHandoff = this.provider === "agy" ? agyHandoff : undefined;
-    if (carriesHandoff) {
-      this.privateAgyFork = true;
-      prompt = [{ type: "text", text: carriesHandoff }, ...prompt];
+    if (handoff) {
+      if (this.provider === "agy" && !this.opts.continuation) this.privateAgyFork = true;
+      else this.privateContinuation = true;
+      prompt = [{ type: "text", text: handoff }, ...prompt];
     }
     let raw: any;
     const turn: { latest?: Promise<any> } = {};
@@ -1053,7 +1067,7 @@ export class AcpClient extends EventEmitter {
       let reply = this.request("session/prompt", {
         sessionId: this.sessionId,
         prompt,
-      }, undefined, undefined, carriesHandoff ? () => { this.agyHandoffDispatched = true; } : undefined);
+      }, undefined, undefined, handoff && this.privateAgyFork ? () => { this.agyHandoffDispatched = true; } : undefined);
       turn.latest = reply;
       for (;;) {
         // A steering prompt hands back the preceding response before its own
@@ -1780,7 +1794,7 @@ export class AcpClient extends EventEmitter {
     const ev = parseAcpLine(this.opts.redactInbound?.(line) ?? line);
     if (!ev) return;
     if (ev.kind === "non-json") {
-      if (!this.privateAgyFork) this.opts.log(`[non-json] ${ev.line.slice(0, 200)}`);
+      if (!this.privateAgyFork && !this.privateContinuation) this.opts.log(`[non-json] ${ev.line.slice(0, 200)}`);
       return;
     }
     if (ev.kind === "response") {
@@ -1830,12 +1844,17 @@ export class AcpClient extends EventEmitter {
     if (this.provider === "agy") {
       if (!this.loadingSessionId && isForeignSessionUpdate(sessionId, this.sessionId)
         && (this.creatingEmptyFork || u?.sessionUpdate === "available_commands_update")) return;
-      if (u?.sessionUpdate === "user_message_chunk" && isAgyHandoff(u.content?.text)) {
-        if (this.loadingSessionId && !isForeignSessionUpdate(sessionId, this.loadingSessionId)) {
+    }
+    if (u?.sessionUpdate === "user_message_chunk" && isAgyHandoff(u.content?.text)) {
+      if (this.provider === "agy" || this.loadingSessionId || this.privateContinuation) {
+        if (this.provider === "agy" && !this.privateContinuation && this.loadingSessionId
+          && !isForeignSessionUpdate(sessionId, this.loadingSessionId)) {
           this.replayedAgyHandoff = true;
           this.privateAgyFork = true;
         }
-        return;
+        const text = stripPromptHandoff(u.content.text);
+        if (!text) return;
+        u = { ...u, content: { ...u.content, text } };
       }
     }
     if (this.replaceablePrompt && u?.sessionUpdate === "user_message_chunk") return;

@@ -287,6 +287,7 @@ describe("multi-provider review regressions", () => {
     instance.installedAgyCli = vi.fn(() => undefined);
     expect(instance.providerStateMessage()).toEqual({
       type: "providerState",
+      providerContinuation: true,
       // keepsCliSignIn: a desk host's account button disconnects (#203).
       providers: [
         { id: "deepseek", connected: false, keepsCliSignIn: true, remoteSetup: true, keySource: undefined },
@@ -318,6 +319,7 @@ describe("multi-provider review regressions", () => {
     const client = { setModel: vi.fn(), dispose: vi.fn(async () => {}) };
     session.client = client as any;
     instance.clearPendingHumanRequests = vi.fn();
+    instance.state = { get: (_key: string, fallback: unknown) => fallback };
     instance.drainPendingConfirms = vi.fn();
     instance.connectedProviders = vi.fn(() => ["grok", "codex"]);
     instance.sessionCwd = vi.fn(() => "/repo");
@@ -336,7 +338,7 @@ describe("multi-provider review regressions", () => {
     expect(session.client).toBeUndefined();
   });
 
-  it("infers an old client's cross-provider model and returns a targeted backstop", async () => {
+  it("infers an old client's cross-provider model and routes it to continuation", async () => {
     const instance = Object.create(GrokSidebar.prototype) as any;
     instance.state = {
       get: vi.fn(() => ({
@@ -351,19 +353,12 @@ describe("multi-provider review regressions", () => {
     session.provider = "codex";
     session.hasHistory = true;
     session.client = { setModel: vi.fn(async () => { throw new Error("Invalid params (-32602)"); }) } as any;
-    instance.sendRemoteRequester = vi.fn();
+    instance.continueWithProvider = vi.fn(async () => {});
 
     await instance.switchModel("grok-build", session, { clientId: "phone" }, inferred);
 
     expect(session.client.setModel).not.toHaveBeenCalled();
-    expect(instance.sendRemoteRequester).toHaveBeenCalledWith(
-      { clientId: "phone" },
-      {
-        type: "hostNotice",
-        level: "warning",
-        text: "This Codex conversation can only use Codex models. Start a new conversation to switch to Grok.",
-      },
-    );
+    expect(instance.continueWithProvider).toHaveBeenCalledWith(session, "grok", "grok-build", { clientId: "phone" });
     expect(sidebar.slice(sidebar.indexOf('case "setModel":'), sidebar.indexOf('case "installCodex":')))
       .toContain("providerForRequestedModel");
   });

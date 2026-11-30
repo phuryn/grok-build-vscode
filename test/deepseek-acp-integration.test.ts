@@ -185,6 +185,7 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
     const session = new Session();
     session.provider = "deepseek"; session.client = client; session.activeSessionId = client.sessionId;
     sidebar.focused = session; sidebar.pendingAttach = new Set();
+    sidebar.state = { get: (_key: string, fallback: unknown) => fallback };
     sidebar.sessionCwd = () => root;
     sidebar.modelsForSession = () => [];
     sidebar.setStatus = (_session: Session, status: Session["status"]) => { session.status = status; };

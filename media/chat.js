@@ -4747,11 +4747,12 @@
     let models = state.availableModels.length
       ? state.availableModels
       : [{ modelId: state.currentModelId || "grok-build", name: state.currentModelId || "grok-build", defaultImplied: true }];
-    const hasConversation = visibleUserBubbleCount() > 0;
-    if (state.providersKnown && hasConversation) {
+    const hasConversation = visibleUserBubbleCount() > 0 || !!state.sessionName?.hasHistory;
+    const canContinue = hasConversation && state.providerContinuation;
+    if (hasConversation && !canContinue) {
       models = models.filter((model) => !model.provider || model.provider === state.activeProvider);
     }
-    const grouped = state.providersKnown && !hasConversation && showProviderGlyphs();
+    const grouped = state.providersKnown && (!hasConversation || canContinue) && showProviderGlyphs();
     // A signed-out agent has no knowable model list, and the placeholder shown
     // in its place ("Codex default") reads as something you can select — so its
     // rows are replaced by the one action that can actually help.
@@ -4781,6 +4782,7 @@
     // (owner, 2026-08-17: "Not connected => Not visible").
     const renderModelRow = (m) => {
       const modelProvider = m.provider || state.activeProvider;
+      const continues = canContinue && modelProvider !== state.activeProvider;
       const el = document.createElement("button");
       el.type = "button";
       const active = m.modelId === state.currentModelId && (!m.provider || m.provider === state.activeProvider);
@@ -4801,12 +4803,22 @@
         description.textContent = m.description;
         el.appendChild(description);
       }
+      if (continues) {
+        const detail = document.createElement("span");
+        detail.className = "model-picker-description model-picker-continuation";
+        detail.textContent = l10n("Continue in a new chat");
+        el.appendChild(detail);
+      }
       el.disabled = modelSelectionLocked();
       el.setAttribute("role", "radio");
       el.setAttribute("aria-checked", String(active));
       el.onclick = (e) => {
         e.stopPropagation();
-        previewModel(m);
+        if (continues) {
+          // Keep the current agent in the composer until the new chat binds.
+          closePopovers();
+          vscode.postMessage({ type: "setModel", modelId: m.modelId, provider: modelProvider });
+        } else previewModel(m);
       };
       const row = document.createElement("div");
       row.className = "model-picker-option";
@@ -11154,7 +11166,7 @@
 
   function firstLiveTranscriptChild() {
     for (const child of messagesEl.children) {
-      if (child.id === "welcome" || child.id === "history-head") continue;
+      if (child.id === "welcome" || child.id === "history-head" || child.classList.contains("continuation-link")) continue;
       if (isPendingClearNode(child)) continue;
       return child;
     }
@@ -11172,7 +11184,7 @@
       head = document.createElement("div");
       head.id = "history-head";
       head.setAttribute("aria-hidden", "true");
-      const welcome = $("welcome");
+      const welcome = messagesEl.querySelector(".continuation-link.from") || $("welcome");
       if (welcome && welcome.parentElement === messagesEl) {
         messagesEl.insertBefore(head, welcome.nextSibling);
       } else {
@@ -11428,8 +11440,9 @@
       historyPark.appendChild(el);
       return el;
     }
+    const footer = messagesEl.querySelector(".continuation-link.in");
     if (!pendingTranscriptClear) {
-      HTMLElement.prototype.appendChild.call(messagesEl, el);
+      messagesEl.insertBefore(el, footer);
       return el;
     }
     const scrollTop = messagesEl.scrollTop;
@@ -11437,12 +11450,32 @@
     pendingWelcomeReveal = null;
     pendingSessionChromeReset = false;
     cancelPendingTranscriptClearRaf();
-    HTMLElement.prototype.appendChild.call(messagesEl, el);
+    messagesEl.insertBefore(el, footer);
     for (const child of Array.from(messagesEl.children)) {
       if (child.getAttribute(PENDING_CLEAR_ATTR) === "1") child.remove();
     }
     messagesEl.scrollTop = scrollTop;
     return el;
+  }
+
+  function renderContinuationLinks(cwd, from, into) {
+    for (const [link, direction] of [[from, "from"], [into, "in"]]) {
+      const previous = messagesEl.querySelector(".continuation-link." + direction);
+      const label = link && (direction === "from" ? l10n("Continued from {0}", link.title) : l10n("Continued in {0}", link.title));
+      if (link && previous?.dataset.sessionId === link.id && previous.dataset.cwd === cwd
+          && previous.textContent === label && !isPendingClearNode(previous)) continue;
+      previous?.remove();
+      if (!link || typeof link.id !== "string" || typeof link.title !== "string") continue;
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "continuation-link " + direction;
+      row.dataset.sessionId = link.id;
+      row.dataset.cwd = cwd;
+      row.textContent = label;
+      row.onclick = () => postResumeSession(link.id, cwd, { claim: true });
+      const welcome = $("welcome");
+      messagesEl.insertBefore(row, direction === "from" && welcome?.parentElement === messagesEl ? welcome.nextSibling : null);
+    }
   }
 
   function resetForNewSession() {
@@ -21951,6 +21984,7 @@ ${fullText}`
         break;
       }
       case "providerState":
+        state.providerContinuation = msg.providerContinuation === true;
         museAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "muse");
         museAvailable = museAdvertised && msg.providers.some(p => p && p.id === "muse" && !p.unavailableReason);
         deepseekAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "deepseek");
@@ -22603,6 +22637,8 @@ ${fullText}`
         // AFTER the note: a surviving transition means this frame was about a
         // different conversation. See noteHostIdentityKnown.
         noteHostIdentityKnown(msg.sessionId);
+        renderContinuationLinks(next.cwd, msg.continuedFrom, msg.continuedIn);
+        next.hasHistory = msg.hasHistory === true;
         // Same conversation coming back: do not rebuild the header. Different
         // at all: paint immediately. A held resync that turns out to be a
         // swap still lands the caret in the composer and pins like a fresh open.
