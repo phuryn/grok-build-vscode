@@ -4,8 +4,8 @@
 
 ### Fixed
 
-- **A message you send in VS Code shows in the chat at once.** It used to appear only when the agent was ready to take it, often a second or two after the composer had cleared, so the send looked lost. A message sent while a turn runs still becomes the queued message, and a message of attachments alone still appears when the agent takes it.
-- **When the agent does not start, the message you sent comes back to the composer wherever you sent it.** Only an editor tab or an Antigravity chat got it back before, so after a declined trust prompt the sidebar's text was gone.
+- **A message you send in VS Code shows in the chat at once.** It used to appear only when the agent was ready to take it, often a second or two after the composer had cleared, so the send looked lost. Sending while a turn runs works as before, and a message of attachments alone still appears when its turn starts.
+- **When the agent does not start, the text you sent comes back to the composer you sent it from.** Only an editor tab or an Antigravity chat got it back before, so after a declined trust prompt the sidebar's text was gone.
 
 ## 4.17.20 — 2026-11-30
 
