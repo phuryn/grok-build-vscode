@@ -330,6 +330,10 @@ A concurrent `startSession` used to swallow a send: `handleSend` echoed `userMes
 
 The queue is released at `handleSend`'s synchronous commit point, not before it. Covers: a send that bails before committing keeps the text, a send that commits releases it and cannot be re-flushed at turn end, and text appended during the attempt survives.
 
+### `test/optimistic-send-desk.dom.test.ts` / `test/send-start-failure.test.ts` — the desk's send shows at once (7 + 2 tests)
+
+The desk paints a send that carries text the moment Send is pressed, as a remote does. The host's `userMessage` echo replaces it without a duplicate, a `queuedSends` snapshot turns it into the queued block, and a `restoreComposer` with the same text that is not a draft removes it, takes the waiting indicator down and returns the text once; a draft restore or another prompt's text leaves it. A send of attachments alone paints nothing until the echo, because the host has no text to hand back if the agent does not start. On the host, a send whose agent does not start (`ensureClient` returns nothing) calls the hand-back once, for Grok and Claude, and echoes no `userMessage`.
+
 ### `test/pending-permission.test.ts` — permission option lifecycle (4 tests)
 
 Plan mode hides persistent-grant options on `execute` cards, and the host validates an answer against the options it actually rendered — so a remote client cannot answer with an option id it was never offered. Covers restoring the full set once plan mode exits.
