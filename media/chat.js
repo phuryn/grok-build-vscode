@@ -19972,17 +19972,19 @@ ${fullText}`
       (el.getAttribute("aria-label") || el.textContent) === focusedLabel)?.focus();
   }
 
-  // REMOTE ONLY — paint the user's message the instant they send it.
+  // Paint the user's message the instant they send it, on every surface.
   //
-  // A local webview echoes back in microseconds, so waiting for the host's
-  // `userMessage` is invisible. Over a relay on a weak phone connection that
-  // round trip is 1-2s, during which the composer had already cleared and the
-  // message existed nowhere on screen — the send read as lost. This is a
-  // PLACEHOLDER, not a second source of truth: the host's echo is still
-  // authoritative and replaces it (clearOptimisticSend runs first, so the
-  // real bubble carries the true chips, rewind index and counter). If the
-  // relay rejects the send instead, the placeholder is removed and the
-  // existing "Not sent" recovery block takes over.
+  // The host echoes `userMessage` only once the turn is about to start: after
+  // the agent is up, attachments are read and the session is ready. On the
+  // desk that is often a second or two, and over a relay on a weak phone
+  // connection the round trip adds more; meanwhile the composer had already
+  // cleared and the message existed nowhere on screen, so the send read as
+  // lost. This is a PLACEHOLDER, not a second source of truth: the host's echo
+  // is still authoritative and replaces it (clearOptimisticSend runs first, so
+  // the real bubble carries the true chips, rewind index and counter). A send
+  // the host queues becomes the queued block; one it hands back to the
+  // composer (`restoreComposer`) takes the placeholder down; one the relay
+  // rejects leaves the existing "Not sent" recovery block instead.
   function showOptimisticSend(text, chips) {
     clearOptimisticSend();
     if (!text && !(chips && chips.length)) return;
@@ -20102,14 +20104,14 @@ ${fullText}`
     state.thoughtStartTime = null;
     state.activeToolGroupEl = null;
     let submissionId;
+    const visibleChips = state.chips.filter((c) => !c.hidden);
     if (IS_REMOTE) {
-      const visibleChips = state.chips.filter((c) => !c.hidden);
       submissionId = newRemoteTabToken();
-      state.pendingSubmissionText = text;
       state.pendingSubmissionId = submissionId;
       state.pendingSubmissionChipIds = visibleChipIds(visibleChips);
-      showOptimisticSend(text, visibleChips);
     }
+    state.pendingSubmissionText = text;
+    showOptimisticSend(text, visibleChips);
     // Chips are host-owned state (every mutation routes through the host and
     // comes back via postChips) — the host snapshots its own copy on send.
     if (sendWait) sendWait.cancel();
@@ -20775,11 +20777,11 @@ ${fullText}`
     let submissionId;
     if (IS_REMOTE) {
       submissionId = newRemoteTabToken();
-      state.pendingSubmissionText = t;
       state.pendingSubmissionId = submissionId;
       state.pendingSubmissionChipIds = [];
-      showOptimisticSend(t, []);
     }
+    state.pendingSubmissionText = t;
+    showOptimisticSend(t, []);
     vscode.postMessage({ type: "send", text: t, ...(submissionId ? { submissionId } : {}) });
   }
 
@@ -22575,6 +22577,17 @@ ${fullText}`
             text: msg.draft && draft?.text?.includes(msg.text) ? draft.text : [draft?.text, msg.text].filter(Boolean).join("\n\n"), chips: [...chips.values()],
           });
           break;
+        }
+        // The host handed back the send this view is still painting: the turn
+        // never started (the agent did not come up, an attachment could not be
+        // read). The text returns to the composer below; the placeholder goes.
+        if (!msg.draft && state.optimisticSendEl && msg.text === state.pendingSubmissionText) {
+          clearOptimisticSend();
+          hideGrokking();
+          if (sendWait) { sendWait.cancel(); sendWait = null; }
+          state.pendingSubmissionText = "";
+          state.pendingSubmissionId = null;
+          state.pendingSubmissionChipIds = [];
         }
         // Edit-and-resend (#56): the rewound message comes back so it can be
         // fixed and sent again. APPEND rather than overwrite — anything already

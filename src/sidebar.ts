@@ -21576,7 +21576,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     const client = session.client ?? await this.ensureClient(session, agyRemoteClientId);
     if (!client) {
-      if (editorSend || session.provider === "agy") onPreflightFailure?.();
+      // The agent did not start (a declined trust dialog, a missing CLI): the
+      // composer cleared on Send, so hand the text back on every surface.
+      onPreflightFailure?.();
       return;
     }
     // ensureClient may return mid-startSession; re-check before committing work.
