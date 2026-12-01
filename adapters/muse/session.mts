@@ -47,6 +47,14 @@ function effortMenu(model: any): readonly ReasoningEffort[] {
   return variants.length ? variants : REASONING_EFFORTS;
 }
 
+type ModelEfforts = { menu: readonly ReasoningEffort[]; fallback?: ReasoningEffort };
+/** A row's effort menu, and its own default when that is on the menu. */
+function catalogEfforts(model: any): ModelEfforts {
+  const menu = effortMenu(model);
+  const fallback = menu.find(level => level === model?.defaultReasoningEffort);
+  return { menu, ...(fallback ? { fallback } : {}) };
+}
+
 /**
  * A failed Muse turn as an error the host can show. A plain Error reaches the
  * host as JSON-RPC's bare "Internal error" -- the SDK keeps a message only for
@@ -139,6 +147,9 @@ export class MuseSession {
   private reasoningEffort?: ReasoningEffort;
   /** Each catalog row's provider route, sent back with a selection of that row. */
   private modelRoutes = new Map<string, ModelRoute>();
+  /** Each catalog row's effort menu and its own default, and the model in use. */
+  private modelEfforts = new Map<string, ModelEfforts>();
+  private currentModelId?: string;
   private approvalMode: ApprovalMode = "promptUnmatched";
   private shellSandbox = true;
   private sandboxUnavailable?: "cloud" | "windows";
@@ -322,7 +333,9 @@ export class MuseSession {
     const catalog = await this.connection().request("model/list", {});
     if (!Array.isArray(catalog.models)) throw new Error("Muse model/list returned no models");
     this.modelRoutes = new Map(catalog.models.map((model: any) => [model.modelId, catalogRoute(model)]));
+    this.modelEfforts = new Map(catalog.models.map((model: any) => [model.modelId, catalogEfforts(model)]));
     const activeModelId = currentModelId ?? catalog.models.find((m: any) => m.isDefault)?.modelId;
+    this.currentModelId = activeModelId;
     return { currentModelId: activeModelId,
       availableModels: catalog.models.map((model: any) => ({ modelId: model.modelId,
         name: model.displayLabel || model.modelId, description: model.description ?? undefined,
@@ -351,6 +364,17 @@ export class MuseSession {
     const result = await this.connection().command("session/setModel", { sessionId, model });
     this.log(`Muse model selection: ${JSON.stringify({ ...model, status: result.status })}`);
     if (result.status !== "accepted") throw new Error("Muse model selection was rejected");
+    this.currentModelId = modelId;
+    // The session's effort outlives a model switch, and a level the new model
+    // does not list is accepted and then fails every turn (Spark 1.2 has no
+    // Max). Such a level becomes the new model's own default.
+    const efforts = this.modelEfforts.get(modelId);
+    const effort = this.reasoningEffort;
+    if (effort && efforts?.fallback && !efforts.menu.includes(effort)) {
+      const reset = await this.connection().command("session/setReasoningEffort", { sessionId, reasoningEffort: efforts.fallback });
+      this.log(`Muse effort ${effort} is not offered by ${modelId}; set ${efforts.fallback}: ${reset.status}`);
+      if (reset.status === "accepted") this.reasoningEffort = efforts.fallback;
+    }
     return {};
   }
 
@@ -415,6 +439,12 @@ export class MuseSession {
 
   async setReasoningEffort(sessionId: string, reasoningEffort: ReasoningEffort) {
     this.assertSession(sessionId);
+    // A remembered level can predate the model's menu (a new chat, an older
+    // build). Muse would accept it and fail the turn, so refuse it here.
+    const menu = this.currentModelId ? this.modelEfforts.get(this.currentModelId)?.menu : undefined;
+    if (menu && !menu.includes(reasoningEffort)) {
+      throw new RequestError(-32602, `${this.currentModelId} does not offer the "${reasoningEffort}" effort`);
+    }
     const result = await this.connection().command("session/setReasoningEffort", { sessionId, reasoningEffort });
     if (result.status !== "accepted") throw new Error(`Muse reasoning effort "${reasoningEffort}" was rejected`);
     this.reasoningEffort = reasoningEffort;

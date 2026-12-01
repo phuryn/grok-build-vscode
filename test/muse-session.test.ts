@@ -1060,6 +1060,39 @@ describe("Muse model selection", () => {
     expect(menus).toEqual([["minimal", "low", "medium", "high", "xhigh", "max"], ["high", "low"], all, all, all]);
   });
 
+  const tiers = { models: [
+    { modelId: "ember", isDefault: true, defaultReasoningEffort: "max", variants: ["minimal", "low", "medium", "high", "xhigh", "max"] },
+    { modelId: "spark-1.2", defaultReasoningEffort: "xhigh", variants: ["minimal", "low", "medium", "high", "xhigh"] },
+  ] };
+
+  it("moves an effort the new model does not offer to that model's own default", async () => {
+    const s = await ready();
+    s.connection.request.mockResolvedValue(tiers as any);
+    await s.session.models("ember");
+    s.command.mockResolvedValue({ status: "accepted" } as any);
+    await s.session.setReasoningEffort("session", "max");
+    await s.session.setModel("session", "spark-1.2");
+    // Muse 1.4.25 accepts Max on Spark 1.2 and then fails every turn with a 400.
+    expect(s.command.mock.calls.slice(-2)).toEqual([
+      ["session/setModel", { sessionId: "session", model: { modelId: "spark-1.2" } }],
+      ["session/setReasoningEffort", { sessionId: "session", reasoningEffort: "xhigh" }],
+    ]);
+    // A level both models offer stays as it is.
+    await s.session.setModel("session", "ember");
+    expect(s.command).toHaveBeenLastCalledWith("session/setModel", { sessionId: "session", model: { modelId: "ember" } });
+  });
+
+  it("refuses an effort the current model does not offer without sending it", async () => {
+    const s = await ready();
+    s.connection.request.mockResolvedValue(tiers as any);
+    await s.session.models("spark-1.2");
+    s.command.mockClear();
+    await expect(s.session.setReasoningEffort("session", "max")).rejects.toThrow('spark-1.2 does not offer the "max" effort');
+    expect(s.command).not.toHaveBeenCalled();
+    s.command.mockResolvedValueOnce({ status: "accepted" } as any);
+    await expect(s.session.setReasoningEffort("session", "xhigh")).resolves.toEqual({});
+  });
+
   it("logs the route and outcome of every selection", async () => {
     const s = await ready();
     s.connection.request.mockResolvedValue(catalog as any);
