@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { AGENT_MESSAGE_RUN_IN_A_ROW, type AgentMessageInbox } from "./agent-message-inbox";
+import { AGENT_MESSAGE_RUN_IN_A_ROW, type AgentMessageDelivery, type AgentMessageInbox } from "./agent-message-inbox";
 import type { AgentSessionRow } from "./agent-session-directory";
-import { AGENT_MESSAGE_TEXT_MAX, isAgentMessageId, type AgentToolReply } from "./agent-tools";
+import { isAgentMessageId, isAgentMessageText, type AgentToolReply } from "./agent-tools";
+
+export type LiveAgentSession<T> = { session: T; row: AgentSessionRow; readOnly?: boolean };
+export const AGENT_MESSAGE_UNAVAILABLE: AgentToolReply = { text: "unavailable", isError: true };
 
 export function callAgentMessagingTool<T extends { agentMessages: AgentMessageInbox }>(
-  live: readonly { session: T; row: AgentSessionRow; readOnly?: boolean }[],
+  live: readonly LiveAgentSession<T>[],
   sender: T,
   name: string,
   args: unknown,
   inboxChanged: (target: T) => void,
   newId: () => string = randomUUID,
 ): AgentToolReply {
-  const unavailable = { text: "unavailable", isError: true };
+  const unavailable = AGENT_MESSAGE_UNAVAILABLE;
   const from = live.find(({ session }) => session === sender)?.row;
   if (!from) return unavailable;
   if (name === "list_sessions") return { text: JSON.stringify(live.map(({ row }) => row)) };
@@ -26,7 +29,7 @@ export function callAgentMessagingTool<T extends { agentMessages: AgentMessageIn
     if (enqueued) return queued(receipt, enqueued.row);
     return unavailable;
   }
-  if (typeof handle !== "string" || typeof text !== "string" || text.length > AGENT_MESSAGE_TEXT_MAX || !text.trim()) return unavailable;
+  if (typeof handle !== "string" || !isAgentMessageText(text)) return unavailable;
   const target = live.find(({ row, readOnly }) => row.handle === handle && !readOnly);
   if (!target || target.session === sender) return unavailable;
   const id = newId();
@@ -35,7 +38,11 @@ export function callAgentMessagingTool<T extends { agentMessages: AgentMessageIn
   });
   if (!delivery) return unavailable;
   inboxChanged(target.session);
-  return delivery === "queued" ? queued(id, target.row) : waitingForApproval(id, target.row);
+  return formatAgentDelivery(delivery, id, target.row);
+}
+
+export function formatAgentDelivery(delivery: AgentMessageDelivery, id: string, target: AgentSessionRow): AgentToolReply {
+  return delivery === "queued" ? queued(id, target) : waitingForApproval(id, target);
 }
 
 function targetLine({ harness, title, project, machine }: AgentSessionRow): string {

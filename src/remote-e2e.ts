@@ -9,20 +9,35 @@ export function createKeyPair(): ECDH {
   return pair;
 }
 
-export function deriveHostSession(host: ECDH, clientPublicKey: string) {
-  if (!E2E_PUBLIC_KEY_RE.test(clientPublicKey)) throw new Error("Invalid E2E public key");
-  const point = Buffer.from(clientPublicKey, "base64url");
+function deriveKeys(pair: ECDH, publicKey: string, info: string): Buffer {
+  if (!E2E_PUBLIC_KEY_RE.test(publicKey)) throw new Error("Invalid E2E public key");
+  const point = Buffer.from(publicKey, "base64url");
   if (point.length !== 65 || point[0] !== 4) throw new Error("Invalid E2E public key");
+  return Buffer.from(hkdfSync("sha256", pair.computeSecret(point), Buffer.alloc(0), info, 64));
+}
+
+export function deriveHostSession(host: ECDH, clientPublicKey: string) {
   const hostPublicKey = host.getPublicKey("base64url", "uncompressed");
   const info = `afkpilot-e2e-v1|${clientPublicKey}|${hostPublicKey}`;
-  const shared = host.computeSecret(point);
-  const keys = Buffer.from(hkdfSync("sha256", shared, Buffer.alloc(0), info, 64));
+  const keys = deriveKeys(host, clientPublicKey, info);
   return {
     hostPublicKey,
     k: createHash("sha256").update(info).digest().subarray(0, 12).toString("base64url"),
     c2hKey: keys.subarray(0, 32),
     h2cKey: keys.subarray(32, 64),
   };
+}
+
+export function derivePeerSession(pair: ECDH, deviceId: string, peerId: string, peerKey: string) {
+  if (deviceId === peerId) throw new Error("Invalid E2E peer");
+  const own = [deviceId, pair.getPublicKey("base64url", "uncompressed")];
+  const other = [peerId, peerKey];
+  const first = deviceId < peerId;
+  const info = "afkpilot-peer-v1|" + JSON.stringify(first ? [own, other] : [other, own]);
+  const keys = deriveKeys(pair, peerKey, info);
+  const lowToHigh = keys.subarray(0, 32);
+  const highToLow = keys.subarray(32, 64);
+  return { sendKey: first ? lowToHigh : highToLow, receiveKey: first ? highToLow : lowToHigh };
 }
 
 function nonce(n: number): Buffer {

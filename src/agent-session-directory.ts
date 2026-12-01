@@ -23,7 +23,7 @@ export interface AgentSessionCandidate<T> {
   readOnly?: boolean;
 }
 
-function cleanLabel(value: string | undefined, fallback: string): string {
+export function cleanAgentLabel(value: string | undefined, fallback: string): string {
   const text = value?.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim();
   // Titles and project labels can come from the provider or the user. Reject
   // path-shaped labels, including paths embedded in otherwise readable titles.
@@ -54,10 +54,10 @@ export class AgentSessionDirectory<T extends object> {
         readOnly: candidate.readOnly,
         row: {
           handle: identity.handle,
-          title: cleanLabel(candidate.title, "New session"),
+          title: cleanAgentLabel(candidate.title, "New session"),
           harness: candidate.harness,
-          project: cleanLabel(candidate.projectLabel, cleanLabel(basename, "No project")),
-          machine: cleanLabel(machineLabel, "This host"),
+          project: cleanAgentLabel(candidate.projectLabel, cleanAgentLabel(basename, "No project")),
+          machine: cleanAgentLabel(machineLabel, "This host"),
           state: candidate.waiting ? "waiting for you" : candidate.turnToken ? "working" : "idle",
         },
       });

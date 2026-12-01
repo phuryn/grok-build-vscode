@@ -65,9 +65,18 @@ export type SealedWebviewMsg = {
 };
 type HostToClientMsg = HostMsg | E2eAccept | E2eStale | SealedHostMsg;
 
+export const MAX_PEER_ENVELOPE_BYTES = 128 * 1024;
+export interface PeerHost {
+  deviceId: string;
+  name: string;
+  platform?: RelayClientMeta["platform"] | "unknown";
+  key: string;
+}
+
 /** extension -> relay */
 export type UplinkFrame =
-  | { t: "hello"; proto: number; device?: { name?: string }; client?: RelayClientMeta }
+  | { t: "hello"; proto: number; device?: { name?: string }; client?: RelayClientMeta; peerKey?: string }
+  | { t: "peer-send"; to: string; id: string; envelope: string }
   | { t: "host"; msg: HostMsg }
   | { t: "host-to"; clientIds: string[]; msg: HostToClientMsg }
   | { t: "snapshot"; clientId: string; msgs: HostToClientMsg[] }
@@ -93,13 +102,16 @@ export type UplinkFrame =
 
 /** relay -> extension */
 export type RelayFrame =
+  | { t: "peer-roster"; peers: PeerHost[] }
+  | { t: "peer-message"; from: string; id: string; envelope: string }
+  | { t: "peer-unavailable"; id: string }
   | { t: "self"; deviceId: string }
   | { t: "client-ready"; clientId: string; tabToken?: string; e2e?: E2eOffer }
   | { t: "client-left"; clientId: string }
   | { t: "msg"; clientId: string; msg: WebviewMsg | SealedWebviewMsg }
   | { t: "clients"; count: number };
 
-export function helloFrame(deviceName?: string, clientSource?: RelayClientSource): UplinkFrame {
+export function helloFrame(deviceName?: string, clientSource?: RelayClientSource, peerKey?: string): UplinkFrame {
   const client = clientSource ? relayClientMeta(clientSource) : undefined;
   const hasClient = !!client && !!(client.clientLabel || client.platform || client.osLabel);
   return {
@@ -107,6 +119,7 @@ export function helloFrame(deviceName?: string, clientSource?: RelayClientSource
     proto: REMOTE_PROTO_VERSION,
     ...(deviceName ? { device: { name: deviceName } } : {}),
     ...(hasClient ? { client } : {}),
+    ...(peerKey ? { peerKey } : {}),
   };
 }
 
@@ -137,8 +150,17 @@ export function parseRelayFrame(raw: string): RelayFrame | null {
   if (typeof obj !== "object" || obj === null) return null;
   const f = obj as Record<string, unknown>;
   switch (f.t) {
+    case "peer-roster":
+      return Array.isArray(f.peers) && f.peers.every(isPeerHost) ? { t: "peer-roster", peers: f.peers } : null;
+    case "peer-message":
+      return isDeviceId(f.from) && isAgentMessageId(f.id) && typeof f.envelope === "string"
+        && f.envelope.length > 0 && f.envelope.length <= MAX_PEER_ENVELOPE_BYTES
+        && Buffer.byteLength(f.envelope) <= MAX_PEER_ENVELOPE_BYTES
+        ? { t: "peer-message", from: f.from, id: f.id, envelope: f.envelope } : null;
+    case "peer-unavailable":
+      return isAgentMessageId(f.id) ? { t: "peer-unavailable", id: f.id } : null;
     case "self":
-      return typeof f.deviceId === "string" && f.deviceId.trim().length > 0 && f.deviceId.length <= 256
+      return isDeviceId(f.deviceId)
         ? { t: "self", deviceId: f.deviceId } : null;
     case "client-ready": {
       if (typeof f.clientId !== "string") return null;
@@ -170,6 +192,18 @@ export function parseRelayFrame(raw: string): RelayFrame | null {
     default:
       return null;
   }
+}
+
+function isDeviceId(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 256;
+}
+
+function isPeerHost(value: unknown): value is PeerHost {
+  if (!value || typeof value !== "object") return false;
+  const { deviceId, name, key, platform } = value as Record<string, unknown>;
+  return isDeviceId(deviceId) && typeof name === "string" && typeof key === "string" && E2E_PUBLIC_KEY_RE.test(key)
+    && (platform === undefined || platform === "win" || platform === "mac" || platform === "linux"
+      || platform === "cloud" || platform === "unknown");
 }
 
 function parseE2eOffer(raw: unknown): E2eOffer | undefined {

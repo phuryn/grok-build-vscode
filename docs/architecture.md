@@ -514,10 +514,30 @@ client loads it. Its two tools,
 bound to the sender's live client. The capability reaches the server in a file
 named in its environment, never as the token itself, because Claude's SDK
 passes a server's environment on the CLI's command line. The file is
-owner-only on macOS and Linux and sits in the user's own temp folder on Windows. The directory uses the host's session pool
-and includes other harnesses as targets, so it lists the conversations of one
-host only: one VS Code window, the desktop app, or one cloud machine. Session
-handles are opaque and issued by the current host.
+owner-only on macOS and Linux and sits in the user's own temp folder on Windows.
+The directory starts with the host's live session pool and includes other
+harnesses as targets. When its uplink receives a peer roster, `list_sessions`
+also asks the connected hosts on the same account in parallel. Each peer has a
+one-second budget for its directory pages. The result includes the hosts that
+answered and labels their rows with their linked device names. Peer directories
+omit read-only conversations. The connected instance speaks for the device
+when multiple IDE windows share a link. An uplink with no peer roster supports
+local messaging.
+
+`AgentPeerMessaging` issues opaque handles for remote rows and for the sender
+named in an incoming message. A handle resolves on its issuing host to the
+other device and that device's own live conversation handle. The receiver
+resolves the target again before enqueueing. Dedicated peer ingress admits
+`list_sessions`, `deliver` and `receipt` through the default-deny table in
+`remote-policy.ts`. Incoming requests use a separate path from browser
+messages and take their machine label from the roster.
+
+`RemotePeerConnection` generates a fresh P-256 key pair for each uplink and
+advertises its public key on `hello`. HKDF binds both device IDs and both public
+keys to a peer-specific context, with directional AES-GCM keys. The relay
+sees routing metadata and bounded ciphertext. As with browser encryption,
+devices do not verify each other's keys, so a relay that substitutes keys
+can read the envelopes.
 
 A message goes straight in as the recipient's next turn, the way a message from
 another Claude Code session does: the prompt names the sender, says an agent
@@ -539,9 +559,14 @@ lookup. A waiting row keeps its Run message and Dismiss actions visible.
 
 The host keeps up to five queued or waiting messages per conversation and
 removes the oldest waiting message when space is needed; when all five are
-queued to run, a new send is refused. A `send_message` receipt
-says whether its message is still queued or waiting. Messages live in host
-memory for the recipient's client lifetime. The conversation UI snapshot
+queued to run, a new send is refused. A `send_message` receipt says whether its
+message is still queued or waiting. A peer send that times out after three
+seconds returns **delivery unknown** and a receipt to check before trying
+another send. The recipient deduplicates by source device and message ID
+within a ten-minute window capped at 4,096 IDs, and remembers active receipt
+identities in the inbox. The issuing host keeps up to 4,096 remote handles
+and up to 4,096 recent receipts per sending conversation. Messages live in
+host memory for the recipient's client lifetime. The conversation UI snapshot
 restores waiting messages on phone reconnect. Both phone actions require a session
 binding and the same full remote tier as permission answers.
 

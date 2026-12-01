@@ -178,6 +178,13 @@ export function bracketRemoteSnapshot(buffer: readonly HostMsg[]): HostMsg[] {
  *  split lands without reshaping call sites. */
 export type RemoteTier = "read-only" | "propose" | "full";
 
+const PEER_REQUESTS = { list_sessions: true, deliver: true, receipt: true } as const;
+
+/** Separate from every browser tier. Peer ingress admits exactly these operations. */
+export function allowPeerRequest(type: unknown): type is keyof typeof PEER_REQUESTS {
+  return typeof type === "string" && Object.hasOwn(PEER_REQUESTS, type);
+}
+
 export type InboundDisposition =
   /** Transport-level handshake — the bridge/relay answers it itself; never routed to the host. */
   | "control"

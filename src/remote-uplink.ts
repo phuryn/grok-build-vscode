@@ -12,6 +12,7 @@
 import WebSocket from "ws";
 import type { HostMsg, WebviewMsg } from "./protocol";
 import { createKeyPair, deriveHostSession, open, seal } from "./remote-e2e";
+import { RemotePeerConnection, type PeerIngress } from "./remote-peer";
 import {
   buildUplinkUrl,
   helloFrame,
@@ -137,6 +138,8 @@ export interface RemoteUplinkOptions {
   onCredentialRevoked?: () => void;
   /** A browser client's webview->host message (already relayed + parsed). */
   onClientMessage: (clientId: string, msg: WebviewMsg) => void;
+  /** Dedicated ingress for sealed messages from another connected host. */
+  onPeerRequest?: PeerIngress;
   log: (line: string) => void;
 }
 
@@ -194,6 +197,9 @@ export class RemoteUplink {
   private workingTimer?: NodeJS.Timeout;
   private reconnectRoster?: { expected: number; clientIds: Set<string> };
   private readonly clientTransports = new Map<string, ClientTransport>();
+  private peer?: RemotePeerConnection;
+
+  get peerConnection(): RemotePeerConnection | undefined { return this.peer; }
 
   constructor(private readonly opts: RemoteUplinkOptions) {}
 
@@ -400,6 +406,8 @@ export class RemoteUplink {
 
   dispose(): void {
     this.disposed = true;
+    this.peer?.close();
+    this.peer = undefined;
     this.clientTransports.clear();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
@@ -526,6 +534,16 @@ export class RemoteUplink {
     const url = buildUplinkUrl(this.opts.relayUrl, this.opts.token);
     const ws = new WebSocket(url);
     this.ws = ws;
+    const peer = this.opts.onPeerRequest && new RemotePeerConnection(
+      () => this.deviceId,
+      (frame) => {
+        if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return false;
+        ws.send(JSON.stringify(frame));
+        return true;
+      },
+      this.opts.onPeerRequest,
+    );
+    this.peer = peer;
     ws.on("open", () => {
       // NOT a backoff reset. Opening proves nothing — see connectionWasHealthy.
       this.openedAt = Date.now();
@@ -534,7 +552,7 @@ export class RemoteUplink {
       // Redacted: a relay may live behind a base path, and that path is not
       // ours to print into an output channel the user may paste anywhere.
       this.opts.log(`[remote] uplink connected to ${redactRelayUrl(this.opts.relayUrl)}`);
-      ws.send(JSON.stringify(helloFrame(this.opts.deviceName, this.opts.client)));
+      ws.send(JSON.stringify(helloFrame(this.opts.deviceName, this.opts.client, peer?.publicKey)));
       this.opts.onConnected?.();
     });
     ws.on("message", (raw) => {
@@ -542,6 +560,11 @@ export class RemoteUplink {
       const frame = parseRelayFrame(raw.toString());
       if (!frame) return;
       switch (frame.t) {
+        case "peer-roster":
+        case "peer-message":
+        case "peer-unavailable":
+          peer?.accept(frame);
+          return;
         case "self":
           this.deviceId = frame.deviceId;
           this.heldElsewhere = false;
@@ -585,6 +608,8 @@ export class RemoteUplink {
     ws.on("close", (code) => {
       if (this.disposed || this.ws !== ws) return;
       this.ws = undefined;
+      peer?.close();
+      this.peer = undefined;
       // Rekey on the next uplink. Until its roster is replayed, surviving
       // encrypted tabs must stay out of plaintext fan-out and targeted writes.
       for (const [id, client] of this.clientTransports) {

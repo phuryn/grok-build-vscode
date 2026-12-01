@@ -42,7 +42,7 @@ import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRe
 import { AgentBridge } from "./agent-bridge";
 import { agentMcpEntry } from "./agent-mcp";
 import { agentMessageInboxFrame, agentMessagePrompt } from "./agent-message-inbox";
-import { callAgentMessagingTool } from "./agent-message-service";
+import { AgentPeerMessaging } from "./agent-peer-messaging";
 import { AgentSessionDirectory, type AgentSessionCandidate } from "./agent-session-directory";
 import { isAgentMessageId, supportsAgentMessagingMcp } from "./agent-tools";
 import type { AcpProvider, BackendSessionListEntry } from "./acp-backend";
@@ -951,6 +951,7 @@ export class GrokSidebar {
    */
   private pool = new Set<Session>();
   private readonly agentSessionDirectory = new AgentSessionDirectory<Session>();
+  private agentPeerMessaging?: AgentPeerMessaging<Session>;
   private agentBridge?: AgentBridge<{ session: Session; client: AcpClient; gen: number }>;
   /**
    * Cache of parsed session metadata for the history popover, keyed by session id. Each value
@@ -17457,11 +17458,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (owner.session.client !== owner.client || owner.session.gen !== owner.gen) {
             return { text: "unavailable", isError: true };
           }
-          return callAgentMessagingTool(this.liveAgentSessions(), owner.session, name, args, (target) => {
-            this.emit(target, agentMessageInboxFrame(target));
-            // A message that went straight in runs now if the recipient is idle, else when its turn ends.
-            void this.maybeFlushQueuedSends(target);
-          });
+          return this.agentMessaging().call(owner.session, name, args);
         },
         (line) => this.host.appendLine(line),
       );
@@ -17474,6 +17471,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.host.appendLine(`[agent tools] unavailable: ${errorDetail(error)}`);
       return undefined;
     }
+  }
+
+  private agentMessaging(): AgentPeerMessaging<Session> {
+    return this.agentPeerMessaging ??= new AgentPeerMessaging(
+      () => this.liveAgentSessions(),
+      () => this.uplink?.peerConnection,
+      (target) => {
+        this.emit(target, agentMessageInboxFrame(target));
+        // A message that went straight in runs now if the recipient is idle, else when its turn ends.
+        void this.maybeFlushQueuedSends(target);
+      },
+    );
   }
 
   private liveAgentSessions() {
@@ -26381,6 +26390,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         void this.handleRemoteCredentialRevoked(token, uplink);
       },
       onClientMessage: (clientId, m) => this.handleRemoteMessage(clientId, m),
+      onPeerRequest: (from, id, request) => this.agentMessaging().receive(from, id, request),
       log: (l) => this.host.appendLine(l),
     });
     this.uplink = uplink;

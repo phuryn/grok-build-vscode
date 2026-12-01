@@ -20,10 +20,14 @@ export function isAgentMessageId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 }
 
+export function isAgentMessageText(value: unknown): value is string {
+  return typeof value === "string" && value.length <= AGENT_MESSAGE_TEXT_MAX && !!value.trim();
+}
+
 export const AGENT_TOOLS = [
   {
     name: "list_sessions",
-    description: "List live conversations on this AFK Pilot host, including their handles, titles, harnesses, projects, machines and states.",
+    description: "List live conversations on this machine and other connected AFK Pilot machines on the same account, including their handles, titles, harnesses, projects, machines and states.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {

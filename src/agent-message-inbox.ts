@@ -19,6 +19,8 @@ export interface AgentMessageCard {
 
 export interface AgentMessage extends AgentMessageCard {
   senderHandle: string;
+  /** Peer receipt identity lives as long as the waiting or queued message. */
+  peerReceipt?: { deviceId: string; receipt: string; senderHandle: string };
 }
 
 export function agentMessagePrompt(message: AgentMessage): string {
@@ -79,6 +81,13 @@ export class AgentMessageInbox {
 
   isPending(id: string, senderHandle: string): boolean {
     return this.pending.get(id)?.senderHandle === senderHandle;
+  }
+
+  peerDelivery(deviceId: string, receipt: string, senderHandle?: string): AgentMessageDelivery | undefined {
+    const matches = ({ peerReceipt }: AgentMessage) => peerReceipt?.deviceId === deviceId && peerReceipt.receipt === receipt
+      && (senderHandle === undefined || peerReceipt.senderHandle === senderHandle);
+    for (const message of this.pending.values()) if (matches(message)) return "waiting";
+    if (this.approved.some(matches)) return "queued";
   }
 
   dismiss(id: string): boolean {

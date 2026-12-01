@@ -1,6 +1,6 @@
 import { createECDH } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { deriveHostSession, open, seal } from "../src/remote-e2e";
+import { createKeyPair, deriveHostSession, derivePeerSession, open, seal } from "../src/remote-e2e";
 import vectors from "./fixtures/e2e-v1-vectors.json";
 
 const host = createECDH("prime256v1");
@@ -28,4 +28,24 @@ describe("E2E v1 wire vectors", () => {
       expect(seal(session.h2cKey, n, inner)).toBe(c);
     },
   );
+});
+
+it("seals between peer hosts with directional keys bound to both device IDs and a separate context", () => {
+  const desk = createKeyPair();
+  const cloud = createKeyPair();
+  const deskKey = desk.getPublicKey("base64url", "uncompressed");
+  const cloudKey = cloud.getPublicKey("base64url", "uncompressed");
+  const outgoing = derivePeerSession(desk, "desk", "cloud", cloudKey);
+  const incoming = derivePeerSession(cloud, "cloud", "desk", deskKey);
+  const inner = { id: "request", request: { type: "deliver", text: "sealed prompt" } };
+  const ciphertext = seal(outgoing.sendKey, 1, inner);
+  expect(open(incoming.receiveKey, 1, ciphertext)).toBe(JSON.stringify(inner));
+  expect(open(outgoing.receiveKey, 1, seal(incoming.sendKey, 1, { reply: "queued" }))).toBe('{"reply":"queued"}');
+  for (const key of [
+    incoming.sendKey,
+    derivePeerSession(cloud, "cloud-elsewhere", "desk", deskKey).receiveKey,
+    derivePeerSession(cloud, "cloud", "desk-elsewhere", deskKey).receiveKey,
+    deriveHostSession(cloud, deskKey).c2hKey,
+  ]) expect(() => open(key, 1, ciphertext)).toThrow();
+  expect(() => open(incoming.receiveKey, 2, ciphertext)).toThrow();
 });

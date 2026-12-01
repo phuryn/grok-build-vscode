@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostMsg } from "../src/protocol";
 import { pathsEqual } from "../src/worktree";
 import { REMOTE_PROTO_VERSION, type E2eAccept, type SealedHostMsg } from "../src/remote-frames";
-import { open, seal } from "../src/remote-e2e";
+import { createKeyPair, open, seal } from "../src/remote-e2e";
+import { AgentMessageInbox } from "../src/agent-message-inbox";
+import { AgentPeerMessaging } from "../src/agent-peer-messaging";
+import { AgentSessionDirectory } from "../src/agent-session-directory";
 import vectors from "./fixtures/e2e-v1-vectors.json";
 
 const wsMock = vi.hoisted(() => {
@@ -63,6 +66,58 @@ function makeUplink(overrides: Partial<ConstructorParameters<typeof RemoteUplink
 
 describe("RemoteUplink client identity and targeted sends", () => {
   beforeEach(() => { wsMock.sockets.length = 0; });
+
+  it("keeps agent tools local until this particular socket delivers a peer roster", async () => {
+    vi.useFakeTimers();
+    const sender = { agentMessages: new AgentMessageInbox() };
+    const recipient = { agentMessages: new AgentMessageInbox() };
+    const directory = new AgentSessionDirectory<typeof sender>();
+    const live = () => directory.list([
+      { session: sender, sessionId: "sender", harness: "Codex", projectCwd: "/work/app", waiting: false },
+      { session: recipient, sessionId: "recipient", harness: "Claude Code", projectCwd: "/work/app", waiting: false },
+    ], "Desk");
+    const ingress = vi.fn();
+    const onClientMessage = vi.fn();
+    const uplink = makeUplink({ onPeerRequest: ingress, onClientMessage });
+    const messaging = new AgentPeerMessaging(live, () => uplink.peerConnection, vi.fn());
+    try {
+      uplink.start();
+      const ws = wsMock.sockets[0];
+      ws.emit("open");
+      ws.emit("message", JSON.stringify({ t: "self", deviceId: "desk" }));
+      ws.emit("message", JSON.stringify({ t: "future-unknown" }));
+      const hello = JSON.parse(ws.sent[0]);
+      expect(hello).toMatchObject({ t: "hello", proto: REMOTE_PROTO_VERSION, peerKey: expect.stringMatching(/^[\w-]{87}$/) });
+      expect(await uplink.peerConnection!.request("cloud", { type: "list_sessions" }, 100)).toEqual({ kind: "unavailable" });
+      expect(JSON.parse((await messaging.call(sender, "list_sessions", {})).text)).toEqual(live().map(entry => entry.row));
+      expect((await messaging.call(sender, "send_message", { handle: live()[1].row.handle, text: "Local message" })).text)
+        .toMatch(/^queued:/);
+      expect(recipient.agentMessages.takeReady(false)?.text).toBe("Local message");
+      expect(ws.sent).toHaveLength(1);
+      expect(ingress).not.toHaveBeenCalled();
+      expect(onClientMessage).not.toHaveBeenCalled();
+
+      const key = createKeyPair().getPublicKey("base64url", "uncompressed");
+      ws.emit("message", JSON.stringify({ t: "peer-roster", peers: [{ deviceId: "cloud", name: "Cloud", key }] }));
+      const routed = uplink.peerConnection!.request("cloud", { type: "list_sessions" }, 5_000);
+      const frame = JSON.parse(ws.sent.at(-1));
+      expect(frame).toMatchObject({ t: "peer-send", to: "cloud", id: expect.any(String), envelope: expect.any(String) });
+      ws.emit("message", JSON.stringify({ t: "peer-unavailable", id: frame.id }));
+      expect(await routed).toEqual({ kind: "unavailable" });
+
+      ws.emit("close", 1006);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const next = wsMock.sockets[1];
+      next.emit("open");
+      next.emit("message", JSON.stringify({ t: "self", deviceId: "desk" }));
+      expect(JSON.parse(next.sent[0]).peerKey).not.toBe(hello.peerKey);
+      expect(await uplink.peerConnection!.request("cloud", { type: "list_sessions" }, 100)).toEqual({ kind: "unavailable" });
+      expect(next.sent).toHaveLength(1);
+    } finally {
+      uplink.dispose();
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps identity and viewer presence host-local while preserving reconnect rosters", () => {
     vi.useFakeTimers();
