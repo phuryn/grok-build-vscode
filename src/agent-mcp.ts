@@ -1,0 +1,188 @@
+/**
+ * AFK Pilot's stdio MCP server.
+ *
+ * A standalone script (`out/agent-mcp.js`), started by the agent's CLI from the
+ * `mcpServers` entry the host adds to every conversation it starts. It holds no
+ * state and reads no files: it answers the MCP handshake and the tool list
+ * itself, and forwards each `tools/call` to the host that started the
+ * conversation, over loopback HTTP with the per-conversation token in its
+ * environment (src/agent-bridge.ts).
+ *
+ * No dependencies beyond Node's own modules: it runs under whatever Node the
+ * host runs under (`ELECTRON_RUN_AS_NODE`), from the packaged `out/` folder.
+ */
+
+import * as http from "node:http";
+import * as path from "node:path";
+import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, type AgentToolReply } from "./agent-tools";
+import type { AcpMcpStdioServer } from "./mcp-connectors";
+
+export const AGENT_URL_ENV = "AFKPILOT_MCP_URL";
+export const AGENT_TOKEN_ENV = "AFKPILOT_MCP_TOKEN";
+
+export function agentMcpEntry(url: string, token: string): AcpMcpStdioServer {
+  return {
+    name: AGENT_MCP_SERVER_NAME,
+    command: process.execPath,
+    args: [path.join(__dirname, "agent-mcp.js")],
+    env: [
+      { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+      { name: AGENT_URL_ENV, value: url },
+      { name: AGENT_TOKEN_ENV, value: token },
+    ],
+  };
+}
+
+/** Protocol revisions this server speaks. It answers with the client's own
+ *  revision when it is one of these, else the oldest, which every client reads. */
+const PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18"];
+
+interface JsonRpcMessage {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+export type AgentToolCaller = (name: string, args: unknown) => Promise<AgentToolReply>;
+
+/**
+ * Answer one JSON-RPC message. Returns the response to write, or undefined for
+ * a notification. Exported so the protocol is tested without a process.
+ */
+export async function handleAgentMcpMessage(
+  message: JsonRpcMessage,
+  callTool: AgentToolCaller,
+): Promise<Record<string, unknown> | undefined> {
+  if (!message || typeof message !== "object" || Array.isArray(message) || message.jsonrpc !== "2.0") {
+    return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
+  }
+  const { id, method } = message;
+  // A message without an id is a notification: never answered.
+  if (id === undefined || id === null) return undefined;
+  const result = (value: unknown) => ({ jsonrpc: "2.0", id, result: value });
+  const error = (code: number, text: string) => ({ jsonrpc: "2.0", id, error: { code, message: text } });
+
+  if (method === "initialize") {
+    const asked = message.params?.protocolVersion;
+    return result({
+      protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
+      capabilities: { tools: {} },
+      serverInfo: { name: AGENT_MCP_SERVER_NAME, version: "1" },
+      instructions: "Use list_sessions to find live AFK Pilot conversations on this host. Use send_message to request a handoff. The person using the recipient conversation decides whether to run it.",
+    });
+  }
+  if (method === "ping") return result({});
+  if (method === "tools/list") return result({ tools: AGENT_TOOLS });
+  if (method === "tools/call") {
+    const name = message.params?.name;
+    if (typeof name !== "string") return error(-32602, "tools/call needs a tool name");
+    let reply: AgentToolReply;
+    try {
+      reply = await callTool(name, message.params?.arguments);
+    } catch {
+      reply = { text: "unavailable", isError: true };
+    }
+    return result({ content: [{ type: "text", text: reply.text }], ...(reply.isError ? { isError: true } : {}) });
+  }
+  if (method === "resources/list") return result({ resources: [] });
+  if (method === "prompts/list") return result({ prompts: [] });
+  return error(-32601, `Method not found: ${String(method)}`);
+}
+
+/** POST one tool call to the host. */
+export function hostToolCaller(url: string, token: string): AgentToolCaller {
+  return (name, args) =>
+    new Promise<AgentToolReply>((resolve, reject) => {
+      const body = JSON.stringify({ name, arguments: args ?? {} });
+      const req = http.request(
+        url,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "content-length": Buffer.byteLength(body),
+            authorization: `Bearer ${token}`,
+          },
+          timeout: 30_000,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("error", reject);
+          res.on("end", () => {
+            const raw = Buffer.concat(chunks).toString("utf8");
+            if (res.statusCode !== 200) {
+              reject(new Error(`host answered ${res.statusCode}`));
+              return;
+            }
+            try {
+              const parsed = JSON.parse(raw) as AgentToolReply;
+              resolve({ text: String(parsed.text ?? ""), ...(parsed.isError ? { isError: true } : {}) });
+            } catch {
+              reject(new Error("host sent an unreadable answer"));
+            }
+          });
+        },
+      );
+      req.on("timeout", () => req.destroy(new Error("host did not answer in 30 seconds")));
+      req.on("error", reject);
+      req.end(body);
+    });
+}
+
+/** Serve MCP over newline-delimited JSON on the given streams. */
+export function serveAgentMcp(
+  input: NodeJS.ReadableStream,
+  output: NodeJS.WritableStream,
+  callTool: AgentToolCaller,
+): Promise<void> {
+  let buffer = "";
+  // Answers are written in arrival order even when a later call returns first.
+  let chain: Promise<void> = Promise.resolve();
+  const onLine = (line: string): void => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let message: JsonRpcMessage;
+    try {
+      message = JSON.parse(trimmed) as JsonRpcMessage;
+    } catch {
+      output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
+      return;
+    }
+    const pending = handleAgentMcpMessage(message, callTool);
+    chain = chain.then(async () => {
+      const response = await pending;
+      if (response) output.write(`${JSON.stringify(response)}\n`);
+    });
+  };
+  input.setEncoding("utf8");
+  input.on("data", (chunk: string) => {
+    buffer += chunk;
+    let at = buffer.indexOf("\n");
+    while (at >= 0) {
+      onLine(buffer.slice(0, at));
+      buffer = buffer.slice(at + 1);
+      at = buffer.indexOf("\n");
+    }
+  });
+  return new Promise((resolve, reject) => {
+    input.once("error", reject);
+    input.once("end", () => {
+      if (buffer) onLine(buffer);
+      void chain.then(resolve, reject);
+    });
+  });
+}
+
+if (require.main === module) {
+  const url = process.env[AGENT_URL_ENV];
+  const token = process.env[AGENT_TOKEN_ENV];
+  const caller: AgentToolCaller = url && token
+    ? hostToolCaller(url, token)
+    : async () => ({ text: "unavailable", isError: true });
+  void serveAgentMcp(process.stdin, process.stdout, caller).then(
+    () => process.stdout.write("", () => process.exit(0)),
+    () => process.exit(1),
+  );
+}

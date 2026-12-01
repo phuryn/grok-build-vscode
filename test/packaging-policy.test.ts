@@ -14,6 +14,15 @@ function read(rel: string): string {
   return fs.readFileSync(path.join(root, rel), "utf8");
 }
 
+it("includes the standalone AFK Pilot MCP entry and its tool definitions on both hosts", () => {
+  const vsix = read(".vscodeignore");
+  const desktop = read("electron-builder.yml");
+  expect(vsix).toMatch(/^!out\/\*\.js$/m);
+  expect(desktop).toMatch(/^\s*- out\/\*\*\/\*$/m);
+  expect(vsix).not.toMatch(/^out\/agent-(mcp|tools)\.js$/m);
+  expect(desktop).not.toMatch(/^\s*- "!out\/agent-(mcp|tools)\.js"$/m);
+});
+
 describe("marketplace vs GitHub README", () => {
   const github = read("README.md");
   const marketplace = read("README.marketplace.md");

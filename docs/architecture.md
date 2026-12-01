@@ -502,6 +502,26 @@ Clicking a session that *isn't* live (cold — it was reaped, or predates this
 window) loads it from its provider's history into a fresh pool member instead
 (`openSession`).
 
+### Messages between live conversations
+
+AFK Pilot supplies a stdio MCP server to Grok, Codex and Claude. Its two tools,
+`list_sessions` and `send_message`, call a loopback listener with a capability
+bound to the sender's live client. The directory uses the host's session pool
+and includes other harnesses as targets. Session handles are opaque and issued
+by the current host.
+
+The recipient's transcript shows the sender and text with **Run message** and
+**Dismiss**. The host keeps up to five pending or approved messages per
+conversation and removes the oldest pending card when space is needed.
+A `send_message` receipt checks whether its card is still waiting for approval.
+Pending and approved messages live in host memory for the recipient's client
+lifetime. The conversation UI snapshot restores pending cards on phone reconnect.
+
+Run message admits one plain-text turn when the recipient is ready. Approved
+messages run in approval order ahead of queued composer sends. The prompt
+includes the sender's handle for a reply. Both phone actions require a
+session binding and the same full remote tier as permission answers.
+
 In VS Code and its forks, Projects offers **Open to the side**, Ctrl/Cmd-click,
 and middle-click. `openEditorConversation` opens beside the active editor group
 or reveals the tab already showing that conversation. `grok.openConversationIn`

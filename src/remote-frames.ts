@@ -1,4 +1,5 @@
 import { isInternalProvider } from "./acp-backend";
+import { isAgentMessageId } from "./agent-tools";
 import { isModelPinId } from "./model-pins";
 import { isModeId } from "./mode-prefs";
 import { isPastedText, isPasteTextId } from "./chips";
@@ -497,6 +498,9 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       }
       return { type: "steerSend", text: value.text, chips, ...fromQueue };
     }
+    case "runAgentMessage":
+    case "dismissAgentMessage":
+      return isAgentMessageId(value.id) ? { type: value.type, id: value.id } : null;
     case "exitPlanAnswer": {
       const validRequestId = typeof value.requestId === "string" || typeof value.requestId === "number";
       if (

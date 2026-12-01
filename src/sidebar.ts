@@ -39,6 +39,12 @@ import { MISSING_PROVIDER_CONFIG_STAMP, resolveProviderConfigFile, writeProvider
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRequest, QuestionRequest } from "./acp";
+import { AgentBridge } from "./agent-bridge";
+import { agentMcpEntry } from "./agent-mcp";
+import { agentMessageInboxFrame, agentMessagePrompt } from "./agent-message-inbox";
+import { callAgentMessagingTool } from "./agent-message-service";
+import { AgentSessionDirectory, type AgentSessionCandidate } from "./agent-session-directory";
+import { isAgentMessageId, supportsAgentMessagingMcp } from "./agent-tools";
 import type { AcpProvider, BackendSessionListEntry } from "./acp-backend";
 import { usesAdapterHistory, isInternalProvider, INTERNAL_PROVIDERS, supportsSessionDeletion, supportsHistoryDeletion, supportsModeSwitching, supportsAutoAccept, supportsClientMcpServers, usesPerCallContextOccupancy, supportsFork } from "./acp-backend";
 import { CODEX_ACP_ADAPTER_VERSION, CodexBackend, isCodexCredentialError } from "./codex-backend";
@@ -944,6 +950,8 @@ export class GrokSidebar {
    * (switch-away of an empty one, delete, logout, reap, teardown).
    */
   private pool = new Set<Session>();
+  private readonly agentSessionDirectory = new AgentSessionDirectory<Session>();
+  private agentBridge?: AgentBridge<{ session: Session; client: AcpClient; gen: number }>;
   /**
    * Cache of parsed session metadata for the history popover, keyed by session id. Each value
    * remembers the `summary.json` mtime it was read at, so a cheap `indexSessions` stat pass can
@@ -4824,7 +4832,7 @@ export class GrokSidebar {
   private static readonly EDITOR_CHAT_TYPES = new Set<WebviewMsg["type"]>([
     "resumeSession", "newSession", "newWorktreeSession", "applyWorktree", "removeWorktree",
     "send", "queueSend", "dequeueSend", "clearQueuedSends", "steerSend", "cancel",
-    "permissionAnswer", "questionAnswer", "questionCancel", "exitPlanAnswer", "uiConfirmAnswer",
+    "permissionAnswer", "runAgentMessage", "dismissAgentMessage", "questionAnswer", "questionCancel", "exitPlanAnswer", "uiConfirmAnswer",
     "setContextWindow", "refreshContextDetails", "refreshSubscriptionUsage",
     "setModel", "setEffort", "pickModel", "toggleModelPin", "setMode", "setDeepSeekHarness",
     "removeChip", "toggleChip", "pickFile", "dropFile", "pasteImage", "uploadFile", "pasteText",
@@ -5205,7 +5213,7 @@ export class GrokSidebar {
       this.reportRequester(requester, "error", this.l10n("Could not continue this chat on the selected provider."));
     } finally {
       session.forkInFlight = false;
-      if (session.queuedSends.length) void this.maybeFlushQueuedSends(session);
+      if (session.queuedSends.length || session.agentMessages.hasApproved) void this.maybeFlushQueuedSends(session);
       if (file && !Object.values(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})).some(meta => meta.continuationFile === file)) {
         await this.removeHandoffFile(file);
       }
@@ -6721,6 +6729,10 @@ Only continue if you trust this code.`,
   }
 
   private async maybeFlushQueuedSends(session: Session): Promise<void> {
+    if (session.agentMessages.hasApproved) {
+      await this.maybeRunAgentMessage(session);
+      return;
+    }
     const combined = this.queuedSendReadyText(session);
     if (combined === undefined) return;
     if (session.queuedSendCommit) return;
@@ -6743,6 +6755,34 @@ Only continue if you trust this code.`,
     } finally {
       finishQueuedSendCommit(session, claim, false);
     }
+  }
+
+  private async maybeRunAgentMessage(session: Session): Promise<void> {
+    if (session.forkInFlight || session.suppressContent || session.replaying ||
+      session.status === "working" || session.status === "needs-you" || turnIsInFlight(session) ||
+      session.pendingPermissions.size || session.pendingQuestions.size || session.pendingExitPlans.size) return;
+    const client = session.client;
+    if (!client || !sessionReadyForPrompt(session)) return;
+    const picking = this.pickerFor(session);
+    const modeChange = session.codexModeChange;
+    if (picking || modeChange) {
+      await Promise.allSettled([picking, modeChange]);
+      if (session.client === client && session.agentMessages.hasApproved) await this.maybeRunAgentMessage(session);
+      return;
+    }
+    if (!this.pool.has(session) || this.continuationMeta(session.activeSessionId)?.continuedIn ||
+      !cwdIsAuthorized(this.sessionCwd(session), this.authorizedSessionCwds(), pathsEqual)) {
+      this.clearAgentMessages(session);
+      return;
+    }
+    await this.withCloudHostWork(async () => {
+      const message = session.agentMessages.takeReady(turnIsInFlight(session));
+      if (!message) return;
+      const text = agentMessagePrompt(message);
+      await this.runPreparedPrompt(session, client, text, [{ type: "text", text }], {
+        origin: "local", agentMessage: true,
+      });
+    });
   }
 
   /**
@@ -7471,7 +7511,7 @@ Only continue if you trust this code.`,
             if (copy) this.restorePersistedDraft(copy, tab ?? requester ?? "local");
           }
         }
-        if (session.queuedSends.length) void this.maybeFlushQueuedSends(session);
+        if (session.queuedSends.length || session.agentMessages.hasApproved) void this.maybeFlushQueuedSends(session);
       }
     }
   }
@@ -12383,6 +12423,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   dispose(): void {
+    this.agentBridge?.dispose();
     this.cancelStarPrompt();
     this.cloudHostUpdate?.dispose();
     void this.host.setContext("grok.composerFocus", false);
@@ -13555,6 +13596,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.queueInFlightPlanCommentsOnExit(session, replacedClient, session.gen);
     }
     const gen = ++session.gen;
+    this.clearAgentMessages(session);
     if (!resumeId || resumeId !== session.activeSessionId) session.agentTitle = undefined;
     // Session objects can be reused for load/restart. Their grants cannot.
     session.allowedCommandPrograms.clear();
@@ -13858,7 +13900,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.agyMeter = { binary: cliPath, signal: runSignal, meter: new AgyUsageMeter(cliPath, env, runSignal) };
     }
     let agyAuthenticated = agyMethod !== "google";
-    const client = new AcpClient({
+    let revokeAgentMcp: (() => void) | undefined;
+    const client: AcpClient = new AcpClient({
       signal: runSignal,
       cliPath,
       cwd,
@@ -13872,7 +13915,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       },
       ...(jsonKey ? { redactInbound: (text: string) => redact(text.split(jsonKey).join("[redacted]")) } : {}),
       timeouts: this.acpClientTimeouts(),
-      mcpServers: (onDispose) => supportsClientMcpServers(session.provider) ? this.hostMcpServersFor(session, onDispose) : [],
+      mcpServers: async (onDispose) => {
+        // A failed load of an unsent continuation can fall back to session/new
+        // on this same client. Its old tool process loses access before reuse.
+        revokeAgentMcp?.();
+        revokeAgentMcp = undefined;
+        const servers = supportsClientMcpServers(session.provider) ? await this.hostMcpServersFor(session, onDispose) : [];
+        if (supportsAgentMessagingMcp(session.provider)) {
+          const own = await this.agentMcpServerFor(session, client, gen, (revoke) => {
+            revokeAgentMcp = revoke;
+            onDispose(revoke);
+          });
+          if (own) servers.push(own);
+        }
+        return servers;
+      },
       ...(agyMethod ? { initializeTimeoutMs: 4_000 } : {}),
       ...(agyMethod && resumeId ? { agyFork: this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.agyForkHandoff !== undefined } : {}),
       ...(handoffFile ? { continuation: true, ...(session.provider === "claude" ? { claudeHandoffDirectory: path.dirname(handoffFile) } : {}) } : {}),
@@ -15643,6 +15700,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "permissionAnswer":
         this.answerPermission(session, msg.requestId, msg.optionId);
         break;
+      case "runAgentMessage":
+      case "dismissAgentMessage": {
+        if (!isAgentMessageId(msg.id)) break;
+        const run = msg.type === "runAgentMessage";
+        const changed = run ? session.agentMessages.approve(msg.id) : session.agentMessages.dismiss(msg.id);
+        this.emit(session, agentMessageInboxFrame(session));
+        if (run && changed) void this.maybeFlushQueuedSends(session);
+        break;
+      }
       case "exitPlanAnswer":
         this.handleExitPlan(msg.requestId, msg.verdict, msg.comment, session);
         break;
@@ -17381,6 +17447,54 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (session.provider === "grok") parts.push(this.grokMcpReserved);
     return mergeReserved(...parts);
+  }
+
+  private async agentMcpServerFor(session: Session, client: AcpClient, gen: number, onDispose: (dispose: () => void) => void) {
+    try {
+      this.agentBridge ??= new AgentBridge(
+        (owner, name, args) => {
+          if (owner.session.client !== owner.client || owner.session.gen !== owner.gen) {
+            return { text: "unavailable", isError: true };
+          }
+          return callAgentMessagingTool(this.liveAgentSessions(), owner.session, name, args,
+            (target) => this.emit(target, agentMessageInboxFrame(target)));
+        },
+        (line) => this.host.appendLine(line),
+      );
+      const url = await this.agentBridge.url();
+      if (session.client !== client || session.gen !== gen) return undefined;
+      const lease = this.agentBridge.register({ session, client, gen });
+      onDispose(lease.revoke);
+      return agentMcpEntry(url, lease.token);
+    } catch (error) {
+      this.host.appendLine(`[agent tools] unavailable: ${errorDetail(error)}`);
+      return undefined;
+    }
+  }
+
+  private liveAgentSessions() {
+    const authorized = this.authorizedSessionCwds();
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const candidates: AgentSessionCandidate<Session>[] = [];
+    for (const session of this.pool) {
+      const id = session.activeSessionId;
+      if (!id || !sessionReadyForPrompt(session) || session.client?.sessionId !== id) continue;
+      const cwd = this.sessionCwd(session);
+      if (!cwdIsAuthorized(cwd, authorized, pathsEqual)) continue;
+      const project = this.resolveLocalRepoTarget(cwd);
+      candidates.push({
+        session, sessionId: id,
+        title: overrides[id]?.customName?.trim() || session.agentTitle || overrides[id]?.autoName,
+        harness: providerDisplayName(session.provider),
+        projectCwd: project?.cwd ?? cwd,
+        projectLabel: project?.label,
+        readOnly: !!overrides[id]?.continuedIn,
+        turnToken: session.turnToken,
+        waiting: session.status === "needs-you" || !!(
+          session.pendingPermissions.size || session.pendingQuestions.size || session.pendingExitPlans.size),
+      });
+    }
+    return this.agentSessionDirectory.list(candidates, deviceDisplayName(os.hostname(), process.platform, os.release()));
   }
 
   private async hostMcpServersFor(session: Session, onDispose: (dispose: () => void) => void) {
@@ -21745,11 +21859,28 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // carries each path so live and restored history can render a thumbnail;
     // a missing/expired source simply falls back to the image tag.
 
+    const authored = session.provider === "agy" || session.provider === "deepseek"
+      ? contributions?.map(item => item.text) ?? [text] : undefined;
+    await this.runPreparedPrompt(session, client, text, promptBlocks, {
+      origin, chips, slashCommand, authored, pastedText, submissionId, onStarted, editorSend,
+    });
+  }
+
+  private async runPreparedPrompt(
+    session: Session, client: AcpClient, text: string, promptBlocks: Parameters<AcpClient["prompt"]>[0],
+    {
+      origin, chips = [], slashCommand, authored, pastedText = "", submissionId, onStarted, editorSend, agentMessage,
+    }: {
+      origin: MsgOrigin; chips?: FileChip[]; slashCommand?: string | null; authored?: readonly string[];
+      pastedText?: string; submissionId?: string; onStarted?: () => void; editorSend?: boolean; agentMessage?: true;
+    },
+  ): Promise<void> {
+    const gen = session.gen;
     const isFirstSend = !session.hasHistory;
     session.hasHistory = true;
     if (isFirstSend) {
       // A routine's agent is the routine's, never the project's next New chat.
-      if (!session.fromRoutine) {
+      if (!session.fromRoutine && !agentMessage) {
         void this.rememberProjectProvider(
           this.sessionCwd(session),
           session.provider,
@@ -21769,7 +21900,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Image-only first message: leave the title source empty so grok's own
       // generated summary shows through, instead of pinning a permanent
       // "[Image #1]" customName over every screenshot-first session.
-      session.firstUserMessageForTitle = text;
+      if (!agentMessage) session.firstUserMessageForTitle = text;
       // One `session_start` per session, on the first real user message.
       this.reportSessionStart(session, origin);
     }
@@ -21793,7 +21924,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // The send IS the activity — the rail should not wait ~2s for the CLI to
     // write a transcript before admitting you are working in this conversation.
     this.noteSessionActivity(session, true);
-    this.maybeAskToAddProject(session);
+    if (!agentMessage) this.maybeAskToAddProject(session);
 
     try {
       session.adapterCompactThisTurn = false;
@@ -21809,8 +21940,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           this.rememberAdapterContext(session, { compacted: true });
         }
       }
-      const authored = session.provider === "agy" || session.provider === "deepseek"
-        ? contributions?.map(item => item.text) ?? [text] : undefined;
       const meta = await this.promptWithHandoff(session, client, promptBlocks, authored, pastedText);
       if (gen !== session.gen) {
         this.emitAbandonedSend(session);
@@ -21820,7 +21949,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // would end a turn that is no longer ours.
       if (!endTurn(session, turn)) return;
       const compacted = slashCommand === "compact";
-      if (!compacted && !editorSend) this.scheduleStarPrompt(session, turn, client);
+      if (!compacted && !editorSend && !agentMessage) this.scheduleStarPrompt(session, turn, client);
       const end: Extract<HostMsg, { type: "agentEnd" }> = {
         type: "agentEnd",
         meta,
@@ -21898,9 +22027,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // An expired-token error wedges only THIS long-lived process (the CLI shares
       // ~/.grok/auth.json across the pool + sibling `grok login`); transparently
       // reload the process and resend before surfacing the error (see method doc).
-      const recovered = pastedText
+      // One approval admits one handoff attempt, even if its prompt fails.
+      const recovered = !agentMessage && (pastedText
         ? await this.recoverAuthAndResend(session, e, text, sentChips, promptBlocks, pastedText)
-        : await this.recoverAuthAndResend(session, e, text, sentChips, promptBlocks);
+        : await this.recoverAuthAndResend(session, e, text, sentChips, promptBlocks));
       if (recovered) return;
       // Recovery declined (already retried this streak, or not auth-shaped):
       // promptErrorText keeps the copy consistent — the entitlement notice for
@@ -22535,6 +22665,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  the mode picker on reconnect. */
   private static readonly TRANSIENT_TYPES = new Set([
     "startupStatus",
+    "agentMessageInbox",
     // A start's guess at its model; the `session` frame that follows is the record.
     "sessionTarget",
     "sessionGoal",
@@ -24046,6 +24177,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const client = session.client;
     if (session.startup) this.setStartupStage(session, null);
     session.gen++;
+    this.clearAgentMessages(session);
     this.clearPendingHumanRequests(session);
     this.drainPendingConfirms(session);
     session.client = undefined;
@@ -24068,6 +24200,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       } catch { /* teardown is not worth failing over */ }
     }
     return client;
+  }
+
+  private clearAgentMessages(session: Session): void {
+    if (session.agentMessages.clear()) this.emit(session, agentMessageInboxFrame(session));
   }
 
   /** Tear down one session's live process and drop it from the pool. Bumps its

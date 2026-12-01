@@ -5332,6 +5332,13 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 }
 .card-actions button.danger.arming { pointer-events: none; }
 .card-actions button:disabled { opacity: 0.4; cursor: default; }
+.agent-message-card .card-title,
+.agent-message-text { overflow-wrap: anywhere; }
+.agent-message-text {
+  white-space: pre-wrap;
+  max-height: min(14rem, 40vh);
+  overflow: auto;
+}
 .card.resolved { opacity: 0.5; border-left-color: var(--vscode-editorWidget-border); }
 
 /* ---- resolved (minimized) permission card ---- */
@@ -6536,6 +6543,7 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
   .card button.question-option { padding: 12px 14px; }
   .card .question-option-desc { font-size: 13px; }
   .card-actions button { padding: 13px 14px; font-size: 14px; }
+  .agent-message-card .card-actions button { min-height: 44px; }
   .card-actions button.danger { margin-top: 16px; }
 }
 

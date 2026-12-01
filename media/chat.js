@@ -11305,7 +11305,7 @@
     "userMessage", "agentStart", "turnDiffBaseline", "thoughtChunk", "messageChunk", "media",
     "forkPointsCleared",
     "userMessageChunk", "historyBatch", "toolCall", "toolCallUpdate",
-    "permissionRequest", "permissionOptions", "permissionResolved",
+    "permissionRequest", "permissionOptions", "permissionResolved", "agentMessageInbox",
     "exitPlanRequest", "planResolved", "questionRequest", "questionResolved", "planNotice",
     "subscriptionUsage",
     "autoCompactNotice", "planBlocked", "promptComplete", "commandOutput",
@@ -18449,6 +18449,44 @@ ${fullText}`
     }
   }
 
+  function renderAgentMessageInbox(cards) {
+    const pending = new Map((cards || []).map((card) => [card.id, card]));
+    for (const el of messagesEl.querySelectorAll(".agent-message-card")) {
+      if (isPendingClearNode(el)) continue;
+      if (!pending.delete(el.dataset.messageId)) el.remove();
+    }
+    for (const card of pending.values()) {
+      const el = document.createElement("div");
+      el.className = "card agent-message-card";
+      el.dataset.messageId = card.id;
+      const title = document.createElement("div");
+      title.className = "card-title";
+      title.textContent = l10n("From {0} · {1} · {2}", card.harness, card.title, card.machine);
+      const text = document.createElement("div");
+      text.className = "agent-message-text";
+      text.textContent = card.text;
+      const actions = document.createElement("div");
+      actions.className = "card-actions";
+      for (const [type, label] of [
+        ["runAgentMessage", l10n("Run message")],
+        ["dismissAgentMessage", l10n("Dismiss")],
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        if (type === "runAgentMessage") button.className = "primary";
+        button.onclick = () => {
+          if (state.sessionSuperseded || isPendingClearNode(el)) return;
+          vscode.postMessage({ type, id: card.id });
+        };
+        actions.appendChild(button);
+      }
+      el.append(title, text, actions);
+      appendTranscriptChild(el);
+    }
+    if (pending.size) scrollToBottom();
+  }
+
   function addPermissionCard(req) {
     clearWelcome();
     hideGrokking();
@@ -23818,6 +23856,9 @@ ${fullText}`
         state.busy = false;
         state.busyLocked = false; // a dead process ends any startup lock too
         updateSendButton();
+        break;
+      case "agentMessageInbox":
+        renderAgentMessageInbox(msg.cards);
         break;
       case "queuedSends":
         // Snapshot of the focused session's host-owned send queue — replayed on

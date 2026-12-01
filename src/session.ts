@@ -1,4 +1,5 @@
 import { AcpClient } from "./acp";
+import { AgentMessageInbox, agentMessageInboxFrame } from "./agent-message-inbox";
 import { agyWindowsForModel } from "./agy-usage";
 import type { HostMsg } from "./protocol";
 import type { FileChip } from "./chips";
@@ -448,6 +449,7 @@ export class Session {
    * snapshots, so it survives focus switches and flushes even while backgrounded.
    */
   queuedSends: QueuedSendEntry[] = [];
+  readonly agentMessages = new AgentMessageInbox();
 
   /**
    * Remote-only dequeue handshake. While set, the host has asked the owning
@@ -809,6 +811,8 @@ export function sessionUiSnapshot(
   }
   messages.push({ type: "chips", chips });
   messages.push(queuedSendsMessage(session.queuedSends));
+  // Only a waiting card needs replaying: the focus switch has just cleared the transcript.
+  if (session.agentMessages.snapshot().length) messages.push(agentMessageInboxFrame(session));
   return messages;
 }
 

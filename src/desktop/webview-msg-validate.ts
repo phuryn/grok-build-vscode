@@ -1,4 +1,5 @@
 import { isModeId } from "../mode-prefs";
+import { isAgentMessageId } from "../agent-tools";
 import { isAutoCompactPreset } from "../auto-compact";
 import { isPastedText, isPasteTextId } from "../chips";
 
@@ -315,6 +316,10 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "permissionAnswer":
       if (!isStringOrNumber(raw.requestId) || !isString(raw.optionId)) return null;
       break;
+    case "runAgentMessage":
+    case "dismissAgentMessage":
+      if (!isAgentMessageId(raw.id)) return null;
+      return { type: type === "runAgentMessage" ? type : "dismissAgentMessage", id: raw.id };
     case "exitPlanAnswer":
       if (!isStringOrNumber(raw.requestId)) return null;
       if (raw.verdict !== "approved" && raw.verdict !== "abandoned" && raw.verdict !== "rejected") {

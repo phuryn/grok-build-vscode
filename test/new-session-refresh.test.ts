@@ -76,8 +76,9 @@ describe("turn end refreshes the project preview", () => {
   });
 
   it("stamps ordering optimistically before prompt and reasserts it at turn end", () => {
-    // handleSend is now an admission wrapper; the turn body it runs is here.
-    const start = src.indexOf("private async handleAdmittedSend(");
+    // handleSend is an admission wrapper; the turn body every send runs (a typed
+    // prompt and an approved agent message alike) is runPreparedPrompt.
+    const start = src.indexOf("private async runPreparedPrompt(");
     expect(start).toBeGreaterThan(-1);
     const body = src.slice(start, src.indexOf("\n  private ", start + 1));
     // The prompt goes through promptWithHandoff, which adds a continuation's first-prompt handoff.

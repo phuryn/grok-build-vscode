@@ -414,6 +414,8 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   retryProviderSession: "propose",
   // approvals + destructive + host-CLI mutations (full only)
   permissionAnswer: "full",
+  runAgentMessage: "full",
+  dismissAgentMessage: "full",
   // Headless CLI updates: progress and results travel in providerState, so a
   // phone can finish the action without a host modal or terminal.
   updateCodex: "full",
@@ -677,6 +679,8 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   refreshProviders: false,
   retryProviderSession: true,
   permissionAnswer: true,
+  runAgentMessage: true,
+  dismissAgentMessage: true,
   exitPlanAnswer: true,
   logout: false,
   deleteSession: false,
@@ -1173,6 +1177,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   repos: "mirror",
   sessionDot: "mirror",
   queuedSends: "mirror",
+  agentMessageInbox: "mirror",
   submitQueuedSend: "mirror",
   steerUnavailable: "mirror",
   feedbackAvailability: "mirror",
@@ -1366,6 +1371,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   uiConfirmRequest: "scope",
   uiConfirmResolved: "scope",
   queuedSends: "scope",
+  agentMessageInbox: "scope",
   submitQueuedSend: "scope",
   steerUnavailable: "scope",
   feedbackAvailability: "scope",
