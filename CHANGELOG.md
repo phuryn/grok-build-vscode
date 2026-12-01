@@ -4,12 +4,12 @@
 
 ### Added
 
-- **Agents can message your other live conversations.** A Grok, Codex, Claude Code, Antigravity or DeepSeek chat's agent can list the conversations open in the same VS Code window, desktop app or cloud machine, and send one a message. The message runs there as that chat's next turn, after anything you queued. The receiving agent is told another agent wrote it, not you, and that chat's own mode and permission prompts decide what it may do. After three agent messages in a row with nothing from you, the next waits until you press **Run message** or **Dismiss**. Muse Code chats can receive messages but not send them.
-- **A message between conversations shows as one closed row**: "Messaged …" in the sender's chat and "Received a message from …" in the receiver's, with the agent's logo and the conversation's name. Click it to read the message and whether it ran. A clock marks a message waiting for someone to press Run message, and a red ✕ one that was not delivered.
+- **Agents can message your other live conversations.** A Grok, Codex, Claude Code, Antigravity or DeepSeek chat's agent can list your live conversations in the same VS Code window, desktop app or cloud machine, and send one a message. The message runs there as that chat's next turn, after anything you queued. The receiving agent is told another agent wrote it, not you, and that chat's own mode and permission prompts decide what it may do. After three agent messages in a row with nothing from you, the next waits until you press **Run message** or **Dismiss**. Muse Code chats can receive messages but not send them.
+- **A message between conversations shows as one closed row**: "Messaged …" in the sender's chat and "Received a message from …" in the receiver's, with the agent's logo and the conversation's name. Click it to read the message; the sender's row also says whether it was queued, is waiting for Run message, or was not delivered. A clock marks a message waiting for someone to press Run message, and a red ✕ one that was not delivered.
 
 ### Fixed
 
-- **Unsent text survives VS Code restarting its extension host (#239).** When VS Code restarted a stuck extension host and rebuilt the chat panel, the message you were typing was gone. It now comes back in the same conversation. Attachments are not kept.
+- **Unsent text survives VS Code restarting its extension host (#239).** When VS Code restarted a stuck extension host and rebuilt the chat panel, the message you were typing was gone. It now comes back when the rebuilt panel opens that conversation again, for the last ten conversations with unsent text. Attachments are not kept.
 
 ## 4.17.24 — 2026-12-01
 

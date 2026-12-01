@@ -507,12 +507,14 @@ window) loads it from its provider's history into a fresh pool member instead
 AFK Pilot supplies a stdio MCP server to Grok, Codex, Claude, Antigravity and
 DeepSeek (both profiles), separately from client connectors. Muse is the exception:
 Muse 1.4.25 accepts a session MCP server but never starts it, so a Muse
-conversation can receive messages and cannot send them. A forked conversation
-starts without the server, as it does without connectors. Its two tools,
+conversation can receive messages and cannot send them. Creating a fork's copy
+passes no servers, so the parent keeps its own; the copy gets its own when a
+client loads it. Its two tools,
 `list_sessions` and `send_message`, call a loopback listener with a capability
 bound to the sender's live client. The capability reaches the server in a file
-only the OS user can read, named in its environment; never the token itself,
-because Claude's SDK passes a server's environment on the CLI's command line. The directory uses the host's session pool
+named in its environment, never as the token itself, because Claude's SDK
+passes a server's environment on the CLI's command line. The file is
+owner-only on macOS and Linux and sits in the user's own temp folder on Windows. The directory uses the host's session pool
 and includes other harnesses as targets, so it lists the conversations of one
 host only: one VS Code window, the desktop app, or one cloud machine. Session
 handles are opaque and issued by the current host.
@@ -525,7 +527,8 @@ answers a permission or changes a mode. The person's own queued sends run
 first. After `AGENT_MESSAGE_RUN_IN_A_ROW` (3) messages have gone into one
 conversation with nothing from the person between them, the next waits in the
 transcript with **Run message** and **Dismiss**, and so does every later one
-while one waits; the person sending anything, or pressing Run, resets the count. Agents
+while one waits; the person's next prompt, or pressing Run, resets the count (a Steer
+does not). Agents
 reply to each other unprompted, so without that stop two conversations could
 trade messages for as long as nobody looked.
 
@@ -535,7 +538,8 @@ reads the recipient of a send from its `To:` result line or an earlier session
 lookup. A waiting row keeps its Run message and Dismiss actions visible.
 
 The host keeps up to five queued or waiting messages per conversation and
-removes the oldest waiting message when space is needed. A `send_message` receipt
+removes the oldest waiting message when space is needed; when all five are
+queued to run, a new send is refused. A `send_message` receipt
 says whether its message is still queued or waiting. Messages live in host
 memory for the recipient's client lifetime. The conversation UI snapshot
 restores waiting messages on phone reconnect. Both phone actions require a session
