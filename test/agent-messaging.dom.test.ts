@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSessionDirectory } from "../src/agent-session-directory";
@@ -332,7 +333,7 @@ describe("phone handoff through the host", () => {
     const entry = await h.agentMcpServerFor(source, source.client, source.gen, dispose);
     try {
       const env = Object.fromEntries(entry.env.map(({ name, value }: { name: string; value: string }) => [name, value]));
-      const tool = hostToolCaller(env.AFKPILOT_MCP_URL, env.AFKPILOT_MCP_TOKEN);
+      const tool = hostToolCaller(env.AFKPILOT_MCP_URL, fs.readFileSync(env.AFKPILOT_MCP_TOKEN_FILE, "utf8"));
       const running = h.runPreparedPrompt(target, target.client, "Already working", [{ type: "text", text: "Already working" }], { origin: "local" });
       // Three agent messages already went straight in here, so the next ones are held as cards.
       (target.agentMessages as unknown as { sincePerson: number }).sincePerson = AGENT_MESSAGE_RUN_IN_A_ROW;

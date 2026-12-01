@@ -2,14 +2,20 @@
  * The host's loopback endpoint for AFK Pilot tools.
  *
  * One loopback HTTP listener per host process. Each conversation the host
- * starts gets its own random token in its MCP server's environment. The
- * bridge resolves that token to the owning conversation and client lifetime.
+ * starts gets its own random token, written to a file only this OS user can
+ * read; its MCP server's environment names the file, never the token. Claude's
+ * SDK passes a server's whole environment on the CLI's command line, and on
+ * Linux any account can read another's command lines. The bridge resolves the
+ * token to the owning conversation and client lifetime.
  *
  * Bound to 127.0.0.1 on a port the OS picks, started on first use, closed with
  * the host. A token dies with its conversation's CLI.
  */
 
+import * as fs from "node:fs";
 import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { AgentToolReply } from "./agent-tools";
@@ -23,6 +29,7 @@ export class AgentBridge<T> {
   private server?: http.Server;
   private listening?: Promise<string>;
   private readonly owners = new Map<string, T>();
+  private tokenDir?: string;
   private disposed = false;
 
   constructor(
@@ -52,12 +59,24 @@ export class AgentBridge<T> {
     return this.listening;
   }
 
-  /** Mint a token for one conversation. `revoke` forgets it. */
-  register(owner: T): { token: string; revoke: () => void } {
+  /** Mint a token for one conversation and write it to its own private file. `revoke` forgets both. */
+  register(owner: T): { token: string; tokenFile: string; revoke: () => void } {
     if (this.disposed) throw new Error("Tool bridge closed");
     const token = randomBytes(24).toString("hex");
+    // mkdtemp makes the folder owner-only (0700) where modes apply; on Windows
+    // the user's own temp folder is already private to them.
+    if (!this.tokenDir || !fs.existsSync(this.tokenDir)) this.tokenDir = fs.mkdtempSync(path.join(os.tmpdir(), "afkpilot-tools-"));
+    const tokenFile = path.join(this.tokenDir, `${randomBytes(8).toString("hex")}.token`);
+    fs.writeFileSync(tokenFile, token, { mode: 0o600, flag: "wx" });
     this.owners.set(token, owner);
-    return { token, revoke: () => void this.owners.delete(token) };
+    return {
+      token,
+      tokenFile,
+      revoke: () => {
+        this.owners.delete(token);
+        removeQuietly(tokenFile);
+      },
+    };
   }
 
   private ownerFor(header: string | undefined): T | undefined {
@@ -103,10 +122,20 @@ export class AgentBridge<T> {
   dispose(): void {
     this.disposed = true;
     this.owners.clear();
+    if (this.tokenDir) removeQuietly(this.tokenDir);
+    this.tokenDir = undefined;
     this.server?.close();
     this.server?.closeAllConnections();
     this.server = undefined;
     this.listening = undefined;
+  }
+}
+
+function removeQuietly(target: string): void {
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } catch {
+    // A token file that outlives its token is useless: the bridge refuses it.
   }
 }
 

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
 import * as http from "node:http";
+import * as path from "node:path";
 import { PassThrough } from "node:stream";
 import { AGENT_BRIDGE_BODY_MAX, AgentBridge } from "../src/agent-bridge";
 import { agentMcpEntry, handleAgentMcpMessage, hostToolCaller, serveAgentMcp } from "../src/agent-mcp";
@@ -48,14 +50,14 @@ describe("AFK Pilot MCP protocol", () => {
   });
 
   it("uses the bundled runtime and supplies the stdio entry environment", () => {
-    expect(agentMcpEntry("http://127.0.0.1:1234/tool", "example-token")).toEqual({
+    expect(agentMcpEntry("http://127.0.0.1:1234/tool", "/private/example.token")).toEqual({
       name: "afkpilot",
       command: process.execPath,
       args: [expect.stringMatching(/[\\/]agent-mcp\.js$/)],
       env: [
         { name: "ELECTRON_RUN_AS_NODE", value: "1" },
         { name: "AFKPILOT_MCP_URL", value: "http://127.0.0.1:1234/tool" },
-        { name: "AFKPILOT_MCP_TOKEN", value: "example-token" },
+        { name: "AFKPILOT_MCP_TOKEN_FILE", value: "/private/example.token" },
       ],
     });
   });
@@ -94,6 +96,24 @@ describe("loopback tool bridge", () => {
     await expect(hostToolCaller(url, foreign.token)("list_sessions", {})).rejects.toThrow("401");
     a.revoke();
     await expect(hostToolCaller(url, a.token)("list_sessions", {})).rejects.toThrow("401");
+  });
+
+  it("keeps the token out of the server entry: only the path of a private file that revoke removes", async () => {
+    const bridge = start();
+    const url = await bridge.url();
+    const lease = bridge.register("conversation-a");
+    // Some CLIs put a server's whole entry, environment included, on their command line.
+    expect(JSON.stringify(agentMcpEntry(url, lease.tokenFile))).not.toContain(lease.token);
+    expect(fs.readFileSync(lease.tokenFile, "utf8")).toBe(lease.token);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(lease.tokenFile).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(path.dirname(lease.tokenFile)).mode & 0o777).toBe(0o700);
+    }
+    lease.revoke();
+    expect(fs.existsSync(lease.tokenFile)).toBe(false);
+    const other = bridge.register("conversation-b");
+    bridge.dispose();
+    expect(fs.existsSync(path.dirname(other.tokenFile))).toBe(false);
   });
 
   it("rechecks the capability after a slow body and refuses the call if the client exited", async () => {

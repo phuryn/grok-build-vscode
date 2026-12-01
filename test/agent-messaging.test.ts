@@ -31,6 +31,14 @@ it("lists live sessions across harnesses with host labels and opaque, stable han
   expect(directory.list([{ ...candidate, sessionId: "different" }], "Cloud host")[0].row.handle).not.toBe(rows[0].handle);
 });
 
+it("never leaves a space at the end of a cut label, so the receiver still recognizes the message", () => {
+  const title = `${"a".repeat(99)} and more words`;
+  const [{ row }] = new AgentSessionDirectory().list([{
+    session: {}, sessionId: "s", title, harness: "Codex", projectCwd: "/work", projectLabel: "Storefront", waiting: false,
+  }], "Desk");
+  expect(row.title).toBe("a".repeat(99));
+});
+
 describe("message inbox", () => {
   it("only queues approved messages and admits each as its own FIFO turn", () => {
     const inbox = new AgentMessageInbox();

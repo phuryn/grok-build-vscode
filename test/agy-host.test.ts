@@ -726,7 +726,7 @@ describe("Antigravity forks through the host and an ACP subprocess", () => {
       expect(creates[1].params).toEqual({ ...creates[0].params, mcpServers: [] });
       (sidebar as any).agentSessionDirectory = new AgentSessionDirectory();
       const env = Object.fromEntries(creates[0].params.mcpServers[0].env.map(({ name, value }: any) => [name, value]));
-      expect(JSON.parse((await hostToolCaller(env.AFKPILOT_MCP_URL, env.AFKPILOT_MCP_TOKEN)("list_sessions", {})).text)).toEqual(
+      expect(JSON.parse((await hostToolCaller(env.AFKPILOT_MCP_URL, fs.readFileSync(env.AFKPILOT_MCP_TOKEN_FILE, "utf8"))("list_sessions", {})).text)).toEqual(
         expect.arrayContaining([expect.objectContaining({ title: "Source" })]));
       await sidebar.handleSend("Parent still works", false, parent, "local");
       expect(promptRequests(parentId)).toHaveLength(3);

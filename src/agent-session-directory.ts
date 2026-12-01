@@ -28,7 +28,9 @@ function cleanLabel(value: string | undefined, fallback: string): string {
   // Titles and project labels can come from the provider or the user. Reject
   // path-shaped labels, including paths embedded in otherwise readable titles.
   if (!text || /[a-z]:[\\/]|\\\\|(?:^|[^\w./-])\/\S/i.test(text)) return fallback;
-  return text.slice(0, 100);
+  // Cut, then trim again: a cut at a space would leave one, and the renderer
+  // only recognizes a received message whose labels carry no outer spaces.
+  return text.slice(0, 100).trimEnd();
 }
 
 export class AgentSessionDirectory<T extends object> {

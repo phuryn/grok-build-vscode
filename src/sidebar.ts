@@ -17469,7 +17469,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (session.client !== client || session.gen !== gen) return undefined;
       const lease = this.agentBridge.register({ session, client, gen });
       onDispose(lease.revoke);
-      return agentMcpEntry(url, lease.token);
+      return agentMcpEntry(url, lease.tokenFile);
     } catch (error) {
       this.host.appendLine(`[agent tools] unavailable: ${errorDetail(error)}`);
       return undefined;

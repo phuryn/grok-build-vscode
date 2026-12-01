@@ -3,24 +3,28 @@
  *
  * A standalone script (`out/agent-mcp.js`), started by the agent's CLI from the
  * `mcpServers` entry the host adds to every conversation it starts. It holds no
- * state and reads no files: it answers the MCP handshake and the tool list
+ * state and reads one file, its token: it answers the MCP handshake and the tool list
  * itself, and forwards each `tools/call` to the host that started the
- * conversation, over loopback HTTP with the per-conversation token in its
- * environment (src/agent-bridge.ts).
+ * conversation, over loopback HTTP with the per-conversation token. The token
+ * is read from a file only this OS user can read, named in the environment:
+ * never the token itself, because some CLIs pass a server's whole environment
+ * on their own command line, which other accounts on a machine can read
+ * (src/agent-bridge.ts).
  *
  * No dependencies beyond Node's own modules: it runs under whatever Node the
  * host runs under (`ELECTRON_RUN_AS_NODE`), from the packaged `out/` folder.
  */
 
+import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
 import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, type AgentToolReply } from "./agent-tools";
 import type { AcpMcpStdioServer } from "./mcp-connectors";
 
 export const AGENT_URL_ENV = "AFKPILOT_MCP_URL";
-export const AGENT_TOKEN_ENV = "AFKPILOT_MCP_TOKEN";
+export const AGENT_TOKEN_FILE_ENV = "AFKPILOT_MCP_TOKEN_FILE";
 
-export function agentMcpEntry(url: string, token: string): AcpMcpStdioServer {
+export function agentMcpEntry(url: string, tokenFile: string): AcpMcpStdioServer {
   return {
     name: AGENT_MCP_SERVER_NAME,
     command: process.execPath,
@@ -28,7 +32,7 @@ export function agentMcpEntry(url: string, token: string): AcpMcpStdioServer {
     env: [
       { name: "ELECTRON_RUN_AS_NODE", value: "1" },
       { name: AGENT_URL_ENV, value: url },
-      { name: AGENT_TOKEN_ENV, value: token },
+      { name: AGENT_TOKEN_FILE_ENV, value: tokenFile },
     ],
   };
 }
@@ -177,7 +181,13 @@ export function serveAgentMcp(
 
 if (require.main === module) {
   const url = process.env[AGENT_URL_ENV];
-  const token = process.env[AGENT_TOKEN_ENV];
+  const tokenFile = process.env[AGENT_TOKEN_FILE_ENV];
+  let token: string | undefined;
+  try {
+    token = tokenFile ? fs.readFileSync(tokenFile, "utf8").trim() : undefined;
+  } catch {
+    // Revoked or never written: every call answers "unavailable".
+  }
   const caller: AgentToolCaller = url && token
     ? hostToolCaller(url, token)
     : async () => ({ text: "unavailable", isError: true });
