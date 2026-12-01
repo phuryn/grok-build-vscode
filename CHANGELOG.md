@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.17.23 — 2026-12-01
+
+### Fixed
+
+- **Antigravity signs in on a cloud machine.** Connecting Antigravity with Google from a phone stopped at "Starting Antigravity…" and never showed a link, because the agy CLI refuses its usual sign-in on a machine with no browser. The card now shows Google's link: sign in, copy the code Google's page shows, and paste it into the card. If Google refuses the code, the card says so and you can start again. A chat that finds the cloud machine signed out of Google opens the same card instead of telling you to run a command in a terminal.
+- **The mode picker describes Claude's and Antigravity's modes as they behave.** Agent mode said they act directly; by default both ask before editing files or running commands. Accept edits now names the agent like the other rows, and Antigravity's Plan mode says what agy says of it: it proposes a plan for you to review.
+
 ## 4.17.22 — 2026-11-30
 
 ### Fixed

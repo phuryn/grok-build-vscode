@@ -151,9 +151,10 @@ Antigravity Sign out clears both its stored key and any stored Google sign-in,
 and clearing a Google sign-in also signs out an installed agy CLI;
 DeepSeek Sign out deletes its stored key.
 No runtime is added to machine startup. A cloud host advertising
-`googleSignInPaste: true` also offers Google sign-in from a phone. Open the link
-and sign in; the loopback page will not load on the phone. Copy its whole address
-into the card within five minutes. The host validates the state and port against
-this run's link, then forwards the path and query only to its own 127.0.0.1 port.
-The one-time code is neither logged nor saved by the client. Older cloud hosts
+`googleSignInPaste: true` also offers Google sign-in from a phone. The host runs
+`agy acp --login` in the chat's profile: open the link, sign in, then copy the
+code Google's page shows into the card. The code goes only to the CLI's stdin and
+is neither logged nor saved by the client. Hosts before 4.17.23 used a
+loopback-address flow that agy 1.5.17 refuses on a machine with no browser; they
+need the update. Older cloud hosts
 keep the key and stored-sign-in routes. Remote desks cannot start this flow.
