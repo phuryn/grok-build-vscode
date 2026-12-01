@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentMessageInbox } from "./agent-message-inbox";
+import { AGENT_MESSAGE_RUN_IN_A_ROW, type AgentMessageInbox } from "./agent-message-inbox";
 import type { AgentSessionRow } from "./agent-session-directory";
 import { AGENT_MESSAGE_TEXT_MAX, isAgentMessageId, type AgentToolReply } from "./agent-tools";
 
@@ -19,21 +19,30 @@ export function callAgentMessagingTool<T extends { agentMessages: AgentMessageIn
   if (!args || typeof args !== "object" || Array.isArray(args)) return unavailable;
   const { handle, text, receipt } = args as Record<string, unknown>;
   if (receipt !== undefined) {
-    return isAgentMessageId(receipt) && handle === undefined && text === undefined
-      && live.some(({ session }) => session.agentMessages.isPending(receipt, from.handle))
-      ? waitingForApproval(receipt) : unavailable;
+    if (!isAgentMessageId(receipt) || handle !== undefined || text !== undefined) return unavailable;
+    if (live.some(({ session }) => session.agentMessages.isPending(receipt, from.handle))) return waitingForApproval(receipt);
+    if (live.some(({ session }) => session.agentMessages.isQueued(receipt, from.handle))) return queued(receipt);
+    return unavailable;
   }
   if (typeof handle !== "string" || typeof text !== "string" || text.length > AGENT_MESSAGE_TEXT_MAX || !text.trim()) return unavailable;
   const target = live.find(({ row, readOnly }) => row.handle === handle && !readOnly)?.session;
   if (!target || target === sender) return unavailable;
   const id = newId();
-  if (!target.agentMessages.add({
+  const delivery = target.agentMessages.deliver({
     id, senderHandle: from.handle, title: from.title, harness: from.harness, machine: from.machine, text,
-  })) return unavailable;
+  });
+  if (!delivery) return unavailable;
   inboxChanged(target);
-  return waitingForApproval(id);
+  return delivery === "queued" ? queued(id) : waitingForApproval(id);
+}
+
+function queued(receipt: string): AgentToolReply {
+  return { text: `queued: it runs as that conversation's next turn\nReceipt: ${receipt}` };
 }
 
 function waitingForApproval(receipt: string): AgentToolReply {
-  return { text: `waiting for approval\nReceipt: ${receipt}` };
+  return {
+    text: `waiting for approval: agent messages already ran there ${AGENT_MESSAGE_RUN_IN_A_ROW} times in a row, `
+      + `so a person must press Run message\nReceipt: ${receipt}`,
+  };
 }

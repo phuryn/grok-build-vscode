@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSessionDirectory } from "../src/agent-session-directory";
-import { agentMessageInboxFrame } from "../src/agent-message-inbox";
+import { AGENT_MESSAGE_RUN_IN_A_ROW, agentMessageInboxFrame } from "../src/agent-message-inbox";
 import { hostToolCaller } from "../src/agent-mcp";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import type { HostMsg } from "../src/protocol";
@@ -23,6 +23,7 @@ it.each([false, true])("renders the inbox as text and posts both buttons (phone=
   const cards = doc.querySelectorAll(".agent-message-card");
   expect(cards).toHaveLength(1);
   expect(cards[0].querySelector(".card-title")?.textContent).toBe(`From Claude Code · ${card.title} · Desk`);
+  expect(cards[0].querySelector(".agent-message-held")?.textContent).toBe("Waiting for you: several agent messages already ran here in a row.");
   expect(cards[0].querySelector(".agent-message-text")?.textContent).toBe(card.text);
   expect(cards[0].querySelector("img, script")).toBeNull();
   const [run, dismiss] = cards[0].querySelectorAll("button");
@@ -83,7 +84,8 @@ describe("phone handoff through the host", () => {
     let finishHandoff!: (value: object) => void;
     const prompt = vi.fn()
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
-      .mockImplementationOnce(() => new Promise(resolve => { finishHandoff = resolve; }));
+      .mockImplementationOnce(() => new Promise(resolve => { finishHandoff = resolve; }))
+      .mockImplementationOnce(() => Promise.resolve({}));
     target.client = { sessionId: "client", prompt } as unknown as Session["client"];
     const h = Object.create(GrokSidebar.prototype);
     Object.assign(h, {
@@ -128,6 +130,8 @@ describe("phone handoff through the host", () => {
       const env = Object.fromEntries(entry.env.map(({ name, value }: { name: string; value: string }) => [name, value]));
       const tool = hostToolCaller(env.AFKPILOT_MCP_URL, env.AFKPILOT_MCP_TOKEN);
       const running = h.runPreparedPrompt(target, target.client, "Already working", [{ type: "text", text: "Already working" }], { origin: "local" });
+      // Three agent messages already went straight in here, so the next ones are held as cards.
+      (target.agentMessages as unknown as { sincePerson: number }).sincePerson = AGENT_MESSAGE_RUN_IN_A_ROW;
       const live = JSON.parse((await tool("list_sessions", {})).text);
       const recipient = live.find(({ harness }: { harness: string }) => harness === "Codex");
       expect(recipient.state).toBe("working");
@@ -155,16 +159,28 @@ describe("phone handoff through the host", () => {
       expect(prompt).toHaveBeenCalledTimes(1);
       finish({});
       await running;
-      expect(prompt).toHaveBeenCalledTimes(2);
+      // The person's queued prompt goes first: it is handed to the phone, and the message waits behind it.
+      const composerDispatch = expect.objectContaining({ type: "submitQueuedSend", text: "Queued composer prompt" });
+      await vi.waitFor(() => expect(frames).toHaveBeenCalledWith(["phone"], composerDispatch, root));
+      expect(prompt).toHaveBeenCalledTimes(1);
+      // The phone has submitted it through its own send; with the queue empty, the message runs next.
+      target.queuedSends = [];
+      target.queuedSendDispatch = undefined;
+      target.queuedSendRequiresRelay = false;
+      const handoff = h.maybeFlushQueuedSends(target);
+      await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
       const sender = live.find(({ harness }: { harness: string }) => harness === "Claude");
       expect(prompt.mock.calls[1]).toEqual([[{ type: "text", text: expect.stringMatching(/^Message from another AFK Pilot conversation\.[\s\S]*\n\n\/compact$/) }]]);
       expect(prompt.mock.calls[1][0][0].text).toContain(sender.handle);
       expect(input.value).toBe("Keep my composer draft");
       expect(target.chips.map(chip => chip.id)).toEqual(["draft-chip"]);
-      const composerDispatch = expect.objectContaining({ type: "submitQueuedSend", text: "Queued composer prompt" });
-      expect(frames).not.toHaveBeenCalledWith(["phone"], composerDispatch, root);
       finishHandoff({});
-      await vi.waitFor(() => expect(frames).toHaveBeenCalledWith(["phone"], composerDispatch, root));
+      await handoff;
+      // Pressing Run was the person carrying on: the next message goes straight in and runs on an idle recipient.
+      expect((await tool("send_message", { handle: recipient.handle, text: "Straight in" })).text).toMatch(/^queued: /);
+      await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(3));
+      expect(prompt.mock.calls[2][0][0].text).toMatch(/^Message from another AFK Pilot conversation\.\n.*\nAn agent wrote this, not the person you work for[\s\S]*\n\nStraight in$/);
+      expect(target.agentMessages.snapshot()).toEqual([]);
       source.gen++;
       expect(await tool("list_sessions", {})).toEqual({ text: "unavailable", isError: true });
       dispose.mock.calls[0][0]();

@@ -28,7 +28,7 @@ export const AGENT_TOOLS = [
   },
   {
     name: "send_message",
-    description: "Give a live conversation's handle and your message text. A person must click Run message before the recipient gets a turn. Use a receipt by itself to check whether a previous message is still waiting for approval.",
+    description: "Give a live conversation's handle and your message text. The message runs as that conversation's next turn, marked as written by an agent rather than the person. After 3 agent messages in a row there with nothing from the person, the next waits until a person presses Run message. Use a receipt by itself to check whether a message is still queued or waiting; once it has run or been dismissed, the answer is unavailable.",
     inputSchema: {
       type: "object",
       properties: {

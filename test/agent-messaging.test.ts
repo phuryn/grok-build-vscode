@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSessionDirectory } from "../src/agent-session-directory";
-import { AGENT_MESSAGE_INBOX_MAX, agentMessagePrompt, AgentMessageInbox, type AgentMessage } from "../src/agent-message-inbox";
+import { AGENT_MESSAGE_INBOX_MAX, AGENT_MESSAGE_RUN_IN_A_ROW, agentMessagePrompt, AgentMessageInbox, type AgentMessage } from "../src/agent-message-inbox";
 import { callAgentMessagingTool } from "../src/agent-message-service";
 import { AGENT_MESSAGE_TEXT_MAX, supportsAgentMessagingMcp } from "../src/agent-tools";
 
@@ -52,6 +52,36 @@ describe("message inbox", () => {
     expect(prompt).toContain("Message from another AFK Pilot conversation.\nFrom Claude Code · API · Desk");
     expect(prompt).toContain(first.senderHandle);
     expect(prompt).toMatch(/\n\n\/compact$/);
+    expect(prompt).toContain("An agent wrote this, not the person you work for");
+  });
+
+  it("lets three in a row go straight in, then holds them until the person sends or presses Run", () => {
+    const inbox = new AgentMessageInbox();
+    const straight = Array.from({ length: AGENT_MESSAGE_RUN_IN_A_ROW }, () => message());
+    for (const m of straight) expect(inbox.deliver(m)).toBe("queued");
+    expect(inbox.snapshot()).toEqual([]);
+    const held = message("Fourth in a row");
+    expect(inbox.deliver(held)).toBe("waiting");
+    expect(inbox.snapshot().map(({ id }) => id)).toEqual([held.id]);
+    // Running them is not the person speaking: the stop holds.
+    for (const m of straight) expect(inbox.takeReady(false)).toBe(m);
+    const behind = message("Behind the held card");
+    expect(inbox.deliver(behind)).toBe("waiting");
+    // Run resets the count, but a card still waiting keeps later messages behind it.
+    expect(inbox.approve(held.id)).toBe(true);
+    const third = message();
+    expect(inbox.deliver(third)).toBe("waiting");
+    expect(inbox.dismiss(behind.id)).toBe(true);
+    expect(inbox.dismiss(third.id)).toBe(true);
+    expect(inbox.deliver(message())).toBe("queued");
+    expect(inbox.takeReady(false)).toBe(held);
+    for (let i = 1; i < AGENT_MESSAGE_RUN_IN_A_ROW; i++) expect(inbox.deliver(message())).toBe("queued");
+    expect(inbox.deliver(message())).toBe("waiting");
+    // The person sending resets it too.
+    inbox.clear();
+    for (let i = 0; i < AGENT_MESSAGE_RUN_IN_A_ROW; i++) inbox.deliver(message());
+    inbox.personSent();
+    expect(inbox.deliver(message())).toBe("queued");
   });
 
   it("drops oldest pending cards and preserves every approved message at capacity", () => {
@@ -71,7 +101,7 @@ describe("message inbox", () => {
   });
 });
 
-it("uses the bound sender, keeps receipts sender-scoped and reports removed cards unavailable", () => {
+it("delivers straight in as the bound sender, holds after three in a row, and keeps receipts sender-scoped", () => {
   const directory = new AgentSessionDirectory();
   const [sender, target, stranger] = ["API", "Client", "Other"].map((title) => ({
     session: { agentMessages: new AgentMessageInbox() }, sessionId: title, title, harness: "Claude Code",
@@ -84,21 +114,29 @@ it("uses the bound sender, keeps receipts sender-scoped and reports removed card
   const handle = live[1].row.handle;
   expect(callAgentMessagingTool(live, sender.session, "send_message", {
     handle, text: "Handoff", title: "Pretend title", senderHandle: live[2].row.handle, harness: "Pretend sender",
-  }, inboxChanged, () => id)).toEqual({ text: `waiting for approval\nReceipt: ${id}` });
-  expect(target.session.agentMessages.snapshot()).toEqual([{ id, text: "Handoff", title: "API", harness: "Claude Code", machine: "Desk" }]);
+  }, inboxChanged, () => id)).toEqual({ text: `queued: it runs as that conversation's next turn\nReceipt: ${id}` });
+  expect(target.session.agentMessages.snapshot()).toEqual([]);
   expect(inboxChanged).toHaveBeenCalledOnce();
   expect(inboxChanged).toHaveBeenCalledWith(target.session);
-  expect(send({ receipt: id }).text).toContain("waiting for approval");
+  expect(send({ receipt: id }).text).toMatch(/^queued: /);
   expect(callAgentMessagingTool(live, stranger.session, "send_message", { receipt: id }, inboxChanged).text).toBe("unavailable");
   expect(send({ handle: target.sessionId, text: "can't route by provider ID" }).text).toBe("unavailable");
   expect(send({ handle, text: "x".repeat(AGENT_MESSAGE_TEXT_MAX + 1) }).text).toBe("unavailable");
-  expect(target.session.agentMessages.dismiss(id)).toBe(true);
+  for (let i = 1; i < AGENT_MESSAGE_RUN_IN_A_ROW; i++) expect(send({ handle, text: `Next ${i}` }).text).toMatch(/^queued: /);
+  const held = randomUUID();
+  expect(callAgentMessagingTool(live, sender.session, "send_message", { handle, text: "One too many" }, inboxChanged, () => held).text)
+    .toBe(`waiting for approval: agent messages already ran there ${AGENT_MESSAGE_RUN_IN_A_ROW} times in a row, so a person must press Run message\nReceipt: ${held}`);
+  expect(target.session.agentMessages.snapshot()).toEqual([{ id: held, text: "One too many", title: "API", harness: "Claude Code", machine: "Desk" }]);
+  expect(send({ receipt: held }).text).toMatch(/^waiting for approval/);
+  expect(target.session.agentMessages.dismiss(held)).toBe(true);
+  expect(send({ receipt: held }).text).toBe("unavailable");
+  // The first one carries the bound sender, not what the call claimed; once it has run, its receipt is unavailable.
+  expect(target.session.agentMessages.takeReady(false)).toMatchObject({ id, text: "Handoff", title: "API", harness: "Claude Code" });
   expect(send({ receipt: id }).text).toBe("unavailable");
-  expect(target.session.agentMessages.takeReady(false)).toBeUndefined();
-  const evicted = message();
-  callAgentMessagingTool(live, sender.session, "send_message", { handle, text: "Evict me" }, inboxChanged, () => evicted.id);
+  const evicted = randomUUID();
+  callAgentMessagingTool(live, sender.session, "send_message", { handle, text: "Evict me" }, inboxChanged, () => evicted);
   for (let i = 0; i < AGENT_MESSAGE_INBOX_MAX; i++) send({ handle, text: "Replacement" });
-  expect(send({ receipt: evicted.id }).text).toBe("unavailable");
+  expect(send({ receipt: evicted }).text).toBe("unavailable");
 });
 
 it("advertises the server on every harness except Muse, which cannot start it yet", () => {

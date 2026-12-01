@@ -18527,7 +18527,11 @@ ${fullText}`
         };
         actions.appendChild(button);
       }
-      el.append(title, text, actions);
+      // Messages go straight in; a card is one held after several ran here in a row.
+      const held = document.createElement("div");
+      held.className = "agent-message-held";
+      held.textContent = l10n("Waiting for you: several agent messages already ran here in a row.");
+      el.append(title, held, text, actions);
       appendTranscriptChild(el);
     }
     if (pending.size) scrollToBottom();

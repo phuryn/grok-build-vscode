@@ -6729,7 +6729,8 @@ Only continue if you trust this code.`,
   }
 
   private async maybeFlushQueuedSends(session: Session): Promise<void> {
-    if (session.agentMessages.hasApproved) {
+    // The person's own queued sends go first; agent messages wait behind them.
+    if (session.agentMessages.hasApproved && !session.queuedSends.length) {
       await this.maybeRunAgentMessage(session);
       return;
     }
@@ -17456,8 +17457,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (owner.session.client !== owner.client || owner.session.gen !== owner.gen) {
             return { text: "unavailable", isError: true };
           }
-          return callAgentMessagingTool(this.liveAgentSessions(), owner.session, name, args,
-            (target) => this.emit(target, agentMessageInboxFrame(target)));
+          return callAgentMessagingTool(this.liveAgentSessions(), owner.session, name, args, (target) => {
+            this.emit(target, agentMessageInboxFrame(target));
+            // A message that went straight in runs now if the recipient is idle, else when its turn ends.
+            void this.maybeFlushQueuedSends(target);
+          });
         },
         (line) => this.host.appendLine(line),
       );
@@ -21876,6 +21880,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     },
   ): Promise<void> {
     const gen = session.gen;
+    // Anything but an agent message is the person (or their routine) speaking: agent messages may go straight in again.
+    if (!agentMessage) session.agentMessages.personSent();
     const isFirstSend = !session.hasHistory;
     session.hasHistory = true;
     if (isFirstSend) {

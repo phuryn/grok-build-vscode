@@ -534,6 +534,7 @@
   "Routines run on your computer, while the desktop app or an editor window is open.": "例行任务在你的电脑上运行，需要桌面应用或某个编辑器窗口处于打开状态。",
   "Routines run while this IDE or the desktop app is open. Nothing runs once they are all closed.": "此 IDE 或桌面应用打开时，例行任务才会运行。全部关闭后不会运行任何任务。",
   "Routines run while this app or an editor window is open. Nothing runs once they are all closed.": "此应用或某个编辑器窗口打开时，例行任务才会运行。全部关闭后不会运行任何任务。",
+  "Waiting for you: several agent messages already ran here in a row.": "等待你确认：这里已连续运行了多条智能体消息。",
   "Run message": "运行消息",
   "Run now": "立即运行",
   "Running now": "正在运行",
