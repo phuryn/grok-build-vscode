@@ -210,6 +210,12 @@ delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({
   executablePath: electronExe,
   args: [
+    // These frames are the DESK layout, which is the mouse layout. A PC with no
+    // mouse attached (one driven remotely) makes Chromium answer (hover: none)
+    // and (pointer: none), and BAR_ICONS then measures the touch tier instead:
+    // measured 2026-12-01 on such a machine, two bar icons failed at 16 and 18px
+    // while the same commit passed on a laptop. Fix the pointer, not the result.
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
     mainJs,
     `--workspace=${workspace}`,
     `--user-data-dir=${userData}`,
