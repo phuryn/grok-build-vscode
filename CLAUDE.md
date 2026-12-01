@@ -33,7 +33,7 @@ State the rule, name the function / constant / config-key an agent would grep fo
 
 **Muse history.** `MuseSession.listSessions` excludes known blank catalog rows before rail/history caching. Zero completed turns alone is insufficient: prompt/title/content activity, active turns, forks and uncertain metadata are retained.
 
-**Messages between conversations.** `AgentSessionDirectory` exposes the live pool through AFK Pilot's own MCP tools in Grok, Codex and Claude. `AgentMessageInbox` holds cards and approved turns per recipient. `sessionUiSnapshot` restores pending cards and `runPreparedPrompt` admits approved messages. See [messages between live conversations](docs/architecture.md#messages-between-live-conversations).
+**Messages between conversations.** `AgentSessionDirectory` exposes the live pool through AFK Pilot's own MCP tools in every harness but Muse (`supportsAgentMessagingMcp`; Muse 1.4.25 never starts a session MCP server, so it only receives). `AgentMessageInbox` holds cards and approved turns per recipient. `sessionUiSnapshot` restores pending cards and `runPreparedPrompt` admits approved messages. See [messages between live conversations](docs/architecture.md#messages-between-live-conversations).
 
 **Muse reopening and prompt admission.** `MuseSession.resumeSession` retries writer-lease conflicts on the same connection and surfaces an ACP busy error if contention persists. `prompt` sends `turn/start` with `ifBusy: "queue"`: a prompt Muse queues behind its own turn (a workflow's result delivery) is admitted and awaited, and Stop reclaims it with `turn/unqueue`. Retry parameters and lease semantics: [research/muse-adapter.md](research/muse-adapter.md).
 

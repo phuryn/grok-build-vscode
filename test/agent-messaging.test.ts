@@ -101,7 +101,7 @@ it("uses the bound sender, keeps receipts sender-scoped and reports removed card
   expect(send({ receipt: evicted.id }).text).toBe("unavailable");
 });
 
-it("advertises the server on Grok, Codex and Claude", () => {
+it("advertises the server on every harness except Muse, which cannot start it yet", () => {
   expect(["grok", "codex", "claude", "muse", "agy", "deepseek"].filter((p) =>
-    supportsAgentMessagingMcp(p as Parameters<typeof supportsAgentMessagingMcp>[0]))).toEqual(["grok", "codex", "claude"]);
+    supportsAgentMessagingMcp(p as Parameters<typeof supportsAgentMessagingMcp>[0]))).toEqual(["grok", "codex", "claude", "agy", "deepseek"]);
 });

@@ -8,8 +8,12 @@ export interface AgentToolReply {
   isError?: boolean;
 }
 
+/** Harnesses that start the stdio server AFK Pilot passes in session/new and let the model call it (measured
+ *  live for each). Independent of client connectors: DeepSeek and Antigravity get these two tools without
+ *  connectors. Muse is left out: Muse 1.4.25 accepts a session MCP server and never starts it, so a Muse
+ *  conversation can receive messages but not send them. */
 export function supportsAgentMessagingMcp(provider: AcpProvider): boolean {
-  return provider === "grok" || provider === "codex" || provider === "claude";
+  return provider !== "muse";
 }
 
 export function isAgentMessageId(value: unknown): value is string {

@@ -719,7 +719,12 @@ describe("Antigravity forks through the host and an ACP subprocess", () => {
       expect(parent.client).toBe(original);
       const creates = history().filter(row => row.method === "session/new");
       expect(creates).toHaveLength(2);
-      expect(creates[1].params).toEqual(creates[0].params);
+      // Each conversation gets its own messaging-tool capability; everything else is the parent's.
+      const withoutToolToken = (params: any) => ({ ...params, mcpServers: params.mcpServers.map((server: any) => ({
+        ...server, env: server.env.map((entry: any) => entry.name === "AFKPILOT_MCP_TOKEN" ? { ...entry, value: "<token>" } : entry),
+      })) });
+      expect(creates[1].params.mcpServers[0].env).not.toEqual(creates[0].params.mcpServers[0].env);
+      expect(withoutToolToken(creates[1].params)).toEqual(withoutToolToken(creates[0].params));
       await sidebar.handleSend("Parent still works", false, parent, "local");
       expect(promptRequests(parentId)).toHaveLength(3);
       expect(promptRequests(copy.activeSessionId!)).toHaveLength(0);

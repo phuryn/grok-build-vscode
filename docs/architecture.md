@@ -504,7 +504,11 @@ window) loads it from its provider's history into a fresh pool member instead
 
 ### Messages between live conversations
 
-AFK Pilot supplies a stdio MCP server to Grok, Codex and Claude. Its two tools,
+AFK Pilot supplies a stdio MCP server to Grok, Codex, Claude, Antigravity and
+DeepSeek (both profiles), separately from client connectors. Muse is the exception:
+Muse 1.4.25 accepts a session MCP server but never starts it, so a Muse
+conversation can receive messages and cannot send them. A forked conversation
+starts without the server, as it does without connectors. Its two tools,
 `list_sessions` and `send_message`, call a loopback listener with a capability
 bound to the sender's live client. The directory uses the host's session pool
 and includes other harnesses as targets. Session handles are opaque and issued
