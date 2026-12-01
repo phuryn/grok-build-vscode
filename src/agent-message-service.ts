@@ -20,29 +20,36 @@ export function callAgentMessagingTool<T extends { agentMessages: AgentMessageIn
   const { handle, text, receipt } = args as Record<string, unknown>;
   if (receipt !== undefined) {
     if (!isAgentMessageId(receipt) || handle !== undefined || text !== undefined) return unavailable;
-    if (live.some(({ session }) => session.agentMessages.isPending(receipt, from.handle))) return waitingForApproval(receipt);
-    if (live.some(({ session }) => session.agentMessages.isQueued(receipt, from.handle))) return queued(receipt);
+    const pending = live.find(({ session }) => session.agentMessages.isPending(receipt, from.handle));
+    if (pending) return waitingForApproval(receipt, pending.row);
+    const enqueued = live.find(({ session }) => session.agentMessages.isQueued(receipt, from.handle));
+    if (enqueued) return queued(receipt, enqueued.row);
     return unavailable;
   }
   if (typeof handle !== "string" || typeof text !== "string" || text.length > AGENT_MESSAGE_TEXT_MAX || !text.trim()) return unavailable;
-  const target = live.find(({ row, readOnly }) => row.handle === handle && !readOnly)?.session;
-  if (!target || target === sender) return unavailable;
+  const target = live.find(({ row, readOnly }) => row.handle === handle && !readOnly);
+  if (!target || target.session === sender) return unavailable;
   const id = newId();
-  const delivery = target.agentMessages.deliver({
+  const delivery = target.session.agentMessages.deliver({
     id, senderHandle: from.handle, title: from.title, harness: from.harness, machine: from.machine, text,
   });
   if (!delivery) return unavailable;
-  inboxChanged(target);
-  return delivery === "queued" ? queued(id) : waitingForApproval(id);
+  inboxChanged(target.session);
+  return delivery === "queued" ? queued(id, target.row) : waitingForApproval(id, target.row);
 }
 
-function queued(receipt: string): AgentToolReply {
-  return { text: `queued: it runs as that conversation's next turn\nReceipt: ${receipt}` };
+function targetLine({ harness, title, project, machine }: AgentSessionRow): string {
+  // Keep the plain-text fields distinguishable when a label uses the separator.
+  return "To: " + [harness, title, project, machine].map(label => label.replace(/[\\·]/g, "\\$&")).join(" · ");
 }
 
-function waitingForApproval(receipt: string): AgentToolReply {
+function queued(receipt: string, target: AgentSessionRow): AgentToolReply {
+  return { text: `queued: it runs as that conversation's next turn\nReceipt: ${receipt}\n${targetLine(target)}` };
+}
+
+function waitingForApproval(receipt: string, target: AgentSessionRow): AgentToolReply {
   return {
     text: `waiting for approval: agent messages already ran there ${AGENT_MESSAGE_RUN_IN_A_ROW} times in a row, `
-      + `so a person must press Run message\nReceipt: ${receipt}`,
+      + `so a person must press Run message\nReceipt: ${receipt}\n${targetLine(target)}`,
   };
 }

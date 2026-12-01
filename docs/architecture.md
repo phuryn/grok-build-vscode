@@ -526,6 +526,11 @@ waits; the person sending anything, or pressing Run, resets the count. Agents
 reply to each other unprompted, so without that stop two conversations could
 trade messages for as long as nobody looked.
 
+The transcript shows sent and received messages as collapsed rows with the
+message text inside. It recognizes incoming prompts from their framing and
+reads the recipient of a send from its `To:` result line or an earlier session
+lookup. A waiting row keeps its Run message and Dismiss actions visible.
+
 The host keeps up to five queued or waiting messages per conversation and
 removes the oldest waiting card when space is needed. A `send_message` receipt
 says whether its message is still queued or waiting. Messages live in host

@@ -3172,17 +3172,17 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
    blinking dots convey activity, not a brighter text color. */
 .tool-group-label { color: inherit; }
 .tool-dots { display: none; }
-.tool-group.in-progress .tool-dots {
+.tool-group.in-progress .tool-dots, .agent-message-row.in-progress .tool-dots:not([hidden]) {
   display: inline-flex;
   gap: 1px;
   margin-left: 1px;
 }
-.tool-group.in-progress .tool-dots span {
+.tool-group.in-progress .tool-dots span, .agent-message-row.in-progress .tool-dots span {
   opacity: 0.2;
   animation: tool-dot-blink 1.4s infinite;
 }
-.tool-group.in-progress .tool-dots span:nth-child(2) { animation-delay: 0.2s; }
-.tool-group.in-progress .tool-dots span:nth-child(3) { animation-delay: 0.4s; }
+:is(.tool-group, .agent-message-row).in-progress .tool-dots span:nth-child(2) { animation-delay: 0.2s; }
+:is(.tool-group, .agent-message-row).in-progress .tool-dots span:nth-child(3) { animation-delay: 0.4s; }
 @keyframes tool-dot-blink {
   0%, 80%, 100% { opacity: 0.2; }
   40% { opacity: 1; }
@@ -3194,7 +3194,8 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
    still read as "working", not as three greyed-out dots. */
 @media (prefers-reduced-motion: reduce) {
   .blink-dots span,
-  .tool-group.in-progress .tool-dots span {
+  .tool-group.in-progress .tool-dots span,
+  .agent-message-row.in-progress .tool-dots span {
     animation: none;
     opacity: 1;
   }
@@ -3204,6 +3205,104 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
   padding-left: 15px;
   border-left: 1px solid var(--vscode-panel-border);
   margin-left: 7px;
+}
+.agent-message-toggle {
+  align-items: center;
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: var(--vscode-font-size);
+}
+.agent-message-toggle:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+.agent-message-toggle[aria-expanded="true"] .tool-chevron {
+  transform: rotate(90deg);
+  opacity: 0.8;
+}
+.agent-message-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.agent-message-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--vscode-foreground);
+}
+.agent-message-toggle[aria-expanded="true"] .agent-message-title {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.agent-message-label .provider-glyph { color: currentColor; }
+.agent-message-toggle .tool-chevron { flex: none; }
+.agent-message-mark,
+.agent-message-state-icon { display: inline-flex; flex: none; }
+.agent-message-mark[hidden],
+.agent-message-toggle[aria-expanded="true"] .agent-message-mark { display: none; }
+.agent-message-mark svg,
+.agent-message-state-icon svg { width: 14px; height: 14px; }
+.agent-message-mark.held,
+.agent-message-status.held .agent-message-state-icon {
+  color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
+}
+.agent-message-mark.failed,
+.agent-message-status.failed .agent-message-state-icon { color: var(--vscode-errorForeground); }
+.agent-message-status.delivered .agent-message-state-icon {
+  color: var(--vscode-testing-iconPassed, var(--vscode-charts-green));
+}
+.agent-message-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-message-details[hidden] { display: none; }
+.agent-message-meta,
+.agent-message-note,
+.agent-message-status.info {
+  color: var(--vscode-descriptionForeground);
+}
+.agent-message-meta { font-size: 0.92em; }
+/* Icon in its own column so a long word or a narrow phone wraps the sentence
+   beside it, never under it; the explanation sits below the word. */
+.agent-message-status {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 6px;
+  color: var(--vscode-foreground);
+  overflow-wrap: anywhere;
+}
+.agent-message-status .agent-message-note { grid-column: 2; }
+.agent-message-state-icon { align-self: flex-start; margin-top: 2px; }
+.agent-message-text { unicode-bidi: plaintext; }
+.agent-message-text pre,
+.agent-message-text pre code,
+.agent-message-text .diff-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-message-text .code-wrap-btn { display: none; }
+.agent-message-text .code-language { padding-right: 40px; }
+.agent-message-text table { table-layout: fixed; }
+.agent-message-details .agent-message-text th,
+.agent-message-details .agent-message-text td { overflow-wrap: anywhere; }
+.agent-message-text .code-block:not(.has-language) pre { padding-top: 40px; }
+@media (hover: none), (pointer: coarse) {
+  .agent-message-toggle, .agent-message-text .code-copy-btn { min-height: 44px; }
+  .agent-message-text .code-copy-btn { min-width: 44px; }
+  .agent-message-text .code-language { min-height: 56px; padding-right: 56px; }
+  .agent-message-text .code-block:not(.has-language) pre { padding-top: 56px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-message-toggle .tool-chevron,
+  .agent-message-text .code-copy-btn { transition: none; }
 }
 .tool-item {
   display: flex;
@@ -5332,17 +5431,30 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 }
 .card-actions button.danger.arming { pointer-events: none; }
 .card-actions button:disabled { opacity: 0.4; cursor: default; }
-.agent-message-card .card-title,
-.agent-message-text { overflow-wrap: anywhere; }
-.agent-message-held {
-  color: var(--vscode-descriptionForeground);
-  font-size: 0.92em;
-  margin-bottom: 4px;
+.card.agent-message-card {
+  background: none;
+  border: 0;
+  padding: 0;
 }
-.agent-message-text {
-  white-space: pre-wrap;
-  max-height: min(14rem, 40vh);
-  overflow: auto;
+.agent-message-card .agent-message-held { margin-left: 23px; }
+.agent-message-card .card-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 0 23px;
+  border: 0;
+}
+.agent-message-card .card-actions button {
+  width: auto;
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: var(--radius);
+}
+.agent-message-card .card-actions button.primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+.agent-message-card .card-actions button.primary:hover {
+  background: var(--vscode-button-hoverBackground);
 }
 .card.resolved { opacity: 0.5; border-left-color: var(--vscode-editorWidget-border); }
 

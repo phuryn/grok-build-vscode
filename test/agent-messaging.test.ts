@@ -121,7 +121,7 @@ it("delivers straight in as the bound sender, holds after three in a row, and ke
   const handle = live[1].row.handle;
   expect(callAgentMessagingTool(live, sender.session, "send_message", {
     handle, text: "Handoff", title: "Pretend title", senderHandle: live[2].row.handle, harness: "Pretend sender",
-  }, inboxChanged, () => id)).toEqual({ text: `queued: it runs as that conversation's next turn\nReceipt: ${id}` });
+  }, inboxChanged, () => id)).toEqual({ text: `queued: it runs as that conversation's next turn\nReceipt: ${id}\nTo: Claude Code · Client · app · Desk` });
   expect(target.session.agentMessages.snapshot()).toEqual([]);
   expect(inboxChanged).toHaveBeenCalledOnce();
   expect(inboxChanged).toHaveBeenCalledWith(target.session);
@@ -132,7 +132,7 @@ it("delivers straight in as the bound sender, holds after three in a row, and ke
   for (let i = 1; i < AGENT_MESSAGE_RUN_IN_A_ROW; i++) expect(send({ handle, text: `Next ${i}` }).text).toMatch(/^queued: /);
   const held = randomUUID();
   expect(callAgentMessagingTool(live, sender.session, "send_message", { handle, text: "One too many" }, inboxChanged, () => held).text)
-    .toBe(`waiting for approval: agent messages already ran there ${AGENT_MESSAGE_RUN_IN_A_ROW} times in a row, so a person must press Run message\nReceipt: ${held}`);
+    .toBe(`waiting for approval: agent messages already ran there ${AGENT_MESSAGE_RUN_IN_A_ROW} times in a row, so a person must press Run message\nReceipt: ${held}\nTo: Claude Code · Client · app · Desk`);
   expect(target.session.agentMessages.snapshot()).toEqual([{ id: held, text: "One too many", title: "API", harness: "Claude Code", machine: "Desk" }]);
   expect(send({ receipt: held }).text).toMatch(/^waiting for approval/);
   expect(target.session.agentMessages.dismiss(held)).toBe(true);
