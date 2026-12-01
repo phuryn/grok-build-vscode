@@ -67,9 +67,10 @@ export class AgentMessageInbox {
     return this.add(message) ? "waiting" : undefined;
   }
 
-  /** The person sent this conversation something of their own. */
+  /** The person sent this conversation something of their own. Messages still queued run after it, so they
+   *  count toward the next run in a row. */
   personSent(): void {
-    this.sincePerson = 0;
+    this.sincePerson = this.approved.length;
   }
 
   isQueued(id: string, senderHandle: string): boolean {
@@ -90,7 +91,7 @@ export class AgentMessageInbox {
     this.pending.delete(id);
     this.approved.push(message);
     // Pressing Run is the person carrying on: later messages go straight in again.
-    this.sincePerson = 0;
+    this.personSent();
     return true;
   }
 

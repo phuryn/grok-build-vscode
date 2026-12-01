@@ -19,6 +19,8 @@ import { CLOUD_ENVIRONMENT_ENV, parseRelayFrame } from "../src/remote-frames";
 import { agyGoogleSignInPresent } from "../src/agy-auth";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import * as agyLifecycle from "../src/agy-cli-lifecycle";
+import { hostToolCaller } from "../src/agent-mcp";
+import { AgentSessionDirectory } from "../src/agent-session-directory";
 
 const FAKE = path.join(__dirname, "fixtures", "fake-agy-acp.cjs");
 const KEY = "AIza-host-test-key";
@@ -719,12 +721,13 @@ describe("Antigravity forks through the host and an ACP subprocess", () => {
       expect(parent.client).toBe(original);
       const creates = history().filter(row => row.method === "session/new");
       expect(creates).toHaveLength(2);
-      // Each conversation gets its own messaging-tool capability; everything else is the parent's.
-      const withoutToolToken = (params: any) => ({ ...params, mcpServers: params.mcpServers.map((server: any) => ({
-        ...server, env: server.env.map((entry: any) => entry.name === "AFKPILOT_MCP_TOKEN" ? { ...entry, value: "<token>" } : entry),
-      })) });
-      expect(creates[1].params.mcpServers[0].env).not.toEqual(creates[0].params.mcpServers[0].env);
-      expect(withoutToolToken(creates[1].params)).toEqual(withoutToolToken(creates[0].params));
+      // The copy is created without tools (its own client gives it some when it loads), so the parent keeps its
+      // messaging capability; everything else is the parent's.
+      expect(creates[1].params).toEqual({ ...creates[0].params, mcpServers: [] });
+      (sidebar as any).agentSessionDirectory = new AgentSessionDirectory();
+      const env = Object.fromEntries(creates[0].params.mcpServers[0].env.map(({ name, value }: any) => [name, value]));
+      expect(JSON.parse((await hostToolCaller(env.AFKPILOT_MCP_URL, env.AFKPILOT_MCP_TOKEN)("list_sessions", {})).text)).toEqual(
+        expect.arrayContaining([expect.objectContaining({ title: "Source" })]));
       await sidebar.handleSend("Parent still works", false, parent, "local");
       expect(promptRequests(parentId)).toHaveLength(3);
       expect(promptRequests(copy.activeSessionId!)).toHaveLength(0);

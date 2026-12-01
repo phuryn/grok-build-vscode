@@ -1280,7 +1280,9 @@ export class AcpClient extends EventEmitter {
       this.creatingEmptyFork = true;
       try {
         const r = await this.request("session/new", {
-          cwd, mcpServers: await this.mcpServersForSession(), ...this.backend.emptyForkParams(cwd),
+          // No tools here: the copy gets its own when its client loads it, and minting them on this client
+          // would revoke the parent's live ones.
+          cwd, mcpServers: [], ...this.backend.emptyForkParams(cwd),
         });
         if (typeof r?.sessionId !== "string" || !r.sessionId || r.sessionId === this.sessionId) {
           throw new Error("The agent did not return a new conversation.");

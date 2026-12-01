@@ -67,21 +67,28 @@ describe("message inbox", () => {
     for (const m of straight) expect(inbox.takeReady(false)).toBe(m);
     const behind = message("Behind the held card");
     expect(inbox.deliver(behind)).toBe("waiting");
-    // Run resets the count, but a card still waiting keeps later messages behind it.
+    // Run starts a new count, with the approved message as its first; a card still waiting keeps later
+    // messages behind it.
     expect(inbox.approve(held.id)).toBe(true);
     const third = message();
     expect(inbox.deliver(third)).toBe("waiting");
     expect(inbox.dismiss(behind.id)).toBe(true);
     expect(inbox.dismiss(third.id)).toBe(true);
-    expect(inbox.deliver(message())).toBe("queued");
-    expect(inbox.takeReady(false)).toBe(held);
     for (let i = 1; i < AGENT_MESSAGE_RUN_IN_A_ROW; i++) expect(inbox.deliver(message())).toBe("queued");
     expect(inbox.deliver(message())).toBe("waiting");
-    // The person sending resets it too.
+    expect(inbox.takeReady(false)).toBe(held);
+    // The person sending starts a new count too, and messages still queued run after it, so they count:
+    // a prompt queued mid-exchange never lets more than three run in a row.
     inbox.clear();
-    for (let i = 0; i < AGENT_MESSAGE_RUN_IN_A_ROW; i++) inbox.deliver(message());
+    for (let i = 0; i < AGENT_MESSAGE_RUN_IN_A_ROW - 1; i++) inbox.deliver(message());
     inbox.personSent();
     expect(inbox.deliver(message())).toBe("queued");
+    expect(inbox.deliver(message())).toBe("waiting");
+    inbox.clear();
+    inbox.deliver(message());
+    inbox.takeReady(false);
+    inbox.personSent();
+    for (let i = 0; i < AGENT_MESSAGE_RUN_IN_A_ROW; i++) expect(inbox.deliver(message())).toBe("queued");
   });
 
   it("drops oldest pending cards and preserves every approved message at capacity", () => {
