@@ -21,6 +21,32 @@ function approvalModeFor(id: string): ApprovalMode | undefined {
   return Object.hasOwn(APPROVAL_MODES, id) ? APPROVAL_MODES[id as keyof typeof APPROVAL_MODES] : undefined;
 }
 
+type ModelRoute = { providerId?: string; profileId?: string };
+
+/**
+ * The route a `model/list` row names, for `session/setModel`, so a pick is
+ * selected the way the Muse CLI selects it. MSP reads an omitted `profileId`
+ * as "no profile", not as "the row's profile". A row that declares no route
+ * (older hosts, `null`) adds nothing.
+ */
+function catalogRoute(model: any): ModelRoute {
+  return {
+    ...(typeof model?.providerId === "string" && model.providerId ? { providerId: model.providerId } : {}),
+    ...(typeof model?.profileId === "string" && model.profileId ? { profileId: model.profileId } : {}),
+  };
+}
+
+/**
+ * The efforts a `model/list` row offers, in its order. A row from an older
+ * host, or one that reports `"unknown"`, offers the whole vocabulary as before.
+ */
+function effortMenu(model: any): readonly ReasoningEffort[] {
+  const variants: ReasoningEffort[] = Array.isArray(model?.variants)
+    ? model.variants.filter((level: unknown) => (REASONING_EFFORTS as readonly unknown[]).includes(level))
+    : [];
+  return variants.length ? variants : REASONING_EFFORTS;
+}
+
 /**
  * A failed Muse turn as an error the host can show. A plain Error reaches the
  * host as JSON-RPC's bare "Internal error" -- the SDK keeps a message only for
@@ -111,6 +137,8 @@ export class MuseSession {
   private forking = false;
   private forkLeave?: { sessionId: string; commandId: string; settle: (released: boolean) => void };
   private reasoningEffort?: ReasoningEffort;
+  /** Each catalog row's provider route, sent back with a selection of that row. */
+  private modelRoutes = new Map<string, ModelRoute>();
   private approvalMode: ApprovalMode = "promptUnmatched";
   private shellSandbox = true;
   private sandboxUnavailable?: "cloud" | "windows";
@@ -293,13 +321,14 @@ export class MuseSession {
   async models(currentModelId?: string) {
     const catalog = await this.connection().request("model/list", {});
     if (!Array.isArray(catalog.models)) throw new Error("Muse model/list returned no models");
+    this.modelRoutes = new Map(catalog.models.map((model: any) => [model.modelId, catalogRoute(model)]));
     const activeModelId = currentModelId ?? catalog.models.find((m: any) => m.isDefault)?.modelId;
     return { currentModelId: activeModelId,
       availableModels: catalog.models.map((model: any) => ({ modelId: model.modelId,
         name: model.displayLabel || model.modelId, description: model.description ?? undefined,
         _meta: { totalContextTokens: model.contextLimit,
           supportsReasoningEffort: true,
-          reasoningEfforts: REASONING_EFFORTS.map(value => ({ value })),
+          reasoningEfforts: effortMenu(model).map(value => ({ value })),
           ...(model.modelId === activeModelId && this.reasoningEffort !== undefined
             ? { reasoningEffort: this.reasoningEffort } : {}),
         } })) };
@@ -318,7 +347,9 @@ export class MuseSession {
 
   async setModel(sessionId: string, modelId: string) {
     this.assertSession(sessionId);
-    const result = await this.connection().command("session/setModel", { sessionId, model: { modelId } });
+    const model = { modelId, ...this.modelRoutes.get(modelId) };
+    const result = await this.connection().command("session/setModel", { sessionId, model });
+    this.log(`Muse model selection: ${JSON.stringify({ ...model, status: result.status })}`);
     if (result.status !== "accepted") throw new Error("Muse model selection was rejected");
     return {};
   }

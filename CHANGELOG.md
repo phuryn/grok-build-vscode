@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.17.24 — 2026-12-01
+
+### Fixed
+
+- **Muse's effort picker offers only the levels each model supports.** It offered all eight levels for every model, and a level a model lacks failed every prompt: Max on Muse Spark 1.2 answered "reasoning_effort 'max' is not supported". A Muse version that does not list its levels still gets all eight.
+- **A Muse model you pick is selected the way the Muse CLI selects it (#237).** The selection now carries the provider and profile Muse lists the model under, and the AFK Pilot log records each selection and Muse's answer, so a model Muse refuses can be traced.
+
 ## 4.17.23 — 2026-12-01
 
 ### Fixed

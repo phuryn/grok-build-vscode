@@ -3769,7 +3769,8 @@ export class GrokSidebar {
     this.emit(session, {
       type: "session",
       sessionId: client.sessionId,
-      models: this.modelsForSession(session, client.availableModels, client.currentModelId, true),
+      // `?? []` for the same reason as in `sessionIdentityFrame` above.
+      models: this.modelsForSession(session, client.availableModels ?? [], client.currentModelId, true),
       currentModelId: client.currentModelId,
       worktree: !!session.worktree,
       provider: session.provider,

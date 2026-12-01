@@ -1023,6 +1023,80 @@ describe("Muse reasoning effort", () => {
   });
 });
 
+describe("Muse model selection", () => {
+  const catalog = { providerId: "meta", profileId: "tbh", source: "providerCatalog", models: [
+    { modelId: "default-model", isDefault: true, providerId: "meta", profileId: "tbh" },
+    { modelId: "muse-ember-1.0", providerId: "meta", profileId: "ember" },
+    { modelId: "no-profile", providerId: "meta", profileId: null },
+    { modelId: "bare" },
+  ] };
+
+  it("selects a model with the provider route its catalog row names (#237)", async () => {
+    const s = await ready();
+    s.connection.request.mockResolvedValue(catalog as any);
+    await s.session.models();
+    s.command.mockResolvedValue({ status: "accepted" } as any);
+    await expect(s.session.setModel("session", "muse-ember-1.0")).resolves.toEqual({});
+    expect(s.command).toHaveBeenLastCalledWith("session/setModel",
+      { sessionId: "session", model: { modelId: "muse-ember-1.0", providerId: "meta", profileId: "ember" } });
+    await s.session.setModel("session", "no-profile");
+    expect(s.command).toHaveBeenLastCalledWith("session/setModel",
+      { sessionId: "session", model: { modelId: "no-profile", providerId: "meta" } });
+    await s.session.setModel("session", "bare");
+    expect(s.command).toHaveBeenLastCalledWith("session/setModel", { sessionId: "session", model: { modelId: "bare" } });
+    await s.session.setModel("session", "not-in-catalog");
+    expect(s.command).toHaveBeenLastCalledWith("session/setModel", { sessionId: "session", model: { modelId: "not-in-catalog" } });
+  });
+
+  it("offers each model the efforts its catalog row lists, else the whole vocabulary", async () => {
+    const s = await ready();
+    s.connection.request.mockResolvedValue({ models: [
+      { modelId: "ember", isDefault: true, variants: ["minimal", "low", "medium", "high", "xhigh", "max"] },
+      { modelId: "odd", variants: ["high", "future-tier", "low"] },
+      { modelId: "unknown", variants: "unknown" }, { modelId: "old" }, { modelId: "empty", variants: [] },
+    ] } as any);
+    const menus = (await s.session.models()).availableModels.map((m: any) => m._meta.reasoningEfforts.map((e: any) => e.value));
+    const all = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+    expect(menus).toEqual([["minimal", "low", "medium", "high", "xhigh", "max"], ["high", "low"], all, all, all]);
+  });
+
+  it("logs the route and outcome of every selection", async () => {
+    const s = await ready();
+    s.connection.request.mockResolvedValue(catalog as any);
+    await s.session.models();
+    s.command.mockResolvedValueOnce({ status: "accepted" } as any);
+    await s.session.setModel("session", "muse-ember-1.0");
+    expect(s.logs).toContain('Muse model selection: {"modelId":"muse-ember-1.0","providerId":"meta","profileId":"ember","status":"accepted"}');
+  });
+
+  it("still reports a refused selection", async () => {
+    const s = await ready();
+    s.connection.request.mockResolvedValue(catalog as any);
+    await s.session.models();
+    s.command.mockResolvedValueOnce({ status: "rejected" } as any);
+    await expect(s.session.setModel("session", "muse-ember-1.0")).rejects.toThrow("Muse model selection was rejected");
+    expect(s.fatal).not.toHaveBeenCalled();
+  });
+
+  it("carries the route from the ACP host's model switch", async () => {
+    const s = await ready();
+    s.connection.request.mockResolvedValue(catalog as any);
+    const result = { sessionId: "session", models: await s.session.models("default-model") };
+    const host = new AcpClient({ cliPath: "/unused", cwd: "/workspace", backend: new MuseBackend(), log: () => {} });
+    vi.spyOn(host as any, "request").mockImplementation(async (method: string, params: any) => {
+      if (method === "session/new") return result;
+      if (method === "session/set_model") return s.session.setModel(params.sessionId, params.modelId);
+      throw new Error(`Unexpected request: ${method}`);
+    });
+    await host.newSession();
+    s.command.mockResolvedValue({ status: "accepted" } as any);
+    await host.setModel("muse-ember-1.0");
+    expect(s.command).toHaveBeenLastCalledWith("session/setModel",
+      { sessionId: "session", model: { modelId: "muse-ember-1.0", providerId: "meta", profileId: "ember" } });
+    expect(host.currentModelId).toBe("muse-ember-1.0");
+  });
+});
+
 describe("Muse CLI spawn", () => {
   it.skipIf(process.platform !== "win32")("starts a real Windows shim from an install path containing spaces", async () => {
     const dir = mkdtempSync(join(tmpdir(), "Muse install with spaces "));
