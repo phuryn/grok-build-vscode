@@ -10,7 +10,7 @@ import { CloudHostUpdate, cloudHostIsIdle, cloudHostBootSupportsUpdate, cloudLiv
 import { MuseBackend, withMuseCredentialBackend } from "./muse-backend";
 import { locateMuseCli, parseMuseVersionOutput } from "./muse-cli-locator";
 import { museInstallCommand } from "./muse-install";
-import { AgyBackend, agyProfile, agyProfileDir, agySessionsFor, listAgyCatalog, locateAgyCli, removeAgyConversation, type AgyProfile } from "./agy-backend";
+import { AgyBackend, agyAcpCommand, agyProfile, agyProfileDir, agySessionsFor, listAgyCatalog, locateAgyCli, removeAgyConversation, type AgyProfile } from "./agy-backend";
 import { FIRST_PROMPT_EDIT } from "./fork-points";
 import { buildAgyForkHandoff } from "./agy-fork";
 import { AGY_HANDOFF_MARKER } from "./agy-handoff";
@@ -2916,15 +2916,23 @@ export class GrokSidebar {
         this.host.appendLine(`[${provider}] device login failed (${result.failure}) after ${elapsed}s: ${result.output.slice(-2000)}`);
         send({
           status: "failed",
-          message: deviceLoginFailureText(provider, result.failure, displayName),
+          message: deviceLoginFailureText(provider, result.failure, displayName, result.output),
         });
       },
     };
-    handle = provider === "agy"
-      ? runAgySignIn(this.agySignInClient(cliPath, signal, opts.agyProfile), callbacks, { pasteRedirect: isCloud })
-      : runDeviceLogin(cliPath, plan.args, callbacks, undefined,
-        provider === "muse" ? withMuseCredentialBackend(process.env) : undefined,
-        { needsCode: !!plan.needsCode });
+    if (provider === "agy" && isCloud) {
+      // No browser here, and agy refuses ACP `authenticate` without one
+      // (1.5.17). `agy acp --login` prints Google's link, then reads back the
+      // code or the address of the page Google lands on, and exits.
+      const login = agyAcpCommand(cliPath, agyCredentialEnv(process.env), { profile: opts.agyProfile, login: true });
+      handle = runDeviceLogin(login.command, login.args, callbacks, undefined, login.env, { needsCode: true });
+    } else {
+      handle = provider === "agy"
+        ? runAgySignIn(this.agySignInClient(cliPath, signal, opts.agyProfile), callbacks)
+        : runDeviceLogin(cliPath, plan.args, callbacks, undefined,
+          provider === "muse" ? withMuseCredentialBackend(process.env) : undefined,
+          { needsCode: !!plan.needsCode });
+    }
     if (!settled) {
       if (handle) {
         entry.handle = handle;

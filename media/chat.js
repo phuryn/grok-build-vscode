@@ -1593,8 +1593,8 @@
 
   function modeDescription(id) {
     if (offersMuseModes() && Object.hasOwn(MUSE_MODE_META, id)) return MUSE_MODE_META[id].description;
-    if (id === "acceptEdits") return l10n("Automatically approves file edits. Other tools follow the agent’s approval rules.");
     const name = providerDisplayName(state.activeProvider);
+    if (id === "acceptEdits") return l10n("{0} edits files without asking; other actions follow its approval rules", name);
     if (state.activeProvider === "muse") {
       if (state.hostCaps && state.hostCaps.museNativeModes) {
         if (id === "agent") return l10n("{0} asks for approval. Sandbox and trust change on reopen or in a new conversation", name);
@@ -1621,6 +1621,11 @@
       return native
         ? l10n("{0} automatically approves all permission requests ({1})", name, native)
         : l10n("{0} automatically approves all permission requests", name);
+    }
+    // Claude's and Antigravity's own default modes ask before every edit and
+    // command; "acts directly" described Grok and read like Auto mode beside them.
+    if (state.activeProvider === "claude" || state.activeProvider === "agy") {
+      return l10n("{0} asks before editing files or running commands", name);
     }
     return l10n("{0} acts directly, asking approval only for changes it judges sensitive", name);
   }
@@ -11852,7 +11857,16 @@
 
     if (device && device.status === "waiting" && device.url) {
       const paste = !!device.needsCode;
-      const pasteAddress = provider === "agy" && paste;
+      // Hosts before 4.17.23 sent a link that redirects to the machine's own
+      // loopback port, so the person pasted the failed page's address. Newer
+      // hosts run `agy acp --login`, whose link lands on Google's page that
+      // shows a code to copy: the ordinary paste-code card.
+      const pasteAddress = provider === "agy" && paste && (() => {
+        try {
+          const redirect = new URL(new URL(device.url).searchParams.get("redirect_uri") || "");
+          return redirect.protocol === "http:" && (redirect.hostname === "127.0.0.1" || redirect.hostname === "localhost");
+        } catch { return false; }
+      })();
       status(paste ? (device.submitted ? "Confirming sign-in" : pasteAddress ? "Paste the address" : "Paste the code") : "Confirm the code");
       const codeChip = !paste && device.code
         ? `<p class="onb-desc">${escapeHtml(l10n("Open the link, then confirm this code:"))}</p>` +

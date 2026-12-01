@@ -294,10 +294,16 @@ export function deviceLoginFailureText(
   provider: AcpProvider,
   failure: DeviceLoginFailure,
   displayName: string,
+  output = "",
 ): string {
   if (failure === "expired") return "This sign-in expired after five minutes. Start again.";
   // Antigravity signs in through Google's page.
   if (provider === "agy" && failure === "failed") {
+    // `agy acp --login` when Google refuses the pasted code (1.5.17:
+    // "couldn't log in: token exchange failed: oauth2: invalid_grant").
+    if (/couldn't log in|invalid_grant/i.test(stripAnsi(output))) {
+      return "Google did not accept that code. Start again, and paste the code from the page you land on after signing in.";
+    }
     return "Google sign-in for Antigravity did not finish. If the browser window was closed or the page timed out, try again.";
   }
   switch (failure) {

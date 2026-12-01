@@ -879,6 +879,26 @@ describe("mode picker (the plan-gate entry path)", () => {
     expect((pop as any).hidden).toBe(true); // selecting a mode closes the popover
   });
 
+  // Antigravity's and Claude's default modes ask before every edit and command,
+  // so "acts directly" (Grok's) read like Auto mode in their pickers.
+  it.each([
+    ["agy", "Antigravity", "gemini-3.8-flash"],
+    ["claude", "Claude", "default"],
+  ])("describes %s's own modes in the same voice as every other row", (provider, name, modelId) => {
+    const { window, doc } = bootWebview();
+    dispatch(window, { type: "providerState", providers: [{ id: "grok", connected: true }, { id: provider, connected: true }] });
+    dispatch(window, { type: "session", sessionId: "s", provider, currentModelId: modelId, models: [{ modelId, name: modelId, provider }] });
+    dispatch(window, { type: "modeChanged", modeId: "agent", modes: ["agent", "acceptEdits", "plan"] });
+    click(window, $(doc, "mode-btn"));
+    const pop = $(doc, "mode-popover");
+    expect([...pop.querySelectorAll(".mode-item-label")].map((l) => l.textContent)).toEqual(["Agent mode", "Accept edits", "Plan mode"]);
+    expect([...pop.querySelectorAll(".mode-item-desc")].map((l) => l.textContent)).toEqual([
+      `${name} asks before editing files or running commands`,
+      `${name} edits files without asking; other actions follow its approval rules`,
+      `${name} explores and proposes a plan; file writes and commands are blocked until you approve it`,
+    ]);
+  });
+
   it("does not offer Grok's plan gate in a Codex conversation", () => {
     const { window, doc } = bootWebview();
     dispatch(window, {

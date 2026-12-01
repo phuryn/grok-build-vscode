@@ -496,9 +496,13 @@ describe("Antigravity Google sign-in on a cloud host", () => {
     onboarding(h, { state: "agy-login", provider: "agy", agyChoice: true });
     return h;
   }
+  // Hosts before 4.17.23 printed a link that redirects to the machine's own
+  // loopback port; `agy acp --login` lands on Google's page, which shows a code.
+  const LOOPBACK = "https://accounts.google.com/auth?" + new URLSearchParams({ redirect_uri: "http://127.0.0.1:43210/", state: "this-run" });
+  const GOOGLE_PAGE = "https://accounts.google.com/o/oauth2/auth?" + new URLSearchParams({ redirect_uri: "https://antigravity.google/oauth-callback", state: "this-run" });
   const waiting = (h: Harness, extra: Record<string, unknown> = {}) => onboarding(h, {
     state: "agy-login", provider: "agy",
-    device: { status: "waiting", url: "https://accounts.google.com/auth?state=this-run", needsCode: true, ...extra },
+    device: { status: "waiting", url: LOOPBACK, needsCode: true, ...extra },
   });
 
   it("shows Google only when the cloud host advertises the paste route", () => {
@@ -510,7 +514,18 @@ describe("Antigravity Google sign-in on a cloud host", () => {
     expect(text(h)).not.toContain("opens in your browser");
   });
 
-  it("puts the link before the failed-page instructions and field, and shows a rejected paste inline", () => {
+  it("asks a current host's sign-in for the code Google's page shows", () => {
+    const h = cloud();
+    waiting(h, { url: GOOGLE_PAGE });
+    const description = text(h);
+    expect(description).toContain("Open the sign-in page, sign in, then paste the code it shows you");
+    expect(description).not.toContain("will not load");
+    expect(onb(h).querySelector("input")!.getAttribute("placeholder")).toBe("Paste code");
+    waiting(h, { url: GOOGLE_PAGE, submitted: true });
+    expect(text(h)).toContain("Code sent");
+  });
+
+  it("an older host's loopback link: puts the link before the failed-page instructions and field, and shows a rejected paste inline", () => {
     const h = cloud();
     waiting(h);
     const panel = onb(h);

@@ -6,8 +6,6 @@
  * files. The key lives only in a fake HostSecrets.
  */
 import * as fs from "node:fs";
-import * as http from "node:http";
-import { EventEmitter } from "node:events";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +16,7 @@ import { RemoteClientState } from "../src/remote-client-state";
 import type { HostMsg, WebviewMsg } from "../src/protocol";
 import { bootWebview, click, dispatch } from "./webview-harness";
 import { CLOUD_ENVIRONMENT_ENV, parseRelayFrame } from "../src/remote-frames";
-import { AGY_PASTE_ADDRESS_ERROR, agyGoogleSignInPresent } from "../src/agy-auth";
+import { agyGoogleSignInPresent } from "../src/agy-auth";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import * as agyLifecycle from "../src/agy-cli-lifecycle";
 
@@ -362,53 +360,61 @@ describe("Sign in with Google", () => {
     expect(sidebar.sendRemoteClient).toHaveBeenCalledWith("phone", expect.objectContaining({ type: "error" }));
   });
 
-  it("a phone's invalid paste stays waiting, then a valid callback completes CLI sign-in without echoing it", async () => {
+  // A cloud machine has no browser: agy refuses ACP `authenticate` there
+  // (FAKE_AGY_HEADLESS models 1.5.17), so the host runs `agy acp --login`.
+  it("a phone signs a cloud machine in with the code Google shows, without echoing it", async () => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
+    vi.stubEnv("FAKE_AGY_HEADLESS", "1");
+    vi.stubEnv("FAKE_AGY_LOGIN_CODE", "4/0Asentinel-login-code");
     const sidebar = host();
-    sidebar.installedAgyCli.mockReturnValue("fake-agy");
-    let approve!: () => void;
-    const client = Object.assign(new EventEmitter(), {
-      start: vi.fn(async () => {}),
-      authenticate: vi.fn(() => new Promise<void>(resolve => { approve = resolve; })),
-      dispose: vi.fn(async () => {}),
-    });
-    sidebar.agySignInClient = () => client;
-    const callbacks: string[] = [];
-    const server = http.createServer((req, res) => {
-      callbacks.push(req.url!);
-      res.end("Signed in");
-      approve();
-    });
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+    const device = () => sidebar.sendRemoteClient.mock.calls.map((c: any[]) => c[1].device).filter(Boolean).at(-1);
     try {
       await sidebar.onMessage({ type: "agySignIn", method: "google" }, "remote", "phone");
-      await vi.waitFor(() => expect(client.authenticate).toHaveBeenCalled());
-      const port = (server.address() as any).port;
-      const url = "https://accounts.google.com/o/oauth2/v2/auth?" + new URLSearchParams({ redirect_uri: `http://127.0.0.1:${port}/`, state: "this-run" });
-      client.emit("stderr", `Open this URL in your local browser to sign in: ${url}\n`);
-      const device = () => sidebar.sendRemoteClient.mock.calls.map((c: any[]) => c[1].device).filter(Boolean).at(-1);
-      expect(device()).toMatchObject({ status: "waiting", needsCode: true, url });
-      const address = `http://127.0.0.1:${port}/?state=this-run&code=sentinel-callback-code&scope=email`;
-      await sidebar.onMessage({ type: "submitDeviceLoginCode", provider: "agy", code: address.replace("this-run", "wrong-run") }, "remote", "phone");
-      expect(device()).toMatchObject({ status: "waiting", submitted: false, message: AGY_PASTE_ADDRESS_ERROR });
-      expect(sidebar.deviceLogins.size).toBe(1);
-      expect(callbacks).toEqual([]);
-      await sidebar.onMessage({ type: "submitDeviceLoginCode", provider: "agy", code: address }, "remote", "phone");
+      await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }));
+      expect(new URL(device().url).searchParams.get("redirect_uri")).toBe("https://antigravity.google/oauth-callback");
+      await sidebar.onMessage({ type: "submitDeviceLoginCode", provider: "agy", code: "  4/0Asentinel-login-code " }, "remote", "phone");
       expect(device()).toMatchObject({ status: "waiting", submitted: true });
       await vi.waitFor(() => expect(device()).toEqual({ status: "done" }));
       await vi.waitFor(() => expect(sidebar.adoptSessionsForConnectedProvider).toHaveBeenCalledWith("agy", sidebar.focused));
-      expect(callbacks).toEqual([new URL(address).pathname + new URL(address).search]);
+      expect(fs.existsSync(token())).toBe(true);
       expect(sidebar.providerNeedsLogin.agy).toBe(false);
       expect(sidebar.agyGoogleAuthenticated.cli).toBe(true);
-      expect(fs.existsSync(token())).toBe(false);
       const outbound = [...frames(sidebar.post), ...frames(sidebar.postLocal), ...sidebar.sendRemoteClient.mock.calls.map((c: any[]) => c[1]), ...sidebar.sendRemoteRequester.mock.calls.map((c: any[]) => c[1]), sidebar.providerStateMessage()];
-      expect(JSON.stringify(outbound)).not.toContain("sentinel-callback-code");
-      expect(JSON.stringify(sidebar.host.appendLine.mock.calls)).not.toContain("sentinel-callback-code");
+      expect(JSON.stringify(outbound)).not.toContain("sentinel-login-code");
+      expect(JSON.stringify(sidebar.host.appendLine.mock.calls)).not.toContain("sentinel-login-code");
       expect(sidebar.host.createTerminal).not.toHaveBeenCalled();
     } finally {
       sidebar.deviceLogins.get("agy")?.handle.cancel();
-      await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+
+  it("says plainly when Google refuses the pasted code", async () => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
+    vi.stubEnv("FAKE_AGY_LOGIN_CODE", "4/0Agood");
+    const sidebar = host();
+    const device = () => sidebar.sendRemoteClient.mock.calls.map((c: any[]) => c[1].device).filter(Boolean).at(-1);
+    await sidebar.onMessage({ type: "agySignIn", method: "google" }, "remote", "phone");
+    await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }));
+    await sidebar.onMessage({ type: "submitDeviceLoginCode", provider: "agy", code: "4/0Astale" }, "remote", "phone");
+    await vi.waitFor(() => expect(device()).toMatchObject({ status: "failed", message: expect.stringMatching(/^Google did not accept that code\./) }));
+    expect(sidebar.deviceLogins.size).toBe(0);
+    expect(fs.existsSync(token())).toBe(false);
+  });
+
+  it("signs the key-free server profile in where its chats read the token", async () => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
+    vi.stubEnv("FAKE_AGY_LOGIN_CODE", "4/0Agood");
+    const sink = path.join(home, "login-argv.json");
+    vi.stubEnv("FAKE_AGY_LOGIN_SINK", sink);
+    const sidebar = host({ connected: true });
+    const device = () => deviceFrames(sidebar).at(-1);
+    await sidebar.startDeviceLogin("agy", FAKE, undefined, { remote: false, agyProfile: "server" });
+    await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }));
+    expect(JSON.parse(fs.readFileSync(sink, "utf8"))).toEqual(["acp", "--gemini-dir", path.resolve(home), "--app-data-dir", "antigravity-acp", "--login"]);
+    await sidebar.onMessage({ type: "submitDeviceLoginCode", provider: "agy", code: "4/0Agood" }, "local");
+    await vi.waitFor(() => expect(device()).toEqual({ status: "done" }));
+    expect(fs.existsSync(token("antigravity-acp"))).toBe(true);
+    expect(sidebar.agyGoogleAuthenticated.server).toBe(true);
   });
 
   it("verifies a stored Google sign-in through the CLI", async () => {

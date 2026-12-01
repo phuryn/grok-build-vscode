@@ -709,6 +709,24 @@ export interface AgyBackendOptions {
   usageMeter?: AgyUsageMeter;
 }
 
+/** The command line for `agy acp` in one profile. Chats and the headless
+ *  sign-in share it, so a sign-in writes its token where the chat reads it. */
+export function agyAcpCommand(
+  cliPath: string,
+  env: NodeJS.ProcessEnv,
+  opts: { profile?: AgyProfile; geminiDir?: string; login?: boolean } = {},
+): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
+  const geminiHome = opts.geminiDir ?? path.resolve(agyGeminiHome(env));
+  const args = ["acp"];
+  if (opts.profile === "server" || opts.geminiDir) args.push("--gemini-dir", geminiHome);
+  if (opts.profile === "server") args.push("--app-data-dir", "antigravity-acp");
+  if (opts.login) args.push("--login");
+  if (/\.[cm]?js$/i.test(cliPath)) {
+    return { command: process.execPath, args: [cliPath, ...args], env: { ...env, ELECTRON_RUN_AS_NODE: "1" } };
+  }
+  return { command: cliPath, args, env: { ...env } };
+}
+
 export class AgyBackend implements AcpBackend<"agy"> {
   readonly provider = "agy" as const;
   readonly processName = "Antigravity CLI";
@@ -728,14 +746,7 @@ export class AgyBackend implements AcpBackend<"agy"> {
   }
 
   spawn(options: BackendSpawnOptions): BackendSpawnSpec {
-    const geminiHome = this.options.geminiDir ?? path.resolve(agyGeminiHome(options.env));
-    const args = ["acp"];
-    if (this.options.profile === "server" || this.options.geminiDir) args.push("--gemini-dir", geminiHome);
-    if (this.options.profile === "server") args.push("--app-data-dir", "antigravity-acp");
-    if (/\.[cm]?js$/i.test(options.cliPath)) {
-      return { command: process.execPath, args: [options.cliPath, ...args], env: { ...options.env, ELECTRON_RUN_AS_NODE: "1" }, shell: false };
-    }
-    return { command: options.cliPath, args, env: { ...options.env }, shell: false };
+    return { ...agyAcpCommand(options.cliPath, options.env, this.options), shell: false };
   }
 
   sessionParams(cwd: string): Record<string, unknown> {

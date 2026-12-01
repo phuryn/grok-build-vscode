@@ -12,6 +12,27 @@ const acpDir = path.join(home, flag("--app-data-dir") ?? "antigravity-cli");
 const settingsFile = path.join(acpDir, "settings.json");
 const tokenFile = path.join(acpDir, "acp_token.json");
 const conversations = path.join(acpDir, "conversations");
+// `agy acp --login`, as 1.5.17 behaves without a terminal: the link on stdout,
+// then one line from stdin. FAKE_AGY_LOGIN_CODE is the code Google would accept.
+if (process.argv.includes("--login")) {
+  if (process.env.FAKE_AGY_LOGIN_SINK) fs.writeFileSync(process.env.FAKE_AGY_LOGIN_SINK, JSON.stringify(process.argv.slice(2)));
+  process.stdout.write("Open this link in a browser to log in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=fake"
+    + "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=fake\n\n"
+    + "Then paste the authorization code, or the full URL of the page you land on, and press Enter:\n");
+  readline.createInterface({ input: process.stdin }).once("line", (line) => {
+    const pasted = line.trim();
+    if (!process.env.FAKE_AGY_LOGIN_CODE || (pasted !== process.env.FAKE_AGY_LOGIN_CODE && !pasted.includes(`code=${process.env.FAKE_AGY_LOGIN_CODE}`))) {
+      process.stdout.write("\ncouldn't log in: token exchange failed: oauth2: \"invalid_grant\" \"Bad Request\"\n");
+      process.exit(1);
+    }
+    fs.mkdirSync(acpDir, { recursive: true });
+    fs.writeFileSync(tokenFile, JSON.stringify({ token: "fake" }));
+    fs.writeFileSync(settingsFile, JSON.stringify({ auth: { type: "oauth-personal" } }));
+    process.stdout.write("Logged in.\n");
+    process.exit(0);
+  });
+  return;
+}
 const rl = readline.createInterface({ input: process.stdin });
 let nextServerId = 0;
 const waiting = new Map();
@@ -211,6 +232,10 @@ rl.on("line", async (line) => {
         auth = { method: "oauth-personal" };
         loggedOut = false;
         return write({ id, result: {} });
+      }
+      // A machine with no display: 1.5.17 refuses rather than print a link.
+      if (process.env.FAKE_AGY_HEADLESS === "1") {
+        return write({ id, error: { code: -32603, message: "No browser is available here (no graphical display is available to open a browser). Run `agy acp --login` in a terminal on this machine, then retry; or use a Gemini API key." } });
       }
       process.stderr.write("Open this link: https://accounts.google.com/o/oauth2/v2/auth?client_id=fake\n");
       const mode = process.env.FAKE_AGY_SIGN_IN || "approve";
