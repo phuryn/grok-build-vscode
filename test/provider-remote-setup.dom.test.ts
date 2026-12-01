@@ -145,6 +145,7 @@ describe("Google browser eligibility", () => {
     dispatch(h.window, { type: "providerState", providers: [{ id: "agy", remoteSetup: true, googleSignIn: false, ...(acceptsPaste ? { googleSignInPaste: true } : {}) }] });
     dispatch(h.window, { type: "onboarding", state: "agy-login", provider: "agy", agyChoice: true });
     expect(!!h.doc.querySelector('.connect-wizard-body [data-act="agySignInGoogle"]')).toBe(acceptsPaste);
+    if (acceptsPaste) expect(h.doc.querySelector(".connect-wizard-body")?.textContent).toContain("then paste back the code it shows");
     expect(h.doc.querySelector(".onb-agy-key")).not.toBeNull();
   });
 

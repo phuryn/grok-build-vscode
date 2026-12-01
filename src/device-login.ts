@@ -304,6 +304,11 @@ export function deviceLoginFailureText(
     if (/couldn't log in|invalid_grant/i.test(stripAnsi(output))) {
       return "Google did not accept that code. Start again, and paste the code from the page you land on after signing in.";
     }
+    // A desk with no display: agy refuses `authenticate` (1.5.17: -32603 "No
+    // browser is available here"), and only a terminal there can sign it in.
+    if (/no browser is available/i.test(stripAnsi(output))) {
+      return "This computer has no browser for Google's sign-in. Run `agy acp --login` in a terminal on it, then try again, or use a Gemini API key.";
+    }
     return "Google sign-in for Antigravity did not finish. If the browser window was closed or the page timed out, try again.";
   }
   switch (failure) {

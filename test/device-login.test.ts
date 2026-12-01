@@ -351,6 +351,18 @@ describe("running one", () => {
     expect(child.stdin.writes).toHaveLength(1);
   });
 
+  it("absorbs a pipe error from a code written as the CLI exits", () => {
+    const { io, child } = fakeIo();
+    const stdin = Object.assign(new EventEmitter(), { writes: [] as string[], write(chunk: string) { this.writes.push(String(chunk)); return true; } });
+    child.stdin = stdin;
+    const onDone = vi.fn();
+    const handle = runDeviceLogin("/bin/agy", ["acp", "--login"], { onPrompt: vi.fn(), onDone }, io, {}, { needsCode: true });
+    handle.submitCode("4/0-code");
+    expect(() => stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))).not.toThrow();
+    child.emit("close", 1);
+    expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+  });
+
   it("does not write an empty paste", () => {
     const { io, child } = fakeIo();
     const handle = runDeviceLogin("/bin/claude", [], { onPrompt: vi.fn(), onDone: vi.fn() }, io, {}, { needsCode: true });

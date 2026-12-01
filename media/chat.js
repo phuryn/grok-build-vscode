@@ -1610,6 +1610,9 @@
       if (id === "plan") return l10n("{0} explores and proposes a plan for you to review before implementation", name);
       if (id === "yolo") return l10n("{0} has full access to files and the internet and runs without asking", name);
     }
+    // agy's own Plan mode says only "Plan carefully before executing a task";
+    // nothing measured that it blocks writes until approval, as Claude's does.
+    if (id === "plan" && state.activeProvider === "agy") return l10n("{0} explores and proposes a plan for you to review before implementation", name);
     if (id === "plan") return l10n("{0} explores and proposes a plan; file writes and commands are blocked until you approve it", name);
     // "YOLO" is Grok Build's own word for it; elsewhere the provider's name
     // for the mode this runs in, or none.
@@ -12443,7 +12446,7 @@
         : saved.includes("google")
         ? escapeHtml(l10n("Already signed in on this computer, so no browser is needed."))
         : provider.googleSignInPaste === true
-          ? "Open Google's sign-in page, then paste the full address from the page that does not load."
+          ? "Open Google's sign-in page, sign in, then paste back the code it shows."
           : escapeHtml(l10n("Opens Google's sign-in page in your browser."))}</p>`
       + `<p class="onb-or">${escapeHtml(l10n("or"))}</p>` : "")
       + `<p class="onb-desc">${localizedMarkup(l10n(provider.agyCli?.installed === false

@@ -146,6 +146,8 @@ describe("Antigravity headless sign-in command", () => {
     const refused = "\ncouldn't log in: token exchange failed: oauth2: \"invalid_grant\" \"Bad Request\"\n";
     expect(deviceLoginFailureText("agy", "failed", "Antigravity", refused)).toMatch(/^Google did not accept that code\./);
     expect(deviceLoginFailureText("agy", "failed", "Antigravity", "Onboarding failed: x")).toMatch(/^Google sign-in for Antigravity did not finish/);
+    const noBrowser = "No browser is available here (no graphical display is available to open a browser). Run `agy acp --login` in a terminal on this machine, then retry; or use a Gemini API key.";
+    expect(deviceLoginFailureText("agy", "failed", "Antigravity", noBrowser)).toMatch(/^This computer has no browser for Google's sign-in\. Run `agy acp --login`/);
     expect(deviceLoginFailureText("agy", "expired", "Antigravity", refused)).toBe("This sign-in expired after five minutes. Start again.");
   });
 });

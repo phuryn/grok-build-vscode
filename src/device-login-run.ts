@@ -165,6 +165,10 @@ export function runDeviceLogin(
   // only wire up stdout.
   child.stdout?.on("data", absorb);
   child.stderr?.on("data", absorb);
+  // A code written as the CLI exits fails later as an EPIPE `error` event on
+  // the pipe, and an unheard `error` event throws in the host process. The
+  // child's own `close` reports how the run ended.
+  child.stdin?.on?.("error", () => { /* the child is gone; `close` settles */ });
 
   child.on("error", (error: Error) => {
     tail = `${tail}\n${error.message}`;

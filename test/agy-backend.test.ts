@@ -136,6 +136,8 @@ describe("Antigravity credential classification", () => {
     [{ code: -32000, message: "Authentication required", data: { message: "No authentication method selected." } }, true],
     [{ code: -32000, message: "Logged out. Sign in again to continue; the previous session's credentials were cleared." }, true],
     [new Error("Onboarding failed: ineligible"), true],
+    // agy 1.5.17's `authenticate oauth-personal` on a cloud machine with no token (measured).
+    [{ code: -32603, message: "No browser is available here (no graphical display is available to open a browser). Run `agy acp --login` in a terminal on this machine, then retry; or use a Gemini API key." }, true],
     [{ code: -32602, message: "Model 'claude-opus' is not available for the current authentication method." }, false],
     [{ code: -32002, message: "Resource not found" }, false],
     [new Error("Antigravity ACP server exited (code 1)"), false],

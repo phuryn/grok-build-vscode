@@ -211,12 +211,17 @@ export function isAgyRejectedCredentialText(text: unknown): boolean {
   return typeof text === "string" && REJECTED_CREDENTIAL.test(text);
 }
 
-/** `-32000` is Antigravity's auth-required code and nothing else uses it. */
+/**
+ * `-32000` is Antigravity's auth-required code and nothing else uses it.
+ * 1.5.17 refuses Google sign-in on a machine with no browser as -32603 "No
+ * browser is available here", which is a sign-in need: a cloud host answers it
+ * with `agy acp --login`, the remedy that message names.
+ */
 export function isAgyCredentialError(error: unknown): boolean {
   const value = error as any;
   if (value?.code === -32000) return true;
   const message = String(value?.message ?? value?.data?.message ?? value ?? "");
-  return /authentication required|auth[_ ]required|onboarding failed|logged out\. sign in again|invalid (?:gemini )?api key|api key (?:not valid|required)|GEMINI_API_KEY.*(?:not set|missing|required)/i.test(message);
+  return /authentication required|auth[_ ]required|onboarding failed|logged out\. sign in again|no browser is available|invalid (?:gemini )?api key|api key (?:not valid|required)|GEMINI_API_KEY.*(?:not set|missing|required)/i.test(message);
 }
 
 function updatePaths(update: any): string[] {

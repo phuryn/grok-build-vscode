@@ -882,9 +882,9 @@ describe("mode picker (the plan-gate entry path)", () => {
   // Antigravity's and Claude's default modes ask before every edit and command,
   // so "acts directly" (Grok's) read like Auto mode in their pickers.
   it.each([
-    ["agy", "Antigravity", "gemini-3.8-flash"],
-    ["claude", "Claude", "default"],
-  ])("describes %s's own modes in the same voice as every other row", (provider, name, modelId) => {
+    ["agy", "Antigravity", "gemini-3.8-flash", "Antigravity explores and proposes a plan for you to review before implementation"],
+    ["claude", "Claude", "default", "Claude explores and proposes a plan; file writes and commands are blocked until you approve it"],
+  ])("describes %s's own modes in the same voice as every other row", (provider, name, modelId, plan) => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "providerState", providers: [{ id: "grok", connected: true }, { id: provider, connected: true }] });
     dispatch(window, { type: "session", sessionId: "s", provider, currentModelId: modelId, models: [{ modelId, name: modelId, provider }] });
@@ -895,7 +895,7 @@ describe("mode picker (the plan-gate entry path)", () => {
     expect([...pop.querySelectorAll(".mode-item-desc")].map((l) => l.textContent)).toEqual([
       `${name} asks before editing files or running commands`,
       `${name} edits files without asking; other actions follow its approval rules`,
-      `${name} explores and proposes a plan; file writes and commands are blocked until you approve it`,
+      plan,
     ]);
   });
 
