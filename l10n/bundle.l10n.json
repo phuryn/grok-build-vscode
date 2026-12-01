@@ -800,6 +800,7 @@
   "{0} and select {1}.": "{0} and select {1}.",
   "{0} approves tool requests once and leaves plan reviews for you": "{0} approves tool requests once and leaves plan reviews for you",
   "{0} asks before editing files or running commands": "{0} asks before editing files or running commands",
+  "{0} asks before running commands and may edit files without asking": "{0} asks before running commands and may edit files without asking",
   "{0} asks for approval. Sandbox and trust change on reopen or in a new conversation": "{0} asks for approval. Sandbox and trust change on reopen or in a new conversation",
   "{0} automatically approves all permission requests": "{0} automatically approves all permission requests",
   "{0} automatically approves all permission requests ({1})": "{0} automatically approves all permission requests ({1})",

@@ -800,6 +800,7 @@
   "{0} and select {1}.": "{0}，然后选择 {1}。",
   "{0} approves tool requests once and leaves plan reviews for you": "{0} 自动批准工具请求，每次只批准当前请求；计划仍由你审阅",
   "{0} asks before editing files or running commands": "{0} 在编辑文件或运行命令前会先询问你",
+  "{0} asks before running commands and may edit files without asking": "{0} 会在运行命令前先询问你，但可能不经询问就编辑文件",
   "{0} asks for approval. Sandbox and trust change on reopen or in a new conversation": "{0} 会请求批准。沙箱和信任的更改在重新打开对话或新建对话时生效",
   "{0} automatically approves all permission requests": "{0} 自动批准所有权限请求",
   "{0} automatically approves all permission requests ({1})": "{0} 自动批准所有权限请求（{1}）",

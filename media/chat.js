@@ -1625,11 +1625,12 @@
         ? l10n("{0} automatically approves all permission requests ({1})", name, native)
         : l10n("{0} automatically approves all permission requests", name);
     }
-    // Claude's and Antigravity's own default modes ask before every edit and
-    // command; "acts directly" described Grok and read like Auto mode beside them.
-    if (state.activeProvider === "claude" || state.activeProvider === "agy") {
-      return l10n("{0} asks before editing files or running commands", name);
-    }
+    // "Acts directly" described Grok and read like Auto mode beside these.
+    // Claude's default mode asks before every edit and command. agy's asks
+    // before commands, but 1.5.20 wrote a workspace file in it without a
+    // permission request (4.17.23 release smoke), whatever its own text says.
+    if (state.activeProvider === "claude") return l10n("{0} asks before editing files or running commands", name);
+    if (state.activeProvider === "agy") return l10n("{0} asks before running commands and may edit files without asking", name);
     return l10n("{0} acts directly, asking approval only for changes it judges sensitive", name);
   }
 

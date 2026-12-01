@@ -31,8 +31,9 @@ opens when you click it.
 
 **From a phone or browser**, there is no terminal to look at, so the same button
 runs the agent's **headless device-code flow** instead and shows you the URL and
-the short code it prints. You open the link, confirm the code, and the page
-finishes on its own. The credential still lands on the computer running the
+the short code it prints. You open the link and confirm the code, and the page
+finishes on its own; for Claude Code, and Antigravity on a cloud machine, you
+paste back the code the sign-in page shows instead. The credential still lands on the computer running the
 extension — nothing is stored in the browser, and the relay never sees it.
 
 Signing in is classified `"full"` in

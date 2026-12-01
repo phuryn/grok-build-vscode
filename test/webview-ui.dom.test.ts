@@ -879,12 +879,17 @@ describe("mode picker (the plan-gate entry path)", () => {
     expect((pop as any).hidden).toBe(true); // selecting a mode closes the popover
   });
 
-  // Antigravity's and Claude's default modes ask before every edit and command,
-  // so "acts directly" (Grok's) read like Auto mode in their pickers.
+  // "Acts directly" (Grok's) read like Auto mode in these pickers. Claude's
+  // default asks before every edit and command; agy's asks before commands
+  // only (1.5.20 wrote a workspace file in it without asking).
   it.each([
-    ["agy", "Antigravity", "gemini-3.8-flash", "Antigravity explores and proposes a plan for you to review before implementation"],
-    ["claude", "Claude", "default", "Claude explores and proposes a plan; file writes and commands are blocked until you approve it"],
-  ])("describes %s's own modes in the same voice as every other row", (provider, name, modelId, plan) => {
+    ["agy", "Antigravity", "gemini-3.8-flash",
+      "Antigravity asks before running commands and may edit files without asking",
+      "Antigravity explores and proposes a plan for you to review before implementation"],
+    ["claude", "Claude", "default",
+      "Claude asks before editing files or running commands",
+      "Claude explores and proposes a plan; file writes and commands are blocked until you approve it"],
+  ])("describes %s's own modes in the same voice as every other row", (provider, name, modelId, agent, plan) => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "providerState", providers: [{ id: "grok", connected: true }, { id: provider, connected: true }] });
     dispatch(window, { type: "session", sessionId: "s", provider, currentModelId: modelId, models: [{ modelId, name: modelId, provider }] });
@@ -893,7 +898,7 @@ describe("mode picker (the plan-gate entry path)", () => {
     const pop = $(doc, "mode-popover");
     expect([...pop.querySelectorAll(".mode-item-label")].map((l) => l.textContent)).toEqual(["Agent mode", "Accept edits", "Plan mode"]);
     expect([...pop.querySelectorAll(".mode-item-desc")].map((l) => l.textContent)).toEqual([
-      `${name} asks before editing files or running commands`,
+      agent,
       `${name} edits files without asking; other actions follow its approval rules`,
       plan,
     ]);
