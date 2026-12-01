@@ -586,3 +586,80 @@ it("keeps a restored draft in the composer while send is blocked", () => {
   dispatch(window, { type: "editorChatRestoreBlocked", value: false });
   expect(send.disabled).toBe(false);
 });
+
+// #239: VS Code rebuilds the sidebar when it restarts a frozen extension host.
+// The view's own state (getState/setState) is what the rebuilt panel gets back;
+// a second boot sharing that store plays the rebuilt panel.
+describe("unsent text across a rebuilt panel (#239)", () => {
+  function panel(store: { state?: unknown }) {
+    const sent: Posted[] = [];
+    const h = bootWebview({
+      vscode: true,
+      beforeScripts: (window) => {
+        (window as any).acquireVsCodeApi = () => ({
+          postMessage: (m: Posted) => { sent.push(m); },
+          setState: (s: unknown) => { store.state = s; return s; },
+          getState: () => store.state,
+        });
+      },
+    });
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    const focus = (sessionId: string) => dispatch(h.window, { type: "sessionName", sessionId, name: sessionId, cwd: "/repo" });
+    const type = async (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new (h.window as any).Event("input", { bubbles: true }));
+      // Past the 400 ms pause after which typing is saved.
+      await new Promise(resolve => setTimeout(resolve, 450));
+    };
+    return { ...h, posted: sent, input, focus, type };
+  }
+
+  it("puts back what was being typed in each conversation, and only there", async () => {
+    const store: { state?: unknown } = {};
+    const before = panel(store);
+    before.focus("a");
+    await before.type("a long prompt for A");
+    before.focus("b");
+    await before.type("half a thought for B");
+
+    const after = panel(store);
+    after.focus("b");
+    expect(after.input.value).toBe("half a thought for B");
+    after.focus("c");
+    expect(after.input.value).toBe("");
+    after.focus("a");
+    expect(after.input.value).toBe("a long prompt for A");
+  });
+
+  it("does not bring back a prompt that was sent or a composer that was emptied", async () => {
+    const store: { state?: unknown } = {};
+    const before = panel(store);
+    before.focus("a");
+    await before.type("send this");
+    (before.doc.getElementById("send-btn") as HTMLButtonElement).click();
+    expect(before.input.value).toBe("");
+    before.focus("b");
+    await before.type("typed then deleted");
+    await before.type("");
+
+    const after = panel(store);
+    after.focus("a");
+    expect(after.input.value).toBe("");
+    after.focus("b");
+    expect(after.input.value).toBe("");
+  });
+
+  it("keeps a draft the host parked beside the saved text, once", async () => {
+    const store: { state?: unknown } = {};
+    const before = panel(store);
+    before.focus("a");
+    await before.type("my unsent words");
+
+    const after = panel(store);
+    dispatch(after.window, { type: "restoreComposer", sessionId: "a", text: "a queued send", draft: true });
+    after.focus("a");
+    expect(after.input.value).toBe("my unsent words\n\na queued send");
+    dispatch(after.window, { type: "restoreComposer", sessionId: "a", text: "a queued send", draft: true });
+    expect(after.input.value).toBe("my unsent words\n\na queued send");
+  });
+});

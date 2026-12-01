@@ -7841,6 +7841,47 @@
   let composerRestoredChips = [];
   let composerLoadDraft = null;
 
+  // VS Code rebuilds this panel when it restarts a frozen extension host (#239),
+  // and a frozen host cannot be told anything. So each conversation's unsent
+  // text is kept in this view's own state, which VS Code's window holds, and the
+  // rebuilt panel puts it back when it binds that conversation. Text only: the
+  // host restores attachments. Editor tabs park drafts with the host instead,
+  // and desktop and the phone keep this state in memory, where it lasts as long
+  // as the page.
+  const SAVED_DRAFTS_KEY = "composerDrafts";
+  const SAVED_DRAFTS_MAX = 10;
+  let savedDraftsTimer = null;
+  if (!editorChat) {
+    const saved = uiState()[SAVED_DRAFTS_KEY];
+    for (const [id, text] of Object.entries(saved && typeof saved === "object" ? saved : {})) {
+      if (id && typeof text === "string" && text) composerDrafts.set(id, { text, chips: [] });
+    }
+  }
+
+  // Typing is written after a pause; an emptied composer is written at once, so
+  // a prompt just sent cannot come back after a rebuild.
+  function saveComposerDrafts() {
+    if (editorChat) return;
+    clearTimeout(savedDraftsTimer);
+    if (input.value) savedDraftsTimer = setTimeout(writeSavedComposerDrafts, 400);
+    else writeSavedComposerDrafts();
+  }
+
+  function writeSavedComposerDrafts() {
+    savedDraftsTimer = null;
+    const all = new Map();
+    for (const [id, draft] of composerDrafts) if (draft?.text && !pendingComposerDrafts.has(id)) all.set(id, draft.text);
+    // A New chat's composer has no conversation yet, and text typed while one
+    // opens is bound when it arrives: neither can be matched after a rebuild.
+    if (composerSessionId && !composerExpectedSessionId && !pendingComposerDrafts.has(composerSessionId)) {
+      all.delete(composerSessionId);
+      if (input.value) all.set(composerSessionId, input.value);
+    }
+    const entries = [...all].slice(-SAVED_DRAFTS_MAX);
+    const next = entries.length ? Object.fromEntries(entries) : undefined;
+    if (JSON.stringify(next) !== JSON.stringify(uiState()[SAVED_DRAFTS_KEY])) setUiState({ [SAVED_DRAFTS_KEY]: next });
+  }
+
   function beginComposerLoad() {
     if (!editorChat && !composerLoadDraft) composerLoadDraft = { text: input.value, chips: composerRestoredChips, edited: false };
   }
@@ -7917,6 +7958,11 @@
       const draft = composerDrafts.get(sessionId);
       input.value = draft?.text || "";
       setComposerRestoredChips(draft?.chips || []);
+    } else {
+      // The first conversation a freshly built panel binds: put back what was
+      // being typed in it before the rebuild, beside anything already restored.
+      const saved = composerDrafts.get(sessionId)?.text;
+      if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
     }
     composerSessionId = sessionId;
     slashPopover.hidden = true;
@@ -20635,6 +20681,7 @@ ${fullText}`
     updateSendButton();
     autosizeInput();
     postDesktopMainDraft();
+    saveComposerDrafts();
     if (editorChat && editorChatBinding !== undefined && !(desktopChatPane && state.voiceLive && state.voiceInsertionActive)) {
       const chipIds = composerRestoredChips.map(chip => chip.id);
       const signature = JSON.stringify([input.value, chipIds]);
