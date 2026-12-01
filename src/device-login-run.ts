@@ -50,7 +50,7 @@ export interface DeviceLoginHandle {
   /** Stop the child and settle as cancelled. Safe to call twice, and safe to
    *  call after the run already finished. */
   cancel(): void;
-  /** Submit a code or loopback address. False means rejected without ending
+  /** Submit a pasted code. False means rejected without ending
    *  the run. The input can contain an auth code: never retain or log it. */
   submitCode(code: string): boolean | void;
 }

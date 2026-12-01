@@ -566,7 +566,7 @@ export type HostMsg =
       googleSignIn?: boolean;
       /** Antigravity CLI availability, version and install progress. Absent on older hosts. */
       agyCli?: { installed: boolean; version?: string; installing?: boolean; reason?: string };
-      /** Cloud Antigravity: accepts the phone's loopback address through paste-code login. */
+      /** Cloud Antigravity: Google sign-in from a phone through paste-code login (`agy acp --login`). */
       googleSignInPaste?: boolean }[]; checking?: boolean; providerContinuation?: true }
   /** Grok's grok.com + user-level MCP inventory (`_x.ai/mcp/list`; project-file
    *  servers omitted). The desk keeps launch recipes and `configFile`; remotes
@@ -966,7 +966,7 @@ export type HostMsg =
         status: "starting" | "waiting" | "verifying" | "done" | "failed" | "unavailable";
         url?: string;
         code?: string;
-        /** Paste-code flow: submit a code or cloud Google callback address. Set from
+        /** Paste-code flow: the person pastes back a code. Set from
          *  the plan, not inferred from a missing printed code. Additive. */
         needsCode?: boolean;
         /** The paste was accepted by the sign-in runner; stop offering input. */
