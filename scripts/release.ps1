@@ -81,6 +81,27 @@ function Run($label, [scriptblock]$cmd) {
   if ($LASTEXITCODE) { throw "$label failed (exit $LASTEXITCODE)" }
 }
 
+# Finding a workflow run. GitHub's run FILTERS can lag behind the runs
+# themselves: on 2026-12-02, during an Actions incident, `gh run list --commit
+# <sha>` and `gh run list --branch <tag>` answered nothing for runs that existed
+# and had passed, and both waits below failed a release that was fine. A
+# workflow's plain run list stayed current, so runs are listed per workflow and
+# matched here, and a run whose id is known is read by that id.
+function Get-WorkflowRuns([string]$workflow) {
+  $ErrorActionPreference = "Continue"
+  $raw = gh run list --workflow $workflow --limit 20 --json databaseId,headSha,headBranch,event,status,conclusion,url 2>$null
+  if ($LASTEXITCODE -or -not $raw) { return }
+  # Parenthesised so Windows PowerShell 5.1 emits the runs one by one: it
+  # passes a JSON array down the pipeline as ONE object.
+  ($raw | ConvertFrom-Json)
+}
+function Get-RunById([string]$id) {
+  $ErrorActionPreference = "Continue"
+  $raw = gh run view $id --json databaseId,status,conclusion,url 2>$null
+  if ($LASTEXITCODE -or -not $raw) { return $null }
+  $raw | ConvertFrom-Json
+}
+
 $pkg     = Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $pkg.version
 $tag     = "v$version"
@@ -188,19 +209,16 @@ Run "git push origin main" { git push origin main }
 if ($SkipCiWait) {
   Step "skipping the CI wait (-SkipCiWait)"
 } else {
-  # Full SHA, never the short form: `gh run list --commit` matches literally and
-  # answers an empty list for an abbreviated one — which would read as "no CI
-  # configured" and wave the release straight through.
+  # Full SHA, never the short form: runs carry the full headSha, so an
+  # abbreviated one matches nothing — which would read as "no CI run yet" and
+  # time out a release that was fine. CI's runs are listed and matched here
+  # rather than asked for by commit (see Get-WorkflowRuns).
   $sha = (git rev-parse HEAD).Trim()
   Step "waiting for CI on $sha"
   $deadline = (Get-Date).AddMinutes($CiTimeoutMinutes)
   $everSeen = $false
   while ($true) {
-    $ErrorActionPreference = "Continue"
-    $raw = gh run list --commit $sha --json status,conclusion,workflowName 2>$null
-    $ErrorActionPreference = "Stop"
-    $runs = @()
-    if ($raw) { $runs = @(($raw | ConvertFrom-Json) | Where-Object { $_.workflowName -eq "CI" }) }
+    $runs = @(Get-WorkflowRuns "ci.yml" | Where-Object { $_.headSha -eq $sha })
     if ($runs.Count -gt 0) {
       $everSeen = $true
       if (@($runs | Where-Object { $_.status -ne "completed" }).Count -eq 0) {
@@ -238,12 +256,16 @@ Run "npm run publish:ovsx" { npm run publish:ovsx }
 # below, and runs while they build. Its outcome is checked after them.
 # The browser route (npm run marketplace:publish) remains the fallback.
 $marketplaceDispatched = $false
+$marketplaceRunId = $null
 if ($SkipMarketplace) {
   Step "skipping the Marketplace (-SkipMarketplace)"
 } else {
-  Run "gh workflow run marketplace-publish.yml (release_tag=$tag)" {
+  # gh prints the new run's URL; its id is what 10b reads the outcome by.
+  $dispatchOut = Run "gh workflow run marketplace-publish.yml (release_tag=$tag)" {
     gh workflow run marketplace-publish.yml --ref $tag -f release_tag=$tag
   }
+  $dispatchOut | ForEach-Object { Write-Host $_ }
+  if ("$dispatchOut" -match '/actions/runs/(\d+)') { $marketplaceRunId = $Matches[1] }
   $marketplaceDispatched = $true
 }
 
@@ -331,16 +353,14 @@ if ($marketplaceDispatched) {
   $deadline = (Get-Date).AddMinutes(15)
   $run = $null
   while ((Get-Date) -lt $deadline) {
-    $raw = $null
-    try {
-      $ErrorActionPreference = "Continue"
-      $raw = gh run list --workflow=marketplace-publish.yml --branch $tag --event workflow_dispatch --limit 1 --json databaseId,status,conclusion,url
-    } catch {
-      $raw = $null
-    } finally {
-      $ErrorActionPreference = "Stop"
+    if ($marketplaceRunId) {
+      $found = Get-RunById $marketplaceRunId
+    } else {
+      # An older gh that printed no URL: the newest dispatch at this tag.
+      $found = @(Get-WorkflowRuns "marketplace-publish.yml" |
+        Where-Object { $_.headBranch -eq $tag -and $_.event -eq "workflow_dispatch" }) | Select-Object -First 1
     }
-    if ($raw) { $run = @($raw | ConvertFrom-Json) | Select-Object -First 1 }
+    if ($found) { $run = $found }
     if ($run -and $run.status -eq "completed") { break }
     Start-Sleep -Seconds 15
   }

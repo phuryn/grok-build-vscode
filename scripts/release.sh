@@ -141,22 +141,26 @@ step "git push origin main"; git push origin main
 if [ "$SKIP_CI_WAIT" -eq 1 ]; then
   step "SKIPPING the CI wait (--skip-ci-wait) - tagging without CI's verdict"
 else
-  # Full SHA, never the short form: `gh run list --commit` matches literally and
-  # answers an empty list for an abbreviated one — which would read as "no CI
-  # configured" and wave the release straight through.
+  # Full SHA, never the short form: runs carry the full headSha, so an
+  # abbreviated one matches nothing — which would read as "no CI run yet" and
+  # time out a release that was fine. CI's recent runs are listed and matched
+  # here rather than asked for by commit: on 2026-12-02, during an Actions
+  # incident, `gh run list --commit <sha>` answered nothing for a run that
+  # existed and had passed, while the workflow's plain run list stayed current.
   sha="$(git rev-parse HEAD)"
+  export CI_SHA="$sha"
   step "waiting for CI on $sha"
   deadline=$(( $(date +%s) + CI_TIMEOUT_MINUTES * 60 ))
   ever_seen=0
   while :; do
-    runs="$(gh run list --commit "$sha" --json status,conclusion,workflowName 2>/dev/null || true)"
+    runs="$(gh run list --workflow ci.yml --limit 20 --json headSha,status,conclusion 2>/dev/null || true)"
     if [ -n "$runs" ]; then
-      total="$(printf '%s' "$runs" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s||"[]").filter(x=>x.workflowName==="CI");process.stdout.write(String(r.length))})')"
+      total="$(printf '%s' "$runs" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s||"[]").filter(x=>x.headSha===process.env.CI_SHA);process.stdout.write(String(r.length))})')"
       if [ "$total" -gt 0 ]; then
         ever_seen=1
-        pending="$(printf '%s' "$runs" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s||"[]").filter(x=>x.workflowName==="CI");process.stdout.write(String(r.filter(x=>x.status!=="completed").length))})')"
+        pending="$(printf '%s' "$runs" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s||"[]").filter(x=>x.headSha===process.env.CI_SHA);process.stdout.write(String(r.filter(x=>x.status!=="completed").length))})')"
         if [ "$pending" -eq 0 ]; then
-          bad="$(printf '%s' "$runs" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s||"[]").filter(x=>x.workflowName==="CI"&&x.conclusion!=="success");process.stdout.write(r.length?String(r[0].conclusion):"")})')"
+          bad="$(printf '%s' "$runs" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s||"[]").filter(x=>x.headSha===process.env.CI_SHA&&x.conclusion!=="success");process.stdout.write(r.length?String(r[0].conclusion):"")})')"
           [ -z "$bad" ] || { echo "CI is $bad on $sha. Nothing tagged - fix it and re-run." >&2; exit 1; }
           printf '    CI green on %s\n' "$sha"
           break
