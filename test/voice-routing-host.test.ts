@@ -36,6 +36,7 @@ import { Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import { DEFAULT_SEND_PHRASE } from "../src/voice";
 import { transcribeAudio } from "../src/voice-recorder";
+import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { bootWebview, dispatch, type Posted } from "./webview-harness";
 
 function host(provider: Session["provider"] = "codex") {
@@ -110,9 +111,77 @@ describe("backend-aware host readiness", () => {
     s.setStoredGoogleVoiceKeyAvailable(false);
     expect(s.postLocal.mock.calls[1][0]).toMatchObject({ value: false, backendState: { hasGoogle: false, googlePreference: "google", backends: { agy: null } } });
   });
+
+  it("advertises Muse installation, projects the explicit setting for a legacy picker, and accepts it over IPC", () => {
+    const request = { type: "setVoiceBackend", value: "muse" };
+    expect(parseWebviewMsg(request)).toEqual(request);
+    expect(parseWebviewMsg({ ...request, value: "unknown" })).toBeNull();
+    const s = host("codex");
+    s.museCliPath = "/bin/muse";
+    s.voiceSetting = (_cwd: string, setting: string, fallback: unknown) => setting === "voiceBackend" ? "muse" : fallback;
+    s.postVoiceConfigured();
+    expect(s.postLocal.mock.calls[0][0]).toMatchObject({ value: true, backendState: {
+      preference: "auto", musePreference: "muse", hasMuse: true, backend: "muse",
+      backends: { grok: "muse", codex: "muse", claude: "muse", muse: "muse", agy: "muse", deepseek: "muse" },
+    } });
+    s.museCliPath = undefined;
+    s.postVoiceConfigured();
+    expect(s.postLocal.mock.calls[1][0]).toMatchObject({ value: false, backendState: {
+      preference: "auto", musePreference: "muse", hasMuse: false, backends: { codex: null },
+    } });
+  });
+
+  it("refreshes the desk and phone when Muse is discovered after opening chat", () => {
+    const s = host("muse");
+    s.resolveSttApiKey = () => undefined;
+    s.postVoiceConfigured();
+    s.museCliPath = "/bin/muse";
+    s.postMuseVoiceAvailability();
+    s.postMuseVoiceAvailability();
+    expect(s.postLocal).toHaveBeenCalledTimes(2);
+    expect(s.postLocal.mock.calls[1][0]).toMatchObject({ value: true, backendState: { hasMuse: true, backend: "muse" } });
+    expect(s.sendRemoteClient).toHaveBeenLastCalledWith("phone", s.postLocal.mock.calls[1][0], "/repo");
+  });
 });
 
 describe("remote PCM ownership and pinned backend", () => {
+  it("runs Muse in a phone chat without API keys and submits the final phrase only once on Stop", async () => {
+    const s = host("grok");
+    s.museCliPath = "/bin/muse";
+    s.resolveSttApiKey = () => undefined;
+    await s.handleRemoteVoiceStart("phone", s.focused);
+    const stream = mock.streams.at(-1);
+    expect(stream.backend).toBe("muse");
+    expect(stream.start).toHaveBeenCalledWith(expect.objectContaining({ apiKey: "" }));
+    s.handleRemoteVoiceChunk("phone", "AQACAA==");
+    expect(stream.writePcm).toHaveBeenCalledWith(Buffer.from([1, 0, 2, 0]));
+    stream.transcript = stream.finalizedTranscript = "Fix it. Grok send.";
+    expect(s.sendRemoteClient).not.toHaveBeenCalledWith("phone", expect.objectContaining({ type: "voiceSubmit" }), "/repo");
+    await s.handleRemoteVoiceStop("phone", false);
+    expect(s.sendRemoteClient.mock.calls.slice(-3)).toEqual([
+      ["phone", { type: "voiceState", status: "transcribing", backend: "muse" }],
+      ["phone", { type: "voiceSubmit", text: "Fix it." }, "/repo"],
+      ["phone", { type: "voiceState", status: "idle" }],
+    ]);
+    expect(mock.streams.at(-1)).toBe(stream);
+    expect(s.remoteVoice.size).toBe(0);
+  });
+
+  it("surfaces the Muse CLI error on the phone and releases the turn without retrying another backend", async () => {
+    const s = host("muse");
+    s.museCliPath = "/bin/muse";
+    await s.handleRemoteVoiceStart("phone", s.focused);
+    const stream = mock.streams.at(-1);
+    stream.stop.mockRejectedValueOnce(new Error("error: please sign in"));
+    await s.handleRemoteVoiceStop("phone", false);
+    expect(s.sendRemoteClient.mock.calls.slice(-2)).toEqual([
+      ["phone", { type: "error", text: "Muse could not transcribe the recording: error: please sign in" }],
+      ["phone", { type: "voiceError" }],
+    ]);
+    expect(mock.streams.at(-1)).toBe(stream);
+    expect(s.remoteVoice.size).toBe(0);
+  });
+
   it("Auto uses the stored Gemini key for Antigravity PCM, including early chunks and finalized hands-free send", async () => {
     const s = host("agy");
     s.agySavedKey = vi.fn(async () => "stored-gemini-key");
@@ -283,6 +352,23 @@ function splitVoiceHost(streaming = true, desktop = false) {
 }
 
 describe("dictation across local chat surfaces", () => {
+  it("uses the Muse PCM path with desktop streaming disabled and sends after Stop", async () => {
+    const { s, first, mic } = splitVoiceHost(false, true);
+    s.museCliPath = "/bin/muse";
+    s.resolveSttApiKey = () => undefined;
+    dispatch(first.ui.window, { type: "voiceConfigured", value: true, backendState: s.voiceBackendState("/first", "muse") });
+    await first.action("voiceStart");
+    const stream = mock.streams.at(-1);
+    expect(stream.start).toHaveBeenCalledWith(expect.objectContaining({ backend: "muse", museCliPath: "/bin/muse", apiKey: "" }));
+    expect(mic(first.ui).title).toBe("Listening — click to stop dictating");
+    stream.transcript = stream.finalizedTranscript = "Fix it. Grok send.";
+    await first.action("voiceStop");
+    expect(first.post).toHaveBeenCalledWith({ type: "voiceState", status: "transcribing", backend: "muse" });
+    expect(first.post).toHaveBeenCalledWith({ type: "voiceSubmit", text: "Fix it." });
+    expect(mock.streams).toHaveLength(1);
+    expect(mic(first.ui).disabled).toBe(false);
+  });
+
   it("keeps a desktop pane's confirmed draft and cancels its stream when closed mid-capture", async () => {
     const { sidebar, first, second, mic, composer } = splitVoiceHost(true, true);
     composer(first.ui).value = "Typed draft";

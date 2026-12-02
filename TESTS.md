@@ -575,10 +575,11 @@ posted.
 
 ### Voice backend coverage (in `npm test`)
 
-- `test/stt-backend.test.ts` covers Auto and strict choices for every provider and credential combination, plus the Google credential priority.
+- `test/stt-backend.test.ts` covers Auto and strict choices for every provider and backend availability combination, including Muse preference for Muse Code and the last fallback elsewhere. It also checks Google’s credential priority.
+- `test/muse-voice.test.ts` injects the CLI child and process-tree kill operations. It checks WAV bytes and the recording cap, stdout and stderr handling, empty output, asynchronous spawn failure, the elapsed deadline, Windows shim and credential environment, and deletion after success, failure, timeout, and cancellation.
 - `test/google-voice.test.ts` uses an in-process loopback WebSocket server with a fake key. It exercises the production adapter, setup acknowledgement, redaction, raw PCM, transcript revisions, final-only sending, Stop and Cancel, and HTTP and WebSocket rejection. It also checks WAV decoding for recorded clips.
 - `test/voice-routing-host.test.ts` exercises desk and phone routing with fake capture and transcription. It checks availability, saved-key reuse, scoped PCM ownership, setup guidance, and hands-free restarts. It also drives the sidebar and two editor composers with the real renderer. Streaming and batch results stay with the owner, other controls are refused, and close and error release the mic without touching a phone stream.
-- `test/voice-settings.dom.test.ts` drives the shared Settings and composer in a simulated DOM. It covers the Google capability gate, desk-only key entry, free-tier disclosure, phone acknowledgement, and missing-key prompts.
+- `test/voice-settings.dom.test.ts` drives the shared Settings and composer in a simulated DOM. It covers the Google and Muse capability gates, desk-only key entry, free-tier disclosure, phone acknowledgement, and missing-key prompts. It also verifies the cancellable Muse wait on desk and phone. `test/voice-routing-host.test.ts` covers desktop IPC acceptance of `muse`, its legacy projection, and final-only submission from desk and phone.
 - The [Google file probe](research/google-voice.md#owner-probe) reaches the real Gemini API with an operator-supplied key and stays outside the automated suite.
 
 ### `test/voice-ui.dom.test.ts` — mic button + composer in a real DOM (28 tests)

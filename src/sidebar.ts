@@ -151,10 +151,11 @@ import { buildReapCandidates, selectReapable, computeDot, Dot } from "./session-
 import { resolveVoiceKey, extractGrokAuthKey, parseVoiceCommand, buildSttKeyterms, voiceSettingForRepo, voiceSettingWriteTarget, sanitizeVoiceSendPhrase, sanitizeVoiceKeyterms, voiceConfiguredFingerprint, DEFAULT_SEND_PHRASE, MAX_RECORDING_SECONDS } from "./voice";
 import { VoiceRecorder, transcribeAudio, resolveWindowsAudioDevice } from "./voice-recorder";
 import { PcmVoiceStreamer, PcmSttStream, createPcmVoiceStreamer, VoiceStreamer } from "./voice-streamer";
-import { pickSttBackend, resolveOpenAiVoiceKey, SttBackend, VoiceBackendState, parseFinalVoiceCommand } from "./voice";
+import { pickSttBackend, resolveOpenAiVoiceKey, ApiSttBackend, SttBackend, VoiceBackendState, parseFinalVoiceCommand } from "./voice";
 import { resolveGoogleVoiceKey, sttKeySetting, sttPreference } from "./voice";
 import { GOOGLE_STT_MODEL } from "./google-voice";
 import { OPENAI_STT_MODEL } from "./openai-voice";
+import { MuseVoiceTimeoutError } from "./muse-voice";
 import { summarizeForSpeech } from "./speech-summary";
 import type { PromptResultMeta, PromptUsage, SessionInfoContext } from "./acp-dispatch";
 import { DeepSeekBackend, DEEPSEEK_COLD_REOPEN, type DeepSeekHarness } from "./deepseek-backend";
@@ -711,6 +712,7 @@ interface RemoteVoiceEntry {
   session: Session;
   streamer: PcmSttStream;
   backend: SttBackend;
+  museCliPath?: string;
   key: string;
   model: string;
   starting?: Promise<void>;
@@ -1053,7 +1055,7 @@ export class GrokSidebar {
   /** Availability only. Read the stored key for the recording that uses it. */
   private googleVoiceKeyAvailable?: boolean;
   private voiceTempPath?: string;
-  private voiceBatchCtx?: { backend: SttBackend; key: string };
+  private voiceBatchCtx?: { backend: ApiSttBackend; key: string };
   private voiceStreamer?: VoiceStreamer;
   private voiceStoppingStreamer?: VoiceStreamer;
   private voiceFinalizing = false;
@@ -1064,6 +1066,7 @@ export class GrokSidebar {
   private voiceStreamCtx?: {
     key: string;
     backend: SttBackend;
+    museCliPath?: string;
     model: string;
     ffmpegPath: string;
     device?: string;
@@ -1179,6 +1182,7 @@ export class GrokSidebar {
   private codexManagedLatest?: CodexManagedRelease;
   private claudeCliPath?: string;
   private museCliPath?: string;
+  private lastVoiceMuseAvailable = false;
   private museCliChange?: Promise<void>;
   private museHistoryStart?: Promise<AcpClient | undefined>;
   private museHistoryGeneration = 0;
@@ -3535,6 +3539,18 @@ export class GrokSidebar {
     const message = this.providerStateMessage();
     this.post(message);
     void this.settingsEditor?.webview.postMessage(message);
+    this.postMuseVoiceAvailability();
+  }
+
+  private postMuseVoiceAvailability(): void {
+    const hasMuse = !!this.museCliPath;
+    if (hasMuse !== !!this.lastVoiceMuseAvailable) {
+      this.lastVoiceMuseAvailable = hasMuse;
+      // Surfaces that have not opened yet will receive the current snapshot.
+      if (this.lastPostedVoiceConfigured.size || this.settingsEditor || this.editorChats?.size) {
+        this.postVoiceConfigured();
+      }
+    }
   }
 
   /**
@@ -16106,7 +16122,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "setVoiceBackend": {
-        if (!["auto", "xai", "openai", "google"].includes(msg.value)) break;
+        if (sttPreference(msg.value) !== msg.value) break;
         const cfg = this.host.getConfiguration("grok", messageCwd);
         await cfg.update("voiceBackend", msg.value,
           voiceSettingWriteTarget(cfg.inspect("voiceBackend"), this.host.isInWorkspace(messageCwd)));
@@ -16490,7 +16506,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       case "recheckConnection": {
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : session.provider;
-        if (!this.locateProvider(provider)) {
+        const cliPath = this.locateProvider(provider);
+        if (provider === "muse") this.postMuseVoiceAvailability();
+        if (!cliPath) {
           const message: HostMsg = {
             type: "onboarding",
             state: missingProviderState(provider),
@@ -16520,7 +16538,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.loginReprobeTimers?.delete(provider);
         const signal = this.providerRunSignal(provider);
         if (provider === "muse") {
-          const client = await this.adapterHistoryClient(provider, this.locateProvider(provider)!);
+          const client = await this.adapterHistoryClient(provider, cliPath);
           if (!client) break;
           // The user acknowledges CLI sign-in here; MSP has no auth-status RPC.
           // A turn reports any remaining credential error through the normal path.
@@ -19766,7 +19784,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   /** Deliberately separate from the xAI resolver used by summarizeSpeech. */
-  private resolveSttApiKey(cwd: string, backend: Exclude<SttBackend, "google">): string | undefined {
+  private resolveSttApiKey(cwd: string, backend: "xai" | "openai"): string | undefined {
     if (backend === "xai") return this.resolveVoiceApiKey(cwd);
     return resolveOpenAiVoiceKey({
       setting: this.voiceSetting(cwd, "voiceOpenAiApiKey", ""),
@@ -19791,9 +19809,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const preference = sttPreference(raw);
     const hasGoogle = !!this.voiceSetting(cwd, "voiceGoogleApiKey", "").trim() || !!this.googleVoiceKeyAvailable
       || !!resolveGoogleVoiceKey({ env: { ...process.env, ...this.readDotEnv(cwd) } });
-    const state = { provider, preference, hasGoogle, hasXai: !!this.resolveSttApiKey(cwd, "xai"), hasOpenAi: !!this.resolveSttApiKey(cwd, "openai") };
-    return { ...state, preference: preference === "google" ? "auto" : preference,
+    const hasMuse = !!this.museCliPath;
+    const state = { provider, preference, hasGoogle, hasMuse, hasXai: !!this.resolveSttApiKey(cwd, "xai"), hasOpenAi: !!this.resolveSttApiKey(cwd, "openai") };
+    return { ...state, preference: preference === "google" || preference === "muse" ? "auto" : preference,
       ...(preference === "google" ? { googlePreference: "google" } : {}),
+      ...(preference === "muse" ? { musePreference: "muse" } : {}),
       backend: pickSttBackend(state), backends: {
       grok: pickSttBackend({ ...state, provider: "grok" }) ?? null,
       codex: pickSttBackend({ ...state, provider: "codex" }) ?? null,
@@ -20119,6 +20139,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   /** Show actionable guidance for setting up the voice API key. */
   private async promptVoiceKeySetup(cwd: string, provider: AcpProvider): Promise<void> {
     const preference = sttPreference(this.voiceSetting(cwd, "voiceBackend", "auto"));
+    if (preference === "muse") return;
     const google = preference === "google" || (preference === "auto" && provider === "agy");
     const pick = await this.host.showInformationMessage(
       "Voice needs a credential for the selected backend. Set a Gemini API key (grok.voiceGoogleApiKey), an OpenAI API key (grok.voiceOpenAiApiKey / OPENAI_API_KEY), or use an xAI key / Grok sign-in. Codex and ChatGPT sign-in do not include transcription API access.",
@@ -20225,8 +20246,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cwd = this.sessionCwd(session);
     const credentialCwd = cwd;
     const backend = this.voiceBackendState(credentialCwd, session.provider).backend;
-    let key = backend && backend !== "google" ? this.resolveSttApiKey(credentialCwd, backend) : undefined;
-    if (!backend || (backend !== "google" && !key)) {
+    let key = backend === "xai" || backend === "openai" ? this.resolveSttApiKey(credentialCwd, backend) : undefined;
+    if (!backend || ((backend === "xai" || backend === "openai") && !key)) {
       void this.promptVoiceKeySetup(credentialCwd, session.provider);
       this.postVoiceToChat(tab, { type: "voiceError" });
       return;
@@ -20240,7 +20261,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       key = await this.readGoogleVoiceKey(credentialCwd);
       if (generation !== this.voiceGeneration) return;
     }
-    if (!key) {
+    if (!key && backend !== "muse") {
       if (tab) this.finishLocalVoice({ type: "voiceError" });
       else {
         this.stopVoiceInput();
@@ -20271,12 +20292,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
     // Streaming (default): live transcription over the STT WebSocket, so "grok
     // send" can submit hands-free without a stop-click. Batch is opt-in.
-    if (cfg.get<boolean>("voiceStreaming", true)) {
-      await this.startVoiceStream(key, ffmpegPath, device, cwd, generation, backend);
+    const apiKey = key ?? "";
+    if (backend === "muse" || cfg.get<boolean>("voiceStreaming", true)) {
+      await this.startVoiceStream(apiKey, ffmpegPath, device, cwd, generation, backend);
       return;
     }
 
-    this.voiceBatchCtx = { backend, key };
+    this.voiceBatchCtx = { backend, key: apiKey };
     const recorder = new VoiceRecorder();
     this.voiceRecorder = recorder;
     const tmp = this.voiceTempPath = path.join(os.tmpdir(), `grok-voice-${randomUUID()}.wav`);
@@ -20321,6 +20343,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     generation: number,
     backend: SttBackend,
   ): Promise<void> {
+    const museCliPath = backend === "muse" ? this.museCliPath : undefined;
     const phrase = this.voiceSetting(cwd, "voiceSendPhrase", DEFAULT_SEND_PHRASE);
     const keyterms = buildSttKeyterms(
       phrase,
@@ -20334,7 +20357,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (generation !== this.voiceGeneration) return;
     const model = backend === "google" ? GOOGLE_STT_MODEL : this.voiceSetting(cwd, "voiceOpenAiModel", OPENAI_STT_MODEL);
-    this.voiceStreamCtx = { key, backend, model, ffmpegPath, device: resolved, phrase, keyterms, language, generation };
+    this.voiceStreamCtx = { key, backend, museCliPath, model, ffmpegPath, device: resolved, phrase, keyterms, language, generation };
     this.voiceFinalizing = false;
     await this.openVoiceStream(false);
   }
@@ -20351,7 +20374,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cwd = this.localVoiceCredentialCwd ?? this.workspaceRoot();
     const fresh = ctx.backend === "google"
       ? refreshGoogle ? await this.readGoogleVoiceKey(cwd) : ctx.key
-      : this.resolveSttApiKey(cwd, ctx.backend);
+      : ctx.backend === "muse" ? undefined : this.resolveSttApiKey(cwd, ctx.backend);
     if (this.voiceStreamCtx !== ctx || ctx.generation !== this.voiceGeneration) return;
     if (fresh) ctx.key = fresh;
     const streamer = new VoiceStreamer();
@@ -20363,7 +20386,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (!isCurrent()) return;
       this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voicePartial", text: ev.text });
       // A finished utterance ending in the send phrase → submit + keep listening.
-      if (ev.speechFinal && ctx.phrase) {
+      if (ctx.backend !== "muse" && ev.speechFinal && ctx.phrase) {
         const parsed = parseVoiceCommand(ev.text, ctx.phrase);
         if (parsed.send) this.commitVoiceStream(parsed.text);
       }
@@ -20380,9 +20403,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       streamer.cancel();
       this.host.appendLine(`[voice] stream error: ${e.message}`);
       this.finishLocalVoice({ type: "voiceError" });
-      if (/\b(401|403)\b|rejected/i.test(e.message)) {
+      const { backend } = ctx;
+      if (backend !== "muse" && /\b(401|403)\b|rejected/i.test(e.message)) {
         void this.host.showErrorMessage(e.message, "Open Settings").then((pick) => {
-          if (pick === "Open Settings") void this.host.openSettings(sttKeySetting(ctx.backend));
+          if (pick === "Open Settings") void this.host.openSettings(sttKeySetting(backend));
         });
       } else {
         this.host.showErrorMessage(`Voice transcription failed: ${e.message}`);
@@ -20394,6 +20418,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ffmpegPath: ctx.ffmpegPath,
         apiKey: ctx.key,
         backend: ctx.backend,
+        museCliPath: ctx.museCliPath,
         model: ctx.model,
         device: ctx.device,
         keyterms: ctx.keyterms,
@@ -20401,7 +20426,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         log: (m) => this.host.appendLine(m),
       });
       if (!isCurrent()) { streamer.cancel(); return; }
-      this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voiceState", status: "listening" });
+      this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voiceState", status: "listening",
+        ...(ctx.backend === "muse" ? { backend: "muse" } : {}) });
     } catch (e) {
       if (!isCurrent()) return;
       this.voiceStreamer = undefined;
@@ -20414,7 +20440,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (pick === "Open Settings") {
           await this.host.openSettings("grok.ffmpegPath");
         }
-      } else if (/\b(401|403)\b|rejected/i.test(msg)) {
+      } else if (ctx.backend !== "muse" && /\b(401|403)\b|rejected/i.test(msg)) {
         // Auth handshake rejection — msg is already the source-aware guidance
         // (re-login or set a dedicated key); offer the settings shortcut.
         const pick = await this.host.showErrorMessage(msg, "Open Settings");
@@ -20451,20 +20477,35 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.voiceStreamCtx = undefined;
     if (!streamer) { this.voiceFinalizing = false; return; }
     this.voiceStoppingStreamer = streamer;
-    this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voiceState", status: "transcribing" });
+    const muse = ctx?.backend === "muse";
+    this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voiceState", status: "transcribing", ...(muse ? { backend: "muse" } : {}) });
     let finalText = "";
     let completed = true;
     try { finalText = await streamer.stop(); } catch (err) {
       completed = false;
       finalText = streamer.transcript;
-      if (generation === this.voiceGeneration) void this.host.showErrorMessage((err as Error).message);
+      if (generation === this.voiceGeneration) {
+        void this.host.showErrorMessage(muse ? this.museVoiceError(err) : (err as Error).message);
+      }
     }
     if (this.voiceStoppingStreamer === streamer) this.voiceStoppingStreamer = undefined;
     if (generation !== this.voiceGeneration) return;
     const cwd = this.localVoiceCredentialCwd ?? this.workspaceRoot();
     const phrase = ctx?.phrase ?? this.voiceSetting(cwd, "voiceSendPhrase", DEFAULT_SEND_PHRASE);
     const { text, send } = parseFinalVoiceCommand(finalText, completed ? streamer.finalizedTranscript : "", phrase);
-    this.finishLocalVoice(text || send ? { type: "voiceTranscript", text, send } : { type: "voiceError" });
+    if (muse && send) {
+      this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voiceSubmit", text });
+      this.finishLocalVoice({ type: "voiceState", status: "idle" });
+    } else {
+      this.finishLocalVoice(text || send ? { type: "voiceTranscript", text, send } : { type: "voiceError" });
+    }
+  }
+
+  private museVoiceError(error: unknown): string {
+    if (error instanceof MuseVoiceTimeoutError) {
+      return this.l10n("Muse transcription timed out. Try a shorter recording.");
+    }
+    return this.l10n("Muse could not transcribe the recording: {0}").replace("{0}", () => errorDetail(error));
   }
 
   /** Hard-stop any voice capture (no transcript) and reset the mic to idle.
@@ -20570,11 +20611,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   ): Promise<void> {
     const key = entry.backend === "google"
       ? await this.readGoogleVoiceKey(entry.credentialCwd) || entry.key
-      : this.resolveSttApiKey(entry.credentialCwd, entry.backend) || entry.key;
+      : entry.backend === "muse" ? "" : this.resolveSttApiKey(entry.credentialCwd, entry.backend) || entry.key;
     if (this.remoteVoice.get(clientId) !== entry) return;
-    if (!key) throw new Error("Voice needs a Gemini API key on the host. Set it in Settings → Voice.");
+    if (!key && entry.backend !== "muse") throw new Error("Voice needs a Gemini API key on the host. Set it in Settings → Voice.");
     entry.key = key;
-    const streamer = createPcmVoiceStreamer(entry.backend);
+    const streamer = createPcmVoiceStreamer(entry.backend, entry.museCliPath);
     entry.streamer = streamer;
     const current = () => this.remoteVoice.get(clientId) === entry && entry.streamer === streamer;
     streamer.on("partial", (ev: { text: string; speechFinal: boolean }) => {
@@ -20584,7 +20625,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         { type: "voicePartial", text: ev.text },
         entry.credentialCwd,
       );
-      if (!entry.finalizing && ev.speechFinal && entry.phrase) {
+      if (entry.backend !== "muse" && !entry.finalizing && ev.speechFinal && entry.phrase) {
         const parsed = parseVoiceCommand(ev.text, entry.phrase);
         if (parsed.send) void this.commitRemoteVoice(clientId, parsed.text);
       }
@@ -20615,20 +20656,24 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
     }
-    if (!entry.finalizing) this.sendRemoteClient(clientId, { type: "voiceState", status: "listening" });
+    if (!entry.finalizing) this.sendRemoteClient(clientId, { type: "voiceState", status: "listening",
+      ...(entry.backend === "muse" ? { backend: "muse" } : {}) });
   }
 
   private async handleRemoteVoiceStart(clientId: string, session: Session): Promise<void> {
     const credentialCwd = this.sessionCwd(session);
-    const backend = this.voiceBackendState(credentialCwd, session.provider).backend;
-    const key = backend && backend !== "google" ? this.resolveSttApiKey(credentialCwd, backend) : "";
-    if (!backend || (backend !== "google" && !key)) {
+    const state = this.voiceBackendState(credentialCwd, session.provider);
+    const backend = state.backend;
+    const museCliPath = backend === "muse" ? this.museCliPath : undefined;
+    const key = backend === "xai" || backend === "openai" ? this.resolveSttApiKey(credentialCwd, backend) : "";
+    if (!backend || ((backend === "xai" || backend === "openai") && !key)) {
       this.rememberVoiceConfigured(credentialCwd, false);
       const payload = this.voiceConfiguredMsg(credentialCwd, false, session.provider);
       this.deliverVoiceConfigured(`remote:${clientId}`, payload, () => {
         this.sendRemoteClient(clientId, payload, credentialCwd);
       });
       this.sendRemoteClient(clientId, { type: "voiceError" });
+      if (state.musePreference) return;
       this.sendRemoteClient(clientId, {
         type: "error",
         text: "Voice needs a credential for the selected backend on the host: a Gemini API key, an OpenAI API key, or an xAI key / Grok sign-in. Codex sign-in does not include transcription API access.",
@@ -20655,8 +20700,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     entry = {
       credentialCwd,
       session,
-      streamer: createPcmVoiceStreamer(backend),
+      streamer: createPcmVoiceStreamer(backend, museCliPath),
       backend,
+      museCliPath,
       key: key || "",
       model: backend === "google" ? GOOGLE_STT_MODEL : this.voiceSetting(credentialCwd, "voiceOpenAiModel", OPENAI_STT_MODEL),
       ingress,
@@ -20725,7 +20771,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (cancel) { this.dropRemoteVoice(clientId); return; }
     if (entry.finalizing) return;
     entry.finalizing = true;
-    this.sendRemoteClient(clientId, { type: "voiceState", status: "transcribing" });
+    this.sendRemoteClient(clientId, { type: "voiceState", status: "transcribing",
+      ...(entry.backend === "muse" ? { backend: "muse" } : {}) });
     let transcript = "";
     let completed = true;
     try { await entry.starting; } catch { /* start path reports the failure */ }
@@ -20734,7 +20781,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     try { transcript = await entry.streamer.stop(); } catch (err) {
       completed = false;
       transcript = entry.streamer.transcript;
-      if (this.remoteVoice.get(clientId) === entry) this.sendRemoteClient(clientId, { type: "error", text: (err as Error).message });
+      if (this.remoteVoice.get(clientId) === entry) this.sendRemoteClient(clientId, {
+        type: "error", text: entry.backend === "muse" ? this.museVoiceError(err) : (err as Error).message,
+      });
     }
     if (this.remoteVoice.get(clientId) !== entry) return;
     this.remoteVoice.delete(clientId);
@@ -26803,7 +26852,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     snap.push(voicePayload);
     const activeVoice = this.remoteVoice.get(clientId);
     if (activeVoice) {
-      snap.push({ type: "voiceState", status: activeVoice.finalizing ? "transcribing" : "listening" });
+      snap.push({ type: "voiceState", status: activeVoice.finalizing ? "transcribing" : "listening",
+        ...(activeVoice.backend === "muse" ? { backend: "muse" } : {}) });
     }
     // Scrubbed selected/active; entries are the open-folder catalog only.
     snap.push(this.buildRemoteReposMsg(clientId, entries));
@@ -26971,6 +27021,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       webview.asWebviewUri(Uri.joinPath(this.context.extensionUri, "media", file));
     const cfg = this.host.getConfiguration("grok");
     const strings = this.host.webviewStrings;
+    const providers = this.providerStateMessage().providers;
     const boot = {
       snapshot: {
         appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
@@ -27007,7 +27058,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       traySupported: this.host.canSwitchWorkspaceFolder && trayIsSupported(process.platform),
       desktopTray: cfg.get("desktop.tray", true),
         thumbsFeedback: cfg.get("thumbsFeedback", false),
-        providers: this.providerStateMessage().providers,
+        providers,
         providersChecking: this.providerRefreshInFlight,
         githubState: this.githubStatePayload(),
         extVersion: this.context.extensionVersion,

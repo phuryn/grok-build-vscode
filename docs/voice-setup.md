@@ -1,6 +1,6 @@
 # Voice control — setup & advanced configuration
 
-The microphone button dictates speech using xAI, OpenAI, or Google. Click it, wait for the listening waves, and speak. Words appear live. Say **"grok send"** to submit once the phrase is finalized and keep listening for the next message. Click the mic again to finalize the recording and keep the text.
+The microphone button dictates speech using xAI, OpenAI, Google, or Muse. Click it, wait for the listening waves, and speak. With live transcription, words appear as you speak and a finalized **"grok send"** submits while the mic keeps listening. Click the mic again to stop recording and keep the text.
 
 In VS Code, you can dictate in the sidebar or a conversation tab. The chat
 where you started keeps the recording and receives the text. The other local
@@ -12,16 +12,23 @@ In Settings → Voice, **Transcription backend** defaults to Auto:
 
 | Agent | Preferred backend |
 |---|---|
+| Muse Code | Muse CLI |
 | Codex | OpenAI |
 | Antigravity | Google |
 | Other agents | xAI |
 
-If the preferred credential is unavailable, Auto checks xAI, OpenAI, then Google and uses the first available credential. An explicit backend choice requires that backend's credential. The recording keeps its backend through hands-free restarts and service errors.
+If the preferred backend is unavailable, Auto tries xAI, OpenAI, Google, then Muse. Muse is available when its CLI is installed on the host. An explicit backend choice requires that backend. Service errors are reported by the selected backend.
 
 ## 1. Authentication
 
-If you are signed in with **`grok login`**, voice **just works** — read the rest of
+A **`grok login`** makes xAI dictation available. Read the rest of
 this section only if you need it.
+
+### Muse — your Muse sign-in
+
+Install the Muse CLI on the machine hosting the chat and sign in to Muse. AFK Pilot uses the same CLI and sign-in as Muse Code. To point AFK Pilot to a specific install, set `grok.museCliPath`. If Muse fails to transcribe, AFK Pilot shows the CLI's first error line.
+
+Muse transcribes after you stop recording, on both desk and phone. The composer shows **Transcribing with Muse…** and offers **Cancel** while it waits. Expect the wait to last about as long as the recording, plus a few seconds. A trailing **"grok send"** is checked against the finished transcript and submits it once. Start the mic again to dictate another message. Muse uses its own recognition defaults for language and vocabulary.
 
 ### xAI — usually automatic
 
@@ -109,16 +116,16 @@ use your audio to improve its products. See [Gemini API pricing](https://aistudi
 
 | Setting | Default | What it does |
 |---|---|---|
-| `grok.voiceBackend` | `auto` | Credential-based routing above. Choose `xai`, `openai`, or `google` to require that backend. |
+| `grok.voiceBackend` | `auto` | Choose `xai`, `openai`, `google`, or `muse` to require that backend. |
 | `grok.voiceOpenAiApiKey` | `""` | OpenAI API key override; empty uses `OPENAI_API_KEY`. |
 | `grok.voiceOpenAiModel` | `gpt-live-transcribe` | Realtime model; also supports `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, and final-only `whisper-1`. |
 | `grok.voiceGoogleApiKey` | `""` | Gemini API key override. Empty uses the saved Antigravity Gemini API key, then `GEMINI_API_KEY` or `GOOGLE_API_KEY`. |
-| `grok.voiceStreaming` | `true` | Live transcription. Disable for local transcription after Stop. OpenAI batch uses `gpt-4o-transcribe`. Google sends the recorded clip through its Live API. Browser capture always streams. On xAI, batch costs $0.10/hr against streaming's $0.20/hr. |
+| `grok.voiceStreaming` | `true` | Stream live with xAI, OpenAI, or Google. Disable for one-shot transcription on the desk. OpenAI batch uses `gpt-4o-transcribe`. Google sends the recorded clip through its Live API. Muse always transcribes after Stop. |
 | `grok.voiceSendPhrase` | `grok send` | Spoken phrase that auto-submits when it ends a transcription. Empty disables hands-free sending. |
-| `grok.voiceKeyterms` | `[]` | Words or phrases that help streaming recognition spell code and project vocabulary. The send phrase and `Grok` come first, up to 100 hints of 50 characters each. Each backend translates this list into its model's vocabulary format. |
-| `grok.voiceLanguage` | `""` | Recognition language hint; xAI also enables written formatting for numbers, currencies and units. Empty uses the backend default. |
+| `grok.voiceKeyterms` | `[]` | Project vocabulary hints for xAI, OpenAI, and Google streaming recognition. The send phrase and `Grok` come first, up to 100 hints of 50 characters each. |
+| `grok.voiceLanguage` | `""` | Language hint for xAI, OpenAI, and Google. xAI also enables written formatting for numbers, currencies and units. Empty uses the backend default. |
 | `grok.voiceInputDevice` | `""` | Microphone device. Empty = system default (Windows auto-detects the first DirectShow device). Set a device name (Windows/dshow) or index (macOS/avfoundation) to override. |
 
 ## Privacy
 
-Voice is opt-in per use. Audio, the selected backend's credential, and streaming language and vocabulary hints go to that backend. Keys stay on the host. AFK Pilot microphone audio crosses the linked relay. The host performs transcription and any sample-rate conversion. Streaming audio is never persisted or content-logged. Explicit local batch mode records a temporary WAV and deletes it afterward. See [privacy](privacy.md#voice-input-speech-to-text), [OpenAI adapter notes](../research/openai-voice.md), and [Google adapter notes](../research/google-voice.md).
+Voice is opt-in per use. Audio goes to the selected backend. xAI, OpenAI, and Google can receive language and vocabulary hints during streaming. API keys stay on the host and Muse uses the CLI’s own sign-in. AFK Pilot microphone audio crosses the linked relay. The host performs transcription and any sample-rate conversion. Local batch mode and Muse use temporary WAV files that are deleted when transcription ends. See [privacy](privacy.md#voice-input-speech-to-text), [OpenAI adapter notes](../research/openai-voice.md), and [Google adapter notes](../research/google-voice.md).

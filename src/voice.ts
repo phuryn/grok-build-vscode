@@ -25,27 +25,31 @@ export function redactVoiceStreamUrl(url: string): string {
 }
 
 type LegacySttBackend = "xai" | "openai";
-export type SttBackend = LegacySttBackend | "google";
+export type ApiSttBackend = LegacySttBackend | "google";
+export type SttBackend = ApiSttBackend | "muse";
 export type SttPreference = "auto" | SttBackend;
 
 export function sttPreference(value: unknown): SttPreference {
-  return value === "xai" || value === "openai" || value === "google" ? value : "auto";
+  return value === "xai" || value === "openai" || value === "google" || value === "muse" ? value : "auto";
 }
 
-/** An explicit choice is strict. Automatic fallback is credential-based only. */
+/** An explicit choice is strict. Auto only considers available backends. */
 export function pickSttBackend(opts: {
   provider: AcpProvider;
   hasXai: boolean;
   hasOpenAi: boolean;
   hasGoogle?: boolean;
+  hasMuse?: boolean;
   preference?: SttPreference;
 }): SttBackend | undefined {
-  const available = { xai: opts.hasXai, openai: opts.hasOpenAi, google: opts.hasGoogle };
+  const available = { xai: opts.hasXai, openai: opts.hasOpenAi, google: opts.hasGoogle, muse: opts.hasMuse };
   if (opts.preference && opts.preference !== "auto") {
     return available[opts.preference] ? opts.preference : undefined;
   }
-  const preferred = opts.provider === "codex" ? "openai" : opts.provider === "agy" ? "google" : "xai";
-  return ([preferred, "xai", "openai", "google"] as const).find(backend => available[backend]);
+  const preferred: Record<AcpProvider, SttBackend> = {
+    grok: "xai", claude: "xai", deepseek: "xai", codex: "openai", agy: "google", muse: "muse",
+  };
+  return ([preferred[opts.provider], "xai", "openai", "google", "muse"] as const).find(backend => available[backend]);
 }
 
 export function resolveOpenAiVoiceKey(opts: {
@@ -64,21 +68,24 @@ export function resolveGoogleVoiceKey(opts: {
     || opts.env?.GEMINI_API_KEY?.trim() || opts.env?.GOOGLE_API_KEY?.trim() || undefined;
 }
 
-export function sttKeySetting(backend: SttBackend): string {
+export function sttKeySetting(backend: ApiSttBackend): string {
   return backend === "google" ? "grok.voiceGoogleApiKey"
     : backend === "openai" ? "grok.voiceOpenAiApiKey" : "grok.voiceApiKey";
 }
 
 export interface VoiceBackendState {
   provider: AcpProvider;
-  /** Legacy select values. An explicit Google choice projects to Auto here. */
+  /** Legacy select values. Explicit Google and Muse choices project to Auto here. */
   preference: "auto" | LegacySttBackend;
   googlePreference?: "google";
+  musePreference?: "muse";
   backend?: SttBackend;
   hasXai: boolean;
   hasOpenAi: boolean;
   /** Presence advertises Google support, even when no key is available. */
   hasGoogle?: boolean;
+  /** Presence advertises Muse support; the value reports CLI installation. */
+  hasMuse?: boolean;
   backends: Record<AcpProvider, SttBackend | null>;
 }
 

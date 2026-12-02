@@ -17,6 +17,7 @@ import {
 import { resolveWindowsAudioDevice } from "./voice-recorder";
 import { OpenAiPcmVoiceStreamer } from "./openai-voice";
 import { GooglePcmVoiceStreamer } from "./google-voice";
+import { MusePcmVoiceStreamer } from "./muse-voice";
 
 export interface PcmStreamStartOpts {
   apiKey: string;
@@ -28,6 +29,7 @@ export interface PcmStreamStartOpts {
 
 export interface StreamStartOpts extends PcmStreamStartOpts {
   backend?: SttBackend;
+  museCliPath?: string;
   ffmpegPath: string;
   device?: string;
 }
@@ -50,7 +52,8 @@ export interface PcmSttStream extends EventEmitter {
   cancel(): void;
 }
 
-export function createPcmVoiceStreamer(backend: SttBackend): PcmSttStream {
+export function createPcmVoiceStreamer(backend: SttBackend, museCliPath?: string): PcmSttStream {
+  if (backend === "muse") return new MusePcmVoiceStreamer(museCliPath);
   if (backend === "google") return new GooglePcmVoiceStreamer();
   return backend === "openai" ? new OpenAiPcmVoiceStreamer() : new PcmVoiceStreamer();
 }
@@ -249,7 +252,7 @@ export class VoiceStreamer extends EventEmitter {
     this.stopping = false;
     this.stopPromise = undefined;
     this.finalText = "";
-    const pcm = createPcmVoiceStreamer(opts.backend ?? "xai");
+    const pcm = createPcmVoiceStreamer(opts.backend ?? "xai", opts.museCliPath);
     this.pcm = pcm;
     pcm.on("partial", (ev: PartialEvent) => this.emit("partial", ev));
     pcm.on("ended", () => {

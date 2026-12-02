@@ -29,6 +29,8 @@
       if (namesProvider(message, "agy") && !agyAdvertised) return false;
       if ((message.type === "configureGoogleVoice" || (message.type === "setVoiceBackend" && message.value === "google"))
         && typeof state.voiceBackendState?.hasGoogle !== "boolean") return false;
+      if (message.type === "setVoiceBackend" && message.value === "muse"
+        && state.voiceBackendState?.hasMuse !== true) return false;
       if (IS_REMOTE && (message.type === "agySignIn" || message.type === "deepseekConnect"
         || message.type === "submitDeviceLoginCode" && message.provider === "agy")) {
         if (!hostWait.available()) {
@@ -141,8 +143,9 @@
       if (msg.type === "voiceConfigured") {
         if (pending.field === "voiceSendPhrase") value = msg.sendPhrase;
         if (pending.field === "voiceKeyterms") value = msg.keyterms;
-        if (pending.field === "voiceBackend") value = msg.backendState && msg.backendState.preference;
-        if (pending.field === "voiceBackend" && msg.backendState?.googlePreference === "google") value = "google";
+        if (pending.field === "voiceBackend") {
+          value = msg.backendState?.musePreference || msg.backendState?.googlePreference || msg.backendState?.preference;
+        }
       }
       if (msg.type === "repos" && pending.message.cwd) {
         const repo = (msg.entries || []).find((entry) => sameCwd(entry.cwd, pending.message.cwd));
@@ -697,7 +700,8 @@
     busy: true,
     // Voice-input button: "idle" | "listening" | "transcribing" (see nextMicState).
     mic: "idle",
-    // Whether the host found a voice API key. Optimistic until the host says
+    voiceRecordingBackend: undefined,
+    // Whether the host found an available transcription backend. Optimistic until the host says
     // otherwise; remote clients cannot configure the host themselves.
     voiceConfigured: true,
     localVoiceBusy: false,
@@ -20653,12 +20657,36 @@ ${fullText}`
 
   // ---------- voice control ----------
 
+  const voiceStatus = document.createElement("div");
+  voiceStatus.className = "voice-transcription-status";
+  voiceStatus.hidden = true;
+  const voiceStatusText = document.createElement("span");
+  voiceStatusText.className = "small muted";
+  voiceStatusText.setAttribute("role", "status");
+  const voiceCancel = document.createElement("button");
+  voiceCancel.className = "toolbar-btn";
+  voiceCancel.type = "button";
+  voiceCancel.textContent = l10n("Cancel");
+  voiceCancel.setAttribute("aria-label", l10n("Cancel transcription"));
+  voiceCancel.addEventListener("click", () => {
+    stopVoiceForManualSend();
+    micBtn.focus();
+  });
+  voiceStatus.append(voiceStatusText, voiceCancel);
+  micBtn?.closest(".composer-toolbar")?.before(voiceStatus);
+
   // The mic button records in the extension host (webviews can't reach the mic)
-  // and transcribes via xAI Speech-to-Text. We optimistically flip to
+  // and transcribes through the selected backend. We optimistically flip to
   // "listening" on click for instant feedback; the host confirms or, on any
   // setup failure (no API key, ffmpeg missing), sends "voiceError" to reset us.
   function renderMic() {
     if (!micBtn) return;
+    if (state.mic === "idle") state.voiceRecordingBackend = undefined;
+    const museRecording = state.voiceRecordingBackend === "muse";
+    const showStatus = museRecording && state.mic === "transcribing" && !state.localVoiceBusy;
+    voiceStatus.hidden = !showStatus;
+    const statusText = showStatus ? l10n("Transcribing with Muse…") : "";
+    if (voiceStatusText.textContent !== statusText) voiceStatusText.textContent = statusText;
     if (state.voiceBackendState?.backends) {
       state.voiceConfigured = !!state.voiceBackendState.backends[state.activeProvider || "grok"];
     }
@@ -20684,7 +20712,9 @@ ${fullText}`
       micBtn.disabled = true;
     } else if (state.mic === "listening") {
       micBtn.innerHTML = ICON.micWaves;
-      micBtn.title = IS_REMOTE ? "Listening — click to stop dictating" : l10n("Listening — say '{0}' to submit, or click to stop", "grok send");
+      micBtn.title = IS_REMOTE || museRecording
+        ? l10n("Listening — click to stop dictating")
+        : l10n("Listening — say '{0}' to submit, or click to stop", "grok send");
       micBtn.disabled = false;
     } else if (state.mic === "connecting") {
       micBtn.innerHTML = ICON.spinner;
@@ -20702,7 +20732,7 @@ ${fullText}`
       // with a plain error naming what is missing, so the button stays live
       // and lets it — the same arrangement the desk has always had.
       micBtn.innerHTML = ICON.mic;
-      micBtn.title = state.voiceConfigured
+      micBtn.title = state.voiceConfigured || state.voiceBackendState?.musePreference === "muse"
         ? l10n("Voice control")
         : voiceNeedsGrokAccount()
           ? l10n("Voice needs {0} connected", "Grok")
@@ -20724,6 +20754,7 @@ ${fullText}`
    *  because the host always sends that field now. */
   function voiceNeedsGrokAccount() {
     const backends = state.voiceBackendState;
+    if (backends?.hasMuse || backends?.musePreference === "muse") return false;
     if (typeof backends?.hasGoogle === "boolean" && (backends.hasGoogle || backends.googlePreference === "google" || state.activeProvider === "agy")) return false;
     if (backends && (backends.hasXai || backends.hasOpenAi)) return false;
     return !!state.providersKnown && !state.voiceConfigured
@@ -20741,6 +20772,7 @@ ${fullText}`
   }
 
   function setMic(event) {
+    if (event === "start") state.voiceRecordingBackend = state.voiceBackendState?.backends?.[state.activeProvider || "grok"];
     state.mic = nextMicState(state.mic, event);
     renderMic();
   }
@@ -20916,7 +20948,7 @@ ${fullText}`
 
   function stopBrowserMic(cancel) {
     const mic = remoteMic;
-    if (!mic || mic.stopping) return;
+    if (!mic || (mic.stopping && !cancel)) return;
     mic.stopping = true;
     if (cancel) {
       cleanupRemoteMic();
@@ -20933,11 +20965,11 @@ ${fullText}`
     }
   }
 
-  // Manual Send/Queue means "send exactly what is visible now". It cancels
-  // capture and blocks in-flight voice results from repopulating the cleared
-  // composer. The mic button's stop path deliberately does not use this.
+  // Cancel and manual Send/Queue discard capture and block any in-flight
+  // result from changing the draft. The mic button's Stop finalizes capture.
   function stopVoiceForManualSend() {
     if (state.mic === "idle") return;
+    const museTranscribing = state.mic === "transcribing" && state.voiceRecordingBackend === "muse";
     state.mic = "idle";
     clearVoiceInsertion();
     state.voiceLive = false;
@@ -20945,6 +20977,7 @@ ${fullText}`
     if (IS_REMOTE) {
       if (remoteMicStart) remoteMicStart.cancelled = true;
       if (remoteMic) stopBrowserMic(true);
+      else if (museTranscribing) vscode.postMessage({ type: "remoteVoiceStop", cancel: true });
       else if (remoteMicStart) remoteMicStart = null;
     } else {
       vscode.postMessage({ type: "voiceStop", discard: true });
@@ -20984,8 +21017,8 @@ ${fullText}`
   }
 
   function teardownBrowserMic() {
-    if (!IS_REMOTE || !remoteMic) return;
-    remoteMic.stopping = true;
+    if (!IS_REMOTE || (!remoteMic && !(state.mic === "transcribing" && state.voiceRecordingBackend === "muse"))) return;
+    if (remoteMic) remoteMic.stopping = true;
     cleanupRemoteMic();
     vscode.postMessage({ type: "remoteVoiceStop", cancel: true });
   }
@@ -23419,6 +23452,8 @@ ${fullText}`
         if (state.voiceDiscarded && msg.status !== "idle") break;
         if (msg.status === "listening" || msg.status === "transcribing") {
           state.mic = msg.status;
+          state.voiceRecordingBackend = msg.backend;
+          if (IS_REMOTE && msg.status === "transcribing" && msg.backend === "muse") cleanupRemoteMic();
           if (IS_REMOTE && msg.status === "listening" && remoteMic && !remoteMic.ready) {
             remoteMic.ready = true;
             const pending = remoteMic.pending.splice(0);

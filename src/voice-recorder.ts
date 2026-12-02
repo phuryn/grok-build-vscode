@@ -14,7 +14,7 @@ import {
   cleanTranscript,
   parseDshowAudioDevices,
   parseSttResponse,
-  SttBackend,
+  ApiSttBackend,
 } from "./voice";
 import { classifyOpenAiSttError } from "./openai-voice";
 import { transcribeGoogleVoiceWav } from "./google-voice";
@@ -160,7 +160,7 @@ export async function transcribeAudio(
   wavPath: string,
   apiKey: string,
   log?: (msg: string) => void,
-  backend: SttBackend = "xai",
+  backend: ApiSttBackend = "xai",
 ): Promise<string> {
   const bytes = readFileSync(wavPath);
   // A valid WAV header alone is 44 bytes; anything this small captured no audio.

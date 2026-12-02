@@ -698,7 +698,7 @@ export type HostMsg =
   // disabledModes adds launch restrictions without removing the choices.
   | { type: "modeChanged"; deepseekHarness?: "default" | "minimal"; deepseekShellUnsandboxed?: boolean; deepseekHarnessLocked?: boolean; deepseekHarnessContext?: { sessionId: string; modelId?: string; generation: number }; modeId: string; modes?: ModeId[]; disabledModes?: Partial<Record<ModeId, string>> }
   | { type: "openModePopover" }
-  | { type: "voiceState"; status: "listening" | "transcribing" | "idle" }
+  | { type: "voiceState"; status: "listening" | "transcribing" | "idle"; backend?: "muse" }
   | { type: "voiceConfigured"; value: boolean; sendPhrase?: string; keyterms?: string[]; backendState?: VoiceBackendState }
   /** Live `grok.telemetry.enabled` so the settings surface stays in sync. */
   | { type: "telemetryEnabled"; value: boolean }

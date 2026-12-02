@@ -9,6 +9,57 @@ const googleState = { provider: "agy", preference: "auto", googlePreference: "go
   hasOpenAi: false, hasGoogle: true, backend: "google", backends: { grok: "google", agy: "google" } };
 
 describe("voice Settings on every surface", () => {
+  it.each([false, true])("offers Muse only with a located CLI and acknowledges the choice (remote=%s)", remote => {
+    const h = bootWebview({ remote, beforeScripts(w) {
+      if (remote) (w as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
+    } });
+    try {
+      const state = { ...backendState, hasGoogle: false };
+      const update = (fields: object) => dispatch(h.window, { type: "voiceConfigured", value: true, backendState: { ...state, ...fields } });
+      update({});
+      openAppSettings(h.window, h.doc);
+      click(h.window, [...h.doc.querySelectorAll(".settings-nav-item")].find(e => e.textContent === "Voice")!);
+      const picker = () => h.doc.querySelector<HTMLSelectElement>('[data-id="voiceBackend"] select')!;
+      expect(picker().querySelector('[value="muse"]')).toBeNull();
+      update({ hasMuse: false });
+      expect(picker().querySelector('[value="muse"]')).toBeNull();
+      update({ hasMuse: true });
+      const select = picker();
+      expect(select.querySelector<HTMLOptionElement>('[value="muse"]')!.disabled).toBe(false);
+      select.value = "muse";
+      select.dispatchEvent(new h.window.Event("change", { bubbles: true }) as never);
+      expect(h.posted).toContainEqual({ type: "setVoiceBackend", value: "muse" });
+      if (remote) expect(picker().closest("[data-id]")!.getAttribute("aria-busy")).toBe("true");
+      update({ hasMuse: true, musePreference: "muse" });
+      expect(picker().value).toBe("muse");
+      expect(picker().closest("[data-id]")!.getAttribute("aria-busy")).toBeNull();
+      update({ hasMuse: false, musePreference: "muse" });
+      expect(picker().querySelector<HTMLOptionElement>('[value="muse"]')!.disabled).toBe(true);
+    } finally { h.window.happyDOM.abort(); }
+  });
+
+  it.each([false, true])("shows the Muse Stop wait and lets the user cancel without replacing the draft (remote=%s)", remote => {
+    const h = bootWebview({ remote, beforeScripts(w) {
+      Object.defineProperty(w.navigator, "mediaDevices", { value: { getUserMedia() {} }, configurable: true });
+      (w as any).AudioWorkletNode = function () {};
+    } });
+    try {
+      const status = h.doc.querySelector<HTMLElement>(".voice-transcription-status")!;
+      const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+      input.value = "typed draft";
+      expect(status.hidden).toBe(true);
+      dispatch(h.window, { type: "voiceState", status: "transcribing", backend: "muse" });
+      expect(status.hidden).toBe(false);
+      expect(status.querySelector('[role="status"]')!.textContent).toBe("Transcribing with Muse…");
+      expect(h.doc.querySelector("#mic-btn")!.classList.contains("transcribing")).toBe(true);
+      click(h.window, status.querySelector("button")!);
+      expect(h.posted).toContainEqual(remote ? { type: "remoteVoiceStop", cancel: true } : { type: "voiceStop", discard: true });
+      expect(status.hidden).toBe(true);
+      dispatch(h.window, { type: "voiceTranscript", text: "late text", send: false });
+      expect(input.value).toBe("typed draft");
+    } finally { h.window.happyDOM.abort(); }
+  });
+
   it("the row is host-backed and hidden until supporting data arrives, including standalone Settings", () => {
     const w = new Window({ url: "https://localhost/" });
     (w as any).eval(readFileSync(new URL("../media/webview-helpers.js", import.meta.url), "utf8"));

@@ -68,31 +68,46 @@
       if (!api || api.ROWS.some(row => row.id === "voiceBackend")) return;
       const known = s => !!(s && s.voiceBackendState);
       const google = s => typeof s?.voiceBackendState?.hasGoogle === "boolean";
+      const muse = s => typeof s?.voiceBackendState?.hasMuse === "boolean";
       api.ROWS.splice(api.ROWS.findIndex(row => row.id === "voiceSendPhrase"), 0, {
         id: "voiceBackend", category: "voice", title: l10n("Transcription backend"), kind: "select",
         description: l10n("Auto prefers OpenAI for Codex and xAI for Grok or Claude, using the other when its credential is available. A change applies to the next recording."),
         describe(s) {
+          if (muse(s)) return l10n("Auto prefers Muse for Muse Code, Google for Antigravity, OpenAI for Codex, and xAI for other agents. The fallback order is xAI, OpenAI, Google, then Muse. Muse transcribes after you stop recording. A change applies to the next recording.");
           return google(s)
             ? l10n("Auto prefers Google for Antigravity, OpenAI for Codex, and xAI for other agents. If needed, it tries available credentials in this order: xAI, OpenAI, Google. A change applies to the next recording.")
             : this.description;
         },
         options: [{ value: "auto", label: l10n("Auto") }, { value: "xai", label: "xAI" }, { value: "openai", label: "OpenAI" }],
-        optionsFor(s) { return google(s) ? [...this.options, { value: "google", label: "Google" }] : this.options; },
+        optionsFor(s) {
+          const options = [...this.options];
+          if (google(s)) options.push({ value: "google", label: "Google" });
+          if (s.voiceBackendState?.hasMuse === true) {
+            options.push({ value: "muse", label: l10n("Muse") });
+          } else if (muse(s) && s.voiceBackendState.musePreference === "muse") {
+            options.push({ value: "muse", label: l10n("Muse (unavailable)"), disabled: true });
+          }
+          return options;
+        },
         defaultValue: "auto", visible: known,
-        get: s => (google(s) && s.voiceBackendState.googlePreference) || s.voiceBackendState.preference,
+        get: s => (muse(s) && s.voiceBackendState.musePreference)
+          || (google(s) && s.voiceBackendState.googlePreference) || s.voiceBackendState.preference,
         message: value => ({ type: "setVoiceBackend", value }),
       }, {
         id: "voiceBackendAvailability", category: "voice", title: l10n("Transcription credentials"), kind: "status",
         visible: known,
         describe: (s, env) => {
           const { hasOpenAi, hasXai, hasGoogle } = s.voiceBackendState;
-          const credentials = hasOpenAi
+          let credentials = hasOpenAi
             ? l10n(hasXai
               ? "OpenAI: key available. xAI: credential available."
               : "OpenAI: key available. xAI: needs a key or Grok sign-in.")
             : l10n(hasXai
               ? "OpenAI: needs an API key. xAI: credential available."
               : "OpenAI: needs an API key. xAI: needs a key or Grok sign-in.");
+          if (s.voiceBackendState.hasMuse) {
+            credentials = l10n("{0} Muse: CLI installed. Uses your Muse sign-in.", credentials);
+          }
           if (!google(s)) {
             return l10n("{0} Codex / ChatGPT sign-in does not include transcription API access. OpenAI API usage is billed separately.", credentials);
           }

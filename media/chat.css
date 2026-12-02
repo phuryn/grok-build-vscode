@@ -4424,6 +4424,12 @@ textarea#input {
 }
 .mic-btn.transcribing svg,
 .mic-btn.connecting svg { animation: send-spinner-rotate 0.9s linear infinite; }
+.voice-transcription-status:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 8px;
+}
 /* Animated equalizer bars shown while listening. */
 .mic-waves {
   display: inline-flex;

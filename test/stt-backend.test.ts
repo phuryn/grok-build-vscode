@@ -23,7 +23,7 @@ describe("pickSttBackend", () => {
     expect(pickSttBackend({ provider: "codex", hasXai: true, hasOpenAi: false })).toBe("xai");
   });
 
-  it("resolves Auto and all three strict choices for every provider and credential combination", () => {
+  it("resolves Auto and strict choices for every provider and availability combination", () => {
     // Bits in mask order: xAI, OpenAI, Google.
     const auto = {
       grok: [undefined, "xai", "openai", "xai", "google", "xai", "openai", "xai"],
@@ -37,6 +37,9 @@ describe("pickSttBackend", () => {
       for (let mask = 0; mask < 8; mask++) {
         const opts = { provider, hasXai: !!(mask & 1), hasOpenAi: !!(mask & 2), hasGoogle: !!(mask & 4) };
         expect(pickSttBackend(opts)).toBe(auto[provider][mask]);
+        expect(pickSttBackend({ ...opts, hasMuse: true })).toBe(provider === "muse" ? "muse" : auto[provider][mask] ?? "muse");
+        expect(pickSttBackend({ ...opts, preference: "muse", hasMuse: true })).toBe("muse");
+        expect(pickSttBackend({ ...opts, preference: "muse", hasMuse: false })).toBeUndefined();
         expect(pickSttBackend({ ...opts, preference: "xai" })).toBe(opts.hasXai ? "xai" : undefined);
         expect(pickSttBackend({ ...opts, preference: "openai" })).toBe(opts.hasOpenAi ? "openai" : undefined);
         expect(pickSttBackend({ ...opts, preference: "google" })).toBe(opts.hasGoogle ? "google" : undefined);

@@ -613,7 +613,8 @@
             "auto",
             "xai",
             "openai",
-            "google"
+            "google",
+            "muse"
           ],
           "default": "auto",
           "description": "%configuration.grok.voiceBackend.description%"

@@ -1,6 +1,6 @@
 # Privacy
 
-**Privacy by design.** The extension sends **no** background data about you or your code — the only thing it reports on its own is an anonymous usage count, with no content and no identity, and you can turn even that off. Data leaves your machine only at your request: **voice input** (you send audio to xAI, OpenAI, or Google to transcribe it), optional **spoken-reply summarization** (you send one reply to SpaceXAI to shorten what is spoken), optional **thumbs on a Grok turn** (you send a rating to SpaceXAI), and **Remote Control** (you link this machine to [AFK Pilot](https://afkpilot.com) so your own devices can reach it) — all disclosed in full below, separate from telemetry.
+**Privacy by design.** The extension sends **no** background data about you or your code — the only thing it reports on its own is an anonymous usage count, with no content and no identity, and you can turn even that off. Data leaves your machine only at your request: **voice input** (you send audio to xAI, OpenAI, Google, or Muse to transcribe it), optional **spoken-reply summarization** (you send one reply to SpaceXAI to shorten what is spoken), optional **thumbs on a Grok turn** (you send a rating to SpaceXAI), and **Remote Control** (you link this machine to [AFK Pilot](https://afkpilot.com) so your own devices can reach it) — all disclosed in full below, separate from telemetry.
 
 ## Telemetry — what is sent
 
@@ -26,7 +26,7 @@ The `session_start` event carries:
 | **mode / model / effort** | `agent` / `grok-build` / `high` | which features are used (`yolo` is Auto accept; model ids are picker tokens, never paths) |
 | **Local UI preferences** | `showThinking: false`, `expandToolDetails: false`, `steerByDefault: true`, `chatFontScale: 100`, `readRepliesAloud: false`, `soundNotifications: false` | whether the webview defaults we picked are the ones people keep |
 | **App purpose** | `appPurpose: knowledge` / `coding` | which surface people use |
-| **Voice input available** | `voiceConfigured: false`, `voiceStreaming: true`, `voiceLanguageSet: false` | whether voice input is available and streaming; never the API key, send phrase, device name, or language code. `voiceConfigured` is true when STT would work (a dedicated key **or** a `grok login` token), not that the user set a voice-specific option |
+| **Voice input available** | `voiceConfigured: false`, `voiceStreaming: true`, `voiceLanguageSet: false` | whether a transcription backend is available and how streaming is configured. The event excludes the API key, send phrase, device name, and language code |
 | **Provider connections** | `grokConnected: true`, `codexConnected: false`, `claudeConnected: false` | which agents are signed in on this machine. These three flags (and `voiceConfigured`) come from the last cached refresh and are **omitted entirely when no snapshot exists** — an unknown is never reported as `false` |
 | **Selected CLI** | `provider: grok` / `codex` / `claude` | which CLI this session is running on, as of the first user message. Independent of the connection flags (those are what is *available*; this is what was *chosen*) |
 | **Connector count** | `connectorCount: 0` … `10` | how many Tier-1 MCP connectors are connected on this machine (a count, never the id list) |
@@ -84,13 +84,14 @@ Separate from telemetry: when **Thumbs feedback to SpaceXAI** is on (`grok.thumb
 
 ## Voice input (Speech-to-Text)
 
-**Voice input** sends data to the selected transcription vendor (xAI, OpenAI, or
-Google) and is **opt-in per use**. Capture starts when you click the mic. In
+**Voice input** sends data to the selected transcription backend (xAI, OpenAI,
+Google, or Muse) when you choose to use it. Capture starts when you click the mic. In
 VS Code and on the desktop, ffmpeg captures locally in the extension host. In AFK
 Pilot, the browser sends ephemeral raw PCM through the linked relay connection to
 that same host, with the encryption described under [Remote Control](#remote-control-afk-pilot).
-The host does not persist or content-log this audio. Explicit local batch mode
-writes a temporary WAV and removes it after transcription.
+Explicit local batch mode and Muse write a temporary WAV for transcription and
+remove it when the operation ends. The host keeps no recording history or
+audio content logs.
 
 The host sends the following to the selected backend to produce the transcript:
 
@@ -107,6 +108,8 @@ The host sends the following to the selected backend to produce the transcript:
   - **Google** uses `grok.voiceGoogleApiKey`, the saved Antigravity Gemini API key,
     `GEMINI_API_KEY`, or `GOOGLE_API_KEY`, in that order. On the free tier, Google
     may use your audio to improve its products. See [Gemini API pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-transcribe).
+  - **Muse** reads your existing Muse sign-in through the installed CLI. AFK
+    Pilot passes the temporary WAV to the CLI for transcription.
 - for streaming voice, the configured **language code** (`grok.voiceLanguage`),
   when set; and
 - for streaming voice, the **recognition keyterms**: the send phrase, `Grok`, and

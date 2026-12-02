@@ -796,7 +796,7 @@
       id: "voiceKeyterms",
       category: "voice",
       title: l10n("Dictionary terms"),
-      description: l10n("Words or phrases that help streaming recognition spell project vocabulary. Press Enter to add a term."),
+      description: l10n("Words or phrases that help xAI, OpenAI, and Google spell project vocabulary during streaming recognition. Press Enter to add a term."),
       kind: "tags",
       placeholder: l10n("Add a term"),
       defaultValue: [],
@@ -812,11 +812,14 @@
       actionLabel: l10n("Open voice settings"),
       describe: (s) => (s && s.voiceConfigured)
         ? l10n("Voice is ready on this machine.")
+        : s?.voiceBackendState?.musePreference === "muse"
+          ? l10n("Voice is not configured on the machine hosting this session.")
         : typeof s?.voiceBackendState?.hasGoogle === "boolean"
           ? l10n("Voice needs a Gemini or OpenAI API key, an xAI key, or a signed-in Grok account before the mic can start.")
         : l10n("Voice needs a key or a signed-in Grok account before the mic can start."),
       visible: (s, env) => !!(env && !env.isRemote && !env.isDesktop),
-      message: s => ({ type: "openSettings", section: s?.voiceBackendState?.googlePreference === "google"
+      message: s => ({ type: "openSettings", section: s?.voiceBackendState?.musePreference === "muse" ? "grok.voiceBackend"
+        : s?.voiceBackendState?.googlePreference === "google"
         || (s?.voiceBackendState?.hasGoogle !== undefined && s.voiceBackendState.preference === "auto" && s.voiceBackendState.provider === "agy")
         ? "grok.voiceGoogleApiKey" : "grok.voiceApiKey" }),
     },
@@ -3354,6 +3357,7 @@
         const option = document.createElement("option");
         option.value = opt.value;
         option.textContent = opt.label;
+        option.disabled = opt.disabled === true;
         select.appendChild(option);
       }
       select.value = value;

@@ -147,6 +147,7 @@ describe("remote-policy classification tables", () => {
     expect(INBOUND_DISPOSITION.setSummarizeRepliesAloud).toBe("host-local");
     expect(INBOUND_DISPOSITION.setVoiceSendPhrase).toBe("propose");
     expect(INBOUND_DISPOSITION.setVoiceKeyterms).toBe("propose");
+    expect(INBOUND_DISPOSITION.setVoiceBackend).toBe("propose");
     expect(INBOUND_DISPOSITION.setTelemetryEnabled).toBe("host-local");
     expect(OUTBOUND_DISPOSITION.telemetryEnabled).toBe("mirror");
     expect(INBOUND_DISPOSITION.setThumbsFeedback).toBe("host-local");

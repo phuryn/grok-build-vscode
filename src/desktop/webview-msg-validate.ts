@@ -82,7 +82,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
 
   switch (type as WebviewMsg["type"]) {
     case "setVoiceBackend":
-      if (raw.value !== "auto" && raw.value !== "xai" && raw.value !== "openai" && raw.value !== "google") return null;
+      if (raw.value !== "auto" && raw.value !== "xai" && raw.value !== "openai" && raw.value !== "google" && raw.value !== "muse") return null;
       break;
     case "configureOpenAiVoice":
     case "configureGoogleVoice":
