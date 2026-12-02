@@ -21031,6 +21031,26 @@ ${fullText}`
     appendComposerText(text);
   }
 
+  // Words from a recording whose conversation was left while they transcribed.
+  // They wait unsent in that conversation's draft, placed where its cursor was
+  // when the recording began. One with no id yet takes them at the end of the
+  // composer on screen, never in place of what is typed there.
+  function keepVoiceForConversation(sessionId, text) {
+    const words = (text || "").trim();
+    if (!words) return;
+    if (!sessionId || sessionId === composerSessionId) {
+      appendComposerText(words);
+      return;
+    }
+    const draft = composerDrafts.get(sessionId);
+    const saved = draft?.text || "";
+    const value = state.voiceInsertionActive
+      ? composeVoiceInsertion(state.voiceBefore, words, state.voiceAfter).value
+      : saved + (saved && !/\s$/.test(saved) ? " " : "") + words;
+    composerDrafts.set(sessionId, { text: value, chips: draft?.chips || [] });
+    saveComposerDrafts();
+  }
+
   // Voice and panel suggestions share insertion; sending remains a user action.
   function appendComposerText(text) {
     const t = (text || "").trim();
@@ -23542,7 +23562,9 @@ ${fullText}`
         if (state.voiceDiscarded) break;
         // Final result. Streaming and started dictation replace the captured
         // insertion; unsolicited transcripts retain append behavior.
-        if (state.voiceLive || state.voiceInsertionActive) {
+        if (msg.offScreen) {
+          keepVoiceForConversation(msg.sessionId, msg.text);
+        } else if (state.voiceLive || state.voiceInsertionActive) {
           renderVoiceInsertion((msg.text || "").trim(), true);
         } else {
           insertTranscript(msg.text);

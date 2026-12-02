@@ -20495,13 +20495,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const parsed = parseFinalVoiceCommand(finalText, completed ? streamer.finalizedTranscript : "", phrase);
     const { text } = parsed;
     // The main chat's composer follows focus. When another conversation was
-    // opened while these words were transcribing, leave them as text in the
-    // composer on screen instead of sending them to that conversation.
+    // opened while these words were transcribing, they are never sent: they go
+    // to the draft of the conversation they were spoken in, which the webview
+    // keeps by its id, and the composer on screen is left alone.
     const owner = this.localVoiceOwner;
-    const send = parsed.send && !!owner && (!!owner.tab || owner.session === this.focused);
+    const offScreen = !!owner && !owner.tab && owner.session !== this.focused;
+    const send = parsed.send && !offScreen;
     if (muse && send) {
       this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voiceSubmit", text });
       this.finishLocalVoice({ type: "voiceState", status: "idle" });
+    } else if (offScreen) {
+      this.finishLocalVoice(text
+        ? { type: "voiceTranscript", text, send: false, offScreen: true, sessionId: owner?.session.activeSessionId }
+        : { type: "voiceError" });
     } else {
       this.finishLocalVoice(text || send ? { type: "voiceTranscript", text, send } : { type: "voiceError" });
     }

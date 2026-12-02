@@ -352,8 +352,9 @@ function splitVoiceHost(streaming = true, desktop = false) {
 }
 
 describe("a main-chat recording finishing after another conversation opened", () => {
-  it.each(["muse", "openai"] as const)("%s: leaves the words unsent in the composer on screen", async backend => {
+  it.each(["muse", "openai"] as const)("%s: names the conversation the words belong to and never sends them", async backend => {
     const s = host(); s.localVoiceCredentialCwd = "/repo"; s.museCliPath = "/bin/muse";
+    s.focused.activeSessionId = "a";
     s.localVoiceOwner = { session: s.focused };
     s.voiceStreamCtx = { backend, key: backend === "muse" ? "" : "openai-key", model: "m", ffmpegPath: "ffmpeg",
       phrase: DEFAULT_SEND_PHRASE, keyterms: [], generation: 1 };
@@ -367,8 +368,27 @@ describe("a main-chat recording finishing after another conversation opened", ()
     release("Fix it. Grok send.");
     await finishing;
     const posted = s.postLocal.mock.calls.map((call: [Posted]) => call[0]);
-    expect(posted).toContainEqual({ type: "voiceTranscript", text: "Fix it.", send: false });
+    expect(posted).toContainEqual({ type: "voiceTranscript", text: "Fix it.", send: false, offScreen: true, sessionId: "a" });
     expect(posted.some((m: Posted) => m.type === "voiceSubmit")).toBe(false);
+  });
+
+  it("the webview keeps them in that conversation's draft and leaves the composer on screen alone", () => {
+    const s = host("muse"); s.museCliPath = "/bin/muse";
+    const ui = bootWebview({ vscode: true });
+    const input = ui.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const open = (sessionId: string) => dispatch(ui.window, { type: "sessionName", sessionId, name: sessionId, cwd: "/repo" });
+    dispatch(ui.window, { type: "voiceConfigured", value: true, backendState: s.voiceBackendState("/repo", "muse") });
+    open("a");
+    input.value = "Draft A";
+    input.setSelectionRange(7, 7);
+    ui.doc.querySelector<HTMLButtonElement>("#mic-btn")!.click();
+    dispatch(ui.window, { type: "voiceState", status: "transcribing", backend: "muse" });
+    open("b");
+    input.value = "Typed in B";
+    dispatch(ui.window, { type: "voiceTranscript", text: "Fix it.", send: false, offScreen: true, sessionId: "a" });
+    expect(input.value).toBe("Typed in B");
+    open("a");
+    expect(input.value).toBe("Draft A Fix it.");
   });
 
   it("still sends when the conversation it was spoken in is on screen", async () => {
