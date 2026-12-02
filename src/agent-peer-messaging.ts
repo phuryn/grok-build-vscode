@@ -43,8 +43,12 @@ function directoryRow({ handle, title, harness, project, state }: AgentSessionRo
   return { handle, title, harness, project, state };
 }
 
+// Not an error: the message may have arrived. A receipt that answers unavailable can mean it already ran, and
+// saying so is what keeps an agent from sending it twice.
 function deliveryUnknown(id: string): AgentToolReply {
-  return { text: `delivery unknown: check the receipt before sending again\nReceipt: ${id}`, isError: true };
+  return {
+    text: `delivery unknown: the other machine did not answer in time. Check the receipt: queued or waiting means it arrived; unavailable can mean it already ran, so do not send it again.\nReceipt: ${id}`,
+  };
 }
 
 export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> {
@@ -57,6 +61,8 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
     private readonly live: () => readonly LiveAgentSession<T>[],
     private readonly channel: () => Channel | undefined,
     private readonly inboxChanged: (target: T) => void,
+    /** False while this host is about to exit (a cloud machine updating itself): an accepted message would be lost. */
+    private readonly accepting: () => boolean = () => true,
   ) {}
 
   async call(sender: T, name: string, args: unknown): Promise<AgentToolReply> {
@@ -127,7 +133,7 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
       case "deliver": {
         const { handle, senderHandle, harness, title, text } = input;
         if (!isAgentMessageId(handle) || !isAgentMessageId(senderHandle) || typeof harness !== "string"
-            || typeof title !== "string" || !isAgentMessageText(text)) return { delivery: "unavailable" };
+            || typeof title !== "string" || !isAgentMessageText(text) || !this.accepting()) return { delivery: "unavailable" };
         if (this.seenRecently(from.deviceId, id) || live.some(({ session }) => session.agentMessages.peerDelivery(from.deviceId, id))) {
           return this.receiptStatus(live, from.deviceId, id, senderHandle);
         }

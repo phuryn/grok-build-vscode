@@ -17482,6 +17482,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // A message that went straight in runs now if the recipient is idle, else when its turn ends.
         void this.maybeFlushQueuedSends(target);
       },
+      () => !this.cloudHostUpdate || this.cloudHostUpdate.admitting,
     );
   }
 

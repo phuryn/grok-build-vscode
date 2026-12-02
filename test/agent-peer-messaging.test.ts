@@ -161,7 +161,9 @@ it("returns a checkable receipt after a lost acknowledgment without retrying del
     const call = desk.messaging.call(sender.session, "send_message", { handle, text: "One delivery" });
     await vi.advanceTimersByTimeAsync(3_000);
     const result = await call;
-    expect(result.text).toMatch(/^delivery unknown: check the receipt before sending again/);
+    expect(result.text).toMatch(/^delivery unknown: the other machine did not answer in time/);
+    expect(result.text).toMatch(/unavailable can mean it already ran, so do not send it again/);
+    expect(result.isError).toBeFalsy();
     const receipt = receiptFrom(result.text);
     expect(receipt).toBeTruthy();
     expect(wire.writes.filter(({ from }) => from === "desk")).toHaveLength(2);
@@ -170,4 +172,24 @@ it("returns a checkable receipt after a lost acknowledgment without retrying del
     expect((await desk.messaging.call(sender.session, "send_message", { receipt })).text).toMatch(/^queued:/);
     expect(cloud.changed).toHaveBeenCalledTimes(1);
   } finally { vi.useRealTimers(); }
+});
+
+it("refuses a peer message while this host is about to exit, so nothing is acknowledged and then lost", () => {
+  const recipient = session("Codex", "Cloud chat");
+  const directory = new AgentSessionDirectory<Session>();
+  const live = () => directory.list([recipient], "Cloud");
+  let accepting = false;
+  const changed = vi.fn();
+  const messaging = new AgentPeerMessaging(live, () => undefined, changed, () => accepting);
+  const handle = live()[0].row.handle;
+  const from = { deviceId: "desk", name: "Desk", key: "k" } as PeerHost;
+  const deliver = () => messaging.receive(from, randomUUID(), {
+    type: "deliver", handle, text: "Hello", senderHandle: randomUUID(), harness: "Claude Code", title: "Desk chat",
+  });
+  expect(deliver()).toEqual({ delivery: "unavailable" });
+  expect(recipient.session.agentMessages.takeReady(false)).toBeUndefined();
+  expect(changed).not.toHaveBeenCalled();
+  accepting = true;
+  expect(deliver()).toMatchObject({ delivery: "queued" });
+  expect(changed).toHaveBeenCalledTimes(1);
 });
