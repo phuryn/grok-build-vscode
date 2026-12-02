@@ -351,6 +351,38 @@ function splitVoiceHost(streaming = true, desktop = false) {
   return { s, sidebar, first: editor("first"), second: editor("second"), mic, composer };
 }
 
+describe("a main-chat recording finishing after another conversation opened", () => {
+  it.each(["muse", "openai"] as const)("%s: leaves the words unsent in the composer on screen", async backend => {
+    const s = host(); s.localVoiceCredentialCwd = "/repo"; s.museCliPath = "/bin/muse";
+    s.localVoiceOwner = { session: s.focused };
+    s.voiceStreamCtx = { backend, key: backend === "muse" ? "" : "openai-key", model: "m", ffmpegPath: "ffmpeg",
+      phrase: DEFAULT_SEND_PHRASE, keyterms: [], generation: 1 };
+    await s.openVoiceStream();
+    let release!: (text: string) => void;
+    mock.stopGate = new Promise<string>(resolve => { release = resolve; });
+    const stream = mock.streams.at(-1);
+    stream.finalizedTranscript = "Fix it. Grok send.";
+    const finishing = s.finalizeVoiceStream();
+    s.focused = Object.assign(new Session(), { cwd: "/repo", provider: "codex" });
+    release("Fix it. Grok send.");
+    await finishing;
+    const posted = s.postLocal.mock.calls.map((call: [Posted]) => call[0]);
+    expect(posted).toContainEqual({ type: "voiceTranscript", text: "Fix it.", send: false });
+    expect(posted.some((m: Posted) => m.type === "voiceSubmit")).toBe(false);
+  });
+
+  it("still sends when the conversation it was spoken in is on screen", async () => {
+    const s = host(); s.localVoiceCredentialCwd = "/repo"; s.museCliPath = "/bin/muse";
+    s.localVoiceOwner = { session: s.focused };
+    s.voiceStreamCtx = { backend: "muse", key: "", model: "m", ffmpegPath: "ffmpeg", phrase: DEFAULT_SEND_PHRASE, keyterms: [], generation: 1 };
+    await s.openVoiceStream();
+    const stream = mock.streams.at(-1);
+    stream.transcript = stream.finalizedTranscript = "Fix it. Grok send.";
+    await s.finalizeVoiceStream();
+    expect(s.postLocal).toHaveBeenCalledWith({ type: "voiceSubmit", text: "Fix it." });
+  });
+});
+
 describe("dictation across local chat surfaces", () => {
   it("uses the Muse PCM path with desktop streaming disabled and sends after Stop", async () => {
     const { s, first, mic } = splitVoiceHost(false, true);

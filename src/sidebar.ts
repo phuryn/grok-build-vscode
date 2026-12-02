@@ -20492,7 +20492,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (generation !== this.voiceGeneration) return;
     const cwd = this.localVoiceCredentialCwd ?? this.workspaceRoot();
     const phrase = ctx?.phrase ?? this.voiceSetting(cwd, "voiceSendPhrase", DEFAULT_SEND_PHRASE);
-    const { text, send } = parseFinalVoiceCommand(finalText, completed ? streamer.finalizedTranscript : "", phrase);
+    const parsed = parseFinalVoiceCommand(finalText, completed ? streamer.finalizedTranscript : "", phrase);
+    const { text } = parsed;
+    // The main chat's composer follows focus. When another conversation was
+    // opened while these words were transcribing, leave them as text in the
+    // composer on screen instead of sending them to that conversation.
+    const owner = this.localVoiceOwner;
+    const send = parsed.send && !!owner && (!!owner.tab || owner.session === this.focused);
     if (muse && send) {
       this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voiceSubmit", text });
       this.finishLocalVoice({ type: "voiceState", status: "idle" });
