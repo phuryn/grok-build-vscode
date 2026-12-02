@@ -32,7 +32,7 @@ export const AGENT_TOOLS = [
   },
   {
     name: "send_message",
-    description: "Give a live conversation's handle and your message text. The message runs as that conversation's next turn, marked as written by an agent rather than the person. After 3 agent messages in a row there with nothing from the person, the next waits until a person presses Run message. Use a receipt by itself to check whether a message is still queued or waiting; once it has run or been dismissed, the answer is unavailable.",
+    description: "Give a live conversation's handle and your message text. The message runs as that conversation's next turn, marked as written by an agent rather than the person. After 3 agent messages in a row there with nothing from the person, the next waits until a person presses Run message. Any reply arrives later as a new message in this conversation, so end your turn instead of waiting or polling. A receipt by itself says whether a message is still queued or waiting; once it has run or been dismissed, the answer is no longer pending.",
     inputSchema: {
       type: "object",
       properties: {

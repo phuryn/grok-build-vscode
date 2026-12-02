@@ -73,7 +73,7 @@ export async function handleAgentMcpMessage(
       protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
       capabilities: { tools: {} },
       serverInfo: { name: AGENT_MCP_SERVER_NAME, version: "1" },
-      instructions: "Use list_sessions to find live AFK Pilot conversations on this host. Use send_message to request a handoff. The person using the recipient conversation decides whether to run it.",
+      instructions: "Use list_sessions to find live conversations on this machine and on the person's other connected machines. Use send_message to message one: it runs as that conversation's next turn. Any reply arrives later as a new message in this conversation, so end your turn instead of waiting for it.",
     });
   }
   if (method === "ping") return result({});

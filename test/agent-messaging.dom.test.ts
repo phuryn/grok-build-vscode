@@ -46,7 +46,19 @@ it.each([false, true])("shows a live received message as a collapsed row (phone=
   expect(details.textContent).toContain("From Claude · Desk");
   expect(details.textContent).toContain("knows an agent wrote this, not you");
   expect(details.querySelector("script")).toBeNull();
-  expect(row.textContent).not.toMatch(/Message from another AFK Pilot|sender's handle|weigh it as/);
+  expect(row.textContent).not.toMatch(/Message from another|sender's handle|weigh it as/);
+});
+
+it("still shows a message written by a 4.17.25 host, whose framing named the product", () => {
+  const { window, doc } = bootWebview();
+  expect(received.startsWith("Message from another conversation.\n")).toBe(true);
+  const old = received.replace("Message from another conversation.\n", "Message from another AFK Pilot conversation.\n");
+  dispatch(window, { type: "userMessage", text: old });
+  const row = doc.querySelector(".agent-message-received")!;
+  expect(expectClosed(row).querySelector(".agent-message-label")?.textContent).toBe("Received a message from API · Follow-up");
+  expect(doc.querySelector(".msg.user")).toBeNull();
+  dispatch(window, { type: "userMessage", text: received.replace("Message from another conversation.\n", "Message from another conversations.\n") });
+  expect(doc.querySelector(".msg.user")).not.toBeNull();
 });
 
 it("recognizes split replay prompts, keeps rewind ordinals, and leaves a near-miss as a person bubble", () => {
@@ -375,7 +387,7 @@ describe("phone handoff through the host", () => {
       const handoff = h.maybeFlushQueuedSends(target);
       await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
       const sender = live.find(({ harness }: { harness: string }) => harness === "Claude");
-      expect(prompt.mock.calls[1]).toEqual([[{ type: "text", text: expect.stringMatching(/^Message from another AFK Pilot conversation\.[\s\S]*\n\n\/compact$/) }]]);
+      expect(prompt.mock.calls[1]).toEqual([[{ type: "text", text: expect.stringMatching(/^Message from another conversation\.[\s\S]*\n\n\/compact$/) }]]);
       expect(prompt.mock.calls[1][0][0].text).toContain(sender.handle);
       expect(input.value).toBe("Keep my composer draft");
       expect(target.chips.map(chip => chip.id)).toEqual(["draft-chip"]);
@@ -384,7 +396,7 @@ describe("phone handoff through the host", () => {
       // Pressing Run was the person carrying on: the next message goes straight in and runs on an idle recipient.
       expect((await tool("send_message", { handle: recipient.handle, text: "Straight in" })).text).toMatch(/^queued: /);
       await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(3));
-      expect(prompt.mock.calls[2][0][0].text).toMatch(/^Message from another AFK Pilot conversation\.\n.*\nAn agent wrote this, not the person you work for[\s\S]*\n\nStraight in$/);
+      expect(prompt.mock.calls[2][0][0].text).toMatch(/^Message from another conversation\.\n.*\nAn agent wrote this, not the person you work for[\s\S]*\n\nStraight in$/);
       expect(target.agentMessages.snapshot()).toEqual([]);
       source.gen++;
       expect(await tool("list_sessions", {})).toEqual({ text: "unavailable", isError: true });

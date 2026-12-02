@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { AgentMessageInbox } from "./agent-message-inbox";
 import {
-  AGENT_MESSAGE_UNAVAILABLE as unavailable, callAgentMessagingTool, formatAgentDelivery, type LiveAgentSession,
+  AGENT_MESSAGE_UNAVAILABLE as unavailable, agentMessageNotPending, callAgentMessagingTool, formatAgentDelivery,
+  type LiveAgentSession,
 } from "./agent-message-service";
 import { cleanAgentLabel, type AgentSessionRow } from "./agent-session-directory";
 import { isAgentMessageId, isAgentMessageText, type AgentToolReply } from "./agent-tools";
@@ -47,7 +48,7 @@ function directoryRow({ handle, title, harness, project, state }: AgentSessionRo
 // saying so is what keeps an agent from sending it twice.
 function deliveryUnknown(id: string): AgentToolReply {
   return {
-    text: `delivery unknown: the other machine did not answer in time. Check the receipt: queued or waiting means it arrived; unavailable can mean it already ran, so do not send it again.\nReceipt: ${id}`,
+    text: `delivery unknown: the other machine did not answer in time. Check the receipt: queued or waiting means it arrived; no longer pending can mean it already ran, so do not send it again.\nReceipt: ${id}`,
   };
 }
 
@@ -93,7 +94,7 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
       const history = this.receipts.get(sender);
       if (isAgentMessageId(receipt) && handle === undefined && text === undefined && history?.senderHandle === from.handle) {
         const target = history.targets.get(receipt);
-        if (target) return this.send(channel, target, { type: "receipt", receipt, senderHandle: from.handle }, receipt);
+        if (target) return this.send(channel, target, { type: "receipt", receipt, senderHandle: from.handle }, receipt, undefined, true);
       }
       if (receipt === undefined && typeof handle === "string" && isAgentMessageText(text)) {
         const target = this.handles.get(handle);
@@ -176,14 +177,16 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
     }
   }
 
-  private async send(channel: Channel | undefined, target: PeerTarget, request: object, receipt: string, id?: string): Promise<AgentToolReply> {
+  private async send(
+    channel: Channel | undefined, target: PeerTarget, request: object, receipt: string, id?: string, checking = false,
+  ): Promise<AgentToolReply> {
     const peer = channel?.peers().find(host => host.deviceId === target.deviceId);
     if (!channel || !peer) return unavailable;
     const result = await channel.request(target.deviceId, request, DELIVERY_TIMEOUT_MS, id);
     if (result.kind === "unavailable") return unavailable;
     if (result.kind === "timeout") return deliveryUnknown(receipt);
     const reply = record(result.value);
-    if (reply?.delivery === "unavailable") return unavailable;
+    if (reply?.delivery === "unavailable") return checking ? agentMessageNotPending(receipt) : unavailable;
     const row = readRow(reply?.target, peer);
     return row && (reply?.delivery === "queued" || reply?.delivery === "waiting")
       ? formatAgentDelivery(reply.delivery, receipt, row) : deliveryUnknown(receipt);

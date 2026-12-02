@@ -5,6 +5,13 @@ import { isAgentMessageId, isAgentMessageText, type AgentToolReply } from "./age
 
 export type LiveAgentSession<T> = { session: T; row: AgentSessionRow; readOnly?: boolean };
 export const AGENT_MESSAGE_UNAVAILABLE: AgentToolReply = { text: "unavailable", isError: true };
+// Without this an agent waits inside its own turn, where no reply can reach it.
+const REPLY_LATER = "Any reply arrives later as a new message in this conversation: end your turn instead of waiting.";
+
+/** Not an error: the usual reason is that the message already ran. */
+export function agentMessageNotPending(receipt: string): AgentToolReply {
+  return { text: `no longer pending: it already ran or was dismissed, or the receipt is unknown here. ${REPLY_LATER}\nReceipt: ${receipt}` };
+}
 
 export function callAgentMessagingTool<T extends { agentMessages: AgentMessageInbox }>(
   live: readonly LiveAgentSession<T>[],
@@ -27,7 +34,7 @@ export function callAgentMessagingTool<T extends { agentMessages: AgentMessageIn
     if (pending) return waitingForApproval(receipt, pending.row);
     const enqueued = live.find(({ session }) => session.agentMessages.isQueued(receipt, from.handle));
     if (enqueued) return queued(receipt, enqueued.row);
-    return unavailable;
+    return agentMessageNotPending(receipt);
   }
   if (typeof handle !== "string" || !isAgentMessageText(text)) return unavailable;
   const target = live.find(({ row, readOnly }) => row.handle === handle && !readOnly);
@@ -51,12 +58,12 @@ function targetLine({ harness, title, project, machine }: AgentSessionRow): stri
 }
 
 function queued(receipt: string, target: AgentSessionRow): AgentToolReply {
-  return { text: `queued: it runs as that conversation's next turn\nReceipt: ${receipt}\n${targetLine(target)}` };
+  return { text: `queued: it runs as that conversation's next turn\nReceipt: ${receipt}\n${targetLine(target)}\n${REPLY_LATER}` };
 }
 
 function waitingForApproval(receipt: string, target: AgentSessionRow): AgentToolReply {
   return {
     text: `waiting for approval: agent messages already ran there ${AGENT_MESSAGE_RUN_IN_A_ROW} times in a row, `
-      + `so a person must press Run message\nReceipt: ${receipt}\n${targetLine(target)}`,
+      + `so a person must press Run message\nReceipt: ${receipt}\n${targetLine(target)}\n${REPLY_LATER}`,
   };
 }

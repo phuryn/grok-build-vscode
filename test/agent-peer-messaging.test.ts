@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { AgentMessageInbox, agentMessagePrompt } from "../src/agent-message-inbox";
+import { agentMessageNotPending } from "../src/agent-message-service";
 import { AgentPeerMessaging } from "../src/agent-peer-messaging";
 import { AgentSessionDirectory, type AgentSessionRow } from "../src/agent-session-directory";
 import { WEBVIEW_MESSAGE_TYPES } from "../src/protocol";
@@ -110,7 +111,7 @@ it("uses the recipient inbox for queued and held receipts and deduplicates a ret
   expect(await desk.channel.request("cloud", message, 100, receipts[0]))
     .toMatchObject({ kind: "reply", value: { delivery: "queued" } });
   expect(cloud.changed).toHaveBeenCalledTimes(4);
-  expect((await desk.messaging.call(stranger.session, "send_message", { receipt: receipts[0] })).text).toBe("unavailable");
+  expect(await desk.messaging.call(stranger.session, "send_message", { receipt: receipts[0] })).toEqual(agentMessageNotPending(receipts[0]));
   const check = (receipt: string) => desk.messaging.call(sender.session, "send_message", { receipt });
   expect((await check(receipts[0])).text).toMatch(/^queued:/);
   expect((await check(receipts[3])).text).toMatch(/^waiting for approval:/);
@@ -118,10 +119,10 @@ it("uses the recipient inbox for queued and held receipts and deduplicates a ret
   expect(await desk.channel.request("cloud", message, 100, receipts[0]))
     .toEqual({ kind: "reply", value: { delivery: "unavailable" } });
   expect(cloud.changed).toHaveBeenCalledTimes(4);
-  expect((await check(receipts[0])).text).toBe("unavailable");
+  expect(await check(receipts[0])).toEqual(agentMessageNotPending(receipts[0]));
   expect(inbox.snapshot()).toEqual([expect.objectContaining({ text: "Message 3" })]);
   expect(inbox.dismiss(inbox.snapshot()[0].id)).toBe(true);
-  expect((await check(receipts[3])).text).toBe("unavailable");
+  expect(await check(receipts[3])).toEqual(agentMessageNotPending(receipts[3]));
   expect(inbox.takeReady(false)?.text).toBe("Message 1");
   expect(inbox.takeReady(false)?.text).toBe("Message 2");
   expect(inbox.takeReady(false)).toBeUndefined();
@@ -162,7 +163,7 @@ it("returns a checkable receipt after a lost acknowledgment without retrying del
     await vi.advanceTimersByTimeAsync(3_000);
     const result = await call;
     expect(result.text).toMatch(/^delivery unknown: the other machine did not answer in time/);
-    expect(result.text).toMatch(/unavailable can mean it already ran, so do not send it again/);
+    expect(result.text).toMatch(/no longer pending can mean it already ran, so do not send it again/);
     expect(result.isError).toBeFalsy();
     const receipt = receiptFrom(result.text);
     expect(receipt).toBeTruthy();
