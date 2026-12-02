@@ -560,12 +560,15 @@ lookup. A waiting row keeps its Run message and Dismiss actions visible.
 The host keeps up to five queued or waiting messages per conversation and
 removes the oldest waiting message when space is needed; when all five are
 queued to run, a new send is refused. A send tells the agent that any reply
-arrives later as a new message, so it ends its turn rather than waiting inside
-it. A `send_message` receipt says whether its message is still queued or
+arrives later as a new message and tells it to end its turn rather than wait
+inside it. A `send_message` receipt says whether its message is still queued or
 waiting, and answers **no longer pending**, not an error, once it has run or
 been dismissed. A peer send that times out after three seconds returns
 **delivery unknown** with a receipt, and says that no longer pending can mean
-the message already ran, so the agent does not send it again. A cloud machine about to update itself refuses peer messages. The recipient deduplicates by source device and message ID
+the message already ran, and tells the agent not to send it again; the
+sender's row shows no delivery status for that outcome. A cloud machine refuses
+peer deliveries while it applies an update (`cloudHostUpdate.admitting`) and
+admits them again if the apply fails. The recipient deduplicates by source device and message ID
 within a ten-minute window capped at 4,096 IDs, and remembers active receipt
 identities in the inbox. The issuing host keeps up to 4,096 remote handles
 and up to 4,096 recent receipts per sending conversation. Messages live in
