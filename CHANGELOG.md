@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.17.26 — 2026-12-02
+
+### Added
+
+- **Agents can message conversations on your other machines.** On a machine linked for Remote control, an agent's list of live conversations also includes the ones on your other machines linked to the same account and connected right now, such as another PC, a Mac or a cloud machine, each labelled with that machine's name. A message sent to one runs there as that chat's next turn, behind anything you queued, with the same stop after three in a row, and the receiving agent can reply the same way. Messages between machines are encrypted between the two machines the same way your phone's traffic is, and a machine accepts only three requests from another: list conversations, deliver a message, and check a receipt. A cloud machine about to update itself refuses messages until it is back.
+
+### Changed
+
+- **An agent that sends a message ends its turn instead of waiting for the answer.** The tool tells the agent that any reply arrives later as a new message, so it says it will pass the answer on and stops; the reply then runs as its next turn. Before, agents could sleep and poll for the reply inside their own turn, where it could never arrive, and a message that had already run came back as a red error. Checking a message that has run or been dismissed now answers "no longer pending".
+- **A message to another machine that cannot be confirmed says so.** If the other machine does not answer within three seconds, the agent is told delivery is unknown, given a receipt to check, and told not to send it again, because the message may already have run.
+- **A received message starts "Message from another conversation."** Messages written by 4.17.25 still show as a received row.
+
 ## 4.17.25 — 2026-12-01
 
 ### Added
