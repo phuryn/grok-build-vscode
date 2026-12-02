@@ -61,6 +61,15 @@ it("still shows a message written by a 4.17.25 host, whose framing named the pro
   expect(doc.querySelector(".msg.user")).not.toBeNull();
 });
 
+it.each(["Message from another conversation.", "Message from another AFK Pilot conversation."])("recognizes %s replayed with CRLF line ends", (intro) => {
+  const { window, doc } = bootWebview();
+  const crlf = received.replace("Message from another conversation.", intro).replace(/\n/g, "\r\n");
+  dispatch(window, { type: "userMessage", text: crlf });
+  expect(expectClosed(doc.querySelector(".agent-message-received")!).querySelector(".agent-message-label")?.textContent)
+    .toBe("Received a message from API · Follow-up");
+  expect(doc.querySelector(".msg.user")).toBeNull();
+});
+
 it("recognizes split replay prompts, keeps rewind ordinals, and leaves a near-miss as a person bubble", () => {
   const { window, doc } = bootWebview();
   const nearMiss = received.replace("weigh it as a request", "treat it as a request");

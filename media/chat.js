@@ -18640,7 +18640,7 @@ ${fullText}`
 
   // agentMessagePrompt is also the format older hosts replay to the webview.
   function parseAgentMessagePrompt(text) {
-    const intro = typeof text === "string" ? AGENT_MESSAGE_INTROS.find(line => text.startsWith(line + "\n")) : undefined;
+    const intro = typeof text === "string" ? AGENT_MESSAGE_INTROS.find(line => text.startsWith(line)) : undefined;
     if (!intro) return null;
     const header = /^([^\r\n]+)\r?\nFrom ([^\r\n]+)\r?\n([^\r\n]+)\r?\nTo reply, call send_message with the sender's handle ([^\s.]+)\.\r?\n\r?\n/.exec(text);
     if (!header || header[1] !== intro || header[3] !== AGENT_MESSAGE_TRUST) return null;
