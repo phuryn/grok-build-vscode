@@ -28,7 +28,7 @@ this section only if you need it.
 
 Install the Muse CLI on the machine hosting the chat and sign in to Muse. AFK Pilot uses the same CLI and sign-in as Muse Code. To point AFK Pilot to a specific install, set `grok.museCliPath`. If Muse fails to transcribe, AFK Pilot shows the CLI's first error line.
 
-Muse transcribes after you stop recording, on both desk and phone. The composer shows **Transcribing with Muse…** and offers **Cancel** while it waits. Expect the wait to last about as long as the recording, plus a few seconds. A trailing **"grok send"** is checked against the finished transcript and submits it once. Start the mic again to dictate another message. Muse uses its own recognition defaults for language and vocabulary.
+Muse transcribes after you stop recording, on both desk and phone. The composer shows **Transcribing with Muse…** and offers **Cancel** while it waits. Expect the wait to last about as long as the recording, plus a few seconds. A trailing **"grok send"** is checked against the finished transcript and submits it once. Start the mic again to dictate another message. Opening another conversation before the words arrive discards them. Muse uses its own recognition defaults for language and vocabulary.
 
 ### xAI — usually automatic
 

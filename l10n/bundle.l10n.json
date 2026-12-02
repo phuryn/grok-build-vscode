@@ -357,6 +357,7 @@
   "Muse Code is not installed": "Muse Code is not installed",
   "Muse could not transcribe the recording: {0}": "Muse could not transcribe the recording: {0}",
   "Muse transcription timed out. Try a shorter recording.": "Muse transcription timed out. Try a shorter recording.",
+  "Dictation discarded: another conversation was opened before it finished.": "Dictation discarded: another conversation was opened before it finished.",
   "Name": "Name",
   "Name it. We make the folder.": "Name it. We make the folder.",
   "Native selection is unavailable in this session.": "Native selection is unavailable in this session.",

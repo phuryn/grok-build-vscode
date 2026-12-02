@@ -20490,24 +20490,24 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (this.voiceStoppingStreamer === streamer) this.voiceStoppingStreamer = undefined;
     if (generation !== this.voiceGeneration) return;
+    // The main chat's composer follows focus. Words that finish after another
+    // conversation was opened there are dropped with a notice, as a phone's are
+    // when it switches: they never land in, or are sent to, the one on screen.
+    const owner = this.localVoiceOwner;
+    if (owner && !owner.tab && owner.session !== this.focused) {
+      this.finishLocalVoice({ type: "voiceState", status: "idle" });
+      if (finalText.trim()) {
+        void this.host.showInformationMessage(
+          this.l10n("Dictation discarded: another conversation was opened before it finished."));
+      }
+      return;
+    }
     const cwd = this.localVoiceCredentialCwd ?? this.workspaceRoot();
     const phrase = ctx?.phrase ?? this.voiceSetting(cwd, "voiceSendPhrase", DEFAULT_SEND_PHRASE);
-    const parsed = parseFinalVoiceCommand(finalText, completed ? streamer.finalizedTranscript : "", phrase);
-    const { text } = parsed;
-    // The main chat's composer follows focus. When another conversation was
-    // opened while these words were transcribing, they are never sent: they go
-    // to the draft of the conversation they were spoken in, which the webview
-    // keeps by its id, and the composer on screen is left alone.
-    const owner = this.localVoiceOwner;
-    const offScreen = !!owner && !owner.tab && owner.session !== this.focused;
-    const send = parsed.send && !offScreen;
+    const { text, send } = parseFinalVoiceCommand(finalText, completed ? streamer.finalizedTranscript : "", phrase);
     if (muse && send) {
       this.postVoiceToChat(this.localVoiceOwner?.tab, { type: "voiceSubmit", text });
       this.finishLocalVoice({ type: "voiceState", status: "idle" });
-    } else if (offScreen) {
-      this.finishLocalVoice(text
-        ? { type: "voiceTranscript", text, send: false, offScreen: true, sessionId: owner?.session.activeSessionId }
-        : { type: "voiceError" });
     } else {
       this.finishLocalVoice(text || send ? { type: "voiceTranscript", text, send } : { type: "voiceError" });
     }

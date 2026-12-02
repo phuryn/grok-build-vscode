@@ -706,7 +706,7 @@ export type HostMsg =
   | { type: "thumbsFeedback"; value: boolean }
   | { type: "voicePartial"; text: string }
   | { type: "voiceSubmit"; text: string }
-  | { type: "voiceTranscript"; text: string; send?: boolean; offScreen?: boolean; sessionId?: string }
+  | { type: "voiceTranscript"; text: string; send?: boolean }
   | { type: "voiceError" }
   | { type: "chips"; chips: FileChip[] }
   | { type: "pasteTextSettled"; pasteId: string }

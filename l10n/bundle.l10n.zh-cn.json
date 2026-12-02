@@ -357,6 +357,7 @@
   "Muse Code is not installed": "未安装 Muse Code",
   "Muse could not transcribe the recording: {0}": "Muse 无法转写录音：{0}",
   "Muse transcription timed out. Try a shorter recording.": "Muse 转写超时。请尝试录制更短的音频。",
+  "Dictation discarded: another conversation was opened before it finished.": "听写已丢弃：完成前打开了另一个对话。",
   "Name": "名称",
   "Name it. We make the folder.": "为它命名，我们来创建文件夹。",
   "Native selection is unavailable in this session.": "此会话无法使用原生选择。",
