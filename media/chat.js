@@ -21052,6 +21052,15 @@ ${fullText}`
     state.voiceInsertionActive = true;
   }
 
+  // Muse shows no words until the clip is transcribed, a wait about as long as
+  // the recording, and the composer stays editable meanwhile. Text typed then
+  // would be overwritten by the anchors captured at start, so re-anchor on the
+  // composer as it is now: the words land at the caret and the typing stays.
+  function reanchorMuseInsertion() {
+    if (state.voiceInsertionActive && state.voiceRecordingBackend === "muse"
+      && input.value !== state.voiceBefore + state.voiceAfter) captureVoiceInsertion();
+  }
+
   function clearVoiceInsertion() {
     const wasActive = state.voiceInsertionActive;
     state.voiceBefore = "";
@@ -23497,6 +23506,7 @@ ${fullText}`
         // In AFK Pilot this makes the spoken prompt cross the relay as the same
         // send/queueSend frame as typed input, so relay metering and busy-turn
         // queueing apply before the host can prompt the agent.
+        reanchorMuseInsertion();
         const composed = state.voiceInsertionActive
           ? composeVoiceInsertion(state.voiceBefore, msg.text || "", state.voiceAfter).value
           : (msg.text || "");
@@ -23542,6 +23552,7 @@ ${fullText}`
         if (state.voiceDiscarded) break;
         // Final result. Streaming and started dictation replace the captured
         // insertion; unsolicited transcripts retain append behavior.
+        reanchorMuseInsertion();
         if (state.voiceLive || state.voiceInsertionActive) {
           renderVoiceInsertion((msg.text || "").trim(), true);
         } else {

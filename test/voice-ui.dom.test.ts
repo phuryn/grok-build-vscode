@@ -479,6 +479,39 @@ describe("voice control: API-key setup hint", () => {
   });
 });
 
+// Muse shows no words until the clip is transcribed, a wait about as long as the
+// recording, and the composer stays editable meanwhile. Text typed then must
+// survive the words' arrival instead of being rebuilt from the start anchors.
+describe("voice control: typing while Muse transcribes", () => {
+  function museWaiting() {
+    const boot = bootWebview();
+    const input = $(boot.doc, "input") as HTMLTextAreaElement;
+    input.value = "Fix the login";
+    input.setSelectionRange(13, 13);
+    click(boot.window, $(boot.doc, "mic-btn"));
+    dispatch(boot.window, { type: "voiceState", status: "listening", backend: "muse" });
+    click(boot.window, $(boot.doc, "mic-btn"));
+    dispatch(boot.window, { type: "voiceState", status: "transcribing", backend: "muse" });
+    // The person types a correction during the wait, caret at the end.
+    input.value = "Fix the login page";
+    input.setSelectionRange(18, 18);
+    return { ...boot, input };
+  }
+
+  it("keeps text typed during the wait and puts the words at the caret", () => {
+    const { window, input } = museWaiting();
+    dispatch(window, { type: "voiceTranscript", text: "on mobile", send: false });
+    expect(input.value).toBe("Fix the login page on mobile");
+  });
+
+  it("sends the typed text with the words on a hands-free send", () => {
+    const { window, input, posted } = museWaiting();
+    dispatch(window, { type: "voiceSubmit", text: "on mobile" });
+    expect(posted.find((p) => p.type === "send")).toEqual({ type: "send", text: "Fix the login page on mobile" });
+    expect(input.value).toBe("");
+  });
+});
+
 describe("composer marks provisional dictation apart from the send command", () => {
   it("tints only the dictated span, leaving typed text unmarked", () => {
     const { window, doc } = bootWebview();
