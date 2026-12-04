@@ -127,9 +127,9 @@ this happens.
 To use a dedicated xAI key instead of your `grok login` token, set
 `grok.voiceApiKey`. OpenAI and Google use their own API keys.
 
-Auto prefers Google for Antigravity, OpenAI for Codex, and xAI for other agents.
-If the preferred credential is unavailable, Auto checks xAI, OpenAI, and Google
-in that order. An explicit choice requires that backend's credential. The
+Auto prefers the installed Muse CLI for Muse Code, Google for Antigravity, OpenAI
+for Codex, and xAI for other agents. If the preferred backend is unavailable,
+Auto checks xAI, OpenAI, Google, then Muse, in that order. An explicit choice requires that backend's credential. The
 recording keeps its backend through hands-free restarts and service errors.
 See the [voice setup guide](voice-setup.md).
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.17.27 — 2026-12-04
+
+### Added
+
+- **Voice through Muse.** The microphone can transcribe with the Muse CLI and its own sign-in, so a Muse Code user with no Grok sign-in or speech-to-text API key still has voice. In a Muse Code chat, Auto uses Muse first when its CLI is installed; in other chats Muse is the last fallback, after xAI, OpenAI and Google. You can also pick Muse under Settings > Voice. Muse transcribes after you press Stop, on the desk and from your phone: the composer shows **Transcribing with Muse…** with **Cancel**, and the wait is about as long as the recording. A trailing "grok send" is checked against the finished text and sends it once. The recording goes to a temporary file that is deleted when transcription ends. If you open another conversation before the words arrive, they are discarded and a notice says so.
+
 ## 4.17.26 — 2026-12-02
 
 ### Added
