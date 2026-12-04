@@ -582,12 +582,12 @@ posted.
 - `test/voice-settings.dom.test.ts` drives the shared Settings and composer in a simulated DOM. It covers the Google and Muse capability gates, desk-only key entry, free-tier disclosure, phone acknowledgement, and missing-key prompts. It also verifies the cancellable Muse wait on desk and phone. `test/voice-routing-host.test.ts` covers desktop IPC acceptance of `muse`, its legacy projection, and final-only submission from desk and phone.
 - The [Google file probe](research/google-voice.md#owner-probe) reaches the real Gemini API with an operator-supplied key and stays outside the automated suite.
 
-### `test/voice-ui.dom.test.ts` — mic button + composer in a real DOM (41 tests)
+### `test/voice-ui.dom.test.ts` — mic button + composer in a real DOM (43 tests)
 
 - The mic-button state machine (idle → connecting → listening → stopped), animated waves, and the brief "connecting…" spinner
 - A live partial transcript accumulates into the composer; the trailing send-phrase is highlighted via the backdrop overlay
 - "grok send" submits and flushes messages dictated while Grok was responding (hands-free continuous listening)
-- Text typed while Muse transcribes survives the words' arrival, which land at the caret, and joins a hands-free send
+- Text typed while Muse transcribes survives the words' arrival, which land at the caret without replacing a highlight, and joins a hands-free send; a caret that only moved keeps the selection made before recording
 
 ### `test/grok-primer.test.ts` — primer replay detection (6 tests)
 
