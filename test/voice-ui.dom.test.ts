@@ -510,6 +510,27 @@ describe("voice control: typing while Muse transcribes", () => {
     expect(posted.find((p) => p.type === "send")).toEqual({ type: "send", text: "Fix the login page on mobile" });
     expect(input.value).toBe("");
   });
+
+  it("keeps text that is highlighted when the words arrive", () => {
+    const { window, input } = museWaiting();
+    input.setSelectionRange(8, 13); // "login"
+    dispatch(window, { type: "voiceTranscript", text: "on mobile", send: false });
+    expect(input.value).toBe("Fix the login on mobile page");
+  });
+
+  it("still replaces the selection made before recording when the draft was not edited", () => {
+    const { window, doc } = bootWebview();
+    const input = $(doc, "input") as HTMLTextAreaElement;
+    input.value = "Deploy to production";
+    input.setSelectionRange(0, 20);
+    click(window, $(doc, "mic-btn"));
+    dispatch(window, { type: "voiceState", status: "listening", backend: "muse" });
+    click(window, $(doc, "mic-btn"));
+    dispatch(window, { type: "voiceState", status: "transcribing", backend: "muse" });
+    input.setSelectionRange(20, 20); // a click at the end, no edit
+    dispatch(window, { type: "voiceTranscript", text: "Run tests", send: false });
+    expect(input.value).toBe("Run tests");
+  });
 });
 
 describe("composer marks provisional dictation apart from the send command", () => {

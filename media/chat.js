@@ -710,6 +710,7 @@
     // these anchors.
     voiceBefore: "",
     voiceAfter: "",
+    voiceDraft: "",
     voiceInsertionActive: false,
     voiceLive: false,
     // Manual Send/Queue discards the active capture and blocks late results
@@ -21044,27 +21045,31 @@ ${fullText}`
     renderInputHighlight();
   }
 
-  function captureVoiceInsertion() {
-    const start = input.selectionStart ?? input.value.length;
-    const end = input.selectionEnd ?? start;
+  function captureVoiceInsertion(atCaret = false) {
+    const end = input.selectionEnd ?? input.selectionStart ?? input.value.length;
+    const start = atCaret ? end : (input.selectionStart ?? end);
     state.voiceBefore = input.value.slice(0, start);
     state.voiceAfter = input.value.slice(end);
+    state.voiceDraft = input.value;
     state.voiceInsertionActive = true;
   }
 
   // Muse shows no words until the clip is transcribed, a wait about as long as
   // the recording, and the composer stays editable meanwhile. Text typed then
-  // would be overwritten by the anchors captured at start, so re-anchor on the
-  // composer as it is now: the words land at the caret and the typing stays.
+  // would be overwritten by the anchors captured at start, so when the text
+  // changed, re-anchor on the composer as it is now: the words land at the
+  // caret, replacing nothing. A caret that only moved keeps the start anchors,
+  // so a selection made before recording is still what the words replace.
   function reanchorMuseInsertion() {
     if (state.voiceInsertionActive && state.voiceRecordingBackend === "muse"
-      && input.value !== state.voiceBefore + state.voiceAfter) captureVoiceInsertion();
+      && input.value !== state.voiceDraft) captureVoiceInsertion(true);
   }
 
   function clearVoiceInsertion() {
     const wasActive = state.voiceInsertionActive;
     state.voiceBefore = "";
     state.voiceAfter = "";
+    state.voiceDraft = "";
     state.voiceInsertionActive = false;
     // Repaint: dictation is over, so the words stop being provisional and lose
     // their tint. Callers finalise by rendering FIRST and clearing after, so
@@ -23527,6 +23532,7 @@ ${fullText}`
         }
         state.voiceBefore = "";
         state.voiceAfter = "";
+        state.voiceDraft = "";
         state.voiceInsertionActive = true;
         state.voiceLive = false;
         input.value = "";
