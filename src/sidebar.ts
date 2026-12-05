@@ -113,7 +113,7 @@ import {
 } from "./routines";
 import { RoutineRunStore } from "./routine-store";
 import { routinesMessageForRemote } from "./remote-policy";
-import { PersistedState, mementoWithout } from "./persisted-state";
+import { INSTALL_MILESTONE_KEYS, PersistedState, mementoWithout } from "./persisted-state";
 import { MODEL_PINS_KEY, orderedModelPins, parseModelPins, toggleModelPin } from "./model-pins";
 import { DESK_ALERT_TITLES, deskApprovalCommand, type DeskAlert, type DeskAlertKind } from "./desk-alerts";
 import {
@@ -238,6 +238,10 @@ import {
   buildRemotePortalOpenedEvent,
   buildRemoteHandoffEvent,
   buildSessionRemoteStartedEvent,
+  buildActivationEvent,
+  buildAppPurposeChangedEvent,
+  buildRemoteLinkEndedEvent,
+  buildRemoteLinkFeedbackEvent,
   nextTelemetrySession,
   osNameFromPlatform,
   postEvent,
@@ -246,6 +250,9 @@ import {
   shouldSendTelemetry,
   OFFICIAL_EXTENSION_ID,
   type AptabaseEvent,
+  type ActivationEventName,
+  type RemoteLinkEnd,
+  type RemoteLinkFeedbackReason,
   type SystemProps,
   type TelemetrySession,
 } from "./telemetry";
@@ -376,7 +383,7 @@ import { GitRunGate, captureGitTurnBaseline, readGitFileDiff, readGitTurnFileBef
 import { describeGitFailure, isKnownChangedPath, planGitOp } from "./git-status";
 import {
   isCloudEnvironment,
-  CLOUD_ENVIRONMENT_ENV, buildLinkStartBody, deviceDisplayName, httpBaseFromRelayUrl, parseRelayFrame, RELAY_DEVICE_TOKEN_SECRET, resolveRelayUrl } from "./remote-frames";
+  CLOUD_ENVIRONMENT_ENV, buildLinkStartBody, deviceDisplayName, httpBaseFromRelayUrl, parseLinkPollProgress, parseRelayFrame, RELAY_DEVICE_TOKEN_SECRET, resolveRelayUrl } from "./remote-frames";
 import { KeepAwake, shouldKeepAwake } from "./keep-awake";
 
 /**
@@ -541,6 +548,7 @@ import {
 import {
   APP_PURPOSE_KEY,
   DEFAULT_APP_PURPOSE,
+  initializeAppPurpose,
   parseAppPurpose,
   type AppPurpose,
 } from "./app-purpose";
@@ -694,6 +702,13 @@ const PROJECT_PROMPT_NEVER_KEY = "grok.projectPromptNever";
  *  Send a discriminated form (`<id>:desktop`) and leave the bare id to the
  *  extension, whose already-linked rows store it bare. */
 const INSTALL_ID_KEY = "grok.installId";
+
+const REMOTE_LINK_FEEDBACK_CHOICES = [
+  ["My phone wasn't with me", "phone_not_with_me"],
+  ["I didn't want an account", "no_account"],
+  ["Something didn't work", "didnt_work"],
+  ["Just looking", "just_looking"],
+] as const satisfies readonly (readonly [string, RemoteLinkFeedbackReason])[];
 
 // Shared across sidebar instances/conversations in this extension host process.
 // Aptabase sessions measure activity windows; session_start still counts conversations.
@@ -1473,10 +1488,11 @@ export class GrokSidebar {
   ) {
     // Before anything can read it: the loss case is an empty read followed by a
     // write, so this must not be deferred to an async init.
-    this.defaultModeCohort = decideDefaultModeCohort(
+    const { cohort, firstActivation } = decideDefaultModeCohort(
       context.globalState, path.join(resolveGrokHome(process.env), "client-state"), fs,
       () => this.host.getConfiguration("grok").inspect("defaultMode"),
     );
+    this.defaultModeCohort = cohort;
     this.state = new PersistedState(
       // A home of its own keeps its own routines: never seeded from, nor
       // written into, the globalState every other window shares.
@@ -1485,6 +1501,7 @@ export class GrokSidebar {
       fs,
       (line) => this.host.appendLine(line),
     );
+    initializeAppPurpose(this.state, firstActivation);
     // Once per person, so not under a workspace's own Grok home.
     this.starPromptRecord = new StarPromptRecord(path.join(os.homedir(), ".grok", "client-state"), fs);
     this.providerConnectionState = this.migrateProviderConnections();
@@ -3846,6 +3863,7 @@ export class GrokSidebar {
     };
     this.chatReadyForHandoff = false;
     view.webview.html = this.getHtml(view.webview, false, this.focused.provider);
+    if (view.visible) this.noteChatPanelOpened();
     // Message handlers run async; without this catch a throw (e.g. an fs error
     // in an image-attach path) becomes a silent unhandled rejection and the
     // user's action just... does nothing.
@@ -4054,6 +4072,7 @@ export class GrokSidebar {
     const visibility = view.onDidChangeVisibility?.(() => {
       if (this.view !== view) return;
       if (view.visible) {
+        this.noteChatPanelOpened();
         this.markRead(this.focused);
         if (this.context.workspaceState && this.chatReadyForHandoff) this.restorePersistedDraft(this.focused, "local");
       }
@@ -4062,6 +4081,10 @@ export class GrokSidebar {
     this.configWatcher = disposeAll(configChanges, authWatcher, ...(visibility ? [visibility] : []));
     this.applyTerminalShellPref();
     void this.maybeStartUplink();
+  }
+
+  noteChatPanelOpened(): void {
+    this.reportActivation("activation_panel_opened");
   }
 
   /**
@@ -4652,13 +4675,17 @@ export class GrokSidebar {
   private attachEditorChat(tab: EditorChatTab): void {
     const { panel } = tab;
     this.editorChats.add(tab);
+    if (panel.visible) this.noteChatPanelOpened();
     this.takeParkedEditorDraft(tab);
     if (this.editorChats.size === 1) {
       void this.view?.webview.postMessage({ type: "trackLocalChatFocus" });
       this.postDesktopMainDraftScope();
     }
     const viewState = panel.onDidChangeViewState?.(() => {
-      if (panel.visible) this.markRead(tab.session);
+      if (panel.visible) {
+        this.noteChatPanelOpened();
+        this.markRead(tab.session);
+      }
       if (panel.active) {
         this.setLastEditorChat(tab);
         this.refreshImplicitChip(false, tab.session);
@@ -7065,6 +7092,7 @@ Only continue if you trust this code.`,
         return;
       }
       if ((session.provider === "muse" || client.ownsSteeringQueue) && gen === session.gen && session.client === client) session.interjectionCount += 1;
+      this.reportActivation("activation_first_message_sent");
       this.host.appendLine(
         images.length
           ? `[steer] interjected ${rpcText.length} chars + ${images.length} image(s) into the running turn`
@@ -12332,6 +12360,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     provider: AcpProvider,
     session: Session,
   ): Promise<void> {
+      if (!this.providerNeedsLogin?.[provider]) this.reportActivation("activation_agent_connected", provider);
       // Every view stranded by a last-provider sign-out, not just this one.
       const adopted = await this.retargetNeedsProviderSessions(provider);
       // An empty conversation bound to a provider that cannot answer has
@@ -14875,6 +14904,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Throw into the classifier instead: the retry budget owns transient
       // startup deaths, and the final failure surfaces like any other.
       if (session.client !== client) throw new Error("the provider exited during startup");
+      this.reportActivation("activation_agent_connected", session.provider);
       if (session.provider === "agy") {
         this.publishSubscriptionUsage(session);
         setImmediate(() => {
@@ -15448,7 +15478,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       case "setAppPurpose": {
         const purpose = parseAppPurpose(msg.value);
+        const previous = this.appPurpose();
         await this.state.update(APP_PURPOSE_KEY, purpose);
+        if (purpose !== previous) {
+          this.reportTelemetry((sys, sessionId, timestamp) => buildAppPurposeChangedEvent({
+            ...this.telemetryInstallProps(), appPurpose: purpose,
+          }, sys, sessionId, timestamp));
+        }
         // Mirror to every open view (local + remote) so disclosure stays in sync.
         this.post({ type: "appPurpose", value: purpose });
         break;
@@ -19890,15 +19926,40 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return this.state.getOrCreate(INSTALL_ID_KEY, randomUUID);
   }
 
+  private telemetryInstallProps() {
+    return {
+      installId: this.installId(),
+      hostKind: sessionStartHostKind(this.host.canSwitchWorkspaceFolder, isCloudEnvironment()),
+    };
+  }
+
+  private telemetryAllowed(): boolean {
+    return shouldSendTelemetry(
+      this.host.isTelemetryEnabled,
+      this.host.getConfiguration("grok").get<boolean>("telemetry.enabled", true),
+      this.context.extensionId === OFFICIAL_EXTENSION_ID,
+    );
+  }
+
+  private claimInstallMilestone(name: keyof typeof INSTALL_MILESTONE_KEYS): boolean {
+    const key = INSTALL_MILESTONE_KEYS[name];
+    if (this.state.get(key) !== undefined) return false;
+    const claim = randomUUID();
+    return this.state.getOrCreate(key, () => claim) === claim;
+  }
+
+  private reportActivation(name: ActivationEventName, provider?: AcpProvider): void {
+    this.reportTelemetry((sys, sessionId, timestamp) => {
+      if (!this.claimInstallMilestone(name)) return undefined;
+      return buildActivationEvent(name, { ...this.telemetryInstallProps(), provider }, sys, sessionId, timestamp);
+    });
+  }
+
   /** Build from cached state and defer the POST. All events share gates and the
    *  process's one-hour inactivity session; neither build nor send may throw. */
-  private reportTelemetry(build: (sys: SystemProps, sessionId: string, timestamp: string) => AptabaseEvent): void {
+  private reportTelemetry(build: (sys: SystemProps, sessionId: string, timestamp: string) => AptabaseEvent | undefined): void {
     try {
-      if (!shouldSendTelemetry(
-        this.host.isTelemetryEnabled,
-        this.host.getConfiguration("grok").get<boolean>("telemetry.enabled", true),
-        this.context.extensionId === OFFICIAL_EXTENSION_ID,
-      )) return;
+      if (!this.telemetryAllowed()) return;
       const now = Date.now();
       const next = nextTelemetrySession(telemetrySession, now, randomUUID);
       const event = build({
@@ -19908,6 +19969,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         locale: this.host.language || "",
         isDebug: !this.context.isProduction,
       }, next.id, new Date(now).toISOString());
+      if (!event) return;
       setImmediate(() => {
         try { postEvent(APTABASE_APP_KEY_PROD, event); } catch { /* Silent. */ }
       });
@@ -20003,6 +20065,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           provider: session.provider,
           connectorCount: Object.keys(this.connectedConnectorStore()).length,
           worktree: !!session.worktree,
+          workspaceTurnInFlight: !!cwd && [...this.pool].some(other =>
+            other !== session && turnIsInFlight(other) && pathsEqual(this.sessionCwd(other), cwd)),
           returningInstall: returningInstall,
         },
         sys,
@@ -21981,6 +22045,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // One `session_start` per session, on the first real user message.
       this.reportSessionStart(session, origin);
     }
+    if (!session.fromRoutine && !agentMessage) this.reportActivation("activation_first_message_sent");
     // A remote-first conversation deliberately emits BOTH events. This event
     // counts every conversation ever driven remotely, including local starts.
     this.reportRemoteMessage(session, origin);
@@ -26574,8 +26639,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  connect. Mirrors how a CLI links to a web account. */
   async linkRemoteDevice(source: RemoteHandoffSource = "palette"): Promise<void> {
     this.reportHandoffEvent("remote_link_started", { source });
-    const base = httpBaseFromRelayUrl(this.relayUrl());
+    const end: RemoteLinkEnd = { outcome: "failed", stage: "none" };
     try {
+      const base = httpBaseFromRelayUrl(this.relayUrl());
       // Already persisted by the time this returns — getOrCreate writes the file
       // synchronously — so a first-ever link cannot outrun persistence and needs
       // no second write. Re-writing it would only add a way to mark the key
@@ -26603,11 +26669,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (!startRes.ok) throw new Error(`link/start ${startRes.status}`);
       const { code } = (await startRes.json()) as { code: string };
       void this.host.openExternal(`${base}/link?code=${encodeURIComponent(code)}`);
+      end.stage = "unknown";
       const approved = await this.host.withProgress(
         { title: `Approve this device in the browser (code ${code})…`, cancellable: true },
-        (cancel) => this.pollLinkApproval(base, code, cancel),
+        (cancel) => this.pollLinkApproval(base, code, cancel, end),
       );
-      if (!approved) return; // cancelled / expired — poll loop already surfaced why
+      if (!approved) return;
       await this.context.secrets.store(GrokSidebar.DEVICE_TOKEN_SECRET, approved.token);
       this.uplink?.dispose();
       this.uplink = undefined;
@@ -26615,6 +26682,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.rememberRemoteDeviceId(approved.deviceId);
       await this.maybeStartUplink();
       this.publishRemoteStatus(true);
+      end.outcome = "completed";
       this.reportHandoffEvent("remote_link_completed", {});
       void this.host.showInformationMessage("Remote device linked — this workspace is now reachable from the web client.");
     } catch (e) {
@@ -26623,10 +26691,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const text = `Remote link failed: ${(e as Error)?.message ?? String(e)}`;
       this.host.appendLine(`[remote] ${text}`);
       void this.host.showErrorMessage(text);
+    } finally {
+      if (end.refusal) end.outcome = "refused";
+      this.reportTelemetry((sys, sessionId, timestamp) => buildRemoteLinkEndedEvent({
+        ...this.telemetryInstallProps(), ...end,
+      }, sys, sessionId, timestamp));
+      if (end.outcome === "cancelled" || end.outcome === "expired") void this.askRemoteLinkFeedback();
     }
   }
 
-  private async pollLinkApproval(base: string, code: string, cancel: HostCancellationToken): Promise<{ token: string; deviceId?: string } | undefined> {
+  private async pollLinkApproval(
+    base: string, code: string, cancel: HostCancellationToken, end: RemoteLinkEnd,
+  ): Promise<{ token: string; deviceId?: string } | undefined> {
     const deadline = Date.now() + 5 * 60_000;
     while (Date.now() < deadline && !cancel.isCancellationRequested) {
       await new Promise((r) => setTimeout(r, 1000));
@@ -26637,15 +26713,37 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       });
       if (!res.ok) continue;
       const body = (await res.json()) as { status: string; token?: string; deviceId?: unknown };
+      const progress = parseLinkPollProgress(body);
+      if (progress.stage === "signed_in" || (progress.stage === "opened" && end.stage !== "signed_in")) {
+        end.stage = progress.stage;
+      }
+      end.refusal ??= progress.refusal;
       if (body.status === "approved" && body.token) {
+        end.refusal = undefined;
         return { token: body.token, deviceId: typeof body.deviceId === "string" && body.deviceId ? body.deviceId : undefined };
       }
       if (body.status === "expired" || body.status === "unknown") {
         void this.host.showErrorMessage("Remote link code expired — run the link command again.");
+        end.outcome = "expired";
         return undefined;
       }
     }
+    end.outcome = cancel.isCancellationRequested ? "cancelled" : "expired";
     return undefined;
+  }
+
+  private async askRemoteLinkFeedback(): Promise<void> {
+    try {
+      if (!this.telemetryAllowed() || !this.claimInstallMilestone("remote_link_feedback")) return;
+      const choice = await this.host.showInformationMessage(
+        "What stopped you from linking this computer?",
+        ...REMOTE_LINK_FEEDBACK_CHOICES.map(([label]) => label),
+      );
+      const reason = REMOTE_LINK_FEEDBACK_CHOICES.find(([label]) => label === choice)?.[1] ?? "dismissed";
+      this.reportTelemetry((sys, sessionId, timestamp) => buildRemoteLinkFeedbackEvent({
+        ...this.telemetryInstallProps(), reason,
+      }, sys, sessionId, timestamp));
+    } catch { /* Feedback must never affect linking. */ }
   }
 
   /** "AFK Pilot: Unlink this device" — drop the token + connection. */

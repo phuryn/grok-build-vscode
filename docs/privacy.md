@@ -6,15 +6,24 @@
 
 Anonymous events go to [Aptabase](https://aptabase.com). **`session_start`** fires on the **first real message** of a conversation — never for empty or abandoned conversations. Legacy primer turns replayed from sessions created by older extension builds do not count as real messages. It gauges how many people use the extension, which models/modes are popular, and whether our default settings are the right ones.
 
-The following smaller events measure remote intent, linking and use:
+The following events measure activation and app preferences:
+
+- **`activation_panel_opened`** fires once per install when a local chat panel becomes visible. Its only custom props are the anonymous install id and `hostKind`.
+- **`activation_agent_connected`** fires once per install on the first successful agent connection or session start. It adds `provider` (`grok`, `codex`, `claude`, `muse`, `agy`, or `deepseek`) to the anonymous install id and `hostKind`.
+- **`activation_first_message_sent`** fires once per install when a person first sends a message to an agent, including after an upgrade. Its only custom props are the anonymous install id and `hostKind`.
+- **`app_purpose_changed`** fires when someone changes the app purpose. Its only custom props are the anonymous install id, `hostKind`, and the selected `appPurpose` (`knowledge` or `coding`).
+
+The following events measure remote intent, linking and use:
 
 - **`remote_portal_opened`** fires when someone opens the AFK Pilot portal from the local host. Its only custom props are the anonymous install id, `hostKind`, `source` (`topbar`, `rail`, `projects`, `settings`, or `palette`), and `withHint` (whether the portal was opened with connection guidance). It can fire without starting a conversation.
 - **`remote_handoff_shown`** fires when the desk opens the phone handoff popover. Its only custom props are the anonymous install id, `hostKind`, `source` (the same five values above), and `linked` (a boolean). Refreshing a code does not emit another event.
 - **`remote_link_started`** fires when a device-link flow starts. Its only custom props are the anonymous install id, `hostKind`, and `source`.
 - **`remote_link_completed`** fires after a successful device link. Its only custom props are the anonymous install id and `hostKind`.
+- **`remote_link_ended`** fires once when a device-link attempt ends. It carries the anonymous install id, `hostKind`, `outcome` (`completed`, `cancelled`, `expired`, `failed`, or `refused`), and the furthest recorded `stage` (`none`, `opened`, `signed_in`, or `unknown`). `none` means the attempt ended before requesting the browser page. `unknown` means the host received no recognized progress. Refused attempts add `refusal` (`limit` or `other`).
+- **`remote_link_feedback`** records the answer to a question shown at most once per install after a cancelled or expired link attempt. Its only custom props are the anonymous install id, `hostKind`, and `reason` (`phone_not_with_me`, `no_account`, `didnt_work`, `just_looking`, or `dismissed`).
 - **`session_remote_started`** fires once on the first remote message of a live conversation, including one that began locally. Its only custom props are the anonymous install id, `hostKind`, `clientDevice` (touch/mobile or desktop browser), `sessionOrigin` (the original first-message origin), and `provider` (the current CLI). A remote-first conversation deliberately emits both this event and `session_start`. The origin and once-only flag are ephemeral, held on the live conversation; after a cold reload the original origin is unknown and omitted, and a new live instance can report remote use again.
 
-All six share the system fields below and the same opt-out/fork gates. Their random Aptabase envelope `sessionId` is shared across conversations within one extension host process and rotates after **more than one hour without an emitted event**, or on process restart. It is never a conversation id. Aptabase session totals therefore count activity windows, which may contain several conversations or just a portal open. **Use the unchanged `session_start` event count for conversation totals comparable with historical data**, rather than Aptabase session totals.
+All events share the system fields below and the same opt-out/fork gates. Their random Aptabase envelope `sessionId` is shared across conversations within one extension host process and rotates after **more than one hour without an emitted event**, or on process restart. It is never a conversation id. Aptabase session totals therefore count activity windows, which may contain several conversations or just a portal open. Use the `session_start` event count for conversation totals comparable with historical data.
 
 Handoff telemetry never includes a URL, QR code, relay device id, conversation id, conversation title, repository path, or working directory. The QR is generated locally; conversation coordinates are URL-fragment fields used by the phone tab, not HTTP request fields.
 
@@ -31,6 +40,7 @@ The `session_start` event carries:
 | **Selected CLI** | `provider: grok` / `codex` / `claude` | which CLI this session is running on, as of the first user message. Independent of the connection flags (those are what is *available*; this is what was *chosen*) |
 | **Connector count** | `connectorCount: 0` … `10` | how many Tier-1 MCP connectors are connected on this machine (a count, never the id list) |
 | **Worktree session** | `worktree: false` | whether this session was started in an isolated git worktree |
+| **Concurrent turn in the workspace folder** | `workspaceTurnInFlight: true` / `false` | whether another conversation in the same folder is mid-turn in this host process when the first message is sent |
 | **Returning install** | `returningInstall: true` / `false` | `true` when this machine already had its anonymous install id stored; `false` on the first `session_start` that also creates that id |
 | **AFK Pilot UI preferences** (when reported by a connected browser) | `remoteFontScale: 140`, `remoteReadRepliesAloud: true` | whether remote users adjust text size or enable spoken replies; omitted when no browser reports them |
 | **Session origin / client device** | `sessionOrigin: remote`, `clientDevice: mobile` | whether the first message came from the desk host or AFK Pilot, and whether that client was a desktop browser or looked touch/mobile; local desk sessions are always desktop |

@@ -2,11 +2,11 @@
  * Global "Use this app for" preference — progressive disclosure.
  *
  * Stored in ~/.grok/client-state/ via PersistedState (same home as pins /
- * archives). Absent or unrecognised values mean Knowledge work: the smaller
- * surface, matching the codebase's capability-detection default.
- *
- * Pure helpers only — no host I/O.
+ * archives). First activation stores Coding explicitly. Absent or
+ * unrecognised values still mean Knowledge work.
  */
+
+import type { PersistedState } from "./persisted-state";
 
 export const APP_PURPOSE_KEY = "grok.appPurpose";
 
@@ -15,6 +15,10 @@ export type AppPurpose = "knowledge" | "coding";
 
 /** Safe default when the preference is missing (older hosts, corrupt disk). */
 export const DEFAULT_APP_PURPOSE: AppPurpose = "knowledge";
+
+export function initializeAppPurpose(state: Pick<PersistedState, "getOrCreate">, firstActivation: boolean): void {
+  if (firstActivation) state.getOrCreate<AppPurpose>(APP_PURPOSE_KEY, () => "coding");
+}
 
 export function parseAppPurpose(value: unknown): AppPurpose {
   return value === "coding" ? "coding" : DEFAULT_APP_PURPOSE;

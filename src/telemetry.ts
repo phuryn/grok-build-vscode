@@ -89,6 +89,8 @@ export interface SessionStartProps {
   connectorCount?: number;
   /** Whether this session was started inside an isolated git worktree. */
   worktree?: boolean;
+  /** Another conversation in the same workspace folder is mid-turn. */
+  workspaceTurnInFlight?: boolean;
   /** Whether this machine already had an anonymous install id stored — a
    *  returning install versus this session also creating the id. */
   returningInstall?: boolean;
@@ -118,6 +120,18 @@ export interface SessionRemoteStartedProps extends Pick<SessionStartProps, "inst
   /** Omitted when the conversation's first message predates this live Session. */
   sessionOrigin?: TelemetrySessionOrigin;
   provider: TelemetryProvider;
+}
+
+type InstallEventProps = Pick<SessionStartProps, "installId" | "hostKind">;
+export type ActivationEventName = "activation_panel_opened" | "activation_agent_connected" | "activation_first_message_sent";
+export type RemoteLinkOutcome = "completed" | "cancelled" | "expired" | "failed" | "refused";
+export type RemoteLinkStage = "none" | "opened" | "signed_in" | "unknown";
+export type RemoteLinkRefusal = "limit" | "other";
+export type RemoteLinkFeedbackReason = "phone_not_with_me" | "no_account" | "didnt_work" | "just_looking" | "dismissed";
+export interface RemoteLinkEnd {
+  outcome: RemoteLinkOutcome;
+  stage: RemoteLinkStage;
+  refusal?: RemoteLinkRefusal;
 }
 
 export const TELEMETRY_SESSION_INACTIVITY_MS = 60 * 60 * 1000;
@@ -171,6 +185,7 @@ export const SESSION_START_ALLOWED_KEYS = [
   "provider",
   "connectorCount",
   "worktree",
+  "workspaceTurnInFlight",
   "returningInstall",
 ] as const;
 
@@ -186,6 +201,10 @@ const ALLOWED_DEVICES = new Set<string>(["desktop", "mobile"]);
 const ALLOWED_HOST_KINDS = new Set<string>(["desktop", "vscode", "sprite"]);
 const ALLOWED_PURPOSES = new Set<string>(["knowledge", "coding"]);
 const ALLOWED_PROVIDERS = new Set<string>(INTERNAL_PROVIDERS);
+const ALLOWED_LINK_OUTCOMES = new Set<string>(["completed", "cancelled", "expired", "failed", "refused"]);
+const ALLOWED_LINK_STAGES = new Set<string>(["none", "opened", "signed_in", "unknown"]);
+const ALLOWED_LINK_REFUSALS = new Set<string>(["limit", "other"]);
+const ALLOWED_LINK_FEEDBACK_REASONS = new Set<string>(["phone_not_with_me", "no_account", "didnt_work", "just_looking", "dismissed"]);
 
 const INSTALL_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
 /** Picker / CLI model ids: `grok-build`, `grok-4.5`, `gpt-5.6-sol`. Empty = CLI default. */
@@ -328,6 +347,8 @@ function sanitizeTelemetryProps(raw: unknown, allowedKeys: readonly string[]): R
 
   const worktree = pickBoolean(src.worktree);
   if (worktree !== undefined) picked.worktree = worktree;
+  const workspaceTurnInFlight = pickBoolean(src.workspaceTurnInFlight);
+  if (workspaceTurnInFlight !== undefined) picked.workspaceTurnInFlight = workspaceTurnInFlight;
   const returningInstall = pickBoolean(src.returningInstall);
   if (returningInstall !== undefined) picked.returningInstall = returningInstall;
 
@@ -337,6 +358,15 @@ function sanitizeTelemetryProps(raw: unknown, allowedKeys: readonly string[]): R
   if (source !== undefined) picked.source = source;
   const linked = pickBoolean(src.linked);
   if (linked !== undefined) picked.linked = linked;
+
+  const outcome = pickEnum(src.outcome, ALLOWED_LINK_OUTCOMES);
+  if (outcome !== undefined) picked.outcome = outcome;
+  const stage = pickEnum(src.stage, ALLOWED_LINK_STAGES);
+  if (stage !== undefined) picked.stage = stage;
+  const refusal = outcome === "refused" ? pickEnum(src.refusal, ALLOWED_LINK_REFUSALS) : undefined;
+  if (refusal !== undefined) picked.refusal = refusal;
+  const reason = pickEnum(src.reason, ALLOWED_LINK_FEEDBACK_REASONS);
+  if (reason !== undefined) picked.reason = reason;
 
   // The allowlist is the only way a key can leave. A picker for an unlisted
   // name writes into `picked` and is dropped here.
@@ -435,6 +465,36 @@ export function buildSessionRemoteStartedEvent(
   timestamp: string,
 ): AptabaseEvent {
   return buildEvent("session_remote_started", sanitizeSessionRemoteStartedProps(props), sys, sessionId, timestamp);
+}
+
+export function buildActivationEvent(
+  name: ActivationEventName,
+  props: InstallEventProps & { provider?: TelemetryProvider },
+  sys: SystemProps, sessionId: string, timestamp: string,
+): AptabaseEvent {
+  const keys = name === "activation_agent_connected" ? ["installId", "hostKind", "provider"] : ["installId", "hostKind"];
+  return buildEvent(name, sanitizeTelemetryProps(props, keys), sys, sessionId, timestamp);
+}
+
+export function buildAppPurposeChangedEvent(
+  props: InstallEventProps & { appPurpose: TelemetryAppPurpose },
+  sys: SystemProps, sessionId: string, timestamp: string,
+): AptabaseEvent {
+  return buildEvent("app_purpose_changed", sanitizeTelemetryProps(props, ["installId", "hostKind", "appPurpose"]), sys, sessionId, timestamp);
+}
+
+export function buildRemoteLinkEndedEvent(
+  props: InstallEventProps & RemoteLinkEnd,
+  sys: SystemProps, sessionId: string, timestamp: string,
+): AptabaseEvent {
+  return buildEvent("remote_link_ended", sanitizeTelemetryProps(props, ["installId", "hostKind", "outcome", "stage", "refusal"]), sys, sessionId, timestamp);
+}
+
+export function buildRemoteLinkFeedbackEvent(
+  props: InstallEventProps & { reason: RemoteLinkFeedbackReason },
+  sys: SystemProps, sessionId: string, timestamp: string,
+): AptabaseEvent {
+  return buildEvent("remote_link_feedback", sanitizeTelemetryProps(props, ["installId", "hostKind", "reason"]), sys, sessionId, timestamp);
 }
 
 function buildEvent(

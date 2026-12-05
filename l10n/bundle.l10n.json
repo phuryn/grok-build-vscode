@@ -203,6 +203,7 @@
   "Downloading DeepSeek": "Downloading DeepSeek",
   "Downloading DeepSeek ({0}%)": "Downloading DeepSeek ({0}%)",
   "Draft: {0}": "Draft: {0}",
+  "Drafts a message asking the agent to pull the latest commits for this branch": "Drafts a message asking the agent to pull the latest commits for this branch",
   "Dragging from the Explorer? {Start the drag, then hold Shift} — the editor blocks the drop otherwise.": "Dragging from the Explorer? {Start the drag, then hold Shift} — the editor blocks the drop otherwise.",
   "Edit": "Edit",
   "Edit and send again": "Edit and send again",

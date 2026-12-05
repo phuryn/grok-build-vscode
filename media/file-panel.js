@@ -2742,7 +2742,8 @@
         pull.type = "button";
         pull.className = "gfp-changes-ask-pull";
         pull.textContent = "Ask agent to pull";
-        pull.title = "Puts a pull request for this branch into the message box";
+        const l10n = (win.GrokWebviewHelpers || root.GrokWebviewHelpers)?.l10n || ((text) => text);
+        pull.title = l10n("Drafts a message asking the agent to pull the latest commits for this branch");
         pull.addEventListener("click", askAgentToPull);
         branchRow.appendChild(pull);
       }

@@ -203,6 +203,7 @@
   "Downloading DeepSeek": "正在下载 DeepSeek",
   "Downloading DeepSeek ({0}%)": "正在下载 DeepSeek（{0}%）",
   "Draft: {0}": "草稿：{0}",
+  "Drafts a message asking the agent to pull the latest commits for this branch": "起草一条消息，请智能体拉取此分支的最新提交",
   "Dragging from the Explorer? {Start the drag, then hold Shift} — the editor blocks the drop otherwise.": "从资源管理器拖动？{先开始拖动，再按住 Shift}，否则编辑器会阻止放置。",
   "Edit": "编辑",
   "Edit and send again": "编辑并重新发送",

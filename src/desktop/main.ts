@@ -841,7 +841,10 @@ async function createApp(): Promise<void> {
     }
     if (!appIsQuitting) sidebar?.resumeDesktopConversationLayout();
   });
-  mainWindow.on("show", () => conversationPanes?.windowVisibilityChanged());
+  mainWindow.on("show", () => {
+    sidebar?.noteChatPanelOpened();
+    conversationPanes?.windowVisibilityChanged();
+  });
   mainWindow.on("restore", () => conversationPanes?.windowVisibilityChanged());
   mainWindow.once("ready-to-show", () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;

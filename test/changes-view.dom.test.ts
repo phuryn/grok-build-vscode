@@ -938,7 +938,7 @@ describe("Origin conflict", () => {
     });
     await h.open();
     expect(h.q(".gfp-changes-ask-pull")?.textContent).toBe("Ask agent to pull");
-    expect(h.q(".gfp-changes-ask-pull")?.title).toBe("Puts a pull request for this branch into the message box");
+    expect(h.q(".gfp-changes-ask-pull")?.title).toBe("Drafts a message asking the agent to pull the latest commits for this branch");
     await runPrimary(h);
     expect(h.q(".gfp-changes-notice-text")?.textContent).toBe(rejectedReason);
     expect(h.q(".gfp-changes-notice-detail")?.textContent).toBe(rejectedDetail);
