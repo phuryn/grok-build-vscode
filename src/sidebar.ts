@@ -702,6 +702,9 @@ const PROJECT_PROMPT_NEVER_KEY = "grok.projectPromptNever";
  *  Send a discriminated form (`<id>:desktop`) and leave the bare id to the
  *  extension, whose already-linked rows store it bare. */
 const INSTALL_ID_KEY = "grok.installId";
+/** "first-run" while an install id created before this install's first
+ *  conversation has not yet been reported by `session_start`; then "reported". */
+const INSTALL_ID_ORIGIN_KEY = "grok.installIdOrigin";
 
 const REMOTE_LINK_FEEDBACK_CHOICES = [
   ["My phone wasn't with me", "phone_not_with_me"],
@@ -19923,6 +19926,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  account or the grok login; it's sent only as an event property so distinct
    *  installs can be counted without identifying anyone. */
   private installId(): string {
+    const existing = this.state.get<string>(INSTALL_ID_KEY);
+    if (existing !== undefined) return existing;
+    // The id can now be created before any conversation (opening the panel
+    // counts), so session_start can no longer infer a new install from the id
+    // being absent. Mark it; the first session_start reads and retires the mark.
+    this.state.getOrCreate(INSTALL_ID_ORIGIN_KEY, () => "first-run");
     return this.state.getOrCreate(INSTALL_ID_KEY, randomUUID);
   }
 
@@ -20034,10 +20043,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // path for an answer we already hold. Only a genuine first run falls
       // through to installId(), and only once ever.
       const existingInstallId = this.state.get<string>(INSTALL_ID_KEY);
-      const returningInstall = existingInstallId !== undefined;
+      // New until this install's first session_start, even when another event
+      // created the id earlier; installs from before the mark existed have an
+      // id and no mark, and stay returning.
+      const firstRun = existingInstallId === undefined
+        || this.state.get<string>(INSTALL_ID_ORIGIN_KEY) === "first-run";
+      const returningInstall = !firstRun;
+      const reportedInstallId = existingInstallId ?? this.installId();
+      if (firstRun) void this.state.update(INSTALL_ID_ORIGIN_KEY, "reported");
       return buildSessionStartEvent(
         {
-          installId: existingInstallId ?? this.installId(),
+          installId: reportedInstallId,
           mode: this.displayMode(session),
           model: session.client?.currentModelId || cfg.get<string>("defaultModel", "") || "",
           effort: session.client?.currentReasoningEffort || this.defaultEffortForProvider(session.provider),

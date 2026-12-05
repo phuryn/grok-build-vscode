@@ -100,6 +100,7 @@ export const DISK_KEYS: Readonly<Record<string, string>> = {
   "grok.repoArchives": "repo-archives.json",
   "grok.repoColors": "repo-colors.json",
   "grok.installId": "install-id.json",
+  "grok.installIdOrigin": "install-id-origin.json",
   // Global progressive-disclosure preference ("knowledge" | "coding"). String
   // scalar like installId — not a record map. See src/app-purpose.ts.
   "grok.appPurpose": "app-purpose.json",
@@ -167,6 +168,7 @@ export class PersistedState {
 
   private validValue(key: string, value: unknown): boolean {
     if (key === "grok.defaultModeCohort") return value === "new" || value === "existing";
+    if (key === "grok.installIdOrigin") return value === "first-run" || value === "reported";
     if (key === "grok.installId" || key === "grok.appPurpose"
       || Object.values(INSTALL_MILESTONE_KEYS).some(milestone => milestone === key)) {
       return typeof value === "string";

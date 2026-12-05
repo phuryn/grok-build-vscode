@@ -778,6 +778,45 @@ describe("activation and purpose at the host", () => {
     }
   });
 
+  it("counts a new install's first conversation as new even after opening the panel created its id", () => {
+    const build = vi.spyOn(telemetry, "buildSessionStartEvent");
+    try {
+      const sidebar = makeTelemetrySidebar("/repo");
+      const saved = new Map<string, unknown>();
+      sidebar.state = {
+        get: vi.fn((key: string) => saved.get(key)),
+        getOrCreate: vi.fn((key: string, create: () => unknown) => {
+          if (!saved.has(key)) saved.set(key, create());
+          return saved.get(key);
+        }),
+        update: vi.fn(async (key: string, value: unknown) => { saved.set(key, value); }),
+      };
+      delete sidebar.installId; // the real one, which marks a first-run id
+      sidebar.noteChatPanelOpened();
+      expect(saved.get("grok.installId")).toEqual(expect.any(String));
+      sidebar.reportSessionStart(sidebar.focused, "local");
+      sidebar.reportSessionStart(sidebar.focused, "local");
+      expect(build.mock.calls.map(([props]) => props.returningInstall)).toEqual([false, true]);
+      expect(build.mock.calls[0][0].installId).toBe(saved.get("grok.installId"));
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it("keeps an install whose id predates the first-run mark returning", () => {
+    const build = vi.spyOn(telemetry, "buildSessionStartEvent");
+    try {
+      const sidebar = makeTelemetrySidebar("/repo");
+      delete sidebar.installId;
+      sidebar.noteChatPanelOpened();
+      sidebar.reportSessionStart(sidebar.focused, "local");
+      expect(build.mock.calls[0][0]).toMatchObject({ installId: "already-installed", returningInstall: true });
+      expect(sidebar.state.get("grok.installIdOrigin")).toBeUndefined();
+    } finally {
+      build.mockRestore();
+    }
+  });
+
   it("reports a change before a conversation starts and ignores repeated selections", async () => {
     const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
     const sidebar = makeSendingTelemetrySidebar();
