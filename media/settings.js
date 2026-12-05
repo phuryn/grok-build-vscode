@@ -159,7 +159,7 @@
     l10n("Unofficial · community-built · Fair Source (FSL-1.1-MIT) | One chat for Grok Build, Muse Code, DeepSeek, Codex, Claude Code and Google Antigravity - not affiliated with or endorsed by SpaceXAI (formerly xAI), Meta, DeepSeek, OpenAI, Anthropic or Google. Product names are trademarks of their owners; this project uses them only to describe what it’s compatible with.");
 
   const TELEMETRY_COPY =
-    l10n("Anonymous usage stats only: a single session-start event with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.");
+    l10n("Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.");
 
   // Says what the OFF state does as well as the ON state: the whole point of
   // the row is that closing the window no longer means quitting, and a person
@@ -695,8 +695,8 @@
       describe: (s) => {
         if (!s || typeof s.telemetryEnabled !== "boolean") return TELEMETRY_COPY;
         return l10n(s.telemetryEnabled
-          ? "On. Anonymous usage stats only: a single session-start event with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored."
-          : "Off. Anonymous usage stats only: a single session-start event with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.");
+          ? "On. Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored."
+          : "Off. Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.");
       },
     },
     {
