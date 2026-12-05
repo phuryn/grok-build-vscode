@@ -17,7 +17,7 @@ one, never in the way, and gone entirely once there is nothing left to say.
 | Read replies out loud | Read aloud is off |
 | Voice control | Voice is not set up |
 | Mention a file with `@` | Always |
-| Start it in a worktree | Coding mode, on a git checkout |
+| Start it in a worktree | A new chat for a Git project in Coding mode with Worktrees enabled. Selects **New worktree** in the composer |
 
 Every one of these links to the exact place it names — the settings page, or the
 control itself. Nothing here is a tour you have to sit through.

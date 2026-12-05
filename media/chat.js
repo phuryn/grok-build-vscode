@@ -1116,7 +1116,6 @@
     // in ~/.grok/client-state; never invent a second store.
     appPurpose: "knowledge",
     // CLI worktree RPCs assumed supported until create returns unsupported.
-    worktreeSupported: true,
     // Experimental prompt navigation (#150). On a remote this is the
     // client's own preference; on a desk it comes from the host, because VS
     // Code renders Settings in a SEPARATE webview from the chat and a
@@ -4520,20 +4519,10 @@
         description: l10n("Continue from here in the current checkout"),
       },
     ] : [];
-    // Desk-only: the host creates a worktree against its own workspace root
-    // rather than the session that asked, so a remote tab working in another
-    // repo would get a checkout somewhere it never chose. Offering the option
-    // here would promise a placement the host does not honour.
     if (desktopWorktreeOptions()?.canContinue && isCodingPurpose()) {
       dests.push({
         id: "desktopWorktree",
         label: l10n("Continue in a new worktree"),
-        description: l10n("Continue from here in an isolated checkout"),
-      });
-    } else if (legacyFork && isCodingPurpose() && state.worktreeSupported && !state.isWorktree && !IS_REMOTE) {
-      dests.push({
-        id: "worktree",
-        label: l10n("Use a new worktree"),
         description: l10n("Continue from here in an isolated checkout"),
       });
     }
@@ -4557,9 +4546,7 @@
 
   function runContinueDestination(id, sessionId) {
     closePopovers();
-    if (id === "worktree") {
-      vscode.postMessage({ type: "newWorktreeSession" });
-    } else if (id === "desktopWorktree") {
+    if (id === "desktopWorktree") {
       vscode.postMessage({ type: "desktopWorktree", action: "preview", sessionId });
     } else {
       vscode.postMessage({ type: "forkSession", sessionId });
@@ -4588,6 +4575,16 @@
     whereBtn.title = l10n("Where");
   }
 
+  function chooseWorktreeWhere(where, options = desktopWorktreeOptions()) {
+    closePopovers();
+    if (!options?.canChoose || desktopWorktreeOptions()?.sessionId !== options.sessionId
+      || !isCodingPurpose() || worktreeRequest) return;
+    worktreeOptions = { ...options, where };
+    renderWhereChip();
+    vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where });
+    input.focus();
+  }
+
   whereBtn.onclick = (event) => {
     event.stopPropagation();
     const options = desktopWorktreeOptions();
@@ -4604,12 +4601,7 @@
       item.textContent = label;
       item.onclick = (event) => {
         event.stopPropagation();
-        if (desktopWorktreeOptions()?.sessionId !== options.sessionId) return closePopovers();
-        worktreeOptions = { ...options, where };
-        renderWhereChip();
-        closePopovers();
-        vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where });
-        input.focus();
+        chooseWorktreeWhere(where, options);
       };
       wherePopover.appendChild(item);
     }
@@ -4668,8 +4660,10 @@
     }
     if (msg.sessionId !== state.activeSessionId && msg.sessionId !== worktreeRequest?.sessionId && msg.sessionId !== worktreeRecovery) return;
     if (msg.state === "options") {
+      const couldChoose = !!worktreeOptions?.canChoose;
       worktreeOptions = msg;
       renderWhereChip();
+      if (couldChoose !== msg.canChoose) renderWelcomeTip();
     } else if (msg.state === "files") {
       const files = msg.files;
       const start = (moveChanges) => {
@@ -4720,7 +4714,7 @@
         event.currentTarget.disabled = true;
         vscode.postMessage({ type: "desktopWorktree", action: "cancel", sessionId: msg.sessionId });
       };
-      worktreeBanner(text, msg.state === "starting" ? [] : [{ label: l10n("Cancel"), run: cancel }]);
+      worktreeBanner(text, msg.state !== "starting" || msg.cancellable ? [{ label: l10n("Cancel"), run: cancel }] : []);
     }
   }
 
@@ -7699,9 +7693,8 @@
    *
    * Separate from `railDisplayTarget` because the two answer different
    * questions, and conflating them is a work-loss bug rather than a cosmetic
-   * one. Fork / apply / remove now send the conversation's `sessionId` and the
-   * host refuses a mismatch, but `newWorktreeSession` is still untargeted, and
-   * a mistimed click during a transition is still the wrong thing to offer.
+   * one. Fork, worktree continuation, Apply and Remove carry the conversation's
+   * session id and the host refuses a mismatch.
    * Offer them on an optimistic row and clicking a cold session B while A is
    * open gives B a menu that would try to fork A, or remove A's worktree.
    *
@@ -10942,10 +10935,7 @@
           return !!(window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches);
         } catch { return false; }
       })(),
-      // Mirrors continueChatDestinations(), so the tip is never offered where
-      // the action it links to would be refused.
-      worktreeSupported: state.worktreeSupported !== false,
-      inWorktree: !!state.isWorktree,
+      canChooseWorktree: !!desktopWorktreeOptions()?.canChoose && !worktreeRequest,
       altAgentConnected: !state.providersKnown || altConnected,
       remoteCanConnectAgents: !!(state.hostCaps && state.hostCaps.remoteAgentSignIn),
       // The same capability Settings gates its Connectors category on.
@@ -11014,10 +11004,7 @@
       return;
     }
     if (target === "worktree") {
-      // No confirm step: the host refuses a non-git folder and a nested
-      // worktree with a message of its own, and on an empty screen the only
-      // other destination ("use this checkout") is what the screen already is.
-      vscode.postMessage({ type: "newWorktreeSession" });
+      chooseWorktreeWhere("worktree");
       return;
     }
     if (target === "mention") {

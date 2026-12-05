@@ -326,22 +326,9 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   turnFeedback: "propose",
   forkSession: "propose",
   forkAtReply: "propose",
-  // Worktree create/apply/remove: REVERTED to host-local 2026-08-07, hours
-  // after being widened to "propose" the same day. The widening was safe in
-  // itself — the authorization underneath (git-list, path containment) never
-  // changed. What made it wrong is that the handlers did not act on the
-  // session that asked: `applyWorktree`/`removeWorktree` ran against
-  // `this.focused`, and `newWorktreeSession` against `workspaceRoot()`.
-  //
-  // The session-identity fix has landed for applyWorktree/removeWorktree:
-  // the webview may send an optional `sessionId`, the host refuses a mismatch
-  // against the dispatch-resolved session before any await, and the handlers
-  // act on that session object (not a later re-lookup). newWorktreeSession
-  // remains untargeted — it creates a NEW session; its open question is repo
-  // targeting, not session identity. Widening these three back to "propose"
-  // is a deliberate separate product decision. Until then the rail's ⋯ menu
-  // still hides apply/remove on remote clients, so nothing offers a control
-  // the host will drop.
+  // Creating and managing checkouts is local to the desktop app and VS Code.
+  // Remote clients still use the ordinary conversation messages to view and
+  // resume worktree conversations. Apply and Remove act on legacy Grok worktrees.
   newWorktreeSession: "host-local",
   listManagedWorktrees: "host-local",
   setManagedWorktrees: "host-local",

@@ -2212,18 +2212,10 @@
     },
     {
       id: "worktrees",
-      // It DOES have an action, which the first version of this tip missed:
-      // `newWorktreeSession` takes no source conversation — it cuts from the
-      // current project — so it works perfectly well from an empty screen. The
-      // copy names what the click does rather than describing a menu path
-      // nobody remembers ("… > Continue in a new chat > Use a new worktree").
       copy: l10n("Trying something risky? {Start it in a worktree} — your checkout stays untouched."),
       target: "worktree",
       requiresLocalSurface: true,
-      // Every condition the destination list itself applies, so the link can
-      // never fire something the host would refuse: coding mode, a CLI that
-      // supports worktrees, and not already inside one (they do not nest).
-      eligible: (f) => f.appPurpose === "coding" && f.worktreeSupported && !f.inWorktree,
+      eligible: (f) => f.appPurpose === "coding" && f.canChooseWorktree,
     },
     {
       id: "dragShift",
@@ -2301,11 +2293,7 @@
       connectorCount: typeof f.connectorCount === "number" ? f.connectorCount : -1,
       readRepliesAloud: !!f.readRepliesAloud,
       voiceConfigured: !!f.voiceConfigured,
-      // Opt-OUT, matching the client's own default: a CLI is assumed to support
-      // worktrees until a create says otherwise, and reading absence as "no"
-      // here would have hidden the tip on every host that never mentions it.
-      worktreeSupported: f.worktreeSupported !== false,
-      inWorktree: !!f.inWorktree,
+      canChooseWorktree: f.canChooseWorktree === true,
       remoteCanConnectAgents: !!f.remoteCanConnectAgents,
       mcpSettings: !!f.mcpSettings,
       remoteLinked: f.remoteLinked === true ? true : f.remoteLinked === false ? false : null,

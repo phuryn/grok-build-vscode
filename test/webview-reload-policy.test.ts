@@ -65,7 +65,7 @@ describe("formatRemoteInstallId", () => {
 describe("source gates — capability at the ownership boundary", () => {
   it("sidebar gates rehydrate on shouldRehydrateOnWebviewReady, not bare focused.client", () => {
     const sidebar = readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = sidebar.indexOf("private postInitialState()");
+    const start = sidebar.indexOf("private postInitialState(");
     expect(start).toBeGreaterThan(-1);
     const end = sidebar.indexOf("private rehydrateWebviewFromFocused", start);
     const body = sidebar.slice(start, end);

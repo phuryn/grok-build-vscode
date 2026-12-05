@@ -31,7 +31,7 @@ The `session_start` event carries:
 | **Selected CLI** | `provider: grok` / `codex` / `claude` | which CLI this session is running on, as of the first user message. Independent of the connection flags (those are what is *available*; this is what was *chosen*) |
 | **Connector count** | `connectorCount: 0` … `10` | how many Tier-1 MCP connectors are connected on this machine (a count, never the id list) |
 | **Worktree session** | `worktree: false` | whether this session was started in an isolated git worktree |
-| **Session folder** | `where: project` / `worktree` | whether the session started in the project folder or in a worktree |
+| **Session folder** | `where: project` / `worktree` | where the session started. The fixed values carry no folder path, branch name, or worktree id |
 | **Returning install** | `returningInstall: true` / `false` | `true` when this machine already had its anonymous install id stored; `false` on the first `session_start` that also creates that id |
 | **AFK Pilot UI preferences** (when reported by a connected browser) | `remoteFontScale: 140`, `remoteReadRepliesAloud: true` | whether remote users adjust text size or enable spoken replies; omitted when no browser reports them |
 | **Session origin / client device** | `sessionOrigin: remote`, `clientDevice: mobile` | whether the first message came from the desk host or AFK Pilot, and whether that client was a desktop browser or looked touch/mobile; local desk sessions are always desktop |

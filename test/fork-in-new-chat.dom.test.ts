@@ -21,7 +21,7 @@ it.each(["claude", "codex", "agy"])("offers %s's whole fork and only the settled
   announce(h, provider, true);
   click(h.window, openContinue(h)!);
   expect(h.posted).toContainEqual({ type: "forkSession", sessionId: "source" });
-  expect(h.doc.querySelector("#gear-popover")!.textContent).not.toContain("Use a new worktree");
+  expect(h.doc.querySelector("#gear-popover")!.textContent).not.toContain("Continue in a new worktree");
   dispatch(h.window, { type: "userMessage", text: "First prompt" });
   dispatch(h.window, { type: "agentStart" });
   dispatch(h.window, { type: "messageChunk", text: "Opening narration", messageId: "opening" });

@@ -56,39 +56,27 @@ describe("continueChatDestinations", () => {
   it("Knowledge work → workspace only, no popup", () => {
     const dests = continueChatDestinations({
       purpose: "knowledge",
-      isWorktree: false,
-      worktreeSupported: true,
+      canContinueInWorktree: true,
     });
     expect(dests.map((d) => d.id)).toEqual(["workspace"]);
     expect(continueChatNeedsPopup(dests)).toBe(false);
   });
 
-  it("Coding + supported + not in worktree → workspace + worktree popup", () => {
+  it("Coding with a worktree destination → workspace + worktree popup", () => {
     const dests = continueChatDestinations({
       purpose: "coding",
-      isWorktree: false,
-      worktreeSupported: true,
+      canContinueInWorktree: true,
     });
     expect(dests.map((d) => d.id)).toEqual(["workspace", "worktree"]);
     expect(continueChatNeedsPopup(dests)).toBe(true);
   });
 
-  it("collapses when worktrees unsupported or already in a worktree", () => {
+  it("collapses when the host does not offer a worktree destination", () => {
     expect(
       continueChatNeedsPopup(
         continueChatDestinations({
           purpose: "coding",
-          isWorktree: false,
-          worktreeSupported: false,
-        }),
-      ),
-    ).toBe(false);
-    expect(
-      continueChatNeedsPopup(
-        continueChatDestinations({
-          purpose: "coding",
-          isWorktree: true,
-          worktreeSupported: true,
+          canContinueInWorktree: false,
         }),
       ),
     ).toBe(false);

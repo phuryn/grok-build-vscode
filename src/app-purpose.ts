@@ -72,19 +72,13 @@ export interface ContinueChatDestination {
 
 export interface ContinueChatOptions {
   purpose: AppPurpose;
-  /** Already inside a worktree — no worktree-from-worktree. */
-  isWorktree: boolean;
-  /**
-   * CLI advertised worktree RPCs. When false the worktree destination is
-   * dropped (same collapse as Knowledge work — single destination, no popup).
-   */
-  worktreeSupported: boolean;
+  /** The local host offers a managed worktree for this conversation. */
+  canContinueInWorktree: boolean;
 }
 
 /**
  * Destinations under "Continue in a new chat".
- * Knowledge work / unsupported worktrees → workspace only (no popup).
- * Coding + supported + not already in a worktree → workspace + worktree.
+ * The worktree destination requires Coding mode and local host availability.
  */
 export function continueChatDestinations(
   opts: ContinueChatOptions,
@@ -96,14 +90,10 @@ export function continueChatDestinations(
       description: "Continue from here in the current checkout",
     },
   ];
-  if (
-    shouldOfferWorktrees(opts.purpose) &&
-    opts.worktreeSupported &&
-    !opts.isWorktree
-  ) {
+  if (shouldOfferWorktrees(opts.purpose) && opts.canContinueInWorktree) {
     dests.push({
       id: "worktree",
-      label: "Use a new worktree",
+      label: "Continue in a new worktree",
       description: "Continue from here in an isolated checkout",
     });
   }

@@ -373,24 +373,27 @@ describe("empty-state advice", () => {
     expect(tipEl(h)).toBeNull();
   });
 
-  it("starts a worktree session, and only in Coding", () => {
+  it("sets the managed Where choice from the tip in Coding mode", () => {
     const h = bootWebview({ ready: false });
     const allButWorktrees = [
       "providers", "routines", "connectors", "remote", "readAloud", "voice", "mentions",
       "dragShift", "pasteScreenshot",
     ];
+    dispatch(h.window, { type: "session", sessionId: "draft", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "draft", name: "New session", cwd: "/w" });
     settle(h, { dismissed: allButWorktrees });
-    // Knowledge work is the default — nothing left to say.
     expect(tipEl(h)).toBeNull();
     dispatch(h.window, { type: "appPurpose", value: "coding" });
     tips(h, { dismissed: allButWorktrees });
+    expect(tipEl(h)).toBeNull();
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "draft",
+      canChoose: true, canContinue: false, where: "project", managed: false });
     expect(tipId(h)).toBe("worktrees");
-    // The copy names what the click does. The menu path it used to describe
-    // ("… > Continue in a new chat > Use a new worktree") is three steps nobody
-    // remembers, which is what made the first version unactionable.
     expect(action(h)?.textContent).toBe("Start it in a worktree");
     click(h.window, action(h)!);
-    expect(h.posted).toContainEqual({ type: "newWorktreeSession" });
+    expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "where", sessionId: "draft", where: "worktree" });
+    expect(h.doc.getElementById("where-btn")?.textContent).toBe("New worktree");
+    expect(h.posted.some(msg => msg.type === "newWorktreeSession")).toBe(false);
   });
 
   it("renders advice with no destination as bold text, not a dead link", () => {

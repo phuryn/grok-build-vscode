@@ -13,6 +13,10 @@ import { isValidSessionId, resolveGrokHome, type SessionMetaOverrides } from "./
 // About 2K English tokens. The native file carries the context beyond this excerpt.
 export const INLINE_HANDOFF_CHARS = 8_000;
 
+export type ProviderContinuation = {
+  parent: { id: string; title: string }; name: string; file: string; prompt: string; keepSource?: boolean;
+};
+
 export function continuationName(title: string, names: Iterable<string>): string {
   const numbered = /^(.*?) ([2-9]|[1-9]\d+)$/.exec(title.trim());
   const base = numbered?.[1] || title.trim();
@@ -173,7 +177,7 @@ export function continuationPrompt(buffer: readonly HostMsg[], providerName: str
   return buildAgyForkHandoff(buffer, undefined, { header, budget: INLINE_HANDOFF_CHARS, recent: true })!;
 }
 
-function isContinuationTranscript(storage: string, file: string): boolean {
+export function isContinuationTranscript(storage: string, file: string): boolean {
   const relative = path.relative(path.resolve(storage, "handoffs"), file);
   const [folder, name, ...rest] = relative.split(path.sep);
   return !rest.length && /^[a-f0-9-]{36}$/.test(folder) && /^transcript\.(jsonl|md)$/.test(name);

@@ -610,7 +610,8 @@ export type HostMsg =
   | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[]; error?: string }
   | ({ type: "desktopWorktreeState"; sessionId: string } & (
       | { state: "options"; canChoose: boolean; canContinue: boolean; where: "project" | "worktree"; managed: boolean }
-      | { state: "preparing" | "checkingOut" | "copyingFiles" | "starting" }
+      | { state: "preparing" | "checkingOut" | "copyingFiles" }
+      | { state: "starting"; cancellable?: true }
       | { state: "done"; sent?: true; windowStatus?: string }
       | { state: "files"; files: string[] }
       | { state: "missing"; canRecreate: boolean }

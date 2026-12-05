@@ -84,6 +84,13 @@ it("uses the same chip in VS Code and clears the draft only after the handoff", 
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "send", sessionId: "chat", text: "First prompt" });
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "starting" });
   expect(input.value).toBe("First prompt");
+  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "starting", cancellable: true });
+  click(h.window, h.doc.querySelector(".session-context-banner button")!);
+  expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "cancel", sessionId: "chat" });
+  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done" });
+  expect(input.value).toBe("First prompt");
+  expect(input.readOnly).toBe(false);
+  click(h.window, h.doc.querySelector("#send-btn")!);
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done", sent: true,
     windowStatus: "Session started in a new window." });
   expect(input.value).toBe("");

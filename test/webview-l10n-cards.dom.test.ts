@@ -325,7 +325,12 @@ it("localizes all IDE welcome tips, including their action and dismiss affordanc
   dispatch(window, { type: "remoteStatus", linked: false });
   dispatch(window, { type: "voiceConfigured", value: false });
   dispatch(window, { type: "welcomeTips", routineCount: 0, connectorCount: 0, dismissed: [], shownToday: [] });
+  dispatch(window, { type: "session", sessionId: "draft", provider: "grok", models: [] });
+  dispatch(window, { type: "sessionName", sessionId: "draft", name: "New session", cwd: "/w" });
   settleWelcome(h);
+  // The worktrees tip shows only where the host offers a worktree for this conversation.
+  dispatch(window, { type: "desktopWorktreeState", state: "options", sessionId: "draft",
+    canChoose: true, canContinue: false, where: "project", managed: false });
   const move = el(doc, '#welcome-tip[data-tip="moveView"]');
   expectLocalized(move, "tips");
   click(window, el(move, "#welcome-tip-link"));

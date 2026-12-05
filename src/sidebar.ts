@@ -14,7 +14,7 @@ import { AgyBackend, agyAcpCommand, agyProfile, agyProfileDir, agySessionsFor, l
 import { FIRST_PROMPT_EDIT } from "./fork-points";
 import { buildAgyForkHandoff } from "./agy-fork";
 import { AGY_HANDOFF_MARKER } from "./agy-handoff";
-import { continuationName, continuationPrompt, removeContinuationLinks, removeContinuationTranscript, removeWorktreeTranscript, saveWorktreeTranscript, writeContinuationTranscript } from "./provider-continuation";
+import { continuationName, continuationPrompt, isContinuationTranscript, removeContinuationLinks, removeContinuationTranscript, removeWorktreeTranscript, saveWorktreeTranscript, writeContinuationTranscript, type ProviderContinuation } from "./provider-continuation";
 import { restoreAgySkillShortcuts } from "./agy-skills";
 import { installAgyCli, readAgyCliVersion, updateAgyCliOnUpgrade } from "./agy-cli-lifecycle";
 import { AgyUsageMeter } from "./agy-usage";
@@ -252,7 +252,6 @@ import {
 import { randomUUID } from "node:crypto";
 import { SubscriptionUsageBinding, SubscriptionUsageCache, subscriptionCredentialContext, type SubscriptionWindow } from "./subscription-usage";
 import { execGrokCli } from "./cli-process";
-import { listGitWorktreePaths } from "./git-worktree-list";
 import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix, type ManagedWorktree } from "./managed-worktrees";
 import { hasWorktreeWindowHandoff, publishWorktreeWindowHandoff, takeWorktreeWindowHandoff, type ClaimedWorktreeWindowHandoff, type WorktreeWindowHandoff } from "./worktree-window-handoff";
 import { inspectWorktreeChanges, moveWorktreeChanges } from "./managed-worktree-changes";
@@ -482,25 +481,16 @@ import {
 import {
   CLONE_WORKTREE_SOURCE_MARKER,
   cloneWorktreeSourceMatches,
-  filterWorktreesForSourceRepo,
   gitRootForPath,
-  isGitRepo,
   matchWorktreeForCwd,
   mergeSessionIndexes,
   mergeWorktreeRefresh,
   normalizeFsPath,
   pathIsInside,
   pathsEqual,
-  sanitizeWorktreeLabel,
-  WorktreeCreateSlots,
-  type WorktreeCreateOutcome,
-  worktreeStatusIsForCreate,
-  worktreeStatusVerdict,
-  worktreePathAuthorizedForRepo,
   type WorktreeParentRef,
   type WorktreeRecord,
   worktreeCwdsForRepo,
-  worktreeDisplayName,
   worktreesForRepo,
 } from "./worktree";
 import {
@@ -922,7 +912,6 @@ function guessMediaMime(p: string): string {
 }
 
 /** A new chat that names its own agent, model and folder (first-prompt Edit). */
-type ProviderContinuation = { parent: { id: string; title: string }; name: string; file: string; prompt: string; keepSource?: boolean };
 type DesktopWorktreeMessage = Extract<HostMsg, { type: "desktopWorktreeState" }>;
 type WorktreeWindowLaunch = { worktree: ManagedWorktree; request: ClaimedWorktreeWindowHandoff };
 type DesktopWorktreeAction = Extract<WebviewMsg, { type: "desktopWorktree" }>;
@@ -8159,569 +8148,57 @@ Only continue if you trust this code.`,
     };
   }
 
-  /**
-   * New Worktree Session (P2-8) — create an isolated git worktree and open a
-   * fresh session whose cwd is that worktree. Edits stay out of the main
-   * checkout until the user runs Apply Worktree.
-   */
-  /**
-   * Create an isolated worktree session. Authorization (git worktree list /
-   * path containment) is unchanged for remote callers — only the label prompt
-   * is skipped when `fromRemote` is true so a phone tap never stalls on a desk
-   * input box (auto-named worktree instead).
-   */
-  async newWorktreeSession(opts?: { fromRemote?: boolean; tab?: EditorChatTab }, session = this.focused): Promise<void> {
-    if (!opts && this.lastEditorChat) {
-      const tab = this.lastEditorChat;
-      return this.newWorktreeSession({ tab }, tab.session);
+  /** Prepare the regular composer with its Where choice set to New worktree. */
+  async newWorktreeSession(opts?: { fromRemote?: boolean; tab?: EditorChatTab }, source?: Session): Promise<void> {
+    if (opts?.fromRemote || !this.supportsManagedWorktrees() || isCloudEnvironment()) return;
+    let tab = opts?.tab ?? (!opts ? this.lastEditorChat : undefined);
+    const session = source ?? tab?.session ?? this.focused;
+    if (this.appPurpose() !== "coding" || !this.managedWorktreePreferences().enabled) {
+      void this.host.showInformationMessage(this.l10n("Enable Worktrees in Coding settings to start a worktree session."));
+      return;
     }
-    // No worktree-from-worktree — checkouts stay singular. The gear hides this
-    // inside a worktree; guard the Command-Palette path too.
-    if (session.worktree) {
-      return void this.host.showInformationMessage(
-        "You're already in a worktree. Start a new worktree from a normal session — worktrees don't nest.",
-      );
+    const project = !session.worktree && this.desktopWorktreeProject(session);
+    if (!project) {
+      void this.host.showWarningMessage(this.l10n("Open a Git project folder to start a worktree session."));
+      return;
     }
-    // The CONVERSATION's repository — not the open folder, and not the rail's
-    // selection either.
-    //
-    // Not the open folder, because a project-B conversation can be on screen in
-    // a window opened on A: that made an A worktree out of a B conversation, and
-    // Apply Worktree would later merge it into A. Not the selection, because
-    // selecting a project in the rail changes the history scope and leaves the
-    // focused conversation exactly where it was — "Continue in a worktree" is an
-    // id-less action about the conversation in front of you, so a selection made
-    // since would have branched from a checkout you never mentioned.
-    //
-    // One rule for every caller: a worktree is cut from the conversation it
-    // continues. The Command Palette lands here too, and `focused` is the
-    // conversation open there as well.
-    const sourcePath = this.sessionCwd(session);
-    if (!isGitRepo(sourcePath, fs)) {
-      return void this.host.showWarningMessage(
-        "Worktree sessions need a git repository. Open a folder that is a git checkout (or run git init).",
-      );
-    }
-    // One at a time. Creation reuses whatever live client the project already
-    // has, and the CLI's progress notifications carry no worktree path — only
-    // the terminal one does — so two overlapping creates on one client produce
-    // events that cannot be told apart. Serialising is the honest fix; trying
-    // to correlate uncorrelatable events is not. Nothing legitimate wants two
-    // at once: this is a deliberate action, and only the desk can start it
-    // (remote-policy keeps `newWorktreeSession` host-local).
-    if (this.worktreeCreateInFlight) {
-      return void this.host.showWarningMessage(
-        "A worktree is already being created. Wait for it to finish before starting another.",
-      );
-    }
-    this.worktreeCreateInFlight = true;
-    try {
-      await this.createWorktreeSession(sourcePath, opts, session);
-    } finally {
-      this.worktreeCreateInFlight = false;
-    }
-  }
-
-  /** Guards {@link newWorktreeSession} against overlapping creates. */
-  private worktreeCreateInFlight = false;
-
-  /** The body of {@link newWorktreeSession}, run under its single-flight guard. */
-  private async createWorktreeSession(
-    sourcePath: string,
-    opts?: { fromRemote?: boolean; tab?: EditorChatTab },
-    source?: Session,
-  ): Promise<void> {
-    // Remote origin: skip the host input box (invisible to the phone). Local
-    // and Command Palette still prompt for an optional label.
-    let label = "";
-    if (!opts?.fromRemote) {
-      const rawLabel = await this.host.showInputBox({
-        prompt: "Worktree label (optional)",
-        placeHolder: "e.g. feat-auth — leave blank for an auto name",
-        ignoreFocusOut: true,
-      });
-      if (rawLabel === undefined) return; // cancelled
-      label = sanitizeWorktreeLabel(rawLabel);
-    }
-
-    await this.host.withProgress(
-      { title: "Creating git worktree…", cancellable: false },
-      async () => {
-        try {
-          // Create needs a live sessionId. Prefer a workspace-cwd client so we
-          // don't pin a worktree to a session that already lives in another wt;
-          // otherwise spin a short-lived ACP client just for the create RPC.
-          const creator = await this.clientForWorktreeCreate(sourcePath);
-          if (!creator) {
-            return void this.host.showErrorMessage("Could not start Grok to create a worktree.");
-          }
-          const { client, disposeAfter } = creator;
-          // Disposed after the LAST validation query, not here and not at the
-          // end. Not here, because validation asks this same client for its
-          // worktree list and killing it first made that call reject every time
-          // — invisible for a linked worktree, which local git lists anyway,
-          // and fatal for a clone-mode one, which only the ACP list mentions.
-          // Not at the end either: a temporary `grok.exe` still running while
-          // the new session starts holds the executable's file lock on Windows,
-          // and the first session after an extension upgrade is when the silent
-          // CLI updater runs — it would fail, and then record the version
-          // anyway, so the update would be skipped for the whole release.
-          let created;
-          let creatorDisposed = false;
-          const releaseCreator = async () => {
-            if (creatorDisposed || !disposeAfter) return;
-            creatorDisposed = true;
-            const probeId = client.sessionId;
-            await client.dispose();
-            if (probeId) this.removeSessionFromDisk(probeId, sourcePath);
-          };
-          try {
-            // The authoritative set BEFORE creating anything. Without it,
-            // "is this path a worktree of this repo" is the only question the
-            // validator can answer — and an existing SIBLING worktree passes
-            // it. A response naming one would have been cached, opened,
-            // persisted, made remotely targetable, and later applied or
-            // removed as though we had just made it.
-            const preExisting = await this.listAuthoritativeWorktreePaths(
-              client,
-              sourcePath,
-              gitRootForPath(sourcePath, defaultFs) || sourcePath,
-            );
-            // Watch BEFORE the RPC. `createWorktree` returns while the status
-            // is still "creating" and completion rides an event, so a small
-            // repo can finish before the call even resolves — a listener
-            // attached afterwards waits for something that already happened.
-            const watch = this.watchWorktreeCreate(client);
-            try {
-              created = await client.createWorktree({
-                sourcePath,
-                label: label || undefined,
-              });
-            } catch (createErr) {
-              watch.cancel();
-              throw createErr;
-            }
-            if (created === "unsupported") {
-              watch.cancel();
-              return void this.host.showWarningMessage(
-                "Worktrees need a newer Grok Build CLI. Update via Settings → About.",
-              );
-            }
-            const wtPath = created.worktreePath;
-            const wtLabel = label || path.basename(wtPath);
-            this.host.appendLine(`[worktree] created ${wtPath} (label=${wtLabel})`);
-
-            // Wait for the CLI to say it is DONE, not merely for the checkout
-            // to exist. Registration happens before the files are copied, so
-            // `.git` on disk and a `git worktree list` entry both appear while
-            // the copy is still running — and the temporary creator we are
-            // about to dispose is the process doing the copying. Killing it
-            // then leaves a partial checkout that every later check calls
-            // valid, with staged or untracked work silently absent.
-            //
-            // Bounded, and a timeout falls through to the disk checks rather
-            // than failing: an older CLI may not emit the event at all, and
-            // refusing a good worktree over a missing notification would be a
-            // worse trade than the race it protects against.
-            const outcome = await watch.settled(wtPath);
-            if (outcome === "failed") {
-              return void this.host.showErrorMessage(
-                `Worktree "${wtLabel}" was not created: the Grok CLI reported it failed.`,
-              );
-            }
-            if (outcome === "stalled") {
-              // It reported progress and then stopped. That is an unfinished
-              // copy, not an old CLI — and the checks below cannot tell the
-              // difference, because registration lands before the files do.
-              this.host.appendLine(`[worktree] create reported progress then stalled: ${wtPath}`);
-              return void this.host.showErrorMessage(
-                `Worktree "${wtLabel}" never finished being created, so no session was started. The partial checkout was left at ${wtPath}.`,
-              );
-            }
-            if (outcome === "silent") {
-              // Nothing at all was said about this create, so the CLI predates
-              // the status event. The checks below are how this worked before
-              // it existed — an unchanged risk rather than a new one.
-              this.host.appendLine(`[worktree] no status reported for ${wtPath}; using disk checks`);
-            }
-            // create is ASYNC — the RPC returns "creating" before git writes the
-            // checkout (its dir + `.git` pointer appear a beat later). Spawning a
-            // session in a not-yet-existing cwd hangs the whole flow, so wait for
-            // the checkout to land before validating or starting the session.
-            const ready = await this.waitForWorktreeReady(wtPath, 30000);
-            if (!ready) {
-              return void this.host.showErrorMessage(
-                `Worktree "${wtLabel}" was created but its checkout never appeared on disk — the session wasn't started. Try again, or check \`git worktree list\`.`,
-              );
-            }
-
-            // Validate against an authoritative worktree list before cache /
-            // overrides / auth roots. A compromised or malformed ACP path must
-            // not become a trusted session cwd.
-            //
-            // The root we QUERY is derived locally from the folder the user
-            // actually asked to branch — never from the response. Taking
-            // `created.sourceGitRoot` first (as this did) made the check answer
-            // itself: the same value arrived as both the claim and the thing the
-            // claim was compared against, so it always matched. A response naming
-            // repository B could then hand back a genuine worktree OF B, have git
-            // truthfully list it, and be filed under A.
-            const sourceGitRoot = gitRootForPath(sourcePath, defaultFs) || sourcePath;
-            const claimedGitRoot = created.sourceGitRoot?.trim() || undefined;
-            if (claimedGitRoot && !pathsEqual(claimedGitRoot, sourceGitRoot) && !pathsEqual(claimedGitRoot, sourcePath)) {
-              this.host.appendLine(
-                `[worktree] refused: create claims source ${claimedGitRoot}, but ${sourcePath} is in ${sourceGitRoot}`,
-              );
-              return void this.host.showErrorMessage(
-                `Worktree "${wtLabel}" came back attributed to a different repository, so no session was started.`,
-              );
-            }
-            // Ask more than once. The create RPC returns as soon as git is asked,
-            // and `waitForWorktreeReady` only proves the DIRECTORY exists — the
-            // worktree can still be missing from `git worktree list` for a beat
-            // after that. Validating on the first answer refused a perfectly good
-            // checkout roughly 14ms after creating it: "not in git worktree list".
-            //
-            // This weakens nothing. The path must still appear in an authoritative
-            // list; it is only given the moment it needs to get there.
-            let listedPaths = await this.listAuthoritativeWorktreePaths(
-              client,
-              sourcePath,
-              sourceGitRoot,
-            );
-            for (let attempt = 0; attempt < 6; attempt++) {
-              if (listedPaths.some((p) => pathsEqual(p, wtPath))) break;
-              await new Promise((r) => setTimeout(r, 250));
-              listedPaths = await this.listAuthoritativeWorktreePaths(
-                client,
-                sourcePath,
-                sourceGitRoot,
-              );
-            }
-            if (
-              !worktreePathAuthorizedForRepo({
-                worktreePath: wtPath,
-                sourceRepo: sourcePath,
-                listedWorktreePaths: listedPaths,
-                claimedSourceGitRoot: claimedGitRoot,
-                sourceGitRoot,
-              })
-            ) {
-              this.host.appendLine(
-                `[worktree] refused unlisted/unauthorized path from create: ${wtPath}`,
-              );
-              // The CLI already wrote a checkout there — for a clone-mode repo, a
-              // full copy of it. Refusing without saying so left the directory
-              // behind silently, so the next attempt with the same label got a
-              // "-2" suffix and the owner accumulated orphans they had no way to
-              // see. We do not delete it: it is real work on disk and this path
-              // is reached precisely when we could NOT establish what it is.
-              return void this.host.showErrorMessage(
-                `Worktree "${wtLabel}" could not be confirmed as part of this repository, so no session was started. The checkout was left at ${wtPath} — remove it yourself if you don't want it.`,
-              );
-            }
-            // "A worktree of this repo" is not the same claim as "the worktree
-            // I just asked you to make". Every sibling passes the first test,
-            // so a response naming one would take over a checkout somebody else
-            // is working in — and Apply and Remove would then act on it.
-            if (preExisting.some((p) => pathsEqual(p, wtPath))) {
-              this.host.appendLine(
-                `[worktree] refused: ${wtPath} already existed before this create`,
-              );
-              return void this.host.showErrorMessage(
-                `Worktree "${wtLabel}" already existed before this request, so no session was started. Open it from the conversation list instead.`,
-              );
-            }
-
-            // Every question that needed the creator has been asked. Let it go
-            // BEFORE the session starts — see the note where it was obtained.
-            await releaseCreator();
-
-            // Refresh cache only after validation.
-            this.worktreeCache = this.worktreeCache.filter((w) => !pathsEqual(w.path, wtPath));
-            this.worktreeCache.push({
-              id: wtLabel,
-              path: wtPath,
-              sourceRepo: sourcePath,
-              repoName: path.basename(sourcePath),
-              kind: "session",
-              creationMode: "linked",
-              gitRef: "HEAD",
-              headCommit: "",
-              status: "alive",
-              label: wtLabel,
-              userProvidedLabel: !!label,
-            });
-
-            // Open a brand-new session whose process cwd is the worktree.
-            // Held as an OBJECT across the await, never re-read from
-            // `this.focused`. Focus is free to move while startup runs — the
-            // user can click another conversation — and reading it back
-            // afterwards wrote this worktree's name, path and source root onto
-            // whatever session happened to be focused by then. A cold restore
-            // later treats that saved binding as authoritative, so the wrong
-            // conversation comes back believing it lives in the worktree.
-            const wtSession = this.newLocalSession();
-            wtSession.cwd = wtPath;
-            wtSession.worktree = {
-              path: wtPath,
-              label: wtLabel,
-              sourceGitRoot,
-            };
-            if (opts?.tab) {
-              if (source && this.editorChatFor(source) === opts.tab) {
-                this.showEditorConversation(wtSession, this.reusableEditor(opts.tab));
-              }
-            } else {
-              this.parkFocused();
-              this.focused = wtSession;
-            }
-            this.pool.add(wtSession);
-            await this.startSession(undefined, wtSession);
-            const id = wtSession.activeSessionId;
-            if (id) {
-              const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
-              await this.state.update(SESSION_META_KEY, {
-                ...overrides,
-                [id]: {
-                  ...(overrides[id] ?? {}),
-                  customName: worktreeDisplayName(wtLabel),
-                  worktreePath: wtPath,
-                  worktreeLabel: wtLabel,
-                  sourceGitRoot,
-                },
-              });
-              this.sessionCache.delete(id);
-              if (opts?.tab) this.postSessionName(wtSession);
-            }
-              this.postSessionsList();
-              void this.host.showInformationMessage(
-                `Worktree session ready: ${wtLabel}. Edits stay isolated until you Apply worktree.`,
-              );
-          } finally {
-            // Belt: every early return above lands here too.
-            await releaseCreator();
-          }
-        } catch (e: any) {
-          void this.host.showErrorMessage(`Create worktree failed: ${e?.message ?? e}`);
-        }
-      },
-    );
-  }
-
-  /**
-   * Watch one worktree create through to completion.
-   *
-   * Started BEFORE the RPC, because the CLI can finish a small repo before the
-   * call resolves — so events are BUFFERED until the path is known and then
-   * replayed. The path arrives from the RPC's own answer, which is why this is
-   * two steps rather than one call.
-   *
-   * Correlation is the point. Creation reuses whatever live client the project
-   * already has, so two creates on one client interleave their notifications;
-   * accepting the first terminal event on the client let one create's
-   * completion release another's wait, and that other flow would then start in
-   * a checkout still being copied. An event with a `worktreePath` must name
-   * OURS. An event without one is only trusted while a single create is in
-   * flight on that client, which is the ordinary case and the one older CLIs
-   * produce.
-   *
-   * The timeout distinguishes two situations that look identical from here:
-   *
-   *  - the CLI never said ANYTHING about this create → it does not speak the
-   *    status protocol. Fall through to the disk and git checks, which is how
-   *    this worked before the event existed.
-   *  - the CLI DID report progress and then went quiet → it speaks the
-   *    protocol and the copy is genuinely unfinished. Registration happens
-   *    before the files are copied, so the disk checks would call a partial
-   *    checkout valid. Refuse instead.
-   */
-  private watchWorktreeCreate(client: AcpClient, timeoutMs = 120000) {
-    const events: Array<{ status?: string; worktreePath?: string }> = [];
-    let target: string | undefined;
-    let settleNow: ((o: WorktreeCreateOutcome) => void) | undefined;
-    // Whether this CLI has said ANYTHING about our create. It is what separates
-    // "does not speak the protocol" from "spoke, then stopped", and it is only
-    // trustworthy because creates are serialised: progress notifications carry
-    // no worktree path, so attributing one depends on there being exactly one
-    // create it could belong to.
-    let spoke = false;
-
-    const mine = (e: { worktreePath?: string }) =>
-      worktreeStatusIsForCreate(e, {
-        target,
-        soleCreateInFlight: this.worktreeCreatesInFlight.sole(client),
-      });
-    const verdict = worktreeStatusVerdict;
-    // Arrow, so `this` is the sidebar: the object returned below has methods
-    // of its own and would shadow it.
-    const clientReportsStatus = () => this.worktreeStatusCapableClients.has(client);
-    let onActivity: (() => void) | undefined;
-    const onStatus = (status: { status?: string; worktreePath?: string }) => {
-      // ANY event on this client — ours or not — proves the CLI emits status
-      // notifications. That fact outlives a single create, and it is the thing
-      // that makes "we heard nothing, so this must be an old build" a safe
-      // inference or a false one.
-      this.worktreeStatusCapableClients.add(client);
-      events.push(status || {});
-      if (!settleNow || !target) return; // buffered; replayed once we know ours
-      if (!mine(status)) return;
-      // Any matched event counts, progress included — that is the whole point
-      // of the flag. Only a terminal one settles the wait.
-      spoke = true;
-      onActivity?.();
-      const outcome = verdict(status);
-      if (outcome) settleNow(outcome);
-    };
-
-    // Taking the slot also registers the listener that releases it when the CLI
-    // dies — at watch START, which is the whole point. `exit` is one-shot, so
-    // registering it later (as this used to, only once a stall decided to hold
-    // the slot) attaches to an event a crashed CLI has already emitted.
-    // See WorktreeCreateSlots for the two properties and why they are there.
-    const releaseSlot = this.worktreeCreatesInFlight.take(client);
-    try {
-      client.on("worktreeStatus", onStatus);
-    } catch {
-      /* a client that cannot subscribe simply never reports */
-    }
-
-    const detach = (opts?: { keepSlot?: boolean }) => {
-      try {
-        client.off?.("worktreeStatus", onStatus);
-      } catch {
-        /* best effort — a disposed client has nothing to detach from */
+    await this.rememberWorktreeWhere(project, "worktree");
+    if (session.hasHistory || this.continuationMeta(session.activeSessionId)?.continuationFile) {
+      const spawn = { cwd: project, provider: session.provider, modelId: session.client?.currentModelId };
+      if (tab) {
+        await this.newEditorSession(this.reusableEditor(tab), project, spawn);
+        tab = this.lastEditorChat;
+      } else {
+        await this.newFocusedSession("local", undefined, undefined, spawn);
       }
-      releaseSlot({ keep: opts?.keepSlot });
-    };
-
-    return {
-      /** Abandon the watch without waiting (the RPC failed or was unsupported). */
-      cancel: () => detach(),
-      /** Wait for OUR create to finish, now that the RPC has named its path. */
-      settled(worktreePath: string): Promise<WorktreeCreateOutcome> {
-        target = worktreePath;
-        return new Promise<WorktreeCreateOutcome>((resolve) => {
-          let done = false;
-          const timers: Array<ReturnType<typeof setTimeout>> = [];
-          const finish = (outcome: WorktreeCreateOutcome) => {
-            if (done) return;
-            done = true;
-            for (const t of timers) clearTimeout(t);
-            // A stalled create is one we STOPPED WAITING FOR, not one that
-            // ended: the CLI may still be copying. Releasing its slot would let
-            // the next create believe it is the only one in flight and trust
-            // pathless progress events that belong to this one. The listener is
-            // dropped either way; only the count is held, and only until the
-            // client goes.
-            detach({ keepSlot: outcome === "stalled" });
-            resolve(outcome);
-          };
-          settleNow = finish;
-          // ONE clock, and a long one.
-          //
-          // A short "has it said anything yet" window was tried and was worse
-          // than the problem: a create-capable CLI whose first notification is
-          // slow, or whose copy simply takes longer, was classified as a build
-          // that never reports and admitted through the disk checks — which
-          // approve a half-copied checkout, because registration lands before
-          // the files do. That widened the unsafe window from "copies over two
-          // minutes" to "copies over five seconds".
-          //
-          // What running out MEANS still depends on whether it ever spoke.
-          // Deleting that distinction along with the short clock was the
-          // over-correction: a CLI that reported progress and then stopped is
-          // an unfinished copy, and letting it fall through hands the disk
-          // checks the partial checkout they are guaranteed to approve.
-          //
-          // IDLE, not elapsed. A fixed deadline calls a copy stopped for taking
-          // long, which for a big repository it legitimately does — and the
-          // protocol emits progress while copying, so quiet is the signal, not
-          // duration. Every matched event restarts the clock; only silence
-          // running out ends the wait.
-          //
-          // "Silent" is a claim about the CLI, not about this create, so it is
-          // only safe while nothing has ever proved otherwise. A retry after a
-          // stall cannot attribute its own progress — the abandoned create's
-          // slot is still held, so pathless events are ambiguous by design —
-          // and reading that as "old build, fall through to the disk checks"
-          // would be provably wrong: the retained slot exists BECAUSE this
-          // client reports. Fail closed there.
-          const capable = () => spoke || clientReportsStatus();
-          let idle: ReturnType<typeof setTimeout>;
-          const arm = () => {
-            clearTimeout(idle);
-            idle = setTimeout(() => finish(capable() ? "stalled" : "silent"), timeoutMs);
-            timers.push(idle);
-          };
-          onActivity = arm;
-          arm();
-          // Replay what arrived before the path was known.
-          for (const e of events) {
-            if (!mine(e)) continue;
-            spoke = true;
-            const outcome = verdict(e);
-            if (outcome) return finish(outcome);
-          }
-        });
-      },
-    };
-  }
-
-  /**
-   * Live creates per client, so an event with no `worktreePath` can be trusted
-   * only when there is exactly one create it could belong to. Lifetime rules
-   * and their reasons live on {@link WorktreeCreateSlots}.
-   */
-  private worktreeCreatesInFlight = new WorktreeCreateSlots();
-
-  /**
-   * Clients observed emitting `worktree/status` at least once.
-   *
-   * Kept per client rather than per create because it is a fact about the
-   * BUILD, and it is what stops "we heard nothing" from being read as "this
-   * CLI is too old" in a case where we already know better.
-   */
-  private worktreeStatusCapableClients = new WeakSet<AcpClient>();
-
-  /** Poll until a freshly-created worktree's checkout exists on disk (its `.git`
-   *  pointer file, which `git worktree add` writes). create is async — the RPC
-   *  returns "creating" before git finishes — so a session spawned in the cwd
-   *  before this would hang. Accepts a bare dir over hanging if `.git` never
-   *  shows. */
-  private async waitForWorktreeReady(worktreePath: string, timeoutMs: number): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      try {
-        if (fs.existsSync(path.join(worktreePath, ".git"))) return true;
-      } catch { /* keep polling */ }
-      await new Promise((r) => setTimeout(r, 200));
+    } else {
+      this.postDesktopWorktreeOptions(session);
     }
-    // The timeout fallback used to accept the bare directory. A directory with
-    // no `.git` is not a checkout — it is what is left when creation failed
-    // halfway — and calling it ready is how grok came to be spawned in an empty
-    // folder and exit 1. If the loop above never saw a `.git`, there isn't one.
-    return false;
+    if (tab) this.revealEditorComposer(tab);
+    else {
+      await this.host.revealChatView();
+      this.postLocal({ type: "focusInput" });
+    }
   }
 
   /**
-   * Get an AcpClient that can call worktree/create against `sourcePath`.
+   * Get a Grok client that can remove a legacy worktree from `sourcePath`.
    * Returns `{ disposeAfter:true }` when we spun up a temporary process.
    */
-  private async clientForWorktreeCreate(
+  private async clientForLegacyWorktreeRemoval(
     sourcePath: string,
   ): Promise<{ client: AcpClient; disposeAfter: boolean } | undefined> {
     if (!this.hasProviderConsent("grok")) return undefined;
     // Reuse a live workspace-root session when we have one (cheap + no orphan).
     for (const s of this.pool) {
-      if (s.client?.sessionId && pathsEqual(this.sessionCwd(s), sourcePath)) {
+      if (s.provider === "grok" && s.client?.sessionId && pathsEqual(this.sessionCwd(s), sourcePath)) {
         return { client: s.client, disposeAfter: false };
       }
     }
-    if (this.focused.client?.sessionId && pathsEqual(this.sessionCwd(this.focused), sourcePath)) {
+    if (this.focused.provider === "grok" && this.focused.client?.sessionId && pathsEqual(this.sessionCwd(this.focused), sourcePath)) {
       return { client: this.focused.client, disposeAfter: false };
     }
-    // Temporary client: initialize + session/new, caller disposes after create.
+    // The legacy RPC requires a live session. The caller disposes the temporary client.
     const cliPath = this.locateProvider("grok");
     if (!cliPath) return undefined;
     const client = new AcpClient({
@@ -8734,7 +8211,7 @@ Only continue if you trust this code.`,
     });
     // Minimal handlers so the handshake doesn't hang on server requests.
     client.fsRead = async (p) => fs.readFileSync(p, "utf8");
-    client.fsWrite = async () => { /* create-only client */ };
+    client.fsWrite = async () => { /* removal-only client */ };
     // Owned by this client, so tearing it down takes its commands with it.
     client.terminal = this.terminalManager.ownedBy(client);
     await client.start();
@@ -8750,6 +8227,9 @@ Only continue if you trust this code.`,
       return void this.host.showInformationMessage(
         "This session is not in a worktree. Start one with AFK Pilot: New Worktree Session.",
       );
+    }
+    if (wt.managedId) {
+      return void this.host.showInformationMessage(this.l10n("Merge this worktree's branch with Git."));
     }
     if (!session.client?.sessionId) {
       return void this.host.showWarningMessage("Start the session before applying its worktree.");
@@ -8790,6 +8270,9 @@ Only continue if you trust this code.`,
     if (!wt) {
       return void this.host.showInformationMessage("This session is not in a worktree.");
     }
+    if (wt.managedId) {
+      return void this.host.showInformationMessage(this.l10n("Remove this worktree from Worktrees in Coding settings."));
+    }
     if (!skipConfirm) {
       const ok = await this.host.showWarningMessage(
         `Remove worktree "${wt.label}"?\n\n${wt.path}\n\nThis deletes the isolated checkout. Unapplied edits are lost.`,
@@ -8822,7 +8305,7 @@ Only continue if you trust this code.`,
       let client = session.client;
       let disposeAfter = false;
       if (!client) {
-        const tmp = await this.clientForWorktreeCreate(this.workspaceRoot());
+        const tmp = await this.clientForLegacyWorktreeRemoval(this.workspaceRoot());
         if (!tmp) {
           return void this.host.showErrorMessage("Could not start Grok to remove the worktree.");
         }
@@ -8939,7 +8422,7 @@ Only continue if you trust this code.`,
     }
   }
 
-  /** Cached worktree list for the current repo (refreshed on create/list). */
+  /** Cached list of Grok-created worktrees for the current repo. */
   private worktreeCache: WorktreeRecord[] = [];
 
   private async refreshWorktreeCache(): Promise<void> {
@@ -8960,51 +8443,6 @@ Only continue if you trust this code.`,
     } catch (e: any) {
       this.host.appendLine(`[worktree] list failed: ${e?.message ?? e}`);
     }
-  }
-
-  /**
-   * Authoritative worktree paths for `sourcePath`: prefer the CLI list RPC
-   * (scoped to that client's repo), fall back to `git worktree list --porcelain`.
-   */
-  private async listAuthoritativeWorktreePaths(
-    client: AcpClient,
-    sourcePath: string,
-    sourceGitRoot: string,
-  ): Promise<string[]> {
-    // git first, and ALWAYS — it is the only party here that cannot be wrong
-    // about its own worktrees, and it is a local process that answers in
-    // milliseconds. What used to happen: an ACP list with any attributed row
-    // was returned as-is and git was consulted only when that list came back
-    // empty. So a path the agent named, and nothing else could confirm, passed
-    // a check whose whole job was to confirm it — which is how an EMPTY
-    // DIRECTORY became a session cwd and grok exited 1 inside it.
-    const gitPaths = await listGitWorktreePaths(sourceGitRoot || sourcePath, {
-      log: (m) => this.host.appendLine(m),
-    });
-    const authorized = [...gitPaths];
-    const add = (p: string) => {
-      if (p && !authorized.some((existing) => pathsEqual(existing, p))) authorized.push(p);
-    };
-    try {
-      const list = await client.listWorktrees({});
-      if (list !== "unsupported" && Array.isArray(list)) {
-        // ACP rows still need corroboration, but a CLONE-mode checkout has a
-        // second kind of proof available: the marker the CLI writes inside it.
-        // Those never appear in the source repo's `git worktree list` — they
-        // are separate repositories — so before this they were refused outright
-        // and the feature simply did not work for any repo the CLI clones.
-        for (const row of filterWorktreesForSourceRepo(list, sourcePath, { sourceGitRoot })) {
-          // git already vouched for it — asking for a clone marker as well would
-          // fail every LINKED worktree and log an alarming line about a checkout
-          // that is perfectly valid.
-          if (authorized.some((p) => pathsEqual(p, row.path))) continue;
-          if (this.cloneWorktreeBelongsTo(row.path, sourcePath, sourceGitRoot)) add(row.path);
-        }
-      }
-    } catch (e: any) {
-      this.host.appendLine(`[worktree] listWorktrees for validate failed: ${e?.message ?? e}`);
-    }
-    return authorized;
   }
 
   /**
@@ -22466,11 +21904,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       (pathsEqual(this.workspaceRoot(), cwd) || this.isAuthorizedCwd(project));
   }
 
-  private async sendWorktreeWindowHandoff(cwd: string, handoff: WorktreeWindowHandoff) {
-    const result = await publishWorktreeWindowHandoff(cwd, handoff, () => this.host.openWorktreeWindow!(cwd));
+  private async sendWorktreeWindowHandoff(cwd: string, handoff: WorktreeWindowHandoff, signal?: AbortSignal) {
+    const result = await publishWorktreeWindowHandoff(cwd, handoff, () => this.host.openWorktreeWindow!(cwd), { signal });
     if (result === "unclaimed") {
       throw new Error(this.l10n("AFK Pilot did not open in the worktree window."));
     }
+    if (result === "failed") throw new Error(this.l10n("The new chat did not start."));
     return result;
   }
 
@@ -22554,23 +21993,30 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const projectRoot = gitRootForPath(handoff.project, defaultFs);
     const project = projectRoot && pathsEqual(projectRoot, worktree.sourceRepo) ? handoff.project : worktree.sourceRepo;
     target.worktree = { path: worktree.cwd, label: "", sourceGitRoot: worktree.sourceRepo, managedId: worktree.id, project };
-    target.chips = handoff.chips;
+    if (handoff.kind === "start") target.chips = handoff.chips;
     this.pool.add(target);
     let settled = false;
-    const complete = (result: "started" | "draft") => {
+    const complete = (result: "started" | "draft" | "failed") => {
       if (settled) return;
       settled = true;
-      if (result === "draft") this.restoreComposerFor(target, undefined, handoff.text, handoff.chips, false);
+      if (result === "draft" && handoff.kind === "start") {
+        this.restoreComposerFor(target, undefined, handoff.text, handoff.chips, false);
+      }
       void request.complete(result).catch(error => {
         this.host.appendLine(`[worktrees] window handoff: ${errorDetail(error)}`);
       });
     };
     try {
+      if (handoff.kind === "continue"
+        && !isContinuationTranscript(this.context.globalStorageUri.fsPath, handoff.continuation.file)) {
+        throw new Error(this.l10n("The new chat did not start."));
+      }
       const client = await this.startSession(undefined, target, "replace", undefined, {
         modelId: handoff.modelId, deepseekHarness: handoff.deepseekHarness, silent: true, pinProvider: true,
+        continuation: handoff.kind === "continue" ? handoff.continuation : undefined,
       });
       if (!client || !target.activeSessionId) throw new Error(this.l10n("The new chat did not start."));
-      if (handoff.mode && this.displayMode(target) !== handoff.mode) {
+      if (handoff.kind === "start" && handoff.mode && this.displayMode(target) !== handoff.mode) {
         await this.setMode(handoff.mode, target);
         if (this.displayMode(target) !== handoff.mode) throw new Error(this.l10n("Could not keep the selected mode in the worktree."));
       }
@@ -22579,10 +22025,20 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.selectedRepoCwd = project;
       this.focusSession(target);
       this.postSessionsList();
+      if (handoff.kind === "continue") {
+        complete("started");
+        return;
+      }
       await this.handleSend(handoff.text, false, target, "local", undefined, undefined,
         () => complete("started"), handoff.chips, () => complete("draft"));
       if (!settled) complete("draft");
     } catch (error) {
+      if (handoff.kind === "continue") {
+        await this.disposeSession(target);
+        this.postLocal({ type: "error", text: errorDetail(error) });
+        complete("failed");
+        return;
+      }
       if (this.focused !== target) {
         this.parkFocused();
         this.focusSession(target);
@@ -22603,6 +22059,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (available && gitRootForPath(cwd, defaultFs)) return cwd;
   }
 
+  private async rememberWorktreeWhere(project: string, where: "project" | "worktree"): Promise<void> {
+    const key = "grok.worktreeWhere";
+    const all = this.state.get<Record<string, { where: "project" | "worktree" }>>(key, {});
+    await this.state.update(key, { ...all, [normalizeFsPath(project)]: { where } });
+  }
+
   private postDesktopWorktreeOptions(target?: Session): void {
     if (isCloudEnvironment()) return;
     for (const session of target ? [target] : [this.focused, ...this.editorSessions()]) {
@@ -22618,7 +22080,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emitLocalTransient(session, {
         type: "desktopWorktreeState", state: "options", sessionId, where: where === "worktree" ? where : "project",
         canChoose: !!project && !session.worktree && !session.hasHistory && !continuation?.continuationFile,
-        canContinue: this.host.canSwitchWorkspaceFolder && !!project && session.hasHistory && !continuation?.continuedIn,
+        canContinue: !!project && session.hasHistory && !continuation?.continuedIn,
         managed: !!session.worktree?.managedId,
       });
     }
@@ -22641,7 +22103,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.desktopWorktreeCreates.get(session)?.abort();
       return;
     }
-    if (!this.host.canSwitchWorkspaceFolder && (msg.action === "preview" || msg.action === "continue")) return finish();
     const project = this.desktopWorktreeProject(session);
     if (!project || session.deleted || session.priming || session.replaying || session.forkInFlight
       || sessionHasWorkInFlight(session) || session.queuedSends.length || session.pendingPermissions.size
@@ -22650,9 +22111,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (msg.action === "where") {
       if (session.hasHistory || session.worktree || this.continuationMeta(id)?.continuationFile) return finish();
-      const key = "grok.worktreeWhere";
-      const all = this.state.get<Record<string, { where: "project" | "worktree" }>>(key, {});
-      await this.state.update(key, { ...all, [normalizeFsPath(project)]: { where: msg.where } });
+      await this.rememberWorktreeWhere(project, msg.where);
       this.postDesktopWorktreeOptions(session);
       return;
     }
@@ -22703,25 +22162,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       });
       if (!current()) return;
       controller.signal.throwIfAborted();
-      post({ type: "desktopWorktreeState", sessionId: id, state: "starting" });
-      if (msg.action === "send" && this.host.openWorktreeWindow) {
-        const result = await this.sendWorktreeWindowHandoff(created.cwd, {
-          kind: "start", project, provider: session.provider, text: msg.text, chips,
-          modelId: session.client?.currentModelId, mode: isModeId(mode) ? mode : undefined, deepseekHarness: session.deepseekHarness,
-        });
-        started = true;
-        session.chips = consumeChips(session.chips, chips);
-        session.restoredChips = consumeChips(session.restoredChips, chips);
-        this.editorDrafts?.delete(session);
-        if (tab) this.persistEditorChat(tab);
-        const windowStatus = result === "started" ? this.l10n("Session started in a new window.")
-          : result === "draft" ? this.l10n("The message is in the new window's composer.")
-            : this.l10n("The new window is still starting the session.");
-        post({ type: "desktopWorktreeState", sessionId: id, state: "done", sent: true, windowStatus });
-        this.postChips(session);
-        this.postSessionsList();
-        return;
-      }
+      post({ type: "desktopWorktreeState", sessionId: id, state: "starting",
+        ...(this.host.openWorktreeWindow ? { cancellable: true } : {}) });
       target.cwd = created.cwd;
       target.provider = session.provider;
       target.deepseekHarness = session.deepseekHarness;
@@ -22749,6 +22191,31 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         transfer = await moveWorktreeChanges(preview.root, created.cwd, preview.status);
       }
       if (!current()) return;
+      controller.signal.throwIfAborted();
+      if (this.host.openWorktreeWindow) {
+        const options = { project, provider: session.provider, modelId: session.client?.currentModelId,
+          deepseekHarness: session.deepseekHarness };
+        const handoff: WorktreeWindowHandoff = msg.action === "send"
+          ? { ...options, kind: "start", text: msg.text, chips, mode: isModeId(mode) ? mode : undefined }
+          : { ...options, kind: "continue", continuation: continuation! };
+        const result = await this.sendWorktreeWindowHandoff(created.cwd, handoff, controller.signal);
+        if (result === "cancelled") return;
+        started = true;
+        if (msg.action === "send") {
+          session.chips = consumeChips(session.chips, chips);
+          session.restoredChips = consumeChips(session.restoredChips, chips);
+          this.editorDrafts?.delete(session);
+          if (tab) this.persistEditorChat(tab);
+          this.postChips(session);
+        }
+        const windowStatus = result === "started" ? this.l10n("Session started in a new window.")
+          : result === "draft" ? this.l10n("The message is in the new window's composer.")
+            : this.l10n("The new window is still starting the session.");
+        post({ type: "desktopWorktreeState", sessionId: id, state: "done", windowStatus,
+          ...(msg.action === "send" ? { sent: true } : {}) });
+        this.postSessionsList();
+        return;
+      }
       this.pool.add(target); // Auth recognizes the worktree through its bound session.
       const client = await this.startSession(undefined, target, "replace", undefined, {
         modelId: session.client?.currentModelId, continuation, deepseekHarness: session.deepseekHarness,

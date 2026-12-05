@@ -39,7 +39,7 @@ async function desktop() {
     workspaceRoot: () => project, openWorkspaceFolders: () => [project],
     desktopWorktreeCreates: new WeakMap(), desktopWorktreePreviews: new WeakMap(), desktopWorktreeMissing: new WeakMap(),
     worktreeCache: [],
-    managedWorktrees: { create: vi.fn(async () => worktree), remove: vi.fn(), hasCheckout: vi.fn(async () => false),
+    managedWorktrees: { create: vi.fn(async () => worktree), remove: vi.fn(async () => {}), hasCheckout: vi.fn(async () => false),
       canRecreate: vi.fn(async () => true), recreate: vi.fn() },
     emitLocalTransient: (_session: Session, message: HostMsg) => messages.push(message),
     l10n: (key: string) => key,
@@ -54,6 +54,46 @@ async function desktop() {
 }
 
 describe("desktop managed worktree routing", () => {
+  it("uses the managed Where choice for the Grok command and creates only on first send", async () => {
+    const { sidebar, source, messages } = await desktop();
+    const createWorktree = vi.fn();
+    source.client = { sessionId: "source", createWorktree } as unknown as Session["client"];
+    sidebar.displayMode = () => "agent";
+    sidebar.host.revealChatView = vi.fn();
+    sidebar.postLocal = vi.fn();
+    await sidebar.newWorktreeSession();
+    expect(messages.at(-1)).toMatchObject({ state: "options", canChoose: true, where: "worktree" });
+    expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Task" }, "local");
+    expect(sidebar.managedWorktrees.create).toHaveBeenCalledOnce();
+    expect(createWorktree).not.toHaveBeenCalled();
+  });
+
+  it("opens a new composer when the Grok command is invoked from a conversation", async () => {
+    const { sidebar, source, project } = await desktop();
+    source.hasHistory = true;
+    sidebar.host.revealChatView = vi.fn();
+    sidebar.postLocal = vi.fn();
+    sidebar.newFocusedSession = vi.fn();
+    await sidebar.newWorktreeSession();
+    expect(sidebar.newFocusedSession).toHaveBeenCalledWith("local", undefined, undefined, { cwd: project, provider: "grok" });
+    expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Grok Apply RPC for older checkouts and guards it for managed ones", async () => {
+    const { sidebar, source, project, cwd, worktree } = await desktop();
+    const applyWorktree = vi.fn(async () => ({ status: "done", files: [] }));
+    source.client = { sessionId: "source", applyWorktree } as unknown as Session["client"];
+    source.worktree = { path: cwd, label: "Old worktree", sourceGitRoot: project };
+    sidebar.host.showInformationMessage = vi.fn();
+    await sidebar.applyFocusedWorktree(source, true);
+    expect(applyWorktree).toHaveBeenCalledWith(cwd);
+    source.worktree.managedId = worktree.id;
+    await sidebar.applyFocusedWorktree(source, true);
+    await sidebar.removeFocusedWorktree(source, true);
+    expect(applyWorktree).toHaveBeenCalledOnce();
+    expect(sidebar.host.showInformationMessage).toHaveBeenLastCalledWith("Remove this worktree from Worktrees in Coding settings.");
+  });
   it.each(INTERNAL_PROVIDERS)("starts %s and sends the first prompt in the created checkout", async (provider) => {
     const { sidebar, source, project, cwd, worktree, messages } = await desktop();
     source.provider = provider;
@@ -181,6 +221,61 @@ describe("desktop managed worktree routing", () => {
 });
 
 describe("VS Code managed worktree routing", () => {
+  it.each([false, true])("settles Cancel according to whether the new window claimed the prompt (%s)", async (claimed) => {
+    const { sidebar, source, cwd, worktree, messages } = await desktop();
+    let openStarted!: () => void;
+    const opening = new Promise<void>(resolve => { openStarted = resolve; });
+    const open = vi.fn(async () => {
+      if (claimed) expect((await takeWorktreeWindowHandoff(cwd))?.handoff).toMatchObject({ text: "Original draft" });
+      openStarted();
+    });
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: open };
+    sidebar.postChips = vi.fn();
+    const sending = sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Original draft" }, "local");
+    await opening;
+    expect(messages).toContainEqual({ type: "desktopWorktreeState", state: "starting", sessionId: "source", cancellable: true });
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "cancel", sessionId: "source" }, "local");
+    await sending;
+    const done = { type: "desktopWorktreeState", state: "done", sessionId: "source" };
+    if (claimed) {
+      expect(messages.at(-1)).toEqual({ ...done, sent: true, windowStatus: "The new window is still starting the session." });
+      expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalled();
+    } else {
+      expect(messages.at(-1)).toEqual(done);
+      expect(sidebar.managedWorktrees.remove).toHaveBeenCalledWith(worktree.id);
+    }
+    expect(sidebar.focused).toBe(source);
+    expect(await takeWorktreeWindowHandoff(cwd)).toBeUndefined();
+  });
+
+  it("opens Grok's continuation in the new window with its transcript and leaves the original open", async () => {
+    const { sidebar, source, project, cwd, worktree, messages } = await desktop();
+    source.hasHistory = true;
+    source.buffer.push({ type: "userMessage", text: "An earlier question" });
+    sidebar.sessionDisplayName = () => "Original";
+    sidebar.desktopWorktreePreviews.set(source, { root: project, status: "" });
+    const open = vi.fn(async () => {
+      const request = await takeWorktreeWindowHandoff(cwd);
+      expect(request?.handoff).toMatchObject({ kind: "continue", provider: "grok", continuation: {
+        parent: { id: "source", title: "Original" }, keepSource: true,
+      } });
+      if (request?.handoff.kind !== "continue") throw new Error("Missing continuation");
+      expect(await fs.readFile(request.handoff.continuation.file, "utf8")).toContain("An earlier question");
+      const destination = await desktop();
+      destination.sidebar.context = sidebar.context;
+      await destination.sidebar.applyWorktreeWindowLaunch({ worktree, request });
+      expect(destination.sidebar.startSession.mock.calls[0][4].continuation).toBe(request.handoff.continuation);
+      expect(destination.sidebar.focused.cwd).toBe(cwd);
+      expect(destination.sidebar.handleSend).not.toHaveBeenCalled();
+    });
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: open };
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "continue", sessionId: "source", moveChanges: false }, "local");
+    expect(open).toHaveBeenCalledWith(cwd);
+    expect(sidebar.focused).toBe(source);
+    expect(sidebar.startSession).not.toHaveBeenCalled();
+    expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", state: "done", sessionId: "source",
+      windowStatus: "Session started in a new window." });
+  });
   it.each(INTERNAL_PROVIDERS)("hands off %s and keeps the original session in the project", async (provider) => {
     const { sidebar, source, project, cwd, worktree, messages } = await desktop();
     source.provider = provider;

@@ -1,7 +1,5 @@
 /**
- * ACP worktree path validation before cache / auth roots.
- *
- * Mutation-checked: an unlisted worktree path is refused.
+ * Legacy Grok worktree wire helpers and pathname safeguards.
  */
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
@@ -130,32 +128,6 @@ describe("parseGitWorktreeListPorcelain", () => {
   });
 });
 
-describe("sidebar create path validates before cache (source)", () => {
-  it("create worktree calls worktreePathAuthorizedForRepo before cache push", () => {
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    expect(src).toContain("worktreePathAuthorizedForRepo");
-    expect(src).toContain("listAuthoritativeWorktreePaths");
-    expect(src).toContain("listGitWorktreePaths");
-    // git spawn lives outside sidebar (cli-process gate: no execFile in sidebar).
-    expect(src).toMatch(/from\s+["']\.\/git-worktree-list["']/);
-
-    const createStart = src.indexOf("Creating git worktree");
-    // From create progress through the cache push it guards. Bounded by the
-    // push itself, not by a character count — a fixed window silently stops
-    // covering the code it is about the moment a comment grows.
-    const createRegion = src.slice(
-      createStart,
-      src.indexOf("this.worktreeCache.push", createStart) + 40,
-    );
-    const authIdx = createRegion.indexOf("worktreePathAuthorizedForRepo");
-    const cachePush = createRegion.indexOf("this.worktreeCache.push");
-    expect(authIdx).toBeGreaterThan(0);
-    expect(cachePush).toBeGreaterThan(authIdx);
-
-    // Mutation: if we pushed to cache before validation, order flips.
-    expect(cachePush).toBeGreaterThan(authIdx);
-  });
-});
 
 /**
  * Clone-mode worktrees.
@@ -276,36 +248,7 @@ describe("cloneWorktreeSourceMatches", () => {
   });
 });
 
-describe("worktree validation reads git first", () => {
-  it("never returns an ACP path git has not confirmed, without proof of its own", () => {
-    // The regression that shipped: `listAuthoritativeWorktreePaths` returned the
-    // agent's list verbatim whenever it had any attributed row, and consulted
-    // git only when that list was EMPTY. The guard's whole job is to confirm the
-    // agent's claim, and it was satisfied by the claim.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("private async listAuthoritativeWorktreePaths");
-    expect(start).toBeGreaterThan(-1);
-    const body = src.slice(start, src.indexOf("\n  private ", start + 40));
-    // git runs unconditionally, before any use of the ACP answer.
-    const gitAt = body.indexOf("listGitWorktreePaths");
-    const acpAt = body.indexOf("client.listWorktrees");
-    expect(gitAt).toBeGreaterThan(-1);
-    expect(acpAt).toBeGreaterThan(gitAt);
-    // Every ACP row that gets added has to clear the provenance check.
-    expect(body).toMatch(/cloneWorktreeBelongsTo\([^)]*\)\)\s*add\(/);
-  });
-
-  it("a directory with no .git is never 'ready'", () => {
-    // waitForWorktreeReady used to fall back to `existsSync(worktreePath)` on
-    // timeout, so an empty folder counted as a checkout and grok was spawned in
-    // it. That is the `grok exited with code 1` in the owner's log.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("private async waitForWorktreeReady");
-    const body = src.slice(start, src.indexOf("\n  }", start) + 4);
-    expect(body).toContain('path.join(worktreePath, ".git")');
-    expect(body).not.toMatch(/return fs\.existsSync\(worktreePath\)/);
-  });
-
+describe("legacy worktree removal safeguards", () => {
   it("self-removal is fenced by location AND one positive answer", () => {
     // The fallback for "Remove worktree failed: Internal error" is a recursive
     // delete, so the fence is worth pinning: grok's own root, never an open
@@ -360,164 +303,6 @@ describe("worktree validation reads git first", () => {
     expect(body).toContain('path.join(resolveGrokHome(), "worktrees")');
   });
 
-  it("derives the git root locally and treats the response as a claim", () => {
-    // This check used to answer itself: `created.sourceGitRoot` was taken as
-    // the root to query AND handed back as the claim to compare against, so it
-    // always matched. A response naming repository B could hand back a genuine
-    // worktree OF B, have git truthfully list it, and be filed under A.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("Creating git worktree");
-    const region = src.slice(start, src.indexOf("this.worktreeCache.push", start));
-    expect(region).toContain("const sourceGitRoot = gitRootForPath(sourcePath, defaultFs) || sourcePath;");
-    expect(region, "the response must not choose the root").not.toMatch(
-      /const sourceGitRoot\s*=\s*\n?\s*created\.sourceGitRoot/,
-    );
-    // And a claim that disagrees with the local answer is refused outright.
-    expect(region).toContain("claims source");
-    expect(region).toContain("claimedSourceGitRoot: claimedGitRoot");
-  });
-
-  it("keeps the temporary create client alive through validation", () => {
-    // Validation asks this same client for its worktree list. Disposing right
-    // after `createWorktree` made that call reject every time — invisible for a
-    // linked worktree, which local git lists anyway, and fatal for a clone,
-    // which only the ACP list mentions. So creating one before any session
-    // existed for the project failed and left the clone on disk.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("const creator = await this.clientForWorktreeCreate(sourcePath);");
-    expect(start).toBeGreaterThan(-1);
-    const region = src.slice(start, src.indexOf("Create worktree failed", start));
-    const lastValidate = region.lastIndexOf("listAuthoritativeWorktreePaths");
-    const release = region.indexOf("await releaseCreator();");
-    const sessionStart = region.indexOf("await this.startSession(undefined, wtSession);");
-    expect(lastValidate).toBeGreaterThan(-1);
-    expect(release, "released after the last validation query").toBeGreaterThan(lastValidate);
-    // ...and BEFORE the persistent session starts. A temporary grok.exe still
-    // running holds the executable's lock on Windows, and the first session
-    // after an extension upgrade is when the silent CLI updater runs: it would
-    // fail, then record the version anyway, skipping the update for the whole
-    // release.
-    expect(sessionStart, "the new session starts after the creator is gone").toBeGreaterThan(release);
-    // Idempotent, so the belt in `finally` cannot double-dispose.
-    expect(region).toContain("if (creatorDisposed || !disposeAfter) return;");
-  });
-
-  it("refuses a path that already existed before the create", () => {
-    // "A worktree of this repo" is not "the worktree I just asked you to make".
-    // Every SIBLING passes the first test, so a response naming one would take
-    // over a checkout somebody else is working in — and Apply and Remove would
-    // then act on it.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("const creator = await this.clientForWorktreeCreate(sourcePath);");
-    const region = src.slice(start, src.indexOf("this.worktreeCache.push", start));
-    const snapshot = region.indexOf("const preExisting = await this.listAuthoritativeWorktreePaths");
-    const create = region.indexOf("await client.createWorktree");
-    expect(snapshot, "the snapshot must be taken BEFORE creating").toBeGreaterThan(-1);
-    expect(create).toBeGreaterThan(snapshot);
-    expect(region).toContain("preExisting.some((p) => pathsEqual(p, wtPath))");
-  });
-
-  it("correlates the completion event to the worktree it asked for", () => {
-    // Creation reuses whatever live client the project already has, so two
-    // creates on one client interleave their notifications. Taking the first
-    // terminal event let one create's completion release another's wait — and
-    // that other flow would then start in a checkout still being copied.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("private watchWorktreeCreate");
-    expect(start).toBeGreaterThan(-1);
-    const body = src.slice(start, src.indexOf("\n  private worktreeCreatesInFlight", start));
-    // The decision itself is pure and tested above; what this pins is that the
-    // watcher actually uses it, and feeds it the in-flight count that makes a
-    // pathless progress event attributable.
-    expect(body).toContain("worktreeStatusIsForCreate(e, {");
-    expect(body).toContain("soleCreateInFlight: this.worktreeCreatesInFlight.sole(client),");
-    // Events arriving before the RPC named the path must not be lost: a small
-    // repo finishes before the call resolves.
-    expect(body).toContain("// Replay what arrived before the path was known.");
-  });
-
-  it("waits on ONE long clock, never a short has-it-spoken-yet window", () => {
-    // A short silence window was tried and was worse than the problem it
-    // solved: a create-capable CLI whose first notification is slow, or whose
-    // copy simply takes longer, got classified as a build that never reports
-    // and admitted through the disk checks — which approve a half-copied
-    // checkout, because registration lands before the files do. It widened the
-    // unsafe window from "copies over two minutes" to "copies over five
-    // seconds".
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const watch = src.slice(src.indexOf("private watchWorktreeCreate"));
-    const body = watch.slice(0, watch.indexOf("\n  private worktreeCreatesInFlight"));
-    expect(body).toContain('finish(capable() ? "stalled" : "silent")');
-    expect(body, "no second, shorter clock").not.toContain("silenceMs");
-    // IDLE, not elapsed. A fixed deadline calls a copy stopped for taking
-    // long, which a big repository legitimately does — and the protocol emits
-    // progress while copying, so quiet is the signal, not duration.
-    expect(body).toContain("onActivity = arm;");
-    expect(body).toMatch(/const arm = \(\) => \{\s*clearTimeout\(idle\);/);
-    // ...but running OUT of it still means different things. A CLI that
-    // reported progress and then stopped is an unfinished copy and must be
-    // refused; one that never spoke predates the event and falls through to
-    // the disk checks, exactly as every release before this did.
-    const create = src.slice(src.indexOf("Creating git worktree"));
-    const region = create.slice(0, create.indexOf("this.worktreeCache.push"));
-    expect(region).toContain('if (outcome === "stalled")');
-    expect(region).toContain("never finished being created");
-    expect(region).toContain('if (outcome === "silent")');
-    expect(region).not.toMatch(/if \(outcome === "silent"\)[\s\S]{0,200}showErrorMessage/);
-  });
-
-  it("holds a stalled create's slot so a retry cannot misread its events", () => {
-    // A stalled create is one we STOPPED WAITING FOR, not one that ended — the
-    // CLI may still be copying. Releasing the slot would let the next create
-    // believe it is alone and trust pathless progress belonging to this one.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("private watchWorktreeCreate");
-    const body = src.slice(start, src.indexOf("\n  private worktreeCreatesInFlight", start));
-    expect(body).toContain('detach({ keepSlot: outcome === "stalled" });');
-    expect(body).toContain("releaseSlot({ keep: opts?.keepSlot });");
-    // ...and it cannot outlive the process it describes. The listener that
-    // guarantees that is registered when the slot is TAKEN, because `exit` is
-    // one-shot: registering it at the moment a stall decides to hold the slot —
-    // which is what this used to do — attaches to an event a CLI that crashed
-    // mid-copy has already emitted.
-    //
-    // That ordering is a lifetime, and a lifetime is the one thing this kind of
-    // source-text assertion cannot check. The real coverage is the
-    // WorktreeCreateSlots suite in test/worktree.test.ts; all this pins is that
-    // the watcher has not gone back to doing its own bookkeeping.
-    expect(body).toContain("const releaseSlot = this.worktreeCreatesInFlight.take(client);");
-    expect(body, "no hand-rolled listener or count in the watcher").not.toContain('"exit"');
-    expect(body).not.toContain("worktreeCreatesInFlight.set(");
-  });
-
-  it("a retry after a stall fails closed, because we know this CLI reports", () => {
-    // The interaction the retained slot creates: the retry cannot attribute
-    // its own pathless progress (two creates are counted, by design), so it
-    // would time out looking exactly like an old build — and fall through to
-    // the disk checks. But the retained slot exists BECAUSE this client
-    // reports, so "old build" is provably wrong there.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("private watchWorktreeCreate");
-    const body = src.slice(start, src.indexOf("\n  private worktreeCreatesInFlight", start));
-    expect(body).toContain("this.worktreeStatusCapableClients.add(client);");
-    expect(body).toContain("const capable = () => spoke || clientReportsStatus();");
-    expect(body).toContain('finish(capable() ? "stalled" : "silent")');
-  });
-
-  it("refuses a second worktree create while one is running", () => {
-    // The CLI's progress notifications carry no worktree path — only the
-    // terminal one does — so two overlapping creates on one reused client
-    // produce events that cannot be told apart. Serialising is the honest fix;
-    // correlating uncorrelatable events is not.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("async newWorktreeSession");
-    const body = src.slice(start, src.indexOf("private worktreeCreateInFlight", start));
-    expect(body).toContain("if (this.worktreeCreateInFlight) {");
-    expect(body).toContain("already being created");
-    // Released on every exit, or the feature dies after its first failure.
-    expect(body).toMatch(/finally \{\s*this\.worktreeCreateInFlight = false;/);
-  });
-
   it("a failed CLI update still counts as this extension version's one attempt", () => {
     // REVERSED DELIBERATELY (owner's call, PR #129). This used to assert the
     // opposite — a failed update must not count — because the likeliest failure
@@ -548,28 +333,5 @@ describe("worktree validation reads git first", () => {
     expect(body).toContain("{ timeout: 20_000 }");
   });
 
-  it("persists the worktree onto the session it created, not whatever is focused", () => {
-    // `startSession` awaits, and focus is free to move while it runs. Reading
-    // `this.focused` back afterwards wrote this worktree's name, path and
-    // source root onto some other conversation — and a cold restore later
-    // treats that saved binding as authoritative.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const create = src.slice(src.indexOf("Creating git worktree"));
-    const region = create.slice(0, create.indexOf("Worktree session ready"));
-    expect(region).toContain("await this.startSession(undefined, wtSession);");
-    expect(region).toContain("const id = wtSession.activeSessionId;");
-    expect(region, "the identifier must not be re-read from focus after the await").not.toMatch(
-      /const id = this\.focused\.activeSessionId/,
-    );
-  });
 
-  it("does not demand a clone marker from a worktree git already listed", () => {
-    // Linked worktrees have no marker BY DESIGN. Running the check on them
-    // logged "no clone provenance" for perfectly valid checkouts — which is
-    // exactly the alarming line the owner reported for a worktree that worked.
-    const src = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8");
-    const start = src.indexOf("private async listAuthoritativeWorktreePaths");
-    const body = src.slice(start, src.indexOf("\n  private ", start + 40));
-    expect(body).toContain("if (authorized.some((p) => pathsEqual(p, row.path))) continue;");
-  });
 });

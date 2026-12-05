@@ -76,7 +76,8 @@ describe("local repo scope", () => {
     // switch is skipped. Reading it as a failure would have made a caller
     // mint a blank conversation over a perfectly good one.
     expect(body).toMatch(/if \(this\.host\.canSwitchWorkspaceFolder\) return;/);
-    expect(body).toMatch(/this\.selectedRepoCwd = openedIn\.cwd;/);
+    // A worktree conversation follows its project, not the worktree folder.
+    expect(body).toMatch(/this\.selectedRepoCwd = openedIn;/);
   });
 
   it("offers Add project on the local frame only", () => {

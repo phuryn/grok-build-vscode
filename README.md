@@ -349,7 +349,7 @@ The green/red dot is an **unread badge** — it survives a VS Code restart and c
 <details>
 <summary><strong>Fork conversation</strong> — branch a thread without touching the original</summary>
 
-The conversation's ⋯ menu → *Continue in a new chat* copies the conversation into a **new session** named `(Fork) <the original's name>` and opens it — try a tangent or a different approach while the original stays **byte-for-byte unchanged** in your history. It branches the conversation, not your code: files on disk are untouched. On Grok, when the chat can move to a new worktree, it asks where: **Use this workspace** or **Use a new worktree**.
+The conversation's ⋯ menu → *Continue in a new chat* opens a new session named `(Fork) <the original's name>` with the earlier conversation as context. **Use this workspace** keeps the current checkout. In Coding mode with Worktrees enabled, **Continue in a new worktree** opens the conversation in an isolated checkout and lets you choose whether to move the project folder's uncommitted changes with it.
 
 On **Claude Code**, **Codex**, **Muse Code** and **Antigravity** you can also branch from a point. Hover a reply and click the branch icon beside copy to continue from there in a new chat, or hover one of your prompts and click the pencil to edit it in a new chat: the new chat stops just before that prompt, with its text in the message box. On your first prompt there is nothing before it, so the pencil opens a fresh chat on the same agent and model with that prompt in the message box. The other icons appear only around replies AFK Pilot saw finish, and they work once the running turn has finished. Grok keeps its own **Rewind** and **Edit**. On Muse Code these need a Muse Code CLI that offers forking. Antigravity cannot copy a conversation, so for all three ways of forking its new chat gets the turns before that point as text with your first message, up to 64,000 characters, and a notice says so. Your prompts and its replies come first, chosen as before when they do not all fit; the commands agy ran fill the room that is left, newest first: each with its exit code or how it ended, then the last 2,000 characters of its output. Commands a subagent ran, other tool output and images stay behind. DeepSeek cannot copy a conversation, so it does not offer them.
 
@@ -367,7 +367,15 @@ Hover a message you sent → **Rewind** (or **AFK Pilot: Rewind Conversation**),
 <details>
 <summary><strong>Worktree session</strong> — isolate code edits in a git worktree</summary>
 
-**AFK Pilot: New Worktree Session** (the conversation's ⋯ menu → *Continue in a new chat* → **Use a new worktree**, or the Command Palette) creates an isolated git worktree under `~/.grok/worktrees/` and opens a fresh session whose cwd is that checkout — so agent edits don't touch your main tree until you **Apply worktree**. **Remove worktree** deletes the isolated checkout. History rows for worktree sessions show a `WT <label>` badge and reopen with the correct cwd.
+In **Settings → General → Coding**, turn on **Worktrees**. In a new chat for a Git project, use **Where** to pick **Project folder** or **New worktree**. AFK Pilot remembers the choice per project. The **AFK Pilot: New Worktree Session** command and the worktree tip select **New worktree** in the composer. The first send creates the checkout for the selected agent.
+
+The new branch starts from the project's current HEAD and defaults to an `afk/` prefix. AFK Pilot copies ignored files matched by `.worktreeinclude` at the project root, or ignored `.env` and `.env.*` files when there is no include file. Settings shows the sizes of AFK Pilot's worktrees and lets you remove a folder while keeping its branch. Merge the branch using your Git tools.
+
+In VS Code, AFK Pilot opens the checkout in a separate window. Explorer and Source Control show the checkout, and the status bar shows its branch. On desktop, **Changes** follows the conversation's checkout and shows its current branch.
+
+**VS Code Workspace Trust.** With default trust settings, a new checkout opens in **Restricted Mode**, which disables AFK Pilot. In the new window, click **Manage** in the Restricted Mode banner, then **Trust**. AFK Pilot activates and starts the conversation without a reload. The original window waits up to 60 seconds for the handoff and keeps the first message if the new window never accepts it. To trust future worktrees together, open **Manage Workspace Trust**, choose **Add Folder**, and add `~/.afk-pilot/worktrees` (`%USERPROFILE%\.afk-pilot\worktrees` on Windows).
+
+Worktree conversations appear under their project in history and reopen in their checkout. If the folder is missing, you can recreate it from the branch if it still exists, or continue in the project folder. Start worktrees in VS Code or on desktop. Linked devices can continue existing worktree conversations. Older Grok worktree conversations still reopen and have their original **Apply Worktree** and **Remove Worktree** actions.
 
 </details>
 

@@ -121,10 +121,10 @@ describe("app purpose + session menu (DOM)", () => {
       sessionId: "active",
     });
     // No destination popup — gear closes without a "Where?" panel.
-    expect(gearText(h)).not.toContain("Use a new worktree");
+    expect(gearText(h)).not.toContain("Continue in a new worktree");
   });
 
-  it("Coding offers worktree destination; workspace is default", async () => {
+  it("Coding offers an advertised worktree destination and keeps workspace first", async () => {
     const h = bootWebview({ ready: true, vscode: true });
     dispatch(h.window, {
       type: "initialState",
@@ -142,11 +142,14 @@ describe("app purpose + session menu (DOM)", () => {
       appPurpose: "coding",
       capabilities: {},
     });
+    dispatch(h.window, { type: "sessionName", sessionId: "active", name: "Active", cwd: "/w" });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "active",
+      canChoose: false, canContinue: true, managed: false, where: "project" });
     click(h.window, findSessionMenuItem(h, /Continue in a new chat/)!);
     await Promise.resolve();
     // Popup appears with both destinations.
     expect(gearText(h)).toContain("Use this workspace");
-    expect(gearText(h)).toContain("Use a new worktree");
+    expect(gearText(h)).toContain("Continue in a new worktree");
     // Workspace is focused default — click it forks.
     click(h.window, findGearItem(h, /Use this workspace/)!);
     await Promise.resolve();
@@ -156,7 +159,7 @@ describe("app purpose + session menu (DOM)", () => {
     });
   });
 
-  it("Coding → worktree destination posts newWorktreeSession", async () => {
+  it("routes Grok's worktree destination through the managed preview", async () => {
     const h = bootWebview({ ready: true, vscode: true });
     dispatch(h.window, {
       type: "initialState",
@@ -174,13 +177,15 @@ describe("app purpose + session menu (DOM)", () => {
       appPurpose: "coding",
       capabilities: {},
     });
+    dispatch(h.window, { type: "sessionName", sessionId: "active", name: "Active", cwd: "/w" });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "active",
+      canChoose: false, canContinue: true, managed: false, where: "project" });
     click(h.window, findSessionMenuItem(h, /Continue in a new chat/)!);
     await Promise.resolve();
-    click(h.window, findGearItem(h, /Use a new worktree/)!);
+    click(h.window, findGearItem(h, /Continue in a new worktree/)!);
     await Promise.resolve();
-    expect(h.posted.find((m) => m.type === "newWorktreeSession")).toEqual({
-      type: "newWorktreeSession",
-    });
+    expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "preview", sessionId: "active" });
+    expect(h.posted.some(m => m.type === "newWorktreeSession")).toBe(false);
   });
 
   // The host runs worktree apply/remove against ITS focused session and creates
@@ -207,13 +212,14 @@ describe("app purpose + session menu (DOM)", () => {
       appPurpose: "coding",
       capabilities: {},
     });
-    dispatch(h.window, { type: "worktreeSupported", value: true } as never);
     dispatch(h.window, { type: "sessionName", sessionId: "active", name: "Active", cwd: "/w" });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "active",
+      canChoose: false, canContinue: true, managed: false, where: "project" });
     click(h.window, findSessionMenuItem(h, /Continue in a new chat/)!);
     await Promise.resolve();
     // With only one destination the picker is skipped entirely and the fork
     // goes straight through — which is the desired remote behaviour.
-    expect(findGearItem(h, /Use a new worktree/)).toBeFalsy();
+    expect(findGearItem(h, /Continue in a new worktree/)).toBeFalsy();
     expect(h.posted.find((m) => m.type === "newWorktreeSession")).toBeFalsy();
   });
 
