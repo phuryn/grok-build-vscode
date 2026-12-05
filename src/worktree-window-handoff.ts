@@ -19,7 +19,7 @@ export type WorktreeWindowHandoff =
 
 const PREFIX = ".window-handoff-";
 const FILE = /^\.window-handoff-[a-f0-9-]{36}\.json$/;
-const OPEN_TIMEOUT_MS = 60_000;
+const OPEN_TIMEOUT_MS = 5 * 60_000;
 
 type HandoffResult = "started" | "draft" | "failed";
 export interface ClaimedWorktreeWindowHandoff {

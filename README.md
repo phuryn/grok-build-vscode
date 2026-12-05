@@ -373,7 +373,9 @@ The new branch starts from the project's current HEAD and defaults to an `afk/` 
 
 In VS Code, AFK Pilot opens the checkout in a separate window. Explorer and Source Control show the checkout, and the status bar shows its branch. On desktop, **Changes** follows the conversation's checkout and shows its current branch.
 
-**VS Code Workspace Trust.** With default trust settings, a new checkout opens in **Restricted Mode**, which disables AFK Pilot. In the new window, click **Manage** in the Restricted Mode banner, then **Trust**. AFK Pilot activates and starts the conversation without a reload. The original window waits up to 60 seconds for the handoff and keeps the first message if the new window never accepts it. To trust future worktrees together, open **Manage Workspace Trust**, choose **Add Folder**, and add `~/.afk-pilot/worktrees` (`%USERPROFILE%\.afk-pilot\worktrees` on Windows).
+**VS Code Workspace Trust.** With default trust settings, a new checkout opens in **Restricted Mode**, which disables AFK Pilot. In the new window, click **Manage** in the Restricted Mode banner, then **Trust**. AFK Pilot activates and starts the conversation without a reload. The original window waits up to five minutes and keeps the first message if the new window never accepts it.
+
+To trust future worktrees together, click **Trust the worktrees folder** under **Worktrees** in Coding settings. AFK Pilot copies the folder path and opens **Manage Workspace Trust**. Click **Add Folder** and paste the copied path.
 
 Worktree conversations appear under their project in history and reopen in their checkout. If the folder is missing, you can recreate it from the branch if it still exists, or continue in the project folder. Start worktrees in VS Code or on desktop. Linked devices can continue existing worktree conversations. Older Grok worktree conversations still reopen and have their original **Apply Worktree** and **Remove Worktree** actions.
 

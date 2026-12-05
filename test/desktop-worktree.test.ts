@@ -233,7 +233,8 @@ describe("VS Code managed worktree routing", () => {
     sidebar.postChips = vi.fn();
     const sending = sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Original draft" }, "local");
     await opening;
-    expect(messages).toContainEqual({ type: "desktopWorktreeState", state: "starting", sessionId: "source", cancellable: true });
+    expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", state: "starting", sessionId: "source",
+      cancellable: true, waitingForWindow: true });
     await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "cancel", sessionId: "source" }, "local");
     await sending;
     const done = { type: "desktopWorktreeState", state: "done", sessionId: "source" };
@@ -246,6 +247,26 @@ describe("VS Code managed worktree routing", () => {
     }
     expect(sidebar.focused).toBe(source);
     expect(await takeWorktreeWindowHandoff(cwd)).toBeUndefined();
+  });
+
+  it("returns an unclaimed VS Code first send to the composer with the trust explanation", async () => {
+    const { sidebar, source, cwd, worktree, messages } = await desktop();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const open = vi.fn(async () => { clock.mockReturnValue(now + 5 * 60_000); });
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: open };
+    try {
+      await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Original draft" }, "local");
+      expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", state: "failed", sessionId: "source",
+        text: "AFK Pilot didn't start in the new window, so your message is back here. If that window is in Restricted Mode, trust its folder, then send again." });
+      expect(open).toHaveBeenCalledWith(cwd);
+      expect(sidebar.focused).toBe(source);
+      expect(sidebar.handleSend).not.toHaveBeenCalled();
+      expect(sidebar.managedWorktrees.remove).toHaveBeenCalledWith(worktree.id);
+      expect(await takeWorktreeWindowHandoff(cwd)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("opens Grok's continuation in the new window with its transcript and leaves the original open", async () => {

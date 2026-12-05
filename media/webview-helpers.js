@@ -181,7 +181,7 @@
     "remoteStatus", "remoteHandoff", "showRemoteHandoff", "hostReachable", "hostLink", "deskAlerts",
   ];
   const WEBVIEW_MESSAGE_TYPES = [
-    "listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree",
+    "listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust",
     "desktopWorktree",
     "setMuseSetting",
     "addToProjects", "answerProjectPrompt",

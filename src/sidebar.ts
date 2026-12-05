@@ -1234,6 +1234,7 @@ export class GrokSidebar {
   private worktreeWindowWatcher?: fs.FSWatcher;
   private worktreeWindowReading = false;
   private managedWorktreeSettingsRevision = 0;
+  private worktreeTrustStatus?: "copied" | "failed";
   private readonly desktopWorktreeCreates = new WeakMap<Session, AbortController>();
   private readonly desktopWorktreeOptionsShown = new WeakSet<Session>();
   private readonly desktopWorktreePreviews = new WeakMap<Session, { root: string; status: string }>();
@@ -1257,6 +1258,7 @@ export class GrokSidebar {
     "listManagedWorktrees",
     "setManagedWorktrees",
     "removeManagedWorktree",
+    "openWorktreeTrust",
     "setExpandCommandOutputs",
     "setSteerByDefault",
     "setPromptNav",
@@ -14957,6 +14959,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "listManagedWorktrees":
       case "setManagedWorktrees":
       case "removeManagedWorktree":
+      case "openWorktreeTrust":
         if (origin === "local" && !isCloudEnvironment() && this.appPurpose() === "coding") {
           await this.onManagedWorktreeSettings(msg);
         }
@@ -21907,7 +21910,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private async sendWorktreeWindowHandoff(cwd: string, handoff: WorktreeWindowHandoff, signal?: AbortSignal) {
     const result = await publishWorktreeWindowHandoff(cwd, handoff, () => this.host.openWorktreeWindow!(cwd), { signal });
     if (result === "unclaimed") {
-      throw new Error(this.l10n("AFK Pilot did not open in the worktree window."));
+      throw new Error(handoff.kind === "start"
+        ? this.l10n("AFK Pilot didn't start in the new window, so your message is back here. If that window is in Restricted Mode, trust its folder, then send again.")
+        : this.l10n("AFK Pilot didn't start in the new window. If that window is in Restricted Mode, trust its folder, then try again."));
     }
     if (result === "failed") throw new Error(this.l10n("The new chat did not start."));
     return result;
@@ -22198,6 +22203,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const handoff: WorktreeWindowHandoff = msg.action === "send"
           ? { ...options, kind: "start", text: msg.text, chips, mode: isModeId(mode) ? mode : undefined }
           : { ...options, kind: "continue", continuation: continuation! };
+        post({ type: "desktopWorktreeState", sessionId: id, state: "starting", cancellable: true, waitingForWindow: true });
         const result = await this.sendWorktreeWindowHandoff(created.cwd, handoff, controller.signal);
         if (result === "cancelled") return;
         started = true;
@@ -22352,7 +22358,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private async refreshManagedWorktreeSettings(): Promise<void> {
     const revision = ++this.managedWorktreeSettingsRevision;
-    const base = { type: "managedWorktreeSettings", ...this.managedWorktreePreferences() } as const;
+    const base: Extract<HostMsg, { type: "managedWorktreeSettings" }> = {
+      type: "managedWorktreeSettings", ...this.managedWorktreePreferences(),
+    };
+    if (this.host.openWorktreeTrust) base.workspaceTrust = this.worktreeTrustStatus ?? "available";
     const post = (message: Extract<HostMsg, { type: "managedWorktreeSettings" }>) => {
       if (revision !== this.managedWorktreeSettingsRevision) return;
       this.postLocal(message);
@@ -22371,10 +22380,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async onManagedWorktreeSettings(msg: Extract<WebviewMsg, {
-    type: "listManagedWorktrees" | "setManagedWorktrees" | "removeManagedWorktree";
+    type: "listManagedWorktrees" | "setManagedWorktrees" | "removeManagedWorktree" | "openWorktreeTrust";
   }>): Promise<void> {
     const prefs = this.managedWorktreePreferences();
-    if (msg.type === "setManagedWorktrees") {
+    if (msg.type === "openWorktreeTrust") {
+      if (!prefs.enabled || !this.host.openWorktreeTrust) return;
+      try {
+        const root = path.resolve(this.managedWorktreeRoot);
+        await fs.promises.mkdir(root, { recursive: true, mode: 0o700 });
+        await this.host.openWorktreeTrust(root);
+        this.worktreeTrustStatus = "copied";
+      } catch (error) {
+        this.worktreeTrustStatus = "failed";
+        this.host.appendLine(`[worktrees] workspace trust: ${errorDetail(error)}`);
+      }
+    } else if (msg.type === "setManagedWorktrees") {
       if (msg.key === "enabled" && typeof msg.value === "boolean") {
         await this.state.update("grok.managedWorktrees", { ...prefs, enabled: msg.value });
       } else if (msg.key === "branchPrefix" && prefs.enabled) {

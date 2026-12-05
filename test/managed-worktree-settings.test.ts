@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { GrokSidebar } from "../src/sidebar";
+import { createVsCodeHost } from "../src/vscode-host";
 import type { HostMsg } from "../src/protocol";
+
+const vscode = vi.hoisted(() => ({ writeText: vi.fn(), executeCommand: vi.fn() }));
+vi.mock("vscode", () => ({
+  env: { clipboard: { writeText: vscode.writeText } },
+  commands: { getCommands: async () => [], executeCommand: vscode.executeCommand },
+}));
 
 function settingsHost() {
   const sidebar = Object.create(GrokSidebar.prototype) as any;
@@ -62,5 +71,51 @@ describe("worktree settings host routing", () => {
     expect(inUse("/worktree")).toBe(true);
     expect(inUse("/other")).toBe(false);
     expect(desk.at(-1)).toMatchObject({ type: "managedWorktreeSettings", entries: [] });
+  });
+
+  it("creates and copies the managed root before opening Workspace Trust from VS Code Settings", async () => {
+    const { sidebar, state, desk, editor } = settingsHost();
+    const dir = await fs.mkdtemp(path.join(process.cwd(), ".worktree-trust-test-"));
+    const root = path.join(dir, ".afk-pilot", "worktrees");
+    sidebar.managedWorktreeRoot = root;
+    sidebar.host = createVsCodeHost({ appendLine: vi.fn() } as Parameters<typeof createVsCodeHost>[0]);
+    const request = { type: "openWorktreeTrust", path: path.join(dir, "another-folder") };
+    vscode.writeText.mockImplementation(async (copied: string) => {
+      expect(copied).toBe(root);
+      expect((await fs.stat(copied)).isDirectory()).toBe(true);
+    });
+    try {
+      await sidebar.onSettingsPanelMessage(request);
+      state.set("grok.appPurpose", "coding");
+      await sidebar.onSettingsPanelMessage(request);
+      state.set("grok.managedWorktrees", { enabled: true, branchPrefix: "afk/" });
+      await sidebar.onAdmittedMessage(request, "remote");
+      expect(vscode.writeText).not.toHaveBeenCalled();
+      expect(vscode.executeCommand).not.toHaveBeenCalled();
+      await expect(fs.stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+
+      await sidebar.onSettingsPanelMessage({ type: "listManagedWorktrees" });
+      expect(editor.at(-1)).toMatchObject({ workspaceTrust: "available" });
+      await sidebar.onSettingsPanelMessage(request);
+      expect(vscode.writeText).toHaveBeenCalledOnce();
+      expect(vscode.writeText).toHaveBeenCalledWith(root);
+      expect(vscode.executeCommand).toHaveBeenCalledOnce();
+      expect(vscode.executeCommand).toHaveBeenCalledWith("workbench.trust.manage");
+      expect(vscode.writeText.mock.invocationCallOrder[0]).toBeLessThan(vscode.executeCommand.mock.invocationCallOrder[0]);
+      expect(editor.at(-1)).toMatchObject({ workspaceTrust: "copied" });
+      expect(desk.at(-1)).toEqual(editor.at(-1));
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores the trust request on desktop", async () => {
+    const { sidebar, state, desk, editor } = settingsHost();
+    state.set("grok.appPurpose", "coding");
+    state.set("grok.managedWorktrees", { enabled: true, branchPrefix: "afk/" });
+    sidebar.host.canSwitchWorkspaceFolder = true;
+    await sidebar.onAdmittedMessage({ type: "openWorktreeTrust" }, "local");
+    expect(desk).toEqual([]);
+    expect(editor).toEqual([]);
   });
 });

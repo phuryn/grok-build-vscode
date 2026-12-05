@@ -56,6 +56,35 @@ describe("worktree window handoff", () => {
     expect(await takeWorktreeWindowHandoff(cwd)).toBeUndefined();
   });
 
+  it.each([
+    [61_000, "started"],
+    [5 * 60_000, "unclaimed"],
+  ] as const)("applies the five-minute deadline when the window claims after %d ms", async (elapsed, expected) => {
+    const cwd = await checkout();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    let deadline: number | undefined;
+    let claimed: boolean | undefined;
+    try {
+      const start: WorktreeWindowHandoff = { kind: "start", project: cwd, provider: "grok", text: "First prompt", chips: [] };
+      const result = await publishWorktreeWindowHandoff(cwd, start, async () => {
+        const wrapper = path.dirname(cwd);
+        const file = (await fs.readdir(wrapper)).find(name => name.endsWith(".json"))!;
+        deadline = JSON.parse(await fs.readFile(path.join(wrapper, file), "utf8")).expires;
+        clock.mockReturnValue(now + elapsed);
+        const request = await takeWorktreeWindowHandoff(cwd);
+        claimed = !!request;
+        await request?.complete("started");
+      });
+      expect(deadline).toBe(now + 5 * 60_000);
+      expect(result).toBe(expected);
+      expect(claimed).toBe(expected === "started");
+      expect(await hasWorktreeWindowHandoff(cwd)).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("distinguishes restoring a draft in the new window from starting the agent", async () => {
     const cwd = await checkout();
     const start: WorktreeWindowHandoff = { kind: "start", project: cwd, provider: "grok", text: "Try again", chips: [] };

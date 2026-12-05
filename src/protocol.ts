@@ -607,11 +607,12 @@ export type HostMsg =
   | { type: "showThinking"; value: boolean }
   /** Live update of the global app-purpose preference (Knowledge work / Coding). */
   | { type: "appPurpose"; value: "knowledge" | "coding" }
-  | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[]; error?: string }
+  | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[];
+      error?: string; workspaceTrust?: "available" | "copied" | "failed" }
   | ({ type: "desktopWorktreeState"; sessionId: string } & (
       | { state: "options"; canChoose: boolean; canContinue: boolean; where: "project" | "worktree"; managed: boolean }
       | { state: "preparing" | "checkingOut" | "copyingFiles" }
-      | { state: "starting"; cancellable?: true }
+      | { state: "starting"; cancellable?: true; waitingForWindow?: true }
       | { state: "done"; sent?: true; windowStatus?: string }
       | { state: "files"; files: string[] }
       | { state: "missing"; canRecreate: boolean }
@@ -1354,6 +1355,7 @@ export type WebviewMsg =
   | { type: "setManagedWorktrees"; key: "enabled"; value: boolean }
   | { type: "setManagedWorktrees"; key: "branchPrefix"; value: string }
   | { type: "removeManagedWorktree"; id: string }
+  | { type: "openWorktreeTrust" }
   | ({ type: "desktopWorktree"; sessionId: string } & (
       | { action: "where"; where: "project" | "worktree" }
       | { action: "send"; text: string; chips?: FileChip[] }
@@ -1756,7 +1758,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   remoteVoiceStop: true, queueSend: true, dequeueSend: true, clearQueuedSends: true,
   steerSend: true, turnFeedback: true, forkSession: true, forkAtReply: true,
   newWorktreeSession: true, applyWorktree: true, removeWorktree: true,
-  listManagedWorktrees: true, setManagedWorktrees: true, removeManagedWorktree: true,
+  listManagedWorktrees: true, setManagedWorktrees: true, removeManagedWorktree: true, openWorktreeTrust: true,
   desktopWorktree: true,
   rewindSession: true, editLastMessage: true, uiConfirmAnswer: true, workflowControl: true,
   stopDelegatedWork: true,

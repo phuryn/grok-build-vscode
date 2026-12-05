@@ -84,10 +84,24 @@ it("uses the same chip in VS Code and clears the draft only after the handoff", 
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "send", sessionId: "chat", text: "First prompt" });
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "starting" });
   expect(input.value).toBe("First prompt");
-  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "starting", cancellable: true });
-  click(h.window, h.doc.querySelector(".session-context-banner button")!);
+  expect(h.doc.querySelector(".session-context-banner")?.textContent).toBe("Starting in the worktree…");
+  const waiting = { type: "desktopWorktreeState", sessionId: "chat", state: "starting", cancellable: true, waitingForWindow: true };
+  dispatch(h.window, waiting);
+  const banner = h.doc.querySelector(".session-context-banner")!;
+  expect(banner.querySelector('[role="status"]')?.textContent).toBe(
+    "Waiting for the new window. If VS Code shows Restricted Mode there, click Manage, then Trust.",
+  );
+  click(h.window, banner.querySelector("button")!);
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "cancel", sessionId: "chat" });
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done" });
+  expect(input.value).toBe("First prompt");
+  expect(input.readOnly).toBe(false);
+  click(h.window, h.doc.querySelector("#send-btn")!);
+  dispatch(h.window, waiting);
+  const timeout = "AFK Pilot didn't start in the new window, so your message is back here. If that window is in Restricted Mode, trust its folder, then send again.";
+  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "failed", text: timeout });
+  expect(h.doc.querySelector(".msg.error")?.textContent).toBe(timeout);
+  expect(h.doc.querySelector(".session-context-banner")).toBeNull();
   expect(input.value).toBe("First prompt");
   expect(input.readOnly).toBe(false);
   click(h.window, h.doc.querySelector("#send-btn")!);

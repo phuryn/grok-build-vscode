@@ -130,7 +130,7 @@ describe("managed worktree settings", () => {
 
   it("requests Settings on desktop and shows the three rows only when enabled in Coding", () => {
     const h = bootWebview({ beforeScripts(w) { (w as any).grokDesktopShell = true; } });
-    seedChat(h);
+    seedChat(h, { capabilities: { relocateView: false, showOutput: false } });
     openSettings(h);
     expect(h.posted).toContainEqual({ type: "listManagedWorktrees" });
     expect(h.doc.querySelector(selector("worktreesEnabled"))).toBeNull();
@@ -142,7 +142,8 @@ describe("managed worktree settings", () => {
     expect(h.doc.querySelector(selector("managedWorktreeList"))).toBeNull();
     click(h.window, toggle());
     expect(h.posted).toContainEqual({ type: "setManagedWorktrees", key: "enabled", value: true });
-    dispatch(h.window, on);
+    dispatch(h.window, { ...on, workspaceTrust: "available" });
+    expect(h.doc.querySelector(selector("worktreeTrust"))).toBeNull();
     const prefix = h.doc.querySelector(selector("worktreeBranchPrefix") + " input") as HTMLInputElement;
     expect(prefix.value).toBe("afk/");
     prefix.value = "trial/";
@@ -181,12 +182,47 @@ describe("managed worktree settings", () => {
     surface.dispose();
   });
 
+  it("shows Workspace Trust beneath the enabled Worktrees switch on a capable VS Code host", () => {
+    const window = new Window({ url: "https://localhost/" });
+    (window as any).eval(settingsSrc);
+    const root = window.document.createElement("div");
+    window.document.body.append(root);
+    const posted: unknown[] = [];
+    const surface = (window as any).GrokSettings.mount(root, {
+      snapshot: { appPurpose: "coding" },
+      standalone: true,
+      post: (msg: unknown) => posted.push(msg),
+    });
+    const row = () => root.querySelector(selector("worktreeTrust"));
+    surface.update({ managedWorktreeSettings: on });
+    expect(row()).toBeNull();
+    surface.update({ managedWorktreeSettings: { ...off, workspaceTrust: "available" } });
+    expect(row()).toBeNull();
+    surface.update({ managedWorktreeSettings: { ...on, workspaceTrust: "available" } });
+    expect(row()?.previousElementSibling?.getAttribute("data-id")).toBe("worktreesEnabled");
+    expect(row()?.querySelector(".settings-row-desc")?.textContent).toContain("Trust the worktrees folder once");
+    const button = row()?.querySelector("button");
+    expect(button?.textContent).toBe("Trust the worktrees folder");
+    button!.click();
+    expect(posted).toContainEqual({ type: "openWorktreeTrust" });
+    surface.update({ managedWorktreeSettings: { ...on, workspaceTrust: "copied" } });
+    expect(row()?.querySelector(".settings-row-desc")?.textContent).toBe(
+      "Worktrees folder path copied. Click Add Folder in Manage Workspace Trust and paste it.",
+    );
+    surface.update({ managedWorktreeSettings: { ...on, workspaceTrust: "failed" } });
+    expect(row()?.querySelector(".settings-row-desc")?.textContent).toBe("Could not open Workspace Trust. Try again.");
+    surface.update({ appPurpose: "knowledge" });
+    expect(row()).toBeNull();
+    surface.dispose();
+  });
+
   it("does not request or expose worktree settings from a remote", () => {
     const h = bootWebview({ remote: true });
     seedChat(h);
-    dispatch(h.window, on);
+    dispatch(h.window, { ...on, workspaceTrust: "available" });
     openSettings(h);
     expect(h.doc.querySelector(selector("worktreesEnabled"))).toBeNull();
+    expect(h.doc.querySelector(selector("worktreeTrust"))).toBeNull();
     expect(h.posted).not.toContainEqual({ type: "listManagedWorktrees" });
   });
 });

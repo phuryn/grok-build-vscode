@@ -317,6 +317,8 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       return null;
     case "removeManagedWorktree":
       return isManagedWorktreeId(raw.id) ? { type: "removeManagedWorktree", id: raw.id } : null;
+    case "openWorktreeTrust":
+      return { type: "openWorktreeTrust" };
     case "desktopWorktree":
       if (!isString(raw.sessionId) || !raw.sessionId) return null;
       switch (raw.action) {

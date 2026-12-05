@@ -44,12 +44,14 @@ it("validates the desk worktree messages before dispatch", () => {
     { type: "setManagedWorktrees", key: "enabled", value: false },
     { type: "setManagedWorktrees", key: "branchPrefix", value: "team/" },
     { type: "removeManagedWorktree", id: "b".repeat(32) },
+    { type: "openWorktreeTrust" },
   ];
   for (const request of requests) expect(parseWebviewMsg(request)).toEqual(request);
   expect(parseWebviewMsg({ type: "setManagedWorktrees", key: "enabled", value: "true" })).toBeNull();
   expect(parseWebviewMsg({ type: "setManagedWorktrees", key: "branchPrefix", value: false })).toBeNull();
   expect(parseWebviewMsg({ type: "setManagedWorktrees", key: "other", value: false })).toBeNull();
   expect(parseWebviewMsg({ type: "removeManagedWorktree", id: "../project" })).toBeNull();
+  expect(parseWebviewMsg({ type: "openWorktreeTrust", path: "/elsewhere" })).toEqual({ type: "openWorktreeTrust" });
   expect(parseWebviewMsg({ type: "newWorktreeSession" })).toEqual({ type: "newWorktreeSession" });
 });
 

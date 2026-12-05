@@ -42,13 +42,13 @@ describe("remote-policy classification tables", () => {
     expect(allowFromRemote("resumeSession", "view")).toBe(true);
   });
   it("keeps all managed worktree settings requests and replies on the desk", () => {
-    for (const type of ["listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree"] as const) {
+    for (const type of ["listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust"] as const) {
       expect(INBOUND_DISPOSITION[type]).toBe("host-local");
       expect(allowFromRemote(type, "full")).toBe(false);
       expect(allowFromRemote(type, "full", { isCloud: true })).toBe(false);
       expect(remoteRequiresBoundSession(type)).toBe(false);
     }
-    const frame: HostMsg = { type: "managedWorktreeSettings", enabled: true, branchPrefix: "afk/", entries: [] };
+    const frame: HostMsg = { type: "managedWorktreeSettings", enabled: true, branchPrefix: "afk/", entries: [], workspaceTrust: "copied" };
     expect(OUTBOUND_DISPOSITION[frame.type]).toBe("host-local");
     expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
     expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();

@@ -809,6 +809,25 @@
       message: (value) => ({ type: "setManagedWorktrees", key: "enabled", value }),
     },
     {
+      id: "worktreeTrust",
+      category: "general",
+      section: "coding",
+      title: "",
+      kind: "action",
+      hostLocal: true,
+      visible: (s, env) => worktreesEnabled(s) && !env?.isDesktop && !!s.managedWorktreeSettings.workspaceTrust,
+      describe: (s) => {
+        switch (s.managedWorktreeSettings.workspaceTrust) {
+          case "copied": return l10n("Worktrees folder path copied. Click Add Folder in Manage Workspace Trust and paste it.");
+          case "failed": return l10n("Could not open Workspace Trust. Try again.");
+          default: return l10n("VS Code asks you to trust new worktree folders. Trust the worktrees folder once to skip those prompts.");
+        }
+      },
+      actionLabel: l10n("Trust the worktrees folder"),
+      keepOpen: true,
+      message: () => ({ type: "openWorktreeTrust" }),
+    },
+    {
       id: "worktreeBranchPrefix",
       category: "general",
       section: "coding",

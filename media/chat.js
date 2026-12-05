@@ -4709,7 +4709,11 @@
       renderWhereChip();
     } else {
       const text = msg.state === "copyingFiles" ? l10n("Copying worktree files…")
-        : msg.state === "starting" ? l10n("Starting in the worktree…") : l10n("Creating worktree…");
+        : msg.state === "starting"
+          ? (msg.waitingForWindow
+            ? l10n("Waiting for the new window. If VS Code shows Restricted Mode there, click Manage, then Trust.")
+            : l10n("Starting in the worktree…"))
+          : l10n("Creating worktree…");
       const cancel = (event) => {
         event.currentTarget.disabled = true;
         vscode.postMessage({ type: "desktopWorktree", action: "cancel", sessionId: msg.sessionId });

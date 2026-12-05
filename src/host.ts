@@ -725,6 +725,8 @@ export interface Host {
   revealChatView(): Thenable<void>;
   /** VS Code opens a managed checkout in its own workspace window. */
   openWorktreeWindow?(cwd: string): Thenable<void>;
+  /** Copy the managed worktrees folder and open VS Code's Workspace Trust editor. */
+  openWorktreeTrust?(root: string): Thenable<void>;
 
   // ── Watchers / providers ───────────────────────────────────────────────
   onDidChangeConfiguration(
