@@ -611,7 +611,7 @@ export type HostMsg =
   | ({ type: "desktopWorktreeState"; sessionId: string } & (
       | { state: "options"; canChoose: boolean; canContinue: boolean; where: "project" | "worktree"; managed: boolean }
       | { state: "preparing" | "checkingOut" | "copyingFiles" | "starting" }
-      | { state: "done"; sent?: true }
+      | { state: "done"; sent?: true; windowStatus?: string }
       | { state: "files"; files: string[] }
       | { state: "missing"; canRecreate: boolean }
       | { state: "failed"; text: string }

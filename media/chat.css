@@ -4574,6 +4574,8 @@ textarea#input {
   font-size: 12px;
   font-weight: 500;
 }
+#where-btn.model-chip { flex: none; }
+#where-btn svg { flex: none; }
 /* "Add <folder> to Projects?" above the message box (renderProjectPrompt). */
 .project-prompt {
   display: flex;
@@ -4631,7 +4633,7 @@ textarea#input {
   .model-chip-effort { display: none; }
 }
 @container composer-card (max-width: 430px) {
-  #mode-btn .btn-label { display: none; }
+  #mode-btn .btn-label, #where-btn .btn-label { display: none; }
 }
 @container composer-card (max-width: 300px) {
   .model-chip-name { max-width: 66px; }
@@ -4646,6 +4648,12 @@ textarea#input {
    left to spend than the figure itself. */
 @container composer-card (max-width: 224px) {
   .context-donut #donut-label { display: none; }
+}
+/* The Where chip exists only before a new conversation's first message, when
+   the context figure can only read 0K. So at the narrow rungs it spends that
+   figure, not the model name, which is still worth choosing before the send. */
+@container composer-card (max-width: 300px) {
+  .toolbar-left:has(> #where-btn:not([hidden])) #donut-label { display: none; }
 }
 /* At 250px the chip is down to a name stub, and the effort bars (~16px)
    would squeeze it to nothing. The name outranks the effort (#172), so the

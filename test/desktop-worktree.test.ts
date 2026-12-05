@@ -7,6 +7,7 @@ import { Session } from "../src/session";
 import { pathsEqual } from "../src/worktree";
 import { saveWorktreeTranscript } from "../src/provider-continuation";
 import type { HostMsg } from "../src/protocol";
+import { publishWorktreeWindowHandoff, takeWorktreeWindowHandoff } from "../src/worktree-window-handoff";
 
 const scratch: string[] = [];
 afterEach(async () => {
@@ -94,8 +95,10 @@ describe("desktop managed worktree routing", () => {
     expect(sidebar.setMode.mock.invocationCallOrder[0]).toBeLessThan(sidebar.handleSend.mock.invocationCallOrder[0]);
   });
 
-  it("cancels the creator and leaves the original composer bound", async () => {
+  it.each([false, true])("cancels the creator and leaves the original composer bound (VS Code: %s)", async (vscode) => {
     const { sidebar, source, messages } = await desktop();
+    const open = vi.fn();
+    if (vscode) sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: open };
     let begin!: () => void;
     const creating = new Promise<void>(resolve => { begin = resolve; });
     sidebar.managedWorktrees.create.mockImplementation(async (_project, _title, _prefix, { signal }) => {
@@ -108,6 +111,7 @@ describe("desktop managed worktree routing", () => {
     await sending;
     expect(sidebar.startSession).not.toHaveBeenCalled();
     expect(sidebar.handleSend).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
     expect(sidebar.focused).toBe(source);
     expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", state: "done", sessionId: "source" });
   });
@@ -173,5 +177,94 @@ describe("desktop managed worktree routing", () => {
     expect(handoff.prompt).toContain("the project folder");
     expect(await fs.readFile(handoff.file, "utf8")).toContain("Remember the earlier request");
     expect(sidebar.managedWorktrees.recreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("VS Code managed worktree routing", () => {
+  it.each(INTERNAL_PROVIDERS)("hands off %s and keeps the original session in the project", async (provider) => {
+    const { sidebar, source, project, cwd, worktree, messages } = await desktop();
+    source.provider = provider;
+    sidebar.postChips = vi.fn();
+    sidebar.displayMode = () => "plan";
+    source.client = { sessionId: "source", currentModelId: "chosen-model" } as Session["client"];
+    const open = vi.fn(async () => {
+      const request = await takeWorktreeWindowHandoff(cwd);
+      expect(request?.handoff).toMatchObject({
+        kind: "start", project, provider, mode: "plan", modelId: "chosen-model", text: "Task",
+      });
+      await request!.complete("started");
+    });
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: open };
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "where", sessionId: "source", where: "worktree" }, "local");
+    expect(messages.at(-1)).toMatchObject({ state: "options", canChoose: true, where: "worktree" });
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Task" }, "local");
+    expect(open).toHaveBeenCalledWith(cwd);
+    expect(sidebar.startSession).not.toHaveBeenCalled();
+    expect(sidebar.handleSend).not.toHaveBeenCalled();
+    expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalledWith(worktree.id);
+    expect(sidebar.focused).toBe(source);
+    expect(messages.at(-1)).toMatchObject({ state: "done", sent: true, windowStatus: "Session started in a new window." });
+  });
+
+  it("binds the destination session to the checkout before admitting the first prompt", async () => {
+    const { sidebar, project, cwd, worktree } = await desktop();
+    sidebar.displayMode = (target: Session) => target.planActive ? "plan" : "agent";
+    sidebar.setMode = vi.fn(async (_mode, target: Session) => { target.planActive = true; });
+    sidebar.handleSend.mockImplementation(async (...args) => { args[6](); });
+    const complete = vi.fn(async () => {});
+    await sidebar.applyWorktreeWindowLaunch({ worktree, request: {
+      handoff: { kind: "start", project, provider: "deepseek", deepseekHarness: "minimal", mode: "plan",
+        modelId: "chosen-model", text: "Plan the task", chips: [] },
+      complete,
+    } });
+    const target = sidebar.focused as Session;
+    expect(target.cwd).toBe(cwd);
+    expect(target.worktree).toMatchObject({ managedId: worktree.id, project });
+    expect(target.provider).toBe("deepseek");
+    expect(sidebar.startSession.mock.calls[0][4]).toMatchObject({ modelId: "chosen-model", deepseekHarness: "minimal" });
+    expect(sidebar.setMode).toHaveBeenCalledWith("plan", target);
+    expect(sidebar.persistWorktreeBinding.mock.invocationCallOrder[0]).toBeLessThan(sidebar.handleSend.mock.invocationCallOrder[0]);
+    expect(sidebar.handleSend.mock.calls[0].slice(0, 4)).toEqual(["Plan the task", false, target, "local"]);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledWith("started");
+  });
+
+  it("reveals the destination panel on activation and claims the handoff when it is ready", async () => {
+    const { sidebar, project, cwd, worktree } = await desktop();
+    sidebar.worktreeForWindow = vi.fn(async () => worktree);
+    sidebar.host = { appendLine: vi.fn(), revealChatView: vi.fn(async () => {}) };
+    const open = vi.fn(async () => {
+      try {
+        await sidebar.watchWorktreeWindowHandoffs();
+        await vi.waitFor(() => expect(sidebar.host.revealChatView).toHaveBeenCalledOnce());
+        const launch = await sidebar.takeWorktreeWindowLaunch();
+        expect(launch?.request.handoff).toMatchObject({ kind: "start", text: "Task" });
+        await launch.request.complete("started");
+      } finally {
+        sidebar.worktreeWindowWatcher?.close();
+      }
+    });
+    expect(await publishWorktreeWindowHandoff(cwd, { kind: "start", project, provider: "grok", text: "Task", chips: [] },
+      open)).toBe("started");
+  });
+
+  it("routes a history click to its checkout window and recovers a missing checkout in place", async () => {
+    const { sidebar, source, project, cwd, worktree, messages, data } = await desktop();
+    const open = vi.fn(async () => {
+      expect((await takeWorktreeWindowHandoff(cwd))?.handoff).toEqual({ kind: "resume", id: "history-id" });
+    });
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: open };
+    data.set("grok.sessionMeta", { "history-id": { provider: "codex", worktreePath: cwd, managedWorktreeProject: project,
+      managedWorktreeId: worktree.id, sourceGitRoot: project } });
+    sidebar.managedWorktrees.hasCheckout.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    await sidebar.openSessionReserved("history-id", project);
+    expect(open).toHaveBeenCalledOnce();
+    expect(sidebar.focused).toBe(source);
+    sidebar.workspaceRoot = () => cwd;
+    expect(await sidebar.openManagedWorktreeWindow("history-id")).toBe(false);
+    sidebar.workspaceRoot = () => project;
+    await sidebar.openSessionReserved("history-id", project);
+    expect(open).toHaveBeenCalledOnce();
+    expect(messages.at(-1)).toMatchObject({ state: "missing", sessionId: "history-id", canRecreate: true });
   });
 });

@@ -56,8 +56,8 @@ it("hides Where outside Coding and leaves a phone on its ordinary send path", ()
   expect(phone.posted.some(msg => msg.type === "desktopWorktree")).toBe(false);
 });
 
-it("shows one recovery banner and offers recreation only when advertised", () => {
-  const h = openDesktop();
+it.each([false, true])("shows one recovery banner and offers recreation only when advertised (VS Code: %s)", (vscode) => {
+  const h = vscode ? bootWebview({ vscode: true }) : openDesktop();
   const missing = { type: "desktopWorktreeState", state: "missing", sessionId: "previous" };
   dispatch(h.window, { ...missing, canRecreate: true });
   expect(h.doc.querySelector(".session-context-banner")?.textContent).toContain("Recreate the folder from the branch");
@@ -66,6 +66,32 @@ it("shows one recovery banner and offers recreation only when advertised", () =>
   expect(h.doc.querySelector(".session-context-banner")?.textContent).not.toContain("Recreate");
   click(h.window, h.doc.querySelector(".session-context-banner button")!);
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "useProject", sessionId: "previous" });
+});
+
+it("uses the same chip in VS Code and clears the draft only after the handoff", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "appPurpose", value: "coding" });
+  dispatch(h.window, { type: "session", sessionId: "chat", provider: "codex", models: [] });
+  dispatch(h.window, { type: "sessionName", sessionId: "chat", name: "New session", cwd: "/project" });
+  const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+  const where = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+  expect(where.hidden).toBe(true);
+  dispatch(h.window, { ...options, where: "worktree" });
+  expect(where.textContent).toBe("New worktree");
+  expect(where.hidden).toBe(false);
+  input.value = "First prompt";
+  click(h.window, h.doc.querySelector("#send-btn")!);
+  expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "send", sessionId: "chat", text: "First prompt" });
+  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "starting" });
+  expect(input.value).toBe("First prompt");
+  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done", sent: true,
+    windowStatus: "Session started in a new window." });
+  expect(input.value).toBe("");
+  expect(input.readOnly).toBe(false);
+  expect(h.doc.querySelectorAll(".session-context-banner")).toHaveLength(1);
+  expect(h.doc.querySelector(".session-context-banner")?.textContent).toBe("Session started in a new window.");
+  dispatch(h.window, { type: "clearMessages" });
+  expect(h.doc.querySelector(".session-context-banner")).toBeNull();
 });
 
 it("keeps the worktree destination explicit when the agent has no native fork", () => {

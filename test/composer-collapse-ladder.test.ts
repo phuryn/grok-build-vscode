@@ -77,7 +77,11 @@ describe("the composer's collapse ladder keeps the context figure longest (#172)
     expect(desktop.length).toBeGreaterThanOrEqual(4);
   });
 
-  const hidesDonutNumbers = (r: Rung) => /#donut-label\s*\{[^}]*display:\s*none/.test(r.body);
+  // The Where chip exists only before a new conversation's first message, when
+  // the figure can only read 0K, so its own rung may spend the figure. That rung
+  // is scoped to the chip being shown and is held apart from the #172 order.
+  const whereScoped = (r: Rung) => /:has\(>\s*#where-btn:not\(\[hidden\]\)\)\s*#donut-label/.test(r.body);
+  const hidesDonutNumbers = (r: Rung) => !whereScoped(r) && /#donut-label\s*\{[^}]*display:\s*none/.test(r.body);
   const touchesTheChip = (r: Rung) =>
     /\.model-chip-name|\.model-chip-effort|#mode-btn\s+\.btn-label/.test(r.body);
 
@@ -91,6 +95,12 @@ describe("the composer's collapse ladder keeps the context figure longest (#172)
       // the order a question of source position, which is how this inverted.
       expect(rung.width).toBeGreaterThan(donut[0].width);
     }
+  });
+
+  it("lets only the shown Where chip spend the figure early", () => {
+    const scoped = desktop.filter(whereScoped);
+    expect(scoped).toHaveLength(1);
+    expect(scoped[0].body).toMatch(/^\s*\.toolbar-left:has\(>\s*#where-btn:not\(\[hidden\]\)\)\s*#donut-label\s*\{\s*display:\s*none;\s*\}\s*$/);
   });
 
   it("makes the number the very last thing the desktop ladder gives up", () => {

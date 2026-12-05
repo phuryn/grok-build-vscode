@@ -306,6 +306,7 @@ export function activate(context: vscode.ExtensionContext): GrokExtensionApi {
   // Not awaited: activation must not block on a workbench command, and nothing
   // below depends on where the view ended up.
   void ensureViewPlacement(context, output, firstEverRun);
+  void sidebar.watchWorktreeWindowHandoffs();
 
   // VS Code sets ExtensionMode.Test ONLY when the extension host was launched by
   // a test runner, so an installed build can never reach this branch and the

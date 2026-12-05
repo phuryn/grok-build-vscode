@@ -90,6 +90,8 @@ describe("managed Git worktrees", () => {
     await fs.writeFile(path.join(source, "app", "node_modules", ".env"), "dependency");
     const phases: string[] = [];
     const wt = await manager.create(path.join(source, "app"), "Fix tests", undefined, { onProgress: (phase) => phases.push(phase) });
+    expect(wt.cwd).toBe(path.join(storage, wt.id, "project"));
+    expect(await manager.checkoutAt(wt.cwd)).toEqual(wt);
     expect(await manager.hasCheckout(wt.id, wt.cwd)).toBe(true);
     expect(await manager.hasCheckout(wt.id, source)).toBe(false);
     expect(phases).toEqual(["preparing", "checkingOut", "copyingFiles"]);
@@ -197,6 +199,27 @@ describe("managed Git worktrees", () => {
     expect(await manager.canRecreate(wt.id)).toBe(false);
     await expect(manager.recreate(wt.id)).rejects.toThrow("unavailable");
     expect(git(source, "worktree", "list", "--porcelain")).toContain("branch refs/heads/foreign");
+  });
+
+  it("finds the Git registration when two checkouts share the project's folder name", async () => {
+    const foreign = path.join(scratch, "external", "project");
+    await fs.mkdir(path.dirname(foreign));
+    git(source, "worktree", "add", "-qb", "foreign", "--", foreign);
+    const first = await manager.create(source, "First task");
+    const second = await manager.create(source, "Second task");
+    const registration = async (cwd: string) => (await fs.readFile(path.join(cwd, ".git"), "utf8")).trim();
+    expect(path.basename(first.cwd)).toBe("project");
+    expect(path.basename(second.cwd)).toBe("project");
+    expect(await registration(first.cwd)).not.toBe(await registration(second.cwd));
+    expect(await manager.checkoutAt(foreign)).toBeUndefined();
+    expect((await manager.list()).map(entry => entry.id)).toEqual([first.id, second.id]);
+
+    await fs.rm(first.cwd, { recursive: true });
+    expect(await manager.canRecreate(first.id)).toBe(true);
+    expect(await manager.recreate(first.id)).toEqual(first);
+    await manager.remove(second.id);
+    expect(await manager.hasCheckout(first.id, first.cwd)).toBe(true);
+    expect(git(foreign, "branch", "--show-current")).toBe("foreign");
   });
 
   it("refuses storage under the project before creating the storage directory", async () => {

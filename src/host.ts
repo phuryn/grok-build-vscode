@@ -723,6 +723,8 @@ export interface Host {
    * cannot be allowed to fail opening the conversation.
    */
   revealChatView(): Thenable<void>;
+  /** VS Code opens a managed checkout in its own workspace window. */
+  openWorktreeWindow?(cwd: string): Thenable<void>;
 
   // ── Watchers / providers ───────────────────────────────────────────────
   onDidChangeConfiguration(

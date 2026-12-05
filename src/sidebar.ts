@@ -253,7 +253,8 @@ import { randomUUID } from "node:crypto";
 import { SubscriptionUsageBinding, SubscriptionUsageCache, subscriptionCredentialContext, type SubscriptionWindow } from "./subscription-usage";
 import { execGrokCli } from "./cli-process";
 import { listGitWorktreePaths } from "./git-worktree-list";
-import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix } from "./managed-worktrees";
+import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix, type ManagedWorktree } from "./managed-worktrees";
+import { hasWorktreeWindowHandoff, publishWorktreeWindowHandoff, takeWorktreeWindowHandoff, type ClaimedWorktreeWindowHandoff, type WorktreeWindowHandoff } from "./worktree-window-handoff";
 import { inspectWorktreeChanges, moveWorktreeChanges } from "./managed-worktree-changes";
 import {
   locateGrokCli,
@@ -923,6 +924,7 @@ function guessMediaMime(p: string): string {
 /** A new chat that names its own agent, model and folder (first-prompt Edit). */
 type ProviderContinuation = { parent: { id: string; title: string }; name: string; file: string; prompt: string; keepSource?: boolean };
 type DesktopWorktreeMessage = Extract<HostMsg, { type: "desktopWorktreeState" }>;
+type WorktreeWindowLaunch = { worktree: ManagedWorktree; request: ClaimedWorktreeWindowHandoff };
 type DesktopWorktreeAction = Extract<WebviewMsg, { type: "desktopWorktree" }>;
 type NewChatSpawn = {
   provider: AcpProvider; modelId?: string; cwd: string; draft?: string;
@@ -1240,6 +1242,8 @@ export class GrokSidebar {
   private settingsEditor?: HostEditorWebview;
   private readonly managedWorktreeRoot = path.join(os.homedir(), ".afk-pilot", "worktrees");
   private readonly managedWorktrees = new ManagedWorktrees(this.managedWorktreeRoot);
+  private worktreeWindowWatcher?: fs.FSWatcher;
+  private worktreeWindowReading = false;
   private managedWorktreeSettingsRevision = 0;
   private readonly desktopWorktreeCreates = new WeakMap<Session, AbortController>();
   private readonly desktopWorktreeOptionsShown = new WeakSet<Session>();
@@ -4268,6 +4272,7 @@ export class GrokSidebar {
       if (existing) this.revealConversationEditor(existing);
       return;
     }
+    if (await this.openManagedWorktreeWindow(id)) return;
     if (existing) {
       this.revealConversationEditor(existing);
       return;
@@ -9385,6 +9390,9 @@ Only continue if you trust this code.`,
 
   private repoCatalog() {
     const pins = this.state.get<RepoPins>(REPO_PINS_KEY, {});
+    const binding = this.host.openWorktreeWindow ? this.focused.worktree : undefined;
+    const openFolders = this.openWorkspaceFolders().map(cwd =>
+      binding?.managedId && binding.project && pathsEqual(cwd, binding.path) ? binding.project : cwd);
     const worktreeLabels = new Map<string, string>();
     for (const o of Object.values(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {}))) {
       if (o.worktreePath && o.worktreeLabel) {
@@ -9408,15 +9416,15 @@ Only continue if you trust this code.`,
       // Marks ride with the colours, for the same reason and on the same terms.
       icons: this.state.get<RepoIcons>(REPO_ICONS_KEY, {}),
       tmpDir: os.tmpdir(),
-      // Open folders remain selectable before Grok creates a catalog row (and
-      // bypass managed-worktree exclusion when the user opened a worktree).
+      // Open folders remain selectable before Grok creates a catalog row.
+      // A managed worktree window lists the conversation under its project.
       // Hand-added folders join them: on VS Code that is the only thing keeping
       // a never-used project in the rail, since it has no session history to be
       // discovered from.
       // Folders the person chose by other means join them: the initialization's
       // folders, and any folder they pinned, coloured, marked or archived --
       // those are rows even when no Grok session ever ran there.
-      trustedCwds: [...this.openWorkspaceFolders(), ...this.extraProjectFolders(), ...this.chosenProjectFolders().values()],
+      trustedCwds: [...openFolders, ...this.extraProjectFolders(), ...this.chosenProjectFolders().values()],
       worktreeLabels,
       managedWorktreeRoot: this.managedWorktreeRoot,
       log: (m) => this.host.appendLine(m),
@@ -9435,7 +9443,7 @@ Only continue if you trust this code.`,
     // and New Session pointed somewhere other than the Explorer — while the root
     // stayed authorized for remotes the whole time, invisibly. Opening a folder
     // is a louder statement of intent than having once removed its row.
-    for (const open of this.openWorkspaceFolders()) removed.delete(normalizeRepoPath(open));
+    for (const open of openFolders) removed.delete(normalizeRepoPath(open));
     if (!removed.size) return discovered;
     return discovered.filter((r) => !removed.has(normalizeRepoPath(r.cwd)));
   }
@@ -12481,6 +12489,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   dispose(): void {
+    this.worktreeWindowWatcher?.close();
     this.agentBridge?.dispose();
     this.cancelStarPrompt();
     this.cloudHostUpdate?.dispose();
@@ -15231,6 +15240,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           this.host.webviewReloadsUnderLiveSession,
           !!this.focused.client,
         );
+        const worktreeLaunch = origin === "local" && this.host.openWorktreeWindow
+          ? await this.takeWorktreeWindowLaunch() : undefined;
         this.chatReadyForHandoff = true;
         if (origin === "local" && this.host.canSwitchWorkspaceFolder && this.host.canOpenConversationEditor) {
           this.postProjectsRailChatTarget();
@@ -15239,8 +15250,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           void this.view?.webview.postMessage({ type: "trackLocalChatFocus" });
           this.postLocalVoiceBusy();
         }
-        this.postInitialState();
-        if (origin === "local" && this.context?.workspaceState) this.restorePersistedDraft(this.focused, "local");
+        if (worktreeLaunch) this.postInitialState(worktreeLaunch);
+        else this.postInitialState();
+        if (origin === "local" && this.context?.workspaceState && !worktreeLaunch) this.restorePersistedDraft(this.focused, "local");
         if (origin === "local" && this.desktopMainDraftPending && !this.focused.activeSessionId) {
           this.postDesktopMainDraftScope();
         }
@@ -15396,7 +15408,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "desktopWorktree":
-        if (origin === "local" && this.host.canSwitchWorkspaceFolder && !isCloudEnvironment()) {
+        if (origin === "local" && this.supportsManagedWorktrees() && !isCloudEnvironment()) {
           await this.onDesktopWorktree(msg, session, tab);
         }
         break;
@@ -15501,7 +15513,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // Mirror to every open view (local + remote) so disclosure stays in sync.
         this.post({ type: "appPurpose", value: purpose });
         void this.settingsEditor?.webview.postMessage({ type: "appPurpose", value: purpose } satisfies HostMsg);
-        if (this.host.canSwitchWorkspaceFolder) this.postDesktopWorktreeOptions();
+        if (this.supportsManagedWorktrees()) this.postDesktopWorktreeOptions();
         break;
       }
       case "listManagedWorktrees":
@@ -18805,7 +18817,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // The owning PROJECT, resolved the same way the rail groups worktrees under
     // their parent. Only when it differs from the cwd — an ordinary session is
     // its own project and the field would be noise.
-    const owner = this.resolveLocalRepoTarget(cwd)?.cwd;
+    const owner = session.worktree?.project ?? this.resolveLocalRepoTarget(cwd)?.cwd;
     const message: HostMsg = {
       type: "sessionName",
       sessionId: id,
@@ -18822,7 +18834,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     this.emitEditorSession(session, message);
     this.sendRemoteSession(session, message);
-    if (this.host.canSwitchWorkspaceFolder) this.postDesktopWorktreeOptions(session);
+    if (this.supportsManagedWorktrees()) this.postDesktopWorktreeOptions(session);
   }
 
   private sessionContinuationLinks(id: string): Pick<Extract<HostMsg, { type: "sessionName" }>, "continuedFrom" | "continuedIn"> {
@@ -22028,7 +22040,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const isFirstSend = !session.hasHistory;
     session.hasHistory = true;
     if (isFirstSend) {
-      if (this.host?.canSwitchWorkspaceFolder) this.postDesktopWorktreeOptions(session);
+      if (this.supportsManagedWorktrees()) this.postDesktopWorktreeOptions(session);
       // A routine's agent is the routine's, never the project's next New chat.
       if (!session.fromRoutine && !agentMessage) {
         void this.rememberProjectProvider(
@@ -22444,12 +22456,151 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     };
   }
 
+  private supportsManagedWorktrees(): boolean {
+    return !!(this.host?.canSwitchWorkspaceFolder || this.host?.openWorktreeWindow);
+  }
+
+  private worktreeProjectAvailable(project: string, cwd: string): boolean {
+    if (this.openWorkspaceFolders().some(folder => pathsEqual(folder, project))) return true;
+    return !!this.host.openWorktreeWindow &&
+      (pathsEqual(this.workspaceRoot(), cwd) || this.isAuthorizedCwd(project));
+  }
+
+  private async sendWorktreeWindowHandoff(cwd: string, handoff: WorktreeWindowHandoff) {
+    const result = await publishWorktreeWindowHandoff(cwd, handoff, () => this.host.openWorktreeWindow!(cwd));
+    if (result === "unclaimed") {
+      throw new Error(this.l10n("AFK Pilot did not open in the worktree window."));
+    }
+    return result;
+  }
+
+  private async openManagedWorktreeWindow(id: string): Promise<boolean> {
+    if (!this.host.openWorktreeWindow || isCloudEnvironment()) return false;
+    const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
+    if (!meta?.managedWorktreeId || !meta.worktreePath || !meta.managedWorktreeProject
+      || pathsEqual(this.workspaceRoot(), meta.worktreePath)
+      || !this.worktreeProjectAvailable(meta.managedWorktreeProject, meta.worktreePath)) return false;
+    if (!await this.managedWorktrees.hasCheckout(meta.managedWorktreeId, meta.worktreePath)) {
+      throw new Error(this.l10n("The worktree folder is missing."));
+    }
+    await this.sendWorktreeWindowHandoff(meta.worktreePath, { kind: "resume", id });
+    return true;
+  }
+
+  private async worktreeForWindow(): Promise<ManagedWorktree | undefined> {
+    if (!this.host.openWorktreeWindow || isCloudEnvironment()) return;
+    const cwd = this.host.workspaceRoot();
+    return cwd ? this.managedWorktrees.checkoutAt(cwd) : undefined;
+  }
+
+  async watchWorktreeWindowHandoffs(): Promise<void> {
+    const report = (error: unknown) => this.host.appendLine(`[worktrees] window handoff: ${errorDetail(error)}`);
+    try {
+      const worktree = await this.worktreeForWindow();
+      if (!worktree) return;
+      const check = () => {
+        if (this.worktreeWindowReading) return;
+        if (!this.chatReadyForHandoff) {
+          void hasWorktreeWindowHandoff(worktree.cwd).then(pending => {
+            if (!pending) return;
+            if (this.chatReadyForHandoff) check();
+            else return this.host.revealChatView();
+          }).catch(report);
+          return;
+        }
+        void this.takeWorktreeWindowLaunch().then(launch => {
+          if (launch) {
+            void this.host.revealChatView();
+            return this.applyWorktreeWindowLaunch(launch);
+          }
+        }).catch(report);
+      };
+      this.worktreeWindowWatcher = fs.watch(path.dirname(worktree.cwd), { persistent: false }, (_event, file) => {
+        if (!file || file.startsWith(".window-handoff-") && file.endsWith(".json")) check();
+      });
+      this.worktreeWindowWatcher.on("error", report);
+      check();
+    } catch (error) { report(error); }
+  }
+
+  private async takeWorktreeWindowLaunch(): Promise<WorktreeWindowLaunch | undefined> {
+    if (this.worktreeWindowReading) return;
+    this.worktreeWindowReading = true;
+    try {
+      const worktree = await this.worktreeForWindow();
+      if (!worktree) return;
+      const request = await takeWorktreeWindowHandoff(worktree.cwd);
+      if (request) return { worktree, request };
+    } catch (error) {
+      this.host.appendLine(`[worktrees] window handoff: ${errorDetail(error)}`);
+    } finally {
+      this.worktreeWindowReading = false;
+    }
+  }
+
+  private async applyWorktreeWindowLaunch({ worktree, request }: WorktreeWindowLaunch): Promise<void> {
+    const { handoff } = request;
+    if (handoff.kind === "resume") {
+      const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[handoff.id];
+      if (meta?.managedWorktreeId !== worktree.id || !pathsEqual(meta.worktreePath ?? "", worktree.cwd)) return;
+      await this.openSession(handoff.id, worktree.cwd);
+      if (this.focused.activeSessionId === handoff.id) void this.noteSessionOpened(handoff.id);
+      return;
+    }
+    const target = this.newLocalSession();
+    target.cwd = worktree.cwd;
+    target.provider = handoff.provider;
+    target.deepseekHarness = handoff.deepseekHarness;
+    const projectRoot = gitRootForPath(handoff.project, defaultFs);
+    const project = projectRoot && pathsEqual(projectRoot, worktree.sourceRepo) ? handoff.project : worktree.sourceRepo;
+    target.worktree = { path: worktree.cwd, label: "", sourceGitRoot: worktree.sourceRepo, managedId: worktree.id, project };
+    target.chips = handoff.chips;
+    this.pool.add(target);
+    let settled = false;
+    const complete = (result: "started" | "draft") => {
+      if (settled) return;
+      settled = true;
+      if (result === "draft") this.restoreComposerFor(target, undefined, handoff.text, handoff.chips, false);
+      void request.complete(result).catch(error => {
+        this.host.appendLine(`[worktrees] window handoff: ${errorDetail(error)}`);
+      });
+    };
+    try {
+      const client = await this.startSession(undefined, target, "replace", undefined, {
+        modelId: handoff.modelId, deepseekHarness: handoff.deepseekHarness, silent: true, pinProvider: true,
+      });
+      if (!client || !target.activeSessionId) throw new Error(this.l10n("The new chat did not start."));
+      if (handoff.mode && this.displayMode(target) !== handoff.mode) {
+        await this.setMode(handoff.mode, target);
+        if (this.displayMode(target) !== handoff.mode) throw new Error(this.l10n("Could not keep the selected mode in the worktree."));
+      }
+      await this.persistWorktreeBinding(target);
+      this.parkFocused();
+      this.selectedRepoCwd = project;
+      this.focusSession(target);
+      this.postSessionsList();
+      await this.handleSend(handoff.text, false, target, "local", undefined, undefined,
+        () => complete("started"), handoff.chips, () => complete("draft"));
+      if (!settled) complete("draft");
+    } catch (error) {
+      if (this.focused !== target) {
+        this.parkFocused();
+        this.focusSession(target);
+      }
+      this.emitLocalTransient(target, { type: "error", text: errorDetail(error) });
+      complete("draft");
+    }
+  }
+
   private desktopWorktreeProject(session: Session): string | undefined {
     if (this.appPurpose() !== "coding" || !this.managedWorktreePreferences().enabled) return;
     const cwd = session.worktree
       ? session.worktree.project ?? this.resolveLocalRepoTarget(session.worktree.path)?.cwd
       : this.sessionCwd(session);
-    if (cwd && this.openWorkspaceFolders().some(folder => pathsEqual(folder, cwd)) && gitRootForPath(cwd, defaultFs)) return cwd;
+    if (!cwd || (this.managedWorktreeRoot && pathIsInside(cwd, this.managedWorktreeRoot))) return;
+    const available = this.openWorkspaceFolders().some(folder => pathsEqual(folder, cwd))
+      || (this.host.openWorktreeWindow && this.isAuthorizedCwd(cwd));
+    if (available && gitRootForPath(cwd, defaultFs)) return cwd;
   }
 
   private postDesktopWorktreeOptions(target?: Session): void {
@@ -22467,7 +22618,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emitLocalTransient(session, {
         type: "desktopWorktreeState", state: "options", sessionId, where: where === "worktree" ? where : "project",
         canChoose: !!project && !session.worktree && !session.hasHistory && !continuation?.continuationFile,
-        canContinue: !!project && session.hasHistory && !continuation?.continuedIn,
+        canContinue: this.host.canSwitchWorkspaceFolder && !!project && session.hasHistory && !continuation?.continuedIn,
         managed: !!session.worktree?.managedId,
       });
     }
@@ -22490,6 +22641,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.desktopWorktreeCreates.get(session)?.abort();
       return;
     }
+    if (!this.host.canSwitchWorkspaceFolder && (msg.action === "preview" || msg.action === "continue")) return finish();
     const project = this.desktopWorktreeProject(session);
     if (!project || session.deleted || session.priming || session.replaying || session.forkInFlight
       || sessionHasWorkInFlight(session) || session.queuedSends.length || session.pendingPermissions.size
@@ -22550,7 +22702,26 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         onProgress: state => post({ type: "desktopWorktreeState", sessionId: id, state }),
       });
       if (!current()) return;
+      controller.signal.throwIfAborted();
       post({ type: "desktopWorktreeState", sessionId: id, state: "starting" });
+      if (msg.action === "send" && this.host.openWorktreeWindow) {
+        const result = await this.sendWorktreeWindowHandoff(created.cwd, {
+          kind: "start", project, provider: session.provider, text: msg.text, chips,
+          modelId: session.client?.currentModelId, mode: isModeId(mode) ? mode : undefined, deepseekHarness: session.deepseekHarness,
+        });
+        started = true;
+        session.chips = consumeChips(session.chips, chips);
+        session.restoredChips = consumeChips(session.restoredChips, chips);
+        this.editorDrafts?.delete(session);
+        if (tab) this.persistEditorChat(tab);
+        const windowStatus = result === "started" ? this.l10n("Session started in a new window.")
+          : result === "draft" ? this.l10n("The message is in the new window's composer.")
+            : this.l10n("The new window is still starting the session.");
+        post({ type: "desktopWorktreeState", sessionId: id, state: "done", sent: true, windowStatus });
+        this.postChips(session);
+        this.postSessionsList();
+        return;
+      }
       target.cwd = created.cwd;
       target.provider = session.provider;
       target.deepseekHarness = session.deepseekHarness;
@@ -22629,10 +22800,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async noticeMissingDesktopWorktree(id: string, session: Session): Promise<boolean> {
-    if (!this.host.canSwitchWorkspaceFolder || isCloudEnvironment()) return false;
+    if (!this.supportsManagedWorktrees() || isCloudEnvironment()) return false;
     const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
     if (!meta?.managedWorktreeId || !meta.worktreePath || !meta.managedWorktreeProject
-      || !this.openWorkspaceFolders().some(folder => pathsEqual(folder, meta.managedWorktreeProject!))) return false;
+      || !this.worktreeProjectAvailable(meta.managedWorktreeProject, meta.worktreePath)) return false;
     if (await this.managedWorktrees.hasCheckout(meta.managedWorktreeId, meta.worktreePath).catch(() => false)) return false;
     const canRecreate = await this.managedWorktrees.canRecreate(meta.managedWorktreeId).catch(() => false);
     this.desktopWorktreeMissing.set(session, id);
@@ -22646,7 +22817,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
     const project = meta?.managedWorktreeProject;
     if (!meta?.managedWorktreeId || !meta.worktreePath || !project
-      || !this.openWorkspaceFolders().some(folder => pathsEqual(folder, project))) {
+      || !this.worktreeProjectAvailable(project, meta.worktreePath)) {
       throw new Error(this.l10n("The project folder is no longer open."));
     }
     if (this.desktopWorktreeCreates.has(source)) return;
@@ -22722,7 +22893,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       for (const session of this.editorSessions()) this.emitEditorSession(session, message);
     };
     post(base);
-    if (this.host.canSwitchWorkspaceFolder) this.postDesktopWorktreeOptions();
+    if (this.supportsManagedWorktrees()) this.postDesktopWorktreeOptions();
     if (!base.enabled) return;
     try {
       post({ ...base, entries: await this.managedWorktrees.list() });
@@ -22876,7 +23047,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     };
   }
 
-  private postInitialState(): void {
+  private postInitialState(worktreeLaunch?: WorktreeWindowLaunch): void {
     // Once per host, and a no-op on every later boot (PROJECTS_INIT_KEY).
     void this.initializeProjects();
     // `ready` means the local renderer just booted (including Electron
@@ -22912,6 +23083,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.postVoiceConfigured();
     this.post(this.modelPinsMessage());
     void this.postRemoteStatus();
+    if (worktreeLaunch) {
+      void this.applyWorktreeWindowLaunch(worktreeLaunch).catch(error => {
+        this.postLocal({ type: "error", text: errorDetail(error) });
+      });
+      return;
+    }
     // Usable, not connected: with only a lapsed provider there is nothing that
     // can answer, and connect-agent lets the user pick any of the three rather
     // than being funnelled into that one provider's login instructions.
@@ -26063,9 +26240,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Desktop's own selectRepo does the whole switch; this is the half VS Code
     // needs because it has no folder to switch.
     if (this.host.canSwitchWorkspaceFolder) return;
-    const openedIn = this.resolveLocalRepoTarget(this.sessionCwd(this.focused));
-    if (openedIn && !pathsEqual(openedIn.cwd, this.selectedRepoCwd || "")) {
-      this.selectedRepoCwd = openedIn.cwd;
+    const openedIn = this.focused.worktree?.project ?? this.resolveLocalRepoTarget(this.sessionCwd(this.focused))?.cwd;
+    if (openedIn && !pathsEqual(openedIn, this.selectedRepoCwd || "")) {
+      this.selectedRepoCwd = openedIn;
       this.postRepoCatalog();
       this.postSessionsList();
     }
@@ -26148,6 +26325,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private async openSessionReserved(id: string, sessionCwd?: string, clock?: OpenClock): Promise<void> {
     if (await this.noticeMissingDesktopWorktree(id, this.focused)) return;
+    if (await this.openManagedWorktreeWindow(id)) return;
     // A session held by a remote tab is not off-limits here: the desk JOINS it
     // — focusSession replays the shared buffer into the webview and already
     // mirrors the replay to remote holders, and emit() keeps serving both

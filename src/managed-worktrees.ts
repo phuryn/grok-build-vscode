@@ -156,8 +156,12 @@ export class ManagedWorktrees {
 
   private dir(id: string): string { return path.join(this.root, id); }
   private metadata(id: string): string { return path.join(this.dir(id), "worktree.json"); }
-  private checkout(id: string): string { return path.join(this.dir(id), id); }
-  private admin(wt: ManagedWorktree): string { return path.join(wt.commonDir, "worktrees", wt.id); }
+  private checkout(id: string, project: string): string {
+    const name = path.basename(path.normalize(project));
+    // Keep the checkout and the manager's private files in separate paths.
+    return path.join(this.dir(id), !name || /^(?:worktree\.json|hooks)$/i.test(name)
+      || /^\.window-handoff-/i.test(name) ? `${name || "project"}-checkout` : name);
+  }
   private withoutHooks(id: string): string[] { return ["-c", `core.hooksPath=${path.join(this.dir(id), "hooks")}`]; }
 
   private async read(id: string): Promise<ManagedWorktree | undefined> {
@@ -171,32 +175,56 @@ export class ManagedWorktrees {
       if (typeof sourceRepo === "string" && path.isAbsolute(sourceRepo)
         && typeof commonDir === "string" && path.isAbsolute(commonDir)
         && typeof branch === "string" && /^[A-Za-z0-9_/-]+$/.test(branch)) {
-        return { id, cwd: this.checkout(id), sourceRepo, commonDir, branch };
+        return { id, cwd: this.checkout(id, sourceRepo), sourceRepo, commonDir, branch };
       }
     } catch (error) {
       if (!(error instanceof SyntaxError) && !isMissing(error)) throw error;
     }
   }
 
-  /** Cross-check Git's registration and its marker before operating on an existing checkout. */
-  private async owns(wt: ManagedWorktree, requireMarker = true): Promise<boolean> {
-    const admin = this.admin(wt);
+  /** Cross-check Git's registration, regardless of the name it assigned. */
+  private async matchesRegistration(wt: ManagedWorktree, admin: string): Promise<boolean> {
+    const registrations = path.join(wt.commonDir, "worktrees");
+    if (!pathsEqual(path.dirname(admin), registrations)
+      || !(await statIfPresent(registrations))?.isDirectory()
+      || !(await statIfPresent(admin))?.isDirectory()) return false;
     const backlink = path.join(admin, "gitdir");
-    const marker = path.join(admin, OWNER_FILE);
-    if (!(await statIfPresent(admin))?.isDirectory() || !(await statIfPresent(backlink))?.isFile()) return false;
+    if (!(await statIfPresent(backlink))?.isFile()) return false;
     const linkedGitfile = (await fs.readFile(backlink, "utf8")).replace(/\r?\n$/, "");
-    if (!path.isAbsolute(linkedGitfile) || !pathsEqual(linkedGitfile, path.join(wt.cwd, ".git"))) return false;
-    return !requireMarker || ((await statIfPresent(marker))?.isFile() === true
-      && (await fs.readFile(marker, "utf8")) === wt.id);
+    return !!linkedGitfile && pathsEqual(path.resolve(admin, linkedGitfile), path.join(wt.cwd, ".git"));
+  }
+
+  private async hasOwner(wt: ManagedWorktree, admin: string): Promise<boolean> {
+    const marker = path.join(admin, OWNER_FILE);
+    return (await statIfPresent(marker))?.isFile() === true && (await fs.readFile(marker, "utf8")) === wt.id;
+  }
+
+  private async checkoutRegistration(wt: ManagedWorktree): Promise<string | undefined> {
+    if (!(await statIfPresent(wt.cwd))?.isDirectory()) return;
+    const gitfile = path.join(wt.cwd, ".git");
+    if (!(await statIfPresent(gitfile))?.isFile()) return;
+    const pointer = (await fs.readFile(gitfile, "utf8")).replace(/\r?\n$/, "");
+    if (!pointer.startsWith("gitdir: ")) return;
+    const admin = path.resolve(wt.cwd, pointer.slice(8));
+    if (await this.matchesRegistration(wt, admin)) return admin;
+  }
+
+  private async staleRegistrations(wt: ManagedWorktree): Promise<string[]> {
+    const registrations = path.join(wt.commonDir, "worktrees");
+    const dir = await statIfPresent(registrations);
+    if (!dir) return [];
+    if (!dir.isDirectory()) throw new Error("The Git worktree registrations have changed.");
+    const matching: string[] = [];
+    for (const name of await fs.readdir(registrations)) {
+      const admin = path.join(registrations, name);
+      if (await this.matchesRegistration(wt, admin)) matching.push(admin);
+    }
+    return matching;
   }
 
   private async ownsCheckout(wt: ManagedWorktree): Promise<boolean> {
-    if (!(await statIfPresent(wt.cwd))?.isDirectory() || !await this.owns(wt)) return false;
-    const gitfile = path.join(wt.cwd, ".git");
-    if (!(await statIfPresent(gitfile))?.isFile()) return false;
-    const pointer = (await fs.readFile(gitfile, "utf8")).trimEnd();
-    return pointer.startsWith("gitdir: ") &&
-      pathsEqual(path.resolve(wt.cwd, pointer.slice(8)), this.admin(wt));
+    const admin = await this.checkoutRegistration(wt);
+    return !!admin && await this.hasOwner(wt, admin);
   }
 
   private async checkedSource(wt: ManagedWorktree): Promise<string> {
@@ -227,6 +255,13 @@ export class ManagedWorktrees {
     return !!wt && pathsEqual(cwd, wt.cwd) && await this.ownsCheckout(wt);
   }
 
+  async checkoutAt(cwd: string): Promise<ManagedWorktree | undefined> {
+    const parent = path.dirname(cwd);
+    if (!pathsEqual(path.dirname(parent), this.root)) return;
+    const wt = await this.read(path.basename(parent));
+    if (wt && pathsEqual(cwd, wt.cwd) && await this.ownsCheckout(wt)) return wt;
+  }
+
   async create(cwd: string, prompt: string, prefix = DEFAULT_WORKTREE_PREFIX, op: WorktreeOperation = {}): Promise<ManagedWorktree> {
     op.signal?.throwIfAborted();
     op.onProgress?.("preparing");
@@ -244,7 +279,7 @@ export class ManagedWorktrees {
     }
     await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
     const id = randomUUID().replace(/-/g, "");
-    const wt = { ...repo, branch, id, cwd: this.checkout(id) };
+    const wt = { ...repo, branch, id, cwd: this.checkout(id, repo.sourceRepo) };
     await fs.mkdir(this.dir(id), { mode: 0o700 });
     let madeBranch = false;
     try {
@@ -278,9 +313,10 @@ export class ManagedWorktrees {
       ...config, "-c", "worktree.guessRemote=false", "-c", "worktree.useRelativePaths=false",
       "worktree", "add", "--no-checkout", "--", wt.cwd, wt.branch,
     ], { readOnly: false }));
-    if (!await this.owns(wt, false)) throw new Error("Git did not register the worktree at the expected location.");
+    const admin = await this.checkoutRegistration(wt);
+    if (!admin) throw new Error("Git did not register the worktree at the expected location.");
     try {
-      await fs.writeFile(path.join(this.admin(wt), OWNER_FILE), wt.id, { flag: "wx" });
+      await fs.writeFile(path.join(admin, OWNER_FILE), wt.id, { flag: "wx" });
     } catch (error) {
       // This call successfully registered the path and verified its backlink.
       gitOutput(await this.git(wt.sourceRepo, ["worktree", "remove", "--force", "--", wt.cwd], { readOnly: false }));
@@ -300,7 +336,7 @@ export class ManagedWorktrees {
 
   private async rollback(wt: ManagedWorktree, commit: string | undefined, error: unknown): Promise<void> {
     try {
-      if (await this.owns(wt)) {
+      if (await this.ownsCheckout(wt)) {
         gitOutput(await this.git(wt.sourceRepo, ["worktree", "remove", "--force", "--", wt.cwd], { readOnly: false }));
       }
       if (await statIfPresent(wt.cwd)) throw new Error("The incomplete checkout is still on disk.");
@@ -327,7 +363,8 @@ export class ManagedWorktrees {
   async canRecreate(id: string): Promise<boolean> {
     const wt = await this.read(id);
     if (!wt || await statIfPresent(wt.cwd)) return false;
-    if (await this.owns(wt, false) && !await this.owns(wt)) return false;
+    const registrations = await this.staleRegistrations(wt);
+    if (registrations.length > 1 || (registrations.length === 1 && !await this.hasOwner(wt, registrations[0]))) return false;
     const source = await this.checkedSource(wt);
     const result = await this.git(source, ["show-ref", "--verify", "--quiet", `refs/heads/${wt.branch}`]);
     return result.ok;
@@ -337,7 +374,12 @@ export class ManagedWorktrees {
     return this.withWorktree(id, async (wt) => {
       if (!await this.canRecreate(id)) throw new Error("The worktree folder is unavailable or its branch is gone.");
       op.signal?.throwIfAborted();
-      if (await this.owns(wt)) {
+      const registrations = await this.staleRegistrations(wt);
+      if (await statIfPresent(wt.cwd) || registrations.length > 1
+        || (registrations.length === 1 && !await this.hasOwner(wt, registrations[0]))) {
+        throw new Error("The worktree registration has changed.");
+      }
+      if (registrations.length === 1) {
         // Git retains this registration when someone deletes the folder in Explorer.
         gitOutput(await this.git(wt.sourceRepo, ["worktree", "remove", "--force", "--", wt.cwd], { readOnly: false }));
       }

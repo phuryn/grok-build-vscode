@@ -4567,7 +4567,7 @@
   }
 
   function desktopWorktreeOptions() {
-    return IS_DESKTOP_CLIENT && !IS_REMOTE && worktreeOptions?.sessionId === state.activeSessionId
+    return !IS_REMOTE && worktreeOptions?.sessionId === state.activeSessionId
       ? worktreeOptions : undefined;
   }
 
@@ -4580,7 +4580,10 @@
       return;
     }
     const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
-    whereBtn.textContent = label;
+    // Glyph and word, like the mode button: the word is the first rung of the
+    // composer's collapse ladder, so a narrow IDE panel keeps the model name and
+    // the context figure (#172) and shows the glyph alone.
+    whereBtn.innerHTML = `${options.where === "worktree" ? ICON.gitBranch : ICON.folder}<span class="btn-label">${escapeHtml(label)}</span>`;
     whereBtn.setAttribute("aria-label", l10n("Where: {0}", label));
     whereBtn.title = l10n("Where");
   }
@@ -4650,7 +4653,7 @@
   }
 
   function handleDesktopWorktree(msg) {
-    if (!IS_DESKTOP_CLIENT || IS_REMOTE) return;
+    if (IS_REMOTE) return;
     if (msg.state === "missing") {
       worktreeRecovery = msg.sessionId;
       const recover = (action) => {
@@ -4708,6 +4711,7 @@
         worktreeRecovery = undefined;
       }
       if (msg.state === "failed") addError(msg.text);
+      if (msg.state === "done" && msg.windowStatus) worktreeBanner(msg.windowStatus, []);
       renderWhereChip();
     } else {
       const text = msg.state === "copyingFiles" ? l10n("Copying worktree files…")
@@ -20823,6 +20827,7 @@ ${fullText}`
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
     stopVoiceForManualSend();
+    if (!worktreeRecovery) clearWorktreeNotice();
     const where = desktopWorktreeOptions();
     if (where?.canChoose && where.where === "worktree" && isCodingPurpose()) {
       worktreeRequest = { sessionId: where.sessionId };
