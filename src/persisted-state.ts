@@ -97,6 +97,7 @@ export const DISK_KEYS: Readonly<Record<string, string>> = {
   // scalar like installId — not a record map. See src/app-purpose.ts.
   "grok.appPurpose": "app-purpose.json",
   "grok.managedWorktrees": "managed-worktrees.json",
+  "grok.worktreeWhere": "worktree-where.json",
   // Connected Tier-1 MCP apps (ids + endpoints + optional readOnly — never
   // tokens or PATs; those live in HostSecrets). Shared with the desktop host
   // because `~/.mcp-auth` is already machine-wide.

@@ -119,6 +119,8 @@ export interface SessionMetaOverride {
   worktreePath?: string;
   worktreeLabel?: string;
   sourceGitRoot?: string;
+  managedWorktreeId?: string;
+  managedWorktreeProject?: string;
   /** Session-cumulative billing (#53). Ours, not grok's: the CLI reports usage
    *  per prompt and persists only context size in `signals.json`, so this is the
    *  only thing that survives a reload. Absent = never measured (an old session,
@@ -823,6 +825,7 @@ export interface DiscoverReposDeps {
    *  a row that doesn't exist (which silently no-ops clear-all and selectRepo). */
   trustedCwds?: string[];
   worktreeLabels?: Map<string, string>;
+  managedWorktreeRoot?: string;
   log?: (msg: string) => void;
 }
 
@@ -835,7 +838,8 @@ export function discoverRepos(deps: DiscoverReposDeps): RepoListEntry[] {
   const platform = deps.platform ?? process.platform;
   const sessionsRoot = path.join(deps.grokHome, "sessions");
   const worktreesRoot = path.join(deps.grokHome, "worktrees");
-  const isManagedWorktree = (cwd: string) => isInsideOrEqual(cwd, worktreesRoot, platform);
+  const isManagedWorktree = (cwd: string) => isInsideOrEqual(cwd, worktreesRoot, platform)
+    || (!!deps.managedWorktreeRoot && isInsideOrEqual(cwd, deps.managedWorktreeRoot, platform));
   let encoded: string[] = [];
   try {
     if (deps.fs.existsSync(sessionsRoot)) encoded = deps.fs.readdirSync(sessionsRoot);

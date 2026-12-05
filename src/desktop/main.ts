@@ -1027,6 +1027,7 @@ async function createApp(): Promise<void> {
 
   // Desktop-only file tree — dedicated IPC, not Host / chat.js.
   registerFileTreeIpc({
+    gitRunGate: sidebar?.gitRunGate,
     getPanelScope: event => {
       const source = isTrustedMainFrameIpc(event, () => mainWindow) ? webview : conversationPanes?.webviewFromEvent(event);
       return source ? sidebar?.desktopFilePanelScope(source) : undefined;

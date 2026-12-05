@@ -346,6 +346,7 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   listManagedWorktrees: "host-local",
   setManagedWorktrees: "host-local",
   removeManagedWorktree: "host-local",
+  desktopWorktree: "host-local",
   applyWorktree: "host-local",
   removeWorktree: "host-local",
   // Rewind and edit-and-resend were `host-local` until 2026-09-01, on the
@@ -672,6 +673,7 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   listManagedWorktrees: false,
   setManagedWorktrees: false,
   removeManagedWorktree: false,
+  desktopWorktree: false,
   applyWorktree: true,
   removeWorktree: true,
   rewindSession: true,
@@ -1061,6 +1063,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   showThinking: "mirror",
   appPurpose: "mirror",
   managedWorktreeSettings: "host-local",
+  desktopWorktreeState: "host-local",
   fontScale: "mirror",
   telemetryEnabled: "mirror",
   thumbsFeedback: "mirror",
@@ -1241,6 +1244,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   showThinking: "none",
   appPurpose: "none",
   managedWorktreeSettings: "none",
+  desktopWorktreeState: "none",
   fontScale: "none",
   telemetryEnabled: "none",
   thumbsFeedback: "none",
@@ -1428,7 +1432,7 @@ export function mayDeliverRemoteHostMsg(
   scopeCwd: string | undefined,
   sameCwd: (a: string, b: string) => boolean,
 ): boolean {
-  if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings") return false;
+  if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings" || msg.type === "desktopWorktreeState") return false;
   if (msg.type === "historyBatch") {
     return msg.messages.every((nested) =>
       mayDeliverRemoteHostMsg(nested, authorizedCwds, scopeCwd, sameCwd),

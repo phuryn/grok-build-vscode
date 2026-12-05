@@ -566,6 +566,20 @@
   const repoBtn = $("repo-btn");
   const modeBtn = $("mode-btn");
   const gearBtn = $("gear-btn");
+  const whereBtn = document.createElement("button");
+  whereBtn.className = "toolbar-btn model-chip";
+  whereBtn.id = "where-btn";
+  whereBtn.type = "button";
+  whereBtn.hidden = true;
+  whereBtn.setAttribute("aria-haspopup", "true");
+  whereBtn.setAttribute("aria-expanded", "false");
+  gearBtn.after(whereBtn);
+  const wherePopover = document.createElement("div");
+  wherePopover.className = "toolbar-popover";
+  wherePopover.id = "where-popover";
+  wherePopover.hidden = true;
+  document.body.appendChild(wherePopover);
+  let worktreeOptions, worktreeRequest, worktreeNotice, worktreeRecovery;
   const addBtn = $("add-btn");
   const chipsEl = $("chips");
   const attachmentsEl = $("attachments");
@@ -2693,6 +2707,8 @@
     historyPopover.hidden = true;
     repoPopover.hidden = true;
     contextPopover.hidden = true;
+    wherePopover.hidden = true;
+    whereBtn.setAttribute("aria-expanded", "false");
   }
 
   // Context details on demand (donut click): what's in the window, what the turns
@@ -3253,9 +3269,19 @@
       panel.appendChild(title);
       if (opts.body) {
         const body = document.createElement("div");
-        body.className = "confirm-body";
+        body.className = opts.checkbox ? "confirm-body confirm-worktree-files" : "confirm-body";
         body.textContent = opts.body;
         panel.appendChild(body);
+      }
+      let checkbox;
+      if (opts.checkbox) {
+        const label = document.createElement("label");
+        label.className = "confirm-body";
+        checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = true;
+        label.append(checkbox, " ", opts.checkbox);
+        panel.appendChild(label);
       }
       const actions = document.createElement("div");
       actions.className = "confirm-actions";
@@ -3270,7 +3296,7 @@
         document.removeEventListener("keydown", onKey, true);
         overlay.remove();
         unmarkModalAbove(overlay);
-        resolve(v === undefined ? undefined : opts.booleanResult ? v === "confirm" : v);
+        resolve(v === undefined ? undefined : checkbox && v === "confirm" ? { checked: checkbox.checked } : opts.booleanResult ? v === "confirm" : v);
       };
       // Host consumption dismisses without sending another decision.
       overlay._resolveConfirm = () => done(undefined);
@@ -4355,7 +4381,7 @@
     // Worktree Apply/Remove only while already in a worktree (Coding or not —
     // you're already in one, so the controls must stay reachable). Never from a
     // remote: the host acts on its own focused session, not the requester's.
-    if (state.isWorktree && !IS_REMOTE) {
+    if (state.isWorktree && !IS_REMOTE && !desktopWorktreeOptions()?.managed) {
       addSection(l10n("Session"));
       addGearItem(`<span class="gear-lead">${ICON.gitBranch}<span>${escapeHtml(l10n("Apply worktree"))}</span></span>`, () => {
         closePopovers();
@@ -4486,19 +4512,25 @@
   /** Destinations under "Continue in a new chat". */
   function continueChatDestinations() {
     const legacyFork = globalThis.GrokWebviewHelpers.providerSupports(state.activeProvider, "fork");
-    if (!legacyFork && !turnForkAvailable()) return [];
-    const dests = [
+    const fork = legacyFork || turnForkAvailable();
+    const dests = fork ? [
       {
         id: "workspace",
         label: l10n("Use this workspace"),
         description: l10n("Continue from here in the current checkout"),
       },
-    ];
+    ] : [];
     // Desk-only: the host creates a worktree against its own workspace root
     // rather than the session that asked, so a remote tab working in another
     // repo would get a checkout somewhere it never chose. Offering the option
     // here would promise a placement the host does not honour.
-    if (legacyFork && isCodingPurpose() && state.worktreeSupported && !state.isWorktree && !IS_REMOTE) {
+    if (desktopWorktreeOptions()?.canContinue && isCodingPurpose()) {
+      dests.push({
+        id: "desktopWorktree",
+        label: l10n("Continue in a new worktree"),
+        description: l10n("Continue from here in an isolated checkout"),
+      });
+    } else if (legacyFork && isCodingPurpose() && state.worktreeSupported && !state.isWorktree && !IS_REMOTE) {
       dests.push({
         id: "worktree",
         label: l10n("Use a new worktree"),
@@ -4508,15 +4540,15 @@
     return dests;
   }
 
-  /** One destination → go straight there; several → destination picker;
-   *  none → nothing, never a fork the agent cannot do. */
+  /** The current checkout can open directly when it is the only destination.
+   *  Choosing a new worktree always takes an explicit selection. */
   function beginContinueInNewChat(sessionId) {
     const dests = continueChatDestinations();
     if (!dests.length) {
       closePopovers();
       return;
     }
-    if (dests.length === 1) {
+    if (dests.length === 1 && dests[0].id !== "desktopWorktree") {
       runContinueDestination(dests[0].id, sessionId);
       return;
     }
@@ -4527,8 +4559,164 @@
     closePopovers();
     if (id === "worktree") {
       vscode.postMessage({ type: "newWorktreeSession" });
+    } else if (id === "desktopWorktree") {
+      vscode.postMessage({ type: "desktopWorktree", action: "preview", sessionId });
     } else {
       vscode.postMessage({ type: "forkSession", sessionId });
+    }
+  }
+
+  function desktopWorktreeOptions() {
+    return IS_DESKTOP_CLIENT && !IS_REMOTE && worktreeOptions?.sessionId === state.activeSessionId
+      ? worktreeOptions : undefined;
+  }
+
+  function renderWhereChip() {
+    const options = desktopWorktreeOptions();
+    whereBtn.hidden = !options?.canChoose || !isCodingPurpose() || !!worktreeRequest;
+    if (whereBtn.hidden) {
+      wherePopover.hidden = true;
+      whereBtn.setAttribute("aria-expanded", "false");
+      return;
+    }
+    const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
+    whereBtn.textContent = label;
+    whereBtn.setAttribute("aria-label", l10n("Where: {0}", label));
+    whereBtn.title = l10n("Where");
+  }
+
+  whereBtn.onclick = (event) => {
+    event.stopPropagation();
+    const options = desktopWorktreeOptions();
+    if (!options?.canChoose || whereBtn.hidden) return;
+    const open = wherePopover.hidden;
+    closePopovers();
+    if (!open) return;
+    wherePopover.replaceChildren();
+    for (const [where, label] of [["project", l10n("Project folder")], ["worktree", l10n("New worktree")]]) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "toolbar-popover-item" + (options.where === where ? " active" : "");
+      item.setAttribute("aria-pressed", String(options.where === where));
+      item.textContent = label;
+      item.onclick = (event) => {
+        event.stopPropagation();
+        if (desktopWorktreeOptions()?.sessionId !== options.sessionId) return closePopovers();
+        worktreeOptions = { ...options, where };
+        renderWhereChip();
+        closePopovers();
+        vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where });
+        input.focus();
+      };
+      wherePopover.appendChild(item);
+    }
+    wherePopover.hidden = false;
+    whereBtn.setAttribute("aria-expanded", "true");
+    positionPopover(wherePopover, whereBtn);
+    wherePopover.querySelector(".active")?.focus();
+  };
+  wherePopover.onkeydown = (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePopovers();
+    whereBtn.focus();
+  };
+
+  function clearWorktreeNotice() {
+    worktreeNotice?.remove();
+    worktreeNotice = undefined;
+  }
+
+  function worktreeBanner(text, actions) {
+    clearWorktreeNotice();
+    const banner = document.createElement("div");
+    banner.className = "session-context-banner";
+    const label = document.createElement("span");
+    label.textContent = text;
+    label.setAttribute("role", "status");
+    banner.append(label);
+    for (const action of actions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "toolbar-btn";
+      button.textContent = action.label;
+      button.onclick = action.run;
+      banner.append(" ", button);
+    }
+    appendTranscriptChild(banner);
+    worktreeNotice = banner;
+    scrollToBottom();
+  }
+
+  function handleDesktopWorktree(msg) {
+    if (!IS_DESKTOP_CLIENT || IS_REMOTE) return;
+    if (msg.state === "missing") {
+      worktreeRecovery = msg.sessionId;
+      const recover = (action) => {
+        for (const button of worktreeNotice?.querySelectorAll("button") || []) button.disabled = true;
+        vscode.postMessage({ type: "desktopWorktree", action, sessionId: msg.sessionId });
+      };
+      worktreeBanner(l10n("The worktree folder is missing."), [
+        ...(msg.canRecreate ? [{ label: l10n("Recreate the folder from the branch"), run: () => recover("recreate") }] : []),
+        { label: l10n("Continue in the project folder"), run: () => recover("useProject") },
+      ]);
+      return;
+    }
+    if (msg.sessionId !== state.activeSessionId && msg.sessionId !== worktreeRequest?.sessionId && msg.sessionId !== worktreeRecovery) return;
+    if (msg.state === "options") {
+      worktreeOptions = msg;
+      renderWhereChip();
+    } else if (msg.state === "files") {
+      const files = msg.files;
+      const start = (moveChanges) => {
+        worktreeRequest = { sessionId: msg.sessionId };
+        input.readOnly = true;
+        updateSendButton();
+        vscode.postMessage({ type: "desktopWorktree", action: "continue", sessionId: msg.sessionId, moveChanges });
+      };
+      if (!files.length) {
+        start(false);
+        return;
+      }
+      void uiChoice({
+        title: l10n("Continue in a new worktree?"),
+        body: files.join("\n"),
+        checkbox: l10n("Move these uncommitted files into the new worktree"),
+        confirmLabel: l10n("Continue"),
+      }).then((choice) => {
+        if (choice && typeof choice.checked === "boolean" && msg.sessionId === state.activeSessionId) {
+          start(choice.checked);
+        }
+      });
+    } else if (msg.state === "done" || msg.state === "failed") {
+      if (worktreeRequest?.sessionId === msg.sessionId) {
+        if (msg.sent) {
+          input.value = "";
+          setComposerRestoredChips([]);
+          if (composerSessionId) composerDrafts.delete(composerSessionId);
+          renderInputHighlight();
+        }
+        worktreeRequest = undefined;
+        input.readOnly = false;
+        updateSendButton();
+      }
+      if (msg.state === "failed" && worktreeRecovery === msg.sessionId) {
+        for (const button of worktreeNotice?.querySelectorAll("button") || []) button.disabled = false;
+      } else {
+        clearWorktreeNotice();
+        worktreeRecovery = undefined;
+      }
+      if (msg.state === "failed") addError(msg.text);
+      renderWhereChip();
+    } else {
+      const text = msg.state === "copyingFiles" ? l10n("Copying worktree files…")
+        : msg.state === "starting" ? l10n("Starting in the worktree…") : l10n("Creating worktree…");
+      const cancel = (event) => {
+        event.currentTarget.disabled = true;
+        vscode.postMessage({ type: "desktopWorktree", action: "cancel", sessionId: msg.sessionId });
+      };
+      worktreeBanner(text, msg.state === "starting" ? [] : [{ label: l10n("Cancel"), run: cancel }]);
     }
   }
 
@@ -10312,7 +10500,7 @@
       // unapplied edits. Hidden rather than shown-and-dropped: the host now
       // refuses these from remote, and a control that silently does nothing is
       // worse than one that isn't there.
-      if (state.isWorktree && !IS_REMOTE) {
+    if (state.isWorktree && !IS_REMOTE && !desktopWorktreeOptions()?.managed) {
         items.push({
           label: l10n("Apply worktree"),
           icon: ICON.gitBranch,
@@ -11639,6 +11827,14 @@
 
   function resetForNewSession() {
     beginComposerLoad();
+    clearWorktreeNotice();
+    worktreeRecovery = undefined;
+    worktreeOptions = undefined;
+    if (worktreeRequest) {
+      worktreeRequest = undefined;
+      input.readOnly = false;
+    }
+    renderWhereChip();
     goalSessionId = undefined;
     renderSessionGoal(null);
     state.startupStatus = null;
@@ -20240,6 +20436,10 @@ ${fullText}`
     //  - busy + empty composer: stop icon, click → cancel grok mid-stream.
     //    The only cancel affordance, mirroring Claude Code's model.
     sendBtn.classList.remove("stop", "initializing");
+    if (worktreeRequest) {
+      sendBtn.disabled = true;
+      return;
+    }
     // Steer (#52) only makes sense while a turn is actually running. Driven as a
     // body class rather than re-rendering the queued block: this runs on every
     // keystroke, and rebuilding the block would churn its DOM (and fight the
@@ -20559,7 +20759,7 @@ ${fullText}`
 
   function sendOrStop(event) {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
-    if (continuationCarry) return;
+    if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
     // A model or effort the picker is still SHOWING belongs to this send. The
     // document's own click listener flushes on the way out, but it sits on the
     // bubble phase -- this button's handler runs first, so without this line
@@ -20623,6 +20823,16 @@ ${fullText}`
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
     stopVoiceForManualSend();
+    const where = desktopWorktreeOptions();
+    if (where?.canChoose && where.where === "worktree" && isCodingPurpose()) {
+      worktreeRequest = { sessionId: where.sessionId };
+      input.readOnly = true;
+      renderWhereChip();
+      updateSendButton();
+      vscode.postMessage({ type: "desktopWorktree", action: "send", sessionId: where.sessionId, text,
+        ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}) });
+      return;
+    }
     state.busy = true;
     updateSendButton();
     state.activeAgentEl = null;
@@ -23003,6 +23213,7 @@ ${fullText}`
         applyThinkingVisibility();
         applyExpandCommandOutputs();
         syncChangesAvailability();
+        renderWhereChip();
         if (!gearPopover.hidden && state.gearView === "main") renderGearMain();
         if (!addPopover.hidden) renderAddPopover();
         refreshModelControls();
@@ -23010,6 +23221,9 @@ ${fullText}`
         break;
       case "managedWorktreeSettings":
         if (!IS_REMOTE) state.managedWorktreeSettings = msg;
+        break;
+      case "desktopWorktreeState":
+        handleDesktopWorktree(msg);
         break;
       case "fontScale":
         // Live chat-only zoom (grok.chatFontScale). Initial value is baked into

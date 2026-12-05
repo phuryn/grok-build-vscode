@@ -30,10 +30,8 @@ const CH_GIT_STATUS = "desk-ft:git-status";
 const CH_GIT_DIFF = "desk-ft:git-diff";
 const CH_GIT_RUN = "desk-ft:git-run";
 
-/** One git write at a time per repository — see GitRunGate. */
-const gitRunGate = new GitRunGate();
-
 export interface FileTreeIpcOptions {
+  gitRunGate?: GitRunGate;
   getPanelScope: (event: IpcMainInvokeEvent) => { root?: string; preferencesKey?: string } | undefined;
   log: (line: string) => void;
   getMainWindow: () => BrowserWindow | null;
@@ -182,6 +180,7 @@ export function resolveTreeOpenTarget(
 
 /** Register invoke handlers once per process. */
 export function registerFileTreeIpc(opts: FileTreeIpcOptions): void {
+  const gitRunGate = opts.gitRunGate ?? new GitRunGate();
   if (handlersRegistered) {
     // Allow re-binding workspace getter when createApp restarts in the same process.
     unregisterFileTreeIpc();

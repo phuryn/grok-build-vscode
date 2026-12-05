@@ -222,6 +222,11 @@ export class ManagedWorktrees {
     return entries.sort((a, b) => a.project.localeCompare(b.project) || a.branch.localeCompare(b.branch));
   }
 
+  async hasCheckout(id: string, cwd: string): Promise<boolean> {
+    const wt = await this.read(id);
+    return !!wt && pathsEqual(cwd, wt.cwd) && await this.ownsCheckout(wt);
+  }
+
   async create(cwd: string, prompt: string, prefix = DEFAULT_WORKTREE_PREFIX, op: WorktreeOperation = {}): Promise<ManagedWorktree> {
     op.signal?.throwIfAborted();
     op.onProgress?.("preparing");
@@ -309,11 +314,12 @@ export class ManagedWorktrees {
     }
   }
 
-  async remove(id: string, inUse?: (cwd: string) => boolean): Promise<void> {
+  async remove(id: string, inUse?: (cwd: string) => boolean | Promise<boolean>): Promise<void> {
     return this.withWorktree(id, async (wt) => {
       if (!await this.ownsCheckout(wt)) throw new Error("This worktree is no longer available.");
       const source = await this.checkedSource(wt);
-      if (inUse?.(wt.cwd)) throw new Error("Close the conversation using this worktree before removing it.");
+      if (await inUse?.(wt.cwd)) throw new Error("Close the conversation using this worktree before removing it.");
+      if (!await this.ownsCheckout(wt)) throw new Error("This worktree is no longer available.");
       gitOutput(await this.git(source, ["worktree", "remove", "--", wt.cwd], { readOnly: false }));
     });
   }

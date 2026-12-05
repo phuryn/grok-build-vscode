@@ -4565,7 +4565,8 @@ textarea#input {
    composer includes its gutter and the card border; a 334px IDE composer has
    a 324px query box. Keep the container here: fixed rail popovers are siblings
    and must not acquire a new containing block. */
-#gear-btn.model-chip {
+#gear-btn.model-chip,
+#where-btn.model-chip {
   flex: 0 1 auto;
   min-width: 0;
   gap: 5px;
@@ -4668,7 +4669,7 @@ textarea#input {
   @container composer-card (max-width: 272px) {
     .composer-toolbar { padding-left: 0; padding-right: 0; gap: 2px; }
     .toolbar-right { gap: 2px; }
-    #gear-btn.model-chip { padding: 0 2px; gap: 2px; min-width: 36px; }
+    #gear-btn.model-chip, #where-btn.model-chip { padding: 0 2px; gap: 2px; min-width: 36px; }
   }
   @container composer-card (max-width: 250px) {
     .model-chip-name { max-width: 52px; }
@@ -4689,11 +4690,17 @@ textarea#input {
 #gear-popover.model-picker[hidden] { display: none; }
 .model-picker > :not(.model-picker-list) { flex: none; }
 .model-picker-list { flex: 1 1 auto; min-height: 0; max-height: 230px; overflow-y: auto; }
-.model-picker button.toolbar-popover-item {
+.model-picker button.toolbar-popover-item,
+#where-popover button.toolbar-popover-item {
   width: 100%; border: 0; background: transparent; color: inherit;
   font: inherit; text-align: left;
 }
-.model-picker button.toolbar-popover-item:hover { background: var(--vscode-list-hoverBackground); }
+.model-picker button.toolbar-popover-item:hover,
+#where-popover button.toolbar-popover-item:hover { background: var(--vscode-list-hoverBackground); }
+#where-popover button.toolbar-popover-item.active {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
 /* Every row sits in a 4px gutter with rounded corners. The selected row is
    outlined, and an edge-to-edge row put that outline on the popover's own border
    on one side and against the scrollbar on the other. The effort segments sit on
@@ -6355,6 +6362,11 @@ mjx-container[display="true"] {
   color: var(--vscode-descriptionForeground);
   line-height: 1.45;
   white-space: pre-wrap;
+}
+.confirm-worktree-files {
+  max-height: min(230px, 45vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .confirm-actions {
   display: flex;

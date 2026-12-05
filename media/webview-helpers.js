@@ -163,6 +163,7 @@
   // directions (and that chat.js actually handles every host type).
   const HOST_MESSAGE_TYPES = [
     "managedWorktreeSettings",
+    "desktopWorktreeState",
     "museSettings",
     "cloudHostUpdateState",
     "providerConfigContent", "providerConfigWriteResult",
@@ -181,6 +182,7 @@
   ];
   const WEBVIEW_MESSAGE_TYPES = [
     "listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree",
+    "desktopWorktree",
     "setMuseSetting",
     "addToProjects", "answerProjectPrompt",
     "cloudHostUpdate",

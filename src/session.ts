@@ -373,7 +373,7 @@ export class Session {
    * When this session runs inside an isolated git worktree, the worktree's
    * path/label/source root. Drives Apply/Remove and the history badge.
    */
-  worktree?: { path: string; label: string; sourceGitRoot: string; id?: string };
+  worktree?: { path: string; label: string; sourceGitRoot: string; id?: string; managedId?: string; project?: string };
 
   /**
    * Last `[Image #N]` handed to a chip in this staging generation (`0` = idle).

@@ -33,6 +33,14 @@ import { pathsEqual } from "../src/worktree";
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
+  it("keeps all desktop worktree actions and status off the relay", () => {
+    expect(allowFromRemote("desktopWorktree", "full")).toBe(false);
+    expect(allowFromRemote("desktopWorktree", "full", { isCloud: true })).toBe(false);
+    const frame: HostMsg = { type: "desktopWorktreeState", sessionId: "chat", state: "files", files: ["example.txt"] };
+    expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
+    expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
+    expect(allowFromRemote("resumeSession", "view")).toBe(true);
+  });
   it("keeps all managed worktree settings requests and replies on the desk", () => {
     for (const type of ["listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree"] as const) {
       expect(INBOUND_DISPOSITION[type]).toBe("host-local");

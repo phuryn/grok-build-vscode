@@ -308,6 +308,7 @@ export function matchWorktreeForCwd(
 /** A worktree as history knows it: where it lives, and its recorded parent. */
 export interface WorktreeParentRef {
   path: string;
+  project?: string;
   /** The CLI's GIT root — NOT the VS Code workspace folder. May be absent on
    *  records written before the field existed. */
   sourceGitRoot?: string;
@@ -328,7 +329,7 @@ export function worktreeCwdsForRepo(opts: {
   worktrees: WorktreeParentRef[];
 }): string[] {
   return opts.worktrees
-    .filter((w) => w.path && belongsToRepo(w.sourceGitRoot, opts.repoGitRoot))
+    .filter((w) => w.path && (w.project ? pathsEqual(w.project, opts.repoCwd) : belongsToRepo(w.sourceGitRoot, opts.repoGitRoot)))
     .map((w) => w.path);
 }
 

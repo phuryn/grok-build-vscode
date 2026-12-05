@@ -53,6 +53,21 @@ it("validates the desk worktree messages before dispatch", () => {
   expect(parseWebviewMsg({ type: "newWorktreeSession" })).toEqual({ type: "newWorktreeSession" });
 });
 
+it("validates each desktop worktree action before dispatch", () => {
+  const base = { type: "desktopWorktree", sessionId: "chat" };
+  for (const action of ["cancel", "preview", "recreate", "useProject"]) {
+    expect(parseWebviewMsg({ ...base, action })).toEqual({ ...base, action });
+  }
+  for (const details of [{ action: "where", where: "project" }, { action: "where", where: "worktree" },
+    { action: "send", text: "First prompt", chips: [] }, { action: "continue", moveChanges: false }]) {
+    expect(parseWebviewMsg({ ...base, ...details })).toEqual({ ...base, ...details });
+  }
+  for (const details of [{ action: "where", where: "/elsewhere" }, { action: "send", text: 5 },
+    { action: "continue", moveChanges: "false" }, { action: "unknown" }, { action: "cancel", sessionId: "" }]) {
+    expect(parseWebviewMsg({ ...base, ...details })).toBeNull();
+  }
+});
+
 describe("host <-> webview message contract (src/protocol.ts is the source of truth)", () => {
   it("enables desk alerts on both hosts and accepts only boolean setting changes", () => {
     expect(packageJson.contributes.configuration.properties["grok.deskAlerts"].default).toBe(true);

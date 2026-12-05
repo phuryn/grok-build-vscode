@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER } from "./agy-handoff";
@@ -75,7 +75,34 @@ type Source = {
   cwd: string;
   deepseekHarness?: "default" | "minimal";
   buffer: readonly HostMsg[];
+  recoverWorktree?: boolean;
+  previousHandoff?: string;
 };
+
+function worktreeTranscriptPath(storage: string, id: string): string {
+  if (!isValidSessionId(id)) throw new Error("Invalid conversation id.");
+  return path.join(storage, "worktree-history", id + ".md");
+}
+
+/** Some agents can only replay in their original cwd. Keep a local handoff for
+ *  a managed conversation whose checkout may be removed independently. */
+export async function saveWorktreeTranscript(storage: string, id: string, buffer: readonly HostMsg[]): Promise<void> {
+  const file = worktreeTranscriptPath(storage, id);
+  const contents = buildAgyForkHandoff(buffer, undefined, { header: "# Earlier conversation\n\n", budget: Infinity })!
+    .slice(0, -HANDOFF_FOOTER.length);
+  const tmp = file + "." + randomUUID();
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(tmp, contents, { flag: "wx", mode: 0o600 });
+    await rename(tmp, file);
+  } finally {
+    await unlink(tmp).catch(error => { if (error.code !== "ENOENT") throw error; });
+  }
+}
+
+export async function removeWorktreeTranscript(storage: string, id: string): Promise<void> {
+  await unlink(worktreeTranscriptPath(storage, id)).catch(error => { if (error.code !== "ENOENT") throw error; });
+}
 
 async function nativeRecord(storage: string, source: Source, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const { id, provider, cwd } = source;
@@ -114,14 +141,20 @@ async function nativeRecord(storage: string, source: Source, env: NodeJS.Process
 export async function writeContinuationTranscript(storage: string, source: Source, env = process.env): Promise<string> {
   let native: string | undefined;
   try {
-    const record = await nativeRecord(storage, source, env);
+    const record = source.previousHandoff && isContinuationTranscript(storage, source.previousHandoff)
+      ? await readFile(source.previousHandoff, "utf8") : await nativeRecord(storage, source, env);
     if (record) native = sliceNativeTranscript(source.provider, record);
   } catch { /* unreadable provider record: use the replay buffer */ }
+  const header = "# Earlier conversation\n\n";
+  const replay = buildAgyForkHandoff(source.buffer, undefined, { header, budget: Infinity })!.slice(0, -HANDOFF_FOOTER.length);
+  const saved = source.recoverWorktree && replay.trim() === header.trim()
+    ? await readFile(worktreeTranscriptPath(storage, source.id), "utf8").catch(() => undefined) : undefined;
+  const contents = native || saved || replay;
+  if (source.recoverWorktree && contents.trim() === header.trim()) {
+    throw new Error("Could not read the conversation to continue it in the project folder.");
+  }
   const dir = path.resolve(storage, "handoffs", randomUUID());
   const file = path.join(dir, native ? "transcript.jsonl" : "transcript.md");
-  const header = "# Earlier conversation\n\n";
-  const contents = native || buildAgyForkHandoff(source.buffer, undefined, { header, budget: Infinity })!
-    .slice(0, -HANDOFF_FOOTER.length);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   try {
     await writeFile(file, contents, { mode: 0o600, flag: "wx" });
@@ -132,18 +165,25 @@ export async function writeContinuationTranscript(storage: string, source: Sourc
   return file;
 }
 
-export function continuationPrompt(buffer: readonly HostMsg[], providerName: string, file: string): string {
+export function continuationPrompt(buffer: readonly HostMsg[], providerName: string, file: string, destination?: "worktree" | "project"): string {
+  const location = destination === "worktree" ? "a new Git worktree" : destination === "project" ? "the project folder" : "the same work tree";
   const header = `${AGY_HANDOFF_MARKER}\nRead the following transcript by ${providerName}: ${file}\n`
-    + "You continue in the same work tree. Use the earlier turns as context for the message that follows.\n\n";
+    + `You continue in ${location}. `
+    + "Use the earlier turns as context for the message that follows.\n\n";
   return buildAgyForkHandoff(buffer, undefined, { header, budget: INLINE_HANDOFF_CHARS, recent: true })!;
 }
 
-export async function removeContinuationTranscript(storage: string, file: string): Promise<void> {
+function isContinuationTranscript(storage: string, file: string): boolean {
   const relative = path.relative(path.resolve(storage, "handoffs"), file);
   const [folder, name, ...rest] = relative.split(path.sep);
-  if (rest.length || !/^[a-f0-9-]{36}$/.test(folder) || !/^transcript\.(jsonl|md)$/.test(name)) return;
+  return !rest.length && /^[a-f0-9-]{36}$/.test(folder) && /^transcript\.(jsonl|md)$/.test(name);
+}
+
+export async function removeContinuationTranscript(storage: string, file: string): Promise<void> {
+  if (!isContinuationTranscript(storage, file)) return;
+  const folder = path.dirname(file);
   await unlink(file).catch(error => { if (error.code !== "ENOENT") throw error; });
-  await rmdir(path.dirname(file)).catch(error => { if (error.code !== "ENOENT") throw error; });
+  await rmdir(folder).catch(error => { if (error.code !== "ENOENT") throw error; });
 }
 
 export function removeContinuationLinks(overrides: SessionMetaOverrides, ids: readonly string[]): SessionMetaOverrides {

@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runGit } from "../src/git-run";
+import { inspectWorktreeChanges, moveWorktreeChanges } from "../src/managed-worktree-changes";
 import { ManagedWorktrees, validWorktreePrefix, worktreeBranch } from "../src/managed-worktrees";
 
 describe("worktree branch names", () => {
@@ -50,6 +51,37 @@ describe("managed Git worktrees", () => {
     if (scratch) await fs.rm(scratch, { recursive: true, force: true });
   });
 
+  it("moves staged, unstaged and untracked changes and preserves the destination index", async () => {
+    const file = path.join("app", "tracked.txt");
+    await fs.writeFile(path.join(source, file), "staged");
+    git(source, "add", "app/tracked.txt");
+    await fs.writeFile(path.join(source, file), "unstaged");
+    await fs.writeFile(path.join(source, "notes.txt"), "new file");
+    const worktree = await manager.create(source, "Move work");
+    const snapshot = await inspectWorktreeChanges(source);
+    expect(snapshot.files).toEqual(["app/tracked.txt", "notes.txt"]);
+    const move = await moveWorktreeChanges(source, worktree.cwd, snapshot.status);
+    expect(git(source, "status", "--porcelain")).toBe("");
+    expect(git(worktree.cwd, "show", ":app/tracked.txt")).toBe("staged");
+    expect(await fs.readFile(path.join(worktree.cwd, file), "utf8")).toBe("unstaged");
+    expect(await fs.readFile(path.join(worktree.cwd, "notes.txt"), "utf8")).toBe("new file");
+    await move.finish(true);
+    expect(git(source, "stash", "list")).toBe("");
+  });
+
+  it("restores the project's index and changes if the destination cannot be used", async () => {
+    await fs.writeFile(path.join(source, "app", "tracked.txt"), "save me");
+    await fs.writeFile(path.join(source, "notes.txt"), "also save me");
+    git(source, "add", "notes.txt");
+    const worktree = await manager.create(source, "Failed start");
+    const snapshot = await inspectWorktreeChanges(source);
+    const move = await moveWorktreeChanges(source, worktree.cwd, snapshot.status);
+    await move.finish(false);
+    expect(git(source, "show", ":notes.txt")).toBe("also save me");
+    expect(await fs.readFile(path.join(source, "app", "tracked.txt"), "utf8")).toBe("save me");
+    expect(git(source, "stash", "list")).toBe("");
+  });
+
   it("uses the current HEAD from a subfolder, copies ignored env files, and reports checkout bytes", async () => {
     await fs.writeFile(path.join(source, ".env"), "root");
     await fs.writeFile(path.join(source, "app", ".env.local"), "nested");
@@ -58,6 +90,8 @@ describe("managed Git worktrees", () => {
     await fs.writeFile(path.join(source, "app", "node_modules", ".env"), "dependency");
     const phases: string[] = [];
     const wt = await manager.create(path.join(source, "app"), "Fix tests", undefined, { onProgress: (phase) => phases.push(phase) });
+    expect(await manager.hasCheckout(wt.id, wt.cwd)).toBe(true);
+    expect(await manager.hasCheckout(wt.id, source)).toBe(false);
     expect(phases).toEqual(["preparing", "checkingOut", "copyingFiles"]);
     expect(git(wt.cwd, "rev-parse", "HEAD")).toBe(git(source, "rev-parse", "HEAD"));
     expect(git(wt.cwd, "branch", "--show-current")).toBe("afk/fix-tests");
@@ -153,6 +187,7 @@ describe("managed Git worktrees", () => {
     const wt = await manager.create(source, "Original");
     await manager.remove(wt.id);
     git(source, "worktree", "add", "-qb", "foreign", "--", wt.cwd);
+    expect(await manager.hasCheckout(wt.id, wt.cwd)).toBe(false);
     expect(await manager.list()).toEqual([]);
     await expect(manager.remove(wt.id)).rejects.toThrow("no longer available");
     await expect(manager.remove("../project")).rejects.toThrow("was not created by AFK Pilot");

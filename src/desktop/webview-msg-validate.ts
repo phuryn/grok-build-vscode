@@ -317,6 +317,27 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       return null;
     case "removeManagedWorktree":
       return isManagedWorktreeId(raw.id) ? { type: "removeManagedWorktree", id: raw.id } : null;
+    case "desktopWorktree":
+      if (!isString(raw.sessionId) || !raw.sessionId) return null;
+      switch (raw.action) {
+        case "where":
+          if (raw.where !== "project" && raw.where !== "worktree") return null;
+          break;
+        case "send":
+          if (!isString(raw.text) || (raw.chips !== undefined && !Array.isArray(raw.chips))) return null;
+          break;
+        case "continue":
+          if (!isBoolean(raw.moveChanges)) return null;
+          break;
+        case "cancel":
+        case "preview":
+        case "recreate":
+        case "useProject":
+          break;
+        default:
+          return null;
+      }
+      break;
     case "summarizeSpeech":
       if (!isNumber(raw.requestId) || !isString(raw.text)) return null;
       break;
