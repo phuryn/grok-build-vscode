@@ -98,7 +98,7 @@ it("uses the same chip in VS Code and clears the draft only after the handoff", 
   expect(input.readOnly).toBe(false);
   click(h.window, h.doc.querySelector("#send-btn")!);
   dispatch(h.window, waiting);
-  const timeout = "AFK Pilot didn't start in the new window, so your message is back here. If that window is in Restricted Mode, trust its folder, then send again.";
+  const timeout = "AFK Pilot didn't start in the new window, so your message is back here. If VS Code showed Restricted Mode there, trust the worktrees folder once in AFK Pilot Settings, then send again.";
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "failed", text: timeout });
   expect(h.doc.querySelector(".msg.error")?.textContent).toBe(timeout);
   expect(h.doc.querySelector(".session-context-banner")).toBeNull();

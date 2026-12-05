@@ -110,6 +110,17 @@ describe("managed Git worktrees", () => {
     expect((await manager.list())[0].sizeBytes).toBe(before + 4);
   });
 
+  it("copies a file only when the new checkout ignores it too, so it never shows up to be committed", async () => {
+    // The checkout starts at HEAD; a rule that exists only in an uncommitted .gitignore edit does not apply there.
+    await fs.writeFile(path.join(source, ".gitignore"), "secret/\nnode_modules/\n");
+    git(source, "commit", "-qam", "Stop ignoring env files");
+    await fs.writeFile(path.join(source, ".gitignore"), ".env*\nsecret/\nnode_modules/\n");
+    await fs.writeFile(path.join(source, ".env"), "token");
+    const wt = await manager.create(source, "Use the token");
+    await expect(fs.stat(path.join(wt.cwd, ".env"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(git(wt.cwd, "status", "--porcelain")).toBe("");
+  });
+
   it("uses the include file as Git ignore patterns, including negation, and only copies Git-ignored files", async () => {
     await fs.writeFile(path.join(source, ".env"), "fallback");
     await fs.mkdir(path.join(source, "secret"));

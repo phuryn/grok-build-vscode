@@ -100,17 +100,26 @@ async function ignoredCopyPaths(source: string, git: typeof runGit, signal?: Abo
     "--", ...(rules ? [] : ENV_PATHS), EXCLUDE_DEPENDENCIES,
   ], { signal });
   signal?.throwIfAborted();
-  const selected = gitOutput(selection);
-  if (!rules || !selected) return selected.split("\0").filter(Boolean);
+  const selected = gitOutput(selection).split("\0").filter(Boolean);
+  return rules ? await ignoredIn(source, selected, git, signal) : selected;
+}
 
-  const ignored = await git(source, ["check-ignore", "-z", "--stdin"], { signal, stdin: selected });
+/** The paths, of `files`, that Git ignores in the checkout at `cwd`. */
+async function ignoredIn(cwd: string, files: string[], git: typeof runGit, signal?: AbortSignal): Promise<string[]> {
+  if (!files.length) return [];
+  const ignored = await git(cwd, ["check-ignore", "-z", "--stdin"], { signal, stdin: files.join("\0") + "\0" });
   signal?.throwIfAborted();
-  if (ignored.code === 1 && !ignored.stdout && !ignored.stderr) return [];
+  // Exit 1 with no output is "none of them is ignored"; runGit fills stderr with its own message then.
+  if (ignored.code === 1 && !ignored.stdout) return [];
   return gitOutput(ignored).split("\0").filter(Boolean);
 }
 
 async function copyIgnoredFiles(source: string, dest: string, git: typeof runGit, signal?: AbortSignal): Promise<void> {
-  files: for (const file of await ignoredCopyPaths(source, git, signal)) {
+  // The checkout starts at HEAD, so an ignore rule that exists only in the project's working tree (an
+  // uncommitted .gitignore edit) does not apply there. Copy only what the checkout ignores too, or a
+  // copied secret would show up in Changes and go into the next commit.
+  const selected = await ignoredIn(dest, await ignoredCopyPaths(source, git, signal), git, signal);
+  files: for (const file of selected) {
     signal?.throwIfAborted();
     const parts = file.split("/");
     if (parts.some((part) => !part || part === "." || part === ".." ||

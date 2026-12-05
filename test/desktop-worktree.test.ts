@@ -258,7 +258,7 @@ describe("VS Code managed worktree routing", () => {
     try {
       await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Original draft" }, "local");
       expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", state: "failed", sessionId: "source",
-        text: "AFK Pilot didn't start in the new window, so your message is back here. If that window is in Restricted Mode, trust its folder, then send again." });
+        text: "AFK Pilot didn't start in the new window, so your message is back here. If VS Code showed Restricted Mode there, trust the worktrees folder once in AFK Pilot Settings, then send again." });
       expect(open).toHaveBeenCalledWith(cwd);
       expect(sidebar.focused).toBe(source);
       expect(sidebar.handleSend).not.toHaveBeenCalled();

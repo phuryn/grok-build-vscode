@@ -21992,8 +21992,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const result = await publishWorktreeWindowHandoff(cwd, handoff, () => this.host.openWorktreeWindow!(cwd), { signal });
     if (result === "unclaimed") {
       throw new Error(handoff.kind === "start"
-        ? this.l10n("AFK Pilot didn't start in the new window, so your message is back here. If that window is in Restricted Mode, trust its folder, then send again.")
-        : this.l10n("AFK Pilot didn't start in the new window. If that window is in Restricted Mode, trust its folder, then try again."));
+        ? this.l10n("AFK Pilot didn't start in the new window, so your message is back here. If VS Code showed Restricted Mode there, trust the worktrees folder once in AFK Pilot Settings, then send again.")
+        : this.l10n("AFK Pilot didn't start in the new window. If VS Code showed Restricted Mode there, trust the worktrees folder once in AFK Pilot Settings, then try again."));
     }
     if (result === "failed") throw new Error(this.l10n("The new chat did not start."));
     return result;
