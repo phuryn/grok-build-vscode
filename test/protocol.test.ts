@@ -38,6 +38,21 @@ for (const command of packageJson.contributes.commands) {
 
 const sorted = (a: readonly string[]) => [...a].sort();
 
+it("validates the desk worktree messages before dispatch", () => {
+  const requests = [
+    { type: "listManagedWorktrees" },
+    { type: "setManagedWorktrees", key: "enabled", value: false },
+    { type: "setManagedWorktrees", key: "branchPrefix", value: "team/" },
+    { type: "removeManagedWorktree", id: "b".repeat(32) },
+  ];
+  for (const request of requests) expect(parseWebviewMsg(request)).toEqual(request);
+  expect(parseWebviewMsg({ type: "setManagedWorktrees", key: "enabled", value: "true" })).toBeNull();
+  expect(parseWebviewMsg({ type: "setManagedWorktrees", key: "branchPrefix", value: false })).toBeNull();
+  expect(parseWebviewMsg({ type: "setManagedWorktrees", key: "other", value: false })).toBeNull();
+  expect(parseWebviewMsg({ type: "removeManagedWorktree", id: "../project" })).toBeNull();
+  expect(parseWebviewMsg({ type: "newWorktreeSession" })).toEqual({ type: "newWorktreeSession" });
+});
+
 describe("host <-> webview message contract (src/protocol.ts is the source of truth)", () => {
   it("enables desk alerts on both hosts and accepts only boolean setting changes", () => {
     expect(packageJson.contributes.configuration.properties["grok.deskAlerts"].default).toBe(true);

@@ -3821,6 +3821,7 @@
       pendingPreferences: Object.fromEntries([...pendingPreferences.values()].map((p) => [p.key, p.op.label])),
       pendingPreferenceValues: Object.fromEntries([...pendingPreferences.values()].map((p) => [p.key, p.value])),
       appPurpose: state.appPurpose === "coding" ? "coding" : "knowledge",
+      managedWorktreeSettings: state.managedWorktreeSettings,
       showThinking: !!state.showThinking,
       expandCommandOutputs: !!state.expandCommandOutputs,
       steerByDefault: !!state.steerByDefault,
@@ -3871,13 +3872,17 @@
     };
   }
 
-  function applySettingsChange(id, value, message) {
+  function applySettingsChange(id, value, message, snapshot) {
     if (message && postPreference(message)) return { pending: true, snapshot: settingsSnapshot() };
     switch (id) {
       case "appPurpose":
         state.appPurpose = value === "coding" ? "coding" : "knowledge";
         applyThinkingVisibility();
         applyExpandCommandOutputs();
+        break;
+      case "worktreesEnabled":
+      case "worktreeBranchPrefix":
+        state.managedWorktreeSettings = snapshot.managedWorktreeSettings;
         break;
       case "showThinking":
         state.showThinking = !!value;
@@ -22417,6 +22422,7 @@ ${fullText}`
   ]);
 
   const SETTINGS_LIVE_MSGS = new Set([
+    "managedWorktreeSettings",
     "museSettings",
     "autoCompactSettings",
     "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "expandCommandOutputs",
@@ -23001,6 +23007,9 @@ ${fullText}`
         if (!addPopover.hidden) renderAddPopover();
         refreshModelControls();
         syncGearPlacement();
+        break;
+      case "managedWorktreeSettings":
+        if (!IS_REMOTE) state.managedWorktreeSettings = msg;
         break;
       case "fontScale":
         // Live chat-only zoom (grok.chatFontScale). Initial value is baked into

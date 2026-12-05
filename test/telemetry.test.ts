@@ -59,6 +59,7 @@ const REQUIRED: SessionStartProps = {
   clientDevice: "desktop",
   hostKind: "vscode",
   appPurpose: "knowledge",
+  where: "project",
   voiceConfigured: false,
   voiceStreaming: true,
   voiceLanguageSet: false,
@@ -192,6 +193,7 @@ describe("buildSessionStartEvent", () => {
       clientDevice: "desktop",
       hostKind: "vscode",
       appPurpose: "knowledge",
+      where: "project",
       voiceConfigured: false,
       voiceStreaming: true,
       voiceLanguageSet: false,
@@ -342,6 +344,7 @@ describe("session_start — feature flags + host (analytics)", () => {
       "provider",
       "connectorCount",
       "worktree",
+      "where",
       "returningInstall",
     ]);
   });
@@ -543,6 +546,12 @@ describe("sanitizeSessionStartProps — allowlist, no paths, no free text", () =
     })).toBe(false);
   });
 
+  it("allows only project and worktree for the session folder", () => {
+    expect(sanitizeSessionStartProps({ ...REQUIRED, where: "project" }).where).toBe("project");
+    expect(sanitizeSessionStartProps({ ...REQUIRED, where: "worktree" }).where).toBe("worktree");
+    expect(sanitizeSessionStartProps({ ...REQUIRED, where: "/home/project" }).where).toBeUndefined();
+  });
+
   it("keeps only finite numbers inside the documented zoom ranges", () => {
     expect(sanitizeSessionStartProps({ ...REQUIRED, chatFontScale: 125 }).chatFontScale).toBe(125);
     expect(sanitizeSessionStartProps({ ...REQUIRED, chatFontScale: 10 }).chatFontScale).toBeUndefined();
@@ -593,6 +602,7 @@ describe("sanitizeSessionStartProps — allowlist, no paths, no free text", () =
       provider: "codex",
       connectorCount: 2,
       worktree: true,
+      where: "worktree",
       returningInstall: false,
     };
     const extra = { ...valid, unlistedPicker: true, prompt: "do not send" };
@@ -1060,6 +1070,7 @@ describe("sidebar session_start wiring", () => {
       expect(spy.mock.calls[0][0]).toMatchObject({
         connectorCount: 2,
         worktree: true,
+        where: "worktree",
         returningInstall: true,
       });
       expect(sidebar.repoCatalog).not.toHaveBeenCalled();
@@ -1072,6 +1083,7 @@ describe("sidebar session_start wiring", () => {
       expect(spy.mock.calls[0][0]).toMatchObject({
         connectorCount: 0,
         worktree: false,
+        where: "project",
         returningInstall: false,
       });
     } finally {

@@ -357,6 +357,10 @@ body.settings-page .settings-surface {
   min-width: 0;
 }
 
+.settings-row[data-id^="managedWorktree-"] .settings-row-copy {
+  overflow-wrap: anywhere;
+}
+
 .settings-row.is-disabled {
   opacity: 0.55;
 }

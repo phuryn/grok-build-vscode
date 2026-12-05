@@ -34,6 +34,7 @@ import { MAX_AGY_API_KEY_CHARS } from "../agy-auth";
 import { ROUTINE_PROMPT_MAX } from "../routines";
 import { isInternalProvider } from "../acp-backend";
 import { isModelPinId } from "../model-pins";
+import { isManagedWorktreeId } from "../managed-worktrees";
 
 /** Generous next to {@link ROUTINE_PROMPT_MAX}: this gate rejects the absurd,
  *  and validateRoutine does the real trimming once past the boundary. */
@@ -304,6 +305,18 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "setAppPurpose":
       if (raw.value !== "knowledge" && raw.value !== "coding") return null;
       break;
+    case "listManagedWorktrees":
+      return { type: "listManagedWorktrees" };
+    case "setManagedWorktrees":
+      if (raw.key === "enabled" && typeof raw.value === "boolean") {
+        return { type: "setManagedWorktrees", key: raw.key, value: raw.value };
+      }
+      if (raw.key === "branchPrefix" && typeof raw.value === "string" && raw.value.length <= 256) {
+        return { type: "setManagedWorktrees", key: raw.key, value: raw.value };
+      }
+      return null;
+    case "removeManagedWorktree":
+      return isManagedWorktreeId(raw.id) ? { type: "removeManagedWorktree", id: raw.id } : null;
     case "summarizeSpeech":
       if (!isNumber(raw.requestId) || !isString(raw.text)) return null;
       break;

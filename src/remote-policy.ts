@@ -343,6 +343,9 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // still hides apply/remove on remote clients, so nothing offers a control
   // the host will drop.
   newWorktreeSession: "host-local",
+  listManagedWorktrees: "host-local",
+  setManagedWorktrees: "host-local",
+  removeManagedWorktree: "host-local",
   applyWorktree: "host-local",
   removeWorktree: "host-local",
   // Rewind and edit-and-resend were `host-local` until 2026-09-01, on the
@@ -666,6 +669,9 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   forkSession: true,
   forkAtReply: true,
   newWorktreeSession: false,
+  listManagedWorktrees: false,
+  setManagedWorktrees: false,
+  removeManagedWorktree: false,
   applyWorktree: true,
   removeWorktree: true,
   rewindSession: true,
@@ -1054,6 +1060,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   githubRepos: "mirror",
   showThinking: "mirror",
   appPurpose: "mirror",
+  managedWorktreeSettings: "host-local",
   fontScale: "mirror",
   telemetryEnabled: "mirror",
   thumbsFeedback: "mirror",
@@ -1233,6 +1240,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   githubRepos: "none",
   showThinking: "none",
   appPurpose: "none",
+  managedWorktreeSettings: "none",
   fontScale: "none",
   telemetryEnabled: "none",
   thumbsFeedback: "none",
@@ -1420,7 +1428,7 @@ export function mayDeliverRemoteHostMsg(
   scopeCwd: string | undefined,
   sameCwd: (a: string, b: string) => boolean,
 ): boolean {
-  if (msg.type === "starPrompt") return false;
+  if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings") return false;
   if (msg.type === "historyBatch") {
     return msg.messages.every((nested) =>
       mayDeliverRemoteHostMsg(nested, authorizedCwds, scopeCwd, sameCwd),

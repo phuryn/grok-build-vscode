@@ -565,6 +565,20 @@
   }
 
   /** One sentence, one control. Visibility is decided separately. */
+  const worktreesAvailable = (s) => purposeOf(s) === "coding" && !!s.managedWorktreeSettings;
+  const worktreesEnabled = (s) => worktreesAvailable(s) && s.managedWorktreeSettings.enabled === true;
+
+  function worktreeSizeLabel(bytes) {
+    if (bytes == null) return l10n("Size unavailable");
+    const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
+    let unit = 0;
+    while (bytes >= 1000 && unit < units.length - 1) {
+      bytes /= 1000;
+      unit++;
+    }
+    return new Intl.NumberFormat(undefined, { style: "unit", unit: units[unit], maximumFractionDigits: 1 }).format(bytes);
+  }
+
   const ROWS = [
     {
       id: "appPurpose",
@@ -780,6 +794,53 @@
           ? "On. Show thumbs on a finished Grok turn so you can send a rating to SpaceXAI. Off by default. On, thumbs appear only when this Grok session supports feedback — never on Codex or Claude."
           : "Off. Show thumbs on a finished Grok turn so you can send a rating to SpaceXAI. Off by default. On, thumbs appear only when this Grok session supports feedback — never on Codex or Claude.");
       },
+    },
+    {
+      id: "worktreesEnabled",
+      category: "general",
+      section: "coding",
+      title: l10n("Worktrees"),
+      description: l10n("Offer a separate folder and branch when you start a session."),
+      kind: "toggle",
+      hostLocal: true,
+      defaultValue: false,
+      visible: worktreesAvailable,
+      get: (s) => s.managedWorktreeSettings.enabled,
+      message: (value) => ({ type: "setManagedWorktrees", key: "enabled", value }),
+    },
+    {
+      id: "worktreeBranchPrefix",
+      category: "general",
+      section: "coding",
+      title: l10n("Branch names start with"),
+      kind: "text",
+      hostLocal: true,
+      visible: worktreesEnabled,
+      get: (s) => s.managedWorktreeSettings.branchPrefix,
+      message: (value) => ({ type: "setManagedWorktrees", key: "branchPrefix", value }),
+    },
+    {
+      id: "worktreeCopyFiles",
+      category: "general",
+      section: "coding",
+      title: l10n("Copy into a new worktree"),
+      description: l10n("Copies ignored files matching .worktreeinclude at the project root. With no .worktreeinclude, copies ignored .env and .env.* files."),
+      kind: "value",
+      hostLocal: true,
+      visible: worktreesEnabled,
+      get: () => l10n("Automatic"),
+    },
+    {
+      id: "managedWorktreeList",
+      category: "general",
+      section: "coding",
+      title: l10n("Existing worktrees"),
+      kind: "status",
+      hostLocal: true,
+      visible: worktreesEnabled,
+      describe: (s) => s.managedWorktreeSettings.error
+        || (!s.managedWorktreeSettings.entries ? l10n("Checking worktrees…")
+          : s.managedWorktreeSettings.entries.length ? "" : l10n("No worktrees created by AFK Pilot.")),
     },
     {
       id: "voiceSendPhrase",
@@ -1664,7 +1725,8 @@
     return !!(env && env.hostCaps && env.hostCaps.mcpSettings);
   }
 
-  function connectorSection(row, env) {
+  function rowSection(row, env) {
+    if (row.section === "coding") return l10n("Coding");
     if (row.id === "connectorsCatalog") {
       return env && env.isRemote ? CONNECTOR_SECTION_HERE_REMOTE : CONNECTOR_SECTION_HERE;
     }
@@ -1712,7 +1774,22 @@
   }
 
   function visibleRows(snapshot, env) {
-    return ROWS.filter((row) => rowVisible(row, snapshot, env));
+    return ROWS.filter((row) => rowVisible(row, snapshot, env)).flatMap((row) => {
+      if (row.id !== "managedWorktreeList") return [row];
+      return [row, ...(snapshot.managedWorktreeSettings.entries || []).map((entry) => ({
+        id: "managedWorktree-" + entry.id,
+        category: row.category,
+        section: row.section,
+        kind: "action",
+        hostLocal: true,
+        title: entry.branch,
+        description: l10n("{0} · {1}", entry.project, worktreeSizeLabel(entry.sizeBytes)),
+        actionLabel: l10n("Remove"),
+        actionAriaLabel: l10n("Remove {0}", entry.branch),
+        keepOpen: true,
+        message: () => ({ type: "removeManagedWorktree", id: entry.id }),
+      }))];
+    });
   }
 
   function visibleCategories(snapshot, env) {
@@ -1736,7 +1813,7 @@
           ...snapshot.mcpServers.map((s) => [s.displayName, s.name, s.scopeName, s.configFile].filter(Boolean).join(" ")),
         ]
       : [""];
-    const section = connectorSection(row, env);
+    const section = rowSection(row, env);
     const texts = [
       rowTitle(row, snapshot, env),
       rowDescription(row, snapshot, env),
@@ -1816,6 +1893,12 @@
       }
       case "appPurpose":
         next.appPurpose = value === "coding" ? "coding" : "knowledge";
+        break;
+      case "worktreesEnabled":
+        next.managedWorktreeSettings = { ...next.managedWorktreeSettings, enabled: value, entries: undefined, error: undefined };
+        break;
+      case "worktreeBranchPrefix":
+        next.managedWorktreeSettings = { ...next.managedWorktreeSettings, branchPrefix: value };
         break;
       case "chatFontScale":
         next.fontScale = Number(value) / 100;
@@ -3443,6 +3526,7 @@
         }
         const pending = providerPendingLabel(row);
         btn.textContent = pending || rowActionLabel(row, snapshot, env);
+        if (row.actionAriaLabel) btn.setAttribute("aria-label", row.actionAriaLabel);
         if (!enabled || pending) btn.disabled = true;
         if (pending) btn.setAttribute("aria-busy", "true");
         control.appendChild(btn);
@@ -3500,6 +3584,7 @@
     let providersChecked = false;
     let mcpChecked = false;
     let routinesChecked = false;
+    let worktreesRequested = false;
     let lastPaintedCategory = "";
     let lastPaintedQuery = "";
     const post = message => {
@@ -3785,6 +3870,14 @@
       maybeRefreshProviders();
       maybeRefreshMcp();
       maybeRefreshRoutines();
+      if (!env.isRemote && purposeOf(snapshot) === "coding") {
+        if (!worktreesRequested) {
+          worktreesRequested = true;
+          post({ type: "listManagedWorktrees" });
+        }
+      } else {
+        worktreesRequested = false;
+      }
       const key = paintKey();
       if (key === lastPaintedKey && container.firstChild) {
         paintDeferred = false;
@@ -3988,7 +4081,7 @@
         let lastSection = "";
         let group = null;
         for (const row of rows) {
-          const section = connectorSection(row, env);
+          const section = rowSection(row, env);
           if (section && section !== lastSection) {
             lastSection = section;
             const heading = document.createElement("h2");
@@ -4065,7 +4158,7 @@
       });
       navSelect.onchange = () => selectCategory(navSelect.value);
       body.querySelectorAll(".settings-row").forEach((el) => {
-        const row = ROWS.find((r) => r.id === el.dataset.id);
+        const row = rows.find((r) => r.id === el.dataset.id);
         if (!row) return;
         if (row.kind === "providerConfigs") {
           el.open = providerConfigsOpen;

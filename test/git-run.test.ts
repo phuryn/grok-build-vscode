@@ -11,6 +11,7 @@
 // platform difference shows up as a failure instead of as a wrong number on
 // someone's phone.
 import { execFile } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -86,6 +87,25 @@ function fakeIo(replies: Record<string, FakeReply>, seen?: string[][]): GitIo {
   }) as unknown as GitIo["execFile"];
   return { execFile: impl };
 }
+
+it("waits for the cancelled Git process to close before resolving", async () => {
+  const proc = new EventEmitter();
+  const controller = new AbortController();
+  const execFile = ((_file: string, _args: string[], options: { signal: AbortSignal },
+    callback: (error: Error, stdout: string, stderr: string) => void) => {
+    options.signal.addEventListener("abort", () => callback(new Error("aborted"), "", ""));
+    return proc;
+  }) as unknown as GitIo["execFile"];
+  let resolved = false;
+  const command = runGit("/repo", ["status"], { io: { execFile }, signal: controller.signal })
+    .then((result) => { resolved = true; return result; });
+  controller.abort();
+  await Promise.resolve();
+  expect(resolved).toBe(false);
+  proc.emit("close");
+  await expect(command).resolves.toMatchObject({ ok: false });
+  expect(resolved).toBe(true);
+});
 
 describe("whole-file turn baseline read failures", () => {
   const baseline = { sha: "a".repeat(40) };

@@ -253,6 +253,7 @@ import { randomUUID } from "node:crypto";
 import { SubscriptionUsageBinding, SubscriptionUsageCache, subscriptionCredentialContext, type SubscriptionWindow } from "./subscription-usage";
 import { execGrokCli } from "./cli-process";
 import { listGitWorktreePaths } from "./git-worktree-list";
+import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix } from "./managed-worktrees";
 import {
   locateGrokCli,
   extensionWasUpgraded,
@@ -486,6 +487,7 @@ import {
   mergeSessionIndexes,
   mergeWorktreeRefresh,
   normalizeFsPath,
+  pathIsInside,
   pathsEqual,
   sanitizeWorktreeLabel,
   WorktreeCreateSlots,
@@ -1232,6 +1234,8 @@ export class GrokSidebar {
   private lastPostedVoiceConfigured = new Map<string, string>();
   /** VS Code settings tab. Desktop/remote keep the in-page overlay. */
   private settingsEditor?: HostEditorWebview;
+  private readonly managedWorktrees = new ManagedWorktrees(path.join(os.homedir(), ".afk-pilot", "worktrees"));
+  private managedWorktreeSettingsRevision = 0;
   private static readonly SETTINGS_PANEL_TYPES = new Set<WebviewMsg["type"]>([
     "openSettingsSurface",
     "closeSettingsSurface",
@@ -1248,6 +1252,9 @@ export class GrokSidebar {
     "setExperimentalAntigravity", "setExperimentalDeepSeek", "installDeepSeek", "cancelDeepSeekInstall", "deepseekConnect", "disconnectProvider",
     "cancelAgyInstall",
     "setAppPurpose",
+    "listManagedWorktrees",
+    "setManagedWorktrees",
+    "removeManagedWorktree",
     "setExpandCommandOutputs",
     "setSteerByDefault",
     "setPromptNav",
@@ -15451,8 +15458,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.state.update(APP_PURPOSE_KEY, purpose);
         // Mirror to every open view (local + remote) so disclosure stays in sync.
         this.post({ type: "appPurpose", value: purpose });
+        void this.settingsEditor?.webview.postMessage({ type: "appPurpose", value: purpose } satisfies HostMsg);
         break;
       }
+      case "listManagedWorktrees":
+      case "setManagedWorktrees":
+      case "removeManagedWorktree":
+        if (origin === "local" && !isCloudEnvironment() && this.appPurpose() === "coding") {
+          await this.onManagedWorktreeSettings(msg);
+        }
+        break;
       case "applyWorktree":
         // The webview's custom confirm already ran (native modals stay only on
         // the Command-Palette path).
@@ -20003,6 +20018,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           provider: session.provider,
           connectorCount: Object.keys(this.connectedConnectorStore()).length,
           worktree: !!session.worktree,
+          where: session.worktree ? "worktree" : "project",
           returningInstall: returningInstall,
         },
         sys,
@@ -22357,6 +22373,67 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   /** Global "Use this app for" from ~/.grok/client-state (absent → Knowledge work). */
   private appPurpose(): AppPurpose {
     return parseAppPurpose(this.state.get<string>(APP_PURPOSE_KEY));
+  }
+
+  private managedWorktreePreferences() {
+    const value = this.state.get<{ enabled: boolean; branchPrefix: string }>("grok.managedWorktrees");
+    return {
+      enabled: value?.enabled === true,
+      branchPrefix: validWorktreePrefix(value?.branchPrefix) ? value.branchPrefix : DEFAULT_WORKTREE_PREFIX,
+    };
+  }
+
+  private async refreshManagedWorktreeSettings(): Promise<void> {
+    const revision = ++this.managedWorktreeSettingsRevision;
+    const base = { type: "managedWorktreeSettings", ...this.managedWorktreePreferences() } as const;
+    const post = (message: Extract<HostMsg, { type: "managedWorktreeSettings" }>) => {
+      if (revision !== this.managedWorktreeSettingsRevision) return;
+      this.postLocal(message);
+      void this.settingsEditor?.webview.postMessage(message);
+      for (const session of this.editorSessions()) this.emitEditorSession(session, message);
+    };
+    post(base);
+    if (!base.enabled) return;
+    try {
+      post({ ...base, entries: await this.managedWorktrees.list() });
+    } catch (error) {
+      this.host.appendLine(`[worktrees] ${String(error)}`);
+      post({ ...base, error: this.l10n("Could not list worktrees.") });
+    }
+  }
+
+  private async onManagedWorktreeSettings(msg: Extract<WebviewMsg, {
+    type: "listManagedWorktrees" | "setManagedWorktrees" | "removeManagedWorktree";
+  }>): Promise<void> {
+    const prefs = this.managedWorktreePreferences();
+    if (msg.type === "setManagedWorktrees") {
+      if (msg.key === "enabled" && typeof msg.value === "boolean") {
+        await this.state.update("grok.managedWorktrees", { ...prefs, enabled: msg.value });
+      } else if (msg.key === "branchPrefix" && prefs.enabled) {
+        if (validWorktreePrefix(msg.value)) {
+          await this.state.update("grok.managedWorktrees", { ...prefs, branchPrefix: msg.value });
+        } else {
+          void this.host.showWarningMessage(this.l10n("Use up to 64 letters, digits, hyphens, underscores, or slashes for the branch prefix."));
+        }
+      }
+    } else if (msg.type === "removeManagedWorktree") {
+      if (!prefs.enabled || !isManagedWorktreeId(msg.id)) return;
+      const remove = this.l10n("Remove");
+      const choice = await this.host.showWarningMessage(
+        this.l10n("Remove this worktree folder? Its branch will be kept."),
+        { modal: true },
+        remove,
+      );
+      if (choice !== remove || !this.managedWorktreePreferences().enabled || this.appPurpose() !== "coding") return;
+      try {
+        await this.managedWorktrees.remove(msg.id, (cwd) => this.openWorkspaceFolders().some((folder) => pathIsInside(folder, cwd))
+          || [this.focused, ...this.pool, ...this.editorSessions()]
+            .some((session) => session.client && pathIsInside(this.sessionCwd(session), cwd)));
+      } catch (error) {
+        void this.host.showErrorMessage(this.l10n("Could not remove the worktree. {0}").replace("{0}", () => (error as Error).message));
+      }
+    }
+    await this.refreshManagedWorktreeSettings();
   }
 
   private buildInitialStateMsg(session: Session = this.focused): Extract<HostMsg, { type: "initialState" }> {
@@ -27151,6 +27228,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             remoteHandoffSupported: typeof msg.handoffReady === "boolean" });
         }
         if (msg.type === "museSettings") surface.update({ museSettings: msg.value });
+        if (msg.type === "appPurpose") surface.update({ appPurpose: msg.value });
+        if (msg.type === "managedWorktreeSettings") surface.update({ managedWorktreeSettings: msg });
         if (msg.type === "autoCompactSettings") surface.update({ autoCompactSettings: msg.value });
         if (msg.type === "showTurnDuration") surface.update({ showTurnDuration: msg.value });
         if (msg.type === "deskAlerts") surface.update({ deskAlerts: msg.value });

@@ -33,6 +33,18 @@ import { pathsEqual } from "../src/worktree";
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
+  it("keeps all managed worktree settings requests and replies on the desk", () => {
+    for (const type of ["listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree"] as const) {
+      expect(INBOUND_DISPOSITION[type]).toBe("host-local");
+      expect(allowFromRemote(type, "full")).toBe(false);
+      expect(allowFromRemote(type, "full", { isCloud: true })).toBe(false);
+      expect(remoteRequiresBoundSession(type)).toBe(false);
+    }
+    const frame: HostMsg = { type: "managedWorktreeSettings", enabled: true, branchPrefix: "afk/", entries: [] };
+    expect(OUTBOUND_DISPOSITION[frame.type]).toBe("host-local");
+    expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
+    expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
+  });
   it("lets full remotes toggle device-global model pins without a bound project or session", () => {
     const change = { type: "toggleModelPin", provider: "codex", modelId: "m", pinned: true } as const;
     const frame: HostMsg = { type: "modelPins", pins: [{ provider: "codex", modelId: "m", pinnedAt: 1 }] };

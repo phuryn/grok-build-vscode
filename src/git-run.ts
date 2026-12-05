@@ -94,12 +94,19 @@ function gitEnv(base: NodeJS.ProcessEnv, readOnly: boolean): NodeJS.ProcessEnv {
 export function runGit(
   root: string,
   args: readonly string[],
-  opts?: { io?: GitIo; env?: NodeJS.ProcessEnv; timeoutMs?: number; readOnly?: boolean; maxBytes?: number; stdin?: string },
+  opts?: { io?: GitIo; env?: NodeJS.ProcessEnv; timeoutMs?: number; readOnly?: boolean; maxBytes?: number; stdin?: string; signal?: AbortSignal },
 ): Promise<GitExecResult> {
   const io = opts?.io ?? REAL_IO;
   const readOnly = opts?.readOnly !== false;
   return new Promise((resolve) => {
     let inputError: Error | undefined;
+    let closed: Promise<void> | undefined;
+    const finish = (result: GitExecResult) => {
+      // execFile reports AbortError from the error event, before stdio closes.
+      // A caller rolling back a checkout must wait for Git to finish exiting.
+      if (opts?.signal?.aborted && closed) void closed.then(() => resolve(result));
+      else resolve(result);
+    };
     try {
       const child = io.execFile(
         "git",
@@ -110,20 +117,21 @@ export function runGit(
           windowsHide: true,
           maxBuffer: opts?.maxBytes ?? 8 * 1024 * 1024,
           encoding: "utf8",
+          ...(opts?.signal ? { signal: opts.signal } : {}),
         },
         (error, stdout, stderr) => {
           error ??= inputError ?? null;
           const out = String(stdout ?? "");
           const err = String(stderr ?? "");
           if (!error) {
-            resolve({ ok: true, code: 0, stdout: out, stderr: err });
+            finish({ ok: true, code: 0, stdout: out, stderr: err });
             return;
           }
           const anyError = error as NodeJS.ErrnoException & { code?: number | string };
           // ENOENT means no git on PATH; a numeric code is git's own exit.
           const spawnFailed = anyError.code === "ENOENT";
           const code = typeof anyError.code === "number" ? anyError.code : spawnFailed ? -1 : 1;
-          resolve({
+          finish({
             ok: false,
             code,
             stdout: out,
@@ -132,6 +140,7 @@ export function runGit(
           });
         },
       );
+      if (opts?.signal) closed = new Promise((done) => child.once("close", () => done()));
       if (opts?.stdin !== undefined) {
         // Git may exit before consuming the list (e.g. an unreadable file).
         // Drain the child's result as usual, but never let EPIPE escape or

@@ -63,7 +63,7 @@ function send(event) {
   console.log(`telemetry probe → DEV project ${key} (${host})`);
   let ok = 0;
   for (const s of samples) {
-    const event = buildSessionStartEvent(s, sys, randomUUID(), new Date().toISOString());
+    const event = buildSessionStartEvent({ ...s, where: "project" }, sys, randomUUID(), new Date().toISOString());
     const r = await send(event);
     const good = r.status >= 200 && r.status < 300;
     if (good) ok++;

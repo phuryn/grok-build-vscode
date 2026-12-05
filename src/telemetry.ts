@@ -89,6 +89,7 @@ export interface SessionStartProps {
   connectorCount?: number;
   /** Whether this session was started inside an isolated git worktree. */
   worktree?: boolean;
+  where: "project" | "worktree";
   /** Whether this machine already had an anonymous install id stored — a
    *  returning install versus this session also creating the id. */
   returningInstall?: boolean;
@@ -171,6 +172,7 @@ export const SESSION_START_ALLOWED_KEYS = [
   "provider",
   "connectorCount",
   "worktree",
+  "where",
   "returningInstall",
 ] as const;
 
@@ -185,6 +187,7 @@ const ALLOWED_ORIGINS = new Set<string>(["local", "remote"]);
 const ALLOWED_DEVICES = new Set<string>(["desktop", "mobile"]);
 const ALLOWED_HOST_KINDS = new Set<string>(["desktop", "vscode", "sprite"]);
 const ALLOWED_PURPOSES = new Set<string>(["knowledge", "coding"]);
+const ALLOWED_SESSION_LOCATIONS = new Set<string>(["project", "worktree"]);
 const ALLOWED_PROVIDERS = new Set<string>(INTERNAL_PROVIDERS);
 
 const INSTALL_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
@@ -328,6 +331,8 @@ function sanitizeTelemetryProps(raw: unknown, allowedKeys: readonly string[]): R
 
   const worktree = pickBoolean(src.worktree);
   if (worktree !== undefined) picked.worktree = worktree;
+  const where = pickEnum(src.where, ALLOWED_SESSION_LOCATIONS);
+  if (where !== undefined) picked.where = where;
   const returningInstall = pickBoolean(src.returningInstall);
   if (returningInstall !== undefined) picked.returningInstall = returningInstall;
 

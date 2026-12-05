@@ -1,6 +1,7 @@
 import type { ContextWindowSelection } from "./context-selection";
 import type { AgentMessageCard } from "./agent-message-inbox";
 import type { AutoCompactSettings, AutoCompactThreshold } from "./auto-compact";
+import type { ManagedWorktreeSummary } from "./managed-worktrees";
 export type RemoteHandoffSource = "topbar" | "rail" | "projects" | "settings" | "palette";
 
 import type { AcpProvider, SessionGoal } from "./acp-backend";
@@ -606,6 +607,7 @@ export type HostMsg =
   | { type: "showThinking"; value: boolean }
   /** Live update of the global app-purpose preference (Knowledge work / Coding). */
   | { type: "appPurpose"; value: "knowledge" | "coding" }
+  | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[]; error?: string }
   // grok.soundNotifications — live toggle for the turn-complete/error sound (#59).
   | { type: "soundNotifications"; value: boolean }
   | { type: "processingSound"; value: boolean }
@@ -1339,6 +1341,10 @@ export type WebviewMsg =
   | { type: "setShowThinking"; value: boolean }
   /** Persist the global "Use this app for" preference (Knowledge work / Coding). */
   | { type: "setAppPurpose"; value: "knowledge" | "coding" }
+  | { type: "listManagedWorktrees" }
+  | { type: "setManagedWorktrees"; key: "enabled"; value: boolean }
+  | { type: "setManagedWorktrees"; key: "branchPrefix"; value: string }
+  | { type: "removeManagedWorktree"; id: string }
   // grok.soundNotifications gear switch (#59) — persisted globally by the host.
   | { type: "setSoundNotifications"; value: boolean }
   | { type: "setProcessingSound"; value: boolean }
@@ -1680,6 +1686,7 @@ export type WebviewMsg =
 // error). The runtime arrays are just the keys, so they can never drift from the
 // union without failing the build.
 const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
+  managedWorktreeSettings: true,
   museSettings: true,
   starPrompt: true,
   cloudHostUpdateState: true, initialState: true, moveViewHint: true, welcomeTips: true, modelPins: true, projectSetup: true, githubState: true, githubRepos: true, providerState: true, mcpServers: true, mcpConnectors: true, mcpConnectorAuthorization: true, routines: true, codexInstallProgress: true, agyInstallProgress: true, planModeAvailability: true, showThinking: true, appPurpose: true, fontScale: true, grokUpdateStatus: true, updateAvailable: true, updateReady: true, telemetryEnabled: true, thumbsFeedback: true,
@@ -1733,6 +1740,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   remoteVoiceStop: true, queueSend: true, dequeueSend: true, clearQueuedSends: true,
   steerSend: true, turnFeedback: true, forkSession: true, forkAtReply: true,
   newWorktreeSession: true, applyWorktree: true, removeWorktree: true,
+  listManagedWorktrees: true, setManagedWorktrees: true, removeManagedWorktree: true,
   rewindSession: true, editLastMessage: true, uiConfirmAnswer: true, workflowControl: true,
   stopDelegatedWork: true,
   refreshContextDetails: true,

@@ -80,6 +80,18 @@ const make = (seed?: (fs: FakeFs, m: FakeMemento) => void) => {
 };
 
 describe("PersistedState", () => {
+  it("shares the worktree preferences across hosts and rejects a malformed stored switch", async () => {
+    const { state, fs } = make();
+    const key = "grok.managedWorktrees";
+    const file = `${DIR}/managed-worktrees.json`;
+    expect(state.get(key)).toBeUndefined();
+    await state.update(key, { enabled: true, branchPrefix: "try/" });
+    expect(JSON.parse(fs.readFileSync(file))).toEqual({ enabled: true, branchPrefix: "try/" });
+    expect(new PersistedState(new FakeMemento(), DIR, fs).get(key)).toEqual({ enabled: true, branchPrefix: "try/" });
+    fs.setFile(file, JSON.stringify({ enabled: "true", branchPrefix: "try/" }));
+    expect(new PersistedState(new FakeMemento(), DIR, fs).get(key)).toBeUndefined();
+  });
+
   it("persists model pins as a device-wide record and reloads it in another instance", async () => {
     const { state, fs, memento } = make();
     const key = "grok.modelPins";

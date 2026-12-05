@@ -162,6 +162,7 @@
   // copy and test/protocol.test.ts asserts the two are set-equal in both
   // directions (and that chat.js actually handles every host type).
   const HOST_MESSAGE_TYPES = [
+    "managedWorktreeSettings",
     "museSettings",
     "cloudHostUpdateState",
     "providerConfigContent", "providerConfigWriteResult",
@@ -179,6 +180,7 @@
     "remoteStatus", "remoteHandoff", "showRemoteHandoff", "hostReachable", "hostLink", "deskAlerts",
   ];
   const WEBVIEW_MESSAGE_TYPES = [
+    "listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree",
     "setMuseSetting",
     "addToProjects", "answerProjectPrompt",
     "cloudHostUpdate",

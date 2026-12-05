@@ -122,6 +122,75 @@ function gearLabels(h: ReturnType<typeof bootWebview>) {
     .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim());
 }
 
+describe("managed worktree settings", () => {
+  const id = "a".repeat(32);
+  const off = { type: "managedWorktreeSettings", enabled: false, branchPrefix: "afk/" };
+  const on = { ...off, enabled: true, entries: [{ id, project: "project", branch: "afk/task", sizeBytes: 1200 }] };
+  const selector = (row: string) => `[data-id="${row}"]`;
+
+  it("requests Settings on desktop and shows the three rows only when enabled in Coding", () => {
+    const h = bootWebview({ beforeScripts(w) { (w as any).grokDesktopShell = true; } });
+    seedChat(h);
+    openSettings(h);
+    expect(h.posted).toContainEqual({ type: "listManagedWorktrees" });
+    expect(h.doc.querySelector(selector("worktreesEnabled"))).toBeNull();
+    dispatch(h.window, off);
+    const toggle = () => h.doc.querySelector(selector("worktreesEnabled") + " .settings-switch")!;
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(h.doc.querySelector(selector("worktreeBranchPrefix"))).toBeNull();
+    expect(h.doc.querySelector(selector("worktreeCopyFiles"))).toBeNull();
+    expect(h.doc.querySelector(selector("managedWorktreeList"))).toBeNull();
+    click(h.window, toggle());
+    expect(h.posted).toContainEqual({ type: "setManagedWorktrees", key: "enabled", value: true });
+    dispatch(h.window, on);
+    const prefix = h.doc.querySelector(selector("worktreeBranchPrefix") + " input") as HTMLInputElement;
+    expect(prefix.value).toBe("afk/");
+    prefix.value = "trial/";
+    prefix.dispatchEvent(new h.window.Event("change", { bubbles: true }) as unknown as Event);
+    expect(h.posted).toContainEqual({ type: "setManagedWorktrees", key: "branchPrefix", value: "trial/" });
+    expect(h.doc.querySelector(selector("worktreeCopyFiles"))?.textContent).toContain(".worktreeinclude");
+    const entry = h.doc.querySelector(selector("managedWorktree-" + id))!;
+    expect(entry.textContent).toMatch(/afk\/task.*project.*1[.,]2.*kB/);
+    click(h.window, entry.querySelector("button")!);
+    expect(h.posted).toContainEqual({ type: "removeManagedWorktree", id });
+    dispatch(h.window, { ...on, entries: [] });
+    expect(h.doc.querySelector(selector("managedWorktree-" + id))).toBeNull();
+    dispatch(h.window, { type: "appPurpose", value: "knowledge" });
+    expect(toggle()).toBeNull();
+    expect(h.doc.querySelector(selector("managedWorktreeList"))).toBeNull();
+  });
+
+  it("uses the same host contract from the standalone VS Code Settings surface", () => {
+    const window = new Window({ url: "https://localhost/" });
+    (window as any).eval(settingsSrc);
+    const root = window.document.createElement("div");
+    window.document.body.append(root);
+    const posted: unknown[] = [];
+    const surface = (window as any).GrokSettings.mount(root, {
+      snapshot: { appPurpose: "coding" },
+      standalone: true,
+      post: (msg: unknown) => posted.push(msg),
+    });
+    expect(posted).toContainEqual({ type: "listManagedWorktrees" });
+    surface.update({ managedWorktreeSettings: on });
+    root.querySelector(selector("managedWorktree-" + id) + " button")!.click();
+    expect(posted).toContainEqual({ type: "removeManagedWorktree", id });
+    root.querySelector(selector("worktreesEnabled") + " button")!.click();
+    expect(posted).toContainEqual({ type: "setManagedWorktrees", key: "enabled", value: false });
+    expect(root.querySelector(selector("managedWorktreeList"))).toBeNull();
+    surface.dispose();
+  });
+
+  it("does not request or expose worktree settings from a remote", () => {
+    const h = bootWebview({ remote: true });
+    seedChat(h);
+    dispatch(h.window, on);
+    openSettings(h);
+    expect(h.doc.querySelector(selector("worktreesEnabled"))).toBeNull();
+    expect(h.posted).not.toContainEqual({ type: "listManagedWorktrees" });
+  });
+});
+
 describe("settings catalog", () => {
   it("exposes every category and hides host-local rows on remote", () => {
     const api = loadSettings();
