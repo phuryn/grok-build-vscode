@@ -82,6 +82,13 @@ export function mementoWithout(memento: MementoLike, hidden: ReadonlySet<string>
   return scoped;
 }
 
+export const INSTALL_MILESTONE_KEYS = {
+  activation_panel_opened: "grok.activationPanelOpened",
+  activation_agent_connected: "grok.activationAgentConnected",
+  activation_first_message_sent: "grok.activationFirstMessageSent",
+  remote_link_feedback: "grok.remoteLinkQuestionShown",
+} as const;
+
 /** globalState key -> file under the state directory. Everything absent from
  *  this map (update nags, one-shot UI dismissals) is VS Code-local by nature
  *  and keeps living in `globalState`. */
@@ -93,11 +100,16 @@ export const DISK_KEYS: Readonly<Record<string, string>> = {
   "grok.repoArchives": "repo-archives.json",
   "grok.repoColors": "repo-colors.json",
   "grok.installId": "install-id.json",
+  "grok.installIdOrigin": "install-id-origin.json",
   // Global progressive-disclosure preference ("knowledge" | "coding"). String
   // scalar like installId — not a record map. See src/app-purpose.ts.
   "grok.appPurpose": "app-purpose.json",
   "grok.managedWorktrees": "managed-worktrees.json",
   "grok.worktreeWhere": "worktree-where.json",
+  [INSTALL_MILESTONE_KEYS.activation_panel_opened]: "activation-panel-opened.json",
+  [INSTALL_MILESTONE_KEYS.activation_agent_connected]: "activation-agent-connected.json",
+  [INSTALL_MILESTONE_KEYS.activation_first_message_sent]: "activation-first-message-sent.json",
+  [INSTALL_MILESTONE_KEYS.remote_link_feedback]: "remote-link-question-shown.json",
   // Connected Tier-1 MCP apps (ids + endpoints + optional readOnly — never
   // tokens or PATs; those live in HostSecrets). Shared with the desktop host
   // because `~/.mcp-auth` is already machine-wide.
@@ -162,9 +174,9 @@ export class PersistedState {
       return !!value && typeof value === "object" && "enabled" in value && typeof value.enabled === "boolean"
         && "branchPrefix" in value && typeof value.branchPrefix === "string";
     }
-    // Scalar string keys (install id + app purpose). Everything else is a
-    // record-of-records map (session meta, pins, archives).
-    if (key === "grok.installId" || key === "grok.appPurpose") {
+    if (key === "grok.installIdOrigin") return value === "first-run" || value === "reported";
+    if (key === "grok.installId" || key === "grok.appPurpose"
+      || Object.values(INSTALL_MILESTONE_KEYS).some(milestone => milestone === key)) {
       return typeof value === "string";
     }
     // The two tip stores are flat maps, not records of records (welcome-tips.ts):

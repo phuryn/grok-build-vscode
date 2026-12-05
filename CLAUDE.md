@@ -43,6 +43,8 @@ Thinking traces have a bottom **Show Less** button that collapses and focuses th
 
 Claude, Codex and Muse use advertised ACP `session/fork` for Continue in a new chat and reply-based forks. `ForkPoints` matches their settled reply IDs on history replay. Antigravity uses the same controls with host-generated points and a private text handoff on the new chat's first send. A first prompt has no reply before it: its Edit is the fixed point `FIRST_PROMPT_EDIT`, answered with a new chat on the same agent and model. See [Fork and fork points](docs/architecture.md#subsystem-notes) and [Antigravity fork limits](research/antigravity-acp.md#conversation-forks).
 
+**App purpose.** The first activation that creates a new-install cohort stores Coding in `grok.appPurpose`. Existing installs without a preference resolve to Knowledge work.
+
 ## Where the detail lives
 
 This file is rules and orientation. Reference material that used to live here

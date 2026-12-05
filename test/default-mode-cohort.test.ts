@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { decideDefaultModeCohort, DEFAULT_MODE_COHORT_KEY } from "../src/default-mode-cohort";
-import { DISK_KEYS } from "../src/persisted-state";
+import { APP_PURPOSE_KEY, initializeAppPurpose, parseAppPurpose } from "../src/app-purpose";
+import { DISK_KEYS, PersistedState } from "../src/persisted-state";
 
 const dir = "/grok/client-state";
 const marker = `${dir}/${DISK_KEYS[DEFAULT_MODE_COHORT_KEY]}`;
@@ -15,6 +16,9 @@ function setup() {
     update: vi.fn(async (key: string, value: unknown) => { values[key] = value; }),
   };
   const fs = {
+    existsSync: (p: string) => files.has(p),
+    statSync: (p: string) => ({ size: files.get(p)!.length, mtimeMs: 1 }),
+    renameSync: (from: string, to: string) => { files.set(to, files.get(from)!); files.delete(from); },
     readFileSync: vi.fn((p: string) => files.get(p) ?? fail("ENOENT")),
     readdirSync: vi.fn((p: string) => [...files.keys()].filter(k => k.startsWith(`${p}/`)).map(k => k.slice(p.length + 1))),
     mkdirSync: vi.fn(),
@@ -24,11 +28,42 @@ function setup() {
     }),
   };
   const inspect = vi.fn((): any => ({ key: "grok.defaultMode", defaultValue: "" }));
-  const decide = () => decideDefaultModeCohort(memento, dir, fs, inspect);
-  return { files, values, memento, fs, inspect, decide };
+  const activation = () => decideDefaultModeCohort(memento, dir, fs, inspect);
+  const decide = () => activation().cohort;
+  return { files, values, memento, fs, inspect, activation, decide };
 }
 
 describe("machine-wide default-mode cohort", () => {
+  it("writes Coding on first activation and keeps a subsequent explicit choice", async () => {
+    const s = setup();
+    const first = s.activation();
+    expect(first).toEqual({ cohort: "new", firstActivation: true });
+    const state = new PersistedState(s.memento, dir, s.fs);
+    initializeAppPurpose(state, first.firstActivation);
+    expect(s.files.get(`${dir}/app-purpose.json`)).toBe('"coding"');
+
+    await state.update(APP_PURPOSE_KEY, "knowledge");
+    const restart = s.activation();
+    expect(restart).toEqual({ cohort: "new", firstActivation: false });
+    const reopened = new PersistedState(s.memento, dir, s.fs);
+    initializeAppPurpose(reopened, restart.firstActivation);
+    expect(reopened.get(APP_PURPOSE_KEY)).toBe("knowledge");
+  });
+
+  it.each(["install id", "host state without an install id", "prior new cohort"])(
+    "keeps the Knowledge work fallback for an existing install with %s", evidence => {
+      const s = setup();
+      if (evidence === "install id") s.files.set(`${dir}/install-id.json`, '"old-id"');
+      if (evidence === "host state without an install id") s.values["grok.projectsInit"] = true;
+      if (evidence === "prior new cohort") s.files.set(marker, '"new"');
+      const decision = s.activation();
+      const state = new PersistedState(s.memento, dir, s.fs);
+      initializeAppPurpose(state, decision.firstActivation);
+      expect(parseAppPurpose(state.get(APP_PURPOSE_KEY))).toBe("knowledge");
+      expect(s.files.has(`${dir}/app-purpose.json`)).toBe(false);
+    },
+  );
+
   it("persists a fresh decision before later first-run signals, shared across clients", () => {
     const s = setup();
     expect(s.decide()).toBe("new");

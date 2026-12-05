@@ -844,6 +844,19 @@ export function relayClientMeta(input: RelayClientSource): RelayClientMeta {
   };
 }
 
+/** Older relays omit this progress metadata. */
+export function parseLinkPollProgress(raw: unknown): {
+  stage: "opened" | "signed_in" | "unknown";
+  refusal?: "limit" | "other";
+} {
+  const body = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  const stage = body.stage === "opened" || body.stage === "signed_in" ? body.stage : "unknown";
+  // Any other refusal a newer relay names still counts as a refusal.
+  const refusal = body.refused === "device-limit" ? "limit"
+    : typeof body.refused === "string" && body.refused ? "other" : undefined;
+  return { stage, refusal };
+}
+
 /** POST `/api/link/start` body. `name` stays the legacy "HOST (Windows 11)"
  *  form so older relays keep working; the three extra fields are optional. */
 export function buildLinkStartBody(input: {

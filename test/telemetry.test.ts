@@ -26,10 +26,11 @@ import {
 } from "../src/telemetry";
 import { DESKTOP_APP_INTERNAL_NAME } from "../src/desktop/host-dialogs";
 import { GrokSidebar } from "../src/sidebar";
-import { Session } from "../src/session";
+import { beginTurn, Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import { normalizeRepoPath } from "../src/sessions";
-import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
+import { CLOUD_ENVIRONMENT_ENV, parseLinkPollProgress } from "../src/remote-frames";
+import { INSTALL_MILESTONE_KEYS } from "../src/persisted-state";
 
 beforeEach(() => {
   // Existing builder spies call through: keep deferred posts off the network.
@@ -308,6 +309,7 @@ describe("session_start — feature flags + host (analytics)", () => {
       provider: "grok",
       connectorCount: 0,
       worktree: false,
+      workspaceTurnInFlight: true,
       returningInstall: true,
     };
     const full = buildSessionStartEvent(
@@ -345,6 +347,7 @@ describe("session_start — feature flags + host (analytics)", () => {
       "connectorCount",
       "worktree",
       "where",
+      "workspaceTurnInFlight",
       "returningInstall",
     ]);
   });
@@ -604,6 +607,7 @@ describe("sanitizeSessionStartProps — allowlist, no paths, no free text", () =
       worktree: true,
       where: "worktree",
       returningInstall: false,
+      workspaceTurnInFlight: true,
     };
     const extra = { ...valid, unlistedPicker: true, prompt: "do not send" };
     const out = sanitizeSessionStartProps(extra);
@@ -645,13 +649,20 @@ function makeTelemetrySidebar(cwd = "/repo"): any {
     throw new Error("reportSessionStart must not scan the repo catalog");
   });
   instance.connectedConnectorStore = vi.fn(() => ({}));
+  const saved = new Map<string, unknown>([["grok.installId", "already-installed"]]);
   instance.state = {
-    get: vi.fn((key: string) => (key === "grok.installId" ? "already-installed" : undefined)),
+    get: vi.fn((key: string) => saved.get(key)),
+    getOrCreate: vi.fn((key: string, create: () => unknown) => {
+      if (!saved.has(key)) saved.set(key, create());
+      return saved.get(key);
+    }),
+    update: vi.fn(async (key: string, value: unknown) => { saved.set(key, value); }),
   };
   instance.remoteClients = new RemoteClientState<Session>(cwd);
   instance.focused = new Session();
   instance.focused.provider = "grok";
   instance.focused.cwd = cwd;
+  instance.pool = new Set([instance.focused]);
   instance.sessionCwd = vi.fn((session: Session) => session.cwd || cwd);
   instance.installId = vi.fn(() => "install-wired");
   instance.displayMode = vi.fn(() => "agent");
@@ -706,6 +717,258 @@ function makeSendingTelemetrySidebar(): any {
   return sidebar;
 }
 
+describe("activation and link payloads", () => {
+  const sys = { appVersion: "1.0", osName: "Windows", osVersion: "10", locale: "en", isDebug: false };
+  const base = { installId: "install-test", hostKind: "desktop" } as const;
+  const junk = { installId: "/tmp/id", hostKind: "host.invalid", hostname: "machine", cwd: "/tmp", code: "short-code" };
+
+  it.each([
+    ["activation_panel_opened", {}],
+    ["activation_agent_connected", { provider: "muse" }],
+    ["activation_first_message_sent", {}],
+  ] as const)("allowlists only the fields for %s", (name, props) => {
+    const event = telemetry.buildActivationEvent(name, { ...base, provider: "muse", ...props }, sys, "s", "t");
+    expect(event).toMatchObject({ eventName: name });
+    expect(event.props).toEqual({ ...base, ...props });
+    expect(telemetry.buildActivationEvent(name, { ...junk, provider: "/tmp/bin" } as any, sys, "s", "t").props).toEqual({});
+  });
+
+  it("reports purpose changes with a closed purpose vocabulary", () => {
+    const event = telemetry.buildAppPurposeChangedEvent({ ...base, appPurpose: "knowledge" }, sys, "s", "t");
+    expect(event).toMatchObject({ eventName: "app_purpose_changed", props: { ...base, appPurpose: "knowledge" } });
+    expect(telemetry.buildAppPurposeChangedEvent({ ...junk, appPurpose: "free text" } as any, sys, "s", "t").props).toEqual({});
+  });
+
+  it("reports a link refusal only with a recognized refused outcome", () => {
+    const end = { ...base, outcome: "refused", stage: "signed_in", refusal: "limit" } as const;
+    const event = telemetry.buildRemoteLinkEndedEvent(end, sys, "s", "t");
+    expect(event).toMatchObject({ eventName: "remote_link_ended" });
+    expect(event.props).toEqual(end);
+    expect(telemetry.buildRemoteLinkEndedEvent({ ...end, outcome: "completed" }, sys, "s", "t").props)
+      .toEqual({ ...base, outcome: "completed", stage: "signed_in" });
+    expect(telemetry.buildRemoteLinkEndedEvent({ ...junk, outcome: false, stage: "https://example.invalid", refusal: "free text" } as any, sys, "s", "t").props)
+      .toEqual({});
+    expect(telemetry.buildRemoteLinkEndedEvent({ ...end, refusal: "free text" } as any, sys, "s", "t").props)
+      .toEqual({ ...base, outcome: "refused", stage: "signed_in" });
+  });
+
+  it("reports link feedback with the fixed reason alone", () => {
+    const event = telemetry.buildRemoteLinkFeedbackEvent({ ...base, reason: "dismissed" }, sys, "s", "t");
+    expect(event).toMatchObject({ eventName: "remote_link_feedback", props: { ...base, reason: "dismissed" } });
+    expect(telemetry.buildRemoteLinkFeedbackEvent({ ...junk, reason: "free text" } as any, sys, "s", "t").props).toEqual({});
+  });
+
+  it("only sends the collision flag as a boolean", () => {
+    expect(sanitizeSessionStartProps({ workspaceTurnInFlight: true })).toEqual({ workspaceTurnInFlight: true });
+    expect(sanitizeSessionStartProps({ workspaceTurnInFlight: false })).toEqual({ workspaceTurnInFlight: false });
+    expect(sanitizeSessionStartProps({ workspaceTurnInFlight: "true", cwd: "/tmp" })).toEqual({});
+  });
+});
+
+describe("activation and purpose at the host", () => {
+  it("claims each activation step independently across sidebars", () => {
+    const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
+    const first = makeTelemetrySidebar();
+    const second = makeTelemetrySidebar();
+    second.state = first.state;
+    first.noteChatPanelOpened();
+    second.noteChatPanelOpened();
+    first.reportActivation("activation_agent_connected", "agy");
+    second.reportActivation("activation_agent_connected", "codex");
+    first.reportActivation("activation_first_message_sent");
+    second.reportActivation("activation_first_message_sent");
+    vi.runAllTimers();
+
+    expect(post.mock.calls.map(([, event]) => event.eventName)).toEqual([
+      "activation_panel_opened", "activation_agent_connected", "activation_first_message_sent",
+    ]);
+    expect(post.mock.calls[1][1].props.provider).toBe("agy");
+    for (const key of ["activation_panel_opened", "activation_agent_connected", "activation_first_message_sent"] as const) {
+      expect(first.state.get(INSTALL_MILESTONE_KEYS[key])).toEqual(expect.any(String));
+    }
+  });
+
+  it("counts a new install's first conversation as new even after opening the panel created its id", () => {
+    const build = vi.spyOn(telemetry, "buildSessionStartEvent");
+    try {
+      const sidebar = makeTelemetrySidebar("/repo");
+      const saved = new Map<string, unknown>();
+      sidebar.state = {
+        get: vi.fn((key: string) => saved.get(key)),
+        getOrCreate: vi.fn((key: string, create: () => unknown) => {
+          if (!saved.has(key)) saved.set(key, create());
+          return saved.get(key);
+        }),
+        update: vi.fn(async (key: string, value: unknown) => { saved.set(key, value); }),
+      };
+      delete sidebar.installId; // the real one, which marks a first-run id
+      sidebar.noteChatPanelOpened();
+      expect(saved.get("grok.installId")).toEqual(expect.any(String));
+      sidebar.reportSessionStart(sidebar.focused, "local");
+      sidebar.reportSessionStart(sidebar.focused, "local");
+      expect(build.mock.calls.map(([props]) => props.returningInstall)).toEqual([false, true]);
+      expect(build.mock.calls[0][0].installId).toBe(saved.get("grok.installId"));
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it("keeps an install whose id predates the first-run mark returning", () => {
+    const build = vi.spyOn(telemetry, "buildSessionStartEvent");
+    try {
+      const sidebar = makeTelemetrySidebar("/repo");
+      delete sidebar.installId;
+      sidebar.noteChatPanelOpened();
+      sidebar.reportSessionStart(sidebar.focused, "local");
+      expect(build.mock.calls[0][0]).toMatchObject({ installId: "already-installed", returningInstall: true });
+      expect(sidebar.state.get("grok.installIdOrigin")).toBeUndefined();
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it("reports a change before a conversation starts and ignores repeated selections", async () => {
+    const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
+    const sidebar = makeSendingTelemetrySidebar();
+    sidebar.appPurpose = () => sidebar.state.get("grok.appPurpose") ?? "coding";
+    sidebar.post = vi.fn();
+    await sidebar.onMessage({ type: "setAppPurpose", value: "knowledge" }, "local");
+    await sidebar.onMessage({ type: "setAppPurpose", value: "knowledge" }, "local");
+    vi.runAllTimers();
+
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][1]).toMatchObject({
+      eventName: "app_purpose_changed", props: { installId: "install-wired", hostKind: "vscode", appPurpose: "knowledge" },
+    });
+  });
+
+  it("counts a different mid-turn conversation only in the same folder and pool", () => {
+    const build = vi.spyOn(telemetry, "buildSessionStartEvent");
+    const sidebar = makeTelemetrySidebar();
+    const current = sidebar.focused;
+    const otherFolder = Object.assign(new Session(), { cwd: "/another" });
+    const idleNeighbor = Object.assign(new Session(), { cwd: "/repo" });
+    const outsidePool = Object.assign(new Session(), { cwd: "/repo" });
+    beginTurn(current);
+    beginTurn(otherFolder);
+    beginTurn(outsidePool);
+    sidebar.pool.add(otherFolder).add(idleNeighbor);
+    sidebar.reportSessionStart(current, "local");
+    expect(build.mock.calls[0][0].workspaceTurnInFlight).toBe(false);
+    beginTurn(idleNeighbor);
+    sidebar.reportSessionStart(current, "local");
+    expect(build.mock.calls[1][0].workspaceTurnInFlight).toBe(true);
+    expect(build.mock.results[1].value.props).not.toHaveProperty("cwd");
+  });
+});
+
+describe("device-link telemetry at the host", () => {
+  function makeLinkSidebar() {
+    const sidebar = makeSendingTelemetrySidebar();
+    sidebar.host.withProgress = async (_options: unknown, task: (token: object) => unknown) => task(sidebar.cancel);
+    sidebar.cancel = { isCancellationRequested: false };
+    sidebar.host.showInformationMessage = vi.fn(async () => undefined);
+    sidebar.host.showErrorMessage = vi.fn(async () => undefined);
+    sidebar.host.appendLine = vi.fn();
+    sidebar.context.secrets = { store: vi.fn(async () => {}) };
+    sidebar.rememberRemoteDeviceId = vi.fn();
+    sidebar.maybeStartUplink = vi.fn(async () => {});
+    sidebar.publishRemoteStatus = vi.fn();
+    return sidebar;
+  }
+
+  it.each([
+    [{ status: "pending" }, { stage: "unknown", refusal: undefined }],
+    [{ stage: "opened" }, { stage: "opened", refusal: undefined }],
+    [{ stage: "signed_in", refused: "device-limit" }, { stage: "signed_in", refusal: "limit" }],
+    [{ stage: "signed_in", refused: "entitlement" }, { stage: "signed_in", refusal: "other" }],
+    [{ stage: "free text", refused: true }, { stage: "unknown", refusal: undefined }],
+    [{ stage: "signed_in", refused: "a-reason-added-later" }, { stage: "signed_in", refusal: "other" }],
+    [null, { stage: "unknown", refusal: undefined }],
+  ])("parses optional poll fields from %j", (body, expected) => {
+    expect(parseLinkPollProgress(body)).toEqual(expected);
+  });
+
+  it.each([
+    { replies: [{ status: "approved", token: "secret" }], outcome: "completed", stage: "unknown" },
+    { replies: [{ status: "pending", stage: "opened" }, { status: "expired" }], outcome: "expired", stage: "opened" },
+    { replies: [], outcome: "cancelled", stage: "unknown" },
+    { replies: [{ status: "pending", stage: "signed_in", refused: "device-limit" }, { status: "expired", stage: "opened" }], outcome: "refused", stage: "signed_in", refusal: "limit" },
+    { replies: [{ status: "pending", stage: "signed_in" }], outcome: "failed", stage: "signed_in", fail: "poll" },
+    { replies: [{ status: "approved", token: "secret", stage: "signed_in" }], outcome: "failed", stage: "signed_in", fail: "store" },
+    { replies: [], outcome: "failed", stage: "none", fail: "start" },
+  ])("reports one $outcome end at $stage, with failure point $fail", async ({ replies, outcome, stage, refusal, fail }) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "setImmediate"] });
+    const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
+    const sidebar = makeLinkSidebar();
+    sidebar.cancel.isCancellationRequested = outcome === "cancelled";
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    fetch.mockResolvedValueOnce(fail === "start" ? new Response(null, { status: 500 }) : Response.json({ code: "keep-private" }));
+    for (const reply of replies) fetch.mockResolvedValueOnce(Response.json(reply));
+    if (fail === "store") sidebar.context.secrets.store.mockRejectedValueOnce(new Error("storage unavailable"));
+    const finished = sidebar.linkRemoteDevice();
+    await vi.runAllTimersAsync();
+    await finished;
+    const events = post.mock.calls.map(([, event]) => event);
+    const feedback = outcome === "cancelled" || outcome === "expired";
+    expect(events.map(event => event.eventName)).toEqual([
+      "remote_link_started",
+      ...(outcome === "completed" ? ["remote_link_completed"] : []),
+      "remote_link_ended",
+      ...(feedback ? ["remote_link_feedback"] : []),
+    ]);
+    expect(events.find(event => event.eventName === "remote_link_ended")?.props)
+      .toEqual({ installId: "install-wired", hostKind: "vscode", outcome, stage, ...(refusal ? { refusal } : {}) });
+    expect(JSON.stringify(events)).not.toMatch(/secret|keep-private|example\.invalid/);
+    expect(sidebar.host.showInformationMessage).toHaveBeenCalledTimes(feedback || outcome === "completed" ? 1 : 0);
+    if (outcome === "refused") {
+      expect(sidebar.host.showErrorMessage).toHaveBeenCalledTimes(1);
+      expect(sidebar.host.showErrorMessage).toHaveBeenCalledWith("Remote link code expired — run the link command again.");
+    }
+  });
+
+  it.each([
+    ["My phone wasn't with me", "phone_not_with_me"],
+    ["I didn't want an account", "no_account"],
+    ["Something didn't work", "didnt_work"],
+    ["Just looking", "just_looking"],
+    [undefined, "dismissed"],
+  ])("records the answer %j once even while another attempt ends", async (choice, reason) => {
+    const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
+    const sidebar = makeLinkSidebar();
+    const other = makeLinkSidebar();
+    other.state = sidebar.state;
+    let answer!: (value?: string) => void;
+    sidebar.host.showInformationMessage.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const shown = sidebar.askRemoteLinkFeedback();
+    await other.askRemoteLinkFeedback();
+    expect(other.host.showInformationMessage).not.toHaveBeenCalled();
+    expect(sidebar.host.showInformationMessage).toHaveBeenCalledTimes(1);
+    expect(sidebar.host.showInformationMessage).toHaveBeenCalledWith(
+      "What stopped you from linking this computer?",
+      "My phone wasn't with me", "I didn't want an account", "Something didn't work", "Just looking",
+    );
+    answer(choice);
+    await shown;
+    await other.askRemoteLinkFeedback();
+    vi.runAllTimers();
+    expect(other.host.showInformationMessage).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][1]).toMatchObject({
+      eventName: "remote_link_feedback", props: { installId: "install-wired", hostKind: "vscode", reason },
+    });
+  });
+
+  it("does not ask or claim the question with telemetry disabled", async () => {
+    const sidebar = makeLinkSidebar();
+    sidebar.host.isTelemetryEnabled = false;
+    await sidebar.askRemoteLinkFeedback();
+    expect(sidebar.host.showInformationMessage).not.toHaveBeenCalled();
+    expect(sidebar.state.getOrCreate).not.toHaveBeenCalled();
+  });
+});
+
 describe("remote telemetry at the host send seam", () => {
   it.each(["grok", "codex", "claude"] as const)(
     "LOCAL first message then REMOTE second message emits remote usage once (%s)",
@@ -719,15 +982,15 @@ describe("remote telemetry at the host send seam", () => {
       expect(session.userMessageCount).toBe(1);
       expect(post).not.toHaveBeenCalled(); // the POST is deferred
       vi.runAllTimers();
-      expect(post.mock.calls.map(([, event]) => event.eventName)).toEqual(["session_start"]);
+      expect(post.mock.calls.map(([, event]) => event.eventName)).toEqual(["session_start", "activation_first_message_sent"]);
 
       await sidebar.handleSend("remote follow-up must stay private", false, session, "remote");
       vi.runAllTimers();
       expect(session.userMessageCount).toBe(2);
       expect(post.mock.calls.map(([, event]) => event.eventName)).toEqual([
-        "session_start", "session_remote_started",
+        "session_start", "activation_first_message_sent", "session_remote_started",
       ]);
-      const event = post.mock.calls[1][1];
+      const event = post.mock.calls[2][1];
       expect(event.props).toEqual({
         installId: "install-wired", hostKind: "vscode", clientDevice: "mobile",
         sessionOrigin: "local", provider,
@@ -738,22 +1001,22 @@ describe("remote telemetry at the host send seam", () => {
       for (let message = 3; message <= 5; message++) {
         await sidebar.handleSend("another remote follow-up", false, session, "remote");
         vi.runAllTimers();
-        expect(post).toHaveBeenCalledTimes(2);
+        expect(post).toHaveBeenCalledTimes(3);
       }
       expect(session.client!.prompt).toHaveBeenCalledTimes(5);
     },
   );
 
-  it("a REMOTE first message deliberately emits both events in the same Aptabase session", async () => {
+  it("a REMOTE first message emits the conversation and activation events in the same Aptabase session", async () => {
     const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
     const sidebar = makeSendingTelemetrySidebar();
     await sidebar.handleSend("private", false, sidebar.focused, "remote");
     vi.runAllTimers();
     const events = post.mock.calls.map(([, event]) => event);
-    expect(events.map((event) => event.eventName)).toEqual(["session_start", "session_remote_started"]);
+    expect(events.map((event) => event.eventName)).toEqual(["session_start", "activation_first_message_sent", "session_remote_started"]);
     expect(events[0].props.sessionOrigin).toBe("remote");
-    expect(events[1].props.sessionOrigin).toBe("remote");
-    expect(events[1].sessionId).toBe(events[0].sessionId);
+    expect(events[2].props.sessionOrigin).toBe("remote");
+    expect(events.every(event => event.sessionId === events[0].sessionId)).toBe(true);
   });
 
   it.each(["send", "queueSend", "steerSend"] as const)("a phone takeover via %s counts even during a running local turn", async (type) => {
@@ -767,9 +1030,9 @@ describe("remote telemetry at the host send seam", () => {
     for (let message = 0; message < 3; message++) {
       await sidebar.onMessage({ type, text: "remote follow-up" }, "remote", "phone");
       vi.runAllTimers();
-      expect(post).toHaveBeenCalledTimes(2);
+      expect(post).toHaveBeenCalledTimes(3);
     }
-    expect(post.mock.calls[1][1]).toMatchObject({
+    expect(post.mock.calls[2][1]).toMatchObject({
       eventName: "session_remote_started", props: { sessionOrigin: "local", clientDevice: "mobile" },
     });
   });
@@ -791,7 +1054,7 @@ describe("remote telemetry at the host send seam", () => {
     expect(Object.keys(post.mock.calls[0][1].props).sort()).toEqual([...REMOTE_PORTAL_OPENED_ALLOWED_KEYS].sort());
   });
 
-  it.each(["global opt-out", "product opt-out", "fork"])("both new events stay silent: %s", async (gate) => {
+  it.each(["global opt-out", "product opt-out", "fork"])("usage events stay silent: %s", async (gate) => {
     const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
     const sidebar = makeSendingTelemetrySidebar();
     if (gate === "global opt-out") sidebar.host.isTelemetryEnabled = false;
@@ -804,6 +1067,7 @@ describe("remote telemetry at the host send seam", () => {
     vi.runAllTimers();
     expect(post).not.toHaveBeenCalled();
     expect(sidebar.installId).not.toHaveBeenCalled();
+    expect(sidebar.state.getOrCreate).not.toHaveBeenCalled();
     expect(sidebar.focused.client.prompt).toHaveBeenCalledTimes(1);
   });
 
@@ -815,7 +1079,7 @@ describe("remote telemetry at the host send seam", () => {
     sidebar.reportRemotePortalOpened(false);
     await sidebar.handleSend("private", false, sidebar.focused, "remote");
     vi.runAllTimers();
-    expect(post).toHaveBeenCalledTimes(3);
+    expect(post).toHaveBeenCalledTimes(4);
     for (const [, event] of post.mock.calls) expect(event.props.hostKind).toBe("sprite");
   });
 
@@ -826,9 +1090,9 @@ describe("remote telemetry at the host send seam", () => {
     sidebar.remoteClients.setMetadata("phone", { usesTouch: false });
     await sidebar.handleSend("private", false, sidebar.focused, "remote");
     vi.runAllTimers();
-    expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0][1].props).not.toHaveProperty("sessionOrigin");
-    expect(post.mock.calls[0][1].props.clientDevice).toBe("desktop");
+    expect(post.mock.calls.map(([, event]) => event.eventName)).toEqual(["activation_first_message_sent", "session_remote_started"]);
+    expect(post.mock.calls[1][1].props).not.toHaveProperty("sessionOrigin");
+    expect(post.mock.calls[1][1].props.clientDevice).toBe("desktop");
   });
 
   it("swallows construction and deferred POST failures without retrying or breaking the turn", async () => {

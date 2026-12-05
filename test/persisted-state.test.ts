@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { PersistedState, DISK_KEYS, mementoWithout, type StateFs, type MementoLike } from "../src/persisted-state";
+import { PersistedState, DISK_KEYS, INSTALL_MILESTONE_KEYS, mementoWithout, type StateFs, type MementoLike } from "../src/persisted-state";
 import { AUTO_NAME_MAX_CHARS, capAutoName } from "../src/sessions";
 
 const DIR = "/home/.grok/client-state";
@@ -90,6 +90,15 @@ describe("PersistedState", () => {
     expect(new PersistedState(new FakeMemento(), DIR, fs).get(key)).toEqual({ enabled: true, branchPrefix: "try/" });
     fs.setFile(file, JSON.stringify({ enabled: "true", branchPrefix: "try/" }));
     expect(new PersistedState(new FakeMemento(), DIR, fs).get(key)).toBeUndefined();
+  });
+
+  it.each(Object.values(INSTALL_MILESTONE_KEYS))("keeps the original %s claim across clients and restarts", key => {
+    const { state, fs } = make();
+    const other = new PersistedState(new FakeMemento(), DIR, fs);
+    expect(state.getOrCreate(key, () => "first")).toBe("first");
+    expect(other.getOrCreate(key, () => "repeat")).toBe("first");
+    const reopened = new PersistedState(new FakeMemento(), DIR, fs);
+    expect(reopened.getOrCreate(key, () => "restart")).toBe("first");
   });
 
   it("persists model pins as a device-wide record and reloads it in another instance", async () => {
