@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.17.29 — 2026-12-06
+
+### Changed
+
+- **Update now on a cloud machine updates now.** Pressing **Update now** above the composer or in Settings > About restarts the cloud machine at once to install the update. While an agent is working or waiting for your answer, a command is running or a sign-in is in progress, the banner names it and says that updating now interrupts it. A required update still installs by itself only once nothing is running. A message queued behind a running turn comes back in the composer after the restart. A machine still on 4.17.28 keeps its old behaviour: the button reads **Request update** and the update installs once the machine is idle.
+
+### Fixed
+
+- **Claude Code and Codex no longer update themselves on a cloud machine while you are signing in to one of them.**
+- **Two messages sent while a machine wakes** show "Sending your message" once in the waiting line at the bottom of the chat, not twice.
+
 ## 4.17.28 — 2026-12-06
 
 ### Added
