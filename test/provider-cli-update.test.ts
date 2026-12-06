@@ -603,3 +603,62 @@ it("returns the installed Codex while the background update is pending and locat
     await fs.rm(storage, { recursive: true, force: true });
   }
 });
+
+describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machine", (provider) => {
+  // Owner, 2026-12-06: "Claude and Codex updating themselves in Cloud
+  // machines". The host restarts with every AFK Pilot update and the pin ships
+  // in it, so the first version read after a start brings the CLI up to the
+  // pin, once per pinned version, and never while that agent is running.
+  const target = provider === "codex" ? CODEX_MANAGED_VERSION : CLAUDE_PINNED_CLI_VERSION;
+  const cloud = (on: boolean) => {
+    if (on) process.env.GROK_CLOUD_ENVIRONMENT = "1";
+    else delete process.env.GROK_CLOUD_ENVIRONMENT;
+  };
+  function idleHarness() {
+    const h = harness(provider);
+    for (const s of [h.local, h.phone, h.background]) s.client = undefined;
+    h.host.updateProviderCliOnDemand = vi.fn(async () => {});
+    h.host.hasProviderConsent = () => true;
+    return h;
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("updates below the pin when nothing of that agent runs, once per pinned version", async () => {
+    cloud(true);
+    try {
+      const { host, store } = idleHarness();
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      expect(host.updateProviderCliOnDemand).toHaveBeenCalledWith(provider);
+      expect(store["grok.cloudCliAutoUpdate"]).toEqual({ [provider]: target });
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      expect(host.updateProviderCliOnDemand).toHaveBeenCalledOnce();
+    } finally { cloud(false); }
+  });
+
+  it("leaves a running agent alone", async () => {
+    cloud(true);
+    try {
+      const { host, phone } = idleHarness();
+      phone.client = { setHumanWaitActive: vi.fn(), disposeForUpdate: vi.fn() } as any;
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      expect(host.updateProviderCliOnDemand).not.toHaveBeenCalled();
+    } finally { cloud(false); }
+  });
+
+  it("does nothing at the pin, or away from a cloud machine", async () => {
+    cloud(true);
+    try {
+      const { host } = idleHarness();
+      host.autoUpdateCloudCli(provider, target);
+      await settle();
+      expect(host.updateProviderCliOnDemand).not.toHaveBeenCalled();
+    } finally { cloud(false); }
+    const { host } = idleHarness();
+    host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+    await settle();
+    expect(host.updateProviderCliOnDemand).not.toHaveBeenCalled();
+  });
+});
