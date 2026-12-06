@@ -22,13 +22,35 @@ export const CLI_NPM_PACKAGE = {
 
 export type CliUpdatePlan =
   | { kind: "managed" }
-  | { kind: "npm"; prefix: string; packageSpec: string }
+  /** `force` replaces a bin link npm did not create (see `IMAGE_AGENTS_DIR`). */
+  | { kind: "npm"; prefix: string; packageSpec: string; force?: true }
   /** `target` is the exact version to move to. The SPELLING differs per CLI —
    *  grok takes `update --version X`, claude takes `install X` — so the plan
    *  carries the version and the caller carries the words. Absent means "let
    *  the CLI decide", which is the only honest thing to say about a binary we
    *  have no pinned version for. */
-  | { kind: "self"; target?: string };
+  | {
+    kind: "self";
+    target?: string;
+    /** After the updater succeeds, point `link` at `to` (see `IMAGE_AGENTS_DIR`). */
+    relink?: { link: string; to: string };
+  };
+
+/**
+ * Where newer cloud base images ship the agent CLIs, relative to the home
+ * directory. `~/.local/bin/claude` and `~/.local/bin/codex` are links into it,
+ * and no updater replaces those links (measured on a production machine and
+ * reproduced on a dev one, 2026-12-06):
+ *
+ * - `codex update` cannot tell how Codex was installed and refuses;
+ * - `npm install -g --prefix ~/.local` stops at EEXIST on a link it did not make;
+ * - `claude install <v>` installs the version and exits 0, but leaves the link on
+ *   the image's copy, so the machine stays on it ("Update completed · v2.1.251").
+ *
+ * On a cloud machine `~/.local/bin` is ours, so the update takes the link over
+ * once. After that every updater, ours and the boot script's, works as usual.
+ */
+export const IMAGE_AGENTS_DIR = ".local/share/sprite-agents";
 
 /**
  * The `--prefix` an npm global install was made with, read back out of the
@@ -79,10 +101,29 @@ export function cliUpdatePlan(input: {
    * running three different CLI versions. Omitted only where nothing pins one.
    */
   targetVersion?: string;
+  /**
+   * Set on a cloud machine only: the home directory and the located (unresolved)
+   * path. Lets the plan recognise the image's own agent layout; a laptop's
+   * installs are the person's own and are never taken over.
+   */
+  cloud?: { home: string; cliPath: string; provider: "codex" | "claude" | "grok" };
 }): CliUpdatePlan {
   if (input.managed) return { kind: "managed" };
   const prefix = input.packageName ? npmPrefixForBinary(input.realPath) : undefined;
-  return prefix
-    ? { kind: "npm", prefix, packageSpec: `${input.packageName}@${input.targetVersion ?? "latest"}` }
-    : { kind: "self", ...(input.targetVersion ? { target: input.targetVersion } : {}) };
+  const spec = `${input.packageName}@${input.targetVersion ?? "latest"}`;
+  if (prefix) return { kind: "npm", prefix, packageSpec: spec };
+  const self: CliUpdatePlan = { kind: "self", ...(input.targetVersion ? { target: input.targetVersion } : {}) };
+  const cloud = input.cloud;
+  if (!cloud) return self;
+  const posix = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const home = posix(cloud.home);
+  if (!posix(input.realPath).startsWith(`${home}/${IMAGE_AGENTS_DIR}/`)) return self;
+  const link = posix(cloud.cliPath);
+  if (cloud.provider === "codex" && input.packageName && link === `${home}/.local/bin/codex`) {
+    return { kind: "npm", prefix: `${home}/.local`, packageSpec: spec, force: true };
+  }
+  if (cloud.provider === "claude" && input.targetVersion && link === `${home}/.local/bin/claude`) {
+    return { ...self, relink: { link, to: `${home}/.local/share/claude/versions/${input.targetVersion}` } };
+  }
+  return self;
 }

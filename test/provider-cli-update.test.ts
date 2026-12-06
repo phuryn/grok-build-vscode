@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import * as fsSync from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +16,15 @@ import { CLAUDE_PINNED_CLI_VERSION } from "../src/claude-backend";
 import { allowFromRemote, remoteRequiresBoundSession, transformHostMsgForRemote } from "../src/remote-policy";
 
 vi.mock("../src/cli-process", () => ({ execGrokCli: vi.fn() }));
+// Pass-through by default; the cloud-image tests below answer for one path.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, existsSync: vi.fn(actual.existsSync) };
+});
+vi.mock("node:os", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:os")>();
+  return { ...actual, homedir: vi.fn(actual.homedir) };
+});
 vi.mock("../src/codex-model-cache", () => ({ warmCodexModelCache: vi.fn() }));
 vi.mock("../src/claude-model-cache", () => ({ warmClaudeModelCache: vi.fn() }));
 
@@ -660,5 +670,68 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
     host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
     await settle();
     expect(host.updateProviderCliOnDemand).not.toHaveBeenCalled();
+  });
+});
+
+describe("the agents a cloud image ships under ~/.local/share/sprite-agents", () => {
+  // The owner's second cloud machine, 2026-12-06: ~/.local/bin/claude and
+  // ~/.local/bin/codex were links into the image's own copies. `codex update`
+  // refused, and `claude install` exited 0 while the link stayed on 2.1.251.
+  const home = "/home/sprite";
+  const imageCopy = { codex: `${home}/.local/share/sprite-agents/codex/codex-x86_64-unknown-linux-musl`,
+    claude: `${home}/.local/share/sprite-agents/claude/claude` };
+  function onImageLayout(provider: "codex" | "claude", cloud = true) {
+    if (cloud) process.env.GROK_CLOUD_ENVIRONMENT = "1";
+    else delete process.env.GROK_CLOUD_ENVIRONMENT;
+    const h = harness(provider);
+    h.host.locateProvider = vi.fn(() => `${home}/.local/bin/${provider}`);
+    h.host.isManagedCodexBinary = () => false;
+    const to = `${home}/.local/share/claude/versions/${CLAUDE_PINNED_CLI_VERSION}`;
+    const homedir = vi.mocked(os.homedir);
+    const realHome = homedir.getMockImplementation()!;
+    homedir.mockReturnValue(home);
+    const exists = vi.mocked(fsSync.existsSync);
+    const passThrough = exists.getMockImplementation()!;
+    exists.mockImplementation((p) => p === to || passThrough(p));
+    const spies = [vi.spyOn(fsSync.promises, "realpath").mockResolvedValue(imageCopy[provider] as any)];
+    const symlink = vi.spyOn(fsSync.promises, "symlink").mockResolvedValue(undefined);
+    const rename = vi.spyOn(fsSync.promises, "rename").mockResolvedValue(undefined);
+    const rm = vi.spyOn(fsSync.promises, "rm").mockResolvedValue(undefined);
+    const restore = () => {
+      for (const spy of [...spies, symlink, rename, rm]) spy.mockRestore();
+      exists.mockImplementation(passThrough);
+      homedir.mockImplementation(realHome);
+      delete process.env.GROK_CLOUD_ENVIRONMENT;
+    };
+    return { ...h, to, symlink, rename, restore };
+  }
+
+  it("installs Codex with npm over the image's link", async () => {
+    const { host, restore } = onImageLayout("codex");
+    try {
+      await host.updateProviderCliOnDemand("codex");
+      const install = exec.mock.calls.find((c) => c[1][0] === "install");
+      expect(install![1]).toEqual(["install", "-g", "--prefix", `${home}/.local`, "--force", `@openai/codex@${CODEX_MANAGED_VERSION}`]);
+    } finally { restore(); }
+  });
+
+  it("points Claude Code's link at the version its installer put on disk", async () => {
+    const { host, to, symlink, rename, restore } = onImageLayout("claude");
+    try {
+      await host.updateProviderCliOnDemand("claude");
+      expect(exec.mock.calls.map((c) => c[1])).toContainEqual(["install", CLAUDE_PINNED_CLI_VERSION]);
+      expect(symlink).toHaveBeenCalledTimes(1);
+      const tmp = symlink.mock.calls[0][1];
+      expect(symlink).toHaveBeenCalledWith(to, tmp);
+      expect(rename).toHaveBeenCalledWith(tmp, `${home}/.local/bin/claude`);
+    } finally { restore(); }
+  });
+
+  it("never moves a link off a cloud machine", async () => {
+    const { host, symlink, restore } = onImageLayout("claude", false);
+    try {
+      await host.updateProviderCliOnDemand("claude");
+      expect(symlink).not.toHaveBeenCalled();
+    } finally { restore(); }
   });
 });

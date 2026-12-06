@@ -12776,6 +12776,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         packageName: CLI_NPM_PACKAGE[provider],
         // Use the target displayed by Settings when the action started.
         targetVersion: target,
+        ...(isCloudEnvironment() ? { cloud: { home: os.homedir(), cliPath, provider } } : {}),
       });
       if (plan.kind === "managed") {
         if (!codexRelease) throw new Error("Managed Codex is not available for this platform.");
@@ -12791,13 +12792,23 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // never a success predicate.
         const [command, args] = plan.kind === "npm"
           ? [process.platform === "win32" ? "npm.cmd" : "npm",
-            ["install", "-g", "--prefix", plan.prefix, plan.packageSpec]]
+            ["install", "-g", "--prefix", plan.prefix, ...(plan.force ? ["--force"] : []), plan.packageSpec]]
           : [cliPath, selfUpdateArgs(provider, plan.kind === "self" ? plan.target : undefined)];
         const { stdout, stderr } = await this.execProviderCli(provider, command, args, {
           timeout: 180_000, windowsHide: true, closeStdin: true,
         });
         if (stdout.trim()) this.host.appendLine(stdout.trim());
         if (stderr.trim()) this.host.appendLine(stderr.trim());
+        // The installer put the version on disk but left the image's link alone.
+        // Swap the link in one rename, and only onto a version that exists, so a
+        // failed install never leaves the machine without the CLI.
+        if (plan.kind === "self" && plan.relink && fs.existsSync(plan.relink.to)) {
+          const tmp = `${plan.relink.link}.afkpilot-${process.pid}`;
+          await fs.promises.rm(tmp, { force: true });
+          await fs.promises.symlink(plan.relink.to, tmp);
+          await fs.promises.rename(tmp, plan.relink.link);
+          this.host.appendLine(`[${provider}] ${plan.relink.link} now points at ${plan.relink.to}`);
+        }
       }
     } catch (error) {
       failure = errorDetail(error).slice(0, 1200);
