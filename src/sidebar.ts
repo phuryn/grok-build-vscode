@@ -1611,13 +1611,28 @@ export class GrokSidebar {
         });
       },
       publish: (message) => this.uplink?.publishCloudUpdate(message),
-      maintenance: () => {
-        if (!this.uplink) return Promise.reject(new Error("No uplink for maintenance hold"));
+      maintenance: async () => {
+        if (!this.uplink) throw new Error("No uplink for maintenance hold");
+        await this.parkQueuedSendsForRestart();
         return this.uplink.maintenance();
       },
       removeStamp: () => removeCloudHostUpdateStamps(os.homedir()),
       exit: () => this.host.exitCloudHost!(),
     });
+  }
+
+  /** Update now can restart the host mid-turn, and a follow-up queued behind
+   *  that turn lives only in this process. Park it on its conversation as a
+   *  draft, as a sign-out does, so the composer gets it back after the
+   *  restart; a failed save throws and the restart does not happen. */
+  private async parkQueuedSendsForRestart(): Promise<void> {
+    for (const session of new Set([...this.pool, this.focused])) {
+      const id = session?.activeSessionId;
+      const items = session?.queuedSends ?? [];
+      if (!id || !items.length) continue;
+      const chips = allQueuedChips(items);
+      await this.rememberQueuedDraft(id, queuedSendsText(items), chips.length ? chips : undefined, true);
+    }
   }
 
   private trackCloudAgentActivity(session: Session, client: AcpClient, gen: number): void {

@@ -96,6 +96,35 @@ it("accepts the existing one-key request to restart while a named conversation i
   await vi.waitFor(() => expect(h.exit).toHaveBeenCalledOnce());
 });
 
+it.each([true, false])("parks a follow-up queued behind the turn before restarting, or does not restart (saved %s)", async (saved) => {
+  // Review round 1, 2026-12-06: Update now mid-turn quit with the queued
+  // follow-up only in memory, and the reconnect showed an empty queue.
+  {
+    const h = fixture(undefined, "codex");
+    h.session.activeSessionId = "solution";
+    h.session.turnToken = {};
+    const chip = { id: "c1", name: "shot.png", kind: "image" } as any;
+    h.session.queuedSends = [{ text: "Then add tests", chips: [chip] }, { text: "And the docs", chips: [] }];
+    const order: string[] = [];
+    h.sidebar.rememberQueuedDraft = vi.fn(async () => {
+      order.push("park");
+      if (!saved) throw new Error("disk full");
+    });
+    h.sidebar.uplink.maintenance.mockImplementation(async () => { order.push("maintenance"); });
+    await h.update.check();
+    h.sidebar.handleRemoteMessage("phone", { type: "cloudHostUpdate" });
+    if (saved) {
+      await vi.waitFor(() => expect(h.exit).toHaveBeenCalledOnce());
+      expect(h.sidebar.rememberQueuedDraft).toHaveBeenCalledWith("solution", "Then add tests\n\nAnd the docs", [chip], true);
+      expect(order).toEqual(["park", "maintenance"]);
+    } else {
+      await vi.waitFor(() => expect(h.update.snapshot.state).toBe("failed"));
+      expect(h.exit).not.toHaveBeenCalled();
+      expect(h.sidebar.uplink.maintenance).not.toHaveBeenCalled();
+    }
+  }
+});
+
 it("reports a running command with its conversation and waits until it exits", async () => {
   const h = fixture(undefined, "codex");
   h.session.activeSessionId = "dev";
