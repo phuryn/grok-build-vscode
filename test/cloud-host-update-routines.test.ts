@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CloudHostUpdate, cloudHostIsIdle } from "../src/cloud-host-update";
+import { CloudHostUpdate, cloudHostBusyReason } from "../src/cloud-host-update";
 import { GrokSidebar } from "../src/sidebar";
 import { Session, beginTurn, endTurn } from "../src/session";
 import type { Routine } from "../src/routines";
@@ -54,8 +54,8 @@ function fixture(provider: Routine["provider"] = "grok") {
   const exit = vi.fn();
   const update = new CloudHostUpdate({
     installed: "4.13.0", random: () => 0.5, saveAttempt: vi.fn(),
-    check: async () => ({ latest: "4.13.1", mandatoryBelow: null }),
-    idle: () => !busy && cloudHostIsIdle(sidebar.pool, false, false, sidebar.cloudHostWork),
+    check: async () => ({ latest: "4.13.1", mandatoryBelow: "4.13.1" }),
+    busyReason: () => cloudHostBusyReason(sidebar.pool, { admittedWork: sidebar.cloudHostWork + Number(busy) }),
     publish: () => {}, maintenance: async () => {}, removeStamp: async () => {}, exit,
   });
   sidebar.cloudHostUpdate = update; updates.push(update);
@@ -65,7 +65,7 @@ function fixture(provider: Routine["provider"] = "grok") {
 describe("routine admission across cloud updates", () => {
   it.each(["grok", "codex", "claude", "muse"] as const)(
     "holds %s work from before its claim through startup, send and outcome", async (provider) => {
-      const h = fixture(provider); await h.update.check(); h.update.request();
+      const h = fixture(provider); await h.update.check();
       expect(h.update.snapshot.state).toBe("queued");
       h.idle();
       h.sidebar.routineRuns.claim.mockImplementation(() => {
@@ -90,7 +90,7 @@ describe("routine admission across cloud updates", () => {
     });
 
   it("leaves a due window unclaimed when admission has closed, so a later host can claim it", async () => {
-    const h = fixture(); await h.update.check(); h.update.request(); h.idle(); h.update.considerApply();
+    const h = fixture(); await h.update.check(); h.idle(); h.update.considerApply();
     expect(h.update.admitting).toBe(false);
     await h.sidebar.tickRoutines();
     await h.sidebar.runRoutine(h.routine, "manual-window", Date.now());

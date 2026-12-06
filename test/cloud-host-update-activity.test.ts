@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLOUD_UPDATE_BOOT_MARKER, cloudHostBootSupportsUpdate, cloudHostIsIdle, cloudLiveWorkflowRuns } from "../src/cloud-host-update";
+import { CLOUD_UPDATE_BOOT_MARKER, cloudHostBootSupportsUpdate, cloudHostBusyReason, cloudLiveWorkflowRuns } from "../src/cloud-host-update";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 import { parseRunProgressUpdate } from "../src/run-progress";
@@ -30,12 +30,14 @@ function fixture(boot: string | null = `${CLOUD_UPDATE_BOOT_MARKER}() { :; }`, p
   writeFileSync(join(home, "afkpilot", ".afkpilot-asset"), "Grok-Build-Desktop-4.13.0-linux-x86_64.AppImage");
   const sidebar = Object.create(GrokSidebar.prototype) as any;
   const session = new Session(); session.provider = provider;
+  const runningCommand = vi.fn();
   Object.assign(sidebar, {
     host: { exitCloudHost: vi.fn(), appendLine: vi.fn() },
     uplink: { publishCloudUpdate: vi.fn(), maintenance: vi.fn(async () => {}) },
     focused: new Session(), pool: new Set([session]), cloudHostWork: 0,
     cloudWorkflowReceivedAt: new WeakMap(), cloudLastAgentActivity: -Infinity,
-    terminalManager: { anyRunning: () => false }, deviceLoginInFlight: () => false,
+    terminalManager: { runningCommand, anyRunning: () => !!runningCommand() }, deviceLoginInFlight: () => false,
+    state: { get: (_key: string, fallback: unknown) => fallback },
     relayUrl: () => "wss://relay.invalid", workflowCompletion: vi.fn(),
     sendRemoteSession: vi.fn(), postLocal: vi.fn(),
   });
@@ -59,7 +61,7 @@ it.each([null, "#!/bin/sh\nXvfb :99 &\nexec host", "directory"])(
     }
     expect(cloudHostBootSupportsUpdate(home)).toBe(false);
     expect(h.update).toBeUndefined();
-    await h.sidebar.onAdmittedMessage({ type: "cloudHostUpdate" });
+    h.sidebar.handleRemoteMessage("phone", { type: "cloudHostUpdate" });
     await vi.advanceTimersByTimeAsync(3_600_000);
     expect(fetch).not.toHaveBeenCalled();
     expect(h.sidebar.uplink.publishCloudUpdate).not.toHaveBeenCalled();
@@ -80,15 +82,47 @@ it.each([false, true])("new BOOT keeps manual/mandatory update behaviour (mandat
   expect(h.sidebar.uplink.maintenance).toHaveBeenCalledOnce();
 });
 
+it("accepts the existing one-key request to restart while a named conversation is active", async () => {
+  const h = fixture(undefined, "claude");
+  h.session.activeSessionId = "solution";
+  h.session.agentTitle = "Solution analysis";
+  h.session.turnToken = {};
+  await h.update.check();
+  expect.soft(h.update.snapshot.busyReason).toBe("Claude is working in “Solution analysis”.");
+  await h.sidebar.onMessage({ type: "cloudHostUpdate" }, "local");
+  expect(h.update.admitting).toBe(true);
+  h.sidebar.handleRemoteMessage("phone", { type: "cloudHostUpdate" });
+  expect(h.update.admitting).toBe(false);
+  await vi.waitFor(() => expect(h.exit).toHaveBeenCalledOnce());
+});
+
+it("reports a running command with its conversation and waits until it exits", async () => {
+  const h = fixture(undefined, "codex");
+  h.session.activeSessionId = "dev";
+  h.session.agentTitle = "Dev server";
+  h.session.client = h.client as unknown as Session["client"];
+  h.sidebar.terminalManager.runningCommand.mockReturnValue({ owner: h.client });
+  await h.update.check();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(h.update.snapshot).toMatchObject({
+    state: "queued", busyReason: "A command Codex started is still running in “Dev server”.",
+  });
+  expect(h.exit).not.toHaveBeenCalled();
+  expect(h.sidebar.uplink.publishCloudUpdate).toHaveBeenCalledTimes(1);
+  h.sidebar.terminalManager.runningCommand.mockReturnValue(undefined);
+  await vi.advanceTimersByTimeAsync(1_000);
+  await vi.waitFor(() => expect(h.exit).toHaveBeenCalledOnce());
+});
+
 it.each(["grok", "claude", "muse"] as const)("holds a background %s workflow until completion and quiet", async provider => {
-  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ latest: "4.13.1" }) } as Response);
   const h = fixture(undefined, provider);
   h.workflow();
-  await h.update.check(); h.update.request();
+  await h.update.check();
   await vi.advanceTimersByTimeAsync(120_000);
-  expect(h.update.snapshot.state).toBe("queued");
+  expect(h.update.snapshot).toMatchObject({ state: "queued", busyReason: expect.stringContaining("workflow is running") });
   expect(h.exit).not.toHaveBeenCalled();
   h.workflow(true);
+  expect(h.update.snapshot.busyReason).toBe("Waiting for 90 seconds of quiet after the last agent activity.");
   expect(cloudLiveWorkflowRuns([h.session], h.sidebar.cloudWorkflowReceivedAt, Date.now())).toBe(0);
   await vi.advanceTimersByTimeAsync(89_999);
   expect(h.exit).not.toHaveBeenCalled();
@@ -134,21 +168,19 @@ it("uses the latest frame per run and keeps identical run IDs in separate sessio
   const count = () => cloudLiveWorkflowRuns([h.session, other], h.sidebar.cloudWorkflowReceivedAt, Date.now());
   expect(count()).toBe(2);
   h.workflow(true); expect(count()).toBe(1);
-  expect(cloudHostIsIdle([h.session, other], false, false, 0, count(), -Infinity, Date.now())).toBe(false);
   vi.setSystemTime(Date.now() + 1_800_000);
   expect(count()).toBe(0);
-  expect(cloudHostIsIdle([h.session, other], false, false, 0, count(), -Infinity, Date.now())).toBe(true);
 });
 
 it("counts replayed agent output conservatively but ignores a replaced client's output", () => {
   const h = fixture();
   h.session.replaying = true;
   h.client.emit("messageChunk", "replayed or concurrent live output");
-  expect(cloudHostIsIdle([h.session], false, false, 0, 0, h.sidebar.cloudLastAgentActivity, Date.now())).toBe(false);
+  expect(cloudHostBusyReason([h.session], { lastAgentActivity: h.sidebar.cloudLastAgentActivity, now: Date.now() })).not.toBeNull();
   vi.setSystemTime(Date.now() + 90_000);
   h.session.gen++;
   h.client.emit("messageChunk", "stale client");
-  expect(cloudHostIsIdle([h.session], false, false, 0, 0, h.sidebar.cloudLastAgentActivity, Date.now())).toBe(true);
+  expect(cloudHostBusyReason([h.session], { lastAgentActivity: h.sidebar.cloudLastAgentActivity, now: Date.now() })).toBeNull();
 });
 
 const relayBootstrap = new URL("../../grok-remote/src/pool-bootstrap.ts", import.meta.url);

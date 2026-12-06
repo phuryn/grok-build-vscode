@@ -437,6 +437,11 @@ body.settings-page .settings-surface {
   line-height: 1.4;
 }
 
+.settings-row[data-id="aboutCloudHostUpdate"] .settings-row-desc,
+.settings-row[data-id="aboutCloudHostUpdateStatus"] .settings-row-desc {
+  overflow-wrap: anywhere;
+}
+
 .settings-install-progress {
   display: block;
   max-width: 100%;

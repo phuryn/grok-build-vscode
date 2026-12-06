@@ -756,8 +756,13 @@ export class TerminalManager {
    * already left the map.
    */
   anyRunning(): boolean {
-    for (const t of this.terminals.values()) if (t.exitCode === null) return true;
-    return false;
+    return this.runningCommand() !== undefined;
+  }
+
+  runningCommand(): { owner?: object } | undefined {
+    for (const t of this.terminals.values()) {
+      if (t.exitCode === null) return { owner: t.owner };
+    }
   }
 
   private required(terminalId: string): TerminalEntry {

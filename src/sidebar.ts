@@ -6,7 +6,7 @@ import { parseContextWindowSize, type ContextWindowSelection } from "./context-s
 import { remoteHandoffUrl, remoteHandoffQr, type HandoffSession } from "./remote-handoff";
 import type { RemoteHandoffSource } from "./protocol";
 import type { DesktopChatDraftSnapshot, DesktopMainCloseSnapshot, DesktopPaneCloseSnapshot } from "./desktop/conversation-layout";
-import { CloudHostUpdate, cloudHostIsIdle, cloudHostBootSupportsUpdate, cloudLiveWorkflowRuns, installedCloudHostVersion, parseCloudHostUpdateAttempt, removeCloudHostUpdateStamps, CLOUD_UPDATE_REFUSAL } from "./cloud-host-update";
+import { CloudHostUpdate, cloudHostBusyReason, cloudHostBootSupportsUpdate, cloudLiveWorkflowRuns, installedCloudHostVersion, parseCloudHostUpdateAttempt, removeCloudHostUpdateStamps, CLOUD_UPDATE_REFUSAL } from "./cloud-host-update";
 import { MuseBackend, withMuseCredentialBackend } from "./muse-backend";
 import { locateMuseCli, parseMuseVersionOutput } from "./muse-cli-locator";
 import { museInstallCommand } from "./muse-install";
@@ -1596,13 +1596,19 @@ export class GrokSidebar {
         if (!response.ok) throw new Error("Cloud update check failed");
         return response.json();
       },
-      idle: () => {
-        const sessions = new Set([...this.pool, this.focused]);
+      busyReason: () => {
+        const sessions = Array.from(new Set([...this.pool, this.focused]));
         const now = Date.now();
-        return cloudHostIsIdle(sessions, this.terminalManager.anyRunning(),
-          this.deviceLoginInFlight() || !!this.mcpRemoteAuthorization,
-          this.cloudHostWork + (this.providerCliUpdate ? 1 : 0),
-          cloudLiveWorkflowRuns(sessions, this.cloudWorkflowReceivedAt, now), this.cloudLastAgentActivity, now);
+        const command = this.terminalManager.runningCommand();
+        return cloudHostBusyReason(sessions, {
+          runningCommand: command && (sessions.find((s) => s.client && s.client === command.owner) ?? true),
+          signingIn: this.deviceLoginInFlight() || !!this.mcpRemoteAuthorization,
+          admittedWork: this.cloudHostWork + (this.providerCliUpdate ? 1 : 0),
+          liveWorkflow: sessions.find((s) => cloudLiveWorkflowRuns([s], this.cloudWorkflowReceivedAt, now) > 0),
+          lastAgentActivity: this.cloudLastAgentActivity,
+          now,
+          describeSession: (s) => ({ agent: providerDisplayName(s.provider), title: this.sessionDisplayName(s, false) }),
+        });
       },
       publish: (message) => this.uplink?.publishCloudUpdate(message),
       maintenance: () => {
@@ -1623,7 +1629,6 @@ export class GrokSidebar {
       client.on(event, () => {
         if (gen !== session.gen || !this.cloudHostUpdate) return;
         this.cloudLastAgentActivity = Date.now();
-        this.cloudHostUpdate.considerApply();
       });
     }
   }
@@ -14788,7 +14793,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
     if (msg.type === "cloudHostUpdate") {
-      if (isCloudEnvironment() && Object.keys(msg).length === 1) this.cloudHostUpdate?.request();
+      if (origin === "remote" && isCloudEnvironment() && Object.keys(msg).length === 1) {
+        this.cloudHostUpdate?.request();
+      }
       return;
     }
     const remoteBound = origin === "remote" && clientId
@@ -18385,7 +18392,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  Older builds sent the primer as message #1, so inheriting that invisible
    *  internal title into a fork would propagate it forever. `cliSessionTitle`
    *  rejects it and we fall through to something real. */
-  private sessionDisplayName(session: Session): string {
+  private sessionDisplayName(session: Session, includePlaceholder = true): string {
     const id = session.activeSessionId;
     if (!id) return "";
     const override = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
@@ -18394,7 +18401,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (session.agentTitle) return session.agentTitle;
     // A live empty session is deliberately shown as "New session" in the
     // history list, even if grok has already left a summary file behind.
-    if (!session.hasHistory) return "New session";
+    if (!session.hasHistory) return includePlaceholder ? "New session" : "";
     try {
       const cwd = this.sessionCwd(session);
       const grokHome = resolveGrokHome(process.env);
@@ -18411,7 +18418,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const generated = (override?.autoName || "").trim();
     const opening = (session.firstUserMessageForTitle || "").trim();
     const first = session.client && usesAdapterHistory(session.client.provider) ? generated || opening : opening || generated;
-    return fallbackName(first, Date.now());
+    return first || includePlaceholder ? fallbackName(first, Date.now()) : "";
   }
 
   /** Push the focused conversation's title independently of history pagination.

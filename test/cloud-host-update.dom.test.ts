@@ -35,7 +35,7 @@ describe("cloud update capability and outcome", () => {
     openAppSettings(h.window, h.doc);
     click(h.window, h.doc.querySelector('[data-category="about"]')!);
     const row = () => h.doc.querySelector('[data-id="aboutCloudHostUpdate"]');
-    expect(row()?.textContent).toContain("Update now");
+    expect(row()?.textContent).toContain("Request update");
     h.posted.length = 0;
     click(h.window, row()!.querySelector("button")!);
     expect(h.posted).toContainEqual({ type: "cloudHostUpdate" });
@@ -53,13 +53,41 @@ describe("cloud update capability and outcome", () => {
     expect(banner(h)).toBeNull();
   });
 
-  it("shows required queued and updating states without an action button", () => {
+  it.each([
+    ["available and idle", { busyReason: null },
+      "Update available — 4.13.1. Update now restarts the cloud host.", "Update now"],
+    ["available and busy", { busyReason: "Claude is working in “Solution analysis”." },
+      "Update available — 4.13.1. Claude is working in “Solution analysis”. Updating now will restart the host and interrupt any ongoing work.", "Update now"],
+    ["required and waiting", { state: "queued", mandatory: true, busyReason: "A command an agent started is still running in “Solution analysis”." },
+      "Required update to 4.13.1. A command an agent started is still running in “Solution analysis”. Updating now will restart the host and interrupt any ongoing work.", "Update now"],
+    ["required and waiting on an older host", { state: "queued", mandatory: true },
+      "Required update to 4.13.1. Installs after about 90 seconds without agent activity, once all work is finished and nothing is waiting for your input.", null],
+    ["available on an older host", {},
+      "Update available — 4.13.1. Installs after about 90 seconds without agent activity, once all work is finished and nothing is waiting for your input.", "Request update"],
+  ] as const)("shows matching banner and About copy when %s", (_name, update, description, label) => {
     const h = boot();
-    dispatch(h.window, { ...available, state: "queued", mandatory: true });
-    expect(banner(h)?.textContent).toContain("Required update — Will update when the agent is idle");
-    expect(banner(h)?.querySelector("button")).toBeNull();
-    dispatch(h.window, { ...available, state: "updating" });
-    expect(banner(h)?.textContent).toContain("Updating the cloud host");
+    openAppSettings(h.window, h.doc);
+    click(h.window, h.doc.querySelector('[data-category="about"]')!);
+    dispatch(h.window, { ...available, ...update });
+
+    const surface = banner(h)!;
+    const row = h.doc.querySelector(`[data-id="${label ? "aboutCloudHostUpdate" : "aboutCloudHostUpdateStatus"}"]`)!;
+    const bannerButton = surface.querySelector("button");
+    const aboutButton = row?.querySelector("button");
+    expect.soft(surface.firstElementChild?.textContent).toBe(description);
+    expect.soft(row?.textContent ?? "").toContain(description);
+    expect.soft(bannerButton?.textContent ?? null).toBe(label);
+    expect.soft(aboutButton?.textContent ?? null).toBe(label);
+    for (const button of [bannerButton, aboutButton]) {
+      if (!button) continue;
+      h.posted.length = 0;
+      click(h.window, button);
+      expect(h.posted).toEqual([{ type: "cloudHostUpdate" }]);
+    }
+    dispatch(h.window, { ...available, state: "updating", busyReason: null });
+    expect(surface.textContent).toContain("Updating the cloud host");
+    expect(surface.querySelector("button")).toBeNull();
+    expect(h.doc.querySelector('[data-id="aboutCloudHostUpdate"]')).toBeNull();
   });
 
   it("claims success only from the asset version after reconnect, including a newer BOOT release", () => {
@@ -97,7 +125,7 @@ describe("cloud update capability and outcome", () => {
         if (failure === "network") throw new Error("network unavailable");
         return { latest: null };
       },
-      idle: () => true, publish, maintenance: async () => {}, removeStamp: async () => {}, exit: vi.fn(),
+      busyReason: () => null, publish, maintenance: async () => {}, removeStamp: async () => {}, exit: vi.fn(),
     });
     try {
       dispatch(h.window, update.snapshot);
@@ -163,8 +191,9 @@ describe("cloud update capability and outcome", () => {
     link(h, false); link(h, true, 2);
     dispatch(h.window, { ...available, state: "failed", error: "The update did not finish installing." });
     const error = "The update to 4.13.1 did not finish installing. It will retry automatically in about an hour — or press Update now.";
-    dispatch(h.window, { ...available, state: "failed", mandatory: true, error });
+    dispatch(h.window, { ...available, state: "failed", mandatory: true, error, busyReason: "Sign-in is in progress." });
     expect(banner(h)?.textContent).toContain(error);
+    expect(banner(h)?.textContent).toContain("Sign-in is in progress.");
     expect(banner(h)?.querySelector("button")?.textContent).toBe("Update now");
   });
 

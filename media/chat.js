@@ -3877,6 +3877,7 @@
       githubState: state.githubState || undefined,
       cloudHostUpdate: state.cloudHostUpdate,
       cloudHostUpdateText: cloudHostUpdateText(),
+      cloudHostUpdateAction: cloudHostUpdateAction(),
       extVersion: state.extVersion,
       cliVersion: state.cliVersion,
       hostKind: state.hostKind,
@@ -5309,9 +5310,19 @@
     }, Math.max(0, cloudUpdateRequest.started + 15 * 60_000 - Date.now()));
   }
 
-  function requestCloudHostUpdate() {
+  function cloudHostUpdateAction() {
     const update = state.cloudHostUpdate;
-    if (!update || !["available", "failed"].includes(update.state) || !update.installed || !update.latest) return;
+    if (!IS_REMOTE || !update?.installed || !update.latest) return "";
+    const immediate = update.busyReason !== undefined;
+    if (update.state === "available" || update.state === "failed" || (immediate && update.state === "queued")) {
+      return immediate ? l10n("Update now") : l10n("Request update");
+    }
+    return "";
+  }
+
+  function requestCloudHostUpdate() {
+    if (!cloudHostUpdateAction()) return;
+    const update = state.cloudHostUpdate;
     cloudUpdateRequest = { installed: update.installed, latest: update.latest, started: null, reconnecting: false };
     state.cloudHostUpdateOutcome = "";
     saveCloudUpdateRequest();
@@ -5360,18 +5371,35 @@
   function cloudHostUpdateText() {
     const update = state.cloudHostUpdate;
     if (!update) return "";
-    if (update.state === "failed" && update.error
-        && (!state.cloudHostUpdateOutcome.startsWith("Updated to ") || cloudUpdateRequest)) return update.error;
-    if (state.cloudHostUpdateOutcome) return state.cloudHostUpdateOutcome;
+    const outcome = state.cloudHostUpdateOutcome;
+    const immediate = update.busyReason !== undefined;
+    let status;
     switch (update.state) {
-      case "available": return "Update available — " + update.latest;
-      case "queued": return (update.mandatory ? "Required update — " : "") + "Will update when the agent is idle";
+      case "available":
+        if (!immediate && outcome) return outcome;
+        status = l10n("Update available — {0}.", update.latest);
+        break;
+      case "queued":
+        status = update.mandatory ? l10n("Required update to {0}.", update.latest) : l10n("Update to {0} requested.", update.latest);
+        break;
       case "updating": return "Updating the cloud host… Reconnecting when it is ready.";
-      case "failed": return update.error || "The cloud host update failed. Please try again.";
-      default: return update.installed
+      case "failed":
+        status = outcome.startsWith("Updated to ") && !cloudUpdateRequest ? outcome
+          : update.error || outcome || "The cloud host update failed. Please try again.";
+        if (!immediate) return status.replace("Update now", l10n("Request update"));
+        break;
+      default: return outcome || (update.installed
         ? (update.latest ? "Up to date · " : "Installed · ") + update.installed
-        : "No installed cloud release to update";
+        : "No installed cloud release to update");
     }
+    if (!immediate) {
+      return l10n("{0} Installs after about 90 seconds without agent activity, once all work is finished and nothing is waiting for your input.", status);
+    }
+    if (update.state === "available" && outcome) status = outcome + " " + status;
+    if (update.busyReason) {
+      return l10n("{0} {1} Updating now will restart the host and interrupt any ongoing work.", status, update.busyReason);
+    }
+    return l10n("{0} Update now restarts the cloud host.", status);
   }
 
   function renderCloudHostUpdate() {
@@ -5388,19 +5416,26 @@
       banner.id = "cloud-host-update-banner";
       banner.className = "cloud-host-update-banner";
       banner.setAttribute("role", "status");
+      const text = document.createElement("span");
+      text.id = "cloud-host-update-text";
+      banner.appendChild(text);
       composer.insertBefore(banner, composer.firstChild);
     }
-    banner.replaceChildren();
-    const text = document.createElement("span");
-    text.textContent = cloudHostUpdateText();
-    banner.appendChild(text);
-    if (["available", "failed"].includes(update.state) && update.installed && update.latest) {
-      const button = document.createElement("button");
+    banner.firstElementChild.textContent = cloudHostUpdateText();
+    const label = cloudHostUpdateAction();
+    let button = banner.querySelector("button");
+    if (!label) {
+      button?.remove();
+      return;
+    }
+    if (!button) {
+      button = document.createElement("button");
       button.type = "button";
-      button.textContent = "Update now";
+      button.setAttribute("aria-describedby", "cloud-host-update-text");
       button.onclick = requestCloudHostUpdate;
       banner.appendChild(button);
     }
+    button.textContent = label;
   }
 
   function renderAppUpdateAffordance() {
