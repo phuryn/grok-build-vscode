@@ -88,3 +88,72 @@ describe("carrying an exact version", () => {
     }
   });
 });
+
+describe("the agents a cloud image ships under ~/.local/share/sprite-agents", () => {
+  // Measured on a production machine and reproduced on a dev one (2026-12-06):
+  // `codex update` refused, npm stopped at EEXIST on ~/.local/bin/codex, and
+  // `claude install` exited 0 while the link stayed on the image's 2.1.251.
+  const home = "/home/sprite";
+  const cloud = (provider: "codex" | "claude", cliPath: string) => ({ home, cliPath, provider });
+
+  it("installs Codex with npm over the image's link", () => {
+    expect(cliUpdatePlan({
+      managed: false,
+      realPath: "/home/sprite/.local/share/sprite-agents/codex/codex-x86_64-unknown-linux-musl",
+      packageName: "@openai/codex",
+      targetVersion: "0.174.0",
+      cloud: cloud("codex", "/home/sprite/.local/bin/codex"),
+    })).toEqual({ kind: "npm", prefix: "/home/sprite/.local", packageSpec: "@openai/codex@0.174.0", force: true });
+  });
+
+  it("installs Claude Code its own way, then points the link at the version it installed", () => {
+    expect(cliUpdatePlan({
+      managed: false,
+      realPath: "/home/sprite/.local/share/sprite-agents/claude/claude",
+      packageName: "@anthropic-ai/claude-code",
+      targetVersion: "2.1.336",
+      cloud: cloud("claude", "/home/sprite/.local/bin/claude"),
+    })).toEqual({
+      kind: "self",
+      target: "2.1.336",
+      relink: { link: "/home/sprite/.local/bin/claude", to: "/home/sprite/.local/share/claude/versions/2.1.336" },
+    });
+  });
+
+  it("never takes over the same layout off a cloud machine", () => {
+    for (const [realPath, packageName] of [
+      ["/home/sprite/.local/share/sprite-agents/codex/codex-x86_64-unknown-linux-musl", "@openai/codex"],
+      ["/home/sprite/.local/share/sprite-agents/claude/claude", "@anthropic-ai/claude-code"],
+    ] as const) {
+      expect(cliUpdatePlan({ managed: false, realPath, packageName, targetVersion: "9.9.9" }))
+        .toEqual({ kind: "self", target: "9.9.9" });
+    }
+  });
+
+  it("leaves ordinary cloud installs as they were", () => {
+    expect(cliUpdatePlan({
+      managed: false,
+      realPath: "/home/sprite/.local/lib/node_modules/@openai/codex/bin/codex.js",
+      packageName: "@openai/codex",
+      targetVersion: "0.174.0",
+      cloud: cloud("codex", "/home/sprite/.local/bin/codex"),
+    })).toEqual({ kind: "npm", prefix: "/home/sprite/.local", packageSpec: "@openai/codex@0.174.0" });
+    expect(cliUpdatePlan({
+      managed: false,
+      realPath: "/home/sprite/.local/share/claude/versions/2.1.334",
+      packageName: "@anthropic-ai/claude-code",
+      targetVersion: "2.1.336",
+      cloud: cloud("claude", "/home/sprite/.local/bin/claude"),
+    })).toEqual({ kind: "self", target: "2.1.336" });
+  });
+
+  it("only touches the link it found, not a binary reached some other way", () => {
+    expect(cliUpdatePlan({
+      managed: false,
+      realPath: "/home/sprite/.local/share/sprite-agents/codex/codex-x86_64-unknown-linux-musl",
+      packageName: "@openai/codex",
+      targetVersion: "0.174.0",
+      cloud: cloud("codex", "/home/sprite/.local/share/sprite-agents/codex/codex-x86_64-unknown-linux-musl"),
+    })).toEqual({ kind: "self", target: "0.174.0" });
+  });
+});
