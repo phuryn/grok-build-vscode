@@ -78,6 +78,9 @@ that is already taken asks for a different folder.
 whether this machine is signed in and as whom. Connect from that row, or from
 the clone form: Connect with the GitHub CLI is the main action, a token is the
 quieter advanced path under it. Public URLs still clone without signing in.
+When a saved sign-in has stopped working, the repository list says GitHub needs
+reconnecting and the form offers the same connect choice; any other listing
+error is shown in place of an empty list.
 
 A pasted token is an advanced option on both the Settings row and the clone
 form, not a competing control. It is sent once to `gh auth login --with-token`
