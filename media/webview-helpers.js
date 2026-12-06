@@ -3050,7 +3050,13 @@
     function update(state) {
       const s = state || {};
       if (typeof s.root === "string" && s.root) root = s.root;
-      if (s.githubState && typeof s.githubState === "object") githubState = s.githubState;
+      if (s.githubState && typeof s.githubState === "object") {
+        githubState = s.githubState;
+        // A sign-in that broke after the list was asked for: ask again once
+        // GitHub is connected, so reconnecting from this form fills the list
+        // (review round 1, 2026-12-06).
+        if (!githubState.connected || githubState.error === true) requestedRepos = false;
+      }
       if (Array.isArray(s.repos)) repos = s.repos;
       if (s.reposTruncated === true) reposTruncated = true;
       busy = s.busy === kind;

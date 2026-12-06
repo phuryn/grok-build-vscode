@@ -1388,6 +1388,8 @@ export class GrokSidebar {
   private museVersionProbe?: Promise<string>;
   private providerCliUpdates: Partial<Record<AcpProvider, { status: "running" | "succeeded" | "failed"; message: string }>> = {};
   private providerCliUpdate?: { provider: AcpProvider; done: Promise<void> };
+  /** Cloud self-updates, one after the other (see `autoUpdateCloudCli`). */
+  private cloudCliAutoUpdates?: Promise<void>;
   private providerModelProbes = new Map<AcpProvider, Set<Promise<boolean>>>();
   private modelRereads?: Map<AcpProvider, Promise<void>>;
   private modelRefreshTimer?: ReturnType<typeof setTimeout>;
@@ -13150,7 +13152,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * same update as the Settings button, which waits for a starting conversation,
    * stops idle ones and reopens the visible ones. What it never does is cut off
    * a turn, so it holds back while that agent is working or waiting on a
-   * question; the next version read tries again. Holding back for any open
+   * question, checked again at the moment it would stop anything (a send can
+   * land while the update drains its probes); the next start tries again.
+   * One image often ships both agents below their targets and both version
+   * reads land at start, so the updates run one after the other: skipping the
+   * second because the first held the lock left it behind until the next start
+   * (review round 1, 2026-12-06). Holding back for any open
    * conversation was too strict: a host restores the visible one as it starts,
    * so on a machine whose open conversation was Codex the update never ran
    * (seen on a dev machine, 2026-12-06). Once per pinned version per machine:
@@ -13163,21 +13170,45 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ? this.managedCodexRelease()?.version ?? CODEX_MANAGED_VERSION
       : CLAUDE_PINNED_CLI_VERSION;
     if (!versionIsOlder(installed, target)) return;
-    if (this.providerCliUpdate || Object.values(this.providerCliUpdates ?? {}).some((u) => u.status === "running")) return;
-    const midTurn = [...new Set([
-      ...this.pool, this.focused, ...this.editorSessions(),
-      ...this.remoteClients.clients().map((id) => this.remoteClients.active(id)),
-    ])].some((s) => !!s && s.provider === provider && (s.status === "working" || s.status === "needs-you"));
-    if (midTurn) return;
-    const tried = this.state.get<Partial<Record<"codex" | "claude", string>>>(CLOUD_CLI_AUTO_UPDATE_KEY, {});
-    if (tried[provider] === target) return;
-    this.host.appendLine(`[${provider}] cloud machine on v${installed}, below v${target}: updating by itself`);
-    void Promise.resolve(this.state.update(CLOUD_CLI_AUTO_UPDATE_KEY, { ...tried, [provider]: target }))
-      .then(() => this.updateProviderCliOnDemand(provider))
+    this.cloudCliAutoUpdates = (this.cloudCliAutoUpdates ?? Promise.resolve())
+      .then(() => this.runCloudCliAutoUpdate(provider, installed, target))
       .catch((error) => this.host.appendLine(`[${provider}] automatic update failed: ${errorDetail(error)}`));
   }
 
-  private async updateProviderCliOnDemand(provider: "codex" | "claude"): Promise<void> {
+  private async runCloudCliAutoUpdate(provider: "codex" | "claude", installed: string, target: string): Promise<void> {
+    if (!this.hasProviderConsent(provider)) return;
+    if (this.providerCliUpdate || Object.values(this.providerCliUpdates ?? {}).some((u) => u.status === "running")) return;
+    if (this.providerSessions(provider).some((s) => this.sessionMidTurn(s))) return;
+    const tried = this.state.get<Partial<Record<"codex" | "claude", string>>>(CLOUD_CLI_AUTO_UPDATE_KEY, {});
+    if (tried[provider] === target) return;
+    this.host.appendLine(`[${provider}] cloud machine on v${installed}, below v${target}: updating by itself`);
+    await this.state.update(CLOUD_CLI_AUTO_UPDATE_KEY, { ...tried, [provider]: target });
+    if (await this.updateProviderCliOnDemand(provider, { auto: true }) === "held") {
+      // Not tried after all: the next start tries again.
+      this.host.appendLine(`[${provider}] automatic update held back: a turn started`);
+      const now = this.state.get<Partial<Record<"codex" | "claude", string>>>(CLOUD_CLI_AUTO_UPDATE_KEY, {});
+      const { [provider]: _held, ...rest } = now;
+      await this.state.update(CLOUD_CLI_AUTO_UPDATE_KEY, rest);
+    }
+  }
+
+  /** Every conversation of this provider a surface holds. */
+  private providerSessions(provider: AcpProvider): Session[] {
+    return [...new Set([
+      ...this.pool, this.focused, ...this.editorSessions(),
+      ...this.remoteClients.clients().map((id) => this.remoteClients.active(id)),
+    ])].filter((s): s is Session => !!s && s.provider === provider);
+  }
+
+  /** A turn is running or waiting on the person: an automatic update must not stop it. */
+  private sessionMidTurn(session: Session): boolean {
+    return this.turnInFlight(session) || session.status === "working" || session.status === "needs-you";
+  }
+
+  private async updateProviderCliOnDemand(
+    provider: "codex" | "claude",
+    opts: { auto?: true } = {},
+  ): Promise<"held" | void> {
     if (!this.hasProviderConsent(provider)) return;
     if (this.providerCliUpdate || Object.values(this.providerCliUpdates ?? {}).some((u) => u.status === "running")) return;
     const name = provider === "codex" ? "Codex CLI" : "Claude Code CLI";
@@ -13211,13 +13242,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       release();
       return;
     }
-    const affected = () => [...new Set([
-      ...this.pool, this.focused,
-      ...this.editorSessions(),
-      ...this.remoteClients.clients().map((id) => this.remoteClients.active(id)),
-    ])].filter((s): s is Session => !!s && s.provider === provider);
+    const affected = () => this.providerSessions(provider);
     const stopped: Session[] = [];
     let failure: string | undefined;
+    let held = false;
     status("running", `Stopping ${name} sessions before updating…`);
     try {
       // A startup already past the gate can still spawn. Drain it first, then
@@ -13230,6 +13258,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // rather than one per listing, so it outlives the drain above and holds
       // the binary exactly as those throwaways did. Await its real exit.
       await this.disposeAdapterHistoryClient(provider, true);
+      // An automatic update never cuts off a turn, and a send can land while
+      // the drains above await. Nothing awaits between this check and the
+      // detach below.
+      if (opts.auto && affected().some((s) => this.sessionMidTurn(s))) {
+        held = true;
+        return "held";
+      }
       const closing = affected().map((session) => {
         stopped.push(session);
         const client = this.detachClient(session);
@@ -13298,6 +13333,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       failure = errorDetail(error).slice(0, 1200);
       this.host.appendLine(`[${provider}] update failed: ${failure}`);
     } finally {
+      // Held back before anything was stopped or installed: put the row back
+      // as it was. Settings still offers Update.
+      if (held) {
+        this.providerCliUpdate = undefined;
+        if (this.providerCliUpdates) delete this.providerCliUpdates[provider];
+        this.postProviderState();
+        release();
+        return "held";
+      }
       // Drain the OLD memo before clearing it, above. Otherwise its late
       // response could overwrite the freshly observed version/catalog.
       if (provider === "codex") this.codexVersionProbe = undefined;
