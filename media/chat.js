@@ -17627,6 +17627,11 @@ ${fullText}`
   }
 
   function addPlanNotice(text, icon) {
+    // The same notice straight after itself says nothing new: a phone that sends
+    // twice while its machine is away is told once (owner-hit 2026-12-06).
+    const footer = historyPark ? null : messagesEl.querySelector(".continuation-link.in");
+    const last = footer ? footer.previousElementSibling : (historyPark || messagesEl).lastElementChild;
+    if (last && last.classList.contains("plan-notice") && last.textContent === text) return;
     clearWelcome();
     hideGrokking();
     const el = document.createElement("div");
@@ -23414,11 +23419,20 @@ ${fullText}`
           state.pendingSubmissionText = "";
           state.pendingSubmissionId = null;
           state.pendingSubmissionChipIds = [];
+          // The send set busy and its turn never came. Left set, the next send
+          // took the queued route, and a queued send handed back kept its
+          // "Sending…" line (owner-hit 2026-12-06 17:20).
+          if (!state.busyLocked) state.busy = false;
         }
         // The strip outlives a reset of the fields above (see sendOrStop), so a
         // send handed back after a reconnect still ends its "Sending…" line here
-        // instead of counting "so far" for good.
+        // instead of counting "so far" for good. A queued send's line too.
         if (!msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
+        if (!msg.draft) {
+          for (const pending of queuedWaits) {
+            if (pending.text === msg.text) { pending.op.cancel(); queuedWaits.delete(pending); }
+          }
+        }
         // The relay page's hand-back from a tab with no conversation to restore:
         // see switchComposerDraft for what the mark is for.
         if (msg.followTab) handedBackFrom = composerSessionId;

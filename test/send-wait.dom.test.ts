@@ -144,4 +144,43 @@ describe("remote send wait", () => {
     dispatch(h.window, { type: "restoreComposer", text: "an older draft" });
     expect(pending(h)).toBe(true);
   });
+
+  // Owner-hit 2026-12-06 17:20: from a new chat while his machine restarted, he
+  // sent, got the text back, and sent again. The first send had left the view
+  // busy, so the second went out as a queued send, came back too, and its
+  // "Sending your message" counted "so far" until the next page load.
+  it("a send made again after a hand-back goes out as a send, and its hand-back ends the strip", () => {
+    const h = boot();
+    type(h, "Hey");
+    dispatch(h.window, { type: "restoreComposer", text: "Hey", handedBack: true, followTab: true });
+    expect(pending(h)).toBe(false);
+    click(h.window, h.doc.getElementById("send-btn")!);
+    expect(h.posted.at(-1)?.type).toBe("send");
+    expect(pending(h)).toBe(true);
+    dispatch(h.window, { type: "restoreComposer", text: "Hey", handedBack: true, followTab: true });
+    expect(pending(h)).toBe(false);
+    expect((h.doc.getElementById("input") as HTMLTextAreaElement).value).toBe("Hey");
+  });
+
+  it("ends a queued send's wait when that text is handed back", () => {
+    const h = boot();
+    dispatch(h.window, { type: "setBusy", value: true });
+    type(h, "a follow-up");
+    expect(h.posted.at(-1)?.type).toBe("queueSend");
+    expect(pending(h)).toBe(true);
+    dispatch(h.window, { type: "restoreComposer", text: "a follow-up", handedBack: true });
+    expect(pending(h)).toBe(false);
+  });
+
+  it("shows the same notice once when it repeats back to back", () => {
+    const h = boot();
+    const text = "This tab had not started a conversation yet, so your unsent message is back in the input.";
+    dispatch(h.window, { type: "hostNotice", text });
+    dispatch(h.window, { type: "hostNotice", text });
+    const notices = () => [...h.doc.querySelectorAll("#messages .plan-notice")].map((n) => n.textContent);
+    expect(notices()).toEqual([text]);
+    dispatch(h.window, { type: "hostNotice", text: "Something else." });
+    dispatch(h.window, { type: "hostNotice", text });
+    expect(notices()).toEqual([text, "Something else.", text]);
+  });
 });
