@@ -1495,9 +1495,8 @@
       category: "about",
       title: l10n("Cloud host update"),
       kind: "action",
-      actionLabel: l10n("Update now"),
-      visible: (s, env) => !!(env && env.isRemote && s.cloudHostUpdate &&
-        ["available", "failed"].includes(s.cloudHostUpdate.state) && s.cloudHostUpdate.installed && s.cloudHostUpdate.latest),
+      actionLabel: (s) => s.cloudHostUpdateAction,
+      visible: (s, env) => !!(env && env.isRemote && s.cloudHostUpdateAction),
       describe: (s) => s.cloudHostUpdateText,
       message: () => ({ type: "cloudHostUpdate" }),
     },
@@ -1506,8 +1505,7 @@
       category: "about",
       title: l10n("Cloud host update"),
       kind: "status",
-      visible: (s, env) => !!(env && env.isRemote && s.cloudHostUpdate &&
-        !(["available", "failed"].includes(s.cloudHostUpdate.state) && s.cloudHostUpdate.installed && s.cloudHostUpdate.latest)),
+      visible: (s, env) => !!(env && env.isRemote && s.cloudHostUpdate && !s.cloudHostUpdateAction),
       describe: (s) => s.cloudHostUpdateText,
     },
     {
@@ -3474,6 +3472,10 @@
         }
         const pending = providerPendingLabel(row);
         btn.textContent = pending || rowActionLabel(row, snapshot, env);
+        if (row.id === "aboutCloudHostUpdate") {
+          desc.id = "about-cloud-host-update-description";
+          btn.setAttribute("aria-describedby", desc.id);
+        }
         if (!enabled || pending) btn.disabled = true;
         if (pending) btn.setAttribute("aria-busy", "true");
         control.appendChild(btn);

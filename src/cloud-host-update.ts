@@ -85,17 +85,50 @@ export interface CloudUpdateSession {
   queuedSends: readonly unknown[];
 }
 
-/** No human-wait expiry: every session, including background sessions, must settle. */
-export function cloudHostIsIdle(sessions: Iterable<CloudUpdateSession>, commandRunning: boolean,
-  signingIn: boolean, admittedWork = 0, liveWorkflowRuns = 0,
-  lastAgentActivity = -Infinity, now = 0): boolean {
-  if (commandRunning || signingIn || admittedWork > 0 || liveWorkflowRuns > 0
-    || now - lastAgentActivity < CLOUD_AGENT_QUIET_MS) return false;
+interface CloudHostActivity<S> {
+  runningCommand?: true | S;
+  signingIn?: boolean;
+  admittedWork?: number;
+  liveWorkflow?: true | S;
+  lastAgentActivity?: number;
+  now?: number;
+  describeSession?: (session: S) => { agent: string; title: string };
+}
+
+/** Automatic restarts require no blocker, including in background sessions. */
+export function cloudHostBusyReason<S extends CloudUpdateSession>(sessions: Iterable<S>, {
+  runningCommand, signingIn, admittedWork = 0, liveWorkflow, lastAgentActivity = -Infinity, now = 0, describeSession,
+}: CloudHostActivity<S> = {}): string | null {
+  const inConversation = (title?: string) => title ? ` in “${title}”` : "";
+  const sessionReason = (s: S, action: string) => {
+    const info = describeSession?.(s);
+    return `${info?.agent || "An agent"} ${action}${inConversation(info?.title)}.`;
+  };
   for (const s of sessions) {
-    if (s.turnToken || s.priming || s.pendingPermissions.size || s.pendingQuestions.size
-      || s.pendingExitPlans.size || s.queuedSends.length) return false;
+    if (s.pendingPermissions.size) return sessionReason(s, "is waiting for your approval");
+    if (s.pendingQuestions.size) return sessionReason(s, "is waiting for your answer");
+    if (s.pendingExitPlans.size) return sessionReason(s, "is waiting for you to review its plan");
+    if (s.turnToken) return sessionReason(s, "is working");
+    if (s.priming) return sessionReason(s, "is starting");
+    if (s.queuedSends.length) {
+      const info = describeSession?.(s);
+      return `A message${info?.agent ? ` to ${info.agent}` : ""} is queued to send${inConversation(info?.title)}.`;
+    }
   }
-  return true;
+  if (runningCommand) {
+    const info = runningCommand === true ? undefined : describeSession?.(runningCommand);
+    return `A command ${info?.agent || "an agent"} started is still running${inConversation(info?.title)}.`;
+  }
+  if (signingIn) return "Sign-in is in progress.";
+  if (liveWorkflow) {
+    const info = liveWorkflow === true ? undefined : describeSession?.(liveWorkflow);
+    return `A ${info?.agent ? info.agent + " " : ""}workflow is running${inConversation(info?.title)}.`;
+  }
+  if (admittedWork > 0) return "The cloud host is finishing work in progress.";
+  if (now - lastAgentActivity < CLOUD_AGENT_QUIET_MS) {
+    return "Waiting for 90 seconds of quiet after the last agent activity.";
+  }
+  return null;
 }
 
 interface Options {
@@ -104,7 +137,7 @@ interface Options {
   /** Small synchronous record: persist before exit; null clears a completed attempt. */
   saveAttempt: (attempt: CloudHostUpdateAttempt | null) => void;
   check: () => Promise<unknown>;
-  idle: () => boolean;
+  busyReason: () => string | null;
   publish: (state: CloudHostUpdateState) => void | Promise<void>;
   maintenance: () => Promise<void>;
   removeStamp: () => Promise<void>;
@@ -135,7 +168,7 @@ export class CloudHostUpdate {
     this.lastTick = this.now();
     const jitter = Math.floor((opts.random ?? Math.random)() * 60_000);
     this.nextCheck = this.now() + jitter;
-    this.state = { type: "cloudHostUpdateState", installed: opts.installed, latest: null, state: "current" };
+    this.state = { type: "cloudHostUpdateState", installed: opts.installed, latest: null, state: "current", busyReason: null };
     this.attempt = opts.attempt ?? null;
     if (this.attempt && opts.installed && compareCloudVersions(opts.installed, this.attempt.target) >= 0) {
       this.attempt = null;
@@ -143,7 +176,8 @@ export class CloudHostUpdate {
       catch { /* A completed record is inert; the next startup can retry removing it. */ }
     }
     if (this.automaticRetryHeld()) {
-      this.state = { ...this.state, latest: this.attempt!.target, state: "failed", error: this.attemptFailureText() };
+      this.state = { ...this.state, latest: this.attempt!.target, state: "failed",
+        error: this.attemptFailureText(), busyReason: opts.busyReason() };
     }
     this.startup = setTimeout(() => void this.check(), jitter);
     this.startup.unref?.();
@@ -197,16 +231,17 @@ export class CloudHostUpdate {
       if (this.disposed || this.applying) return;
       const available = !!this.state.installed && compareCloudVersions(this.state.installed, latest) < 0;
       const mandatory = cloudUpdateMandatory(this.state.installed, latest, raw?.mandatoryBelow);
-      // A manual request remains queued even if another metadata check lands.
-      const held = this.automaticRetryHeld() && this.state.state !== "queued";
-      this.state = { type: "cloudHostUpdateState", installed: this.state.installed, latest,
-        state: available ? (held ? "failed" : mandatory || this.state.state === "queued" ? "queued" : "available") : "current",
+      const queued = this.state.state === "queued";
+      const held = this.automaticRetryHeld() && !queued;
+      const next: CloudHostUpdateState = { type: "cloudHostUpdateState", installed: this.state.installed, latest,
+        state: available ? (held ? "failed" : mandatory || queued ? "queued" : "available") : "current",
+        busyReason: available ? this.opts.busyReason() : null,
         ...(available && held ? { error: this.attemptFailureText(mandatory) } : {}),
         ...(mandatory ? { mandatory: true } : {}) };
       this.failures = 0;
       this.retryAfter = 0;
       this.nextCheck = this.now() + HOUR;
-      await this.opts.publish(this.snapshot);
+      await this.publishState(next);
     } catch {
       if (this.disposed || this.applying) return;
       this.retryAfter = this.now() + Math.min(HOUR, 60_000 * 2 ** Math.min(this.failures++, 6));
@@ -220,20 +255,35 @@ export class CloudHostUpdate {
   request(): void {
     if (this.disposed || this.applying || !this.state.installed || !this.state.latest
       || compareCloudVersions(this.state.installed, this.state.latest) >= 0
-      || !["available", "failed"].includes(this.state.state)) return;
-    this.state = { ...this.state, state: "queued", error: undefined };
-    void Promise.resolve(this.opts.publish(this.snapshot)).catch(() => {});
-    this.considerApply();
+      || !["available", "queued", "failed"].includes(this.state.state)) return;
+    this.startApply();
   }
 
   considerApply(): void {
-    if (this.disposed || this.applying) return;
-    if (this.state.state === "failed" && this.state.mandatory && this.attempt && !this.automaticRetryHeld()) {
-      this.state = { ...this.state, state: "queued", error: undefined };
-      void Promise.resolve(this.opts.publish(this.snapshot)).catch(() => {});
+    if (this.disposed || this.applying || this.state.state === "current") return;
+    const busyReason = this.opts.busyReason();
+    const retry = this.state.state === "failed" && this.state.mandatory && this.attempt && !this.automaticRetryHeld();
+    if ((this.state.state === "queued" || retry) && busyReason === null) {
+      this.startApply();
+      return;
     }
-    if (this.disposed || this.applying || this.state.state !== "queued" || !this.opts.idle()) return;
-    // This latch is synchronous with the idle read, before the first await.
+    const next: CloudHostUpdateState = { ...this.state, busyReason };
+    if (retry) {
+      next.state = "queued";
+      delete next.error;
+    }
+    void this.publishState(next).catch(() => {});
+  }
+
+  private async publishState(next: CloudHostUpdateState): Promise<void> {
+    const last = this.state;
+    if (next.state === last.state && next.latest === last.latest && next.mandatory === last.mandatory
+      && next.error === last.error && next.busyReason === last.busyReason) return;
+    this.state = next;
+    await this.opts.publish(this.snapshot);
+  }
+
+  private startApply(): void {
     this.applying = true;
     void this.apply();
   }
@@ -243,8 +293,7 @@ export class CloudHostUpdate {
     try {
       await this.opts.maintenance();
       if (this.disposed) return;
-      this.state = { ...this.state, state: "updating" };
-      await this.opts.publish(this.snapshot);
+      await this.publishState({ ...this.state, state: "updating", busyReason: null, error: undefined });
       if (this.disposed) return;
       this.attempt.at = this.now();
       this.opts.saveAttempt(this.attempt);
@@ -253,8 +302,8 @@ export class CloudHostUpdate {
       this.opts.exit();
     } catch {
       this.applying = false;
-      this.state = { ...this.state, state: "failed", error: "Could not restart the cloud host to update. Please try again." };
-      await Promise.resolve(this.opts.publish(this.snapshot)).catch(() => {});
+      await this.publishState({ ...this.state, state: "failed", busyReason: this.opts.busyReason(),
+        error: "Could not restart the cloud host to update. Please try again." }).catch(() => {});
     }
   }
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CloudHostUpdate, cloudHostIsIdle, cloudUpdateMandatory, installedCloudHostVersion, parseCloudHostUpdateAttempt, removeCloudHostUpdateStamps, type CloudHostUpdateAttempt } from "../src/cloud-host-update";
+import { CloudHostUpdate, cloudHostBusyReason, cloudUpdateMandatory, installedCloudHostVersion, parseCloudHostUpdateAttempt, removeCloudHostUpdateStamps, type CloudHostUpdateAttempt } from "../src/cloud-host-update";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, unlinkSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,7 +52,7 @@ function setup(overrides: Partial<ConstructorParameters<typeof CloudHostUpdate>[
   const saveAttempt = vi.fn(() => { events.push("attempt saved"); });
   const update = new CloudHostUpdate({
     installed: "4.13.0", check, saveAttempt, random: () => 0.5,
-    idle: () => cloudHostIsIdle(sessions, false, false),
+    busyReason: () => cloudHostBusyReason(sessions),
     publish: (s) => { events.push(s.state); },
     maintenance: async () => { expect(update.admitting).toBe(false); events.push("maintenance"); },
     removeStamp: async () => { events.push("stamp removed"); }, exit,
@@ -162,7 +162,7 @@ describe("mandatory floor", () => {
     const h = setup({ check: async () => ({ latest: "4.13.1", mandatoryBelow: "4.13.1" }) });
     h.sessions[1].turnToken = {};
     await h.update.check();
-    expect(h.update.snapshot).toMatchObject({ mandatory: true, state: "queued" });
+    expect(h.update.snapshot).toMatchObject({ mandatory: true, state: "queued", busyReason: "An agent is working." });
     expect(h.exit).not.toHaveBeenCalled();
     h.sessions[1].turnToken = undefined;
     await vi.advanceTimersByTimeAsync(1_000);
@@ -171,42 +171,64 @@ describe("mandatory floor", () => {
 });
 
 describe("idle gate and handoff", () => {
-  it.each(["turn", "permission", "question", "plan", "priming", "queued"])("does not expire a background session's %s", async (kind) => {
-    const h = setup(); const s = h.sessions[1];
+  it.each([
+    ["turn", "An agent is working."],
+    ["permission", "An agent is waiting for your approval."],
+    ["question", "An agent is waiting for your answer."],
+    ["plan", "An agent is waiting for you to review its plan."],
+    ["priming", "An agent is starting."],
+    ["queued", "A message is queued to send."],
+  ])("a required update waits indefinitely for a background session's %s", async (kind, busyReason) => {
+    const h = setup({ check: async () => ({ latest: "4.13.1", mandatoryBelow: "4.13.1" }) });
+    const s = h.sessions[1];
     if (kind === "turn") s.turnToken = {};
     if (kind === "permission") s.pendingPermissions.set(1, {} as never);
     if (kind === "question") s.pendingQuestions.set(1, "tool");
     if (kind === "plan") s.pendingExitPlans.set(1, { planText: "plan" });
     if (kind === "priming") s.priming = true;
     if (kind === "queued") s.queuedSends = [{ text: "next", chips: [] }];
-    await h.update.check(); h.update.request();
+    await h.update.check();
     await vi.advanceTimersByTimeAsync(600_000);
-    expect(h.update.snapshot.state).toBe("queued");
+    expect(h.update.snapshot).toMatchObject({ state: "queued", busyReason });
     expect(h.update.admitting).toBe(true);
     expect(h.exit).not.toHaveBeenCalled();
   });
 
-  it.each([[true, false, 0], [false, true, 0], [false, false, 1]] as const)(
-    "holds for running command=%s, sign-in=%s, admitted work=%s", (command, login, work) => {
-      expect(cloudHostIsIdle([new Session()], command, login, work)).toBe(false);
-      expect(cloudHostIsIdle([new Session()], false, false, 0)).toBe(true);
-    });
+  it.each([
+    [{ runningCommand: true }, "A command an agent started is still running."],
+    [{ signingIn: true }, "Sign-in is in progress."],
+    [{ admittedWork: 1 }, "The cloud host is finishing work in progress."],
+  ] as const)("holds when there is host activity %j", (activity, reason) => {
+    expect(cloudHostBusyReason([new Session()], activity)).toBe(reason);
+    expect(cloudHostBusyReason([new Session()])).toBeNull();
+  });
 
-  it("two phones queue one handoff, allowing a new turn while queued", async () => {
-    const h = setup(); h.sessions[0].turnToken = {};
+  it.each([null, "4.13.1"])("starts one handoff immediately on a press during a turn (mandatory floor %s)", async mandatoryBelow => {
+    const h = setup({ check: async () => ({ latest: "4.13.1", mandatoryBelow }) });
+    h.sessions[0].turnToken = {};
     await h.update.check(); h.events.length = 0;
     h.update.request(); h.update.request();
-    expect(h.events).toEqual(["queued"]);
-    expect(h.update.admitting).toBe(true);
-    h.sessions[1].turnToken = {}; h.sessions[0].turnToken = undefined;
-    h.update.considerApply(); expect(h.exit).not.toHaveBeenCalled();
-    h.sessions[1].turnToken = undefined;
-    h.update.considerApply();
     expect(h.update.admitting).toBe(false);
     h.update.request(); h.update.considerApply();
     await vi.advanceTimersByTimeAsync(0);
-    expect(h.events).toEqual(["queued", "maintenance", "updating", "attempt saved", "stamp removed", "exit"]);
+    expect(h.events).toEqual(["maintenance", "updating", "attempt saved", "stamp removed", "exit"]);
     expect(h.exit).toHaveBeenCalledTimes(1);
+  });
+
+  it("publishes an optional update's busy reason only when it changes, including when it clears", async () => {
+    const publish = vi.fn();
+    const h = setup({ publish });
+    await h.update.check();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(publish.mock.calls.map(([state]) => state.busyReason)).toEqual([null]);
+    h.sessions[0].turnToken = {};
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(publish.mock.calls.map(([state]) => state.busyReason)).toEqual([null, "An agent is working."]);
+    h.sessions[0].turnToken = undefined;
+    await vi.advanceTimersByTimeAsync(3_000);
+    await h.update.check();
+    expect(publish.mock.calls.map(([state]) => state.busyReason)).toEqual([null, "An agent is working.", null]);
+    expect(h.exit).not.toHaveBeenCalled();
   });
 
   it("reports current after BOOT installs the target and never offers a downgrade", async () => {
@@ -222,9 +244,12 @@ describe("idle gate and handoff", () => {
     const h = setup(stage === "publish"
       ? { publish: async (s) => { if (s.state === "updating") await fail(); } }
       : { [stage]: fail });
+    h.sessions[0].turnToken = {};
     await h.update.check(); h.update.request(); await vi.advanceTimersByTimeAsync(0);
     expect(h.exit).not.toHaveBeenCalled();
-    expect(h.update.snapshot.state).toBe("failed");
+    expect(h.update.snapshot).toMatchObject({
+      state: "failed", busyReason: "An agent is working.", error: expect.stringContaining("Could not restart"),
+    });
     expect(h.update.admitting).toBe(true);
   });
 
@@ -264,15 +289,15 @@ describe("remembered BOOT attempts", () => {
     expect(second.saveAttempt).toHaveBeenCalledWith({ target: "4.13.1", at: 4_600_000 });
   });
 
-  it("allows a manual press during cooldown, still waiting for an active turn", async () => {
+  it("allows a manual press during cooldown and an active turn", async () => {
     const h = setup({ attempt: { target: "4.13.1", at: Date.now() }, check: mandatory });
     h.sessions[0].turnToken = {};
-    await h.update.check(); h.update.request();
-    await h.update.check(); // Metadata must not retract the manual override.
-    expect(h.update.snapshot.state).toBe("queued");
-    expect(h.exit).not.toHaveBeenCalled();
-    h.sessions[0].turnToken = undefined;
-    await vi.advanceTimersByTimeAsync(1_000);
+    await h.update.check();
+    expect(h.update.snapshot.state).toBe("failed");
+    h.update.request();
+    expect(h.update.admitting).toBe(false);
+    await h.update.check();
+    await vi.advanceTimersByTimeAsync(0);
     expect(h.exit).toHaveBeenCalledOnce();
   });
 

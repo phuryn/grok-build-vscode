@@ -7325,6 +7325,9 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
   font: inherit;
   cursor: pointer;
 }
+.cloud-host-update-banner span {
+  overflow-wrap: anywhere;
+}
 .remote-btn { position: relative; }
 .remote-viewer-dot { display: none; }
 .remote-btn.phone-connected .remote-viewer-dot {

@@ -410,7 +410,9 @@ export type QueuedSend = {
 
 export type HostMsg =
   | { type: "cloudHostUpdateState"; installed: string | null; latest: string | null;
-      state: "current" | "available" | "queued" | "updating" | "failed"; mandatory?: true; error?: string }
+      state: "current" | "available" | "queued" | "updating" | "failed"; mandatory?: true; error?: string;
+      /** Presence advertises immediate restart on request. When actionable, null means idle. */
+      busyReason?: string | null }
   | ({ type: "providerConfigContent"; requestId?: string; provider: "grok" | "codex" | "claude"; relPath: string;
       /** On a miss, path presence opts into create-on-save. Older hosts omit it. */
       absPath?: string; text?: string; stamp?: { mtimeMs: number; size: number } }
