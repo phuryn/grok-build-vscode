@@ -131,6 +131,32 @@ describe("cloud update capability and outcome", () => {
     expect(banner(h)?.textContent).not.toContain("Updated to");
   });
 
+  it("clears a confirmed update after about 8 s, while a failed one stays until acted on", () => {
+    vi.useFakeTimers();
+    try {
+      const timed = (win: Harness["window"]) => {
+        win.setTimeout = setTimeout as any; win.clearTimeout = clearTimeout as any;
+      };
+      const ok = boot(true, timed); request(ok);
+      dispatch(ok.window, { ...available, state: "updating" });
+      link(ok, false); link(ok, true, 2);
+      dispatch(ok.window, { ...available, installed: "4.13.1", state: "current" });
+      expect(banner(ok)?.textContent).toBe("Updated to 4.13.1");
+      vi.advanceTimersByTime(7_999);
+      expect(banner(ok)?.textContent).toBe("Updated to 4.13.1");
+      vi.advanceTimersByTime(1);
+      expect(banner(ok)).toBeNull();
+
+      const stuck = boot(true, timed); request(stuck);
+      dispatch(stuck.window, { ...available, state: "updating" });
+      link(stuck, false); link(stuck, true, 2);
+      dispatch(stuck.window, { ...available, state: "current", latest: "4.13.1" });
+      expect(banner(stuck)?.textContent).toContain("The update was not confirmed");
+      vi.advanceTimersByTime(60_000);
+      expect(banner(stuck)?.textContent).toContain("The update was not confirmed");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("shows the host's retry explanation instead of the generic old-version outcome", () => {
     const h = boot(); request(h);
     dispatch(h.window, { ...available, state: "updating" });

@@ -517,6 +517,16 @@
       // rather than claiming an up-to-date it cannot know.
       describe: (s) => {
         const p = entry(s) || {};
+        // While it runs, and when it fails, the answer belongs in the row that
+        // was tapped. On a phone the separate status row below sat out of view
+        // and the person could not tell anything had happened (owner,
+        // 2026-12-06).
+        const u = update(s);
+        if (u && u.message && (u.status === "running" || u.status === "failed")) {
+          return u.status === "failed" && p.cliVersion
+            ? u.message + " " + l10n("Installed v{0}.", p.cliVersion)
+            : u.message;
+        }
         const newer = p.updateAvailable && p.latestCliVersion;
         if (newer && p.cliVersion) {
           return l10n("Installed v{0} · v{1} is available. Runs its updater on the connected machine. This stops this provider’s running sessions, then resumes visible conversations.", p.cliVersion, newer);
@@ -559,7 +569,13 @@
       category: "providers",
       title: l10n("{0} updates", name),
       kind: "status",
-      visible: (s) => !!(update(s) && update(s).message),
+      // Only once the action row has gone (a finished update with nothing left
+      // to take); before that the action row carries the message itself.
+      visible: (s) => {
+        const u = update(s);
+        if (!u || !u.message) return false;
+        return !(u.status === "running" || u.status === "failed" || (entry(s) || {}).updateAvailable);
+      },
       describe: (s) => update(s).message,
     }];
   }
@@ -1981,6 +1997,7 @@
     }
     const row = typeof el.closest === "function" ? el.closest(".settings-row") : null;
     if (row && row.dataset.id) {
+      if (el === row) return { kind: "row", id: row.dataset.id };
       if (el.tagName === "SELECT") return { kind: "control", id: row.dataset.id, sel: "select" };
       if (el.matches && el.matches("input[type=range]")) return { kind: "control", id: row.dataset.id, sel: "input[type=range]" };
       if (el.classList.contains("settings-switch")) return { kind: "control", id: row.dataset.id, sel: ".settings-switch" };
@@ -2051,16 +2068,30 @@
       const row = container.querySelector(`.settings-row[data-id="${desc.id}"]`);
       next = row ? row.querySelector(desc.sel) : null;
     }
+    else if (desc.kind === "row") next = container.querySelector(`.settings-row[data-id="${desc.id}"]`);
     if (!next || next.disabled) {
       // The focused control vanished or got disabled in this repaint (a live
-      // update hid its row). Without a fallback, focus lands on BODY and the
-      // modal containment leaks — fall back to search, then anything focusable.
-      next = container.querySelector("#settings-search")
-        || container.querySelector("button, [href], input, select, [tabindex]:not([tabindex='-1'])");
+      // update hid its row, or Update disabled its own button). Without a
+      // fallback, focus lands on BODY and the modal containment leaks.
+      //
+      // Never into a text field the person did not touch: on a phone that
+      // opens the keyboard over the page. Tapping "Update Claude Code CLI"
+      // did exactly that, and pushed the update's result out of view (owner,
+      // 2026-12-06). The row they acted on keeps focus while it exists; when it
+      // goes, the page body holds it in place.
+      const row = desc.id ? container.querySelector(`.settings-row[data-id="${desc.id}"]`) : null;
+      next = row || container.querySelector(".settings-body");
+      if (next) {
+        next.setAttribute("tabindex", "-1");
+        next.focus({ preventScroll: true });
+        return;
+      }
+      next = container.querySelector("button, [href], select, [tabindex]:not([tabindex='-1'])");
       if (!next) return;
       next.focus();
       return;
     }
+    if (desc.kind === "row") next.setAttribute("tabindex", "-1");
     next.focus();
     if ((desc.kind === "search" || desc.sel === ".settings-text" || desc.sel === ".settings-tags-input") &&
         desc.start != null && typeof next.setSelectionRange === "function") {

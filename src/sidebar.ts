@@ -13240,10 +13240,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       release();
       const version = await observed;
       await this.refreshModelsIfCliChanged(provider, version);
-      status(failure ? "failed" : "succeeded", failure
+      // An updater that exits 0 has not necessarily changed the binary we run:
+      // Claude Code reported "Update completed · v2.1.251" on a cloud machine
+      // whose target was 2.1.336 (owner, 2026-12-06). The version read back is
+      // the only evidence, so a version still below the target is a failure.
+      const stale = !failure && !!version && versionIsOlder(version, target);
+      status(failure || stale ? "failed" : "succeeded", failure
         ? `${name} update failed: ${failure}`
-        : version ? `Update completed · ${name} v${version}`
-          : `Update completed, but the ${name} version could not be verified.`);
+        : stale ? `${name} is still on v${version}. The update to v${target} did not take effect.`
+          : version ? `Update completed · ${name} v${version}`
+            : `Update completed, but the ${name} version could not be verified.`);
       for (const session of stopped) {
         this.emit(session, { type: "setBusy", value: false });
         // Resume the same conversations on every visible surface. Background

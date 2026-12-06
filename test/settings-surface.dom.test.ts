@@ -2669,6 +2669,38 @@ describe("CLI update actions", () => {
     expect((h.root.querySelector('[data-id="aboutUpdateCodex"] button') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("keeps focus and the answer on the row that was tapped, never on search", () => {
+    // On a phone, tapping Update moved focus to "Search settings" (the button
+    // it was on became disabled), which opened the keyboard, and the result
+    // appeared in a separate row below, out of view (owner, 2026-12-06).
+    const h = mountAt("providers", { env: { isRemote: true }, snapshot: { providers } });
+    const doc = h.window.document as unknown as Document;
+    const row = () => h.root.querySelector('[data-id="aboutUpdateClaude"]');
+    const status = () => h.root.querySelector('[data-id="aboutClaudeUpdateStatus"]');
+    const action = row()!.querySelector("button") as HTMLButtonElement;
+    action.focus(); action.click();
+    const claude = (patch: Record<string, unknown>) =>
+      providers.map((p) => p.id === "claude" ? { ...p, ...patch } : p);
+
+    h.surface.update({ providers: claude({ cliUpdate: { status: "running", message: "Updating Claude Code CLI… This may take a few minutes." } }) });
+    expect(doc.activeElement).toBe(row());
+    expect(row()!.textContent).toContain("Updating Claude Code CLI");
+    expect(status()).toBeNull();
+
+    h.surface.update({ providers: claude({ cliUpdate: { status: "failed",
+      message: "Claude Code CLI is still on v2.1.0. The update to v2.1.263 did not take effect." } }) });
+    expect(doc.activeElement).toBe(row());
+    expect(row()!.textContent).toContain("did not take effect");
+    expect(row()!.querySelector("button")).toBeTruthy();
+
+    h.surface.update({ providers: claude({ cliVersion: "2.1.263", updateAvailable: false,
+      cliUpdate: { status: "succeeded", message: "Update completed · Claude Code CLI v2.1.263" } }) });
+    expect(row()).toBeNull();
+    expect(status()!.textContent).toContain("Update completed");
+    expect((doc.activeElement as HTMLElement | null)?.id).not.toBe("settings-search");
+    expect(doc.activeElement?.tagName).not.toBe("INPUT");
+  });
+
   it("says which version is installed and which is available, on Providers", () => {
     // It used to live in About, titled "Update Codex CLI" with no version
     // anywhere near it, while Providers -- the page a person opens to think

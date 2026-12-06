@@ -91,7 +91,7 @@ function harness(provider: "codex" | "claude") {
   const versionReply = () => ({ stdout: `${provider} ${installed}`, stderr: "" });
   exec.mockImplementation(async (_path, args) => {
     if (args[0] === "--version") return versionReply();
-    installed = CODEX_MANAGED_VERSION;
+    installed = provider === "codex" ? CODEX_MANAGED_VERSION : CLAUDE_PINNED_CLI_VERSION;
     return { stdout: "arbitrary updater output", stderr: "" };
   });
   /** Fail the UPDATER only, leaving the version reads working — a bare
@@ -139,8 +139,9 @@ describe.each(["codex", "claude"] as const)("%s explicit CLI update", (provider)
     await updating;
     expect(exec.mock.calls.map((c) => c[1])).toEqual([["--version"], updaterArgs(provider), ["--version"]]);
     expect(exec.mock.calls[1][2]).toMatchObject({ windowsHide: true, closeStdin: true, timeout: 180_000 });
-    expect(host.providerCliVersions[provider]).toBe(CODEX_MANAGED_VERSION);
-    expect(store[CACHE][provider]).toMatchObject({ cliVersion: CODEX_MANAGED_VERSION, models: [{ modelId: "new-model" }] });
+    const target = provider === "codex" ? CODEX_MANAGED_VERSION : CLAUDE_PINNED_CLI_VERSION;
+    expect(host.providerCliVersions[provider]).toBe(target);
+    expect(store[CACHE][provider]).toMatchObject({ cliVersion: target, models: [{ modelId: "new-model" }] });
     expect(provider === "codex" ? warmCodexModelCache : warmClaudeModelCache).toHaveBeenCalledOnce();
     expect(other.client).toBe(untouched);
     expect(untouched!.disposeForUpdate).not.toHaveBeenCalled();
@@ -243,6 +244,23 @@ describe.each(["codex", "claude"] as const)("%s explicit CLI update", (provider)
     });
   });
 
+  it("reports an update that exited cleanly but left the version below the target", async () => {
+    // Claude Code answered "Update completed · v2.1.251" on a cloud machine
+    // whose target was 2.1.336 (owner, 2026-12-06): the updater exited 0 and
+    // the binary we run never moved.
+    const { host } = harness(provider);
+    const target = provider === "codex" ? CODEX_MANAGED_VERSION : CLAUDE_PINNED_CLI_VERSION;
+    exec.mockImplementation(async (_path, args) => ({
+      stdout: args[0] === "--version" ? `${provider} ${INSTALLED_BEFORE}` : "Successfully updated", stderr: "",
+    }));
+    await host.updateProviderCliOnDemand(provider);
+    expect(exec.mock.calls.map((c) => c[1])).toContainEqual(updaterArgs(provider));
+    expect(host.providerCliUpdates[provider]).toMatchObject({
+      status: "failed",
+      message: expect.stringContaining(`still on v${INSTALLED_BEFORE}. The update to v${target} did not take effect`),
+    });
+  });
+
   it("reports an unverifiable version instead of repeating the old observed version", async () => {
     const { host } = harness(provider);
     exec.mockResolvedValue({ stdout: "", stderr: "" });
@@ -317,7 +335,7 @@ describe.each(["codex", "claude"] as const)("%s explicit CLI update", (provider)
     expect(exec).not.toHaveBeenCalled();
     old.resolve();
     await run;
-    expect(host.providerCliVersions[provider]).toBe(CODEX_MANAGED_VERSION);
+    expect(host.providerCliVersions[provider]).toBe(provider === "codex" ? CODEX_MANAGED_VERSION : CLAUDE_PINNED_CLI_VERSION);
   });
 
   it("says so instead of stopping sessions when the CLI is already on the pin", async () => {
