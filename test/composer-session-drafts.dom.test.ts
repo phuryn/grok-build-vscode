@@ -571,7 +571,8 @@ describe("a send handed back while the host was away", () => {
       dispatch(window, { type: "repos", entries: [{ cwd: "/repo", label: "repo", available: true }], selectedCwd: "/repo", activeCwd: "/repo" });
       dispatch(window, { type: "sessions", entries, activeId: id, offset: 0, dots: {} });
     };
-    const handBack = (text: string) => dispatch(window, { type: "restoreComposer", text, handedBack: true });
+    const handBack = (text: string, followTab = true) =>
+      dispatch(window, { type: "restoreComposer", text, handedBack: true, ...(followTab ? { followTab: true } : {}) });
     return { window, doc, input, row, bindTo, handBack };
   }
 
@@ -592,6 +593,26 @@ describe("a send handed back while the host was away", () => {
     handBack("Test");
     expect(input.value).toBe("    indented()  \n\nTest");
     expect(doc.activeElement).not.toBe(input);
+  });
+
+  it("parks a hand-back the page did not mark to follow the tab (a conversation to restore, or one left on purpose)", () => {
+    const { input, row, bindTo, handBack } = boot();
+    bindTo("old", [row("old", 3)]);
+    handBack("Test", false);
+    expect(input.value).toBe("Test");
+    bindTo("other", [row("other", 4)]);
+    expect(input.value).toBe("");
+    bindTo("old", [row("old", 3), row("other", 4)]);
+    expect(input.value).toBe("Test");
+  });
+
+  it("ends once the host confirms the tab is still on that conversation", () => {
+    const { input, row, bindTo, handBack } = boot();
+    bindTo("old", [row("old", 0)]);
+    handBack("Test");
+    bindTo("old", [row("old", 0)]);
+    bindTo("other", [row("other", 4)]);
+    expect(input.value).toBe("");
   });
 
   it("parks typed text as before when nothing was handed back (a project picked elsewhere)", () => {

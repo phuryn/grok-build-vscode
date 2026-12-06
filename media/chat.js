@@ -8041,8 +8041,8 @@
   let composerRestoredChips = [];
   let composerLoadDraft = null;
   // The conversation the composer showed when the relay page handed a send back
-  // into it (restoreComposer with `handedBack`): the host was away, and the next
-  // conversation it binds may not be this one.
+  // into a tab with nothing to restore (restoreComposer with `followTab`): the
+  // host was away, and the next conversation it binds will not be this one.
   let handedBackFrom = null;
 
   // VS Code rebuilds this panel when it restarts a frozen extension host (#239),
@@ -8124,13 +8124,13 @@
 
   function switchComposerDraft(sessionId, completingLoad = false) {
     if (composerSessionId === sessionId) return;
-    // The relay page handed a send back into this composer while the host was
-    // away, and now the host binds the tab somewhere else on its own: a
-    // restarted host gives it a fresh session, a refused restore leaves it on
-    // another. The text stays in the composer, never parked under a
-    // conversation that may be gone (owner-hit 2026-12-06: a message handed
-    // back during a cloud machine's update vanished when the machine returned).
-    // A click elsewhere still parks it as usual.
+    // The relay page handed a send back into a tab that had not started a
+    // conversation, and now the returning host binds the tab to one of its own
+    // (a restarted host's fresh session). The old empty one is gone with the
+    // old host, so the text stays in the composer instead of being parked
+    // under it (owner-hit 2026-12-06: a message handed back during a cloud
+    // machine's update vanished when the machine returned). A click elsewhere
+    // parks it as usual.
     const carryHandBack = IS_REMOTE && completingLoad
       && composerSessionId !== null && handedBackFrom === composerSessionId;
     handedBackFrom = null;
@@ -8206,6 +8206,9 @@
       return;
     }
     if (composerExpectedSessionId && sessionId !== composerExpectedSessionId) return;
+    // The host has the tab back where the text was handed back, so a later
+    // move is the person's own and parks it as usual.
+    if (sessionId === composerSessionId) handedBackFrom = null;
     switchComposerDraft(sessionId, true);
     composerLoadDraft = null;
     composerExpectedSessionId = null;
@@ -23401,9 +23404,9 @@ ${fullText}`
         // send handed back after a reconnect still ends its "Sending…" line here
         // instead of counting "so far" for good.
         if (!msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
-        // The relay page's hand-back of a send the host never got: see
-        // switchComposerDraft for what the mark is for.
-        if (msg.handedBack) handedBackFrom = composerSessionId;
+        // The relay page's hand-back from a tab with no conversation to restore:
+        // see switchComposerDraft for what the mark is for.
+        if (msg.followTab) handedBackFrom = composerSessionId;
         // Edit-and-resend (#56): the rewound message comes back so it can be
         // fixed and sent again. APPEND rather than overwrite — anything already
         // typed is the user's, and silently destroying it would be the same
