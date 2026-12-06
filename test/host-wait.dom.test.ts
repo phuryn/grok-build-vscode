@@ -237,6 +237,17 @@ describe("one page-local waiting strip", () => {
     expect(requests(h, "send")).toHaveLength(1); expireResult(h);
   });
 
+  it("names two waiting sends once, and still names a different wait beside them", async () => {
+    const h = boot();
+    dispatch(h.window, { type: "setBusy", value: false });
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "Hey"; click(h.window, h.doc.getElementById("send-btn")!);
+    input.value = "You there?"; click(h.window, h.doc.getElementById("send-btn")!);
+    expect(strip(h).textContent).toBe("Waking your machine. Sending your message");
+    await config(h);
+    expect(strip(h).textContent).toBe("Waking your machine. Opening ~/.codex/config.toml · Sending your message");
+  });
+
   it("tracks a config save through a quiet machine without replaying bytes or losing edits", async () => {
     const h = boot(upLink()); const read = await config(h); await configReply(h, read);
     click(h.window, h.doc.querySelector("#provider-config-panel .gfp-edit")!);
