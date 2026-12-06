@@ -552,12 +552,13 @@ describe.each(["desktop", "vscode", "remote"])("composer session drafts (%s)", (
   });
 });
 
-// A restarted host gives a remote tab a fresh session. When the tab's own
-// conversation was still empty it is gone with the old host, and parking the
-// composer under its id threw the text away (2026-12-06: a message handed back
-// during a cloud machine's update vanished when the machine came back).
-describe("a host restart under an empty conversation", () => {
-  function restart(surface: "remote" | "desktop", leftMessages: number) {
+// The relay page hands a send back into the composer when the host is away.
+// When the host then binds the tab elsewhere on its own (a restarted host's
+// fresh session, a refused restore), parking the text under the old id could
+// throw it away for good (2026-12-06: a message handed back during a cloud
+// machine's update vanished when the machine came back).
+describe("a send handed back while the host was away", () => {
+  function boot(surface: "remote" | "desktop" = "remote") {
     const { window, doc } = bootWebview({
       remote: surface === "remote",
       beforeScripts: (win) => { (win as any).grokDesktopShell = surface === "desktop"; },
@@ -570,26 +571,56 @@ describe("a host restart under an empty conversation", () => {
       dispatch(window, { type: "repos", entries: [{ cwd: "/repo", label: "repo", available: true }], selectedCwd: "/repo", activeCwd: "/repo" });
       dispatch(window, { type: "sessions", entries, activeId: id, offset: 0, dots: {} });
     };
-    bindTo("old", [row("old", leftMessages)]);
-    input.value = "my long draft";
-    // The new host lists only what it knows: its own fresh session.
-    bindTo("fresh", [row("fresh", 0)]);
-    return { window, input, bindTo, row };
+    const handBack = (text: string) => dispatch(window, { type: "restoreComposer", text, handedBack: true });
+    return { window, doc, input, row, bindTo, handBack };
   }
 
-  it("keeps the composer on a remote", () => {
-    expect(restart("remote", 0).input.value).toBe("my long draft");
+  it.each([0, 3])("stays in the composer when the host binds a fresh session (old one had %i messages)", (messages) => {
+    const { input, row, bindTo, handBack } = boot();
+    bindTo("old", [row("old", messages)]);
+    handBack("Test");
+    expect(input.value).toBe("Test");
+    bindTo("fresh", [row("fresh", 0)]);
+    expect(input.value).toBe("Test");
   });
 
-  it("still parks a conversation that has messages, and gives it back there", () => {
-    const { input, bindTo, row } = restart("remote", 3);
+  it("keeps the draft beside it byte for byte, and does not take focus", () => {
+    const { doc, input, row, bindTo, handBack } = boot();
+    bindTo("old", [row("old", 0)]);
+    input.value = "    indented()  ";
+    (doc.activeElement as HTMLElement | null)?.blur?.();
+    handBack("Test");
+    expect(input.value).toBe("    indented()  \n\nTest");
+    expect(doc.activeElement).not.toBe(input);
+  });
+
+  it("parks typed text as before when nothing was handed back (a project picked elsewhere)", () => {
+    const { input, row, bindTo } = boot();
+    bindTo("old", [row("old", 0)]);
+    input.value = "my long draft";
+    bindTo("other", [row("other", 4)]);
     expect(input.value).toBe("");
-    bindTo("old", [row("old", 3), row("fresh", 0)]);
+    bindTo("old", [row("old", 0), row("other", 4)]);
     expect(input.value).toBe("my long draft");
   });
 
+  it("is spent once the text is sent", () => {
+    const { window, doc, input, row, bindTo, handBack } = boot();
+    (window as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
+    bindTo("old", [row("old", 0)]);
+    handBack("Test");
+    click(window, doc.getElementById("send-btn")!);
+    input.value = "a new draft";
+    bindTo("other", [row("other", 4)]);
+    expect(input.value).toBe("");
+  });
+
   it("leaves the desk's per-conversation drafts as they were", () => {
-    expect(restart("desktop", 0).input.value).toBe("");
+    const { input, row, bindTo, handBack } = boot("desktop");
+    bindTo("old", [row("old", 0)]);
+    handBack("Test");
+    bindTo("fresh", [row("fresh", 0)]);
+    expect(input.value).toBe("");
   });
 });
 

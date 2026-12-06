@@ -8040,9 +8040,10 @@
   const pendingComposerDrafts = new Set();
   let composerRestoredChips = [];
   let composerLoadDraft = null;
-  // Conversations the host last listed with no messages. A count is a fact about
-  // its id whatever page or search listed it, so this outlives the list.
-  const emptySessionIds = new Set();
+  // The conversation the composer showed when the relay page handed a send back
+  // into it (restoreComposer with `handedBack`): the host was away, and the next
+  // conversation it binds may not be this one.
+  let handedBackFrom = null;
 
   // VS Code rebuilds this panel when it restarts a frozen extension host (#239),
   // and a frozen host cannot be told anything. So each conversation's unsent
@@ -8123,6 +8124,16 @@
 
   function switchComposerDraft(sessionId, completingLoad = false) {
     if (composerSessionId === sessionId) return;
+    // The relay page handed a send back into this composer while the host was
+    // away, and now the host binds the tab somewhere else on its own: a
+    // restarted host gives it a fresh session, a refused restore leaves it on
+    // another. The text stays in the composer, never parked under a
+    // conversation that may be gone (owner-hit 2026-12-06: a message handed
+    // back during a cloud machine's update vanished when the machine returned).
+    // A click elsewhere still parks it as usual.
+    const carryHandBack = IS_REMOTE && completingLoad
+      && composerSessionId !== null && handedBackFrom === composerSessionId;
+    handedBackFrom = null;
     recalledPrompt = null;
     if (continuationCarry && sessionId && continuationCarry.from === composerSessionId) {
       // Restored attachments are held by the chat being left, so they stay
@@ -8146,27 +8157,17 @@
     // left, and a host-driven switch (another repo) must not carry it along.
     const keepTyped = completingLoad && composerLoadDraft?.edited
       && !composerLoadDraft.text && !composerLoadDraft.chips.length;
-    // The host moved a remote tab off a conversation it had listed as empty,
-    // without a click here: a host restart puts the tab on a fresh session. The
-    // empty one is gone with the old host, so text parked under it could never
-    // come back (owner-hit 2026-12-06: a message handed back during a cloud
-    // update vanished when the machine returned). The text stays put instead.
-    const carryFromEmpty = IS_REMOTE && completingLoad && !keepTyped
-      && composerSessionId !== null && emptySessionIds.has(composerSessionId);
     if (composerSessionId !== null) {
       const previous = keepTyped ? composerLoadDraft : { text: input.value, chips: composerRestoredChips };
-      if (!carryFromEmpty && (previous.text || previous.chips.length)) composerDrafts.set(composerSessionId, {
+      if (!carryHandBack && (previous.text || previous.chips.length)) composerDrafts.set(composerSessionId, {
         text: previous.text, chips: previous.chips,
       });
       else composerDrafts.delete(composerSessionId);
     }
-    if (keepTyped) {
+    if (keepTyped || carryHandBack) {
       const draft = composerDrafts.get(sessionId);
       if (draft?.text && !input.value.includes(draft.text)) input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
-    } else if (carryFromEmpty) {
-      const saved = composerDrafts.get(sessionId)?.text;
-      if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
     } else if (composerSessionId !== null || pendingComposerDrafts.has(sessionId)) {
       const draft = composerDrafts.get(sessionId);
       input.value = draft?.text || "";
@@ -20872,6 +20873,7 @@ ${fullText}`
     // too, for the same reason: a hand-back after such a reset names only that.
     sendWait.submissionId = submissionId;
     sendWait.text = text;
+    handedBackFrom = null;
     vscode.postMessage({ type: "send", text,
       ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}),
       ...(submissionId ? { submissionId } : {}) });
@@ -23399,11 +23401,15 @@ ${fullText}`
         // send handed back after a reconnect still ends its "Sending…" line here
         // instead of counting "so far" for good.
         if (!msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
+        // The relay page's hand-back of a send the host never got: see
+        // switchComposerDraft for what the mark is for.
+        if (msg.handedBack) handedBackFrom = composerSessionId;
         // Edit-and-resend (#56): the rewound message comes back so it can be
         // fixed and sent again. APPEND rather than overwrite — anything already
         // typed is the user's, and silently destroying it would be the same
-        // class of bug as the one Edit exists to fix.
-        const existing = input.value.trim();
+        // class of bug as the one Edit exists to fix. A hand-back keeps what is
+        // there byte for byte (trailing spaces can be a Markdown line break).
+        const existing = msg.handedBack ? input.value : input.value.trim();
         // A parked draft (`draft`) is skipped only when the composer already
         // holds it; anything else typed during the load is kept beside it.
         if (!msg.draft || !input.value.includes(msg.text || "")) input.value = existing ? existing + "\n\n" + (msg.text || "") : (msg.text || "");
@@ -23412,7 +23418,9 @@ ${fullText}`
           for (const chip of msg.chips) merged.set(chip.id, chip);
           setComposerRestoredChips([...merged.values()]);
         }
-        if (focusDraft && !(msg.draft && (desktopChatPane || (desktopConversations && desktopRailTarget?.hasPanes)))) input.focus();
+        // Not a hand-back: it can land long after the tap, and on a phone
+        // focus opens the keyboard over the conversation.
+        if (focusDraft && !msg.handedBack && !(msg.draft && (desktopChatPane || (desktopConversations && desktopRailTarget?.hasPanes)))) input.focus();
         updateSlash();
         updateMention();
         renderInputHighlight();
@@ -24965,11 +24973,6 @@ ${fullText}`
       }
       case "sessions": {
         const entries = uniqueSessionRows(msg.entries);
-        for (const entry of entries) {
-          if (typeof entry.numMessages !== "number") continue;
-          if (entry.numMessages === 0) emptySessionIds.add(entry.id);
-          else emptySessionIds.delete(entry.id);
-        }
         const offset = msg.offset || 0;
         const open = !historyPopover.hidden;
         // Sticky search: a host-driven refresh (rename/delete/new session) posts an
