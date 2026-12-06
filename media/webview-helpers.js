@@ -3378,7 +3378,10 @@
         copy.textContent = waking
           ? (elapsed >= 30 ? "Still starting… " + duration + " so far." : "Waking your machine.") + " " + op.label
           : op.label + (elapsed >= 30 ? " — " + duration + " so far. Waiting for confirmation." : "…");
-        if (pending.length > 1) copy.textContent += " · " + pending.filter((item) => item !== op).map((item) => item.label).join(" · ");
+        // Each different thing once: two messages waiting read "Sending your
+        // message", never the same words twice (owner-hit 2026-12-06).
+        const others = [...new Set(pending.map((item) => item.label))].filter((label) => label !== op.label);
+        if (others.length) copy.textContent += " · " + others.join(" · ");
       } else {
         copy.textContent = op.status === "success" ? op.success : op.failure + (op.reason ? " " + op.reason : "");
       }
