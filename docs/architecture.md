@@ -316,8 +316,9 @@ working update into a failing one. On a cloud machine (`GROK_CLOUD_ENVIRONMENT`)
 Codex or Claude Code below its target: nobody sits at that terminal and the boot
 script refreshes agents only at a boot. It never cuts off a turn: it holds back
 while that agent is working or waiting on a question, while a send to one of its
-conversations is still being prepared (`Session.sendsInFlight`), or while one of
-its workflows is still running, checked again just before any conversation is
+conversations is still being prepared (`Session.sendsInFlight`), while one of
+its workflows is still running, or while any device sign-in is in progress
+(`deviceLoginInFlight`), checked again just before any conversation is
 stopped. A held update is not recorded, so the next start tries again. With both agents below, they update one after the other. It
 tries once per target per machine (`grok.cloudCliAutoUpdate`); a failure shows in
 Settings with the usual Update button. An update whose version read back is still below the target reports a
@@ -1431,13 +1432,17 @@ about interruption before the press. With an older host, the client explains
 the idle wait and offers **Request update** only before the update is queued
 or after a failure.
 
-The handoff closes admission to new work, flushes maintenance and updating
-frames, and atomically saves `{ target, at }` in
+The handoff closes admission to new work, saves each conversation's queued
+sends as its draft (`rememberQueuedDraft`, handed back by `restorePersistedDraft`
+when the conversation opens again), flushes maintenance and updating frames, and
+atomically saves `{ target, at }` in
 `$HOME/afkpilot/.afkpilot-host-update-attempt`. It removes the stamps
 `$HOME/afkpilot/.afkpilot-host-checked` and `$HOME/.afkpilot-agents-updated`
 through `removeCloudHostUpdateStamps`, then `Host.exitCloudHost` calls Electron
 `app.quit()`. BOOT handles installation. An unfinished attempt
-delays automatic retries for one hour, with immediate retry available on request.
+delays automatic retries for one hour; a full remote can request a new handoff
+during that hour. A failed handoff step cancels the restart and publishes
+`failed`.
 Reaching the recorded target clears the attempt. The browser remembers its
 request and checks the installed asset version when the host returns.
 
