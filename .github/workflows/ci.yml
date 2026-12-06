@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # release-*: a patch released from a branch cut at the last tag
+    # (scripts/release.ps1 waits for this run on the pushed commit).
+    branches: [main, "release-*"]
   pull_request:
     branches: [main]
 
