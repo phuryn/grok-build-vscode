@@ -543,6 +543,33 @@ describe("add project", () => {
     expect(h.posted).toContainEqual({ type: "cloneProject", url: "https://github.com/you/other" });
   });
 
+  it("says GitHub needs reconnecting and offers it when the saved sign-in stopped working", () => {
+    // The list came back empty with no reason and Clone did nothing until
+    // GitHub was reconnected (owner, 2026-12-06). The host now re-reads the
+    // state (which turns the form into its sign-in choice) and says why.
+    const h = boot({ coding: true });
+    installOpener(h);
+    openMenu(h);
+    click(h.window, [...h.doc.querySelectorAll(".rail-menu-item")][0]);
+    dispatch(h.window, { type: "githubState", github: { connected: true, login: "phuryn", cliPresent: true } });
+    dispatch(h.window, { type: "githubState", github: { connected: false, login: "", cliPresent: true, error: true } });
+    dispatch(h.window, { type: "githubRepos", repos: [],
+      error: "GitHub needs reconnecting: the saved sign-in no longer works. Sign in again to list and clone your repositories." });
+    expect(problem(h)!.hidden).toBe(false);
+    expect(problem(h)!.textContent).toContain("GitHub needs reconnecting");
+    expect(githubConnect(h)).toBeTruthy();
+  });
+
+  it("says why a listing failed instead of showing an empty list", () => {
+    const h = boot({ coding: true });
+    installOpener(h);
+    openMenu(h);
+    click(h.window, [...h.doc.querySelectorAll(".rail-menu-item")][0]);
+    dispatch(h.window, { type: "githubState", github: { connected: true, login: "phuryn", cliPresent: true } });
+    dispatch(h.window, { type: "githubRepos", repos: [], error: "error connecting to api.github.com" });
+    expect(problem(h)!.textContent).toContain("error connecting to api.github.com");
+  });
+
   it("keeps the public URL path open when GitHub is not connected", () => {
     const h = boot({ coding: true });
     installOpener(h);

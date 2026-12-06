@@ -32,6 +32,8 @@ import {
 /** Present on every gh we could plausibly meet, including 2.79.0. */
 export const GITHUB_API_USER_ARGS = ["api", "user", "--jq", ".login"] as const;
 export const GITHUB_REPO_LIST_LIMIT = 200;
+/** The clone form's answer when the saved sign-in stopped working. */
+export const GITHUB_RECONNECT_TEXT = "GitHub needs reconnecting: the saved sign-in no longer works. Sign in again to list and clone your repositories.";
 export const GITHUB_REPO_LIST_ARGS = [
   "repo",
   "list",

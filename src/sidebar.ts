@@ -181,6 +181,7 @@ import {
   githubEnvTokenBlocksSignOutMessage,
   githubEnvTokenName,
   listGithubRepositories,
+  GITHUB_RECONNECT_TEXT,
   loginGithubWithToken,
   logoutGithub,
   readGithubAuthState,
@@ -10538,11 +10539,27 @@ Only continue if you trust this code.`,
 
   private async listGithubRepos(): Promise<void> {
     if (!this.githubConnection) this.githubConnection = await readGithubAuthState();
+    // A saved GitHub sign-in can stop working while the state we last read
+    // still says connected. The clone form then showed an empty list with no
+    // reason, and Clone did nothing until GitHub was reconnected (owner,
+    // 2026-12-06). So any doubt re-reads the state, which turns the form into
+    // its sign-in choice, and the list carries the reason.
+    const reconnect = async (): Promise<boolean> => {
+      await this.refreshGithubState();
+      const state = this.githubConnection;
+      if (state?.connected && !state.error) return false;
+      this.post({ type: "githubRepos", repos: [], error: state?.cliPresent === false
+        ? "The GitHub CLI (gh) is not installed."
+        : state?.connected === false && !state.error && !state.message
+          ? "GitHub is not connected. Sign in to list your repositories."
+          : GITHUB_RECONNECT_TEXT });
+      return true;
+    };
     if (!this.githubConnection.connected || this.githubConnection.error) {
-      this.post({ type: "githubRepos", repos: [] });
-      return;
+      if (await reconnect()) return;
     }
     const result = await listGithubRepositories();
+    if (result.error && await reconnect()) return;
     this.post({
       type: "githubRepos",
       repos: result.repos,
