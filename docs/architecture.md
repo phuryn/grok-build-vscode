@@ -315,8 +315,10 @@ working update into a failing one. On a cloud machine (`GROK_CLOUD_ENVIRONMENT`)
 `autoUpdateCloudCli` runs this same update by itself when a version read finds
 Codex or Claude Code below its target: nobody sits at that terminal and the boot
 script refreshes agents only at a boot. It never cuts off a turn: it holds back
-while that agent is working or waiting on a question, checked again just before
-any conversation is stopped. With both agents below, they update one after the other. It
+while that agent is working or waiting on a question, while a send to one of its
+conversations is still being prepared (`Session.sendsInFlight`), or while one of
+its workflows is still running, checked again just before any conversation is
+stopped. A held update is not recorded, so the next start tries again. With both agents below, they update one after the other. It
 tries once per target per machine (`grok.cloudCliAutoUpdate`); a failure shows in
 Settings with the usual Update button. An update whose version read back is still below the target reports a
 failure, never “Update completed”. `updateProviderCliOnDemand` re-reads the

@@ -13178,14 +13178,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private async runCloudCliAutoUpdate(provider: "codex" | "claude", installed: string, target: string): Promise<void> {
     if (!this.hasProviderConsent(provider)) return;
     if (this.providerCliUpdate || Object.values(this.providerCliUpdates ?? {}).some((u) => u.status === "running")) return;
-    if (this.providerSessions(provider).some((s) => this.sessionMidTurn(s))) return;
+    if (this.cloudCliAutoUpdateWouldInterrupt(provider)) return;
     const tried = this.state.get<Partial<Record<"codex" | "claude", string>>>(CLOUD_CLI_AUTO_UPDATE_KEY, {});
     if (tried[provider] === target) return;
     this.host.appendLine(`[${provider}] cloud machine on v${installed}, below v${target}: updating by itself`);
     await this.state.update(CLOUD_CLI_AUTO_UPDATE_KEY, { ...tried, [provider]: target });
     if (await this.updateProviderCliOnDemand(provider, { auto: true }) === "held") {
       // Not tried after all: the next start tries again.
-      this.host.appendLine(`[${provider}] automatic update held back: a turn started`);
+      this.host.appendLine(`[${provider}] automatic update held back: the agent is busy`);
       const now = this.state.get<Partial<Record<"codex" | "claude", string>>>(CLOUD_CLI_AUTO_UPDATE_KEY, {});
       const { [provider]: _held, ...rest } = now;
       await this.state.update(CLOUD_CLI_AUTO_UPDATE_KEY, rest);
@@ -13200,9 +13200,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     ])].filter((s): s is Session => !!s && s.provider === provider);
   }
 
-  /** A turn is running or waiting on the person: an automatic update must not stop it. */
-  private sessionMidTurn(session: Session): boolean {
-    return this.turnInFlight(session) || session.status === "working" || session.status === "needs-you";
+  /** What an automatic update must not stop: a turn running or waiting on the
+   *  person, a send still being prepared, or a workflow still delivering after
+   *  its turn ended (the last two: review round 2, 2026-12-06). */
+  private cloudCliAutoUpdateWouldInterrupt(provider: "codex" | "claude"): boolean {
+    const sessions = this.providerSessions(provider);
+    return sessions.some((s) => this.turnInFlight(s) || s.status === "working" || s.status === "needs-you"
+      || s.sendsInFlight > 0)
+      || (!!this.cloudWorkflowReceivedAt
+        && cloudLiveWorkflowRuns(sessions, this.cloudWorkflowReceivedAt, Date.now()) > 0);
   }
 
   private async updateProviderCliOnDemand(
@@ -13261,7 +13267,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // An automatic update never cuts off a turn, and a send can land while
       // the drains above await. Nothing awaits between this check and the
       // detach below.
-      if (opts.auto && affected().some((s) => this.sessionMidTurn(s))) {
+      if (opts.auto && this.cloudCliAutoUpdateWouldInterrupt(provider)) {
         held = true;
         return "held";
       }
@@ -21808,7 +21814,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(target ?? this.focused, { type: "error", text: CLOUD_UPDATE_REFUSAL });
       return;
     }
-    await this.withCloudHostWork(() => this.handleAdmittedSend(text, bare, target, origin, queuedSendCommit, submissionId, onStarted, requestedChips, onPreflightFailure, editorSend));
+    const session = target ?? this.focused;
+    session.sendsInFlight++;
+    try {
+      await this.withCloudHostWork(() => this.handleAdmittedSend(text, bare, target, origin, queuedSendCommit, submissionId, onStarted, requestedChips, onPreflightFailure, editorSend));
+    } finally { session.sendsInFlight--; }
   }
 
   private async handleAdmittedSend(

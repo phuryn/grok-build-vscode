@@ -722,6 +722,66 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
     } finally { cloud(false); }
   });
 
+  it("holds back while a send is still being prepared, before it has a turn", async () => {
+    // A send reads its images and waits for its session before it gets a turn
+    // token. Stopping the conversation then dropped the phone's message
+    // (review round 2, 2026-12-06).
+    cloud(true);
+    try {
+      const { host, store, local, phone, background } = harness(provider);
+      host.hasProviderConsent = () => true;
+      host.waitForSessionStart = vi.fn(async () => { phone.sendsInFlight = 1; });
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      await host.cloudCliAutoUpdates;
+      for (const s of [local, phone, background]) expect(s.client!.disposeForUpdate).not.toHaveBeenCalled();
+      expect(exec.mock.calls.filter(([, args]) => args[0] !== "--version")).toEqual([]);
+      expect(store["grok.cloudCliAutoUpdate"]?.[provider]).toBeUndefined();
+    } finally { cloud(false); }
+  });
+
+  it("holds back while a workflow of that agent is still running after its turn ended", async () => {
+    // A workflow keeps delivering with no turn token; stopping the agent cut it
+    // off (review round 2, 2026-12-06).
+    cloud(true);
+    try {
+      const { host, store, local, phone, background } = harness(provider);
+      host.hasProviderConsent = () => true;
+      const frame = { type: "runProgress", update: { kind: "workflow", id: "run-1", done: false } };
+      phone.buffer.push(frame as any);
+      host.cloudWorkflowReceivedAt = new WeakMap([[frame, Date.now()]]);
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      await host.cloudCliAutoUpdates;
+      for (const s of [local, phone, background]) expect(s.client!.disposeForUpdate).not.toHaveBeenCalled();
+      expect(exec.mock.calls.filter(([, args]) => args[0] !== "--version")).toEqual([]);
+      expect(store["grok.cloudCliAutoUpdate"]?.[provider]).toBeUndefined();
+
+      (frame.update as { done: boolean }).done = true;
+      const phoneClient = phone.client!;
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      await host.cloudCliAutoUpdates;
+      expect(phoneClient.disposeForUpdate).toHaveBeenCalled();
+    } finally { cloud(false); }
+  });
+
+  it("counts a send on its conversation from before its first await until it ends", async () => {
+    const { host, phone } = harness(provider);
+    for (const outcome of ["resolve", "reject"] as const) {
+      let settleSend!: () => void;
+      const gate = new Promise<void>((resolve, reject) => {
+        settleSend = outcome === "resolve" ? resolve : () => reject(new Error("failed"));
+      });
+      host.handleAdmittedSend = vi.fn(() => gate);
+      const sending = host.handleSend("hello", false, phone);
+      expect(phone.sendsInFlight).toBe(1);
+      settleSend();
+      await sending.catch(() => {});
+      expect(phone.sendsInFlight).toBe(0);
+    }
+  });
+
   it("does nothing at the pin, or away from a cloud machine", async () => {
     cloud(true);
     try {
