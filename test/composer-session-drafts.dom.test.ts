@@ -606,13 +606,15 @@ describe("a send handed back while the host was away", () => {
     expect(input.value).toBe("Test");
   });
 
-  it("ends once the host confirms the tab is still on that conversation", () => {
-    const { input, row, bindTo, handBack } = boot();
-    bindTo("old", [row("old", 0)]);
+  it("keeps following the tab after the host confirms the same new chat, into another agent's session", () => {
+    const { window, input, row, bindTo, handBack } = boot();
+    bindTo("grok-empty", [row("grok-empty", 0)]);
     handBack("Test");
-    bindTo("old", [row("old", 0)]);
-    bindTo("other", [row("other", 4)]);
-    expect(input.value).toBe("");
+    bindTo("grok-empty", [row("grok-empty", 0)]);
+    // Picking another agent's model in an empty chat replaces its session.
+    dispatch(window, { type: "session", sessionId: "claude-new", models: [], provider: "claude" });
+    bindTo("claude-new", [row("claude-new", 0)]);
+    expect(input.value).toBe("Test");
   });
 
   it("parks typed text as before when nothing was handed back (a project picked elsewhere)", () => {

@@ -8041,8 +8041,9 @@
   let composerRestoredChips = [];
   let composerLoadDraft = null;
   // The conversation the composer showed when the relay page handed a send back
-  // into a tab with nothing to restore (restoreComposer with `followTab`): the
-  // host was away, and the next conversation it binds will not be this one.
+  // into a tab with nothing to restore (restoreComposer with `followTab`): a new
+  // chat, which the next conversation the host binds replaces (a restarted
+  // host's fresh session, another agent's). Spent on send or on that bind.
   let handedBackFrom = null;
 
   // VS Code rebuilds this panel when it restarts a frozen extension host (#239),
@@ -8124,12 +8125,13 @@
 
   function switchComposerDraft(sessionId, completingLoad = false) {
     if (composerSessionId === sessionId) return;
-    // The relay page handed a send back into a tab that had not started a
-    // conversation, and now the returning host binds the tab to one of its own
-    // (a restarted host's fresh session). The old empty one is gone with the
-    // old host, so the text stays in the composer instead of being parked
-    // under it (owner-hit 2026-12-06: a message handed back during a cloud
-    // machine's update vanished when the machine returned). A click elsewhere
+    // The relay page handed a send back into a new chat with nothing to
+    // restore, and now the host binds the tab to another conversation (a
+    // restarted host's fresh session, or another agent's in place of the empty
+    // one). The empty chat is gone or unlisted, so the text stays in the
+    // composer instead of being parked under it (owner-hit 2026-12-06: a
+    // message handed back during a cloud machine's update vanished when the
+    // machine returned). A click elsewhere moves the composer at the click and
     // parks it as usual.
     const carryHandBack = IS_REMOTE && completingLoad
       && composerSessionId !== null && handedBackFrom === composerSessionId;
@@ -8206,9 +8208,6 @@
       return;
     }
     if (composerExpectedSessionId && sessionId !== composerExpectedSessionId) return;
-    // The host has the tab back where the text was handed back, so a later
-    // move is the person's own and parks it as usual.
-    if (sessionId === composerSessionId) handedBackFrom = null;
     switchComposerDraft(sessionId, true);
     composerLoadDraft = null;
     composerExpectedSessionId = null;
