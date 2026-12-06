@@ -647,14 +647,31 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
     } finally { cloud(false); }
   });
 
-  it("leaves a running agent alone", async () => {
+  it("never cuts off a turn: holds back while the agent works or waits on a question", async () => {
+    cloud(true);
+    try {
+      for (const status of ["working", "needs-you"] as const) {
+        const { host, phone } = idleHarness();
+        phone.client = { setHumanWaitActive: vi.fn(), disposeForUpdate: vi.fn() } as any;
+        phone.status = status;
+        host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+        await settle();
+        expect(host.updateProviderCliOnDemand).not.toHaveBeenCalled();
+      }
+    } finally { cloud(false); }
+  });
+
+  it("still updates with an open conversation that is not mid-turn", async () => {
+    // A host restores the visible conversation as it starts. Holding back for
+    // it meant a machine whose open conversation was Codex never updated.
     cloud(true);
     try {
       const { host, phone } = idleHarness();
       phone.client = { setHumanWaitActive: vi.fn(), disposeForUpdate: vi.fn() } as any;
+      phone.status = "done";
       host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
       await settle();
-      expect(host.updateProviderCliOnDemand).not.toHaveBeenCalled();
+      expect(host.updateProviderCliOnDemand).toHaveBeenCalledTimes(1);
     } finally { cloud(false); }
   });
 
