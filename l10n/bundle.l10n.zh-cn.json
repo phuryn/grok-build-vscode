@@ -938,5 +938,6 @@
   "{0}m ago": "{0} 分钟前",
   "{0}s ago": "{0} 秒前",
   "{Mention a file with @}, or drop one onto the composer.": "{用 @ 提及文件}，或将文件拖放到输入框。",
-  "✓ {0}": "✓ {0}"
+  "✓ {0}": "✓ {0}",
+  "Installed v{0}.": "已安装 v{0}。"
 }

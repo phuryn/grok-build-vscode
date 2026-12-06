@@ -181,6 +181,7 @@ import {
   githubEnvTokenBlocksSignOutMessage,
   githubEnvTokenName,
   listGithubRepositories,
+  GITHUB_RECONNECT_TEXT,
   loginGithubWithToken,
   logoutGithub,
   readGithubAuthState,
@@ -605,6 +606,8 @@ const MODEL_CONTEXT_WINDOWS_KEY = "grok.modelContextWindows";
 const AGY_SIGN_IN_METHOD_KEY = "grok.agySignInMethod";
 const AGY_CLI_UPDATE_VERSION_KEY = "grok.agyCliLastUpdateVersion";
 const CODEX_MANAGED_RELEASE_KEY = "grok.codexManagedRelease";
+/** Per provider, the pinned version a cloud machine last tried to update to by itself. */
+const CLOUD_CLI_AUTO_UPDATE_KEY = "grok.cloudCliAutoUpdate";
 /** HostSecrets key for the pasted Gemini API key. Nowhere else holds it. */
 const AGY_API_KEY_SECRET = "grok.agy.geminiApiKey";
 /** The last Gemini model listing the key relay saw: model names, never the key. */
@@ -10052,11 +10055,27 @@ Only continue if you trust this code.`,
 
   private async listGithubRepos(): Promise<void> {
     if (!this.githubConnection) this.githubConnection = await readGithubAuthState();
+    // A saved GitHub sign-in can stop working while the state we last read
+    // still says connected. The clone form then showed an empty list with no
+    // reason, and Clone did nothing until GitHub was reconnected (owner,
+    // 2026-12-06). So any doubt re-reads the state, which turns the form into
+    // its sign-in choice, and the list carries the reason.
+    const reconnect = async (): Promise<boolean> => {
+      await this.refreshGithubState();
+      const state = this.githubConnection;
+      if (state?.connected && !state.error) return false;
+      this.post({ type: "githubRepos", repos: [], error: state?.cliPresent === false
+        ? "The GitHub CLI (gh) is not installed."
+        : state?.connected === false && !state.error && !state.message
+          ? "GitHub is not connected. Sign in to list your repositories."
+          : GITHUB_RECONNECT_TEXT });
+      return true;
+    };
     if (!this.githubConnection.connected || this.githubConnection.error) {
-      this.post({ type: "githubRepos", repos: [] });
-      return;
+      if (await reconnect()) return;
     }
     const result = await listGithubRepositories();
+    if (result.error && await reconnect()) return;
     this.post({
       type: "githubRepos",
       repos: result.repos,
@@ -12163,6 +12182,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (!version) throw new Error("unrecognized version output");
         this.providerCliVersions.codex = version;
         this.postProviderState();
+        this.autoUpdateCloudCli("codex", version);
         return version;
       } catch (error) {
         this.host.appendLine(`codex --version failed: ${(error as Error).message}`);
@@ -12190,6 +12210,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (!version) throw new Error("unrecognized version output");
         this.providerCliVersions.claude = version;
         this.postProviderState();
+        this.autoUpdateCloudCli("claude", version);
         return version;
       } catch (error) {
         this.host.appendLine(`claude --version failed: ${(error as Error).message}`);
@@ -12638,6 +12659,40 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (changed) this.postProviderState();
   }
 
+  /**
+   * A cloud machine keeps Claude Code and Codex on the versions this release
+   * pins, by itself (owner, 2026-12-06: "Claude and Codex updating themselves
+   * in Cloud machines"). Nobody sits at a cloud machine's terminal, and the
+   * boot script's weekly refresh runs only at a boot, so his machine was still
+   * on Claude Code 2.1.251 against a 2.1.336 pin.
+   *
+   * The host restarts with every AFK Pilot update and the pin ships in that
+   * update, so the first version read after a start is the moment. It runs the
+   * same update as the Settings button, only when nothing of that agent is
+   * running, so no conversation is stopped. Once per pinned version per
+   * machine: a failure shows in Settings with the usual Update button and is
+   * not retried on every start.
+   */
+  private autoUpdateCloudCli(provider: "codex" | "claude", installed: string): void {
+    if (!isCloudEnvironment() || !installed || !this.hasProviderConsent(provider)) return;
+    const target = provider === "codex"
+      ? this.managedCodexRelease()?.version ?? CODEX_MANAGED_VERSION
+      : CLAUDE_PINNED_CLI_VERSION;
+    if (!versionIsOlder(installed, target)) return;
+    if (this.providerCliUpdate || Object.values(this.providerCliUpdates ?? {}).some((u) => u.status === "running")) return;
+    const live = [...new Set([
+      ...this.pool, this.focused, ...this.editorSessions(),
+      ...this.remoteClients.clients().map((id) => this.remoteClients.active(id)),
+    ])].some((s) => !!s && s.provider === provider && (!!s.client || this.sessionStartTailMap().has(s)));
+    if (live) return;
+    const tried = this.state.get<Partial<Record<"codex" | "claude", string>>>(CLOUD_CLI_AUTO_UPDATE_KEY, {});
+    if (tried[provider] === target) return;
+    this.host.appendLine(`[${provider}] cloud machine on v${installed}, below v${target}: updating by itself`);
+    void Promise.resolve(this.state.update(CLOUD_CLI_AUTO_UPDATE_KEY, { ...tried, [provider]: target }))
+      .then(() => this.updateProviderCliOnDemand(provider))
+      .catch((error) => this.host.appendLine(`[${provider}] automatic update failed: ${errorDetail(error)}`));
+  }
+
   private async updateProviderCliOnDemand(provider: "codex" | "claude"): Promise<void> {
     if (!this.hasProviderConsent(provider)) return;
     if (this.providerCliUpdate || Object.values(this.providerCliUpdates ?? {}).some((u) => u.status === "running")) return;
@@ -12761,10 +12816,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       release();
       const version = await observed;
       await this.refreshModelsIfCliChanged(provider, version);
-      status(failure ? "failed" : "succeeded", failure
+      // An updater that exits 0 has not necessarily changed the binary we run:
+      // Claude Code reported "Update completed · v2.1.251" on a cloud machine
+      // whose target was 2.1.336 (owner, 2026-12-06). The version read back is
+      // the only evidence, so a version still below the target is a failure.
+      const stale = !failure && !!version && versionIsOlder(version, target);
+      status(failure || stale ? "failed" : "succeeded", failure
         ? `${name} update failed: ${failure}`
-        : version ? `Update completed · ${name} v${version}`
-          : `Update completed, but the ${name} version could not be verified.`);
+        : stale ? `${name} is still on v${version}. The update to v${target} did not take effect.`
+          : version ? `Update completed · ${name} v${version}`
+            : `Update completed, but the ${name} version could not be verified.`);
       for (const session of stopped) {
         this.emit(session, { type: "setBusy", value: false });
         // Resume the same conversations on every visible surface. Background

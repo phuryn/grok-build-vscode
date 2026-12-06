@@ -5261,6 +5261,21 @@
   const CLOUD_UPDATE_REQUEST_KEY = "grok.cloudHostUpdate:" + REMOTE_STORAGE_SUFFIX;
   let cloudUpdateRequest = null;
   let cloudUpdateTimer = null;
+  // A confirmed update is news for a moment, not a standing notice: "Updated
+  // to 4.17.27" stayed above the composer until the next update (owner,
+  // 2026-12-06). A failure stays until the person acts on it.
+  const CLOUD_UPDATE_SUCCESS_MS = 8_000;
+  let cloudUpdateOutcomeTimer = null;
+  function settleCloudUpdateSuccess() {
+    clearTimeout(cloudUpdateOutcomeTimer);
+    if (!state.cloudHostUpdateOutcome.startsWith("Updated to ")) return;
+    cloudUpdateOutcomeTimer = setTimeout(() => {
+      if (!state.cloudHostUpdateOutcome.startsWith("Updated to ")) return;
+      state.cloudHostUpdateOutcome = "";
+      renderCloudHostUpdate();
+      refreshSettingsOverlay();
+    }, CLOUD_UPDATE_SUCCESS_MS);
+  }
   let cloudUpdateConnection = hostWait.snapshot() ? hostWait.snapshot().connection : null;
   if (IS_REMOTE) {
     try { cloudUpdateRequest = JSON.parse(sessionStorage.getItem(CLOUD_UPDATE_REQUEST_KEY) || "null"); }
@@ -5337,6 +5352,7 @@
       cloudUpdateRequest = null;
       clearTimeout(cloudUpdateTimer);
       saveCloudUpdateRequest();
+      settleCloudUpdateSuccess();
     }
     renderCloudHostUpdate();
   }

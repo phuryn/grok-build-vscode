@@ -3069,7 +3069,11 @@
       el.classList.toggle("is-busy", busy);
       const githubLive = paintGithub(s);
       const githubStepped = githubPhase === "cli" || githubPhase === "token";
-      const message = busy || githubLive || githubStepped ? "" : (typeof s.error === "string" ? s.error : "");
+      // A failed repository listing says why (the list frame carries it as
+      // `reposError`): an empty list with no reason is what a broken GitHub
+      // sign-in used to look like (owner, 2026-12-06).
+      const message = busy || githubLive || githubStepped ? ""
+        : (typeof s.error === "string" && s.error ? s.error : (typeof s.reposError === "string" ? s.reposError : ""));
       problem.textContent = message;
       problem.hidden = !message;
       // The fix button only ever appears with the failure that earned it, so a

@@ -938,5 +938,6 @@
   "{0}m ago": "{0}m ago",
   "{0}s ago": "{0}s ago",
   "{Mention a file with @}, or drop one onto the composer.": "{Mention a file with @}, or drop one onto the composer.",
-  "✓ {0}": "✓ {0}"
+  "✓ {0}": "✓ {0}",
+  "Installed v{0}.": "Installed v{0}."
 }
