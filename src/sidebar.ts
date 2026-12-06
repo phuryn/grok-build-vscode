@@ -12668,10 +12668,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *
    * The host restarts with every AFK Pilot update and the pin ships in that
    * update, so the first version read after a start is the moment. It runs the
-   * same update as the Settings button, only when nothing of that agent is
-   * running, so no conversation is stopped. Once per pinned version per
-   * machine: a failure shows in Settings with the usual Update button and is
-   * not retried on every start.
+   * same update as the Settings button, which waits for a starting conversation,
+   * stops idle ones and reopens the visible ones. What it never does is cut off
+   * a turn, so it holds back while that agent is working or waiting on a
+   * question; the next version read tries again. Holding back for any open
+   * conversation was too strict: a host restores the visible one as it starts,
+   * so on a machine whose open conversation was Codex the update never ran
+   * (seen on a dev machine, 2026-12-06). Once per pinned version per machine:
+   * a failure shows in Settings with the usual Update button and is not
+   * retried on every start.
    */
   private autoUpdateCloudCli(provider: "codex" | "claude", installed: string): void {
     if (!isCloudEnvironment() || !installed || !this.hasProviderConsent(provider)) return;
@@ -12680,11 +12685,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       : CLAUDE_PINNED_CLI_VERSION;
     if (!versionIsOlder(installed, target)) return;
     if (this.providerCliUpdate || Object.values(this.providerCliUpdates ?? {}).some((u) => u.status === "running")) return;
-    const live = [...new Set([
+    const midTurn = [...new Set([
       ...this.pool, this.focused, ...this.editorSessions(),
       ...this.remoteClients.clients().map((id) => this.remoteClients.active(id)),
-    ])].some((s) => !!s && s.provider === provider && (!!s.client || this.sessionStartTailMap().has(s)));
-    if (live) return;
+    ])].some((s) => !!s && s.provider === provider && (s.status === "working" || s.status === "needs-you"));
+    if (midTurn) return;
     const tried = this.state.get<Partial<Record<"codex" | "claude", string>>>(CLOUD_CLI_AUTO_UPDATE_KEY, {});
     if (tried[provider] === target) return;
     this.host.appendLine(`[${provider}] cloud machine on v${installed}, below v${target}: updating by itself`);
