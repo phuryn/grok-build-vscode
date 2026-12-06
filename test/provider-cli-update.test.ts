@@ -46,6 +46,7 @@ const defer = () => {
 
 function harness(provider: "codex" | "claude") {
   const host = Object.create(GrokSidebar.prototype) as any;
+  host.deviceLoginWork = new Set<number>();
   host.pendingConfirms = new Map();
   const local = new Session();
   local.provider = provider;
@@ -658,6 +659,24 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
         await settle();
         expect(host.updateProviderCliOnDemand).not.toHaveBeenCalled();
       }
+    } finally { cloud(false); }
+  });
+
+  it("holds back while a sign-in is in progress, and stays untried", async () => {
+    // Connect reads the version before the sign-in finishes; replacing the CLI
+    // under the sign-in failed its credential check (2026-12-06).
+    cloud(true);
+    try {
+      const { host, store } = idleHarness();
+      host.deviceLoginWork.add(1);
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      expect(host.updateProviderCliOnDemand).not.toHaveBeenCalled();
+      expect(store["grok.cloudCliAutoUpdate"]?.[provider]).toBeUndefined();
+      host.deviceLoginWork.delete(1);
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      expect(host.updateProviderCliOnDemand).toHaveBeenCalledWith(provider, { auto: true });
     } finally { cloud(false); }
   });
 
