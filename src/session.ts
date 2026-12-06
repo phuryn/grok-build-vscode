@@ -422,6 +422,15 @@ export class Session {
   turnToken: SessionTurnToken | undefined = undefined;
 
   /**
+   * Sends admitted on this conversation and not finished yet, counted from
+   * before their first await. Covers the reads, staging and session waits a
+   * send makes before it has a turn token, so a cloud machine's automatic CLI
+   * update never stops the conversation under a send it has already taken
+   * (review round 2, 2026-12-06).
+   */
+  sendsInFlight = 0;
+
+  /**
    * ms-epoch of the last time this session was made the focus, created, or put to
    * work — its "recency" for the pool's LRU/TTL reaping (see session-pool.ts).
    * 0 until the sidebar touches it (kept off the constructor so this stays a pure
