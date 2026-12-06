@@ -8,7 +8,7 @@
   Reads the version from package.json (bump it + write the changelog section
   FIRST — those stay user-initiated), then runs the gate and ships:
 
-    1. assert on `main`
+    1. assert on `main` or a `release-*` branch
     2. tsc --noEmit + npm test       (skip all gating with -NoTest)
        + npm run test:integration    (real Extension Host; skip with -SkipIntegration)
        + npm run e2e:screens         (real Electron desktop; skip with -SkipScreens)
@@ -16,7 +16,7 @@
     3. assert tag vX.Y.Z is free     (bump the version if it isn't)
     4. npm run package               -> grok-vscode-phuryn-X.Y.Z.vsix
     5. commit the working tree        (message from -MessageFile / -Message / default)
-    6. push main
+    6. push the branch
     6b. wait for CI to go GREEN on the pushed SHA  (skip with -SkipCiWait,
         budget with -CiTimeoutMinutes) — before any tag exists
     7. annotated tag vX.Y.Z + push
@@ -109,8 +109,14 @@ if (-not $Message) { $Message = "Release $tag" }
 Write-Host "Releasing $tag" -ForegroundColor Green
 
 # 1. branch
+# Releases go from `main`. The one other shape is a patch cut from the last tag
+# while `main` carries work that is not ready, on a branch named release-*: it
+# is released from that branch, CI runs on it (ci.yml), and it is merged back
+# into `main` afterwards. Anything else is refused.
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
-if ($branch -ne "main") { throw "Not on main (on '$branch'). Releases are direct-to-main." }
+if ($branch -ne "main" -and $branch -notmatch '^release-[A-Za-z0-9._-]+$') {
+  throw "Not on main or a release-* branch (on '$branch')."
+}
 
 # 2. gate
 if (-not $NoTest) {
@@ -175,7 +181,7 @@ $notesFile = Join-Path ([System.IO.Path]::GetTempPath()) "grok-release-notes-$ve
 [System.IO.File]::WriteAllText($notesFile, $notes, (New-Object System.Text.UTF8Encoding($false)))
 
 if ($DryRun) {
-  Write-Host "`n[dry-run] would commit, tag $tag, push main + tag, and run:" -ForegroundColor Yellow
+  Write-Host "`n[dry-run] would commit, tag $tag, push $branch + tag, and run:" -ForegroundColor Yellow
   Write-Host "  gh release create $tag --title `"Release $tag`" --notes-file <notes> $vsix"
   Write-Host "  npm run publish:ovsx"
   if (-not $SkipMarketplace) {
@@ -198,7 +204,7 @@ if (git status --porcelain) {
 }
 
 # 7. push, tag, push tag
-Run "git push origin main" { git push origin main }
+Run "git push origin $branch" { git push origin $branch }
 
 # 7b. CI must be green on exactly what was just pushed, and this is checked
 # BEFORE a tag exists. Order is the whole point: a red build then costs a fix

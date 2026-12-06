@@ -639,7 +639,7 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
       const { host, store } = idleHarness();
       host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
       await settle();
-      expect(host.updateProviderCliOnDemand).toHaveBeenCalledWith(provider);
+      expect(host.updateProviderCliOnDemand).toHaveBeenCalledWith(provider, { auto: true });
       expect(store["grok.cloudCliAutoUpdate"]).toEqual({ [provider]: target });
       host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
       await settle();
@@ -672,6 +672,53 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
       host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
       await settle();
       expect(host.updateProviderCliOnDemand).toHaveBeenCalledTimes(1);
+    } finally { cloud(false); }
+  });
+
+  it("updates both agents one after the other when both are below (one image ships both)", async () => {
+    // Both version reads land at start. The second used to find the first
+    // update holding the lock and was skipped until the next start (review
+    // round 1, 2026-12-06).
+    cloud(true);
+    try {
+      const { host } = idleHarness();
+      const other = provider === "codex" ? "claude" : "codex";
+      const first = defer();
+      const calls: string[] = [];
+      host.updateProviderCliOnDemand = vi.fn(async (p: string) => {
+        calls.push(p);
+        if (p !== other) return;
+        host.providerCliUpdate = { provider: p, done: first.promise };
+        await first.promise;
+        host.providerCliUpdate = undefined;
+      });
+      host.autoUpdateCloudCli(other, "0.0.1");
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      expect(calls).toEqual([other]);
+      first.resolve();
+      await settle();
+      await settle();
+      expect(calls).toEqual([other, provider]);
+    } finally { cloud(false); }
+  });
+
+  it("holds back, untouched and untried, when a turn starts while the update drains", async () => {
+    // A send can land while the update awaits its drains; the check runs again
+    // just before anything is stopped (review round 1, 2026-12-06).
+    cloud(true);
+    try {
+      const { host, store, local, phone, background } = harness(provider);
+      host.hasProviderConsent = () => true;
+      host.waitForSessionStart = vi.fn(async () => { phone.turnToken = {} as any; });
+      host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+      await settle();
+      await host.cloudCliAutoUpdates;
+      for (const s of [local, phone, background]) expect(s.client!.disposeForUpdate).not.toHaveBeenCalled();
+      expect(exec.mock.calls.filter(([, args]) => args[0] !== "--version")).toEqual([]);
+      expect(host.providerCliUpdate).toBeUndefined();
+      expect(host.providerCliUpdates[provider]).toBeUndefined();
+      expect(store["grok.cloudCliAutoUpdate"]?.[provider]).toBeUndefined();
     } finally { cloud(false); }
   });
 

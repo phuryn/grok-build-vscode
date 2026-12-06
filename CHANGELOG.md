@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.17.28 — 2026-12-06
+
+### Added
+
+- **Cloud machines keep Claude Code and Codex current by themselves.** After an AFK Pilot update, a cloud machine below the versions AFK Pilot is built against updates them in the background, never during a running turn. This includes machines built from newer base images, where updating Claude Code reported success but stayed on the old version and Codex answered "Could not detect the Codex installation method".
+
+### Fixed
+
+- **CLI updates in Settings answer in the row you tapped.** On a phone the keyboard no longer opens after Update; progress and the result stay in that row, and an update that did not take effect says so instead of "Update completed". The "Updated to…" notice above a cloud machine's composer now clears itself.
+- **Clone from GitHub with a broken sign-in** says GitHub needs reconnecting and offers to reconnect, instead of an empty repository list.
+
 ## 4.17.27 — 2026-12-04
 
 ### Added

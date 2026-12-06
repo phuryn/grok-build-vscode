@@ -560,6 +560,26 @@ describe("add project", () => {
     expect(githubConnect(h)).toBeTruthy();
   });
 
+  it("lists the repositories again once GitHub is reconnected from the form", () => {
+    // After the reconnect path above, signing in from the form left the list
+    // empty: the form had already asked once and never asked again (review
+    // round 1, 2026-12-06).
+    const h = boot({ coding: true });
+    installOpener(h);
+    openMenu(h);
+    click(h.window, [...h.doc.querySelectorAll(".rail-menu-item")][0]);
+    const asks = () => h.posted.filter((m) => m.type === "listGithubRepos").length;
+    dispatch(h.window, { type: "githubState", github: { connected: true, login: "phuryn", cliPresent: true } });
+    const before = asks();
+    expect(before).toBeGreaterThan(0);
+    dispatch(h.window, { type: "githubState", github: { connected: false, login: "", cliPresent: true, error: true } });
+    dispatch(h.window, { type: "githubRepos", repos: [], error: "GitHub needs reconnecting" });
+    dispatch(h.window, { type: "githubState", github: { connected: true, login: "phuryn", cliPresent: true } });
+    expect(asks()).toBe(before + 1);
+    dispatch(h.window, { type: "githubState", github: { connected: true, login: "phuryn", cliPresent: true } });
+    expect(asks()).toBe(before + 1);
+  });
+
   it("says why a listing failed instead of showing an empty list", () => {
     const h = boot({ coding: true });
     installOpener(h);
