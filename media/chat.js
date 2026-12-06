@@ -8040,6 +8040,9 @@
   const pendingComposerDrafts = new Set();
   let composerRestoredChips = [];
   let composerLoadDraft = null;
+  // Conversations the host last listed with no messages. A count is a fact about
+  // its id whatever page or search listed it, so this outlives the list.
+  const emptySessionIds = new Set();
 
   // VS Code rebuilds this panel when it restarts a frozen extension host (#239),
   // and a frozen host cannot be told anything. So each conversation's unsent
@@ -8143,9 +8146,16 @@
     // left, and a host-driven switch (another repo) must not carry it along.
     const keepTyped = completingLoad && composerLoadDraft?.edited
       && !composerLoadDraft.text && !composerLoadDraft.chips.length;
+    // The host moved a remote tab off a conversation it had listed as empty,
+    // without a click here: a host restart puts the tab on a fresh session. The
+    // empty one is gone with the old host, so text parked under it could never
+    // come back (owner-hit 2026-12-06: a message handed back during a cloud
+    // update vanished when the machine returned). The text stays put instead.
+    const carryFromEmpty = IS_REMOTE && completingLoad && !keepTyped
+      && composerSessionId !== null && emptySessionIds.has(composerSessionId);
     if (composerSessionId !== null) {
       const previous = keepTyped ? composerLoadDraft : { text: input.value, chips: composerRestoredChips };
-      if (previous.text || previous.chips.length) composerDrafts.set(composerSessionId, {
+      if (!carryFromEmpty && (previous.text || previous.chips.length)) composerDrafts.set(composerSessionId, {
         text: previous.text, chips: previous.chips,
       });
       else composerDrafts.delete(composerSessionId);
@@ -8154,6 +8164,9 @@
       const draft = composerDrafts.get(sessionId);
       if (draft?.text && !input.value.includes(draft.text)) input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
+    } else if (carryFromEmpty) {
+      const saved = composerDrafts.get(sessionId)?.text;
+      if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
     } else if (composerSessionId !== null || pendingComposerDrafts.has(sessionId)) {
       const draft = composerDrafts.get(sessionId);
       input.value = draft?.text || "";
@@ -20855,8 +20868,10 @@ ${fullText}`
     sendWait = hostWait.begin({ label: "Sending your message", success: "Message sent.", failure: "Couldn't send your message." });
     // The wait keeps its own id: a clearMessages between send and echo (a relay
     // reattach, a CLI respawn) resets the pending-submission state below, and
-    // the echo must still be able to settle the strip it belongs to.
+    // the echo must still be able to settle the strip it belongs to. Its text
+    // too, for the same reason: a hand-back after such a reset names only that.
     sendWait.submissionId = submissionId;
+    sendWait.text = text;
     vscode.postMessage({ type: "send", text,
       ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}),
       ...(submissionId ? { submissionId } : {}) });
@@ -23380,6 +23395,10 @@ ${fullText}`
           state.pendingSubmissionId = null;
           state.pendingSubmissionChipIds = [];
         }
+        // The strip outlives a reset of the fields above (see sendOrStop), so a
+        // send handed back after a reconnect still ends its "Sending…" line here
+        // instead of counting "so far" for good.
+        if (!msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
         // Edit-and-resend (#56): the rewound message comes back so it can be
         // fixed and sent again. APPEND rather than overwrite — anything already
         // typed is the user's, and silently destroying it would be the same
@@ -24946,6 +24965,11 @@ ${fullText}`
       }
       case "sessions": {
         const entries = uniqueSessionRows(msg.entries);
+        for (const entry of entries) {
+          if (typeof entry.numMessages !== "number") continue;
+          if (entry.numMessages === 0) emptySessionIds.add(entry.id);
+          else emptySessionIds.delete(entry.id);
+        }
         const offset = msg.offset || 0;
         const open = !historyPopover.hidden;
         // Sticky search: a host-driven refresh (rename/delete/new session) posts an

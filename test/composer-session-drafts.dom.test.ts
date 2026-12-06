@@ -552,6 +552,47 @@ describe.each(["desktop", "vscode", "remote"])("composer session drafts (%s)", (
   });
 });
 
+// A restarted host gives a remote tab a fresh session. When the tab's own
+// conversation was still empty it is gone with the old host, and parking the
+// composer under its id threw the text away (2026-12-06: a message handed back
+// during a cloud machine's update vanished when the machine came back).
+describe("a host restart under an empty conversation", () => {
+  function restart(surface: "remote" | "desktop", leftMessages: number) {
+    const { window, doc } = bootWebview({
+      remote: surface === "remote",
+      beforeScripts: (win) => { (win as any).grokDesktopShell = surface === "desktop"; },
+    });
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    const row = (id: string, numMessages: number) => ({ id, displayName: id, cwd: "/repo", numMessages, updatedAt: 1 });
+    const bindTo = (id: string, entries: object[]) => {
+      dispatch(window, { type: "clearMessages" });
+      dispatch(window, { type: "initialState", cwd: "/repo" });
+      dispatch(window, { type: "repos", entries: [{ cwd: "/repo", label: "repo", available: true }], selectedCwd: "/repo", activeCwd: "/repo" });
+      dispatch(window, { type: "sessions", entries, activeId: id, offset: 0, dots: {} });
+    };
+    bindTo("old", [row("old", leftMessages)]);
+    input.value = "my long draft";
+    // The new host lists only what it knows: its own fresh session.
+    bindTo("fresh", [row("fresh", 0)]);
+    return { window, input, bindTo, row };
+  }
+
+  it("keeps the composer on a remote", () => {
+    expect(restart("remote", 0).input.value).toBe("my long draft");
+  });
+
+  it("still parks a conversation that has messages, and gives it back there", () => {
+    const { input, bindTo, row } = restart("remote", 3);
+    expect(input.value).toBe("");
+    bindTo("old", [row("old", 3), row("fresh", 0)]);
+    expect(input.value).toBe("my long draft");
+  });
+
+  it("leaves the desk's per-conversation drafts as they were", () => {
+    expect(restart("desktop", 0).input.value).toBe("");
+  });
+});
+
 it("stores the host-issued editor restore key alongside existing webview state", () => {
   let saved: Record<string, unknown> = { disclosure: true };
   const h = bootWebview({ vscode: true, beforeScripts: window => {

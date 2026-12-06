@@ -120,4 +120,28 @@ describe("remote send wait", () => {
       expect(pending(h)).toBe(false);
     }
   });
+
+  // The relay page hands a send back when it cannot follow the tab to a
+  // conversation (a restore refused, or none to restore). Sometimes a reattach
+  // has already reset the pending fields by then, and the strip used to count
+  // "so far" for good after the text was back in the input (2026-12-06).
+  it("ends when the send is handed back, with or without a reattach first", () => {
+    for (const reattach of [false, true]) {
+      const h = boot();
+      type(h, "htrtj");
+      if (reattach) dispatch(h.window, { type: "clearMessages" });
+      expect(pending(h)).toBe(true);
+      dispatch(h.window, { type: "restoreComposer", text: "htrtj" });
+      expect(pending(h)).toBe(false);
+      expect((h.doc.getElementById("input") as HTMLTextAreaElement).value).toBe("htrtj");
+    }
+  });
+
+  it("keeps waiting when a different text is handed back", () => {
+    const h = boot();
+    type(h, "htrtj");
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "restoreComposer", text: "an older draft" });
+    expect(pending(h)).toBe(true);
+  });
 });
