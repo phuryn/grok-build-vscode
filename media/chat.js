@@ -766,7 +766,6 @@
     queuedSubmissionRejected: false,
     submittedQueuedSendIds: new Set(),
     queuedSubmissionId: null,
-    queuedSubmissionText: "",
     pendingSubmissionText: "",
     pendingSubmissionId: null,
     pendingSubmissionChipIds: [],
@@ -12034,7 +12033,6 @@
     state.queuedSubmissionPending = false;
     state.queuedSubmissionRejected = false;
     state.queuedSubmissionId = null;
-    state.queuedSubmissionText = "";
     state.pendingSubmissionText = "";
     state.pendingSubmissionId = null;
     state.pendingSubmissionChipIds = [];
@@ -21054,16 +21052,14 @@ ${fullText}`
     else restore();
   }
 
+  // Only text the host does not hold: a refused direct send (and the queue a
+  // CLI exit dropped). A refused queued dispatch stays in the host's queue,
+  // which offers it again after the reset.
   function restoreRejectedRemoteText() {
     const text = state.rejectedSubmissionText;
-    const queued = state.queuedSubmissionRejected ? state.sendQueue : [];
-    const queuedText = state.queuedSubmissionRejected ? queuedSendsText(queued) || state.queuedSubmissionText : "";
-    if (!text && !queuedText && !queued.length) return;
+    if (!text) return;
     state.rejectedSubmissionText = "";
-    state.queuedSubmissionRejected = false;
-    state.queuedSubmissionText = "";
-    restoreRemoteSendText([text, queuedText].filter(Boolean).join("\n\n"),
-      undefined, queuedSendsChips(queued), !rememberedRemoteSession);
+    restoreRemoteSendText(text, undefined, [], !rememberedRemoteSession);
   }
 
   function recoverRemoteSendError(msg) {
@@ -21089,12 +21085,16 @@ ${fullText}`
 
   if (IS_REMOTE) {
     window.__grokSendWaitingMessage = (text, newConversation, chipIds) => {
-      if (composerClosed() || state.busy || state.railTransition || continuationCarry ||
+      if (composerClosed() || state.railTransition || continuationCarry ||
           (newConversation && !transcriptHasNoTurns(true))) return false;
+      if (state.busy && (state.busyLocked || newConversation)) return false;
       const availableChips = explicitVisibleChips(state.chips);
       const chips = chipIds.map(id => availableChips.find(chip => String(chip.id) === id));
       if (chips.some(chip => !chip)) return false;
-      sendComposerText(text, chips, chips);
+      // The phone came back while this conversation's turn still runs: the
+      // follow-up joins the host's queue, as if typed while connected.
+      if (state.busy) queueOutgoing(text, chips);
+      else sendComposerText(text, chips, chips);
       if (chipIds.length) {
         setComposerRestoredChips(composerRestoredChips.filter(chip => !chipIds.includes(String(chip.id))));
       }
@@ -21913,8 +21913,6 @@ ${fullText}`
         state.rejectedSubmissionText = "";
         renderQueuedBlocks();
       } else {
-        state.queuedSubmissionRejected = false;
-        state.queuedSubmissionText = "";
         vscode.postMessage({ type: "clearQueuedSends", restore: true });
       }
       input.value = input.value.trim() ? text + "\n\n" + input.value : text;
@@ -21932,8 +21930,6 @@ ${fullText}`
         state.rejectedSubmissionText = "";
         renderQueuedBlocks();
       } else {
-        state.queuedSubmissionRejected = false;
-        state.queuedSubmissionText = "";
         vscode.postMessage({ type: "clearQueuedSends" });
       }
     };
@@ -24907,7 +24903,6 @@ ${fullText}`
         if (!state.sendQueue.length) {
           state.queuedSubmissionPending = false;
           state.queuedSubmissionRejected = false;
-          state.queuedSubmissionText = "";
         }
         // A send the host QUEUED never produces the `userMessage` echo that
         // normally retires the optimistic placeholder, so the same text was left
@@ -24965,7 +24960,6 @@ ${fullText}`
           state.queuedSubmissionPending = true;
           state.queuedSubmissionRejected = false;
           state.queuedSubmissionId = msg.id;
-          state.queuedSubmissionText = msg.text;
           renderQueuedBlocks();
           if (vscode.postMessage({ type: "send", text: msg.text.trim(), queuedSendId: msg.id }) === false) {
             state.submittedQueuedSendIds.delete(msg.id);
@@ -25161,8 +25155,7 @@ ${fullText}`
         if (!msg.submissionId && state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {
           state.queuedSubmissionPending = false;
           state.queuedSubmissionRejected = true;
-          // A reset may hand this text back. A snapshot of the same dispatch
-          // must not submit it again while the person reviews that draft.
+          if (state.queuedSubmissionId) state.submittedQueuedSendIds.delete(state.queuedSubmissionId);
           state.queuedSubmissionId = null;
           renderQueuedBlocks();
         } else if (

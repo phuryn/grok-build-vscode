@@ -295,7 +295,10 @@ describe("remote send wait", () => {
     expect(h.doc.activeElement).not.toBe(composer(h));
   });
 
-  it("returns refused queued dispatch text on reset without posting the dispatch again", () => {
+  // The host holds a queued follow-up until a dispatch of it lands. Copying a
+  // refused one into the composer left a draft the host then ignored as a
+  // duplicate of its own dispatch (review p1 round 1).
+  it("leaves a refused queued dispatch with the host and dispatches its next offer", () => {
     const h = boot();
     const dispatchMsg = { type: "submitQueuedSend", id: "33333333-3333-4333-8333-333333333333", text: "Queued refusal" };
     dispatch(h.window, { type: "queuedSends", items: [dispatchMsg.text] });
@@ -304,10 +307,24 @@ describe("remote send wait", () => {
     expect(h.doc.querySelector(".queued-tag")?.textContent).toBe("Not sent");
     composer(h).value = "draft  ";
     dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "queuedSends", items: [dispatchMsg.text] });
     dispatch(h.window, dispatchMsg);
-    expect(pending(h)).toBe(false);
-    expect(composer(h).value).toBe("draft  \n\nQueued refusal");
-    expect(sends(h)).toHaveLength(1);
+    expect(composer(h).value).toBe("draft  ");
+    expect(sends(h).map(m => m.queuedSendId)).toEqual([dispatchMsg.id, dispatchMsg.id]);
+  });
+
+  it("queues a waiting follow-up released while the conversation's turn still runs", () => {
+    const h = boot();
+    bind(h, "s1", 2);
+    dispatch(h.window, { type: "setBusy", value: true });
+    expect((h.window as any).__grokSendWaitingMessage("While the turn runs", false, [])).toBe(true);
+    expect(sends(h)).toEqual([]);
+    expect(h.posted.filter(m => m.type === "queueSend").map(m => m.text)).toEqual(["While the turn runs"]);
+    // A locked busy state (a command the host is finishing) still refuses.
+    const locked = boot();
+    bind(locked, "s1", 2);
+    dispatch(locked.window, { type: "setBusy", value: true, locked: true });
+    expect((locked.window as any).__grokSendWaitingMessage("Not now", false, [])).toBe(false);
   });
 
   it.each(["queueSend", "steerSend"] as const)("returns only the tagged %s refusal and keeps the real turn busy", (kind) => {
