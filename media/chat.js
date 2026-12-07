@@ -21087,7 +21087,9 @@ ${fullText}`
     window.__grokSendWaitingMessage = (text, newConversation, chipIds) => {
       if (composerClosed() || state.railTransition || continuationCarry ||
           (newConversation && !transcriptHasNoTurns(true))) return false;
-      if (state.busy && (state.busyLocked || newConversation)) return false;
+      // A host before per-entry queues (queueSendChips) joins follow-ups into
+      // one entry and drops queued attachments: hand those back instead.
+      if (state.busy && (state.busyLocked || newConversation || !state.hostCaps?.queueSendChips)) return false;
       const availableChips = explicitVisibleChips(state.chips);
       const chips = chipIds.map(id => availableChips.find(chip => String(chip.id) === id));
       if (chips.some(chip => !chip)) return false;

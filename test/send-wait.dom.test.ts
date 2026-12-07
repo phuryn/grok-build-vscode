@@ -315,6 +315,7 @@ describe("remote send wait", () => {
 
   it("queues a waiting follow-up released while the conversation's turn still runs", () => {
     const h = boot();
+    dispatch(h.window, { type: "initialState", cwd: "/repo", capabilities: { remoteSteering: true, queueSendChips: true } });
     bind(h, "s1", 2);
     dispatch(h.window, { type: "setBusy", value: true });
     expect((h.window as any).__grokSendWaitingMessage("While the turn runs", false, [])).toBe(true);
@@ -325,6 +326,13 @@ describe("remote send wait", () => {
     bind(locked, "s1", 2);
     dispatch(locked.window, { type: "setBusy", value: true, locked: true });
     expect((locked.window as any).__grokSendWaitingMessage("Not now", false, [])).toBe(false);
+    // A host before per-entry queues (no queueSendChips) would merge it into
+    // the queued entry and drop its attachments: it comes back instead.
+    const old = boot();
+    bind(old, "s1", 2);
+    dispatch(old.window, { type: "setBusy", value: true });
+    expect((old.window as any).__grokSendWaitingMessage("Old host", false, [])).toBe(false);
+    expect(old.posted.filter(m => m.type === "queueSend")).toEqual([]);
   });
 
   it.each(["queueSend", "steerSend"] as const)("returns only the tagged %s refusal and keeps the real turn busy", (kind) => {
