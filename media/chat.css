@@ -7211,6 +7211,21 @@ a.add-project-github-open {
 .host-wait-strip[hidden] { display: none; }
 .host-wait-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .host-wait-strip button { flex: none; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
+.host-wait-strip[data-state="waiting"] .host-wait-preview {
+  display: block;
+  min-width: min(8ch, 22%);
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.host-wait-strip[data-state="waiting"] .host-wait-copy { flex: 0 1 auto; overflow-wrap: normal; }
+.host-wait-strip[data-state="waiting"] button {
+  border-radius: var(--radius, 8px);
+  font: inherit;
+}
+@media (pointer: coarse), (any-pointer: coarse) {
+  .host-wait-strip[data-state="waiting"] button { min-width: 44px; min-height: 44px; }
+}
 .host-wait-spinner { width: 14px; height: 14px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: host-wait-spin 1s linear infinite; }
 @keyframes host-wait-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .host-wait-spinner { animation: none; border-style: dotted; } }

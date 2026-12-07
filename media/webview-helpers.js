@@ -3331,6 +3331,8 @@
     let sequence = 0;
     let timer;
     let element;
+    let waitingSend;
+    let returnedSend;
     const snapshot = () => win.afkpilotHostLink;
     const available = () => !snapshot() || (snapshot().reachable && snapshot().restored);
     function paint() {
@@ -3340,7 +3342,10 @@
         if (op.until && now >= op.until) operations.delete(id);
       }
       const visible = snapshot() ? [...operations.values()].filter((op) => !op.cancelled) : [];
-      if (!visible.length) {
+      if (returnedSend && now >= returnedSend.until) returnedSend = null;
+      const waiting = snapshot() && waitingSend;
+      const returned = snapshot() && returnedSend;
+      if (!visible.length && !waiting && !returned) {
         if (element) element.hidden = true;
         win.document.body.classList.remove("host-wait-visible");
         return;
@@ -3360,6 +3365,35 @@
       }
       element.hidden = false;
       win.document.body.classList.add("host-wait-visible");
+      if (waiting || returned) {
+        if (returned) timer = win.setTimeout(paint, Math.max(0, returned.until - now));
+        const key = waiting ? waiting : returned;
+        if (element.waitingSendView === key) return;
+        element.waitingSendView = key;
+        delete element.dataset.renderKey;
+        element.dataset.state = waiting ? "waiting" : "returned";
+        const copy = win.document.createElement("span");
+        copy.className = "host-wait-copy";
+        copy.setAttribute("role", "status");
+        copy.textContent = key.label;
+        element.replaceChildren();
+        if (waiting) {
+          const preview = win.document.createElement("span");
+          preview.className = "queued-text host-wait-preview";
+          preview.textContent = waiting.text.replace(/\s+/g, " ");
+          element.appendChild(preview);
+        }
+        element.appendChild(copy);
+        if (waiting) {
+          const button = win.document.createElement("button");
+          button.type = "button";
+          button.textContent = "Cancel";
+          button.onclick = waiting.cancel;
+          element.appendChild(button);
+        }
+        return;
+      }
+      element.waitingSendView = null;
       const pending = visible.filter((op) => op.status === "pending");
       const op = pending[pending.length - 1] || visible[visible.length - 1];
       const link = snapshot();
@@ -3456,7 +3490,18 @@
         paint();
       }
     });
-    return { begin, snapshot, available };
+    return {
+      begin, snapshot, available,
+      setWaitingSend(waiting) {
+        waitingSend = waiting;
+        returnedSend = null;
+        paint();
+      },
+      showReturnedSend(label) {
+        returnedSend = { label, until: Date.now() + 6000 };
+        paint();
+      },
+    };
   }
   root.GrokHostWait = { get: () => shared || (shared = create(root)) };
 })(typeof globalThis !== "undefined" ? globalThis : this);

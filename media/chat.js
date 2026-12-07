@@ -8174,7 +8174,7 @@
     updateSendButton();
   }
 
-  function switchComposerDraft(sessionId, completingLoad = false) {
+  function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false) {
     if (composerSessionId === sessionId) return;
     // The relay page handed a send back into a new chat with nothing to
     // restore, and now the host binds the tab to another conversation (a
@@ -8184,7 +8184,11 @@
     // message handed back during a cloud machine's update vanished when the
     // machine returned). A click elsewhere moves the composer at the click and
     // parks it as usual.
-    const carryHandBack = IS_REMOTE && completingLoad
+    // The same holds when a click that moved the composer is refused and the
+    // composer goes back (`returningFromClick`): text handed back while the
+    // click was pending belongs with the composer, not with a New that never
+    // happened, whose draft would never bind.
+    const carryHandBack = IS_REMOTE && (completingLoad || returningFromClick)
       && composerSessionId !== null && handedBackFrom === composerSessionId;
     handedBackFrom = null;
     recalledPrompt = null;
@@ -8390,7 +8394,7 @@
     // host still has, or Send would deliver the clicked one's draft there.
     // A New's pending draft stays bindable if the host creates it after all.
     composerExpectedSessionId = null;
-    if (state.activeSessionId) switchComposerDraft(state.activeSessionId);
+    if (state.activeSessionId) switchComposerDraft(state.activeSessionId, false, true);
     syncFocusedRemoteHandoff();
     // historyReplay owns the veil while a transcript is materialising; leave
     // it up if we are mid-replay so aborting a superseded click cannot blank a
@@ -12608,12 +12612,13 @@
    * worth restoring. Pending authored text still counts, because `numMessages`
    * lags during the first send.
    */
-  function transcriptHasNoTurns() {
+  function transcriptHasNoTurns(ignoreDraft = false) {
     const messages = $("messages");
     if (!messages) return true;
     // `.msg.error` is a notice and `.msg.thinking` is scaffolding; anything
     // else in the transcript is somebody's conversation.
     if (messages.querySelector(".msg:not(.error):not(.thinking)")) return false;
+    if (ignoreDraft) return true;
     const input = $("input");
     const typed = input && typeof input.value === "string" ? input.value.trim() : "";
     return !typed;
@@ -20598,6 +20603,17 @@ ${fullText}`
     const chips = explicitVisibleChips(state.chips);
     if (!composerHasSendIntent(t, state.chips)) return false;
     if (refuseUnsupportedComposerImages()) return true;
+    const away = IS_REMOTE && window.__grokHoldRemoteSend?.(t, visibleChipIds(chips));
+    if (away) {
+      if (away === "held") {
+        stopVoiceForManualSend();
+        clearSentComposer(true);
+        updateSlash();
+        updateMention();
+        updateSendButton();
+      }
+      return true;
+    }
     // Everything or nothing: an older host would ignore extra chips and queue
     // the text alone. Refuse rather than silently drop attachments.
     if (chips.length && !(state.hostCaps && state.hostCaps.queueSendChips)) {
@@ -20889,6 +20905,15 @@ ${fullText}`
     // A chip can have been pasted before switching provider. Refuse while the
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
+    const away = IS_REMOTE && window.__grokHoldRemoteSend?.(text, visibleChipIds(explicitVisibleChips(state.chips)));
+    if (away) {
+      if (away === "held") {
+        stopVoiceForManualSend();
+        clearSentComposer(true);
+        updateSendButton();
+      }
+      return;
+    }
     stopVoiceForManualSend();
     if (!worktreeRecovery) clearWorktreeNotice();
     const where = desktopWorktreeOptions();
@@ -20901,6 +20926,12 @@ ${fullText}`
         ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}) });
       return;
     }
+    sendComposerText(text, state.chips.filter((c) => !c.hidden),
+      composerRestoredChips.length ? explicitVisibleChips(state.chips) : undefined);
+    clearSentComposer();
+  }
+
+  function sendComposerText(text, visibleChips, requestedChips) {
     state.busy = true;
     updateSendButton();
     state.activeAgentEl = null;
@@ -20910,7 +20941,6 @@ ${fullText}`
     state.thoughtStartTime = null;
     state.activeToolGroupEl = null;
     let submissionId;
-    const visibleChips = state.chips.filter((c) => !c.hidden);
     if (IS_REMOTE) {
       submissionId = newRemoteTabToken();
       state.pendingSubmissionId = submissionId;
@@ -20931,15 +20961,51 @@ ${fullText}`
     // too, for the same reason: a hand-back after such a reset names only that.
     sendWait.submissionId = submissionId;
     sendWait.text = text;
+    if (IS_REMOTE) sendWait.explicitChipIds = visibleChipIds(explicitVisibleChips(visibleChips));
     handedBackFrom = null;
     vscode.postMessage({ type: "send", text,
-      ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}),
+      ...(requestedChips ? { chips: requestedChips } : {}),
       ...(submissionId ? { submissionId } : {}) });
+  }
+
+  function clearSentComposer(keepAttachments = false) {
     input.value = "";
-    setComposerRestoredChips([]);
+    if (!keepAttachments) setComposerRestoredChips([]);
     renderInputHighlight();
     slashPopover.hidden = true;
     hideMention();
+  }
+
+  if (IS_REMOTE) {
+    window.__grokSendWaitingMessage = (text, newConversation, chipIds) => {
+      if (composerClosed() || state.busy || state.railTransition || continuationCarry ||
+          (newConversation && !transcriptHasNoTurns(true))) return false;
+      const availableChips = explicitVisibleChips(state.chips);
+      const chips = chipIds.map(id => availableChips.find(chip => String(chip.id) === id));
+      if (chips.some(chip => !chip)) return false;
+      sendComposerText(text, chips, chips);
+      if (chipIds.length) {
+        setComposerRestoredChips(composerRestoredChips.filter(chip => !chipIds.includes(String(chip.id))));
+      }
+      return true;
+    };
+    window.__grokUnpaintRemoteSend = (submissionId) => {
+      let chipIds;
+      if (sendWait && sendWait.submissionId === submissionId) {
+        chipIds = sendWait.explicitChipIds;
+        sendWait.cancel();
+        sendWait = null;
+      }
+      if (state.pendingSubmissionId !== submissionId) return chipIds;
+      clearOptimisticSend();
+      hideGrokking();
+      state.pendingSubmissionText = "";
+      state.pendingSubmissionId = null;
+      state.pendingSubmissionChipIds = [];
+      if (!state.busyLocked) state.busy = false;
+      updateSendButton();
+      return chipIds;
+    };
   }
 
   // ---------- voice control ----------
@@ -23433,6 +23499,7 @@ ${fullText}`
         if (!editorChat) bindComposerDraft(msg.draftId, msg.sessionId);
         break;
       case "restoreComposer": {
+        const returningWaitingSend = IS_REMOTE && msg.waitingSend;
         // The renderer's navigation gesture can precede the host's focus move.
         // Keep a reply for the old conversation with that conversation's draft.
         if (!editorChat && msg.sessionId && composerSessionId && msg.sessionId !== composerSessionId) {
@@ -23447,7 +23514,7 @@ ${fullText}`
         // The host handed back the send this view is still painting: the turn
         // never started (the agent did not come up, an attachment could not be
         // read). The text returns to the composer below; the placeholder goes.
-        if (!msg.draft && state.optimisticSendEl && msg.text === state.pendingSubmissionText) {
+        if (!returningWaitingSend && !msg.draft && state.optimisticSendEl && msg.text === state.pendingSubmissionText) {
           clearOptimisticSend();
           hideGrokking();
           if (sendWait) { sendWait.cancel(); sendWait = null; }
@@ -23462,8 +23529,8 @@ ${fullText}`
         // The strip outlives a reset of the fields above (see sendOrStop), so a
         // send handed back after a reconnect still ends its "Sending…" line here
         // instead of counting "so far" for good. A queued send's line too.
-        if (!msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
-        if (!msg.draft) {
+        if (!returningWaitingSend && !msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
+        if (!returningWaitingSend && !msg.draft) {
           for (const pending of queuedWaits) {
             if (pending.text === msg.text) { pending.op.cancel(); queuedWaits.delete(pending); }
           }
@@ -23862,7 +23929,12 @@ ${fullText}`
           // preview while a turn runs) and costs nothing to cover. The typed
           // and pressed doors are flushed once in `sendOrStop`, the same way.
           flushPicker();
-          if (state.busy) queueOutgoing(t);
+          const away = IS_REMOTE && window.__grokHoldRemoteSend?.(t, visibleChipIds(explicitVisibleChips(state.chips)));
+          if (away === "keep") {
+            handleHostMessage({ type: "restoreComposer", text: t, handedBack: true, waitingSend: true }, false);
+          } else if (away) {
+            break;
+          } else if (state.busy) queueOutgoing(t);
           else submitMessage(t);
         }
         break;
@@ -24764,7 +24836,12 @@ ${fullText}`
           state.queuedSubmissionRejected = false;
           state.queuedSubmissionId = msg.id;
           renderQueuedBlocks();
-          vscode.postMessage({ type: "send", text: msg.text.trim(), queuedSendId: msg.id });
+          if (vscode.postMessage({ type: "send", text: msg.text.trim(), queuedSendId: msg.id }) === false) {
+            state.submittedQueuedSendIds.delete(msg.id);
+            state.queuedSubmissionPending = false;
+            state.queuedSubmissionId = null;
+            renderQueuedBlocks();
+          }
         }
         break;
       case "steerUnavailable":

@@ -65,6 +65,20 @@ afterEach(async () => {
 });
 
 describe("one page-local waiting strip", () => {
+  it("uses the same strip for a held send and offers Cancel without a sending operation", () => {
+    const h = boot();
+    const activity = (h.window as any).GrokHostWait.get();
+    const cancel = vi.fn(() => activity.setWaitingSend(null));
+    activity.setWaitingSend({ text: "Hey\n\nYou there?", label: "Sends when your machine is up", cancel });
+    expect(strip(h).dataset.state).toBe("waiting");
+    expect(strip(h).querySelector(".host-wait-preview")?.textContent).toBe("Hey You there?");
+    expect(strip(h).querySelector('[role="status"]')?.textContent).toBe("Sends when your machine is up");
+    expect(strip(h).querySelector(".host-wait-spinner")).toBeNull();
+    click(h.window, button(h, "Cancel", strip(h)));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(strip(h).hidden).toBe(true);
+  });
+
   it("reads the snapshot at mount, opens a pending config tab, and lets the shell flush exactly once", async () => {
     const h = boot();
     const request = await config(h);
@@ -457,6 +471,22 @@ describe("one page-local waiting strip", () => {
     expect(strip(h).dataset.state).toBe("pending");
     dispatch(h.window, { type: "queuedSends", items: ["next thing"] });
     expect(strip(h).textContent).toBe("Message queued.");
+    expect(requests(h, "queueSend")).toHaveLength(1);
+  });
+
+  it("a busy-session send on a live link ends its strip when the host holds it", () => {
+    const h = boot(upLink());
+    dispatch(h.window, { type: "session", sessionId: "s1", models: [] });
+    dispatch(h.window, { type: "setBusy", value: true });
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "next thing"; click(h.window, h.doc.getElementById("send-btn")!);
+    expect(latest(h, "queueSend").text).toBe("next thing");
+    expect(strip(h).textContent).toContain("Sending your message");
+    dispatch(h.window, { type: "queuedSends", items: ["unrelated"] });
+    expect(strip(h).dataset.state).toBe("pending");
+    dispatch(h.window, { type: "queuedSends", items: ["next thing"] });
+    expect(strip(h).hidden).toBe(true);
+    expect(h.doc.querySelector(".msg.user.queued")?.textContent).toContain("next thing");
     expect(requests(h, "queueSend")).toHaveLength(1);
   });
 

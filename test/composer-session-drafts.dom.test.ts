@@ -617,6 +617,27 @@ describe("a send handed back while the host was away", () => {
     expect(input.value).toBe("Test");
   });
 
+  it("comes back with the composer when a New pressed while the host was away is refused", () => {
+    const { window, doc, input, row, bindTo, handBack } = boot();
+    bindTo("old", [row("old", 3)]);
+    click(window, doc.getElementById("new-btn")!);
+    // The page returns the waiting text while the New is pending, then the
+    // refusal ("Nothing was changed") aborts it and the composer goes back.
+    handBack("Test");
+    expect(input.value).toBe("Test");
+    dispatch(window, { type: "error", text: "That didn't reach your machine. Nothing was changed." });
+    expect(input.value).toBe("Test");
+  });
+
+  it("still parks a New's own typing when the New is refused and nothing was handed back", () => {
+    const { window, doc, input, row, bindTo } = boot();
+    bindTo("old", [row("old", 3)]);
+    click(window, doc.getElementById("new-btn")!);
+    input.value = "typed into the new chat";
+    dispatch(window, { type: "error", text: "That didn't reach your machine. Nothing was changed." });
+    expect(input.value).toBe("");
+  });
+
   it("parks typed text as before when nothing was handed back (a project picked elsewhere)", () => {
     const { input, row, bindTo } = boot();
     bindTo("old", [row("old", 0)]);

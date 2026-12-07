@@ -11,8 +11,11 @@ const opened: Harness[] = [];
 const upLink = () => ({ reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 });
 const IMPLICIT = { id: "implicit:/repo/a.ts", path: "/repo/a.ts", relPath: "a.ts", hidden: false };
 
-function boot(): Harness {
-  const h = bootWebview({ remote: true, beforeScripts: (win) => { (win as any).afkpilotHostLink = upLink(); } });
+function boot(hold?: (text: string, chipIds: string[]) => string | false): Harness {
+  const h = bootWebview({ remote: true, beforeScripts: (win) => {
+    (win as any).afkpilotHostLink = upLink();
+    (win as any).__grokHoldRemoteSend = hold;
+  } });
   opened.push(h);
   dispatch(h.window, { type: "initialState", cwd: "/repo" });
   dispatch(h.window, { type: "session", sessionId: "s1", models: [] });
@@ -94,6 +97,55 @@ describe("remote send wait", () => {
     dispatch(h.window, { type: "userMessage", text: "htrtj", chips: [], submissionId: req.submissionId });
     answer(h);
     expect(pending(h)).toBe(false);
+  });
+
+  it("leaves a waiting send unpainted, then submits it without editing a newer draft", () => {
+    const hold = vi.fn(() => "held");
+    const h = boot(hold);
+    type(h, "While away");
+    expect(hold).toHaveBeenCalledWith("While away", []);
+    expect(sends(h)).toEqual([]);
+    expect(h.doc.querySelector(".msg.user")).toBeNull();
+    expect(h.doc.querySelector("#send-btn.stop")).toBeNull();
+    expect(pending(h)).toBe(false);
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    expect(input.value).toBe("");
+    input.value = "a newer draft  ";
+    expect((h.window as any).__grokSendWaitingMessage("While away", true, [])).toBe(true);
+    expect(input.value).toBe("a newer draft  ");
+    const req = sends(h).at(-1)!;
+    expect(req.text).toBe("While away");
+    expect(pending(h)).toBe(true);
+    expect(h.doc.querySelector(".msg.user[data-optimistic]")?.textContent).toContain("While away");
+    dispatch(h.window, { type: "userMessage", text: req.text, chips: [], submissionId: req.submissionId });
+    expect(pending(h)).toBe(false);
+  });
+
+  it("takes down only the optimistic message named by the bounced submission", () => {
+    const h = boot();
+    const req = type(h, "Bounce me");
+    const unpaint = (h.window as any).__grokUnpaintRemoteSend;
+    unpaint("some-other-send");
+    expect(h.doc.querySelector(".msg.user[data-optimistic]")).not.toBeNull();
+    expect(pending(h)).toBe(true);
+    expect(unpaint(req.submissionId)).toEqual([]);
+    expect(h.doc.querySelector(".msg.user[data-optimistic]")).toBeNull();
+    expect(h.doc.querySelector("#send-btn.stop")).toBeNull();
+    expect(pending(h)).toBe(false);
+    type(h, "Another message");
+    expect(sends(h).map(m => m.text)).toEqual(["Bounce me", "Another message"]);
+  });
+
+  it("only sends the held attachment ids still available to the composer", () => {
+    const h = boot();
+    const sendWaiting = (h.window as any).__grokSendWaitingMessage;
+    expect(sendWaiting("With a file", false, ["file:/repo/a.ts"])).toBe(false);
+    expect(sends(h)).toEqual([]);
+    const file = { id: "file:/repo/a.ts", path: "/repo/a.ts", relPath: "a.ts", hidden: false };
+    const later = { id: "file:/repo/b.ts", path: "/repo/b.ts", relPath: "b.ts", hidden: false };
+    dispatch(h.window, { type: "chips", chips: [file, later] });
+    expect(sendWaiting("With a file", false, [file.id])).toBe(true);
+    expect(sends(h).at(-1)?.chips).toEqual([file]);
   });
 
   it("settles as queued when the host diverts the send into its queue", () => {
