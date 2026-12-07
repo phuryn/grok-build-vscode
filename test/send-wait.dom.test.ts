@@ -17,18 +17,27 @@ function boot(hold?: (text: string, chipIds: string[]) => string | false): Harne
     (win as any).__grokHoldRemoteSend = hold;
   } });
   opened.push(h);
-  dispatch(h.window, { type: "initialState", cwd: "/repo" });
+  dispatch(h.window, { type: "initialState", cwd: "/repo", capabilities: { remoteSteering: true } });
   dispatch(h.window, { type: "session", sessionId: "s1", models: [] });
   dispatch(h.window, { type: "setBusy", value: false });
   return h;
 }
 const strip = (h: Harness) => h.doc.getElementById("host-wait-strip");
 const pending = (h: Harness) => { const s = strip(h); return !!s && !s.hidden && s.dataset.state === "pending"; };
+const composer = (h: Harness) => h.doc.getElementById("input") as HTMLTextAreaElement;
 const sends = (h: Harness) => h.posted.filter((m) => m.type === "send");
+const optimistic = (h: Harness) => h.doc.querySelector(".msg.user[data-optimistic]");
 function type(h: Harness, text: string) {
   (h.doc.getElementById("input") as HTMLTextAreaElement).value = text;
   click(h.window, h.doc.getElementById("send-btn")!);
+  // A hand-back must not take focus; start each check with the composer blurred.
+  (h.doc.activeElement as HTMLElement | null)?.blur?.();
   return sends(h).at(-1)!;
+}
+function bind(h: Harness, id: string, messages = 0) {
+  dispatch(h.window, { type: "sessions", activeId: id, entries: [
+    { id, cwd: "/repo", displayName: id, numMessages: messages, updatedAt: 1 },
+  ], dots: {}, offset: 0, total: 1 });
 }
 function answer(h: Harness, reply = "Hello back") {
   dispatch(h.window, { type: "agentStart" });
@@ -222,6 +231,180 @@ describe("remote send wait", () => {
     expect(pending(h)).toBe(true);
     dispatch(h.window, { type: "restoreComposer", text: "a follow-up", handedBack: true });
     expect(pending(h)).toBe(false);
+  });
+
+  it("returns an interrupted send once, beside the draft, on a fresh binding", () => {
+    const h = boot();
+    bind(h, "s1");
+    const req = type(h, "Could have arrived");
+    composer(h).value = "new draft  ";
+    expect((h.window as any).__grokRecoverRemoteSend(req.submissionId, true, false, true)).toBe(true);
+    // The hand-back itself takes no focus. (A reset of an empty transcript
+    // focuses the composer when the page has focus, as it always has.)
+    expect(h.doc.activeElement).not.toBe(composer(h));
+    expect((h.window as any).__grokRecoverRemoteSend(req.submissionId, true)).toBe(false);
+    dispatch(h.window, { type: "clearMessages" });
+    bind(h, "fresh");
+    expect(pending(h)).toBe(false);
+    expect(strip(h)?.textContent).toContain("Delivery wasn’t confirmed");
+    expect(optimistic(h)).toBeNull();
+    expect(composer(h).value).toBe("new draft  \n\nCould have arrived");
+    expect(sends(h)).toHaveLength(1);
+  });
+
+  it.each([
+    ["update drain", "The cloud host is updating. Please wait for it to reconnect."],
+    ["send handler error", "Host: send failed — unavailable"],
+    ["project unavailable", "That project folder is no longer open on the desktop. Select another project to continue."],
+  ])("returns an unconfirmed send on %s", (_kind, message) => {
+    const h = boot();
+    type(h, "Still mine");
+    expect(pending(h)).toBe(true);
+    dispatch(h.window, { type: "error", text: message });
+    expect(pending(h)).toBe(false);
+    expect(strip(h)?.textContent).toContain("Delivery wasn’t confirmed");
+    expect(composer(h).value).toBe("Still mine");
+    expect(optimistic(h)).toBeNull();
+    expect(h.doc.querySelector("#send-btn.stop")).toBeNull();
+  });
+
+  it("keeps a tagged refusal in the input through a reconnect reset", () => {
+    const h = boot();
+    const req = type(h, "Rate limited");
+    composer(h).value = "keep my draft  ";
+    dispatch(h.window, { type: "error", from: "relay", submissionId: req.submissionId,
+      text: "Slow down — at most 5 messages per minute." });
+    expect(pending(h)).toBe(false);
+    expect(optimistic(h)).toBeNull();
+    expect(composer(h).value).toBe("keep my draft  \n\nRate limited");
+    dispatch(h.window, { type: "clearMessages" });
+    expect(composer(h).value).toBe("keep my draft  \n\nRate limited");
+    expect(h.doc.activeElement).not.toBe(composer(h));
+  });
+
+  it("moves an editable legacy refusal into the composer before clearMessages", () => {
+    const h = boot();
+    type(h, "Editable refusal");
+    composer(h).value = "keep  ";
+    dispatch(h.window, { type: "error", from: "relay", text: "Slow down — at most 5 messages per minute." });
+    expect(pending(h)).toBe(false);
+    expect(h.doc.querySelector(".queued-tag")?.textContent).toBe("Not sent");
+    dispatch(h.window, { type: "clearMessages" });
+    expect(h.doc.querySelector(".msg.queued")).toBeNull();
+    expect(composer(h).value).toBe("keep  \n\nEditable refusal");
+    expect(h.doc.activeElement).not.toBe(composer(h));
+  });
+
+  it("returns refused queued dispatch text on reset without posting the dispatch again", () => {
+    const h = boot();
+    const dispatchMsg = { type: "submitQueuedSend", id: "33333333-3333-4333-8333-333333333333", text: "Queued refusal" };
+    dispatch(h.window, { type: "queuedSends", items: [dispatchMsg.text] });
+    dispatch(h.window, dispatchMsg);
+    dispatch(h.window, { type: "error", from: "relay", text: "Slow down — at most 5 messages per minute." });
+    expect(h.doc.querySelector(".queued-tag")?.textContent).toBe("Not sent");
+    composer(h).value = "draft  ";
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, dispatchMsg);
+    expect(pending(h)).toBe(false);
+    expect(composer(h).value).toBe("draft  \n\nQueued refusal");
+    expect(sends(h)).toHaveLength(1);
+  });
+
+  it.each(["queueSend", "steerSend"] as const)("returns only the tagged %s refusal and keeps the real turn busy", (kind) => {
+    const h = boot();
+    if (kind === "steerSend") {
+      dispatch(h.window, { type: "commandsUpdate", commands: [], steeringOwner: "grok" });
+      dispatch(h.window, { type: "steerByDefault", value: true });
+    }
+    dispatch(h.window, { type: "agentStart" });
+    type(h, "one");
+    type(h, "two");
+    const requests = h.posted.filter(m => m.type === kind);
+    expect(requests.map(m => m.text)).toEqual(["one", "two"]);
+    expect(requests[0].submissionId).toBeTruthy();
+    expect(requests[1].submissionId).not.toBe(requests[0].submissionId);
+    dispatch(h.window, { type: "error", from: "relay", submissionId: requests[1].submissionId,
+      text: "Slow down — at most 5 messages per minute." });
+    expect(composer(h).value).toBe("two");
+    // The returned notice shows for a few seconds over the live "one" wait.
+    expect(strip(h)?.dataset.state).toBe("returned");
+    expect(h.doc.body.classList.contains("turn-busy")).toBe(true);
+    dispatch(h.window, { type: "queuedSends", items: ["one"] });
+    expect(pending(h)).toBe(false);
+    expect(h.doc.querySelector(".queued-text")?.textContent).toBe("one");
+  });
+
+  it.each(["exit", "agentError"])("returns an un-echoed send when the host reports %s", (event) => {
+    const h = boot();
+    type(h, "Keep on failure");
+    dispatch(h.window, { type: event, code: 1, text: "Process ended" });
+    expect(composer(h).value).toBe("Keep on failure");
+    expect(pending(h)).toBe(false);
+    expect(optimistic(h)).toBeNull();
+    expect(h.doc.querySelector("#send-btn.stop")).toBeNull();
+    if (event === "agentError") {
+      dispatch(h.window, { type: "restoreComposer", text: "Keep on failure" });
+      expect(composer(h).value).toBe("Keep on failure");
+    }
+  });
+
+  it.each(["exit", "agentError"])("returns an un-echoed queued contribution on %s", (event) => {
+    const h = boot();
+    dispatch(h.window, { type: "agentStart" });
+    type(h, "Keep this contribution");
+    expect(h.posted.some(m => m.type === "queueSend")).toBe(true);
+    expect(pending(h)).toBe(true);
+    dispatch(h.window, { type: event, code: 1, text: "Process ended" });
+    expect(pending(h)).toBe(false);
+    expect(composer(h).value).toBe("Keep this contribution");
+    expect(h.doc.querySelector(".msg.user.queued, #send-btn.stop")).toBeNull();
+  });
+
+  it("parks an unconfirmed queued contribution in the conversation it came from", () => {
+    const h = boot();
+    bind(h, "s1", 2);
+    dispatch(h.window, { type: "setBusy", value: true });
+    type(h, "For the first conversation");
+    expect(pending(h)).toBe(true);
+    bind(h, "s2", 2);
+    expect(pending(h)).toBe(false);
+    expect(composer(h).value).toBe("");
+    bind(h, "s1", 2);
+    expect(composer(h).value).toBe("For the first conversation");
+    expect(h.posted.filter(m => m.type === "queueSend")).toHaveLength(1);
+  });
+
+  it("takes down an attachment-only send on hand-back without adding blank lines", () => {
+    const h = boot();
+    const file = { id: "file:/repo/a.ts", path: "/repo/a.ts", relPath: "a.ts", hidden: false };
+    dispatch(h.window, { type: "chips", chips: [file] });
+    type(h, "");
+    expect(pending(h)).toBe(true);
+    expect(optimistic(h)).not.toBeNull();
+    composer(h).value = "draft  ";
+    dispatch(h.window, { type: "restoreComposer", text: "" });
+    expect(pending(h)).toBe(false);
+    expect(optimistic(h)).toBeNull();
+    expect(composer(h).value).toBe("draft  ");
+    expect(h.doc.querySelector("#send-btn.stop")).toBeNull();
+    expect(h.doc.activeElement).not.toBe(composer(h));
+  });
+
+  it("ends an unattributed host error at the confirmation deadline", () => {
+    const h = boot();
+    const timers = vi.spyOn(h.window, "setTimeout");
+    type(h, "No receipt");
+    expect(pending(h)).toBe(true);
+    dispatch(h.window, { type: "error", text: "An action failed without an identifier." });
+    expect(pending(h)).toBe(true);
+    const deadline = timers.mock.calls.find(([, delay]) => delay === 60000)?.[0];
+    expect(typeof deadline).toBe("function");
+    (deadline as () => void)();
+    expect(pending(h)).toBe(false);
+    expect(strip(h)?.textContent).toContain("Delivery wasn’t confirmed");
+    expect(composer(h).value).toBe("No receipt");
+    expect(optimistic(h)).toBeNull();
+    expect(sends(h)).toHaveLength(1);
   });
 
   it("shows the same notice once when it repeats back to back", () => {

@@ -481,12 +481,15 @@ describe.each(["desktop", "vscode", "remote"])("composer session drafts (%s)", (
   });
 
   it("does not restore text that has already been sent", () => {
-    const { doc, window, input, focus } = setup();
+    const { doc, window, input, focus, posted } = setup();
     focus("a");
     input.value = "send this";
     input.dispatchEvent(new (window as any).Event("input", { bubbles: true }));
     (doc.getElementById("send-btn") as HTMLButtonElement).click();
     expect(input.value).toBe("");
+    // The host confirms it. (An unconfirmed remote send comes back by design.)
+    const sent = posted.filter((m: any) => m.type === "send").at(-1);
+    dispatch(window, { type: "userMessage", text: "send this", chips: [], submissionId: sent?.submissionId });
     focus("b");
     focus("a");
     expect(input.value).toBe("");
@@ -559,7 +562,7 @@ describe.each(["desktop", "vscode", "remote"])("composer session drafts (%s)", (
 // machine's update vanished when the machine came back).
 describe("a send handed back while the host was away", () => {
   function boot(surface: "remote" | "desktop" = "remote") {
-    const { window, doc } = bootWebview({
+    const { window, doc, posted } = bootWebview({
       remote: surface === "remote",
       beforeScripts: (win) => { (win as any).grokDesktopShell = surface === "desktop"; },
     });
@@ -573,7 +576,7 @@ describe("a send handed back while the host was away", () => {
     };
     const handBack = (text: string, followTab = true) =>
       dispatch(window, { type: "restoreComposer", text, handedBack: true, ...(followTab ? { followTab: true } : {}) });
-    return { window, doc, input, row, bindTo, handBack };
+    return { window, doc, input, row, bindTo, handBack, posted };
   }
 
   it.each([0, 3])("stays in the composer when the host binds a fresh session (old one had %i messages)", (messages) => {
@@ -649,11 +652,13 @@ describe("a send handed back while the host was away", () => {
   });
 
   it("is spent once the text is sent", () => {
-    const { window, doc, input, row, bindTo, handBack } = boot();
+    const { window, doc, input, row, bindTo, handBack, posted } = boot();
     (window as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
     bindTo("old", [row("old", 0)]);
     handBack("Test");
     click(window, doc.getElementById("send-btn")!);
+    const sent = posted.filter((m: any) => m.type === "send").at(-1);
+    dispatch(window, { type: "userMessage", text: "Test", chips: [], submissionId: sent?.submissionId });
     input.value = "a new draft";
     bindTo("other", [row("other", 4)]);
     expect(input.value).toBe("");

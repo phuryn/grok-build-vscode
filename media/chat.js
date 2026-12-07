@@ -65,6 +65,7 @@
   const pendingPreferences = new Map();
   let sendWait = null;
   const queuedWaits = new Set();
+  let agentErrorHandBack = null;
 
   function preferenceSpec(message) {
     if (message.type === "setAutoCompact") {
@@ -765,6 +766,7 @@
     queuedSubmissionRejected: false,
     submittedQueuedSendIds: new Set(),
     queuedSubmissionId: null,
+    queuedSubmissionText: "",
     pendingSubmissionText: "",
     pendingSubmissionId: null,
     pendingSubmissionChipIds: [],
@@ -8176,6 +8178,14 @@
 
   function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false) {
     if (composerSessionId === sessionId) return;
+    if (IS_REMOTE) {
+      for (const pending of remoteSendWaits()) {
+        if (pending.composerId === composerSessionId && (!completingLoad || pending.sessionId)) {
+          recoverRemoteSend(pending, true);
+        }
+      }
+      restoreRejectedRemoteText();
+    }
     // The relay page handed a send back into a new chat with nothing to
     // restore, and now the host binds the tab to another conversation (a
     // restarted host's fresh session, or another agent's in place of the empty
@@ -11892,6 +11902,7 @@
   }
 
   function resetForNewSession() {
+    if (IS_REMOTE) restoreRejectedRemoteText();
     beginComposerLoad();
     clearWorktreeNotice();
     worktreeRecovery = undefined;
@@ -12022,6 +12033,8 @@
     state.queuedWrapEl = null;
     state.queuedSubmissionPending = false;
     state.queuedSubmissionRejected = false;
+    state.queuedSubmissionId = null;
+    state.queuedSubmissionText = "";
     state.pendingSubmissionText = "";
     state.pendingSubmissionId = null;
     state.pendingSubmissionChipIds = [];
@@ -20932,6 +20945,7 @@ ${fullText}`
   }
 
   function sendComposerText(text, visibleChips, requestedChips) {
+    agentErrorHandBack = null;
     state.busy = true;
     updateSendButton();
     state.activeAgentEl = null;
@@ -20953,15 +20967,15 @@ ${fullText}`
     if (IS_REMOTE || text) showOptimisticSend(text, visibleChips);
     // Chips are host-owned state (every mutation routes through the host and
     // comes back via postChips) — the host snapshots its own copy on send.
-    if (sendWait) sendWait.cancel();
+    if (sendWait?.submissionId) recoverRemoteSend(sendWait, true, true);
+    else if (sendWait) sendWait.cancel();
     sendWait = hostWait.begin({ label: "Sending your message", success: "Message sent.", failure: "Couldn't send your message." });
     // The wait keeps its own id: a clearMessages between send and echo (a relay
     // reattach, a CLI respawn) resets the pending-submission state below, and
     // the echo must still be able to settle the strip it belongs to. Its text
     // too, for the same reason: a hand-back after such a reset names only that.
-    sendWait.submissionId = submissionId;
-    sendWait.text = text;
-    if (IS_REMOTE) sendWait.explicitChipIds = visibleChipIds(explicitVisibleChips(visibleChips));
+    if (IS_REMOTE) trackRemoteSend(sendWait, "send", submissionId, text, visibleChips);
+    else sendWait.text = text;
     handedBackFrom = null;
     vscode.postMessage({ type: "send", text,
       ...(requestedChips ? { chips: requestedChips } : {}),
@@ -20974,6 +20988,103 @@ ${fullText}`
     renderInputHighlight();
     slashPopover.hidden = true;
     hideMention();
+  }
+
+  function remoteSendWaits() {
+    return [...(sendWait?.submissionId ? [sendWait] : []), ...queuedWaits];
+  }
+
+  function findRemoteSend(id) {
+    return id ? remoteSendWaits().find(pending => pending.submissionId === id) : undefined;
+  }
+
+  function trackRemoteSend(pending, kind, submissionId, text, chips) {
+    Object.assign(pending, { kind, submissionId, text, chips: explicitVisibleChips(chips),
+      chipIds: visibleChipIds(chips), sessionId: state.activeSessionId, composerId: composerSessionId });
+    if (hostWait.snapshot()) {
+      pending.timer = setTimeout(() => recoverRemoteSend(pending, true), 60000);
+    }
+  }
+
+  function finishRemoteSendWait(pending, success = false) {
+    clearTimeout(pending.timer);
+    if (pending === sendWait) sendWait = null;
+    else queuedWaits.delete(pending);
+    const op = pending.op || pending;
+    if (success) op.succeed();
+    else op.cancel();
+    window.__grokForgetLiveOutbound?.(pending.submissionId);
+  }
+
+  function unpaintRemoteSend(submissionId, ownsCurrentComposer = false) {
+    if (state.pendingSubmissionId !== submissionId &&
+        (state.pendingSubmissionId || !ownsCurrentComposer)) return;
+    clearOptimisticSend();
+    state.pendingSubmissionText = "";
+    state.pendingSubmissionId = null;
+    state.pendingSubmissionChipIds = [];
+    // A turn announced by the host belongs to the conversation. Only undo
+    // the busy state that the optimistic send supplied.
+    if (!liveTurnInFlight) {
+      hideGrokking();
+      state.busy = false;
+      state.busyLocked = false;
+    }
+    updateSendButton();
+  }
+
+  function restoreRemoteSendText(text, sessionId, chips, followTab = false) {
+    if (!text && !chips?.length) return;
+    handleHostMessage({ type: "restoreComposer", text, sessionId, chips, handedBack: true,
+      followTab, waitingSend: true });
+  }
+
+  function recoverRemoteSend(pending, uncertain, defer = false, carryOnBind = false) {
+    finishRemoteSendWait(pending);
+    if (pending.kind === "send") unpaintRemoteSend(pending.submissionId, pending.composerId === composerSessionId);
+    const followTab = (carryOnBind || !rememberedRemoteSession) && pending.composerId === composerSessionId;
+    const sessionId = pending.composerId === composerSessionId ? undefined : pending.composerId;
+    const restore = () => {
+      restoreRemoteSendText(pending.text, sessionId, pending.chips, followTab);
+      hostWait.showReturnedSend(uncertain
+        ? "Delivery wasn’t confirmed. Check the conversation before sending again."
+        : pending.text ? "Your unsent message is back in the input." : "Check your attachments before sending again.");
+    };
+    if (defer) setTimeout(restore, 0);
+    else restore();
+  }
+
+  function restoreRejectedRemoteText() {
+    const text = state.rejectedSubmissionText;
+    const queued = state.queuedSubmissionRejected ? state.sendQueue : [];
+    const queuedText = state.queuedSubmissionRejected ? queuedSendsText(queued) || state.queuedSubmissionText : "";
+    if (!text && !queuedText && !queued.length) return;
+    state.rejectedSubmissionText = "";
+    state.queuedSubmissionRejected = false;
+    state.queuedSubmissionText = "";
+    restoreRemoteSendText([text, queuedText].filter(Boolean).join("\n\n"),
+      undefined, queuedSendsChips(queued), !rememberedRemoteSession);
+  }
+
+  function recoverRemoteSendError(msg) {
+    const pending = findRemoteSend(msg.submissionId);
+    if (pending) {
+      recoverRemoteSend(pending, msg.from !== "relay");
+      return;
+    }
+    if (msg.submissionId || msg.from === "relay" || state.replaying) return;
+    // Older hosts report some send failures in prose. These replies can also
+    // follow other actions, so they only establish an unconfirmed delivery.
+    const kind = /: (send|queueSend|steerSend) failed — /.exec(msg.text)?.[1];
+    const unavailable = msg.code === "interrupted-send" ||
+      msg.text === "The cloud host is updating. Please wait for it to reconnect." ||
+      msg.text === "That project folder is no longer open on the desktop. Select another project to continue.";
+    for (const waiting of remoteSendWaits()) {
+      if (unavailable || kind === waiting.kind || (msg.code === SESSION_SUPERSEDED_CODE &&
+          (!msg.resumeFailed?.id || msg.resumeFailed.id === waiting.sessionId))) {
+        recoverRemoteSend(waiting, true);
+      }
+    }
   }
 
   if (IS_REMOTE) {
@@ -20990,21 +21101,15 @@ ${fullText}`
       return true;
     };
     window.__grokUnpaintRemoteSend = (submissionId) => {
-      let chipIds;
-      if (sendWait && sendWait.submissionId === submissionId) {
-        chipIds = sendWait.explicitChipIds;
-        sendWait.cancel();
-        sendWait = null;
-      }
-      if (state.pendingSubmissionId !== submissionId) return chipIds;
-      clearOptimisticSend();
-      hideGrokking();
-      state.pendingSubmissionText = "";
-      state.pendingSubmissionId = null;
-      state.pendingSubmissionChipIds = [];
-      if (!state.busyLocked) state.busy = false;
-      updateSendButton();
-      return chipIds;
+      const pending = findRemoteSend(submissionId);
+      if (pending) finishRemoteSendWait(pending);
+      unpaintRemoteSend(submissionId, !!pending && pending.composerId === composerSessionId);
+      return pending && visibleChipIds(pending.chips);
+    };
+    window.__grokRecoverRemoteSend = (submissionId, uncertain, defer, carryOnBind) => {
+      const entries = submissionId ? remoteSendWaits().filter(pending => pending.submissionId === submissionId) : remoteSendWaits();
+      for (const pending of entries) recoverRemoteSend(pending, uncertain, defer, carryOnBind);
+      return entries.length > 0;
     };
   }
 
@@ -21687,6 +21792,10 @@ ${fullText}`
     }
     const t = (text || "").trim();
     if (!t) return;
+    if (IS_REMOTE) {
+      sendComposerText(t, state.chips.filter(c => !c.hidden), undefined);
+      return;
+    }
     state.busy = true;
     updateSendButton();
     state.activeAgentEl = null;
@@ -21695,15 +21804,9 @@ ${fullText}`
     state.activeThoughtHdrEl = null;
     state.thoughtStartTime = null;
     state.activeToolGroupEl = null;
-    let submissionId;
-    if (IS_REMOTE) {
-      submissionId = newRemoteTabToken();
-      state.pendingSubmissionId = submissionId;
-      state.pendingSubmissionChipIds = [];
-    }
     state.pendingSubmissionText = t;
     showOptimisticSend(t, []);
-    vscode.postMessage({ type: "send", text: t, ...(submissionId ? { submissionId } : {}) });
+    vscode.postMessage({ type: "send", text: t });
   }
 
   // ---------- queued sends (#37) ----------
@@ -21723,20 +21826,15 @@ ${fullText}`
   function queueOutgoing(text, chips) {
     if (composerClosed()) return;
     const attachments = Array.isArray(chips) ? chips : explicitVisibleChips(state.chips);
-    if (hostWait.snapshot()) {
-      queuedWaits.add({ text, chipIds: visibleChipIds(attachments), sessionId: state.activeSessionId,
-        op: hostWait.begin({ label: "Sending your message", success: "Message queued.", failure: "Couldn't send your message." }) });
+    const steer = state.steerByDefault && state.steerSupported && steerableProvider() && state.busy && !state.busyLocked;
+    const msg = { type: steer ? "steerSend" : "queueSend", text };
+    if (steer ? attachments.length : state.hostCaps?.queueSendChips) msg.chips = attachments;
+    if (IS_REMOTE && hostWait.snapshot()) {
+      msg.submissionId = newRemoteTabToken();
+      const pending = { op: hostWait.begin({ label: "Sending your message", success: "Message queued.", failure: "Couldn't send your message." }) };
+      trackRemoteSend(pending, msg.type, msg.submissionId, text, attachments);
+      queuedWaits.add(pending);
     }
-    if (
-      state.steerByDefault && state.steerSupported && steerableProvider() && state.busy && !state.busyLocked
-    ) {
-      const msg = { type: "steerSend", text };
-      if (attachments.length) msg.chips = attachments;
-      vscode.postMessage(msg);
-      return;
-    }
-    const msg = { type: "queueSend", text };
-    if (state.hostCaps && state.hostCaps.queueSendChips) msg.chips = attachments;
     vscode.postMessage(msg);
   }
 
@@ -21815,6 +21913,8 @@ ${fullText}`
         state.rejectedSubmissionText = "";
         renderQueuedBlocks();
       } else {
+        state.queuedSubmissionRejected = false;
+        state.queuedSubmissionText = "";
         vscode.postMessage({ type: "clearQueuedSends", restore: true });
       }
       input.value = input.value.trim() ? text + "\n\n" + input.value : text;
@@ -21832,6 +21932,8 @@ ${fullText}`
         state.rejectedSubmissionText = "";
         renderQueuedBlocks();
       } else {
+        state.queuedSubmissionRejected = false;
+        state.queuedSubmissionText = "";
         vscode.postMessage({ type: "clearQueuedSends" });
       }
     };
@@ -23500,6 +23602,23 @@ ${fullText}`
         break;
       case "restoreComposer": {
         const returningWaitingSend = IS_REMOTE && msg.waitingSend;
+        if (IS_REMOTE && !returningWaitingSend && !msg.draft) {
+          const pending = msg.submissionId ? findRemoteSend(msg.submissionId) : remoteSendWaits().find(item =>
+            msg.text === item.text && (!msg.sessionId || msg.sessionId === item.sessionId));
+          if (pending) {
+            finishRemoteSendWait(pending);
+            if (pending.kind === "send") unpaintRemoteSend(pending.submissionId, pending.composerId === composerSessionId);
+            msg = { ...msg, handedBack: true, followTab: msg.followTab || !rememberedRemoteSession,
+              chips: msg.chips || pending.chips };
+          } else if (agentErrorHandBack && Date.now() <= agentErrorHandBack.until &&
+              msg.text === agentErrorHandBack.text &&
+              (!msg.sessionId || msg.sessionId === agentErrorHandBack.sessionId)) {
+            // Some preflight errors are followed by the host's own restore.
+            // The first frame already returned the text, so accept only chips.
+            agentErrorHandBack = null;
+            msg = { ...msg, text: "", handedBack: true };
+          }
+        }
         // The renderer's navigation gesture can precede the host's focus move.
         // Keep a reply for the old conversation with that conversation's draft.
         if (!editorChat && msg.sessionId && composerSessionId && msg.sessionId !== composerSessionId) {
@@ -23526,15 +23645,7 @@ ${fullText}`
           // "Sending…" line (owner-hit 2026-12-06 17:20).
           if (!state.busyLocked) state.busy = false;
         }
-        // The strip outlives a reset of the fields above (see sendOrStop), so a
-        // send handed back after a reconnect still ends its "Sending…" line here
-        // instead of counting "so far" for good. A queued send's line too.
-        if (!returningWaitingSend && !msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
-        if (!returningWaitingSend && !msg.draft) {
-          for (const pending of queuedWaits) {
-            if (pending.text === msg.text) { pending.op.cancel(); queuedWaits.delete(pending); }
-          }
-        }
+        if (!IS_REMOTE && !msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
         // The relay page's hand-back from a tab with no conversation to restore:
         // see switchComposerDraft for what the mark is for.
         if (msg.followTab) handedBackFrom = composerSessionId;
@@ -23546,7 +23657,9 @@ ${fullText}`
         const existing = msg.handedBack ? input.value : input.value.trim();
         // A parked draft (`draft`) is skipped only when the composer already
         // holds it; anything else typed during the load is kept beside it.
-        if (!msg.draft || !input.value.includes(msg.text || "")) input.value = existing ? existing + "\n\n" + (msg.text || "") : (msg.text || "");
+        if ((!msg.handedBack || msg.text) && (!msg.draft || !input.value.includes(msg.text || ""))) {
+          input.value = existing ? existing + "\n\n" + (msg.text || "") : (msg.text || "");
+        }
         if (msg.chips) {
           const merged = new Map(composerRestoredChips.map((chip) => [chip.id, chip]));
           for (const chip of msg.chips) merged.set(chip.id, chip);
@@ -24007,15 +24120,20 @@ ${fullText}`
       case "userMessage":
         // The host's echo of our own submission is its acknowledgement, whatever
         // a reset in between did to the pending-submission fields.
-        if (sendWait && msg.submissionId && msg.submissionId === sendWait.submissionId) {
-          sendWait.succeed();
-          sendWait = null;
-        }
-        for (const pending of queuedWaits) {
-          if (pending.sessionId === state.activeSessionId && msg.text === pending.text && sameChipIds(msg.chips, pending.chipIds)) {
-            pending.op.success = "Message sent.";
-            pending.op.succeed();
-            queuedWaits.delete(pending);
+        if (IS_REMOTE && sendWait && !msg.steer && (msg.submissionId
+          ? msg.submissionId === sendWait.submissionId
+          : msg.text === sendWait.text && sameChipIds(msg.chips, sendWait.chipIds))) {
+          finishRemoteSendWait(sendWait, true);
+        } else {
+          const kind = msg.steer ? "steerSend" : "queueSend";
+          for (const pending of queuedWaits) {
+            if (pending.kind === kind && pending.sessionId === state.activeSessionId &&
+                (msg.submissionId ? msg.submissionId === pending.submissionId
+                  : msg.text === pending.text && sameChipIds(msg.chips, pending.chipIds))) {
+              pending.op.success = "Message sent.";
+              finishRemoteSendWait(pending, true);
+              break;
+            }
           }
         }
         // Live send, including a buffer rebuild inside historyReplay. A prior
@@ -24032,12 +24150,11 @@ ${fullText}`
             : msg.text === state.pendingSubmissionText &&
               sameChipIds(msg.chips, state.pendingSubmissionChipIds))
         )) {
-          if (sendWait) { sendWait.succeed(); sendWait = null; }
+          if (!IS_REMOTE && sendWait) { sendWait.succeed(); sendWait = null; }
           clearOptimisticSend();
           state.pendingSubmissionText = "";
           state.pendingSubmissionId = null;
           state.pendingSubmissionChipIds = [];
-          state.rejectedSubmissionText = "";
           renderQueuedBlocks();
         }
         // A steer/interjection is part of the already-running turn: it renders
@@ -24690,6 +24807,10 @@ ${fullText}`
         break;
       }
       case "agentError":
+        if (IS_REMOTE && !state.replaying) {
+          if (sendWait) agentErrorHandBack = { text: sendWait.text, sessionId: sendWait.sessionId, until: Date.now() + 5000 };
+          for (const pending of remoteSendWaits()) recoverRemoteSend(pending, true);
+        }
         stopProcessingCue();
         hideGrokking(); // turn ended (possibly before any content)
         hideThinkingIndicator();
@@ -24721,6 +24842,9 @@ ${fullText}`
         speakCompletedTurn();
         break;
       case "exit":
+        if (IS_REMOTE && !state.replaying) {
+          for (const pending of remoteSendWaits()) recoverRemoteSend(pending, true);
+        }
         state.turnForkSessionId = null;
         document.body.classList.remove("turn-fork-supported");
         if (state.modelCatalogPending) setModelCatalogPending(false);
@@ -24755,7 +24879,7 @@ ${fullText}`
         // fixes the surface where the loss was actually reported and where a
         // phone has nothing else to fall back on.
         if (IS_REMOTE && state.sendQueue.length) {
-          state.rejectedSubmissionText = queuedSendsText(state.sendQueue);
+          state.rejectedSubmissionText = [state.rejectedSubmissionText, queuedSendsText(state.sendQueue)].filter(Boolean).join("\n\n");
           state.sendQueue = [];
           renderQueuedBlocks();
         }
@@ -24771,16 +24895,19 @@ ${fullText}`
         // re-focus like everything else, so queued blocks survive session swaps.
         // Prefer additive `queued` (text + chips); `items` is the text-only fallback.
         state.sendQueue = normalizeQueuedSends(msg);
+        const remaining = state.sendQueue.slice();
         for (const pending of queuedWaits) {
-          if (pending.sessionId === state.activeSessionId && state.sendQueue.some((entry) =>
-            entry.text === pending.text && sameChipIds(entry.chips, pending.chipIds))) {
-            pending.op.succeed();
-            queuedWaits.delete(pending);
+          if (pending.sessionId !== state.activeSessionId) continue;
+          const at = remaining.findIndex(entry => entry.text === pending.text && sameChipIds(entry.chips, pending.chipIds));
+          if (at >= 0) {
+            remaining.splice(at, 1);
+            finishRemoteSendWait(pending, true);
           }
         }
         if (!state.sendQueue.length) {
           state.queuedSubmissionPending = false;
           state.queuedSubmissionRejected = false;
+          state.queuedSubmissionText = "";
         }
         // A send the host QUEUED never produces the `userMessage` echo that
         // normally retires the optimistic placeholder, so the same text was left
@@ -24795,10 +24922,13 @@ ${fullText}`
         // A queued send is answered: the queue snapshot is the host's reply to
         // it, as it already is for queuedWaits and the placeholder below. Its
         // later echo can carry merged text or a different implicit chip.
-        if (sendWait && state.pendingSubmissionText && queueHoldsContribution(state.sendQueue, state.pendingSubmissionText)) {
+        if (IS_REMOTE && sendWait && sendWait.sessionId === state.activeSessionId &&
+            (sendWait.text ? queueHoldsContribution(remaining, sendWait.text) :
+              sendWait.chipIds.length && remaining.some(entry => sameChipIds(entry.chips, sendWait.chipIds)))) {
           sendWait.success = "Message queued.";
-          sendWait.succeed();
-          sendWait = null;
+          finishRemoteSendWait(sendWait, true);
+          clearOptimisticSend();
+          if (!liveTurnInFlight) hideGrokking();
         }
         if (state.optimisticSendEl && state.pendingSubmissionText) {
           if (queueHoldsContribution(state.sendQueue, state.pendingSubmissionText)) {
@@ -24835,6 +24965,7 @@ ${fullText}`
           state.queuedSubmissionPending = true;
           state.queuedSubmissionRejected = false;
           state.queuedSubmissionId = msg.id;
+          state.queuedSubmissionText = msg.text;
           renderQueuedBlocks();
           if (vscode.postMessage({ type: "send", text: msg.text.trim(), queuedSendId: msg.id }) === false) {
             state.submittedQueuedSendIds.delete(msg.id);
@@ -24967,6 +25098,7 @@ ${fullText}`
           }
         break;
       case "error":
+        if (IS_REMOTE) recoverRemoteSendError(msg);
         if (state.modelCatalogPending) setModelCatalogPending(false);
         // The host refused to restore a specific conversation, and named it.
         // Keeping that id meant the next reload asked for the same dead
@@ -25026,45 +25158,26 @@ ${fullText}`
         // would be worse.
         if (state.railTransition) abortRailTransition();
         endContinuationCarry();
-        if (state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {
+        if (!msg.submissionId && state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {
           state.queuedSubmissionPending = false;
           state.queuedSubmissionRejected = true;
-          if (state.queuedSubmissionId) state.submittedQueuedSendIds.delete(state.queuedSubmissionId);
+          // A reset may hand this text back. A snapshot of the same dispatch
+          // must not submit it again while the person reviews that draft.
           state.queuedSubmissionId = null;
           renderQueuedBlocks();
         } else if (
           state.pendingSubmissionId &&
-          isRelaySendRejection(msg.text)
+          isRelaySendRejection(msg.text) &&
+          (!msg.submissionId || msg.submissionId === state.pendingSubmissionId)
         ) {
-          // Rejected by the relay (quota/rate cap): the message was never
-          // sent, so the optimistic bubble must go — the "Not sent" recovery
-          // block below is the honest representation.
-          if (sendWait) {
-            sendWait.fail(msg.text, () => {
-              // The existing recovery UI owns the authored text and delivery.
-              const text = state.rejectedSubmissionText;
-              if (!text) return;
-              if (input.value.trim()) {
-                // Existing composer work is never replaced to perform a retry.
-                input.focus();
-                return;
-              }
-              state.rejectedSubmissionText = "";
-              renderQueuedBlocks();
-              input.value = text;
-              sendOrStop();
-            });
-          }
-          clearOptimisticSend();
-          hideGrokking();
-          state.rejectedSubmissionText = state.pendingSubmissionText;
-          state.pendingSubmissionText = "";
-          state.pendingSubmissionId = null;
-          state.pendingSubmissionChipIds = [];
-          state.busy = false;
-          state.busyLocked = false;
+          // Keep the editable recovery block for a legacy refusal with no
+          // tracked send. Move it into the draft before a reset clears it.
+          const text = state.pendingSubmissionText;
+          if (sendWait) finishRemoteSendWait(sendWait);
+          unpaintRemoteSend(state.pendingSubmissionId);
+          if (msg.submissionId) restoreRemoteSendText(text, undefined, [], !rememberedRemoteSession);
+          else state.rejectedSubmissionText = [state.rejectedSubmissionText, text].filter(Boolean).join("\n\n");
           renderQueuedBlocks();
-          updateSendButton();
         }
         addError(msg.text, msg.code);
         break;
