@@ -46,12 +46,12 @@
   const PROVIDER_ACTIONS = {
     // `fork`: "Continue in a new chat" has something that works. Only Grok's
     // CLI forks a conversation, and its worktree destination is Grok's too.
-    grok: { label: "Grok", deleteHistory: true, compact: true, clientMcp: true, fork: true },
-    codex: { label: "Codex", deleteHistory: true, compact: true, clientMcp: true, fork: false },
-    claude: { label: "Claude", deleteHistory: true, compact: true, clientMcp: true, fork: false },
-    muse: { label: "Muse Code", deleteHistory: false, compact: false, clientMcp: false, fork: false },
-    agy: { label: "Antigravity", deleteHistory: false, compact: false, clientMcp: false, fork: false },
-    deepseek: { label: "DeepSeek", deleteHistory: false, compact: false, clientMcp: false, fork: false },
+    grok: { label: "Grok", deleteHistory: true, compact: true, clientMcp: true, fork: true, agentMessaging: true },
+    codex: { label: "Codex", deleteHistory: true, compact: true, clientMcp: true, fork: false, agentMessaging: true },
+    claude: { label: "Claude", deleteHistory: true, compact: true, clientMcp: true, fork: false, agentMessaging: true },
+    muse: { label: "Muse Code", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: false },
+    agy: { label: "Antigravity", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
+    deepseek: { label: "DeepSeek", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
   };
   function providerSupports(provider, action) {
     return Object.hasOwn(PROVIDER_ACTIONS, provider || "grok")
@@ -2133,20 +2133,77 @@
    * splits on it and builds text nodes plus a single control, so tip text
    * never reaches innerHTML.
    */
+  const WELCOME_TIP_PROVIDER_LABELS = {
+    grok: "Grok",
+    codex: "Codex",
+    claude: "Claude Code",
+    agy: "Antigravity",
+    deepseek: "DeepSeek",
+    muse: "Muse Code",
+  };
+  const WELCOME_TIP_PROVIDER_ORDER = ["grok", "codex", "claude", "agy", "deepseek", "muse"];
+
+  function unconnectedProviderNames(list) {
+    if (!Array.isArray(list) || !list.length) return [];
+    const seen = new Set();
+    const names = [];
+    for (const item of list) {
+      if (typeof item !== "string" || !item) continue;
+      const name = WELCOME_TIP_PROVIDER_LABELS[item] || item;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      names.push(name);
+    }
+    return names;
+  }
+
   const WELCOME_TIPS = [
     {
       id: "providers",
-      copy: l10n("Grok isn’t your only agent. {Connect Codex or Claude Code} and pick one per conversation."),
+      copy: l10n("AFK Pilot works with more agents. {Connect another agent} and pick one per conversation."),
+      copyWhen: (f) => {
+        const names = unconnectedProviderNames(f.unconnectedProviders);
+        if (names.length === 1) {
+          return l10n("AFK Pilot works with more agents. {Connect {0}} and pick one per conversation.", names[0]);
+        }
+        if (names.length === 2) {
+          return l10n("AFK Pilot works with more agents. {Connect {0} or {1}} and pick one per conversation.", names[0], names[1]);
+        }
+        if (names.length === 3) {
+          return l10n("AFK Pilot works with more agents. {Connect {0}, {1} or {2}} and pick one per conversation.", names[0], names[1], names[2]);
+        }
+        if (names.length >= 4) {
+          return l10n("AFK Pilot works with more agents. {Connect {0}, {1}, {2} and more} and pick one per conversation.", names[0], names[1], names[2]);
+        }
+        return undefined;
+      },
       target: "settings:providers",
       // Was requiresLocalSurface, on the rule that a remote may not sign an
       // agent in. It can since 3.19.x, and on a cloud machine this is the
       // only surface there is (owner asked why it never appears, 2026-08-31).
       requiresLocalSurface: false,
       remoteNeedsSignIn: true,
-      // Not "fewer than all three": the moment a SECOND agent exists the user
-      // has discovered that agents are interchangeable here, which is the only
-      // thing this tip was ever teaching.
-      eligible: (f) => !f.altAgentConnected,
+      eligible: (f) => f.unconnectedProviders.length > 0,
+    },
+    {
+      id: "agentMessaging",
+      copy: l10n("Your agents can message each other across live conversations. {Ask yours to contact another conversation by its name.}"),
+      // Only mention other machines when the host is linked for Remote control
+      // (or when reading remotely, which implies a linked host).
+      copyWhen: (f) => (f.remoteLinked === true || f.isRemote
+        ? l10n("Your agents can message each other across agents and machines. {Ask yours to contact another conversation by its name.}")
+        : undefined),
+      target: null,
+      requiresLocalSurface: false,
+      // Muse Code can receive messages but cannot send them (src/agent-tools.ts).
+      eligible: (f) => f.agentMessagingSupported,
+    },
+    {
+      id: "continueWithAgent",
+      copy: l10n("Want to switch agents mid-chat? {Pick another agent’s model in the model picker} to continue the conversation there."),
+      target: null,
+      requiresLocalSurface: false,
+      eligible: (f) => f.connectedProviderCount >= 2 && f.providerContinuation,
     },
     {
       id: "routines",
@@ -2154,23 +2211,6 @@
       target: "settings:routines",
       requiresLocalSurface: false,
       eligible: (f) => f.routineCount === 0,
-    },
-    {
-      id: "connectors",
-      copy: l10n("Give your agent your tools. {Connect Notion, Linear or GitHub} and it can read and write them."),
-      target: "settings:connectors",
-      // Was requiresLocalSurface, on the rule that connecting an app needed
-      // has not since 4.1.9 shipped connector sign-in from a phone, and on a
-      // cloud machine that flag means nobody ever sees this rather than
-      // "desk users see it" -- there is no desk user there. Exactly the
-      // correction the providers tip above records for itself.
-      requiresLocalSurface: false,
-      // Gated on the capability this tip's own destination is gated on: the
-      // Settings page hides its Connectors category unless the host advertises
-      // `mcpSettings`, so without this the link could land on a page that is
-      // not there.
-      remoteNeedsMcpSettings: true,
-      eligible: (f) => f.connectorCount === 0,
     },
     {
       id: "remote",
@@ -2211,11 +2251,29 @@
       eligible: () => true,
     },
     {
+      id: "worktreesEnable",
+      copy: l10n("Give a risky task its own branch: {turn on worktrees}, and your checkout stays untouched."),
+      target: "settings:general#worktreesEnabled",
+      requiresLocalSurface: true,
+      eligible: (f) => f.appPurpose === "coding" && f.canEnableWorktree && !f.canChooseWorktree,
+    },
+    {
       id: "worktrees",
       copy: l10n("Trying something risky? {Start it in a worktree} — your checkout stays untouched."),
       target: "worktree",
       requiresLocalSurface: true,
       eligible: (f) => f.appPurpose === "coding" && f.canChooseWorktree,
+    },
+    {
+      id: "splitView",
+      copy: l10n("Two conversations at once: {Ctrl-click one in Projects} (or choose Open to the side) to open it beside this one."),
+      copyWhen: (f) => (f.isMac
+        ? l10n("Two conversations at once: {Cmd-click one in Projects} (or choose Open to the side) to open it beside this one.")
+        : undefined),
+      target: null,
+      requiresLocalSurface: false,
+      // VS Code and the desktop app since 4.17.17, a computer browser since 4.17.18; never a touch screen.
+      eligible: (f) => (!f.isRemote || f.canSplitView) && !f.coarsePointer,
     },
     {
       id: "dragShift",
@@ -2288,14 +2346,20 @@
     const known = {
       appPurpose: f.appPurpose === "coding" ? "coding" : "knowledge",
       isRemote: !!f.isRemote,
-      altAgentConnected: !!f.altAgentConnected,
+      unconnectedProviders: Array.isArray(f.unconnectedProviders)
+        ? f.unconnectedProviders.filter((id) => typeof id === "string" && id)
+        : [],
+      connectedProviderCount: typeof f.connectedProviderCount === "number" ? f.connectedProviderCount : 0,
+      providerContinuation: f.providerContinuation !== false,
+      agentMessagingSupported: f.agentMessagingSupported !== false,
       routineCount: typeof f.routineCount === "number" ? f.routineCount : -1,
-      connectorCount: typeof f.connectorCount === "number" ? f.connectorCount : -1,
       readRepliesAloud: !!f.readRepliesAloud,
       voiceConfigured: !!f.voiceConfigured,
       canChooseWorktree: f.canChooseWorktree === true,
+      canEnableWorktree: f.canEnableWorktree === true,
+      canSplitView: f.canSplitView === true,
+      isMac: !!f.isMac,
       remoteCanConnectAgents: !!f.remoteCanConnectAgents,
-      mcpSettings: !!f.mcpSettings,
       remoteLinked: f.remoteLinked === true ? true : f.remoteLinked === false ? false : null,
       coarsePointer: !!f.coarsePointer,
       desktopShell: !!f.desktopShell,
@@ -2308,10 +2372,8 @@
       // same dead end requiresLocalSurface prevents — but decided by what
       // the host advertises rather than by where the reader is standing.
       if (known.isRemote && tip.remoteNeedsSignIn && !known.remoteCanConnectAgents) return false;
-      if (known.isRemote && tip.remoteNeedsMcpSettings && !known.mcpSettings) return false;
       // -1 is "the host never told us" — see the doc comment.
       if (tip.id === "routines" && known.routineCount < 0) return false;
-      if (tip.id === "connectors" && (known.connectorCount < 0 || f.clientMcp === false)) return false;
       return tip.eligible(known);
     });
   }
@@ -2331,6 +2393,49 @@
       action: text.slice(open + 1, close),
       after: text.slice(close + 1),
     };
+  }
+
+  /**
+   * One-time end-to-end encryption announcement for the empty chat (not a tip).
+   * Hard expiry on 2027-01-01 (local date) — delete this notice, its CSS, and
+   * its dismissal handling in the first release of 2027.
+   */
+  const E2E_NOTICE_ID = "e2eNotice2026";
+
+  /** True before 2027-01-01 (local date). Delete in the first release of 2027. */
+  function isBeforeE2eNoticeExpiry(now) {
+    const d = now instanceof Date ? now : new Date();
+    if (Number.isNaN(d.getTime())) return false;
+    return d.getFullYear() < 2027;
+  }
+
+  /**
+   * Whether the empty-chat E2E encryption notice should appear on this surface.
+   *
+   * - Never on or after 2027-01-01 (local date).
+   * - Never once permanently dismissed on this surface.
+   * - On a remote browser/phone (or cloud host): only when this connection is
+   *   actually encrypted AND the header's Encrypted indicator is hidden (e.g.
+   *   mobile width). Never where the header already displays it.
+   * - On VS Code / desktop app (neither shows a header Encrypted indicator):
+   *   show once the host's persisted dismissal list has arrived (`hostReady`).
+   */
+  function shouldShowE2eNotice(facts) {
+    const f = facts || {};
+    if (!isBeforeE2eNoticeExpiry(f.now)) return false;
+    if (f.dismissed === true) return false;
+    if (f.isRemote || f.isCloud) {
+      return f.remoteEncrypted === true && f.headerIndicatorHidden === true;
+    }
+    return f.hostReady !== false;
+  }
+
+  function e2eNoticeCopy(facts) {
+    const f = facts || {};
+    if (f.isRemote || f.isCloud) {
+      return l10n("Your messages are end-to-end encrypted when using Remote control — look for the lock and Encrypted on wider screens.");
+    }
+    return l10n("Your messages are end-to-end encrypted when using Remote control — look for the lock and Encrypted in the chat header.");
   }
 
   /* ------------------------------------------------- Add project */
@@ -3311,7 +3416,7 @@
     return n === 1 ? "Changed 1 file" : `Changed ${n.toLocaleString("en-US")} files`;
   }
 
-  const api = { WELCOME_TIPS, welcomeTipById, welcomeTipsFor, welcomeTipCopy, splitWelcomeTipCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
+  const api = { WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
 
   Object.assign(api, { PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, l10n, l10nKey, l10nSource, l10nHostDialog });
 

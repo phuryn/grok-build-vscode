@@ -312,6 +312,8 @@ export interface WorktreeParentRef {
   /** The CLI's GIT root — NOT the VS Code workspace folder. May be absent on
    *  records written before the field existed. */
   sourceGitRoot?: string;
+  /** True for AFK Pilot-managed worktrees (`managedWorktreeId` present). */
+  managed?: boolean;
 }
 
 /**

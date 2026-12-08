@@ -20,6 +20,7 @@ import { fileTreePanelBootSource } from "../src/desktop/file-tree-panel";
 // @ts-expect-error Plain-JS webview module intentionally has no TS build step.
 import {
   changeCountLabel,
+  changesBranchAction,
   changesBranchLine,
   changesCommitOnlyAction,
   changeTotalLabel,
@@ -220,6 +221,21 @@ describe("the branch line", () => {
   it("has something to say when HEAD is not on a branch", () => {
     expect(changesBranchLine(snap({ detached: true, branch: null })))
       .toEqual({ branch: "Detached HEAD", note: "Not on a branch" });
+  });
+
+  it("matches the branch agent action to whether the branch exists on the remote", () => {
+    expect(changesBranchAction(snap({ hasUpstream: true }))).toMatchObject({
+      kind: "pull",
+      label: "Ask agent to pull",
+    });
+    expect(changesBranchAction(snap({ hasUpstream: false, unborn: false }))).toMatchObject({
+      kind: "push",
+      label: "Ask agent to push branch",
+      message: "Push this branch to the remote and set its upstream.",
+    });
+    expect(changesBranchAction(snap({ hasUpstream: false, unborn: true }))).toBeNull();
+    expect(changesBranchAction(snap({ hasRemote: false, hasUpstream: false }))).toBeNull();
+    expect(changesBranchAction(snap({ detached: true, branch: null }))).toBeNull();
   });
 });
 
@@ -968,6 +984,44 @@ describe("Origin conflict", () => {
     await h.open();
     expect(h.q(".gfp-changes-ask-pull")).toBeNull();
     expect(askAgent).not.toHaveBeenCalled();
+    h.panel.destroy();
+  });
+
+  it("wraps long worktree branch names and puts a secondary push-branch button on its own row when not on remote yet", async () => {
+    const askAgent = vi.fn();
+    const branch = "afk/hey-what-is-this-solution-about";
+    const h = harness({
+      snapshot: snap({ branch, hasRemote: true, hasUpstream: false, unborn: false }),
+      askAgent,
+    });
+    await h.open();
+    const head = h.q(".gfp-changes-branch-head")!;
+    const nameEl = h.q(".gfp-changes-branch-name")!;
+    const noteEl = h.q(".gfp-changes-branch-note")!;
+    const actionsRow = h.q(".gfp-changes-branch-actions")!;
+    const btn = h.q(".gfp-changes-ask-push") as HTMLButtonElement;
+    expect(head.contains(nameEl)).toBe(true);
+    expect(head.contains(noteEl)).toBe(true);
+    expect(head.contains(btn)).toBe(false);
+    expect(actionsRow.contains(btn)).toBe(true);
+    expect(nameEl.textContent).toBe(branch);
+    expect(nameEl.querySelectorAll("wbr").length).toBeGreaterThanOrEqual(6);
+    expect(noteEl.textContent).toBe("Not on the remote yet");
+    expect(btn.classList.contains("gfp-changes-secondary")).toBe(true);
+    expect(btn.textContent).toBe("Ask agent to push branch");
+    expect(h.q(".gfp-changes-ask-pull")).toBeNull();
+    btn.click();
+    expect(askAgent).toHaveBeenCalledWith("Push this branch to the remote and set its upstream.");
+    h.panel.destroy();
+  });
+
+  it("uses the secondary button primitive on its own row for Ask agent to pull too", async () => {
+    const h = harness({ snapshot: snap({ hasUpstream: true, behind: 2 }), askAgent: vi.fn() });
+    await h.open();
+    const btn = h.q(".gfp-changes-ask-pull")!;
+    expect(btn.classList.contains("gfp-changes-secondary")).toBe(true);
+    expect(h.q(".gfp-changes-branch-actions")!.contains(btn)).toBe(true);
+    expect(h.q(".gfp-changes-branch-head")!.contains(btn)).toBe(false);
     h.panel.destroy();
   });
 });

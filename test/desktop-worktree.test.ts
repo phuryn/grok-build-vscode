@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { INTERNAL_PROVIDERS } from "../src/acp-backend";
 import { GrokSidebar } from "../src/sidebar";
+import { ManagedWorktrees } from "../src/managed-worktrees";
 import { Session } from "../src/session";
 import { pathsEqual } from "../src/worktree";
 import { saveWorktreeTranscript } from "../src/provider-continuation";
@@ -11,6 +12,7 @@ import { publishWorktreeWindowHandoff, takeWorktreeWindowHandoff } from "../src/
 
 const scratch: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const dir of scratch.splice(0)) await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -38,6 +40,7 @@ async function desktop() {
     focused: source, pool: new Set([source]), pendingAttach: new Set(), editorChats: new Set(),
     workspaceRoot: () => project, openWorkspaceFolders: () => [project],
     desktopWorktreeCreates: new WeakMap(), desktopWorktreePreviews: new WeakMap(), desktopWorktreeMissing: new WeakMap(),
+    desktopWorktreeOptionsShown: new WeakSet(),
     worktreeCache: [],
     managedWorktrees: { create: vi.fn(async () => worktree), remove: vi.fn(async () => {}), hasCheckout: vi.fn(async () => false),
       canRecreate: vi.fn(async () => true), recreate: vi.fn() },
@@ -382,5 +385,106 @@ describe("VS Code managed worktree routing", () => {
     await sidebar.openSessionReserved("history-id", project);
     expect(open).toHaveBeenCalledOnce();
     expect(messages.at(-1)).toMatchObject({ state: "missing", sessionId: "history-id", canRecreate: true });
+  });
+
+  it("groups a VS Code managed worktree window under its parent project with the Your IDE badge and never as a separate project", async () => {
+    const dir = await fs.mkdtemp(path.join(process.cwd(), ".vscode-worktree-projects-"));
+    scratch.push(dir);
+    vi.stubEnv("GROK_HOME", path.join(dir, "grok-home"));
+    const parent = path.join(dir, "GitHub", "accredia");
+    const clone = path.join(dir, "other", "accredia-clone");
+    const wtRoot = path.join(dir, "managed-worktrees");
+    const wtId = "a".repeat(32);
+    const wtCwd = path.join(wtRoot, wtId, "accredia");
+    const commonDir = path.join(parent, ".git");
+    const adminDir = path.join(commonDir, "worktrees", "accredia-wt");
+    await fs.mkdir(adminDir, { recursive: true });
+    await fs.mkdir(path.join(clone, ".git"), { recursive: true });
+    await fs.mkdir(wtCwd, { recursive: true });
+    await fs.writeFile(path.join(wtCwd, ".git"), `gitdir: ${adminDir}\n`);
+    await fs.writeFile(path.join(adminDir, "gitdir"), `${path.join(wtCwd, ".git")}\n`);
+    await fs.writeFile(path.join(adminDir, "afk-pilot-owner"), wtId);
+    await fs.writeFile(path.join(wtRoot, wtId, "worktree.json"), JSON.stringify({
+      sourceRepo: parent, commonDir, branch: "afk/hello",
+    }));
+
+    const sidebar = Object.create(GrokSidebar.prototype) as any;
+    const posted: HostMsg[] = [];
+    const focused = new Session();
+    focused.cwd = wtCwd;
+    const overrides = {
+      "wt-session": {
+        provider: "grok",
+        worktreePath: wtCwd,
+        managedWorktreeId: wtId,
+        managedWorktreeProject: parent,
+        sourceGitRoot: parent,
+      },
+    };
+    const data = new Map<string, unknown>([
+      ["grok.sessionMeta", overrides],
+      ["grok.extraProjectFolders", [clone]],
+    ]);
+    Object.assign(sidebar, {
+      host: {
+        canSwitchWorkspaceFolder: false,
+        canArchiveRepos: false,
+        openWorktreeWindow: vi.fn(),
+        workspaceRoot: () => wtCwd,
+        workspaceFolders: () => [wtCwd],
+        appendLine: vi.fn(),
+      },
+      state: {
+        get: (key: string, fallback: unknown) => data.get(key) ?? fallback,
+        update: async (key: string, value: unknown) => data.set(key, value),
+      },
+      focused,
+      pool: new Set([focused]),
+      worktreeCache: [],
+      managedWorktreeRoot: wtRoot,
+      managedWorktrees: new ManagedWorktrees(wtRoot),
+      remoteClients: { clients: () => [] },
+      defaultProviderForProject: () => undefined,
+      postLocal: (msg: HostMsg) => posted.push(msg),
+    });
+
+    // Even before focused.worktree is bound, checkoutAtSync + metadata map the
+    // worktree window to its parent project.
+    sidebar.postRepoCatalog();
+    const reposMsg = posted.find((m): m is Extract<HostMsg, { type: "repos" }> => m.type === "repos")!;
+    expect(reposMsg).toBeTruthy();
+    const cwds = reposMsg.entries.map((e) => e.cwd);
+    expect(cwds.some((c) => pathsEqual(c, parent))).toBe(true);
+    expect(cwds.some((c) => pathsEqual(c, wtCwd))).toBe(false);
+    // A separate clone of another checkout stays its own independent project.
+    expect(cwds.some((c) => pathsEqual(c, clone))).toBe(true);
+    // Parent carries the "Your IDE" badge (workspaceCwd) and is selected;
+    // activeCwd stays the worktree path (display grouping only).
+    expect(pathsEqual(reposMsg.workspaceCwd || "", parent)).toBe(true);
+    expect(pathsEqual(reposMsg.selectedCwd, parent)).toBe(true);
+    expect(pathsEqual(reposMsg.activeCwd, wtCwd)).toBe(true);
+    // Single project name without the worktree hash prefix.
+    const parentEntry = reposMsg.entries.find((e) => pathsEqual(e.cwd, parent))!;
+    expect(parentEntry.label).toBe("accredia");
+    // Sessions for the parent include the worktree path, and no separate
+    // worktree entry exists to show the session a second time.
+    expect(sidebar.sessionCwdsForRepo(parent, overrides)).toEqual([parent, wtCwd]);
+    expect(sidebar.projectInitExcludeRoots()).toContain(wtRoot);
+  });
+
+  it("advertises canEnable when Worktrees are off in Coding mode on a Git project", async () => {
+    const { sidebar, messages, data } = await desktop();
+    data.set("grok.managedWorktrees", { enabled: false, branchPrefix: "afk/" });
+    sidebar.postDesktopWorktreeOptions();
+    expect(messages.at(-1)).toMatchObject({
+      type: "desktopWorktreeState", state: "options", canChoose: false, canEnable: true,
+    });
+    // Knowledge mode never offers canEnable.
+    data.set("grok.appPurpose", "knowledge");
+    sidebar.postDesktopWorktreeOptions();
+    expect(messages.at(-1)).toMatchObject({
+      type: "desktopWorktreeState", state: "options", canChoose: false,
+    });
+    expect((messages.at(-1) as Record<string, unknown>).canEnable).toBeUndefined();
   });
 });

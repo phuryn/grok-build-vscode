@@ -45,9 +45,10 @@ function connect(h: Harness) {
 }
 
 /** A settled empty screen: agents known, device answered, counts delivered. */
-function settle(h: Harness, over: TipFacts & { providers?: unknown[]; linked?: boolean } = {}) {
+function settle(h: Harness, over: TipFacts & { providers?: unknown[]; linked?: boolean; providerContinuation?: boolean } = {}) {
   dispatch(h.window, {
     type: "providerState",
+    providerContinuation: over.providerContinuation ?? true,
     providers: over.providers ?? [{ id: "grok", connected: true }],
   });
   dispatch(h.window, { type: "remoteStatus", linked: over.linked ?? false });
@@ -75,19 +76,45 @@ function offeredTips(h: Harness, limit = 14): string[] {
 }
 
 describe("empty-state advice", () => {
-  it.each(["deepseek", "muse", "agy", "grok"])("offers connectors only when %s accepts client MCP servers", provider => {
-    const h = bootWebview();
-    settle(h, { providers: [{ id: provider, connected: true }], dismissed: ["providers", "routines"] });
-    expect(tipId(h)).toBe("connectors"); // Grok is still the current provider.
-    dispatch(h.window, { type: "session", sessionId: "s", provider, models: [] });
-    if (provider !== "grok") expect(tipId(h)).not.toBe("connectors");
-    expect(offeredTips(h).includes("connectors")).toBe(provider === "grok");
+  it("never offers the retired connectors tip even when stored in dismissed or shownToday", () => {
+    const h = bootWebview({ ready: false });
+    settle(h, { dismissed: ["connectors"], shownToday: ["connectors"] });
+    expect(offeredTips(h)).not.toContain("connectors");
   });
+
+  it.each(["deepseek", "muse", "agy", "grok", "codex", "claude"])("offers agentMessaging only when %s supports it", (provider) => {
+    const h = bootWebview();
+    settle(h, {
+      providers: [
+        { id: "grok", connected: true },
+        { id: "codex", connected: true },
+        { id: "claude", connected: true },
+        { id: "agy", connected: true },
+        { id: "deepseek", connected: true },
+        { id: "muse", connected: true },
+      ],
+      dismissed: ["continueWithAgent", "routines", "remote", "readAloud", "voice", "mentions", "dragShift", "pasteScreenshot"],
+    });
+    dispatch(h.window, { type: "session", sessionId: "s", provider, models: [] });
+    if (provider === "muse") expect(tipId(h)).not.toBe("agentMessaging");
+    expect(offeredTips(h).includes("agentMessaging")).toBe(provider !== "muse");
+  });
+
+  it("updates agentMessaging copy when Remote Control links", () => {
+    const h = bootWebview({ ready: false });
+    settle(h, { dismissed: ["providers"] });
+    expect(tipId(h)).toBe("agentMessaging");
+    expect(tipText(h)).not.toContain("machines");
+    dispatch(h.window, { type: "remoteStatus", linked: true });
+    expect(tipId(h)).toBe("agentMessaging");
+    expect(tipText(h)).toContain("across agents and machines");
+  });
+
   it("shows one tip once the screen has settled", () => {
     const h = bootWebview({ ready: false });
     settle(h);
     expect(tipEl(h)).toBeTruthy();
-    expect(tipText(h)).toContain("Grok isn");
+    expect(tipText(h)).toContain("AFK Pilot works with more agents.");
     expect(action(h)?.textContent).toBe("Connect Codex or Claude Code");
   });
 
@@ -167,7 +194,7 @@ describe("empty-state advice", () => {
 
   it("routes every settings-backed tip to its own category", () => {
     const seen: Record<string, string | undefined> = {};
-    for (const start of [[], ["providers"], ["providers", "routines"], ["providers", "routines", "connectors"]]) {
+    for (const start of [[], ["providers", "agentMessaging"], ["providers", "agentMessaging", "routines"]]) {
       const h = bootWebview({ ready: false, vscode: true });
       dispatch(h.window, {
         ...INITIAL_STATE,
@@ -181,7 +208,6 @@ describe("empty-state advice", () => {
     expect(seen).toEqual({
       providers: "providers",
       routines: "routines",
-      connectors: "connectors",
       remote: "account",
     });
   });
@@ -220,9 +246,8 @@ describe("empty-state advice", () => {
     const h = bootWebview({ ready: false });
     settle(h, {
       routineCount: 4,
-      connectorCount: 2,
       linked: true,
-      dismissed: ["providers", "readAloud", "voice", "mentions", "dragShift", "pasteScreenshot"],
+      dismissed: ["providers", "agentMessaging", "readAloud", "voice", "mentions", "splitView", "dragShift", "pasteScreenshot"],
     });
     expect(tipEl(h)).toBeNull();
   });
@@ -240,26 +265,61 @@ describe("empty-state advice", () => {
     expect(offered).not.toContain("connectors");
   });
 
-  it("drops the agents tip as soon as one of Codex or Claude is connected", () => {
+  it("names missing supported agents until all advertised agents are connected, and offers continueWithAgent once two are connected", () => {
     const h = bootWebview({ ready: false });
-    settle(h, { providers: [{ id: "grok", connected: true }, { id: "codex", connected: true }] });
-    expect(offeredTips(h)).not.toContain("providers");
+    settle(h, {
+      providers: [
+        { id: "grok", connected: true },
+        { id: "codex", connected: false },
+        { id: "claude", connected: false },
+        { id: "agy", connected: false },
+        { id: "deepseek", connected: false },
+        { id: "muse", connected: false },
+      ],
+    });
+    expect(tipId(h)).toBe("providers");
+    expect(action(h)?.textContent).toBe("Connect Codex, Claude Code, Antigravity and more");
+    expect(offeredTips(h)).not.toContain("continueWithAgent");
+
+    const h2 = bootWebview({ ready: false });
+    settle(h2, {
+      providers: [
+        { id: "grok", connected: true },
+        { id: "codex", connected: true },
+        { id: "claude", connected: true },
+        { id: "agy", connected: true },
+        { id: "deepseek", connected: false },
+        { id: "muse", connected: true },
+      ],
+    });
+    expect(tipId(h2)).toBe("providers");
+    expect(action(h2)?.textContent).toBe("Connect DeepSeek");
+    expect(offeredTips(h2)).toContain("continueWithAgent");
+
+    const h3 = bootWebview({ ready: false });
+    settle(h3, {
+      providers: [
+        { id: "grok", connected: true },
+        { id: "codex", connected: true },
+        { id: "claude", connected: true },
+        { id: "agy", connected: true },
+        { id: "deepseek", connected: true },
+        { id: "muse", connected: true },
+      ],
+    });
+    const offeredAll = offeredTips(h3);
+    expect(offeredAll).not.toContain("providers");
+    expect(offeredAll).toContain("continueWithAgent");
   });
 
   it("never offers desk-only advice to a phone", () => {
     const h = bootWebview({ ready: false, remote: true });
     settle(h);
     const offered = offeredTips(h);
-    for (const withheld of ["providers", "connectors", "remote", "worktrees", "moveView"]) {
+    for (const withheld of ["providers", "connectors", "remote", "worktrees", "worktreesEnable", "moveView"]) {
       expect(offered, withheld).not.toContain(withheld);
     }
-    // `voiceConfigured` starts optimistically true and only the host says
-    // otherwise, so a phone whose desk has a voice key is not told to set one up.
-    // pasteScreenshot is NOT desk-only and correctly survives: it is gated on the
-    // pointer, and this harness is a browser with no coarse pointer — which is
-    // a laptop on the relay, where pasting a screenshot works exactly as it
-    // does on the desk. A real phone loses it on the same fact.
-    expect(offered).toEqual(["routines", "readAloud", "mentions", "pasteScreenshot"]);
+    expect(offered).toEqual(["agentMessaging", "routines", "readAloud", "mentions", "pasteScreenshot"]);
   });
 
   it("offers voice setup only once the host says voice is unconfigured", () => {
@@ -275,7 +335,7 @@ describe("empty-state advice", () => {
   it("puts an @ in the composer and opens the mention popover", () => {
     const h = bootWebview({ ready: false });
     settle(h, {
-      dismissed: ["providers", "routines", "connectors", "remote", "readAloud", "voice"],
+      dismissed: ["providers", "agentMessaging", "routines", "remote", "readAloud", "voice"],
     });
     expect(tipId(h)).toBe("mentions");
     click(h.window, action(h)!);
@@ -366,18 +426,58 @@ describe("empty-state advice", () => {
     const h = bootWebview({ ready: false });
     settle(h, {
       shownToday: [
-        "providers", "routines", "connectors", "remote", "readAloud", "voice", "mentions",
-        "dragShift", "pasteScreenshot",
+        "providers", "agentMessaging", "routines", "remote", "readAloud", "voice", "mentions",
+        "splitView", "dragShift", "pasteScreenshot",
       ],
     });
     expect(tipEl(h)).toBeNull();
   });
 
+  it("offers worktreesEnable when off in Coding mode and links to Settings at the Worktrees switch, switching to worktrees when on", () => {
+    const h = bootWebview({ ready: false, vscode: true });
+    const allButWorktrees = [
+      "providers", "agentMessaging", "routines", "remote", "readAloud", "voice", "mentions",
+      "splitView", "dragShift", "pasteScreenshot",
+    ];
+    dispatch(h.window, {
+      ...INITIAL_STATE,
+      capabilities: { uploadFile: true, remoteVoice: true, settingsEditor: true },
+    });
+    dispatch(h.window, { type: "session", sessionId: "draft", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "draft", name: "New session", cwd: "/w" });
+    settle(h, { dismissed: allButWorktrees });
+    dispatch(h.window, { type: "appPurpose", value: "coding" });
+    tips(h, { dismissed: allButWorktrees });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "draft",
+      canChoose: false, canContinue: false, where: "project", managed: false, canEnable: true });
+    expect(tipId(h)).toBe("worktreesEnable");
+    expect(action(h)?.textContent).toBe("turn on worktrees");
+    click(h.window, action(h)!);
+    expect(h.posted).toContainEqual({ type: "openSettingsSurface", category: "general#worktreesEnabled" });
+    expect(h.posted).toContainEqual({ type: "dismissWelcomeTip", id: "worktreesEnable" });
+
+    // In the desktop overlay (no settingsEditor), clicking worktreesEnable opens
+    // General and scrolls directly to the Worktrees row under Coding.
+    const overlay = bootWebview({ ready: false });
+    dispatch(overlay.window, { type: "session", sessionId: "draft", provider: "grok", models: [] });
+    dispatch(overlay.window, { type: "sessionName", sessionId: "draft", name: "New session", cwd: "/w" });
+    dispatch(overlay.window, { type: "managedWorktreeSettings", enabled: false, branchPrefix: "afk/" });
+    settle(overlay, { dismissed: allButWorktrees });
+    dispatch(overlay.window, { type: "appPurpose", value: "coding" });
+    tips(overlay, { dismissed: allButWorktrees });
+    dispatch(overlay.window, { type: "desktopWorktreeState", state: "options", sessionId: "draft",
+      canChoose: false, canContinue: false, where: "project", managed: false, canEnable: true });
+    expect(tipId(overlay)).toBe("worktreesEnable");
+    click(overlay.window, action(overlay)!);
+    expect(overlay.doc.getElementById("settings-overlay")).toBeTruthy();
+    expect(overlay.doc.querySelector('.settings-row[data-id="worktreesEnabled"]')).toBeTruthy();
+  });
+
   it("sets the managed Where choice from the tip in Coding mode", () => {
     const h = bootWebview({ ready: false });
     const allButWorktrees = [
-      "providers", "routines", "connectors", "remote", "readAloud", "voice", "mentions",
-      "dragShift", "pasteScreenshot",
+      "providers", "agentMessaging", "routines", "remote", "readAloud", "voice", "mentions",
+      "splitView", "dragShift", "pasteScreenshot",
     ];
     dispatch(h.window, { type: "session", sessionId: "draft", provider: "grok", models: [] });
     dispatch(h.window, { type: "sessionName", sessionId: "draft", name: "New session", cwd: "/w" });
@@ -405,8 +505,8 @@ describe("empty-state advice", () => {
     const h = bootWebview({ ready: false });
     settle(h, {
       dismissed: [
-        "providers", "routines", "connectors", "remote", "readAloud", "voice", "mentions",
-        "dragShift",
+        "providers", "agentMessaging", "routines", "remote", "readAloud", "voice", "mentions",
+        "splitView", "dragShift",
       ],
     });
     expect(tipId(h)).toBe("pasteScreenshot");
@@ -477,5 +577,118 @@ describe("empty-state advice", () => {
     for (const child of Array.from(body.children)) {
       expect(["SPAN", "B"]).toContain(child.tagName);
     }
+  });
+
+  it("offers splitView in VS Code, the desktop app, and desktop remote browsers, never on phones", () => {
+    const allOtherTips = [
+      "providers", "agentMessaging", "continueWithAgent", "routines", "remote",
+      "readAloud", "voice", "mentions", "worktrees", "worktreesEnable", "dragShift", "pasteScreenshot",
+    ];
+    // VS Code (fine pointer): splitView tip renders with bold gesture, no link.
+    const vs = bootWebview({ ready: false, vscode: true });
+    settle(vs, { dismissed: allOtherTips });
+    expect(tipId(vs)).toBe("splitView");
+    expect(action(vs)).toBeNull();
+    expect(tipText(vs)).toContain("Projects");
+    expect(tipText(vs)).toContain("Open to the side");
+
+    // Desktop app: splitView tip renders with bold gesture, no link.
+    const desk = bootWebview({
+      ready: false,
+      beforeScripts: (w) => { (w as unknown as Record<string, unknown>).grokDesktopShell = true; },
+    });
+    settle(desk, { dismissed: allOtherTips });
+    expect(tipId(desk)).toBe("splitView");
+    expect(action(desk)).toBeNull();
+    expect(tipText(desk)).toContain("Projects");
+    expect(tipText(desk)).toContain("Open to the side");
+
+    // Remote browser with splitEnabled() and fine pointer: eligible.
+    const browser = bootWebview({ ready: false, remote: true });
+    (browser.window as unknown as Record<string, unknown>).grokBrowserChat = { splitEnabled: () => true };
+    settle(browser, { dismissed: allOtherTips });
+    expect(tipId(browser)).toBe("splitView");
+
+    // Phone (coarse pointer): never eligible even if splitEnabled() were true.
+    const phone = bootWebview({
+      ready: false,
+      remote: true,
+      beforeScripts: (w) => {
+        (w as unknown as Record<string, unknown>).matchMedia = () => ({ matches: true });
+      },
+    });
+    (phone.window as unknown as Record<string, unknown>).grokBrowserChat = { splitEnabled: () => true };
+    settle(phone, { dismissed: allOtherTips });
+    expect(tipEl(phone)).toBeNull();
+  });
+});
+
+describe("end-to-end encryption empty-chat notice (until 2027-01-01)", () => {
+  const noticeEl = (h: Harness) => h.doc.getElementById("welcome-e2e-notice");
+  const withWindowDate = (year: number, monthIndex: number, day: number, hour = 12, minute = 0) =>
+    (w: unknown) => {
+      const win = w as { Date: DateConstructor };
+      const RealDate = win.Date;
+      class FixedDate extends RealDate {
+        constructor(...args: unknown[]) {
+          if (args.length) super(...(args as [number]));
+          else super(year, monthIndex, day, hour, minute, 0);
+        }
+      }
+      win.Date = FixedDate as unknown as DateConstructor;
+    };
+
+  it("shows on VS Code/desktop with the lock icon alongside the tip, and dismisses permanently in host state", () => {
+    const h = bootWebview({ ready: false, vscode: true, beforeScripts: withWindowDate(2026, 11, 8, 12, 0) });
+    settle(h);
+    const el = noticeEl(h)!;
+    expect(el).toBeTruthy();
+    expect(el.classList.contains("welcome-announcement")).toBe(true);
+    expect(el.classList.contains("muted")).toBe(false);
+    expect(el.querySelector(".welcome-announcement-icon svg")).toBeTruthy();
+    expect(el.textContent).toContain("Your messages are end-to-end encrypted when using Remote control");
+    expect(el.textContent).toContain("Encrypted");
+    // Daily tip still renders alongside it.
+    expect(tipEl(h)).toBeTruthy();
+    // Dismiss button retires permanently via host persisted state (not welcomeTipShown).
+    h.posted.length = 0;
+    click(h.window, el.querySelector(".welcome-tip-dismiss") as HTMLElement);
+    expect(noticeEl(h)).toBeNull();
+    expect(h.posted).toContainEqual({ type: "dismissWelcomeTip", id: "e2eNotice2026" });
+    expect(h.posted.some((m) => m.type === "welcomeTipShown" && m.id === "e2eNotice2026")).toBe(false);
+    // Re-receiving welcomeTips with the stored dismissal keeps it gone.
+    tips(h, { dismissed: ["e2eNotice2026"] });
+    expect(noticeEl(h)).toBeNull();
+  });
+
+  it("never shows on or after 2027-01-01 (local date)", () => {
+    const h = bootWebview({ ready: false, vscode: true, beforeScripts: withWindowDate(2027, 0, 1, 0, 0) });
+    settle(h);
+    expect(noticeEl(h)).toBeNull();
+  });
+
+  it("shows on remote only when encrypted AND the header indicator is hidden, and persists dismissal in browser storage", () => {
+    const h = bootWebview({ ready: false, remote: true, beforeScripts: withWindowDate(2026, 11, 31, 23, 59) });
+    settle(h);
+    // Unencrypted connection -> hidden.
+    expect(noticeEl(h)).toBeNull();
+    // Encrypted, header indicator visible (wide screen) -> hidden.
+    const setE2e = (h.window as unknown as { __grokSetRemoteE2e: (e: boolean, hidden?: boolean) => void }).__grokSetRemoteE2e;
+    setE2e(true, false);
+    expect(noticeEl(h)).toBeNull();
+    // Encrypted, header indicator hidden (mobile layout) -> shown.
+    setE2e(true, true);
+    const el = noticeEl(h)!;
+    expect(el).toBeTruthy();
+    expect(el.textContent).toContain("Your messages are end-to-end encrypted when using Remote control");
+    // Dismissing stores in browser localStorage, never posts dismissWelcomeTip to host.
+    h.posted.length = 0;
+    click(h.window, el.querySelector(".welcome-tip-dismiss") as HTMLElement);
+    expect(noticeEl(h)).toBeNull();
+    expect(h.window.localStorage.getItem("grok.remote.e2eNoticeDismissed")).toBe("true");
+    expect(h.posted.some((m) => m.type === "dismissWelcomeTip")).toBe(false);
+    // Remains hidden even if connection state re-announces.
+    setE2e(true, true);
+    expect(noticeEl(h)).toBeNull();
   });
 });

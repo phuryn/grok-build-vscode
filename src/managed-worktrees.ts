@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import * as fsSync from "node:fs";
 import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -173,12 +174,9 @@ export class ManagedWorktrees {
   }
   private withoutHooks(id: string): string[] { return ["-c", `core.hooksPath=${path.join(this.dir(id), "hooks")}`]; }
 
-  private async read(id: string): Promise<ManagedWorktree | undefined> {
-    if (!isManagedWorktreeId(id) || !(await statIfPresent(this.dir(id)))?.isDirectory()) return;
-    const file = this.metadata(id);
-    if (!(await statIfPresent(file))?.isFile()) return;
+  private parseRecord(id: string, raw: string): ManagedWorktree | undefined {
     try {
-      const record = JSON.parse(await fs.readFile(file, "utf8")) as Partial<WorktreeRecord> | null;
+      const record = JSON.parse(raw) as Partial<WorktreeRecord> | null;
       if (!record || typeof record !== "object") return;
       const { sourceRepo, commonDir, branch } = record;
       if (typeof sourceRepo === "string" && path.isAbsolute(sourceRepo)
@@ -187,7 +185,53 @@ export class ManagedWorktrees {
         return { id, cwd: this.checkout(id, sourceRepo), sourceRepo, commonDir, branch };
       }
     } catch (error) {
-      if (!(error instanceof SyntaxError) && !isMissing(error)) throw error;
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+
+  private async read(id: string): Promise<ManagedWorktree | undefined> {
+    if (!isManagedWorktreeId(id) || !(await statIfPresent(this.dir(id)))?.isDirectory()) return;
+    const file = this.metadata(id);
+    if (!(await statIfPresent(file))?.isFile()) return;
+    try {
+      return this.parseRecord(id, await fs.readFile(file, "utf8"));
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+  }
+
+  private readSync(id: string): ManagedWorktree | undefined {
+    if (!isManagedWorktreeId(id)) return;
+    try {
+      if (!fsSync.lstatSync(this.dir(id)).isDirectory()) return;
+      const file = this.metadata(id);
+      if (!fsSync.lstatSync(file).isFile()) return;
+      return this.parseRecord(id, fsSync.readFileSync(file, "utf8"));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private ownsCheckoutSync(wt: ManagedWorktree): boolean {
+    try {
+      if (!fsSync.lstatSync(wt.cwd).isDirectory()) return false;
+      const gitfile = path.join(wt.cwd, ".git");
+      if (!fsSync.lstatSync(gitfile).isFile()) return false;
+      const pointer = fsSync.readFileSync(gitfile, "utf8").replace(/\r?\n$/, "");
+      if (!pointer.startsWith("gitdir: ")) return false;
+      const admin = path.resolve(wt.cwd, pointer.slice(8));
+      const registrations = path.join(wt.commonDir, "worktrees");
+      if (!pathsEqual(path.dirname(admin), registrations)
+        || !fsSync.lstatSync(registrations).isDirectory()
+        || !fsSync.lstatSync(admin).isDirectory()) return false;
+      const backlink = path.join(admin, "gitdir");
+      if (!fsSync.lstatSync(backlink).isFile()) return false;
+      const linkedGitfile = fsSync.readFileSync(backlink, "utf8").replace(/\r?\n$/, "");
+      if (!linkedGitfile || !pathsEqual(path.resolve(admin, linkedGitfile), gitfile)) return false;
+      const marker = path.join(admin, OWNER_FILE);
+      return fsSync.lstatSync(marker).isFile() && fsSync.readFileSync(marker, "utf8") === wt.id;
+    } catch {
+      return false;
     }
   }
 
@@ -269,6 +313,14 @@ export class ManagedWorktrees {
     if (!pathsEqual(path.dirname(parent), this.root)) return;
     const wt = await this.read(path.basename(parent));
     if (wt && pathsEqual(cwd, wt.cwd) && await this.ownsCheckout(wt)) return wt;
+  }
+
+  /** Synchronous sibling of {@link checkoutAt} for catalog/display grouping. */
+  checkoutAtSync(cwd: string): ManagedWorktree | undefined {
+    const parent = path.dirname(cwd);
+    if (!pathsEqual(path.dirname(parent), this.root)) return;
+    const wt = this.readSync(path.basename(parent));
+    if (wt && pathsEqual(cwd, wt.cwd) && this.ownsCheckoutSync(wt)) return wt;
   }
 
   async create(cwd: string, prompt: string, prefix = DEFAULT_WORKTREE_PREFIX, op: WorktreeOperation = {}): Promise<ManagedWorktree> {

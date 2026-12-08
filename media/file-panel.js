@@ -7,6 +7,14 @@
   const MOBILE_BREAKPOINT = 640;
   const EDITABLE_KINDS = new Set(["markdown", "json", "text"]);
   const PULL_AGENT_MESSAGE = "Pull the latest changes for this branch from the remote, resolve any conflicts, and tell me what changed.";
+  const PUSH_BRANCH_AGENT_MESSAGE = "Push this branch to the remote and set its upstream.";
+  function l10n(key, ...args) {
+    const fn = root.GrokWebviewHelpers && root.GrokWebviewHelpers.l10n;
+    if (typeof fn === "function") return fn(key, ...args);
+    return args.length
+      ? key.replace(/\{(\d+)\}/g, (match, index) => (index in args ? String(args[index]) : match))
+      : key;
+  }
   // Shared Seti lookup data. Hosts provide only a URL rooted in their own
   // scheme; the component chooses the asset and the browser lazily loads icons
   // that actually appear on screen. This keeps Node work and SVG/data-URL
@@ -461,6 +469,45 @@
       return { branch: branch, note: (behind === 1 ? "1 commit" : behind + " commits") + " on the remote you do not have" };
     }
     return { branch: branch, note: "" };
+  }
+
+  /**
+   * The agent action paired with the branch state.
+   *
+   * A branch with an upstream can always be pulled (the panel does not auto-
+   * fetch, so behind === 0 does not mean the remote is still at HEAD). A local
+   * branch that is not on the remote yet has nothing to pull; once it has a
+   * commit, pushing it to the remote is the matching action.
+   */
+  function changesBranchAction(snapshot) {
+    const snap = snapshot || {};
+    if (!snap.hasRemote || snap.detached || !snap.branch) return null;
+    if (snap.hasUpstream) {
+      return {
+        kind: "pull",
+        label: l10n("Ask agent to pull"),
+        title: l10n("Drafts a message asking the agent to pull the latest commits for this branch"),
+        message: PULL_AGENT_MESSAGE,
+      };
+    }
+    if (snap.unborn) return null;
+    return {
+      kind: "push",
+      label: l10n("Ask agent to push branch"),
+      title: l10n("Drafts a message asking the agent to push this branch to the remote"),
+      message: PUSH_BRANCH_AGENT_MESSAGE,
+    };
+  }
+
+  /** Insert `<wbr>` after `/` and `-` so long slugs wrap cleanly there first
+   *  while preserving exact `textContent` and clipboard copy. */
+  function appendWrappedBranchName(el, name, doc) {
+    const text = String(name || "");
+    const parts = text.split(/(?<=[/-])/);
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i]) el.appendChild(doc.createTextNode(parts[i]));
+      if (i < parts.length - 1) el.appendChild(doc.createElement("wbr"));
+    }
   }
 
   /**
@@ -2598,8 +2645,12 @@
       run();
     }
 
+    function askAgentWith(message) {
+      leavePanelFor(() => ui.askAgent(message));
+    }
+
     function askAgentToPull() {
-      leavePanelFor(() => ui.askAgent(PULL_AGENT_MESSAGE));
+      askAgentWith(PULL_AGENT_MESSAGE);
     }
 
     /** What happened, in the person's terms rather than git's. */
@@ -2720,32 +2771,43 @@
       const snapshot = state.snapshot;
       const files = Array.isArray(snapshot.files) ? snapshot.files : [];
 
-      // 1. Where the work is. One quiet line; the branch is context, not news.
+      // 1. Where the work is. Branch name wraps so long worktree slugs stay
+      //    readable at narrow widths; the agent action takes its own row below.
       const branchInfo = changesBranchLine(snapshot);
       const branchRow = doc.createElement("div");
       branchRow.className = "gfp-changes-branch";
+      const branchHead = doc.createElement("div");
+      branchHead.className = "gfp-changes-branch-head";
       const branchIcon = doc.createElement("span");
       branchIcon.className = "gfp-changes-branch-icon";
       branchIcon.innerHTML = ICON.branch;
+      const branchText = doc.createElement("div");
+      branchText.className = "gfp-changes-branch-text";
       const branchName = doc.createElement("span");
       branchName.className = "gfp-changes-branch-name";
-      branchName.textContent = branchInfo.branch;
-      branchRow.append(branchIcon, branchName);
+      appendWrappedBranchName(branchName, branchInfo.branch, doc);
+      branchText.appendChild(branchName);
       if (branchInfo.note) {
         const note = doc.createElement("span");
         note.className = "gfp-changes-branch-note";
         note.textContent = branchInfo.note;
-        branchRow.appendChild(note);
+        branchText.appendChild(note);
       }
-      if (typeof ui.askAgent === "function" && snapshot.hasRemote && !snapshot.detached && snapshot.branch) {
-        const pull = doc.createElement("button");
-        pull.type = "button";
-        pull.className = "gfp-changes-ask-pull";
-        pull.textContent = "Ask agent to pull";
-        const l10n = (win.GrokWebviewHelpers || root.GrokWebviewHelpers)?.l10n || ((text) => text);
-        pull.title = l10n("Drafts a message asking the agent to pull the latest commits for this branch");
-        pull.addEventListener("click", askAgentToPull);
-        branchRow.appendChild(pull);
+      branchHead.append(branchIcon, branchText);
+      branchRow.appendChild(branchHead);
+      const branchAction = typeof ui.askAgent === "function" ? changesBranchAction(snapshot) : null;
+      if (branchAction) {
+        const actions = doc.createElement("div");
+        actions.className = "gfp-changes-branch-actions";
+        const btn = doc.createElement("button");
+        btn.type = "button";
+        btn.className = "gfp-changes-secondary gfp-changes-branch-action "
+          + (branchAction.kind === "pull" ? "gfp-changes-ask-pull" : "gfp-changes-ask-push");
+        btn.textContent = branchAction.label;
+        btn.title = branchAction.title;
+        btn.addEventListener("click", () => askAgentWith(branchAction.message));
+        actions.appendChild(btn);
+        branchRow.appendChild(actions);
       }
       changesEl.appendChild(branchRow);
 
@@ -4357,6 +4419,7 @@
     changeWord,
     changesHeadline,
     changesBranchLine,
+    changesBranchAction,
     changesPrimaryAction,
     changesCommitOnlyAction,
     changeCountLabel,

@@ -3618,11 +3618,24 @@
     return el;
   }
 
+  function parseCategoryTarget(raw) {
+    const text = typeof raw === "string" ? raw : "";
+    const hash = text.indexOf("#");
+    if (hash < 0) return { category: text || "general", rowId: "" };
+    const rowId = text.slice(hash + 1);
+    return {
+      category: text.slice(0, hash) || "general",
+      rowId: /^[A-Za-z0-9_-]+$/.test(rowId) ? rowId : "",
+    };
+  }
+
   function mount(container, opts) {
     if (!container) throw new Error("GrokSettings.mount requires a container");
     const env = defaultEnv({ ...(opts.env || {}), standalone: !!opts.standalone });
     let snapshot = defaultSnapshot(opts.snapshot);
-    let categoryId = opts.category || "general";
+    const initialTarget = parseCategoryTarget(opts.category);
+    let categoryId = initialTarget.category;
+    let pendingRowId = initialTarget.rowId;
     let query = "";
     let keyForm = { id: "", value: "", readOnly: false };
     let oauthWindow;
@@ -4164,7 +4177,13 @@
       shell.appendChild(nav);
       shell.appendChild(main);
       container.appendChild(shell);
-      if (keptScroll) {
+      if (pendingRowId && !searching) {
+        const targetRow = container.querySelector(`.settings-row[data-id="${pendingRowId}"]`);
+        if (targetRow) {
+          pendingRowId = "";
+          if (typeof targetRow.scrollIntoView === "function") targetRow.scrollIntoView({ block: "center" });
+        }
+      } else if (keptScroll) {
         const body = container.querySelector(".settings-body");
         // Clamped by the browser if the content got shorter, which is the
         // honest outcome — better than snapping to the top.
@@ -4193,11 +4212,13 @@
       });
       function selectCategory(next) {
         if (!next) return;
-        if (next !== "about") aboutChecked = false;
-        if (next !== "providers") providersChecked = false;
-        if (next !== "connectors") mcpChecked = false;
-        if (next !== "routines") routinesChecked = false;
-        categoryId = next;
+        const parsed = parseCategoryTarget(next);
+        if (parsed.category !== "about") aboutChecked = false;
+        if (parsed.category !== "providers") providersChecked = false;
+        if (parsed.category !== "connectors") mcpChecked = false;
+        if (parsed.category !== "routines") routinesChecked = false;
+        categoryId = parsed.category;
+        pendingRowId = parsed.rowId;
         query = "";
         dismissRestoreConfirm();
         paint();
@@ -4770,11 +4791,13 @@
         if (search) search.focus();
       },
       setCategory(id) {
-        if (id !== "about") aboutChecked = false;
-        if (id !== "providers") providersChecked = false;
-        if (id !== "connectors") mcpChecked = false;
-        if (id !== "routines") routinesChecked = false;
-        categoryId = id || "general";
+        const parsed = parseCategoryTarget(id);
+        if (parsed.category !== "about") aboutChecked = false;
+        if (parsed.category !== "providers") providersChecked = false;
+        if (parsed.category !== "connectors") mcpChecked = false;
+        if (parsed.category !== "routines") routinesChecked = false;
+        categoryId = parsed.category;
+        pendingRowId = parsed.rowId;
         query = "";
         dismissRestoreConfirm();
         paint();

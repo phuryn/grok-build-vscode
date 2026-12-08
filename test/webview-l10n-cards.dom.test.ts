@@ -331,12 +331,14 @@ it("localizes all IDE welcome tips, including their action and dismiss affordanc
   // The worktrees tip shows only where the host offers a worktree for this conversation.
   dispatch(window, { type: "desktopWorktreeState", state: "options", sessionId: "draft",
     canChoose: true, canContinue: false, where: "project", managed: false });
+  const e2eNotice = doc.querySelector("#welcome-e2e-notice");
+  if (e2eNotice) expectLocalized(e2eNotice, "tips");
   const move = el(doc, '#welcome-tip[data-tip="moveView"]');
   expectLocalized(move, "tips");
   click(window, el(move, "#welcome-tip-link"));
   expect(posted).toContainEqual({ type: "moveView", location: "pick" });
   dispatch(window, { type: "moveViewHint", value: false });
-  for (const id of ["providers", "routines", "connectors", "remote", "readAloud", "voice", "mentions", "worktrees", "dragShift", "pasteScreenshot"]) {
+  for (const id of ["providers", "agentMessaging", "routines", "remote", "readAloud", "voice", "mentions", "worktrees", "splitView", "dragShift", "pasteScreenshot"]) {
     const tip = el(doc, `#welcome-tip[data-tip="${id}"]`);
     expectLocalized(tip, "tips");
     expect(posted).toContainEqual({ type: "welcomeTipShown", id });
@@ -346,7 +348,7 @@ it("localizes all IDE welcome tips, including their action and dismiss affordanc
 });
 
 it("paints a translated welcome sentence even when it loses its action marker", () => {
-  const key = "Grok isn’t your only agent. {Connect Codex or Claude Code} and pick one per conversation.";
+  const key = "AFK Pilot works with more agents. {Connect {0} or {1}} and pick one per conversation.";
   const sentence = pseudo("Learn about agents <here> & keep working.");
   const h = boot({ ...strings, [key]: sentence });
   dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }] });

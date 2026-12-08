@@ -1777,6 +1777,34 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   .welcome-cli-update button { min-height: 44px; font-size: 13.5px; }
 }
 
+/* One-time empty-chat announcement (visibly distinct from the muted daily tip).
+   Delete with the 2026 E2E notice in the first release of 2027. */
+.welcome-announcement {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 46ch;
+  margin: 14px auto 0;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  opacity: 1;
+  color: var(--vscode-foreground, CanvasText);
+  background: var(--vscode-editorWidget-background, color-mix(in srgb, currentColor 8%, transparent));
+  border: 1px solid var(--vscode-editorWidget-border, color-mix(in srgb, currentColor 18%, transparent));
+  border-left: 3px solid var(--vscode-charts-green, var(--vscode-focusBorder, #4ec9b0));
+  border-radius: 6px;
+}
+.welcome-announcement-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
+  color: var(--vscode-charts-green, var(--vscode-foreground, CanvasText));
+}
+.welcome-announcement-icon svg { display: block; }
+.welcome-announcement-body { flex: 1; min-width: 0; }
+
 /* Empty-state advice shares the hint's box and measure, so the two tenants of
    this slot cannot look like different features. It differs only in being a
    ROW: bulb, one line of copy, and a dismiss the hint never needed (that one

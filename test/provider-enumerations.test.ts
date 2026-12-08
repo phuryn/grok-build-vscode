@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { INTERNAL_PROVIDERS, ACP_PROVIDERS, isInternalProvider, supportsAutoAccept, supportsClientMcpServers, supportsCompaction, supportsHistoryDeletion, supportsModeSwitching, usesAdapterHistory, usesPerCallContextOccupancy } from "../src/acp-backend";
+import { supportsAgentMessagingMcp } from "../src/agent-tools";
 import { PROVIDER_ORDER, connectedProviderIds, providerDisplayName } from "../src/provider-ui";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { parseRelayFrame } from "../src/remote-frames";
@@ -56,6 +57,7 @@ describe("provider registration across surfaces", () => {
         expect(providerSupports(id, "compact")).toBe(supportsCompaction(id));
       }
       expect(providerSupports(id, "clientMcp")).toBe(supportsClientMcpServers(id));
+      expect(providerSupports(id, "agentMessaging")).toBe(supportsAgentMessagingMcp(id));
       expect(providerSupports(id, "deleteHistory")).toBe(supportsHistoryDeletion(id));
       expect(!!host.createProviderBackend(id)).toBe(usesAdapterHistory(id));
       expect(!!host.adapterHistory(id)).toBe(usesAdapterHistory(id));

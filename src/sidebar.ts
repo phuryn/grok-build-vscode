@@ -8633,6 +8633,50 @@ Only continue if you trust this code.`,
   }
 
   /**
+   * Parent project path for an AFK Pilot-managed worktree checkout, using the
+   * same ownership sources desktop history grouping uses (live worktree
+   * binding, persisted session metadata, and the on-disk ownership record).
+   * Returns undefined for ordinary checkouts, separate clones, and legacy Grok
+   * worktrees.
+   */
+  private managedWorktreeProjectFor(
+    cwd: string | undefined,
+    overrides: SessionMetaOverrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {}),
+  ): string | undefined {
+    if (!cwd) return undefined;
+    const liveSessions = [this.focused, ...(this.pool ? [...this.pool] : [])];
+    for (const s of liveSessions) {
+      const wt = s?.worktree;
+      if (wt?.managedId && pathsEqual(wt.path, cwd)) {
+        const parent = wt.project || wt.sourceGitRoot;
+        if (parent && !pathsEqual(parent, cwd)) return parent;
+      }
+    }
+    for (const ref of this.metaWorktreeRefs(overrides)) {
+      if (ref.managed && pathsEqual(ref.path, cwd)) {
+        const parent = ref.project || ref.sourceGitRoot;
+        if (parent && !pathsEqual(parent, cwd)) return parent;
+      }
+    }
+    const checkout = this.managedWorktrees?.checkoutAtSync?.(cwd);
+    if (checkout?.sourceRepo && !pathsEqual(checkout.sourceRepo, cwd)) {
+      return checkout.sourceRepo;
+    }
+    return undefined;
+  }
+
+  private isManagedWorktreePath(cwd: string | undefined, overrides?: SessionMetaOverrides): boolean {
+    if (!cwd) return false;
+    if (this.managedWorktreeRoot && pathIsInside(cwd, this.managedWorktreeRoot)) return true;
+    return !!this.managedWorktreeProjectFor(cwd, overrides);
+  }
+
+  private projectCwdForDisplay(cwd: string, overrides?: SessionMetaOverrides): string {
+    if (!cwd) return cwd;
+    return this.managedWorktreeProjectFor(cwd, overrides) ?? cwd;
+  }
+
+  /**
    * The folders that are projects on a VS Code host, by the person's own acts:
    * the folder(s) VS Code has open, folders created, cloned or added here, the
    * ones the initialization found they sent messages in, and any folder they
@@ -8640,12 +8684,17 @@ Only continue if you trust this code.`,
    * in an agent's history. Tombstones still apply, in repoCatalog. Normalized
    * key -> cwd.
    */
-  private chosenProjectFolders(): Map<string, string> {
+  private chosenProjectFolders(
+    overrides: SessionMetaOverrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {}),
+  ): Map<string, string> {
     const out = new Map<string, string>();
     const add = (cwd: unknown) => {
       if (typeof cwd !== "string" || !cwd || !path.isAbsolute(cwd)) return;
-      const key = normalizeRepoPath(cwd);
-      if (key && !out.has(key)) out.set(key, cwd);
+      const mapped = this.managedWorktreeProjectFor(cwd, overrides);
+      const target = mapped ?? cwd;
+      if (!mapped && this.managedWorktreeRoot && pathIsInside(target, this.managedWorktreeRoot)) return;
+      const key = normalizeRepoPath(target);
+      if (key && !out.has(key)) out.set(key, target);
     };
     for (const cwd of this.openWorkspaceFolders()) add(cwd);
     for (const cwd of this.extraProjectFolders()) add(cwd);
@@ -8673,11 +8722,14 @@ Only continue if you trust this code.`,
     inUse: Array<string | undefined> = [this.selectedRepoCwd, this.sessionCwd(this.focused)],
   ): RepoListEntry[] {
     if (this.host.canSwitchWorkspaceFolder) return entries;
-    const chosen = this.chosenProjectFolders();
-    const open = new Set(this.openWorkspaceFolders().map((c) => normalizeRepoPath(c)));
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const chosen = this.chosenProjectFolders(overrides);
+    const open = new Set(
+      this.openWorkspaceFolders().map((c) => normalizeRepoPath(this.projectCwdForDisplay(c, overrides))),
+    );
     const current = inUse
       .filter((c): c is string => !!c)
-      .map((c) => normalizeRepoPath(c));
+      .map((c) => normalizeRepoPath(this.projectCwdForDisplay(c, overrides)));
     return entries.flatMap((entry) => {
       const key = normalizeRepoPath(entry.cwd);
       if (chosen.has(key)) return [open.has(key) ? entry : { ...entry, added: true }];
@@ -8708,10 +8760,14 @@ Only continue if you trust this code.`,
       .finally(() => { this.projectInitRunning = undefined; });
   }
 
-  /** Never projects: smoke and scratch runs in the temp dir, and Grok's managed
+  /** Never projects: smoke and scratch runs in the temp dir, and managed
    *  worktrees (their conversations count for the project they came from). */
   private projectInitExcludeRoots(): string[] {
-    return [os.tmpdir(), path.join(resolveGrokHome(process.env), "worktrees")];
+    return [
+      os.tmpdir(),
+      path.join(resolveGrokHome(process.env), "worktrees"),
+      ...(this.managedWorktreeRoot ? [this.managedWorktreeRoot] : []),
+    ];
   }
 
   private async runProjectInit(verb: "initialized" | "rebuilt"): Promise<{ kept: number; added: string[] }> {
@@ -8886,11 +8942,12 @@ Only continue if you trust this code.`,
 
   private repoCatalog() {
     const pins = this.state.get<RepoPins>(REPO_PINS_KEY, {});
-    const binding = this.host.openWorktreeWindow ? this.focused.worktree : undefined;
-    const openFolders = this.openWorkspaceFolders().map(cwd =>
-      binding?.managedId && binding.project && pathsEqual(cwd, binding.path) ? binding.project : cwd);
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const openFolders = this.openWorkspaceFolders()
+      .map((cwd) => this.projectCwdForDisplay(cwd, overrides))
+      .filter((cwd) => !this.managedWorktreeRoot || !pathIsInside(cwd, this.managedWorktreeRoot));
     const worktreeLabels = new Map<string, string>();
-    for (const o of Object.values(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {}))) {
+    for (const o of Object.values(overrides)) {
       if (o.worktreePath && o.worktreeLabel) {
         worktreeLabels.set(normalizeRepoPath(o.worktreePath), o.worktreeLabel);
       }
@@ -8920,7 +8977,11 @@ Only continue if you trust this code.`,
       // Folders the person chose by other means join them: the initialization's
       // folders, and any folder they pinned, coloured, marked or archived --
       // those are rows even when no Grok session ever ran there.
-      trustedCwds: [...openFolders, ...this.extraProjectFolders(), ...this.chosenProjectFolders().values()],
+      trustedCwds: [
+        ...openFolders,
+        ...this.extraProjectFolders().filter((cwd) => !this.isManagedWorktreePath(cwd, overrides)),
+        ...this.chosenProjectFolders(overrides).values(),
+      ],
       worktreeLabels,
       managedWorktreeRoot: this.managedWorktreeRoot,
       log: (m) => this.host.appendLine(m),
@@ -9015,7 +9076,7 @@ Only continue if you trust this code.`,
   }
 
   private selectedHistoryCwd(): string {
-    return this.selectedRepoCwd || this.sessionCwd(this.focused);
+    return this.selectedRepoCwd || this.projectCwdForDisplay(this.sessionCwd(this.focused));
   }
 
   /** Session catalogs to index for a repo row: the checkout itself plus the
@@ -9039,7 +9100,12 @@ Only continue if you trust this code.`,
     if (!refs) {
       refs = Object.values(overrides)
         .filter((o) => o.worktreePath)
-        .map((o) => ({ path: o.worktreePath!, sourceGitRoot: o.sourceGitRoot, project: o.managedWorktreeProject }));
+        .map((o) => ({
+          path: o.worktreePath!,
+          sourceGitRoot: o.sourceGitRoot,
+          project: o.managedWorktreeProject,
+          managed: !!o.managedWorktreeId,
+        }));
       cache.set(overrides, refs);
     }
     return refs;
@@ -9056,12 +9122,15 @@ Only continue if you trust this code.`,
       cwds.push(p);
     };
     add(repoCwd);
+    const windowRoot = this.host?.openWorktreeWindow ? this.workspaceRoot() : "";
+    const windowCheckout = windowRoot ? this.managedWorktrees?.checkoutAtSync?.(windowRoot) : undefined;
     const known: WorktreeParentRef[] = [
       ...this.metaWorktreeRefs(overrides),
       ...this.worktreeCache.map((wt) => ({ path: wt.path, sourceGitRoot: wt.sourceRepo })),
       ...[...this.pool]
         .filter((s) => s.worktree)
         .map((s) => ({ path: s.worktree!.path, sourceGitRoot: s.worktree!.sourceGitRoot, project: s.worktree!.project })),
+      ...(windowCheckout ? [{ path: windowCheckout.cwd, sourceGitRoot: windowCheckout.sourceRepo, managed: true }] : []),
     ];
     // Nothing to match, so no git root to look up: that is a walk up the
     // folder tree per project, on every authorization check.
@@ -9146,8 +9215,11 @@ Only continue if you trust this code.`,
       ...entry,
       defaultProvider: this.defaultProviderForProject(entry.cwd),
     }));
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const localEntries = this.displayedRepoEntries(catalogEntries);
     const activeCwd = this.sessionCwd(this.focused);
+    const activeProjectCwd = this.projectCwdForDisplay(activeCwd, overrides);
+    const workspaceDisplayCwd = this.projectCwdForDisplay(this.workspaceRoot(), overrides);
     const selectedKey = normalizeRepoPath(this.selectedHistoryCwd());
     const selected = localEntries.find((r) => normalizeRepoPath(r.cwd) === selectedKey);
     // The selection MUST name a row in the catalog. `clearAllSessions` and
@@ -9158,9 +9230,9 @@ Only continue if you trust this code.`,
     const inLocal = (cwd: string) =>
       !!cwd && localEntries.some((r) => normalizeRepoPath(r.cwd) === normalizeRepoPath(cwd));
     if (selected && inLocal(selected.cwd)) this.selectedRepoCwd = selected.cwd;
-    else if (inLocal(activeCwd)) this.selectedRepoCwd = activeCwd;
+    else if (inLocal(activeProjectCwd)) this.selectedRepoCwd = activeProjectCwd;
     else {
-      const root = this.host.workspaceRoot();
+      const root = this.projectCwdForDisplay(this.host.workspaceRoot() || "", overrides);
       this.selectedRepoCwd = root && inLocal(root) ? root : (localEntries[0]?.cwd ?? "");
     }
     // Both hosts follow the selection the LOCAL user made. VS Code used to be
@@ -9178,7 +9250,7 @@ Only continue if you trust this code.`,
     // Desktop multi-folder already worked this way: selectedCwd tracks the open
     // folder the user chose, and may equal the active session cwd once a switch
     // settles.
-    const localSelected = this.selectedRepoCwd || this.workspaceRoot() || "";
+    const localSelected = this.selectedRepoCwd || workspaceDisplayCwd || "";
     this.postLocal({
       type: "repos",
       entries: localEntries,
@@ -9192,8 +9264,10 @@ Only continue if you trust this code.`,
       canCloneProject: this.canAddProjectFolder(),
       // What the EDITOR has open, sent alongside the selection rather than
       // instead of it — the rail needs both to say "you are working here, your
-      // window is there".
-      workspaceCwd: this.workspaceRoot() || "",
+      // window is there". In a managed worktree window this names the parent
+      // project so the worktree carries its parent's "Your IDE" badge rather
+      // than appearing as a separate project.
+      workspaceCwd: workspaceDisplayCwd || "",
     });
     for (const clientId of this.remoteClients.clients()) {
       this.sendRemoteClient(clientId, this.buildRemoteReposMsg(clientId, catalogEntries));
@@ -11127,7 +11201,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
         const meta = overrides[entry.id];
-        const home = meta?.worktreePath && meta.sourceGitRoot ? meta.sourceGitRoot : entry.cwd;
+        const home = meta?.managedWorktreeProject
+          || (meta?.worktreePath && meta.sourceGitRoot ? meta.sourceGitRoot : entry.cwd);
         const row = rows.find((r) => pathsEqual(r.cwd, home));
         if (!row || chosen.has(normalizeRepoPath(row.cwd))) continue;
         addable.add(normalizeRepoPath(row.cwd));
@@ -22266,6 +22341,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.parkFocused();
       this.selectedRepoCwd = project;
       this.focusSession(target);
+      this.postRepoCatalog();
       this.postSessionsList();
       if (handoff.kind === "continue") {
         complete("started");
@@ -22290,8 +22366,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
-  private desktopWorktreeProject(session: Session): string | undefined {
-    if (this.appPurpose() !== "coding" || !this.managedWorktreePreferences().enabled) return;
+  private desktopWorktreeEligibleProject(session: Session): string | undefined {
+    if (this.appPurpose() !== "coding") return;
     const cwd = session.worktree
       ? session.worktree.project ?? this.resolveLocalRepoTarget(session.worktree.path)?.cwd
       : this.sessionCwd(session);
@@ -22299,6 +22375,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const available = this.openWorkspaceFolders().some(folder => pathsEqual(folder, cwd))
       || (this.host.openWorktreeWindow && this.isAuthorizedCwd(cwd));
     if (available && gitRootForPath(cwd, defaultFs)) return cwd;
+  }
+
+  private desktopWorktreeProject(session: Session): string | undefined {
+    if (!this.managedWorktreePreferences().enabled) return;
+    return this.desktopWorktreeEligibleProject(session);
   }
 
   private async rememberWorktreeWhere(project: string, where: "project" | "worktree"): Promise<void> {
@@ -22309,13 +22390,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private postDesktopWorktreeOptions(target?: Session): void {
     if (isCloudEnvironment()) return;
+    const enabled = this.managedWorktreePreferences().enabled;
     for (const session of target ? [target] : [this.focused, ...this.editorSessions()]) {
       const sessionId = session.activeSessionId;
       if (!sessionId || (session !== this.focused && !this.editorChatFor(session))) continue;
-      const project = this.desktopWorktreeProject(session);
-      if (!project && !session.worktree?.managedId && !this.desktopWorktreeOptionsShown?.has(session)) continue;
-      this.desktopWorktreeOptionsShown?.add(session);
+      const eligibleProject = this.desktopWorktreeEligibleProject(session);
+      const project = enabled ? eligibleProject : undefined;
       const continuation = this.continuationMeta(sessionId);
+      const canEnable = !!eligibleProject && !enabled && !session.worktree && !session.hasHistory && !continuation?.continuationFile;
+      if (!project && !canEnable && !session.worktree?.managedId && !this.desktopWorktreeOptionsShown?.has(session)) continue;
+      this.desktopWorktreeOptionsShown?.add(session);
       const where = project
         ? this.state.get<Record<string, { where: "project" | "worktree" }>>("grok.worktreeWhere", {})[normalizeFsPath(project)]?.where
         : undefined;
@@ -22324,6 +22408,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         canChoose: !!project && !session.worktree && !session.hasHistory && !continuation?.continuationFile,
         canContinue: !!project && session.hasHistory && !continuation?.continuedIn,
         managed: !!session.worktree?.managedId,
+        ...(canEnable ? { canEnable: true } : {}),
       });
     }
   }

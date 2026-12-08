@@ -219,6 +219,8 @@
   const INPUT_NEEDED_SOUND_KEY = "grok.remote.inputNeededSound";
   const REMOTE_TTS_KEY = "grok.remote.tts";
   const REMOTE_TTS_SUMMARY_KEY = "grok.remote.ttsSummary";
+  // Delete this key and the 2026 E2E notice in the first release of 2027.
+  const REMOTE_E2E_NOTICE_DISMISSED_KEY = "grok.remote.e2eNoticeDismissed";
   const REMOTE_STORAGE_SUFFIX = browserPane?.scope || (
     typeof location !== "undefined"
       ? new URLSearchParams(location.search || "").get("device") || "default"
@@ -1278,6 +1280,7 @@
     smartphone: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>`,
     logOut: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>`,
     info: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`,
+    lock: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
     // Animated equalizer bars shown while listening (CSS drives the bounce).
     micWaves: `<span class="mic-waves" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`,
   };
@@ -4663,9 +4666,10 @@
     if (msg.sessionId !== state.activeSessionId && msg.sessionId !== worktreeRequest?.sessionId && msg.sessionId !== worktreeRecovery) return;
     if (msg.state === "options") {
       const couldChoose = !!worktreeOptions?.canChoose;
+      const couldEnable = !!worktreeOptions?.canEnable;
       worktreeOptions = msg;
       renderWhereChip();
-      if (couldChoose !== msg.canChoose) renderWelcomeTip();
+      if (couldChoose !== !!msg.canChoose || couldEnable !== !!msg.canEnable) renderWelcomeTip();
     } else if (msg.state === "files") {
       const files = msg.files;
       const start = (moveChanges) => {
@@ -5894,7 +5898,7 @@
 
   function refreshModelControls() {
     syncModelChip();
-    renderWelcomeTip(); // A provider change can withdraw the connectors tip.
+    renderWelcomeTip(); // A provider change can withdraw the agent-messaging tip.
     if (!gearPopover.hidden && state.gearView === "model") renderModelPicker();
   }
 
@@ -11000,10 +11004,21 @@
 
   function welcomeTipFacts() {
     const host = state.welcomeTips || {};
-    const providers = state.providers || [];
-    const altConnected = providers.some(
-      (p) => p && (p.id === "codex" || p.id === "claude" || p.id === "muse" && museAdvertised || p.id === "agy" && agyAdvertised || p.id === "deepseek" && deepseekAdvertised) && p.connected,
-    );
+    const helpers = globalThis.GrokWebviewHelpers;
+    const order = (helpers && helpers.WELCOME_TIP_PROVIDER_ORDER) || ["grok", "codex", "claude", "agy", "deepseek", "muse"];
+    const byId = new Map((state.providers || []).filter((p) => p && p.id).map((p) => [p.id, p]));
+    const supported = new Set(offeredProviders());
+    const connectedProviders = state.providersKnown
+      ? order.filter((id) => supported.has(id) && byId.get(id)?.connected === true)
+      : [];
+    const unconnectedProviders = state.providersKnown
+      ? order.filter((id) => {
+          if (!supported.has(id) || byId.get(id)?.connected === true) return false;
+          if (IS_REMOTE && (id === "agy" || id === "deepseek") && !providerRemoteSetup(id)) return false;
+          return true;
+        })
+      : [];
+    const worktreeOpts = desktopWorktreeOptions();
     return {
       appPurpose: state.appPurpose === "coding" ? "coding" : "knowledge",
       isRemote: IS_REMOTE,
@@ -11019,14 +11034,21 @@
           return !!(window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches);
         } catch { return false; }
       })(),
-      canChooseWorktree: !!desktopWorktreeOptions()?.canChoose && !worktreeRequest,
-      altAgentConnected: !state.providersKnown || altConnected,
+      canChooseWorktree: !!worktreeOpts?.canChoose && !worktreeRequest,
+      canEnableWorktree: !!worktreeOpts?.canEnable && !worktreeRequest,
+      canSplitView: IS_REMOTE
+        ? (() => {
+          const bc = browserChat || window.grokBrowserChat;
+          return !!(bc && (typeof bc.splitEnabled === "function" ? bc.splitEnabled() : typeof bc.openBeside === "function"));
+        })()
+        : IS_DESKTOP_CLIENT,
+      isMac: isMacPlatform(),
+      unconnectedProviders,
+      connectedProviderCount: connectedProviders.length,
+      providerContinuation: state.providerContinuation === true,
+      agentMessagingSupported: helpers.providerSupports(state.activeProvider, "agentMessaging"),
       remoteCanConnectAgents: !!(state.hostCaps && state.hostCaps.remoteAgentSignIn),
-      // The same capability Settings gates its Connectors category on.
-      mcpSettings: !!(state.hostCaps && state.hostCaps.mcpSettings),
-      clientMcp: globalThis.GrokWebviewHelpers.providerSupports(state.activeProvider, "clientMcp"),
       routineCount: host.routineCount,
-      connectorCount: host.connectorCount,
       // A phone's read-aloud is its own client-side preference, not the desk's.
       readRepliesAloud: IS_REMOTE ? !!state.remoteTts : !!state.readRepliesAloud,
       voiceConfigured: !!state.voiceConfigured,
@@ -11194,23 +11216,26 @@
     const onb = $("welcome-onboarding");
     if (onb && onb.childNodes.length) return drop();
 
-    const pool = helpers.welcomeTipsFor(welcomeTipFacts());
+    const facts = welcomeTipFacts();
+    const pool = helpers.welcomeTipsFor(facts);
     if (!pool.length) return drop();
     const cursor = state.welcomeTipCursor || 0;
     const tip = pool[((cursor % pool.length) + pool.length) % pool.length];
+    const copyText = typeof helpers.welcomeTipCopy === "function" ? helpers.welcomeTipCopy(tip, facts) : tip.copy;
 
-    // Idempotent: the same advice already on screen is left alone, so the
-    // status-line and provider frames that call through here cannot flicker it.
-    if (existing && existing.dataset.tip === tip.id) return;
+    // Idempotent: the same advice and rendered copy already on screen is left
+    // alone, so status-line and provider frames cannot flicker it, while a
+    // changed copy (e.g. another agent connected or Remote Control linked)
+    // updates in place.
+    if (existing && existing.dataset.tip === tip.id && existing.dataset.copy === copyText) return;
     drop();
 
-    const parts = helpers.splitWelcomeTipCopy(
-      typeof helpers.welcomeTipCopy === "function" ? helpers.welcomeTipCopy(tip, welcomeTipFacts()) : tip.copy,
-    );
+    const parts = helpers.splitWelcomeTipCopy(copyText);
     const el = document.createElement("p");
     el.id = "welcome-tip";
     el.className = "welcome-tip welcome-advice muted";
     el.dataset.tip = tip.id;
+    el.dataset.copy = copyText;
 
     const bulb = document.createElement("span");
     bulb.className = "welcome-tip-bulb";
@@ -11330,8 +11355,108 @@
     welcome.appendChild(el);
   }
 
+  // One-time end-to-end encryption announcement in the empty chat (not a tip).
+  // Hard-expires on 2027-01-01 (local date) — delete in the first release of 2027.
+  // Remote/cloud contract: the relay page calls
+  // `window.__grokSetRemoteE2e(encrypted, headerHidden)`; until called, both
+  // stay false and the remote notice stays hidden.
+  let remoteE2eEncrypted = false;
+  let remoteE2eHeaderHidden = false;
+  let remoteE2eDismissedHere = false;
+
+  function isE2eNoticeDismissed() {
+    const helpers = window.GrokWebviewHelpers;
+    const id = (helpers && helpers.E2E_NOTICE_ID) || "e2eNotice2026";
+    if (IS_REMOTE) {
+      return remoteE2eDismissedHere || storedBool(REMOTE_E2E_NOTICE_DISMISSED_KEY, false);
+    }
+    return welcomeTipsRetiredHere.has(id)
+      || (Array.isArray(state.welcomeTips?.dismissed) && state.welcomeTips.dismissed.includes(id));
+  }
+
+  function dismissE2eNotice() {
+    const helpers = window.GrokWebviewHelpers;
+    const id = (helpers && helpers.E2E_NOTICE_ID) || "e2eNotice2026";
+    if (IS_REMOTE) {
+      remoteE2eDismissedHere = true;
+      storeRemotePref(REMOTE_E2E_NOTICE_DISMISSED_KEY, true);
+      return;
+    }
+    retireWelcomeTip(id);
+  }
+
+  window.__grokSetRemoteE2e = (encrypted, headerHidden) => {
+    remoteE2eEncrypted = encrypted === true;
+    remoteE2eHeaderHidden = headerHidden === true;
+    renderE2eNotice();
+  };
+
+  function renderE2eNotice() {
+    const welcome = $("welcome");
+    const existing = $("welcome-e2e-notice");
+    const drop = () => { if (existing) existing.remove(); };
+    if (!welcome) return drop();
+    const helpers = window.GrokWebviewHelpers;
+    if (!helpers || typeof helpers.shouldShowE2eNotice !== "function") return drop();
+    const status = $("welcome-version");
+    if (status && status.classList.contains("welcome-status-busy")) return drop();
+    if (state.onboardingMode) return drop();
+    const onb = $("welcome-onboarding");
+    if (onb && onb.childNodes.length) return drop();
+
+    const facts = {
+      isRemote: IS_REMOTE,
+      isCloud: IS_CLOUD_HOST,
+      hostReady: state.welcomeTips !== null,
+      dismissed: isE2eNoticeDismissed(),
+      remoteEncrypted: remoteE2eEncrypted,
+      headerIndicatorHidden: IS_REMOTE || IS_CLOUD_HOST ? remoteE2eHeaderHidden : true,
+    };
+    if (!helpers.shouldShowE2eNotice(facts)) return drop();
+
+    const copyText = helpers.e2eNoticeCopy(facts);
+    if (existing && existing.dataset.copy === copyText) return;
+    drop();
+
+    const el = document.createElement("div");
+    el.id = "welcome-e2e-notice";
+    el.className = "welcome-announcement";
+    el.setAttribute("role", "status");
+    el.dataset.copy = copyText;
+
+    const icon = document.createElement("span");
+    icon.className = "welcome-announcement-icon";
+    icon.innerHTML = ICON.lock;
+    icon.setAttribute("aria-hidden", "true");
+    el.appendChild(icon);
+
+    const body = document.createElement("span");
+    body.className = "welcome-announcement-body";
+    body.textContent = copyText;
+    el.appendChild(body);
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "welcome-tip-dismiss";
+    close.title = l10n("Dismiss");
+    close.setAttribute("aria-label", l10n("Dismiss this notice"));
+    close.textContent = "\u00d7";
+    close.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissE2eNotice();
+      renderE2eNotice();
+    };
+    el.appendChild(close);
+
+    const tip = $("welcome-tip");
+    if (tip && tip.parentNode === welcome) welcome.insertBefore(el, tip);
+    else welcome.appendChild(el);
+  }
+
   function renderWelcomeTip(advance) {
     renderCodexUpdateNudge();
+    renderE2eNotice();
     // Never in the browser client. The capability is mirrored to remotes with
     // the rest of initialState, but where the chat sits is a property of the
     // machine running the extension - `moveView` is host-local and the relay
@@ -23232,6 +23357,7 @@ ${fullText}`
         renderProviderSignInCard();
         if (!historyPopover.hidden) renderSessionRows();
         renderRail();
+        renderWelcomeTip();
         break;
       case "mcpServers":
         state.mcpServers = Array.isArray(msg.servers) ? msg.servers : [];
@@ -23341,6 +23467,7 @@ ${fullText}`
         }
         refreshSettingsOverlay();
         refreshModelControls();
+        if (changed) renderWelcomeTip();
         break;
       }
       case "steerByDefault":

@@ -26,9 +26,14 @@ import {
   withShownTip,
 } from "../src/welcome-tips";
 import {
+  E2E_NOTICE_ID,
   WELCOME_TIPS,
+  e2eNoticeCopy,
+  isBeforeE2eNoticeExpiry,
+  shouldShowE2eNotice,
   splitWelcomeTipCopy,
   welcomeTipById,
+  welcomeTipCopy,
   welcomeTipsFor,
 } from "../media/webview-helpers.js";
 
@@ -36,9 +41,11 @@ import {
 const SETTLED = {
   appPurpose: "knowledge",
   isRemote: false,
-  altAgentConnected: true,
+  unconnectedProviders: [] as string[],
+  connectedProviderCount: 6,
+  providerContinuation: true,
+  agentMessagingSupported: true,
   routineCount: 3,
-  connectorCount: 2,
   readRepliesAloud: true,
   voiceConfigured: true,
   remoteLinked: true,
@@ -49,9 +56,11 @@ const SETTLED = {
 const FRESH = {
   appPurpose: "knowledge",
   isRemote: false,
-  altAgentConnected: false,
+  unconnectedProviders: ["codex", "claude", "agy", "deepseek", "muse"],
+  connectedProviderCount: 1,
+  providerContinuation: true,
+  agentMessagingSupported: true,
   routineCount: 0,
-  connectorCount: 0,
   readRepliesAloud: false,
   voiceConfigured: false,
   remoteLinked: false,
@@ -232,7 +241,7 @@ describe("tip catalogue (media/webview-helpers.js)", () => {
     ]);
     for (const tip of WELCOME_TIPS as { id: string; target: string | null }[]) {
       if (!tip.target || tip.target.indexOf("settings:") !== 0) continue;
-      const category = tip.target.slice("settings:".length);
+      const category = tip.target.slice("settings:".length).split("#")[0];
       expect(CATEGORIES.has(category), `${tip.id} -> ${category}`).toBe(true);
     }
   });
@@ -262,78 +271,110 @@ describe("tip catalogue (media/webview-helpers.js)", () => {
 });
 
 describe("eligibility", () => {
-  it("offers the full desk pool to a first-run user", () => {
+  it("offers the full desk pool to a first-run user and retires connectors", () => {
+    expect(welcomeTipById("connectors")).toBeUndefined();
     expect(ids(FRESH)).toEqual([
-      "providers", "routines", "connectors", "remote", "readAloud", "voice", "mentions",
-      "dragShift", "pasteScreenshot",
+      "providers", "agentMessaging", "routines", "remote", "readAloud", "voice", "mentions",
+      "splitView", "dragShift", "pasteScreenshot",
     ]);
+    // Stored dismissed/shown records for the retired connectors id never break anything.
+    expect(() => welcomeTipsFor({ ...FRESH, dismissed: ["connectors"], shownToday: ["connectors"] })).not.toThrow();
+    expect(ids({ ...FRESH, dismissed: ["connectors"], shownToday: ["connectors"] })).not.toContain("connectors");
   });
 
   it("keeps only the tips nothing can retire once everything is set up", () => {
-    // Mentions is a habit, not a setting — it has no state to flip, so being
-    // shown for the day and then dismissed are the only things that retire it.
-    // The Explorer-drag and paste lines are the same shape: pure advice about
-    // an input gesture, with nothing to complete.
-    expect(ids(SETTLED)).toEqual(["mentions", "dragShift", "pasteScreenshot"]);
+    // Mentions, agent messaging, continue-with-agent, split view, Explorer-drag
+    // and paste are workflow/gesture habits with no setting to flip; being
+    // shown for the day or dismissed are what retire them.
+    expect(ids(SETTLED)).toEqual([
+      "agentMessaging", "continueWithAgent", "mentions", "splitView", "dragShift", "pasteScreenshot",
+    ]);
   });
 
-  it("drops the agents tip as soon as ONE of Codex or Claude is connected", () => {
-    // The owner's rule: a second agent existing is the whole lesson.
-    expect(ids(FRESH)).toContain("providers");
-    expect(ids({ ...FRESH, altAgentConnected: true })).not.toContain("providers");
+  it("names missing supported agents and stays eligible until every supported agent is connected", () => {
+    const tip = welcomeTipById("providers");
+    expect(ids({ ...FRESH, unconnectedProviders: ["deepseek"] })).toContain("providers");
+    expect(welcomeTipCopy(tip, { unconnectedProviders: ["deepseek"] }))
+      .toBe("AFK Pilot works with more agents. {Connect DeepSeek} and pick one per conversation.");
+    expect(welcomeTipCopy(tip, { unconnectedProviders: ["codex", "claude"] }))
+      .toBe("AFK Pilot works with more agents. {Connect Codex or Claude Code} and pick one per conversation.");
+    expect(welcomeTipCopy(tip, { unconnectedProviders: ["codex", "claude", "agy"] }))
+      .toBe("AFK Pilot works with more agents. {Connect Codex, Claude Code or Antigravity} and pick one per conversation.");
+    expect(welcomeTipCopy(tip, { unconnectedProviders: ["codex", "claude", "agy", "deepseek", "muse"] }))
+      .toBe("AFK Pilot works with more agents. {Connect Codex, Claude Code, Antigravity and more} and pick one per conversation.");
+    expect(ids({ ...FRESH, unconnectedProviders: [] })).not.toContain("providers");
   });
 
-  it("never offers worktrees in Knowledge work", () => {
-    const available = { ...FRESH, canChooseWorktree: true };
-    expect(ids({ ...available, appPurpose: "knowledge" })).not.toContain("worktrees");
-    expect(ids({ ...available, appPurpose: "coding" })).toContain("worktrees");
+  it("offers agentMessaging except on Muse and mentions other machines only when linked", () => {
+    const tip = welcomeTipById("agentMessaging") as { target: string | null };
+    expect(tip.target).toBeNull();
+    expect(ids({ ...FRESH, agentMessagingSupported: true })).toContain("agentMessaging");
+    expect(ids({ ...FRESH, agentMessagingSupported: false })).not.toContain("agentMessaging");
+    const unlinked = welcomeTipCopy(tip, { remoteLinked: false, isRemote: false });
+    expect(unlinked).not.toContain("machines");
+    expect(welcomeTipCopy(tip, { remoteLinked: null, isRemote: false })).not.toContain("machines");
+    expect(welcomeTipCopy(tip, { remoteLinked: true, isRemote: false })).toContain("across agents and machines");
+    expect(welcomeTipCopy(tip, { remoteLinked: false, isRemote: true })).toContain("across agents and machines");
   });
 
-  it("offers worktrees only where the action would actually be accepted", () => {
+  it("offers continueWithAgent only when two or more agents are connected and the host supports it", () => {
+    const tip = welcomeTipById("continueWithAgent") as { target: string | null };
+    expect(tip.target).toBeNull();
+    expect(ids({ ...FRESH, connectedProviderCount: 1 })).not.toContain("continueWithAgent");
+    expect(ids({ ...FRESH, connectedProviderCount: 2, providerContinuation: false })).not.toContain("continueWithAgent");
+    expect(ids({ ...FRESH, connectedProviderCount: 2, providerContinuation: true })).toContain("continueWithAgent");
+    expect(ids({ ...FRESH, connectedProviderCount: 2, providerContinuation: true, isRemote: true }))
+      .toContain("continueWithAgent");
+  });
+
+  it("never offers worktrees or worktreesEnable in Knowledge work", () => {
+    expect(ids({ ...FRESH, canChooseWorktree: true, appPurpose: "knowledge" })).not.toContain("worktrees");
+    expect(ids({ ...FRESH, canEnableWorktree: true, appPurpose: "knowledge" })).not.toContain("worktreesEnable");
+    expect(ids({ ...FRESH, canChooseWorktree: true, appPurpose: "coding" })).toContain("worktrees");
+    expect(ids({ ...FRESH, canEnableWorktree: true, appPurpose: "coding" })).toContain("worktreesEnable");
+  });
+
+  it("offers worktreesEnable when off and worktrees when on, never both at once", () => {
     const coding = { ...FRESH, appPurpose: "coding" };
     expect(ids(coding)).not.toContain("worktrees");
-    expect(ids({ ...coding, canChooseWorktree: false })).not.toContain("worktrees");
-    expect(ids({ ...coding, canChooseWorktree: true })).toContain("worktrees");
+    expect(ids(coding)).not.toContain("worktreesEnable");
+    // Off in coding mode on a git project -> worktreesEnable only.
+    const off = ids({ ...coding, canEnableWorktree: true, canChooseWorktree: false });
+    expect(off).toContain("worktreesEnable");
+    expect(off).not.toContain("worktrees");
+    // On -> worktrees only (even if both flags were somehow set, only one is eligible).
+    const on = ids({ ...coding, canEnableWorktree: true, canChooseWorktree: true });
+    expect(on).toContain("worktrees");
+    expect(on).not.toContain("worktreesEnable");
+    // Neither is offered remotely.
     expect(ids({ ...coding, canChooseWorktree: true, isRemote: true })).not.toContain("worktrees");
+    expect(ids({ ...coding, canEnableWorktree: true, isRemote: true })).not.toContain("worktreesEnable");
   });
 
-  it("gives the worktree tip a real destination", () => {
-    const tip = (WELCOME_TIPS as { id: string; target: string | null }[])
-      .find((t) => t.id === "worktrees")!;
-    expect(tip.target).toBe("worktree");
+  it("gives both worktree tips real destinations", () => {
+    const onTip = welcomeTipById("worktrees") as { target: string | null };
+    const offTip = welcomeTipById("worktreesEnable") as { target: string | null };
+    expect(onTip.target).toBe("worktree");
+    expect(offTip.target).toBe("settings:general#worktreesEnabled");
   });
 
   it("hides from a phone what a phone cannot do", () => {
     const remote = ids({ ...FRESH, isRemote: true });
-    // Two different rules, and the distinction matters. Starting a worktree is
-    // host-local and "continue on your phone" is being read ON the phone, so
-    // both are requiresLocalSurface. Signing in and linking a connector are NOT --
-    // a phone can do either -- they are withheld here only because this host
-    // advertises neither capability.
-    for (const withheld of ["providers", "connectors", "remote", "worktrees"]) {
+    for (const withheld of ["providers", "remote", "worktrees", "worktreesEnable"]) {
       expect(remote, withheld).not.toContain(withheld);
     }
-    // pasteScreenshot survives: it is gated on the POINTER, not the surface, and
-    // these facts describe a laptop browser on the relay, which pastes exactly
-    // as the desk does.
-    expect(remote).toEqual(["routines", "readAloud", "voice", "mentions", "pasteScreenshot"]);
+    expect(remote).toEqual([
+      "agentMessaging", "routines", "readAloud", "voice", "mentions", "pasteScreenshot",
+    ]);
   });
 
   it("offers a phone what its host says it can do", () => {
-    // The owner asked why the connectors tip never appeared on a cloud machine
-    // (2026-09-06). It was requiresLocalSurface, which on a cloud host means
-    // at all: there is no desk user there. The gate is the capability the tip's
-    // own destination uses -- Settings hides its Connectors category without
-    // `mcpSettings` -- so the link can never land on a page that is not there.
-    const capable = ids({ ...FRESH, isRemote: true, mcpSettings: true, remoteCanConnectAgents: true });
-    expect(capable).toContain("connectors");
+    const capable = ids({ ...FRESH, isRemote: true, remoteCanConnectAgents: true });
     expect(capable).toContain("providers");
-    // requiresLocalSurface is unaffected by capability: no remote can do these.
     expect(capable).not.toContain("worktrees");
+    expect(capable).not.toContain("worktreesEnable");
     expect(capable).not.toContain("remote");
-    // Each capability gates only its own tip.
-    expect(ids({ ...FRESH, isRemote: true, mcpSettings: true })).not.toContain("providers");
-    expect(ids({ ...FRESH, isRemote: true, remoteCanConnectAgents: true })).not.toContain("connectors");
+    expect(ids({ ...FRESH, isRemote: true, remoteCanConnectAgents: false })).not.toContain("providers");
   });
 
   it("asks the paste tip about the pointer, not about the surface", () => {
@@ -361,8 +402,25 @@ describe("eligibility", () => {
     expect(ids({ ...FRESH, isRemote: true })).not.toContain("dragShift");
   });
 
-  it("gives the two gesture tips no target, so neither renders a dead link", () => {
-    for (const id of ["dragShift", "pasteScreenshot"]) {
+  it("offers splitView only on the desktop app and desktop browsers over Remote control, and VS Code, never on phones", () => {
+    const tip = welcomeTipById("splitView") as { target: string | null };
+    expect(tip.target).toBeNull();
+    // VS Code: eligible with a fine pointer (Ctrl-click and Open to the side in its Projects view).
+    expect(ids({ ...FRESH, coarsePointer: false })).toContain("splitView");
+    // Desktop app: eligible with fine pointer, never with coarse pointer.
+    expect(ids({ ...FRESH, desktopShell: true, coarsePointer: false })).toContain("splitView");
+    expect(ids({ ...FRESH, desktopShell: true, coarsePointer: true })).not.toContain("splitView");
+    // Remote browser: eligible only when split view is available AND pointer is fine.
+    expect(ids({ ...FRESH, isRemote: true, canSplitView: true, coarsePointer: false })).toContain("splitView");
+    expect(ids({ ...FRESH, isRemote: true, canSplitView: false, coarsePointer: false })).not.toContain("splitView");
+    expect(ids({ ...FRESH, isRemote: true, canSplitView: true, coarsePointer: true })).not.toContain("splitView");
+    // Platform-aware gesture wording.
+    expect(welcomeTipCopy(tip, { isMac: false })).toContain("{Ctrl-click one in Projects}");
+    expect(welcomeTipCopy(tip, { isMac: true })).toContain("{Cmd-click one in Projects}");
+  });
+
+  it("gives advice-only tips no target, so none render a dead link", () => {
+    for (const id of ["agentMessaging", "continueWithAgent", "splitView", "dragShift", "pasteScreenshot"]) {
       const tip = (WELCOME_TIPS as { id: string; target: string | null }[]).find((t) => t.id === id)!;
       expect(tip.target, id).toBeNull();
       // The braced span still has to be there — it renders bold rather than as
@@ -374,9 +432,8 @@ describe("eligibility", () => {
   it("suppresses count-dependent tips when the host never sent the counts", () => {
     // An older host posts no welcomeTips frame at all. Reading that absence as
     // "zero routines" would advertise routines to someone running twenty.
-    const noCounts = { ...FRESH, routineCount: undefined, connectorCount: undefined };
+    const noCounts = { ...FRESH, routineCount: undefined };
     expect(ids(noCounts)).not.toContain("routines");
-    expect(ids(noCounts)).not.toContain("connectors");
     expect(ids(noCounts)).toContain("providers");
   });
 
@@ -398,8 +455,8 @@ describe("eligibility", () => {
     // The pool is small. Without this the same two or three lines come round
     // again every time a conversation ends, which is how advice becomes
     // wallpaper.
-    expect(ids({ ...FRESH, shownToday: ["providers", "routines"] })).toEqual([
-      "connectors", "remote", "readAloud", "voice", "mentions", "dragShift", "pasteScreenshot",
+    expect(ids({ ...FRESH, shownToday: ["providers", "agentMessaging", "routines"] })).toEqual([
+      "remote", "readAloud", "voice", "mentions", "splitView", "dragShift", "pasteScreenshot",
     ]);
   });
 
@@ -410,14 +467,14 @@ describe("eligibility", () => {
     expect(ids(shown)).not.toContain("providers");
     expect(ids({ ...shown, keepId: "providers" })[0]).toBe("providers");
     // The pin exempts it from the DAY filter only — never from eligibility.
-    expect(ids({ ...shown, keepId: "providers", altAgentConnected: true }))
+    expect(ids({ ...shown, keepId: "providers", unconnectedProviders: [] }))
       .not.toContain("providers");
   });
 
   it("empties for the day once every tip has had its turn", () => {
     const all = [
-      "providers", "routines", "connectors", "remote", "readAloud", "voice", "mentions",
-      "dragShift", "pasteScreenshot",
+      "providers", "agentMessaging", "routines", "remote", "readAloud", "voice", "mentions",
+      "splitView", "dragShift", "pasteScreenshot",
     ];
     expect(ids({ ...FRESH, shownToday: all })).toEqual([]);
   });
@@ -427,12 +484,64 @@ describe("eligibility", () => {
   });
 
   it("can empty completely, which is what puts the screen back as it is today", () => {
-    const done = { ...SETTLED, dismissed: ["mentions", "dragShift", "pasteScreenshot"] };
+    const done = {
+      ...SETTLED,
+      dismissed: ["agentMessaging", "continueWithAgent", "mentions", "splitView", "dragShift", "pasteScreenshot"],
+    };
     expect(ids(done)).toEqual([]);
   });
 
   it("survives being handed nothing at all", () => {
     expect(() => welcomeTipsFor(undefined)).not.toThrow();
     expect(() => welcomeTipsFor({})).not.toThrow();
+  });
+});
+
+describe("end-to-end encryption announcement (until 2027-01-01)", () => {
+  const beforeExpiry = new Date(2026, 11, 31, 23, 59, 59, 999);
+  const atExpiry = new Date(2027, 0, 1, 0, 0, 0, 0);
+
+  it("expires hard on 2027-01-01 (local date) on both sides of the boundary", () => {
+    expect(isBeforeE2eNoticeExpiry(beforeExpiry)).toBe(true);
+    expect(isBeforeE2eNoticeExpiry(atExpiry)).toBe(false);
+    expect(shouldShowE2eNotice({ now: beforeExpiry, isRemote: false, hostReady: true, dismissed: false })).toBe(true);
+    expect(shouldShowE2eNotice({ now: atExpiry, isRemote: false, hostReady: true, dismissed: false })).toBe(false);
+    expect(shouldShowE2eNotice({
+      now: beforeExpiry, isRemote: true, remoteEncrypted: true, headerIndicatorHidden: true, dismissed: false,
+    })).toBe(true);
+    expect(shouldShowE2eNotice({
+      now: atExpiry, isRemote: true, remoteEncrypted: true, headerIndicatorHidden: true, dismissed: false,
+    })).toBe(false);
+  });
+
+  it("is not part of the rotating daily tip catalogue", () => {
+    expect(E2E_NOTICE_ID).toBe("e2eNotice2026");
+    expect(welcomeTipById(E2E_NOTICE_ID)).toBeUndefined();
+  });
+
+  it("respects permanent dismissal and waits for host dismissal state on desk", () => {
+    expect(shouldShowE2eNotice({ now: beforeExpiry, isRemote: false, hostReady: false, dismissed: false })).toBe(false);
+    expect(shouldShowE2eNotice({ now: beforeExpiry, isRemote: false, hostReady: true, dismissed: true })).toBe(false);
+    expect(shouldShowE2eNotice({
+      now: beforeExpiry, isRemote: true, remoteEncrypted: true, headerIndicatorHidden: true, dismissed: true,
+    })).toBe(false);
+  });
+
+  it("shows on remote and cloud surfaces only when encrypted AND the header indicator is hidden", () => {
+    for (const surface of [{ isRemote: true, isCloud: false }, { isRemote: false, isCloud: true }]) {
+      expect(shouldShowE2eNotice({ ...surface, now: beforeExpiry, remoteEncrypted: false, headerIndicatorHidden: true })).toBe(false);
+      expect(shouldShowE2eNotice({ ...surface, now: beforeExpiry, remoteEncrypted: true, headerIndicatorHidden: false })).toBe(false);
+      expect(shouldShowE2eNotice({ ...surface, now: beforeExpiry, remoteEncrypted: true, headerIndicatorHidden: true })).toBe(true);
+    }
+  });
+
+  it("uses the owner's wording, names the lock and Encrypted, and makes no overclaiming promises", () => {
+    for (const copy of [e2eNoticeCopy({ isRemote: false }), e2eNoticeCopy({ isRemote: true })]) {
+      expect(copy.startsWith("Your messages are end-to-end encrypted when using Remote control")).toBe(true);
+      expect(copy).toContain("lock");
+      expect(copy).toContain("Encrypted");
+      expect(copy.toLowerCase()).not.toContain("nobody can read");
+      expect(copy.toLowerCase()).not.toContain("relay cannot read");
+    }
   });
 });
