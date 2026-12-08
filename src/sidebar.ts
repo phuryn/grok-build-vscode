@@ -9231,9 +9231,12 @@ Only continue if you trust this code.`,
       !!cwd && localEntries.some((r) => normalizeRepoPath(r.cwd) === normalizeRepoPath(cwd));
     if (selected && inLocal(selected.cwd)) this.selectedRepoCwd = selected.cwd;
     // `selectedRepoCwd` is where New Session starts, not only what the rail
-    // highlights: in a managed worktree window it must stay the worktree, so
-    // only the row it is shown under maps to the parent project.
-    else if (inLocal(activeProjectCwd)) this.selectedRepoCwd = activeCwd;
+    // highlights: on VS Code, where a managed worktree has its own window, it
+    // must stay the real folder, so only the row it is shown under maps to the
+    // parent project. The desktop app keeps a worktree conversation on its project.
+    else if (inLocal(activeProjectCwd)) {
+      this.selectedRepoCwd = this.host.openWorktreeWindow ? activeCwd : activeProjectCwd;
+    }
     else {
       const rawRoot = this.host.workspaceRoot() || "";
       const root = this.projectCwdForDisplay(rawRoot, overrides);
