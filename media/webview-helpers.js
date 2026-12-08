@@ -2433,9 +2433,9 @@
   function e2eNoticeCopy(facts) {
     const f = facts || {};
     if (f.isRemote || f.isCloud) {
-      return l10n("Your messages are end-to-end encrypted when using Remote control — look for the lock and Encrypted on wider screens.");
+      return l10n("Your messages are end-to-end encrypted when using Remote control.");
     }
-    return l10n("Your messages are end-to-end encrypted when using Remote control — look for the lock and Encrypted in the chat header.");
+    return l10n("Your messages are end-to-end encrypted when using Remote control: look for the lock in the chat header on your phone or browser.");
   }
 
   /* ------------------------------------------------- Add project */

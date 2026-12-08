@@ -535,11 +535,12 @@ describe("end-to-end encryption announcement (until 2027-01-01)", () => {
     }
   });
 
-  it("uses the owner's wording, names the lock and Encrypted, and makes no overclaiming promises", () => {
+  it("uses the owner's wording, points a desk at the lock on the phone or browser, and makes no overclaiming promises", () => {
+    // A desk has no lock of its own; a phone shows the notice only where its lock is hidden, so it names none.
+    expect(e2eNoticeCopy({ isRemote: false })).toContain("lock in the chat header on your phone or browser");
+    expect(e2eNoticeCopy({ isRemote: true })).toBe("Your messages are end-to-end encrypted when using Remote control.");
     for (const copy of [e2eNoticeCopy({ isRemote: false }), e2eNoticeCopy({ isRemote: true })]) {
       expect(copy.startsWith("Your messages are end-to-end encrypted when using Remote control")).toBe(true);
-      expect(copy).toContain("lock");
-      expect(copy).toContain("Encrypted");
       expect(copy.toLowerCase()).not.toContain("nobody can read");
       expect(copy.toLowerCase()).not.toContain("relay cannot read");
     }

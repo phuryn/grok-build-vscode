@@ -647,7 +647,7 @@ describe("end-to-end encryption empty-chat notice (until 2027-01-01)", () => {
     expect(el.classList.contains("muted")).toBe(false);
     expect(el.querySelector(".welcome-announcement-icon svg")).toBeTruthy();
     expect(el.textContent).toContain("Your messages are end-to-end encrypted when using Remote control");
-    expect(el.textContent).toContain("Encrypted");
+    expect(el.textContent).toContain("lock in the chat header on your phone or browser");
     // Daily tip still renders alongside it.
     expect(tipEl(h)).toBeTruthy();
     // Dismiss button retires permanently via host persisted state (not welcomeTipShown).
