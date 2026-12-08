@@ -9230,10 +9230,14 @@ Only continue if you trust this code.`,
     const inLocal = (cwd: string) =>
       !!cwd && localEntries.some((r) => normalizeRepoPath(r.cwd) === normalizeRepoPath(cwd));
     if (selected && inLocal(selected.cwd)) this.selectedRepoCwd = selected.cwd;
-    else if (inLocal(activeProjectCwd)) this.selectedRepoCwd = activeProjectCwd;
+    // `selectedRepoCwd` is where New Session starts, not only what the rail
+    // highlights: in a managed worktree window it must stay the worktree, so
+    // only the row it is shown under maps to the parent project.
+    else if (inLocal(activeProjectCwd)) this.selectedRepoCwd = activeCwd;
     else {
-      const root = this.projectCwdForDisplay(this.host.workspaceRoot() || "", overrides);
-      this.selectedRepoCwd = root && inLocal(root) ? root : (localEntries[0]?.cwd ?? "");
+      const rawRoot = this.host.workspaceRoot() || "";
+      const root = this.projectCwdForDisplay(rawRoot, overrides);
+      this.selectedRepoCwd = root && inLocal(root) ? rawRoot : (localEntries[0]?.cwd ?? "");
     }
     // Both hosts follow the selection the LOCAL user made. VS Code used to be
     // pinned to its own workspace root — a rule from when remote showed one
@@ -9250,7 +9254,7 @@ Only continue if you trust this code.`,
     // Desktop multi-folder already worked this way: selectedCwd tracks the open
     // folder the user chose, and may equal the active session cwd once a switch
     // settles.
-    const localSelected = this.selectedRepoCwd || workspaceDisplayCwd || "";
+    const localSelected = this.projectCwdForDisplay(this.selectedRepoCwd || "", overrides) || workspaceDisplayCwd || "";
     this.postLocal({
       type: "repos",
       entries: localEntries,
