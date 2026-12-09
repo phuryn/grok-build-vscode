@@ -329,13 +329,13 @@ In **Settings → General → Coding**, turn on **Worktrees**. In a new chat for
 
 The new branch starts from the project's current HEAD and defaults to an `afk/` prefix. AFK Pilot copies ignored files matched by `.worktreeinclude` at the project root, or ignored `.env` and `.env.*` files when there is no include file. Settings shows the sizes of AFK Pilot's worktrees and lets you remove a folder while keeping its branch. Merge the branch using your Git tools.
 
-In VS Code, AFK Pilot opens the checkout in a separate window. Explorer and Source Control show the checkout, and the status bar shows its branch. On desktop, **Changes** follows the conversation's checkout and shows its current branch.
+In VS Code, AFK Pilot opens the checkout in a separate window (or switches to that window if it is already open). Explorer, Source Control and the terminal all work in the checkout, and the status bar shows its branch. On desktop, **Changes** follows the conversation's checkout and shows its current branch. On both surfaces, a read-only **Worktree** marker sits in the composer bar (collapsing to its branch icon when space is tight) with a tooltip showing the branch and paths.
 
 **VS Code Workspace Trust.** With default trust settings, a new checkout opens in **Restricted Mode**, which disables AFK Pilot. In the new window, click **Manage** in the Restricted Mode banner, then **Trust**. AFK Pilot activates and starts the conversation without a reload. The original window waits up to five minutes and keeps the first message if the new window never accepts it.
 
 To trust future worktrees together, click **Trust the worktrees folder** under **Worktrees** in Coding settings. AFK Pilot copies the folder path and opens **Manage Workspace Trust**. Click **Add Folder** and paste the copied path.
 
-Worktree conversations appear under their project in history and reopen in their checkout. If the folder is missing, you can recreate it from the branch if it still exists, or continue in the project folder. Start worktrees in VS Code or on desktop. Linked devices can continue existing worktree conversations. Older Grok worktree conversations still reopen and have their original **Apply Worktree** and **Remove Worktree** actions.
+Worktree conversations appear under their project in Projects and history with a branch icon and tooltip showing the branch, worktree path and untouched checkout, and reopen in their checkout. If the folder is missing, you can recreate it from the branch if it still exists, or continue in the project folder. Start worktrees in VS Code or on desktop. Linked devices can continue existing worktree conversations. Older Grok worktree conversations still reopen and have their original **Apply Worktree** and **Remove Worktree** actions.
 
 </details>
 

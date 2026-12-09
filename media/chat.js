@@ -1,6 +1,6 @@
 (function () {
   if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
-  const { l10n, l10nHostDialog } = globalThis.GrokWebviewHelpers;
+  const { l10n, l10nHostDialog, formatWorktreeTooltip } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
   const editorChat = document.body.dataset.editorChat === "true";
   const canTrackLocalChatFocus = document.body.dataset.localChatFocus === "true";
@@ -4565,12 +4565,36 @@
 
   function renderWhereChip() {
     const options = desktopWorktreeOptions();
-    whereBtn.hidden = !options?.canChoose || !isCodingPurpose() || !!worktreeRequest;
+    const canChoose = !!(options?.canChoose && isCodingPurpose() && !worktreeRequest);
+    const showManaged = !canChoose && !!options?.managed && !worktreeRequest;
+    whereBtn.hidden = !canChoose && !showManaged;
     if (whereBtn.hidden) {
       wherePopover.hidden = true;
+      whereBtn.classList.remove("where-readonly");
+      whereBtn.removeAttribute("role");
+      whereBtn.setAttribute("aria-haspopup", "true");
       whereBtn.setAttribute("aria-expanded", "false");
       return;
     }
+    if (showManaged) {
+      wherePopover.hidden = true;
+      whereBtn.classList.add("where-readonly");
+      whereBtn.setAttribute("role", "note");
+      whereBtn.removeAttribute("aria-haspopup");
+      whereBtn.removeAttribute("aria-expanded");
+      const label = l10n("Worktree");
+      whereBtn.innerHTML = `${ICON.gitBranch}<span class="btn-label">${escapeHtml(label)}</span>`;
+      const wt = options.worktree;
+      whereBtn.setAttribute("aria-label", wt?.branch ? l10n("Worktree: {0}", wt.branch) : label);
+      whereBtn.title = wt
+        ? formatWorktreeTooltip(wt, { isVsCodeWorktreeWindow: wt.inWindow === true })
+        : label;
+      return;
+    }
+    whereBtn.classList.remove("where-readonly");
+    whereBtn.removeAttribute("role");
+    whereBtn.setAttribute("aria-haspopup", "true");
+    whereBtn.setAttribute("aria-expanded", "false");
     const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
     // Glyph and word, like the mode button: the word is the first rung of the
     // composer's collapse ladder, so a narrow IDE panel keeps the model name and
@@ -6839,17 +6863,21 @@
         name.className = "history-row-name";
         // Tooltip is the name the USER sees/gave — never a legacy primer-derived
         // summary (rawSummary), which is internal compatibility data.
-        name.title = sessionRowName(s);
+        const wtTooltip = !IS_REMOTE && s.worktreeInfo
+          ? formatWorktreeTooltip(s.worktreeInfo, { opensOwnVsCodeWindow: false })
+          : s.worktreeLabel ? l10n("Worktree: {0}", s.worktreeLabel) : "";
+        name.title = wtTooltip || sessionRowName(s);
         // A worktree session gets a branch icon (a TYPE marker in muted gray,
         // off the status-dot palette), not a "(WT)" text prefix like a fork's
         // "(Fork)" — it's an isolated checkout, not a renamed conversation.
         let displayName = sessionRowName(s);
-        if (s.worktreeLabel) {
-          if (displayName.startsWith("(WT)")) displayName = displayName.slice(4).trim() || l10n("Worktree");
+        if ((!IS_REMOTE && s.worktreeInfo) || s.worktreeLabel) {
+          if (s.worktreeLabel && displayName.startsWith("(WT)")) displayName = displayName.slice(4).trim() || l10n("Worktree");
           const branch = document.createElement("span");
           branch.className = "history-row-branch";
           branch.innerHTML = ICON.gitBranch;
-          branch.title = l10n("Worktree: {0}", s.worktreeLabel);
+          branch.setAttribute("aria-hidden", "true");
+          branch.title = wtTooltip;
           name.appendChild(branch);
         }
         const txt = document.createElement("span");
@@ -10376,7 +10404,10 @@
       && desktopRailTarget.openSessionIds.has(s.id);
     row.className = "rail-session";
     row.dataset.sessionId = s.id || "";
-    row.title = sessionRowName(s);
+    const wtTooltip = !IS_REMOTE && s.worktreeInfo
+      ? formatWorktreeTooltip(s.worktreeInfo, { opensOwnVsCodeWindow: false })
+      : s.worktreeLabel ? l10n("Worktree: {0}", s.worktreeLabel) : "";
+    row.title = wtTooltip || sessionRowName(s);
     // The row is the primary control, so it has to behave like one: reachable by
     // Tab and openable with Enter/Space. The repo names and pin buttons around it
     // are real <button>s; without this the conversations themselves — the whole
@@ -10409,11 +10440,12 @@
 
     const label = document.createElement("span");
     label.className = "rail-session-name";
-    if (s.worktreeLabel) {
+    if ((!IS_REMOTE && s.worktreeInfo) || s.worktreeLabel) {
       const branch = document.createElement("span");
       branch.className = "rail-session-branch";
       branch.innerHTML = ICON.gitBranch;
-      branch.title = l10n("Worktree: {0}", s.worktreeLabel);
+      branch.setAttribute("aria-hidden", "true");
+      branch.title = wtTooltip;
       row.appendChild(branch);
     }
     let name = sessionRowName(s);

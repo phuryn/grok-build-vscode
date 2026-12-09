@@ -6,6 +6,8 @@
  * `vscode` import — that is the whole point of the seam (a desktop host
  * implements Host without this file existing at all).
  */
+import * as fs from "node:fs";
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { STALE_DESK_APPROVAL } from "./desk-alerts";
 import { workspaceGrokHome } from "./workspace-grok-home";
@@ -406,8 +408,13 @@ export function createVsCodeHost(
     },
 
     async openWorktreeWindow(cwd) {
-      const local = vscode.Uri.file(cwd);
       const remote = vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === "vscode-remote")?.uri;
+      let normalized = cwd;
+      if (!remote) {
+        try { normalized = fs.realpathSync(cwd); }
+        catch { normalized = path.resolve(cwd); }
+      }
+      const local = vscode.Uri.file(normalized);
       const uri = remote ? remote.with({ path: local.path, query: "", fragment: "" }) : local;
       await vscode.commands.executeCommand("vscode.openFolder", uri, { forceNewWindow: true });
     },

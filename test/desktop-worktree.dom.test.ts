@@ -39,6 +39,9 @@ it("chooses Where using a composer chip and preserves a cancelled first message"
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done", sent: true });
   dispatch(h.window, { ...options, canChoose: false, managed: true });
   expect(getInput().value).toBe("");
+  expect(chip.hidden).toBe(false);
+  expect(chip.classList.contains("where-readonly")).toBe(true);
+  dispatch(h.window, { ...options, canChoose: false, managed: false });
   expect(chip.hidden).toBe(true);
 });
 
@@ -149,4 +152,74 @@ it.each([true, false])("lists uncommitted files and sends the selected move choi
   click(h.window, dialog.querySelector(".confirm-primary")!);
   await Promise.resolve();
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "continue", sessionId: "chat", moveChanges: move });
+});
+
+it("shows a read-only composer marker for a managed worktree on VS Code and desktop, and nothing on remote", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const worktree = {
+    branch: "afk/fix-login",
+    path: "/Users/me/.afk-pilot/worktrees/abc/my-app",
+    project: "my-app",
+    projectPath: "/Users/me/code/my-app",
+    managed: true,
+  };
+
+  // VS Code worktree window: includes the Explorer/Source Control/terminal sentence.
+  const vscodeWin = bootWebview({ vscode: true });
+  dispatch(vscodeWin.window, { type: "appPurpose", value: "coding" });
+  dispatch(vscodeWin.window, { type: "session", sessionId: "wt", provider: "codex", models: [] });
+  dispatch(vscodeWin.window, { type: "sessionName", sessionId: "wt", name: "Login fix", cwd: worktree.path });
+  dispatch(vscodeWin.window, {
+    type: "desktopWorktreeState", state: "options", sessionId: "wt", where: "project",
+    canChoose: false, canContinue: false, managed: true, worktree: { ...worktree, inWindow: true },
+  });
+  const vsMarker = vscodeWin.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+  expect(vsMarker.hidden).toBe(false);
+  expect(vsMarker.classList.contains("where-readonly")).toBe(true);
+  expect(vsMarker.getAttribute("role")).toBe("note");
+  expect(vsMarker.getAttribute("aria-haspopup")).toBeNull();
+  expect(vsMarker.getAttribute("aria-expanded")).toBeNull();
+  expect(vsMarker.querySelector("svg")).not.toBeNull();
+  expect(vsMarker.querySelector(".btn-label")?.textContent).toBe("Worktree");
+  expect(vsMarker.getAttribute("aria-label")).toBe("Worktree: afk/fix-login");
+  expect(vsMarker.title).toBe([
+    "Worktree",
+    "afk/fix-login",
+    worktree.path,
+    "A separate copy of my-app on its own branch. Your checkout at /Users/me/code/my-app is untouched.",
+    "Explorer, Source Control and the terminal in this window all work in this copy.",
+  ].join("\n"));
+  click(vscodeWin.window, vsMarker);
+  expect((vscodeWin.doc.querySelector("#where-popover") as HTMLElement).hidden).toBe(true);
+
+  // Desktop app: omits the VS Code window sentence, stays visible even outside Coding.
+  const desk = openDesktop();
+  dispatch(desk.window, { type: "appPurpose", value: "knowledge" });
+  dispatch(desk.window, {
+    type: "desktopWorktreeState", state: "options", sessionId: "chat", where: "project",
+    canChoose: false, canContinue: false, managed: true, worktree,
+  });
+  const deskMarker = desk.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+  expect(deskMarker.hidden).toBe(false);
+  expect(deskMarker.title).toBe([
+    "Worktree",
+    "afk/fix-login",
+    worktree.path,
+    "A separate copy of my-app on its own branch. Your checkout at /Users/me/code/my-app is untouched.",
+  ].join("\n"));
+  expect(deskMarker.title).not.toContain("Explorer, Source Control");
+  expect(deskMarker.title).not.toContain("Click to open it in its own VS Code window");
+
+  // Phone/browser remote: never shows the composer marker.
+  const phone = openDesktop(true);
+  dispatch(phone.window, {
+    type: "desktopWorktreeState", state: "options", sessionId: "chat", where: "project",
+    canChoose: false, canContinue: false, managed: true, worktree,
+  });
+  expect((phone.doc.querySelector("#where-btn") as HTMLButtonElement).hidden).toBe(true);
+
+  // Narrow-width collapse reuses the existing #where-btn .btn-label rule, leaving glyph + aria-label.
+  const css = readFileSync(fileURLToPath(new URL("../media/chat.css", import.meta.url)), "utf8");
+  expect(css).toMatch(/@container\s+composer-card\s*\(max-width:\s*430px\)\s*\{[^}]*#where-btn\s+\.btn-label\s*\{\s*display:\s*none;\s*\}/);
 });

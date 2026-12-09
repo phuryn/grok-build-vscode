@@ -20,6 +20,17 @@ import {
  *  sessions under this bound, so it never touches large real sessions. */
 export const EMPTY_PRIMER_MAX_MESSAGES = 20;
 
+/** Local-only worktree metadata for rail rows and the composer marker. */
+export interface WorktreeDisplayInfo {
+  branch?: string;
+  path: string;
+  project: string;
+  projectPath: string;
+  managed?: boolean;
+  /** True only when this VS Code window's open folder is this worktree checkout. */
+  inWindow?: boolean;
+}
+
 export interface SessionListEntry {
   id: string;
   cwd: string;
@@ -37,6 +48,8 @@ export interface SessionListEntry {
   kind?: "subagent";
   /** Worktree label when this session's cwd is an isolated git worktree (P2-8). */
   worktreeLabel?: string;
+  /** Host-local worktree metadata (stripped before remote delivery). */
+  worktreeInfo?: WorktreeDisplayInfo;
   /** When the user pinned this conversation, from `SessionMetaOverride`. Drives
    *  the projects rail's Pinned group; absent means unpinned. */
   pinnedAt?: number;

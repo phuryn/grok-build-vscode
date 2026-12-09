@@ -29,6 +29,7 @@
     archiveRestore: `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h4"/><path d="M20 8v11a2 2 0 0 1-2 2h-4"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/></svg>`,
     chevronRight: `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
     chevronDown: `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+    gitBranch: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`,
   };
 
   // The host fetches the expanded depth once; rendering starts at three rows.
@@ -1858,6 +1859,28 @@
     pendingResume = null;
   }
 
+  function worktreeRowTooltip(s) {
+    const info = s && s.worktreeInfo;
+    if (info && typeof info === "object") {
+      const opensOwnVsCodeWindow = info.managed === true && info.inWindow !== true;
+      const helpers = railHelpers();
+      if (helpers && typeof helpers.formatWorktreeTooltip === "function") {
+        return helpers.formatWorktreeTooltip(info, { opensOwnVsCodeWindow });
+      }
+      const lines = [l10n("Worktree")];
+      if (info.branch) lines.push(String(info.branch));
+      if (info.path) lines.push(String(info.path));
+      if (info.project && info.projectPath) {
+        lines.push(l10n("A separate copy of {0} on its own branch. Your checkout at {1} is untouched.", info.project, info.projectPath));
+      }
+      if (opensOwnVsCodeWindow) {
+        lines.push(l10n("Click to open it in its own VS Code window. If that window is already open, VS Code switches to it."));
+      }
+      return lines.join("\n");
+    }
+    return s && s.worktreeLabel ? l10n("Worktree: {0}", s.worktreeLabel) : "";
+  }
+
   function renderSession(s, repo, opts) {
     const row = document.createElement("div");
     const targetId = state.editorTarget || (state.openSessionIds && !pendingResume)
@@ -1865,7 +1888,8 @@
     const active = s.id === targetId;
     const open = !active && state.openSessionIds?.has(s.id);
     row.className = "rail-session" + (active ? " active" : open ? " open" : "");
-    row.title = sessionRowName(s);
+    const wtTooltip = worktreeRowTooltip(s);
+    row.title = wtTooltip || sessionRowName(s);
     row.setAttribute("role", "button");
     row.tabIndex = 0;
     if (active) row.setAttribute("aria-current", "true");
@@ -1889,9 +1913,20 @@
       row.appendChild(dot);
     }
 
+    if (s.worktreeInfo || s.worktreeLabel) {
+      const branch = document.createElement("span");
+      branch.className = "rail-session-branch";
+      branch.innerHTML = ICON.gitBranch;
+      branch.setAttribute("aria-hidden", "true");
+      if (wtTooltip) branch.title = wtTooltip;
+      row.appendChild(branch);
+    }
+
     const label = document.createElement("span");
     label.className = "rail-session-name";
-    label.textContent = sessionRowName(s);
+    let name = sessionRowName(s);
+    if (s.worktreeLabel && name.startsWith("(WT)")) name = name.slice(4).trim() || l10n("Worktree");
+    label.textContent = name;
     row.appendChild(label);
     // The click is waiting for a load another view started (sessionOpening).
     if (active && pendingResume && pendingResume.queued && pendingResume.id === s.id) {
@@ -1905,8 +1940,8 @@
     if (opts && opts.showRepo) {
       const where = document.createElement("span");
       where.className = "rail-session-repo";
-      where.textContent = repoLabelFor(s.cwd);
-      where.title = s.cwd || "";
+      where.textContent = repoLabelFor(s.worktreeInfo?.projectPath || s.cwd);
+      where.title = s.worktreeInfo?.projectPath || s.cwd || "";
       row.appendChild(where);
     }
 

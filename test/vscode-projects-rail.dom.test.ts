@@ -1434,3 +1434,72 @@ describe("chosen projects in the Projects view", () => {
     expect(posted).toContainEqual({ type: "addToProjects", cwd: "/scratch/notes" });
   });
 });
+
+describe("worktree markers and tooltips in the VS Code Projects rail", () => {
+  const worktreeInfo = {
+    branch: "afk/fix-login",
+    path: "/Users/me/.afk-pilot/worktrees/abc/alpha",
+    project: "alpha",
+    projectPath: "/work/alpha",
+    managed: true,
+  };
+
+  it("marks managed worktree rows beside the title without hiding status dots or provider badges, with surface-true tooltips", () => {
+    const { window, doc } = bootRail();
+    const api = railApi(window);
+    loadCatalog(api);
+    api.onMessage({
+      type: "sessions",
+      entries: [
+        { ...row("wt-other", worktreeInfo.path, "Fix login", 10), worktreeInfo },
+        { ...row("wt-here", worktreeInfo.path, "Here now", 9), worktreeInfo: { ...worktreeInfo, inWindow: true } },
+        { ...row("wt-legacy", "/work/alpha/.wt", "(WT) Old worktree", 8), worktreeLabel: "old-wt", worktreeInfo: { ...worktreeInfo, managed: false, branch: "old-wt", path: "/work/alpha/.wt" } },
+        row("plain", "/work/alpha", "Normal chat", 7),
+      ],
+      activeId: "plain",
+      dots: { "wt-other": "working", "wt-here": "needs-you" },
+      offset: 0,
+      total: 4,
+      hasMore: false,
+      query: "",
+    });
+    // Expand to see all 4 rows.
+    (doc.querySelector(".rail-more") as HTMLElement)?.click();
+
+    const otherRow = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-other"]')!;
+    expect(otherRow.querySelector(".history-row-dot")?.getAttribute("data-dot")).toBe("working");
+    expect(otherRow.querySelector(".rail-session-branch svg")).not.toBeNull();
+    expect(otherRow.querySelector(".rail-session-name")?.textContent).toBe("Fix login");
+    expect(otherRow.title).toBe([
+      "Worktree",
+      "afk/fix-login",
+      worktreeInfo.path,
+      "A separate copy of alpha on its own branch. Your checkout at /work/alpha is untouched.",
+      "Click to open it in its own VS Code window. If that window is already open, VS Code switches to it.",
+    ].join("\n"));
+    expect(otherRow.title).not.toContain("Explorer, Source Control");
+
+    const hereRow = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-here"]')!;
+    expect(hereRow.querySelector(".history-row-dot")?.getAttribute("data-dot")).toBe("needs-you");
+    expect(hereRow.querySelector(".rail-session-branch svg")).not.toBeNull();
+    expect(hereRow.title).not.toContain("Click to open it in its own VS Code window");
+
+    const legacyRow = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-legacy"]')!;
+    expect(legacyRow.querySelector(".rail-session-branch svg")).not.toBeNull();
+    expect(legacyRow.querySelector(".rail-session-name")?.textContent).toBe("Old worktree");
+    expect(legacyRow.title).not.toContain("Click to open it in its own VS Code window");
+
+    const plainRow = doc.querySelector<HTMLElement>('.rail-session[data-session-id="plain"]')!;
+    expect(plainRow.querySelector(".rail-session-branch")).toBeNull();
+    expect(plainRow.title).toBe("Normal chat");
+
+    // Multi-provider mode keeps provider glyph + status badge alongside the branch marker.
+    api.onMessage({
+      type: "providerState",
+      providers: [{ id: "grok", connected: true }, { id: "codex", connected: true }],
+    });
+    const otherMulti = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-other"]')!;
+    expect(otherMulti.querySelector(".provider-glyph .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
+    expect(otherMulti.querySelector(".rail-session-branch svg")).not.toBeNull();
+  });
+});

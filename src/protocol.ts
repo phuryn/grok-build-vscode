@@ -30,7 +30,7 @@ import type { AcpProvider, SessionGoal } from "./acp-backend";
 import type { ModelInfo, PromptResultMeta, PromptUsage, PermissionRequest, ExitPlanRequest, QuestionRequest } from "./acp";
 import { MAX_PASTED_TEXT_BYTES, type FileChip } from "./chips";
 import type { SttPreference, VoiceBackendState } from "./voice";
-import type { RepoListEntry, SessionListEntry } from "./sessions";
+import type { RepoListEntry, SessionListEntry, WorktreeDisplayInfo } from "./sessions";
 import type { Dot } from "./session-pool";
 import type { ModeId, MuseSettings } from "./mode-prefs";
 import type { RunProgressUpdate } from "./run-progress";
@@ -612,7 +612,7 @@ export type HostMsg =
   | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[];
       error?: string; workspaceTrust?: "available" | "copied" | "failed" }
   | ({ type: "desktopWorktreeState"; sessionId: string } & (
-      | { state: "options"; canChoose: boolean; canContinue: boolean; where: "project" | "worktree"; managed: boolean; canEnable?: boolean }
+      | { state: "options"; canChoose: boolean; canContinue: boolean; where: "project" | "worktree"; managed: boolean; canEnable?: boolean; worktree?: WorktreeDisplayInfo }
       | { state: "preparing" | "checkingOut" | "copyingFiles" }
       | { state: "starting"; cancellable?: true; waitingForWindow?: true }
       | { state: "done"; sent?: true; windowStatus?: string }

@@ -3438,4 +3438,34 @@ describe("desktop Projects rail", () => {
     expect(session("main").classList.contains("active")).toBe(true);
     expect(session("pane").classList.contains("open")).toBe(true);
   });
+
+  it("marks managed worktree rows with the branch glyph and desktop tooltip without VS Code window text", () => {
+    const { window, session } = desktop();
+    const worktreeInfo = {
+      branch: "afk/fix-login",
+      path: "/Users/me/.afk-pilot/worktrees/abc/alpha",
+      project: "alpha",
+      projectPath: "/work/alpha",
+      managed: true,
+    };
+    dispatch(window, {
+      ...sessionsFrame([
+        { ...row("wt1", worktreeInfo.path, "Worktree chat", 10), worktreeInfo },
+        row("main", "/work/alpha", "Main chat", 9),
+      ]),
+      dots: { wt1: "needs-you" },
+      activeId: "main",
+    });
+    const wtRow = session("wt1");
+    expect(wtRow.querySelector('[data-session-dot="wt1"]')?.getAttribute("data-dot")).toBe("needs-you");
+    expect(wtRow.querySelector(".rail-session-branch svg")).not.toBeNull();
+    expect(wtRow.title).toBe([
+      "Worktree",
+      "afk/fix-login",
+      worktreeInfo.path,
+      "A separate copy of alpha on its own branch. Your checkout at /work/alpha is untouched.",
+    ].join("\n"));
+    expect(wtRow.title).not.toContain("VS Code");
+    expect(session("main").querySelector(".rail-session-branch")).toBeNull();
+  });
 });

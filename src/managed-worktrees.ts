@@ -315,6 +315,11 @@ export class ManagedWorktrees {
     if (wt && pathsEqual(cwd, wt.cwd) && await this.ownsCheckout(wt)) return wt;
   }
 
+  /** Read a managed worktree's metadata record synchronously by id (without requiring the checkout on disk). */
+  recordSync(id: string): ManagedWorktree | undefined {
+    return this.readSync(id);
+  }
+
   /** Synchronous sibling of {@link checkoutAt} for catalog/display grouping. */
   checkoutAtSync(cwd: string): ManagedWorktree | undefined {
     const parent = path.dirname(cwd);

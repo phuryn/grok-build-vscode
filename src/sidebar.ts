@@ -424,6 +424,7 @@ import { historyImagePreviews } from "./image-history";
 import {
   SessionListEntry,
   SessionMetaOverrides,
+  WorktreeDisplayInfo,
   RepoArchives,
   RepoColors,
   RepoIcons,
@@ -1254,6 +1255,8 @@ export class GrokSidebar {
   private readonly managedWorktrees = new ManagedWorktrees(this.managedWorktreeRoot);
   private worktreeWindowWatcher?: fs.FSWatcher;
   private worktreeWindowReading = false;
+  private worktreeWindowRecheck = false;
+  private lastOpenHandedOffToWorktreeWindow = false;
   private managedWorktreeSettingsRevision = 0;
   private worktreeTrustStatus?: "copied" | "failed";
   private readonly desktopWorktreeCreates = new WeakMap<Session, AbortController>();
@@ -4212,6 +4215,7 @@ export class GrokSidebar {
       this.host.appendLine(`[projects-rail] ignored ${msg.type}`);
       return;
     }
+    this.lastOpenHandedOffToWorktreeWindow = false;
     await this.onMessage(msg, "local");
     // Opening a conversation from the rail is someone saying which conversation
     // they want to be in, so put them in it. The rail lives in its own activity
@@ -4222,7 +4226,9 @@ export class GrokSidebar {
     // row is housekeeping done while looking at the list, and yanking the view
     // out from under that would be the opposite of helpful. This handler is
     // rail-only, so the chat asking for its own session never lands here.
-    if (msg.type === "resumeSession" || msg.type === "newSession") {
+    // Skip when a managed worktree click handed off to another VS Code window,
+    // or focusing this window's chat would yank focus back from the worktree.
+    if ((msg.type === "resumeSession" && !this.lastOpenHandedOffToWorktreeWindow) || msg.type === "newSession") {
       await this.host.revealChatView();
     }
   }
@@ -11133,7 +11139,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Newest pin on top — the same rule the repo rows use, and the one that
     // matches "I just pinned this, where did it go". Defense in depth: drop
     // any entry whose cwd slipped past the bucket gate.
-    const filtered = filterEntriesByAuthorizedCwd(entries, authorized, pathsEqual);
+    const filtered = filterEntriesByAuthorizedCwd(entries, authorized, pathsEqual).map((entry) => ({ ...entry }));
+    this.annotateWorktreeLabels(filtered, overrides, "");
     filtered.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
     const dots: Record<string, Dot> = {};
     for (const e of filtered) dots[e.id] = this.dotForId(e.id);
@@ -11265,28 +11272,78 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const id of this.remoteClients.clients()) this.sendRemoteClient(id, message);
   }
 
+  private worktreeDisplayInfo(opts: {
+    managedId?: string;
+    path?: string;
+    projectPath?: string;
+    branch?: string;
+    fallbackLabel?: string;
+  }): WorktreeDisplayInfo | undefined {
+    const record = (opts.managedId ? this.managedWorktrees?.recordSync?.(opts.managedId) : undefined)
+      ?? (opts.path ? this.managedWorktrees?.checkoutAtSync?.(opts.path) : undefined);
+    const managed = !!(opts.managedId || record);
+    // VS Code hands folders over with a lower-case drive letter; show paths the way Windows writes them.
+    const shown = (p: string | undefined) => (p && process.platform === "win32" ? p.replace(/^[a-z]:/, (d) => d.toUpperCase()) : p);
+    const wtPath = shown(opts.path || record?.cwd);
+    const projectPath = shown(opts.projectPath || record?.sourceRepo);
+    if (!wtPath || !projectPath) return undefined;
+    const project = path.basename(path.normalize(projectPath)) || projectPath;
+    const branch = record?.branch || opts.branch || (!managed ? opts.fallbackLabel : undefined) || undefined;
+    const windowRoot = this.host?.openWorktreeWindow && !isCloudEnvironment() ? (this.workspaceRoot?.() || "") : "";
+    const inWindow = !!(managed && windowRoot && pathsEqual(windowRoot, wtPath));
+    return {
+      ...(branch ? { branch } : {}),
+      path: wtPath,
+      project,
+      projectPath,
+      ...(managed ? { managed: true } : {}),
+      ...(inWindow ? { inWindow: true } : {}),
+    };
+  }
+
   private annotateWorktreeLabels(
     entries: SessionListEntry[],
     overrides: SessionMetaOverrides,
     workspaceCwd: string,
   ): void {
-    const repoWts = worktreesForRepo(this.worktreeCache, workspaceCwd, { includeDead: true });
+    const repoWts = workspaceCwd
+      ? worktreesForRepo(this.worktreeCache, workspaceCwd, { includeDead: true })
+      : this.worktreeCache;
     for (const e of entries) {
-      if (overrides[e.id]?.managedWorktreeId) {
+      const meta = overrides[e.id];
+      const managedRecord = meta?.managedWorktreeId
+        ? this.managedWorktrees?.recordSync?.(meta.managedWorktreeId)
+        : (e.cwd ? this.managedWorktrees?.checkoutAtSync?.(e.cwd) : undefined);
+      if (meta?.managedWorktreeId || managedRecord) {
         delete e.worktreeLabel;
+        const info = this.worktreeDisplayInfo({
+          managedId: meta?.managedWorktreeId ?? managedRecord?.id,
+          path: meta?.worktreePath ?? managedRecord?.cwd ?? e.cwd,
+          projectPath: meta?.managedWorktreeProject ?? managedRecord?.sourceRepo ?? meta?.sourceGitRoot ?? (workspaceCwd || undefined),
+          branch: managedRecord?.branch ?? e.branch,
+        });
+        if (info) e.worktreeInfo = info;
         continue;
       }
-      const fromMeta = overrides[e.id]?.worktreeLabel;
+      const fromMeta = meta?.worktreeLabel;
+      const hit = matchWorktreeForCwd(e.cwd, repoWts);
       if (fromMeta) {
         e.worktreeLabel = fromMeta;
-        continue;
-      }
-      const hit = matchWorktreeForCwd(e.cwd, repoWts);
-      if (hit) e.worktreeLabel = hit.label;
-      else if (e.cwd && !pathsEqual(e.cwd, workspaceCwd)) {
+      } else if (hit) {
+        e.worktreeLabel = hit.label;
+      } else if (workspaceCwd && e.cwd && !pathsEqual(e.cwd, workspaceCwd)) {
         // Session lives outside the workspace (likely a worktree we no longer
         // track) — still surface the basename so the row is distinguishable.
         e.worktreeLabel = path.basename(e.cwd);
+      }
+      if (e.worktreeLabel) {
+        const info = this.worktreeDisplayInfo({
+          path: meta?.worktreePath ?? e.cwd,
+          projectPath: meta?.sourceGitRoot ?? hit?.sourceRepo ?? (workspaceCwd || undefined),
+          branch: e.branch,
+          fallbackLabel: e.worktreeLabel,
+        });
+        if (info) e.worktreeInfo = info;
       }
     }
   }
@@ -17896,9 +17953,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       providerCursor,
       limit,
     );
-    const entries = query
+    const entries = (query
       ? (merged ?? []).slice(offset, offset + limit)
-      : combinedPage?.entries ?? [];
+      : combinedPage?.entries ?? []
+    ).map((entry) => ({ ...entry }));
+    this.annotateWorktreeLabels(entries, overrides, cwd);
     const dots: Record<string, Dot> = {};
     for (const entry of entries) dots[entry.id] = this.dotForId(entry.id);
     const nextOffset = query
@@ -19173,7 +19232,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // list they were looking at is the home; a blank session is minted only
     // when that list is empty. Watchers share that same home. A viewer of a
     // different conversation is not moved.
-    const neighbour = neighbourAfterDelete(visibleEntries, id);
+    const localNeighbours = this.host?.openWorktreeWindow
+      ? visibleEntries.filter((entry) => entry.id === id || !this.isOtherWorktreeWindowSession(entry.id, overrides))
+      : visibleEntries;
+    const neighbour = neighbourAfterDelete(localNeighbours, id);
     // THE ONLY QUESTION: is the view sitting on something that no longer
     // exists? If so it needs a home; if not, wherever the person is now is
     // where they want to be.
@@ -22237,6 +22299,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return result;
   }
 
+  private isOtherWorktreeWindowSession(
+    id: string,
+    overrides: SessionMetaOverrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {}),
+  ): boolean {
+    if (!this.host?.openWorktreeWindow || isCloudEnvironment()) return false;
+    const meta = overrides[id];
+    if (!meta?.managedWorktreeId || !meta.worktreePath || !meta.managedWorktreeProject) return false;
+    return !pathsEqual(this.workspaceRoot(), meta.worktreePath);
+  }
+
   private async openManagedWorktreeWindow(id: string): Promise<boolean> {
     if (!this.host.openWorktreeWindow || isCloudEnvironment()) return false;
     const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
@@ -22247,6 +22319,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       throw new Error(this.l10n("The worktree folder is missing."));
     }
     await this.sendWorktreeWindowHandoff(meta.worktreePath, { kind: "resume", id });
+    this.lastOpenHandedOffToWorktreeWindow = true;
     return true;
   }
 
@@ -22262,7 +22335,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const worktree = await this.worktreeForWindow();
       if (!worktree) return;
       const check = () => {
-        if (this.worktreeWindowReading) return;
+        if (this.worktreeWindowReading) {
+          this.worktreeWindowRecheck = true;
+          return;
+        }
         if (!this.chatReadyForHandoff) {
           void hasWorktreeWindowHandoff(worktree.cwd).then(pending => {
             if (!pending) return;
@@ -22276,10 +22352,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             void this.host.revealChatView();
             return this.applyWorktreeWindowLaunch(launch);
           }
-        }).catch(report);
+        }).catch(report).finally(() => {
+          if (this.worktreeWindowRecheck) {
+            this.worktreeWindowRecheck = false;
+            check();
+          }
+        });
       };
       this.worktreeWindowWatcher = fs.watch(path.dirname(worktree.cwd), { persistent: false }, (_event, file) => {
-        if (!file || file.startsWith(".window-handoff-") && file.endsWith(".json")) check();
+        const name = typeof file === "string" ? file : file ? String(file) : "";
+        if (!name || (name.startsWith(".window-handoff-") && name.endsWith(".json"))) check();
       });
       this.worktreeWindowWatcher.on("error", report);
       check();
@@ -22306,6 +22388,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (handoff.kind === "resume") {
       const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[handoff.id];
       if (meta?.managedWorktreeId !== worktree.id || !pathsEqual(meta.worktreePath ?? "", worktree.cwd)) return;
+      const existingTab = this.editorChatById?.(handoff.id);
+      if (existingTab) {
+        this.revealConversationEditor(existingTab);
+        void this.noteSessionOpened(handoff.id);
+        return;
+      }
+      if (this.focused.activeSessionId === handoff.id && this.focused.client) {
+        this.markRead?.(this.focused);
+        void this.noteSessionOpened(handoff.id);
+        return;
+      }
       await this.openSession(handoff.id, worktree.cwd);
       if (this.focused.activeSessionId === handoff.id) void this.noteSessionOpened(handoff.id);
       return;
@@ -22398,23 +22491,42 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private postDesktopWorktreeOptions(target?: Session): void {
     if (isCloudEnvironment()) return;
     const enabled = this.managedWorktreePreferences().enabled;
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     for (const session of target ? [target] : [this.focused, ...this.editorSessions()]) {
       const sessionId = session.activeSessionId;
       if (!sessionId || (session !== this.focused && !this.editorChatFor(session))) continue;
+      const meta = overrides[sessionId];
+      const cwd = this.sessionCwd(session);
+      const managedRecord = session.worktree?.managedId
+        ? this.managedWorktrees?.recordSync?.(session.worktree.managedId)
+        : meta?.managedWorktreeId
+          ? this.managedWorktrees?.recordSync?.(meta.managedWorktreeId)
+          : (cwd ? this.managedWorktrees?.checkoutAtSync?.(cwd) : undefined);
+      const managedId = session.worktree?.managedId ?? meta?.managedWorktreeId ?? managedRecord?.id;
+      const worktree = managedId
+        ? this.worktreeDisplayInfo({
+            managedId,
+            path: session.worktree?.path ?? meta?.worktreePath ?? managedRecord?.cwd ?? cwd,
+            projectPath: session.worktree?.project ?? meta?.managedWorktreeProject ?? managedRecord?.sourceRepo
+              ?? session.worktree?.sourceGitRoot ?? meta?.sourceGitRoot,
+            branch: managedRecord?.branch,
+          })
+        : undefined;
       const eligibleProject = this.desktopWorktreeEligibleProject(session);
       const project = enabled ? eligibleProject : undefined;
       const continuation = this.continuationMeta(sessionId);
-      const canEnable = !!eligibleProject && !enabled && !session.worktree && !session.hasHistory && !continuation?.continuationFile;
-      if (!project && !canEnable && !session.worktree?.managedId && !this.desktopWorktreeOptionsShown?.has(session)) continue;
+      const canEnable = !!eligibleProject && !enabled && !session.worktree && !managedId && !session.hasHistory && !continuation?.continuationFile;
+      if (!project && !canEnable && !managedId && !this.desktopWorktreeOptionsShown?.has(session)) continue;
       this.desktopWorktreeOptionsShown?.add(session);
       const where = project
         ? this.state.get<Record<string, { where: "project" | "worktree" }>>("grok.worktreeWhere", {})[normalizeFsPath(project)]?.where
         : undefined;
       this.emitLocalTransient(session, {
         type: "desktopWorktreeState", state: "options", sessionId, where: where === "worktree" ? where : "project",
-        canChoose: !!project && !session.worktree && !session.hasHistory && !continuation?.continuationFile,
+        canChoose: !!project && !session.worktree && !managedId && !session.hasHistory && !continuation?.continuationFile,
         canContinue: !!project && session.hasHistory && !continuation?.continuedIn,
-        managed: !!session.worktree?.managedId,
+        managed: !!managedId,
+        ...(worktree ? { worktree } : {}),
         ...(canEnable ? { canEnable: true } : {}),
       });
     }
@@ -22999,7 +23111,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (!root) return undefined;
     const id = this.state.get<Record<string, string>>(LAST_CONVERSATION_KEY, {})[normalizeRepoPath(root)];
     if (!id) return undefined;
-    const provider = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id]?.provider ?? "grok";
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    if (this.isOtherWorktreeWindowSession(id, overrides)) return undefined;
+    const provider = overrides[id]?.provider ?? "grok";
     return this.usableProviders().includes(provider) ? id : undefined;
   }
 

@@ -9,6 +9,7 @@ import { pathsEqual } from "../src/worktree";
 import { saveWorktreeTranscript } from "../src/provider-continuation";
 import type { HostMsg } from "../src/protocol";
 import { publishWorktreeWindowHandoff, takeWorktreeWindowHandoff } from "../src/worktree-window-handoff";
+import { transformHostMsgForRemote } from "../src/remote-policy";
 
 const scratch: string[] = [];
 afterEach(async () => {
@@ -486,5 +487,159 @@ describe("VS Code managed worktree routing", () => {
       type: "desktopWorktreeState", state: "options", canChoose: false,
     });
     expect((messages.at(-1) as Record<string, unknown>).canEnable).toBeUndefined();
+  });
+
+  it("attaches host-local worktreeInfo to session rows and desktopWorktreeState, and strips it for remotes", async () => {
+    const { sidebar, source, project, cwd, worktree, messages, data } = await desktop();
+    sidebar.managedWorktrees.recordSync = vi.fn((id: string) => id === worktree.id ? worktree : undefined);
+    sidebar.managedWorktrees.checkoutAtSync = vi.fn((p: string) => pathsEqual(p, cwd) ? worktree : undefined);
+    const overrides = {
+      wt1: {
+        provider: "codex" as const,
+        worktreePath: cwd,
+        managedWorktreeId: worktree.id,
+        managedWorktreeProject: project,
+        sourceGitRoot: project,
+      },
+    };
+    data.set("grok.sessionMeta", overrides);
+
+    // Desktop host: inWindow is omitted.
+    const deskRow: any = { id: "wt1", cwd, displayName: "Task", rawSummary: "", updatedAt: 1, createdAt: 1, numMessages: 1 };
+    sidebar.annotateWorktreeLabels([deskRow], overrides, project);
+    expect(deskRow.worktreeLabel).toBeUndefined();
+    expect(deskRow.worktreeInfo).toEqual({
+      branch: "try/task",
+      path: cwd,
+      project: "project",
+      projectPath: project,
+      managed: true,
+    });
+
+    // VS Code worktree window: inWindow is true; parent window: inWindow omitted.
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: vi.fn(), appendLine: vi.fn() };
+    sidebar.workspaceRoot = () => cwd;
+    const vsHereRow: any = { id: "wt1", cwd, displayName: "Task", rawSummary: "", updatedAt: 1, createdAt: 1, numMessages: 1 };
+    sidebar.annotateWorktreeLabels([vsHereRow], overrides, project);
+    expect(vsHereRow.worktreeInfo?.inWindow).toBe(true);
+
+    source.activeSessionId = "wt1";
+    source.cwd = cwd;
+    source.worktree = { path: cwd, label: "", sourceGitRoot: project, managedId: worktree.id, project };
+    sidebar.postDesktopWorktreeOptions(source);
+    expect(messages.at(-1)).toMatchObject({
+      type: "desktopWorktreeState",
+      state: "options",
+      sessionId: "wt1",
+      managed: true,
+      canChoose: false,
+      worktree: {
+        branch: "try/task",
+        path: cwd,
+        project: "project",
+        projectPath: project,
+        managed: true,
+        inWindow: true,
+      },
+    });
+
+    // Remote transform strips worktreeInfo from session list frames.
+    const stripped = transformHostMsgForRemote({
+      type: "sessions",
+      entries: [vsHereRow],
+      activeId: null,
+      dots: {},
+      offset: 0,
+      total: 1,
+      hasMore: false,
+      query: "",
+    }, {}) as Extract<HostMsg, { type: "sessions" }>;
+    expect(stripped.entries[0]).not.toHaveProperty("worktreeInfo");
+  });
+
+  it("handles a resume handoff in an already-open worktree window without opening a second window", async () => {
+    const { sidebar, project, cwd, worktree, data } = await desktop();
+    await fs.mkdir(cwd, { recursive: true });
+    data.set("grok.sessionMeta", {
+      "wt-chat": {
+        provider: "codex",
+        worktreePath: cwd,
+        managedWorktreeId: worktree.id,
+        managedWorktreeProject: project,
+        sourceGitRoot: project,
+      },
+      "wt-tab": {
+        provider: "codex",
+        worktreePath: cwd,
+        managedWorktreeId: worktree.id,
+        managedWorktreeProject: project,
+        sourceGitRoot: project,
+      },
+    });
+    sidebar.worktreeForWindow = vi.fn(async () => worktree);
+    sidebar.chatReadyForHandoff = true;
+    sidebar.noteSessionOpened = vi.fn();
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: vi.fn(), appendLine: vi.fn(), revealChatView: vi.fn(async () => {}) };
+    sidebar.workspaceRoot = () => cwd;
+
+    // 1. Already-open worktree window watches and claims a resume handoff for an inactive chat.
+    try {
+      await sidebar.watchWorktreeWindowHandoffs();
+      const open = vi.fn(async () => {});
+      expect(await publishWorktreeWindowHandoff(cwd, { kind: "resume", id: "wt-chat" }, open)).toBe("started");
+      await vi.waitFor(() => expect(sidebar.openSession).toHaveBeenCalledWith("wt-chat", cwd));
+      expect(sidebar.host.revealChatView).toHaveBeenCalled();
+
+      // 2. If the requested conversation is already live in this window's focused chat, don't re-open/replay it.
+      sidebar.openSession.mockClear();
+      sidebar.focused.activeSessionId = "wt-chat";
+      sidebar.focused.client = {} as Session["client"];
+      sidebar.markRead = vi.fn();
+      expect(await publishWorktreeWindowHandoff(cwd, { kind: "resume", id: "wt-chat" }, open)).toBe("started");
+      await vi.waitFor(() => expect(sidebar.markRead).toHaveBeenCalledWith(sidebar.focused));
+      expect(sidebar.openSession).not.toHaveBeenCalled();
+
+      // 3. If the requested conversation is open in an editor tab, reveal that tab.
+      const fakeTab = { session: { activeSessionId: "wt-tab" } };
+      sidebar.editorChatById = vi.fn((id: string) => id === "wt-tab" ? fakeTab : undefined);
+      sidebar.revealConversationEditor = vi.fn();
+      expect(await publishWorktreeWindowHandoff(cwd, { kind: "resume", id: "wt-tab" }, open)).toBe("started");
+      await vi.waitFor(() => expect(sidebar.revealConversationEditor).toHaveBeenCalledWith(fakeTab));
+    } finally {
+      sidebar.worktreeWindowWatcher?.close();
+    }
+  });
+
+  it("does not reveal the source window's chat after handing off a rail click, and skips other-window worktrees on reopen/delete", async () => {
+    const { sidebar, project, cwd, worktree, data } = await desktop();
+    const overrides = {
+      "wt-id": {
+        provider: "grok" as const,
+        worktreePath: cwd,
+        managedWorktreeId: worktree.id,
+        managedWorktreeProject: project,
+        sourceGitRoot: project,
+      },
+    };
+    data.set("grok.sessionMeta", overrides);
+    data.set("grok.lastConversation", { [project.replace(/\\/g, "/").toLowerCase()]: "wt-id" });
+    const open = vi.fn(async () => {
+      await takeWorktreeWindowHandoff(cwd);
+    });
+    const revealChatView = vi.fn(async () => {});
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: open, appendLine: vi.fn(), revealChatView };
+    sidebar.managedWorktrees.hasCheckout.mockResolvedValue(true);
+    sidebar.usableProviders = () => ["grok"];
+
+    // Cold-start reopen must never unexpectedly open another worktree window.
+    expect(sidebar.conversationToReopen()).toBeUndefined();
+    expect(sidebar.isOtherWorktreeWindowSession("wt-id", overrides)).toBe(true);
+
+    // Rail resume hands off to the worktree window and does NOT yank focus back to source window's chat.
+    sidebar.projectsRailChatDestination = () => ({ editor: false });
+    sidebar.onMessage = vi.fn(async () => { await sidebar.openManagedWorktreeWindow("wt-id"); });
+    await sidebar.onProjectsRailMessage({ type: "resumeSession", id: "wt-id", cwd: project, claim: true });
+    expect(open).toHaveBeenCalledWith(cwd);
+    expect(revealChatView).not.toHaveBeenCalled();
   });
 });

@@ -1673,6 +1673,19 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
     const { deskAlerts, ...rest } = msg;
     return rest;
   }
+  if (
+    (msg.type === "sessions" || msg.type === "repoSessions" || msg.type === "pinnedSessions" || msg.type === "recentSessions")
+    && msg.entries.some((entry) => entry.worktreeInfo !== undefined)
+  ) {
+    return {
+      ...msg,
+      entries: msg.entries.map((entry) => {
+        if (entry.worktreeInfo === undefined) return entry;
+        const { worktreeInfo: _wt, ...rest } = entry;
+        return rest;
+      }),
+    };
+  }
   if (msg.type === "historyBatch") {
     return {
       ...msg,

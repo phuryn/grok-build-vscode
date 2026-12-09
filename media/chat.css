@@ -933,6 +933,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 }
 .rail-session-branch { display: inline-flex; flex: 0 0 auto; color: var(--vscode-descriptionForeground); }
 .rail-session-branch svg { width: 12px; height: 12px; }
+.rail-session.active .rail-session-branch { color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); opacity: 0.85; }
 /* A click waiting for a load another view started (sessionOpening). */
 .rail-session-opening {
   flex: 0 0 auto;
@@ -4603,6 +4604,8 @@ textarea#input {
   font-weight: 500;
 }
 #where-btn.model-chip { flex: none; }
+#where-btn.model-chip.where-readonly { cursor: default; color: var(--vscode-descriptionForeground); }
+#where-btn.model-chip.where-readonly:hover { background: transparent; }
 #where-btn svg { flex: none; }
 /* "Add <folder> to Projects?" above the message box (renderProjectPrompt). */
 .project-prompt {
@@ -4677,9 +4680,8 @@ textarea#input {
 @container composer-card (max-width: 224px) {
   .context-donut #donut-label { display: none; }
 }
-/* The Where chip exists only before a new conversation's first message, when
-   the context figure can only read 0K. So at the narrow rungs it spends that
-   figure, not the model name, which is still worth choosing before the send. */
+/* When the Where chip or worktree marker is shown at the narrow rungs, spend
+   the context figure rather than pushing the model chip or controls off the bar. */
 @container composer-card (max-width: 300px) {
   .toolbar-left:has(> #where-btn:not([hidden])) #donut-label { display: none; }
 }

@@ -3409,6 +3409,31 @@
     return { files, totalAdded, totalRemoved };
   }
 
+  /**
+   * Plain-word tooltip for a worktree rail row or composer marker.
+   * Each line is included only when true on the surface where it renders.
+   */
+  function formatWorktreeTooltip(info, opts) {
+    if (!info || typeof info !== "object") return "";
+    const lines = [l10n("Worktree")];
+    if (info.branch) lines.push(String(info.branch));
+    if (info.path) lines.push(String(info.path));
+    if (info.project && info.projectPath) {
+      lines.push(l10n(
+        "A separate copy of {0} on its own branch. Your checkout at {1} is untouched.",
+        info.project,
+        info.projectPath,
+      ));
+    }
+    if (opts && opts.opensOwnVsCodeWindow) {
+      lines.push(l10n("Click to open it in its own VS Code window. If that window is already open, VS Code switches to it."));
+    }
+    if (opts && opts.isVsCodeWorktreeWindow) {
+      lines.push(l10n("Explorer, Source Control and the terminal in this window all work in this copy."));
+    }
+    return lines.join("\n");
+  }
+
   /** Header label for the turn-level change list ("Changed 1 file" / "Changed 3 files"). */
   function turnDiffSummaryTitle(agg) {
     const n = agg && Array.isArray(agg.files) ? agg.files.length : 0;
@@ -3418,7 +3443,7 @@
 
   const api = { WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
 
-  Object.assign(api, { PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, l10n, l10nKey, l10nSource, l10nHostDialog });
+  Object.assign(api, { PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog });
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
