@@ -243,10 +243,9 @@ describe("VS Code managed worktree routing", () => {
     await sending;
     const done = { type: "desktopWorktreeState", state: "done", sessionId: "source" };
     if (claimed) {
-      // The window took the prompt but never said it started: it may have been
-      // closed, so the text stays here (no `sent`) and the checkout stays.
-      expect(messages.at(-1)).toEqual({ ...done,
-        windowStatus: "The new window didn't confirm your message, so it is still here. Check that window before you send it again." });
+      // The window took the prompt and is starting it: keeping the text here too
+      // would invite a second send of the same prompt.
+      expect(messages.at(-1)).toEqual({ ...done, sent: true, windowStatus: "The new window is still starting the session." });
       expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalled();
     } else {
       expect(messages.at(-1)).toEqual(done);
@@ -254,6 +253,27 @@ describe("VS Code managed worktree routing", () => {
     }
     expect(sidebar.focused).toBe(source);
     expect(await takeWorktreeWindowHandoff(cwd)).toBeUndefined();
+  });
+
+  it("keeps a first send the new window took but never confirmed by the deadline", async () => {
+    const { sidebar, cwd, messages } = await desktop();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    // The window claims the prompt, then is closed while starting: no result ever comes.
+    const open = vi.fn(async () => {
+      expect((await takeWorktreeWindowHandoff(cwd))?.handoff).toMatchObject({ text: "Original draft" });
+      clock.mockReturnValue(now + 5 * 60_000);
+    });
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: open };
+    sidebar.postChips = vi.fn();
+    try {
+      await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Original draft" }, "local");
+      expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", state: "done", sessionId: "source",
+        windowStatus: "The new window didn't confirm your message, so it is still here. Check that window before you send it again." });
+      expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("returns an unclaimed VS Code first send to the composer with the trust explanation", async () => {
@@ -352,6 +372,30 @@ describe("VS Code managed worktree routing", () => {
     expect(complete).toHaveBeenCalledWith("started");
     // New Session in this window starts in the checkout the window shows.
     expect(sidebar.selectedRepoCwd).toBe(cwd);
+  });
+
+  it("selects the window's checkout for its own project row, and lists the whole project's history", async () => {
+    const { sidebar, project, cwd } = await desktop();
+    sidebar.managedWorktreeProjectFor = (p: string) => (p === cwd ? project : undefined);
+    const other = path.join(path.dirname(project), "other");
+    // The desktop app (no worktree windows): a row is its own folder.
+    expect(sidebar.windowCheckoutFor(project)).toBe(project);
+    // A VS Code window opened on the managed checkout.
+    sidebar.host = { canSwitchWorkspaceFolder: false, openWorktreeWindow: vi.fn() };
+    sidebar.workspaceRoot = () => cwd;
+    expect(sidebar.windowCheckoutFor(project)).toBe(cwd);
+    expect(sidebar.windowCheckoutFor(other)).toBe(other);
+    expect(sidebar.windowCheckoutFor(cwd)).toBe(cwd);
+    // The project's own window keeps its folder.
+    sidebar.workspaceRoot = () => project;
+    expect(sidebar.windowCheckoutFor(project)).toBe(project);
+    // History in the worktree window is built for the project, not only the checkout.
+    sidebar.workspaceRoot = () => cwd;
+    sidebar.selectedRepoCwd = cwd;
+    sidebar.buildSessionsList = vi.fn(() => ({ type: "sessions", sessions: [] }));
+    sidebar.postLocal = vi.fn(); sidebar.postSessionName = vi.fn();
+    sidebar.postSessionsListNow({});
+    expect(sidebar.buildSessionsList).toHaveBeenCalledWith(project, {}, undefined);
   });
 
   it("does not offer a conversation already in a managed worktree another new worktree", async () => {

@@ -8682,6 +8682,17 @@ Only continue if you trust this code.`,
     return this.managedWorktreeProjectFor(cwd, overrides) ?? cwd;
   }
 
+  /** The other half of {@link projectCwdForDisplay}. A VS Code window opened on a
+   *  managed worktree lists that checkout under its project's row, but the
+   *  selection (`selectedRepoCwd`, where New Session starts) for that row is the
+   *  checkout the window shows. Everywhere else a project row is its own folder. */
+  private windowCheckoutFor(cwd: string, overrides?: SessionMetaOverrides): string {
+    if (!cwd || !this.host?.openWorktreeWindow) return cwd;
+    const root = this.workspaceRoot();
+    if (!root || pathsEqual(root, cwd)) return cwd;
+    return pathsEqual(this.projectCwdForDisplay(root, overrides), cwd) ? root : cwd;
+  }
+
   /**
    * The folders that are projects on a VS Code host, by the person's own acts:
    * the folder(s) VS Code has open, folders created, cloned or added here, the
@@ -9235,18 +9246,14 @@ Only continue if you trust this code.`,
     // open — it's a trusted cwd. Empty desktop rail: clear the selection.
     const inLocal = (cwd: string) =>
       !!cwd && localEntries.some((r) => normalizeRepoPath(r.cwd) === normalizeRepoPath(cwd));
-    if (selected && inLocal(selected.cwd)) this.selectedRepoCwd = selected.cwd;
     // `selectedRepoCwd` is where New Session starts, not only what the rail
-    // highlights: on VS Code, where a managed worktree has its own window, it
-    // must stay the real folder, so only the row it is shown under maps to the
-    // parent project. The desktop app keeps a worktree conversation on its project.
-    else if (inLocal(activeProjectCwd)) {
-      this.selectedRepoCwd = this.host.openWorktreeWindow ? activeCwd : activeProjectCwd;
-    }
+    // highlights; in a VS Code worktree window its project's row selects the
+    // window's checkout (windowCheckoutFor). The rail still shows the row.
+    if (selected && inLocal(selected.cwd)) this.selectedRepoCwd = this.windowCheckoutFor(selected.cwd, overrides);
+    else if (inLocal(activeProjectCwd)) this.selectedRepoCwd = this.windowCheckoutFor(activeProjectCwd, overrides);
     else {
-      const rawRoot = this.host.workspaceRoot() || "";
-      const root = this.projectCwdForDisplay(rawRoot, overrides);
-      this.selectedRepoCwd = root && inLocal(root) ? rawRoot : (localEntries[0]?.cwd ?? "");
+      const root = this.projectCwdForDisplay(this.host.workspaceRoot() || "", overrides);
+      this.selectedRepoCwd = root && inLocal(root) ? this.windowCheckoutFor(root, overrides) : (localEntries[0]?.cwd ?? "");
     }
     // Both hosts follow the selection the LOCAL user made. VS Code used to be
     // pinned to its own workspace root — a rule from when remote showed one
@@ -11306,9 +11313,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     overrides: SessionMetaOverrides,
     workspaceCwd: string,
   ): void {
-    const repoWts = workspaceCwd
-      ? worktreesForRepo(this.worktreeCache, workspaceCwd, { includeDead: true })
-      : this.worktreeCache;
+    const cache = this.worktreeCache ?? [];
+    const repoWts = workspaceCwd ? worktreesForRepo(cache, workspaceCwd, { includeDead: true }) : cache;
     for (const e of entries) {
       const meta = overrides[e.id];
       const managedRecord = meta?.managedWorktreeId
@@ -17844,7 +17850,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private postSessionsListNow(opts?: SessionsListOptions): void {
-    const localCwd = this.historyCwdFor("local");
+    // History lists the project: in a VS Code worktree window the selection is
+    // the window's checkout, and the project's other chats belong in it too.
+    const localCwd = this.projectCwdForDisplay(this.historyCwdFor("local"));
     const local = this.buildSessionsList(localCwd, opts, undefined);
     this.postLocal(local);
     this.postSessionName(this.focused);
@@ -22440,7 +22448,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       await this.persistWorktreeBinding(target);
       this.parkFocused();
       // New Session in this window starts in the checkout the window shows;
-      // the rail still lists it under its project (postRepoCatalog).
+      // the rail still lists it under its project (windowCheckoutFor).
       this.selectedRepoCwd = worktree.cwd;
       this.focusSession(target);
       this.postRepoCatalog();
@@ -22657,10 +22665,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const result = await this.sendWorktreeWindowHandoff(created.cwd, handoff, controller.signal);
         if (result === "cancelled") return;
         started = true;
-        // "opening": the new window took the request but never said it started
-        // (closed while starting, or still slow). Keep the text here rather than
+        // "opening" at the deadline: the new window took the request and never
+        // said it started (closed while starting). Keep the text here rather than
         // lose it with that window.
-        const unconfirmed = msg.action === "send" && result === "opening";
+        // Cancel after the claim is not that case: the window is starting it, so
+        // keeping the text would invite a second send.
+        const unconfirmed = msg.action === "send" && result === "opening" && !controller.signal.aborted;
         if (msg.action === "send" && !unconfirmed) {
           session.chips = consumeChips(session.chips, chips);
           session.restoredChips = consumeChips(session.restoredChips, chips);
@@ -25589,10 +25599,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.postSessionsList();
       return;
     }
-    if (named && !pathsEqual(named.cwd, this.selectedRepoCwd || "")) {
-      this.selectedRepoCwd = named.cwd;
+    const namedCwd = named ? (origin === "local" ? this.windowCheckoutFor(named.cwd) : named.cwd) : undefined;
+    if (namedCwd && !pathsEqual(namedCwd, this.selectedRepoCwd || "")) {
+      this.selectedRepoCwd = namedCwd;
     }
-    const targetCwd = spawn?.cwd ?? named?.cwd ?? this.historyCwdFor(origin);
+    const targetCwd = spawn?.cwd ?? namedCwd ?? this.historyCwdFor(origin);
     const leavingId = this.focused.activeSessionId;
     this.parkFocused();
     // A spawn names its agent and model; an empty chat on another agent is
@@ -26184,7 +26195,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Desktop's own selectRepo does the whole switch; this is the half VS Code
     // needs because it has no folder to switch.
     if (this.host.canSwitchWorkspaceFolder) return;
-    const openedIn = this.focused.worktree?.project ?? this.resolveLocalRepoTarget(this.sessionCwd(this.focused))?.cwd;
+    const project = this.focused.worktree?.project ?? this.resolveLocalRepoTarget(this.sessionCwd(this.focused))?.cwd;
+    const openedIn = project ? this.windowCheckoutFor(project) : project;
     if (openedIn && !pathsEqual(openedIn, this.selectedRepoCwd || "")) {
       this.selectedRepoCwd = openedIn;
       this.postRepoCatalog();

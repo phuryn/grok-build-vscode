@@ -1675,7 +1675,7 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
   }
   if (
     (msg.type === "sessions" || msg.type === "repoSessions" || msg.type === "pinnedSessions" || msg.type === "recentSessions")
-    && msg.entries.some((entry) => entry.worktreeInfo !== undefined)
+    && msg.entries?.some((entry) => entry.worktreeInfo !== undefined)
   ) {
     return {
       ...msg,
