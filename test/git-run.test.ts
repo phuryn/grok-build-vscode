@@ -149,10 +149,13 @@ describe("runGit", () => {
     }) as any };
     await runGit("/repo", ["reset", "--hard", "HEAD"], { io, readOnly: false, env: {
       PATH: "/bin", GIT_CONFIG_GLOBAL: "/cfg",
-      GIT_DIR: "/other/.git", GIT_WORK_TREE: "/other", GIT_INDEX_FILE: "/other/.git/index", GIT_COMMON_DIR: "/other/.git",
+      GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "/repo",
+      GIT_DIR: "/other/.git", git_work_tree: "/other", GIT_INDEX_FILE: "/other/.git/index", GIT_COMMON_DIR: "/other/.git",
     } });
-    expect(env).toMatchObject({ PATH: "/bin", GIT_CONFIG_GLOBAL: "/cfg" });
-    for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) expect(env).not.toHaveProperty(name);
+    // Config through the environment (a shell's safe.directory) still reaches Git.
+    expect(env).toMatchObject({ PATH: "/bin", GIT_CONFIG_GLOBAL: "/cfg", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory" });
+    // Windows reads a lowercase name as the same variable.
+    for (const name of ["GIT_DIR", "git_work_tree", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) expect(env).not.toHaveProperty(name);
   });
   it("passes -C root before the subcommand", async () => {
     const seen: string[][] = [];

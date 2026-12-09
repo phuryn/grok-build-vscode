@@ -79,16 +79,17 @@ export interface GitExecResult {
   spawnFailed?: boolean;
 }
 
-// Git's own list of the variables that point it at a repository
-// (`git rev-parse --local-env-vars`). Every call here names its folder with -C,
-// so an inherited one (a hook's GIT_INDEX_FILE, a shell's GIT_WORK_TREE) must not
-// redirect it: a managed checkout's `reset --hard` would land in another work tree.
-const REPOSITORY_ENV = [
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
-  "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
-  "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE",
-  "GIT_COMMON_DIR",
-];
+// The variables that point Git at a repository, its work tree or its index (the
+// location half of `git rev-parse --local-env-vars`). Every call here names its
+// folder with -C, so an inherited one (a hook's GIT_INDEX_FILE, a shell's
+// GIT_WORK_TREE) must not redirect it: a managed checkout's `reset --hard` would
+// land in another work tree. Config passed through the environment (a shell's
+// `safe.directory` in GIT_CONFIG_COUNT) still applies. Matched without case,
+// because Windows reads `git_work_tree` as GIT_WORK_TREE.
+const REPOSITORY_ENV = new Set([
+  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_IMPLICIT_WORK_TREE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+]);
 
 function gitEnv(base: NodeJS.ProcessEnv, readOnly: boolean): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
@@ -97,7 +98,7 @@ function gitEnv(base: NodeJS.ProcessEnv, readOnly: boolean): NodeJS.ProcessEnv {
     GCM_INTERACTIVE: "never",
     LC_ALL: "C",
   };
-  for (const name of REPOSITORY_ENV) delete env[name];
+  for (const name of Object.keys(env)) if (REPOSITORY_ENV.has(name.toUpperCase())) delete env[name];
   if (readOnly) env.GIT_OPTIONAL_LOCKS = "0";
   return env;
 }
