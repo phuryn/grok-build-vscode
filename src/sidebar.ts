@@ -22439,7 +22439,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       await this.persistWorktreeBinding(target);
       this.parkFocused();
-      this.selectedRepoCwd = project;
+      // New Session in this window starts in the checkout the window shows;
+      // the rail still lists it under its project (postRepoCatalog).
+      this.selectedRepoCwd = worktree.cwd;
       this.focusSession(target);
       this.postRepoCatalog();
       this.postSessionsList();
@@ -22524,7 +22526,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emitLocalTransient(session, {
         type: "desktopWorktreeState", state: "options", sessionId, where: where === "worktree" ? where : "project",
         canChoose: !!project && !session.worktree && !managedId && !session.hasHistory && !continuation?.continuationFile,
-        canContinue: !!project && session.hasHistory && !continuation?.continuedIn,
+        canContinue: !!project && !managedId && session.hasHistory && !continuation?.continuedIn,
         managed: !!managedId,
         ...(worktree ? { worktree } : {}),
         ...(canEnable ? { canEnable: true } : {}),
@@ -22550,6 +22552,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
     const project = this.desktopWorktreeProject(session);
+    // Continuing a worktree conversation in another new worktree would branch
+    // from the project's checkout, not this one, so it is not offered.
+    const inManagedWorktree = !!(session.worktree?.managedId
+      || this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id]?.managedWorktreeId);
+    if ((msg.action === "preview" || msg.action === "continue") && inManagedWorktree) {
+      return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
+    }
     if (!project || session.deleted || session.priming || session.replaying || session.forkInFlight
       || sessionHasWorkInFlight(session) || session.queuedSends.length || session.pendingPermissions.size
       || this.desktopWorktreeCreates.has(session)) {
@@ -22648,7 +22657,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const result = await this.sendWorktreeWindowHandoff(created.cwd, handoff, controller.signal);
         if (result === "cancelled") return;
         started = true;
-        if (msg.action === "send") {
+        // "opening": the new window took the request but never said it started
+        // (closed while starting, or still slow). Keep the text here rather than
+        // lose it with that window.
+        const unconfirmed = msg.action === "send" && result === "opening";
+        if (msg.action === "send" && !unconfirmed) {
           session.chips = consumeChips(session.chips, chips);
           session.restoredChips = consumeChips(session.restoredChips, chips);
           this.editorDrafts?.delete(session);
@@ -22657,9 +22670,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         const windowStatus = result === "started" ? this.l10n("Session started in a new window.")
           : result === "draft" ? this.l10n("The message is in the new window's composer.")
-            : this.l10n("The new window is still starting the session.");
+            : unconfirmed ? this.l10n("The new window didn't confirm your message, so it is still here. Check that window before you send it again.")
+              : this.l10n("The new window is still starting the session.");
         post({ type: "desktopWorktreeState", sessionId: id, state: "done", windowStatus,
-          ...(msg.action === "send" ? { sent: true } : {}) });
+          ...(msg.action === "send" && !unconfirmed ? { sent: true } : {}) });
         this.postSessionsList();
         return;
       }

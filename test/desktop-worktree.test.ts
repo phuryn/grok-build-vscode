@@ -243,7 +243,10 @@ describe("VS Code managed worktree routing", () => {
     await sending;
     const done = { type: "desktopWorktreeState", state: "done", sessionId: "source" };
     if (claimed) {
-      expect(messages.at(-1)).toEqual({ ...done, sent: true, windowStatus: "The new window is still starting the session." });
+      // The window took the prompt but never said it started: it may have been
+      // closed, so the text stays here (no `sent`) and the checkout stays.
+      expect(messages.at(-1)).toEqual({ ...done,
+        windowStatus: "The new window didn't confirm your message, so it is still here. Check that window before you send it again." });
       expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalled();
     } else {
       expect(messages.at(-1)).toEqual(done);
@@ -347,6 +350,23 @@ describe("VS Code managed worktree routing", () => {
     expect(sidebar.handleSend.mock.calls[0].slice(0, 4)).toEqual(["Plan the task", false, target, "local"]);
     expect(complete).toHaveBeenCalledOnce();
     expect(complete).toHaveBeenCalledWith("started");
+    // New Session in this window starts in the checkout the window shows.
+    expect(sidebar.selectedRepoCwd).toBe(cwd);
+  });
+
+  it("does not offer a conversation already in a managed worktree another new worktree", async () => {
+    const { sidebar, source, project, cwd, worktree, messages } = await desktop();
+    source.cwd = cwd;
+    source.hasHistory = true;
+    source.worktree = { path: cwd, label: "", sourceGitRoot: project, managedId: worktree.id, project };
+    sidebar.postDesktopWorktreeOptions(source);
+    expect(messages.at(-1)).toMatchObject({ state: "options", managed: true, canContinue: false });
+    for (const action of ["preview", "continue"] as const) {
+      await sidebar.onAdmittedMessage({ type: "desktopWorktree", action, sessionId: "source", moveChanges: true }, "local");
+      expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", sessionId: "source", state: "failed",
+        text: "Worktrees are unavailable for this conversation right now." });
+    }
+    expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
   });
 
   it("reveals the destination panel on activation and claims the handoff when it is ready", async () => {

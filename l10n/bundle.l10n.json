@@ -718,6 +718,7 @@
   "The folder this {0} window has open": "The folder this {0} window has open",
   "The message is in the new window's composer.": "The message is in the new window's composer.",
   "The new chat did not start.": "The new chat did not start.",
+  "The new window didn't confirm your message, so it is still here. Check that window before you send it again.": "The new window didn't confirm your message, so it is still here. Check that window before you send it again.",
   "The new window is still starting the session.": "The new window is still starting the session.",
   "The project folder is no longer open.": "The project folder is no longer open.",
   "The worktree folder is missing.": "The worktree folder is missing.",

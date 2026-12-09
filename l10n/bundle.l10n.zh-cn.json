@@ -718,6 +718,7 @@
   "The folder this {0} window has open": "此 {0} 窗口打开的文件夹",
   "The message is in the new window's composer.": "消息已放入新窗口的输入框。",
   "The new chat did not start.": "新聊天未能启动。",
+  "The new window didn't confirm your message, so it is still here. Check that window before you send it again.": "新窗口没有确认收到你的消息，所以消息仍在这里。再次发送前，请先查看那个窗口。",
   "The new window is still starting the session.": "新窗口仍在启动会话。",
   "The project folder is no longer open.": "项目文件夹已关闭。",
   "The worktree folder is missing.": "工作树文件夹已丢失。",
