@@ -4197,7 +4197,7 @@ export class GrokSidebar {
     if (msg.type === "newConversationBeside") {
       if (!this.host.canOpenConversationEditor || typeof msg.cwd !== "string" || !msg.cwd) return;
       const project = this.resolveLocalRepoTarget(msg.cwd);
-      if (project) await this.newEditorSession(undefined, project.cwd);
+      if (project) await this.newEditorSession(undefined, this.windowCheckoutFor(project.cwd));
       else {
         void this.host.showWarningMessage(this.l10n("This project is no longer available."));
         this.postRepoCatalog();
@@ -9143,7 +9143,7 @@ Only continue if you trust this code.`,
     const windowCheckout = windowRoot ? this.managedWorktrees?.checkoutAtSync?.(windowRoot) : undefined;
     const known: WorktreeParentRef[] = [
       ...this.metaWorktreeRefs(overrides),
-      ...this.worktreeCache.map((wt) => ({ path: wt.path, sourceGitRoot: wt.sourceRepo })),
+      ...(this.worktreeCache ?? []).map((wt) => ({ path: wt.path, sourceGitRoot: wt.sourceRepo })),
       ...[...this.pool]
         .filter((s) => s.worktree)
         .map((s) => ({ path: s.worktree!.path, sourceGitRoot: s.worktree!.sourceGitRoot, project: s.worktree!.project })),
@@ -9237,7 +9237,8 @@ Only continue if you trust this code.`,
     const activeCwd = this.sessionCwd(this.focused);
     const activeProjectCwd = this.projectCwdForDisplay(activeCwd, overrides);
     const workspaceDisplayCwd = this.projectCwdForDisplay(this.workspaceRoot(), overrides);
-    const selectedKey = normalizeRepoPath(this.selectedHistoryCwd());
+    // A VS Code worktree window's selection is its checkout; the row is the project.
+    const selectedKey = normalizeRepoPath(this.projectCwdForDisplay(this.selectedHistoryCwd(), overrides));
     const selected = localEntries.find((r) => normalizeRepoPath(r.cwd) === selectedKey);
     // The selection MUST name a row in the catalog. `clearAllSessions` and
     // `selectRepo` both resolve through it and bail when the lookup misses, so
@@ -15186,7 +15187,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const onCreated = this.composerDraftReply(msg.draftId, requester);
         // A remote's cwd is deliberately not forwarded: newRemoteSession starts
         // in that tab's own repo, which is the only project it is entitled to.
-        if (tab) await this.newEditorSession(tab, session.worktree?.project ?? this.sessionCwd(session));
+        if (tab) await this.newEditorSession(tab, this.windowCheckoutFor(session.worktree?.project ?? this.sessionCwd(session)));
         else if (origin === "remote" && clientId) await this.newRemoteSession(clientId, true, onCreated);
         else await this.newFocusedSession(origin, msg.cwd, onCreated);
         break;
@@ -17907,7 +17908,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const providers = this.connectedProviders();
     if (this.hasProviderConsent("agy") && !providers.includes("agy")) providers.push("agy");
     const adapterProviders = providers.filter(usesAdapterHistory);
-    for (const provider of adapterProviders) this.scheduleAdapterHistoryRefresh(provider, cwd);
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    // A project's history includes its worktree folders, for every provider:
+    // Grok's rows already do (buildGrokSessionsList), and an adapter's are
+    // filed per exact folder, so each folder is asked for and read here.
+    const repoCwds = adapterProviders.length ? this.sessionCwdsForRepo(cwd, overrides) : [cwd];
+    for (const provider of adapterProviders) {
+      for (const folder of repoCwds) this.scheduleAdapterHistoryRefresh(provider, folder);
+    }
     // Grok rows are files under GROK_HOME/sessions (plus live-pool synthesis) —
     // listing is disk/buffer-truth and must not wait for a located grok binary.
     // Antigravity can also list saved history while its CLI is missing.
@@ -17921,32 +17929,40 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const grok = this.buildGrokSessionsList(cwd, query
           ? { offset: 0, limit: Number.MAX_SAFE_INTEGER, query }
           : { offset: providerCursor.grokOffset, limit, query }, activeId);
-    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const cached: SessionListEntry[] = [];
-    if (providers.includes("codex")) cached.push(...(this.codexSessionCache.get(projectProviderKey(cwd)) ?? []));
-    if (providers.includes("muse")) cached.push(...(this.museSessionCache?.get(projectProviderKey(cwd)) ?? []));
-    if (providers.includes("deepseek")) cached.push(...(this.deepseekSessionCache?.get(projectProviderKey(cwd)) ?? []));
-    if (providers.includes("agy")) cached.push(...(this.agySessionCache?.get(projectProviderKey(cwd)) ?? []));
-    if (providers.includes("claude")) cached.push(...(this.claudeSessionCache.get(projectProviderKey(cwd)) ?? []));
+    const seenIds = new Set<string>();
+    const take = (cache: Map<string, SessionListEntry[]> | undefined) => {
+      for (const folder of repoCwds) {
+        for (const entry of cache?.get(projectProviderKey(folder)) ?? []) {
+          if (seenIds.has(entry.id)) continue;
+          seenIds.add(entry.id);
+          cached.push(entry);
+        }
+      }
+    };
+    if (providers.includes("codex")) take(this.codexSessionCache);
+    if (providers.includes("muse")) take(this.museSessionCache);
+    if (providers.includes("deepseek")) take(this.deepseekSessionCache);
+    if (providers.includes("agy")) take(this.agySessionCache);
+    if (providers.includes("claude")) take(this.claudeSessionCache);
     // The adapters list everything, so the horizon (HISTORY_HORIZON_MS) is
     // applied to their rows here. The caches keep every row: a pinned old
     // conversation is still looked up in them.
     const now = Date.now();
     const adapter = cached.filter((entry) => withinHistoryHorizon(entry.updatedAt, now));
-    let continuationCwds: string[] | undefined;
     const cachedIds = new Set(adapter.map(entry => entry.id));
     for (const [id, meta] of Object.entries(overrides)) {
       if (!meta.promptHandoff || meta.sentAt !== undefined || !meta.provider || !usesAdapterHistory(meta.provider)
         || !meta.providerCwd || cachedIds.has(id)) continue;
-      continuationCwds ??= this.sessionCwdsForRepo(cwd, overrides);
-      if (!continuationCwds.some(allowed => pathsEqual(meta.providerCwd!, allowed))) continue;
+      if (!repoCwds.some(allowed => pathsEqual(meta.providerCwd!, allowed))) continue;
       adapter.push({
         ...adapterListEntry({ sessionId: id, cwd: meta.providerCwd }, overrides, meta.provider),
         worktreeLabel: meta.worktreeLabel,
       });
     }
     for (const session of this.pool) {
-      if (!usesAdapterHistory(session.provider) || !session.activeSessionId || !pathsEqual(this.sessionCwd(session), cwd)) continue;
+      if (!usesAdapterHistory(session.provider) || !session.activeSessionId
+        || !repoCwds.some((folder) => pathsEqual(this.sessionCwd(session), folder))) continue;
       if (session.provider === "deepseek" && !this.deepseekSessionHasPrompt(session.activeSessionId, overrides)) continue;
       if (adapter.some((entry) => entry.id === session.activeSessionId)) continue;
       adapter.push(this.liveSessionEntry(session, session.activeSessionId, this.sessionCwd(session), overrides));

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { projectProviderKey } from "../src/provider-ui";
 import { INTERNAL_PROVIDERS } from "../src/acp-backend";
 import { GrokSidebar } from "../src/sidebar";
 import { ManagedWorktrees } from "../src/managed-worktrees";
@@ -396,6 +397,47 @@ describe("VS Code managed worktree routing", () => {
     sidebar.postLocal = vi.fn(); sidebar.postSessionName = vi.fn();
     sidebar.postSessionsListNow({});
     expect(sidebar.buildSessionsList).toHaveBeenCalledWith(project, {}, undefined);
+    // A catalog refresh keeps the checkout selected while another project's chat is focused.
+    const focusedElsewhere = new Session();
+    focusedElsewhere.cwd = other;
+    Object.assign(sidebar, {
+      focused: focusedElsewhere, normalizeArchiveChoices: vi.fn(), remoteClients: { clients: () => [] },
+      localRepoCatalogEntries: () => [{ cwd: project, available: true }, { cwd: other, available: true }],
+      displayedRepoEntries: (entries: unknown[]) => entries, defaultProviderForProject: () => "grok",
+      canAddProjectFolder: () => true,
+    });
+    sidebar.host.workspaceRoot = () => cwd;
+    sidebar.selectedRepoCwd = cwd;
+    GrokSidebar.prototype["postRepoCatalog"].call(sidebar);
+    expect(sidebar.selectedRepoCwd).toBe(cwd);
+    expect(sidebar.postLocal).toHaveBeenLastCalledWith(expect.objectContaining({ type: "repos", selectedCwd: project }));
+    // New Session beside the chat, from the project's row, starts in the checkout too.
+    sidebar.host.canOpenConversationEditor = true;
+    sidebar.resolveLocalRepoTarget = (p: string) => ({ cwd: p, available: true });
+    sidebar.newEditorSession = vi.fn();
+    await sidebar.onProjectsRailMessage({ type: "newConversationBeside", cwd: project });
+    expect(sidebar.newEditorSession).toHaveBeenCalledWith(undefined, cwd);
+  });
+
+  it("lists an adapter conversation from a worktree folder in its project's history", async () => {
+    const { sidebar, project, cwd } = await desktop();
+    const entry = { id: "codex-wt", title: "Fix the retry", updatedAt: Date.now(), cwd, provider: "codex" };
+    const live = new Session();
+    live.provider = "codex"; live.activeSessionId = "codex-live"; live.cwd = cwd;
+    Object.assign(sidebar, {
+      authorizedSessionCwds: () => [project, cwd],
+      sessionCwdsForRepo: (repo: string) => (repo === project ? [project, cwd] : [repo]),
+      connectedProviders: () => ["grok", "codex"], hasProviderConsent: () => false,
+      scheduleAdapterHistoryRefresh: vi.fn(),
+      buildGrokSessionsList: () => ({ type: "sessions", entries: [], total: 0, hasMore: false, offset: 0, nextOffset: 0, dots: {} }),
+      codexSessionCache: new Map([[projectProviderKey(cwd), [entry]]]),
+      annotateWorktreeLabels: vi.fn(), dotForId: () => "none",
+      pool: new Set([live]),
+      liveSessionEntry: (s: Session, id: string, at: string) => ({ id, title: "Live", updatedAt: Date.now(), cwd: at, provider: s.provider }),
+    });
+    const list = sidebar.buildSessionsList(project, { offset: 0, limit: 20 }, null);
+    expect(list.entries.map((e: { id: string }) => e.id).sort()).toEqual(["codex-live", "codex-wt"]);
+    expect(sidebar.scheduleAdapterHistoryRefresh).toHaveBeenCalledWith("codex", cwd);
   });
 
   it("does not offer a conversation already in a managed worktree another new worktree", async () => {
@@ -420,7 +462,9 @@ describe("VS Code managed worktree routing", () => {
     const open = vi.fn(async () => {
       try {
         await sidebar.watchWorktreeWindowHandoffs();
-        await vi.waitFor(() => expect(sidebar.host.revealChatView).toHaveBeenCalledOnce());
+        // At least once: on macOS fs.watch can also report the file written just before
+        // the watch began, and revealing an already revealed panel changes nothing.
+        await vi.waitFor(() => expect(sidebar.host.revealChatView).toHaveBeenCalled());
         const launch = await sidebar.takeWorktreeWindowLaunch();
         expect(launch?.request.handoff).toMatchObject({ kind: "start", text: "Task" });
         await launch.request.complete("started");
