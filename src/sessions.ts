@@ -737,10 +737,97 @@ export function sessionDirFor(
 
 /** Stable repo identity for globalState and remote-policy comparisons. */
 export function normalizeRepoPath(cwd: string, platform = process.platform): string {
-  let normalized = path.normalize((cwd || "").trim());
-  if (normalized !== path.parse(normalized).root) normalized = normalized.replace(/[\\/]+$/, "");
+  const paths = platform === "win32" ? path.win32 : path;
+  let normalized = paths.normalize((cwd || "").trim());
+  if (normalized !== paths.parse(normalized).root && normalized.endsWith(paths.sep)) {
+    normalized = normalized.slice(0, -1);
+  }
   if (platform === "win32") normalized = normalized.toLowerCase();
   return normalized;
+}
+
+export interface AgentHostSession {
+  cwd: string;
+  createdAt: number;
+  updatedAt: number;
+  title: string;
+  archived: boolean;
+}
+
+interface AgentHostCatalogDeps {
+  fs: Pick<FsLike, "existsSync" | "readdirSync" | "statSync" | "readFileSync">;
+  grokHome: string;
+  platform?: NodeJS.Platform;
+  log?: (msg: string) => void;
+}
+
+/** A null entry reserves an id whose metadata is incomplete or invalid. */
+export type AgentHostCatalog = ReadonlyMap<string, AgentHostSession | null>;
+
+const loggedAgentHostFolders = new Set<string>();
+
+function agentHostSessionsRoot(grokHome: string): string {
+  return path.join(grokHome, "agent-host", "sessions");
+}
+
+/** Undefined means absent. Null means the id exists but cannot be scoped safely. */
+export function readAgentHostSession(
+  deps: AgentHostCatalogDeps, id: string,
+): AgentHostSession | null | undefined {
+  if (!isValidSessionId(id)) return undefined;
+  const dir = path.join(agentHostSessionsRoot(deps.grokHome), id);
+  const platform = deps.platform ?? process.platform;
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  try {
+    const meta = JSON.parse(deps.fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+    const cwd: unknown = Array.isArray(meta?.workspacePaths) ? meta.workspacePaths[0] : undefined;
+    const timestamp = (at: unknown): at is number =>
+      typeof at === "number" && Number.isFinite(at) && at >= 0 && at <= 8.64e15;
+    if (
+      meta?.sessionId === id && typeof cwd === "string" && cwd === cwd.trim() && !cwd.includes("\0")
+      && paths.isAbsolute(cwd) && (platform !== "win32" || paths.parse(cwd).root.length > 1)
+      && timestamp(meta.createdAtMs) && timestamp(meta.updatedAtMs)
+    ) {
+      return {
+        cwd,
+        createdAt: meta.createdAtMs,
+        updatedAt: meta.updatedAtMs,
+        title: typeof meta.title === "string" ? meta.title : "",
+        archived: meta.isArchived === true,
+      };
+    }
+  } catch {
+    // Missing or briefly unreadable metadata can be picked up on the next scan.
+  }
+  try {
+    if (!deps.fs.statSync(dir).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  if (deps.log && !loggedAgentHostFolders.has(dir)) {
+    loggedAgentHostFolders.add(dir);
+    deps.log(`[sessions] skipped agent-host session ${id}: missing or invalid meta.json in ${dir}`);
+  }
+  return null;
+}
+
+/** Read the unified catalog once for an operation spanning several folders. */
+export function readAgentHostCatalog(deps: AgentHostCatalogDeps): AgentHostCatalog {
+  const root = agentHostSessionsRoot(deps.grokHome);
+  const out = new Map<string, AgentHostSession | null>();
+  let ids: string[];
+  try {
+    if (!deps.fs.existsSync(root)) return out;
+    ids = deps.fs.readdirSync(root);
+  } catch (e) {
+    deps.log?.(`[sessions] failed to read ${root}: ${(e as Error).message}`);
+    return out;
+  }
+  for (const id of ids) {
+    const meta = readAgentHostSession(deps, id);
+    if (meta !== undefined) out.set(id, meta);
+  }
+  return out;
 }
 
 /**
@@ -839,13 +926,13 @@ export interface DiscoverReposDeps {
   trustedCwds?: string[];
   worktreeLabels?: Map<string, string>;
   managedWorktreeRoot?: string;
+  agentHostCatalog?: AgentHostCatalog;
   log?: (msg: string) => void;
 }
 
 /**
- * Enumerate cwd catalogs from `<grokHome>/sessions` without reading session
- * summaries. Temp-root catalogs and Grok-managed worktrees are rejected before
- * any cwd stat; only the surviving candidates are checked for availability.
+ * Discover project folders from legacy catalog leaves and unified metadata.
+ * Temp folders and managed worktrees are rejected before the availability check.
  */
 export function discoverRepos(deps: DiscoverReposDeps): RepoListEntry[] {
   const platform = deps.platform ?? process.platform;
@@ -878,28 +965,25 @@ export function discoverRepos(deps: DiscoverReposDeps): RepoListEntry[] {
     const raw = deps.icons?.[key]?.icon;
     return raw && (REPO_ICON_IDS as readonly string[]).includes(raw) ? raw : "";
   };
-  for (const name of encoded) {
-    let cwd = "";
-    try { cwd = decodeURIComponent(name).trim(); } catch { continue; }
+  const addCatalogRepo = (cwd: string, activity: () => number) => {
     if (
       !cwd ||
       !path.isAbsolute(cwd) ||
       isInsideOrEqual(cwd, deps.tmpDir, platform) ||
       isManagedWorktree(cwd)
-    ) continue;
+    ) return;
     const key = normalizeRepoPath(cwd, platform);
-    if (!key) continue;
+    if (!key) return;
     let available = false;
     try { available = deps.fs.statSync(cwd).isDirectory(); } catch { /* unavailable */ }
-    if (!available) continue;
-    let updatedAt = 0;
-    try { updatedAt = deps.fs.statSync(path.join(sessionsRoot, name)).mtimeMs; } catch { /* best effort */ }
+    if (!available) return;
+    const updatedAt = activity();
     const existing = byKey.get(key);
     if (existing) {
       // Same project under a different cwd casing (Windows drive letter, etc.):
       // keep one row, take the freshest catalog mtime so neither side is lost.
       existing.updatedAt = Math.max(existing.updatedAt, updatedAt);
-      continue;
+      return;
     }
     const pin = deps.pins[key];
     byKey.set(key, {
@@ -913,6 +997,24 @@ export function discoverRepos(deps: DiscoverReposDeps): RepoListEntry[] {
       icon: iconOf(key),
       ...archiveOf(key),
     });
+  };
+  for (const name of encoded) {
+    let cwd: string;
+    try { cwd = decodeURIComponent(name).trim(); } catch { continue; }
+    addCatalogRepo(cwd, () => {
+      try { return deps.fs.statSync(path.join(sessionsRoot, name)).mtimeMs; } catch { return 0; }
+    });
+  }
+  const agentHostCatalog = deps.agentHostCatalog ?? readAgentHostCatalog(deps);
+  const unifiedRepos = new Map<string, AgentHostSession>();
+  for (const meta of agentHostCatalog.values()) {
+    if (!meta || meta.archived) continue;
+    const key = normalizeRepoPath(meta.cwd, platform);
+    const previous = unifiedRepos.get(key);
+    if (!previous || previous.updatedAt < meta.updatedAt) unifiedRepos.set(key, meta);
+  }
+  for (const meta of unifiedRepos.values()) {
+    addCatalogRepo(meta.cwd, () => meta.updatedAt);
   }
 
   for (const cwd of deps.trustedCwds ?? []) {
@@ -1081,7 +1183,8 @@ export interface SessionIndexEntry {
   /** Recency-clock mtime (ms) from {@link statSessionActivity} — `updates.jsonl`
    *  when present, else `events.jsonl`, else `summary.json`. Also the key the
    *  host's `sessionCache` invalidates on, so a load (which does not touch
-   *  `updates.jsonl`) is a cache hit and a real turn is a miss. */
+   *  `updates.jsonl`) is a cache hit and a real turn is a miss. Unified
+   *  sessions use the epoch-millisecond activity time from `meta.json`. */
   mtimeMs: number;
   /** True when `events.jsonl` exists. False is a summary-only shell — created
    *  (often by a credential probe or an abandoned New session) and never spoken
@@ -1095,6 +1198,7 @@ export interface IndexDeps {
   fs: FsLike;
   grokHome: string;
   cwd: string;
+  agentHostCatalog?: AgentHostCatalog;
   /** Defaults to process.platform — inject `win32` in tests for case-fold merge. */
   platform?: NodeJS.Platform;
   log?: (msg: string) => void;
@@ -1160,15 +1264,36 @@ function catalogLeafSpelling(sessionDir: string, cwd: string, platform: NodeJS.P
  * the session — callers must not fall back to a renderer-supplied path.
  */
 export function findSessionCatalogCwd(deps: {
-  fs: Pick<FsLike, "existsSync" | "readdirSync">;
+  fs: AgentHostCatalogDeps["fs"];
   grokHome: string;
   id: string;
   candidates: readonly string[];
+  /** Current authorization, separate from cached cwd hints. */
+  trustedCwds?: readonly string[];
+  /** Host-owned binding for a managed worktree or pending continuation. */
+  recordedCwd?: string;
   platform?: NodeJS.Platform;
+  log?: (msg: string) => void;
 }): string | undefined {
   const { fs, grokHome, id, candidates } = deps;
   const platform = deps.platform ?? process.platform;
   if (!isValidSessionId(id)) return undefined;
+  const trusted = deps.trustedCwds ?? candidates;
+  const matchTrusted = (key: string) => trusted.find(
+    (cwd) => typeof cwd === "string" && cwd && normalizeRepoPath(cwd, platform) === key,
+  );
+  const bound = deps.recordedCwd ? matchTrusted(normalizeRepoPath(deps.recordedCwd, platform)) : undefined;
+  if (deps.recordedCwd && !bound) return undefined;
+  // The unified CLI can load an id independently of the legacy catalog leaf.
+  // A legacy copy must never authorize loading a unified id in another folder.
+  const unified = readAgentHostSession(deps, id);
+  if (unified !== undefined) {
+    if (!unified) return undefined;
+    const key = normalizeRepoPath(unified.cwd, platform);
+    if (bound) return normalizeRepoPath(bound, platform) === key ? bound : undefined;
+    return matchTrusted(key);
+  }
+  if (bound) return bound;
   const seen = new Set<string>();
   for (const cwd of candidates) {
     if (!cwd || typeof cwd !== "string") continue;
@@ -1304,7 +1429,7 @@ export function withinHistoryHorizon(at: number | undefined, now: number = Date.
  *
  *  Scans **all case-aliases** of `cwd` ({@link sessionCatalogDirs}) so a Windows project split
  *  across `c:\…` and `C:\…` catalog leaves returns the union. Duplicate ids keep the higher mtime. */
-export function indexSessions(deps: IndexDeps): SessionIndexEntry[] {
+export function indexLegacySessions(deps: IndexDeps): SessionIndexEntry[] {
   const { fs, grokHome, cwd, log } = deps;
   const platform = deps.platform ?? process.platform;
   const catalogs = sessionCatalogDirs({ fs, grokHome, cwd, platform });
@@ -1339,6 +1464,25 @@ export function indexSessions(deps: IndexDeps): SessionIndexEntry[] {
   }));
   out.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return out;
+}
+
+function mergeAgentHostIndex(
+  legacy: SessionIndexEntry[], deps: IndexDeps,
+): SessionIndexEntry[] {
+  const unified = deps.agentHostCatalog ?? readAgentHostCatalog(deps);
+  if (!unified.size) return legacy;
+  const key = normalizeRepoPath(deps.cwd, deps.platform);
+  const entries = legacy.filter((entry) => !unified.has(entry.id));
+  for (const [id, meta] of unified) {
+    if (meta && !meta.archived && normalizeRepoPath(meta.cwd, deps.platform) === key) {
+      entries.push({ id, mtimeMs: meta.updatedAt });
+    }
+  }
+  return entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+export function indexSessions(deps: IndexDeps): SessionIndexEntry[] {
+  return mergeAgentHostIndex(indexLegacySessions(deps), deps);
 }
 
 /**
@@ -1397,15 +1541,13 @@ export function isWellFormedSessionSummary(raw: unknown): boolean {
 }
 
 /**
- * Like {@link indexSessions}, but only counts sessions whose `summary.json`
- * parses as a minimally well-formed object. Used by desktop discovery seeding
- * so mtime-shaped empty files cannot satisfy the threshold.
+ * Like {@link indexSessions}, with content validation for legacy summaries too.
+ * Desktop discovery seeding uses this to count persisted conversations.
  */
 export function indexWellFormedSessions(deps: IndexDeps): SessionIndexEntry[] {
   const { fs, grokHome, cwd, log } = deps;
   const platform = deps.platform ?? process.platform;
   const catalogs = sessionCatalogDirs({ fs, grokHome, cwd, platform });
-  if (!catalogs.length) return [];
   const byId = new Map<string, number>();
   for (const dir of catalogs) {
     let names: string[];
@@ -1441,7 +1583,7 @@ export function indexWellFormedSessions(deps: IndexDeps): SessionIndexEntry[] {
   }
   const out: SessionIndexEntry[] = [...byId.entries()].map(([id, mtimeMs]) => ({ id, mtimeMs }));
   out.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return out;
+  return mergeAgentHostIndex(out, deps);
 }
 
 export interface ReadEntriesDeps {
@@ -1450,20 +1592,35 @@ export interface ReadEntriesDeps {
   cwd: string;
   ids: string[];
   overrides: SessionMetaOverrides;
+  agentHostCatalog?: AgentHostCatalog;
   platform?: NodeJS.Platform;
   now?: () => number;
   log?: (msg: string) => void;
 }
 
-/** Read + parse summary.json for exactly the given ids (a page), returning full list entries in the
- *  same order. Malformed or vanished entries are skipped. This is the only path that touches file
- *  content, so callers keep it to the visible window. */
+/** Read the requested page in order. Unified metadata already read for indexing can be reused. */
 export function readSessionEntries(deps: ReadEntriesDeps): SessionListEntry[] {
   const { fs, grokHome, cwd, ids, overrides, log } = deps;
   const platform = deps.platform ?? process.platform;
   const now = deps.now ? deps.now() : Date.now();
   const out: SessionListEntry[] = [];
+  const key = normalizeRepoPath(cwd, platform);
+  let useUnifiedLookup = false;
+  if (!deps.agentHostCatalog) {
+    try { useUnifiedLookup = fs.existsSync(agentHostSessionsRoot(grokHome)); } catch { /* best effort */ }
+  }
   for (const id of ids) {
+    const unified = useUnifiedLookup ? readAgentHostSession(deps, id) : deps.agentHostCatalog?.get(id);
+    if (unified !== undefined) {
+      if (unified && !unified.archived && normalizeRepoPath(unified.cwd, platform) === key) {
+        out.push(buildEntry(id, {
+          session_summary: unified.title,
+          created_at: new Date(unified.createdAt).toISOString(),
+          updated_at: new Date(unified.updatedAt).toISOString(),
+        }, cwd, overrides, now, unified.updatedAt));
+      }
+      continue;
+    }
     const resolvedSessionDir = sessionDirFor(grokHome, cwd, id, { fs, platform });
     if (!resolvedSessionDir) continue;
     const summaryPath = path.join(resolvedSessionDir, "summary.json");
@@ -1557,20 +1714,20 @@ export function readContextUsage(deps: {
   }
 }
 
-/** Full session list sorted by last activity. Equivalent to `indexSessions` + `readSessionEntries`
- *  over every id; reads every summary.json, so prefer the paginated index/read primitives on hot
- *  paths. Kept for callers that genuinely need the whole list at once. */
+/** Full session list sorted by last activity. Prefer paginated reads on hot paths. */
 export function listSessions(deps: ListDeps): SessionListEntry[] {
   const { fs, grokHome, cwd, overrides, log } = deps;
   const platform = deps.platform ?? process.platform;
   const now = deps.now ? deps.now() : Date.now();
-  const index = indexSessions({ fs, grokHome, cwd, platform, log });
+  const agentHostCatalog = readAgentHostCatalog(deps);
+  const index = indexSessions({ fs, grokHome, cwd, platform, log, agentHostCatalog });
   const out = readSessionEntries({
     fs,
     grokHome,
     cwd,
     ids: index.map((e) => e.id),
     overrides,
+    agentHostCatalog,
     platform,
     now: () => now,
     log,
@@ -1730,7 +1887,6 @@ export function isEmptySession(
   return isPrimerSummary(title);
 }
 
-/** Remove the on-disk session directory. No-op if missing. Searches case-aliases. */
 /**
  * Windows loses a directory delete to whatever still holds a handle inside it —
  * the grok process that just exited, a virus scanner, the search indexer — and
@@ -1739,6 +1895,7 @@ export function isEmptySession(
  */
 const RM_RETRY = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 } as const;
 
+/** Remove a legacy session directory. No-op if missing. Searches case-aliases. */
 export function deleteSessionDir(deps: DeleteDeps): void {
   const { fs, grokHome, cwd, id } = deps;
   const platform = deps.platform ?? process.platform;
@@ -1771,7 +1928,7 @@ export interface DeleteDeps {
   platform?: NodeJS.Platform;
 }
 
-/** Remove every session directory under `cwd` (all case-aliases), optionally keeping selected ids.
+/** Remove legacy session directories under `cwd` (all case-aliases), optionally keeping selected ids.
  *  Returns the ids it removed. Best-effort: a directory that fails to remove is skipped, not thrown,
  *  so one locked dir doesn't abort the sweep. The directory name is the session id. */
 export function clearSessions(deps: ClearDeps): string[] {

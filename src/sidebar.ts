@@ -442,6 +442,7 @@ import {
   fallbackName,
   findSessionCatalogCwd,
   forkDisplayName,
+  indexLegacySessions,
   indexSessions,
   withinHistoryHorizon,
   HISTORY_HORIZON_MS,
@@ -460,6 +461,8 @@ import {
   persistedContextUsage,
   contextUsageFromLog,
   readContextUsage,
+  readAgentHostCatalog,
+  readAgentHostSession,
   relativePathWithin,
   readSessionEntries,
   expiredArchiveChoiceKeys,
@@ -467,6 +470,7 @@ import {
   resolveGrokHome,
   sessionCatalogDirs,
   sessionDirFor,
+  type AgentHostCatalog,
 } from "./sessions";
 import {
   base64DecodedByteLength,
@@ -976,12 +980,12 @@ export class GrokSidebar {
   private agentBridge?: AgentBridge<{ session: Session; client: AcpClient; gen: number }>;
   /**
    * Cache of parsed session metadata for the history popover, keyed by session id. Each value
-   * remembers the `summary.json` mtime it was read at, so a cheap `indexSessions` stat pass can
+   * remembers the legacy activity mtime it was read at, so the index can
    * tell which entries are stale and re-read only those — the rest are reused across popover opens,
    * load-more pages, and searches. Invalidated per id on rename/delete; the whole map is disposable
    * (it's just a read cache, never a source of truth).
    */
-  private sessionCache = new Map<string, { mtimeMs: number; entry: SessionListEntry }>();
+  private sessionCache = new Map<string, { mtimeMs: number; entry: SessionListEntry; agentHost?: boolean }>();
   /** Adapter catalogs come from ACP session/list rather than Grok's disk index.
    *  Keyed by project; filled for every project at once (listAdapterHistory). */
   private codexSessionCache = new Map<string, SessionListEntry[]>();
@@ -11109,10 +11113,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cachedAdapterIds = new Set(
       [...this.allAdapterCatalogs()].flat().map((entry) => entry.id),
     );
+    let agentHostCatalog: AgentHostCatalog | undefined;
     for (const { cwd, ids: bucketIds } of byCwd.values()) {
       const ids: string[] = [];
       for (const id of bucketIds) {
         const live = [...this.pool].find((session) => session.activeSessionId === id);
+        if (live?.provider === "grok" && readAgentHostSession({ fs: defaultFs, grokHome, log }, id)?.archived) continue;
         const entry = live && this.liveSessionEntry(live, id, this.sessionCwd(live), overrides);
         if (entry && entry.cwd && sessionCwdBelongsToRepo(entry.cwd, [cwd], pathsEqual)) {
           entries.push({ ...entry, pinnedAt: overrides[id]?.pinnedAt });
@@ -11143,14 +11149,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       const wanted = new Set(ids.filter((id) => !adapterIds.has(id)));
       if (!wanted.size) continue;
-      const index = indexSessions({ fs: defaultFs, grokHome, cwd, log });
+      agentHostCatalog ??= readAgentHostCatalog({ fs: defaultFs, grokHome, log });
+      const index = indexSessions({ fs: defaultFs, grokHome, cwd, log, agentHostCatalog });
       const present = index.filter((e) => wanted.has(e.id));
       if (!present.length) continue;
       const mtimeById = new Map(present.map((e) => [e.id, e.mtimeMs]));
       // One repo per pass, so every id in it reads from that same checkout.
       const cwdById = new Map(present.map((e) => [e.id, cwd]));
       entries.push(...this.readEntriesCachedMulti(
-        present.map((e) => e.id), mtimeById, cwdById, overrides, grokHome, log,
+        present.map((e) => e.id), mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog,
       ));
     }
     // Newest pin on top — the same rule the repo rows use, and the one that
@@ -13206,7 +13213,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cwd = this.sessionCwd(session);
     const grokHome = resolveGrokHome(process.env);
     try {
-      deleteSessionDir({ fs: defaultFs, grokHome, cwd, id: oldId });
+      if (readAgentHostSession({ fs: defaultFs, grokHome }, oldId) === undefined) {
+        deleteSessionDir({ fs: defaultFs, grokHome, cwd, id: oldId });
+      }
     } catch (e) {
       this.host.appendLine(`[sessions] could not discard empty session ${oldId}: ${(e as Error).message}`);
     }
@@ -17925,7 +17934,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const provider of adapterProviders) {
       for (const folder of repoCwds) this.scheduleAdapterHistoryRefresh(provider, folder);
     }
-    // Grok rows are files under GROK_HOME/sessions (plus live-pool synthesis) —
+    // Grok rows come from the disk catalogs and the live pool —
     // listing is disk/buffer-truth and must not wait for a located grok binary.
     // Antigravity can also list saved history while its CLI is missing.
     if (!adapterProviders.length) {
@@ -18427,6 +18436,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const grokHome = resolveGrokHome(process.env);
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const log = (m: string) => this.host.appendLine(m);
+    const agentHostCatalog = readAgentHostCatalog({ fs: defaultFs, grokHome, log });
 
     // Best-effort refresh so worktree sessions appear without a create this window.
     // Fire-and-forget: a late refresh just needs another list open to show up.
@@ -18443,7 +18453,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const index = mergeSessionIndexes(
       repoCwds.map((c) => ({
         cwd: c,
-        entries: indexSessions({ fs: defaultFs, grokHome, cwd: c, log }),
+        entries: indexSessions({ fs: defaultFs, grokHome, cwd: c, log, agentHostCatalog }),
       })),
     ).filter((e) => withinHistoryHorizon(e.mtimeMs, now));
     const mtimeById = new Map(index.map((e) => [e.id, e.mtimeMs]));
@@ -18460,7 +18470,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     let nextOffset: number;
     if (query) {
       // Search needs names for everything, so read (cache-backed) the whole list once, then filter.
-      const all = this.readEntriesCachedMulti(index.map((e) => e.id), mtimeById, cwdById, overrides, grokHome, log)
+      const all = this.readEntriesCachedMulti(index.map((e) => e.id), mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog)
         .filter((e) => e.kind !== "subagent");
       all.sort((a, b) => b.updatedAt - a.updatedAt);
       const matched = all.filter(
@@ -18475,7 +18485,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       total = index.length;
       const pageIndex = index.slice(offset, offset + limit);
       const pageIds = pageIndex.map((e) => e.id);
-      pageEntries = this.readEntriesCachedMulti(pageIds, mtimeById, cwdById, overrides, grokHome, log)
+      pageEntries = this.readEntriesCachedMulti(pageIds, mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog)
         .filter((e) => e.kind !== "subagent");
       // mtime is an approximate sort key; re-order the loaded page by exact updated_at.
       pageEntries.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -18505,6 +18515,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const synthetic: SessionListEntry[] = [];
       for (const [id, meta] of Object.entries(overrides)) {
         if (!meta.promptHandoff || meta.sentAt !== undefined || (meta.provider && meta.provider !== "grok")
+          || agentHostCatalog.get(id)?.archived
           || !meta.providerCwd || onDisk.has(id) || seen.has(id) || !repoCwdKeys.has(normalizeFsPath(meta.providerCwd))) continue;
         synthetic.push({
           ...adapterListEntry({ sessionId: id, cwd: meta.providerCwd }, overrides, "grok"),
@@ -18514,7 +18525,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       for (const s of this.pool) {
         const id = s.activeSessionId;
-        if (!id || onDisk.has(id) || seen.has(id)) continue;
+        if (!id || onDisk.has(id) || seen.has(id) || agentHostCatalog.get(id)?.archived) continue;
         if (s.provider === "deepseek" && !this.deepseekSessionHasPrompt(id, overrides)) continue;
         const sCwd = this.sessionCwd(s);
         if (!repoCwdKeys.has(normalizeFsPath(sCwd))) continue;
@@ -18597,10 +18608,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     try {
       const cwd = this.sessionCwd(session);
       const grokHome = resolveGrokHome(process.env);
-      const sessDir = sessionDirFor(grokHome, cwd, id, { fs: defaultFs });
-      if (!sessDir) throw new Error("no session dir");
-      const raw = JSON.parse(fs.readFileSync(path.join(sessDir, "summary.json"), "utf8"));
-      const title = cliSessionTitle(raw?.session_summary, raw?.generated_title);
+      const unified = session.provider === "grok" ? readAgentHostSession({ fs: defaultFs, grokHome }, id) : undefined;
+      let title = "";
+      if (unified === undefined) {
+        const sessDir = sessionDirFor(grokHome, cwd, id, { fs: defaultFs });
+        if (sessDir) {
+          const raw = JSON.parse(fs.readFileSync(path.join(sessDir, "summary.json"), "utf8"));
+          title = cliSessionTitle(raw?.session_summary, raw?.generated_title);
+        }
+      } else if (unified && pathsEqual(cwd, unified.cwd)) {
+        title = cliSessionTitle(unified.title);
+      }
       if (title) return fallbackName(title, Date.now());
     } catch {
       // No summary yet (grok flushes it at turn end) — fall through.
@@ -18693,37 +18711,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     };
   }
 
-  /** Read entries for the given ids, serving unchanged ones from {@link sessionCache} and re-reading
-   *  only those whose `summary.json` mtime moved (or that aren't cached). Keeps the popover's
-   *  steady-state cost near zero across opens, load-more, and search. */
-  private readEntriesCached(
-    ids: string[],
-    mtimeById: Map<string, number>,
-    overrides: SessionMetaOverrides,
-    cwd: string,
-    grokHome: string,
-    log: (m: string) => void,
-  ): SessionListEntry[] {
-    const stale: string[] = [];
-    for (const id of ids) {
-      const cached = this.sessionCache.get(id);
-      if (!cached || cached.mtimeMs !== (mtimeById.get(id) ?? -1)) stale.push(id);
-    }
-    if (stale.length) {
-      const fresh = readSessionEntries({ fs: defaultFs, grokHome, cwd, ids: stale, overrides, log });
-      for (const e of fresh) {
-        this.sessionCache.set(e.id, { mtimeMs: mtimeById.get(e.id) ?? 0, entry: e });
-      }
-    }
-    return ids.map((id) => this.sessionCache.get(id)?.entry).filter((e): e is SessionListEntry => !!e)
-      .map((entry) => this.withLiveSessionTitle(entry, overrides));
-  }
-
-  /**
-   * Like {@link readEntriesCached} but each id may live under a different cwd
-   * (workspace vs worktree). Groups stale ids by cwd so we still batch the
-   * disk reads per catalog.
-   */
+  /** Reuse unchanged legacy rows. Unified titles can change at the same activity
+   * time, so rebuild those rows from the metadata the index already read. */
   private readEntriesCachedMulti(
     ids: string[],
     mtimeById: Map<string, number>,
@@ -18731,20 +18720,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     overrides: SessionMetaOverrides,
     grokHome: string,
     log: (m: string) => void,
+    agentHostCatalog: AgentHostCatalog,
   ): SessionListEntry[] {
     const staleByCwd = new Map<string, string[]>();
     for (const id of ids) {
       const cached = this.sessionCache.get(id);
-      if (cached && cached.mtimeMs === (mtimeById.get(id) ?? -1)) continue;
+      if (cached && !cached.agentHost && !agentHostCatalog.has(id) && cached.mtimeMs === (mtimeById.get(id) ?? -1)) continue;
+      if (cached?.agentHost) this.sessionCache.delete(id);
       const c = cwdById.get(id) || this.workspaceRoot();
       const list = staleByCwd.get(c) ?? [];
       list.push(id);
       staleByCwd.set(c, list);
     }
     for (const [c, stale] of staleByCwd) {
-      const fresh = readSessionEntries({ fs: defaultFs, grokHome, cwd: c, ids: stale, overrides, log });
+      const fresh = readSessionEntries({ fs: defaultFs, grokHome, cwd: c, ids: stale, overrides, log, agentHostCatalog });
       for (const e of fresh) {
-        this.sessionCache.set(e.id, { mtimeMs: mtimeById.get(e.id) ?? 0, entry: e });
+        this.sessionCache.set(e.id, { mtimeMs: mtimeById.get(e.id) ?? 0, entry: e, agentHost: agentHostCatalog.has(e.id) });
       }
     }
     return ids.map((id) => this.sessionCache.get(id)?.entry).filter((e): e is SessionListEntry => !!e)
@@ -18839,8 +18830,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       !!cwd && sessionCwdBelongsToRepo(cwd, allowedCwds, pathsEqual)
     ))];
     const grokHome = resolveGrokHome(process.env);
+    const agentHostCatalog = readAgentHostCatalog({ fs: defaultFs, grokHome, log: (m) => this.host.appendLine(m) });
     const found = candidates.find((cwd) =>
-      indexSessions({ fs: defaultFs, grokHome, cwd })
+      indexSessions({ fs: defaultFs, grokHome, cwd, agentHostCatalog })
         .some((entry) => entry.id === id)
     );
     return found ? { cwd: found } : { reason: "gone", repoCwd: selectedCwd };
@@ -19064,6 +19056,36 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     else void this.host.showInformationMessage(text);
   }
 
+  /** The unified daemon owns the store and its writer leases. */
+  private async deleteAgentHostConversation(id: string, cwd: string, grokHome: string): Promise<void> {
+    if (!this.hasProviderConsent("grok")) throw new Error("Grok is not connected.");
+    const cliPath = this.locateProvider("grok");
+    if (!cliPath) throw new Error("Grok CLI is not available.");
+    const accountHome = path.resolve(grokHome);
+    await this.execProviderCli("grok", cliPath, ["sessions", "delete", id], {
+      cwd: accountHome,
+      env: { ...process.env, GROK_HOME: accountHome },
+      windowsHide: true,
+      closeStdin: true,
+      timeout: 90_000,
+    });
+    const remaining = readAgentHostSession({ fs: defaultFs, grokHome }, id);
+    if (remaining && !remaining.archived) throw new Error("The conversation is still in the Grok catalog.");
+    // An imported conversation can have a legacy copy in the same project.
+    // Remove it only after the daemon deletes the unified conversation.
+    deleteSessionDir({ fs: defaultFs, grokHome, cwd, id });
+  }
+
+  private reportAgentHostDeleteError(id: string, error: unknown, clientId?: string): void {
+    const detail = (error as Error).message;
+    this.host.appendLine(`[sessions] Grok could not delete ${id}: ${detail}`);
+    this.reportRequester(
+      clientId ? this.captureRemoteRequester(clientId) : undefined,
+      "error",
+      this.l10n("Grok could not delete this conversation. {0}").replace("{0}", () => detail),
+    );
+  }
+
   private async deleteSession(
     id: string,
     _name: string | undefined,
@@ -19235,20 +19257,30 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
       }
     } else {
-      // NOT awaited, and that is a deliberate revert rather than an
-      // oversight: awaiting widens the same unbound window the adapter
-      // branch above was reverted for, by up to the process kill timeout.
-      // Worth revisiting only together with the recovery this path lacks.
+      const grokHome = resolveGrokHome(process.env);
+      const unified = readAgentHostSession({ fs: defaultFs, grokHome, log: (m) => this.host.appendLine(m) }, id);
+      if (unified !== undefined) {
+        try {
+          if (!unified || !pathsEqual(unified.cwd, cwd) || (origin === "local" && !this.isAuthorizedCwd(cwd))) {
+            throw new Error("Grok session metadata does not match the project.");
+          }
+          // Keep the view and its history attached if the CLI refuses the delete.
+          if (live?.client) await this.detachClient(live)?.dispose();
+          await this.deleteAgentHostConversation(id, cwd, grokHome);
+        } catch (e) {
+          this.reportAgentHostDeleteError(id, e, origin === "remote" ? clientId : undefined);
+          return;
+        }
+      }
+      // The legacy delete path does not await disposal, preserving its
+      // existing teardown and re-home sequence.
       if (live) this.disposeSession(live);
-      try {
-        deleteSessionDir({
-          fs: defaultFs,
-          grokHome: resolveGrokHome(process.env),
-          cwd,
-          id,
-        });
-      } catch (e) {
-        this.host.appendLine(`[sessions] delete failed for ${id}: ${(e as Error).message}`);
+      if (unified === undefined) {
+        try {
+          deleteSessionDir({ fs: defaultFs, grokHome, cwd, id });
+        } catch (e) {
+          this.host.appendLine(`[sessions] delete failed for ${id}: ${(e as Error).message}`);
+        }
       }
     }
     // Said once, here, so anything downstream can tell a deleted conversation
@@ -19426,10 +19458,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       origin === "remote" && clientId ? this.remoteClients.active(clientId) : undefined,
     );
     const requesterId = requester?.activeSessionId;
-    // Count via the cheap stat-only index — no need to parse every summary just to confirm.
+    const log = (m: string) => this.host.appendLine(m);
+    const agentHostCatalog = readAgentHostCatalog({ fs: defaultFs, grokHome, log });
+    // Count from the index. Legacy summary content is unnecessary here.
     const repoEntries = mergeSessionIndexes(repoCwds.map((sessionCwd) => ({
       cwd: sessionCwd,
-      entries: indexSessions({ fs: defaultFs, grokHome, cwd: sessionCwd }),
+      entries: indexSessions({ fs: defaultFs, grokHome, cwd: sessionCwd, agentHostCatalog }),
     })));
     const adapterEntries = adapterEntriesEligibleForClear(
       INTERNAL_PROVIDERS.filter(supportsSessionDeletion).map(provider => ({
@@ -19462,18 +19496,28 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Confirm lives in the webview (custom dialog) — see deleteSession.
 
     const removedIds = new Set<string>();
+    const keepLegacyIds = agentHostCatalog.size ? new Set([...protectedIds, ...agentHostCatalog.keys()]) : protectedIds;
     for (const sessionCwd of repoCwds) {
       try {
         for (const id of clearSessions({
           fs: defaultFs,
           grokHome,
           cwd: sessionCwd,
-          exceptIds: protectedIds,
+          exceptIds: keepLegacyIds,
         })) removedIds.add(id);
       } catch (e) {
         this.host.appendLine(
           `[sessions] clear-all failed for ${sessionCwd}: ${(e as Error).message}`,
         );
+      }
+    }
+    for (const entry of repoEntries) {
+      if (!agentHostCatalog.get(entry.id) || protectedIds.has(entry.id)) continue;
+      try {
+        await this.deleteAgentHostConversation(entry.id, entry.cwd, grokHome);
+        removedIds.add(entry.id);
+      } catch (error) {
+        this.reportAgentHostDeleteError(entry.id, error, origin === "remote" ? clientId : undefined);
       }
     }
     for (const provider of INTERNAL_PROVIDERS.filter(usesAdapterHistory)) {
@@ -24615,6 +24659,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     id: string | undefined, sessionCwd?: string, grokHome = resolveGrokHome(process.env),
   ): boolean {
     if (!id) return false;
+    // Automatic empty-session cleanup is a legacy operation. Unified metadata
+    // has no reliable empty-transcript signal, and its deletion starts a CLI.
+    if (readAgentHostSession({ fs: defaultFs, grokHome }, id) !== undefined) return false;
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const cwd =
       sessionCwd ||
@@ -24724,7 +24771,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       proven = new Set<string>();
       this.provenNonEmpty.set(repoKey, proven);
     }
-    const index = indexSessions({ fs: defaultFs, grokHome, cwd, log });
+    const index = indexLegacySessions({ fs: defaultFs, grokHome, cwd, log });
     const removed: string[] = [];
     const now = Date.now();
     // Newest-N as before, PLUS every summary-only shell even when it has aged
@@ -25909,17 +25956,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const provider = overrides[id]?.provider ?? "grok";
     const continuationCwd = overrides[id]?.continuationFile && overrides[id]?.providerCwd;
     const managedCwd = overrides[id]?.managedWorktreeId ? overrides[id]?.worktreePath : undefined;
-    const actualCwd = managedCwd
-      ? allowedCwds.find(candidate => pathsEqual(candidate, managedCwd))
-      : continuationCwd
-      ? allowedCwds.find(candidate => pathsEqual(candidate, continuationCwd))
-      : usesAdapterHistory(provider)
-      ? resumeCandidates.find((candidate) => allowedCwds.some((allowed) => pathsEqual(candidate, allowed)))
+    const recordedCwd = managedCwd || continuationCwd || undefined;
+    const actualCwd = usesAdapterHistory(provider)
+      ? recordedCwd
+        ? allowedCwds.find((candidate) => pathsEqual(candidate, recordedCwd))
+        : resumeCandidates.find((candidate) => allowedCwds.some((allowed) => pathsEqual(candidate, allowed)))
       : findSessionCatalogCwd({
           fs: defaultFs,
           grokHome: resolveGrokHome(process.env),
           id,
           candidates: resumeCandidates,
+          trustedCwds: allowedCwds,
+          recordedCwd,
+          log: (m) => this.host.appendLine(m),
         });
     if (!actualCwd) return { kind: "missing", selectedCwd };
     return { kind: "disk", selectedCwd, actualCwd, provider };
@@ -26400,17 +26449,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     const continuationCwd = o?.continuationFile && o.providerCwd;
     const managedCwd = o?.managedWorktreeId ? o.worktreePath : undefined;
-    const cwd = managedCwd
-      ? trustedCwds.find(candidate => pathsEqual(candidate, managedCwd))
-      : continuationCwd
-      ? trustedCwds.find(candidate => pathsEqual(candidate, continuationCwd))
-      : usesAdapterHistory(session.provider)
-      ? candidates.find((candidate) => trustedCwds.some((trusted) => pathsEqual(candidate, trusted)))
+    const recordedCwd = managedCwd || continuationCwd || undefined;
+    const cwd = usesAdapterHistory(session.provider)
+      ? recordedCwd
+        ? trustedCwds.find((candidate) => pathsEqual(candidate, recordedCwd))
+        : candidates.find((candidate) => trustedCwds.some((trusted) => pathsEqual(candidate, trusted)))
       : findSessionCatalogCwd({
           fs: defaultFs,
           grokHome: resolveGrokHome(process.env),
           id,
           candidates,
+          trustedCwds,
+          recordedCwd,
+          log: (m) => this.host.appendLine(m),
         });
     if (!cwd) return false;
     session.cwd = cwd;

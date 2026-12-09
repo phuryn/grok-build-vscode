@@ -37,11 +37,9 @@ describe("grok CLI process invocation", () => {
     // than slipped in, and going back to the raw wrapper would now also skip
     // the consent check, which is the part that must not be slipped past.
     expect(sidebar.match(/execGrokCli\s*\(/g)).toHaveLength(1);
-    // Twelve call sites plus the declaration. The tenth is the shared headless
-    // Codex/Claude updater; the eleventh is grok's freshness re-read, which
-    // runs at the moment an update would start tearing the pool down. The
-    // twelfth reads Muse's installed CLI version.
-    expect(sidebar.match(/execProviderCli\s*\(/g)).toHaveLength(13);
+    // Thirteen call sites plus the declaration, including unified history deletion.
+    expect(sidebar.match(/execProviderCli\s*\(/g)).toHaveLength(14);
+    expect(sidebar).toContain('execProviderCli("grok", cliPath, ["sessions", "delete", id]');
     expect(sidebar).toMatch(/execProviderCli\("codex", cliPath, \["--version"\],[\s\S]*parseCodexVersionOutput/);
     expect(sidebar).toMatch(/execProviderCli\("claude", cliPath, \["--version"\],[\s\S]*parseClaudeVersionOutput/);
     expect(sidebar).toMatch(/execProviderCli\("muse", cliPath, \["--version"\],[\s\S]*parseMuseVersionOutput/);

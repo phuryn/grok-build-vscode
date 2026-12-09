@@ -66,6 +66,7 @@ import {
 import {
   discoverRepos,
   indexWellFormedSessions,
+  readAgentHostCatalog,
   resolveGrokHome,
   type FsLike,
 } from "../sessions";
@@ -1416,11 +1417,13 @@ export function discoverSeedProjectPaths(opts?: {
   const grokHome = opts?.grokHome ?? resolveGrokHome(process.env);
   const tmpDir = opts?.tmpDir ?? os.tmpdir();
   const nowMs = opts?.nowMs ?? Date.now();
+  const agentHostCatalog = readAgentHostCatalog({ fs: nodeFs, grokHome, log: opts?.log });
   const discovered = discoverRepos({
     fs: nodeFs,
     grokHome,
     pins: {},
     tmpDir,
+    agentHostCatalog,
     // Seeding chooses folders independently of their archive presentation.
     log: opts?.log,
   });
@@ -1431,6 +1434,7 @@ export function discoverSeedProjectPaths(opts?: {
       fs: nodeFs,
       grokHome,
       cwd: repo.cwd,
+      agentHostCatalog,
       log: opts?.log,
     }).map((e) => e.mtimeMs),
   }));
