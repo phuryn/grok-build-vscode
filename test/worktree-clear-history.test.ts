@@ -21,7 +21,9 @@ import { projectProviderKey } from "../src/provider-ui";
 
 afterEach(() => { vi.unstubAllEnvs(); clients.length = 0; });
 
-it("clears a project's Codex conversations in its worktree folders too, each from its own folder", async () => {
+// A managed worktree's conversation may be open in that worktree's own VS Code
+// window, which the project window cannot see: Clear all leaves those rows.
+it("clears only the project folder's own Codex conversations, never a worktree folder's", async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-clear-"));
   try {
     vi.stubEnv("GROK_HOME", temp);
@@ -47,8 +49,8 @@ it("clears a project's Codex conversations in its worktree folders too, each fro
       host[method] = vi.fn();
     }
     await host.clearAllSessions(cwd, "local");
-    expect(clients).toEqual([{ cwd, deleted: ["in-project"] }, { cwd: checkout, deleted: ["in-worktree"] }]);
-    expect(host.codexSessionCache.get(projectProviderKey(checkout))).toEqual([]);
+    expect(clients).toEqual([{ cwd, deleted: ["in-project"] }]);
+    expect(host.codexSessionCache.get(projectProviderKey(checkout))).toHaveLength(1);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

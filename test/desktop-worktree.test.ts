@@ -433,6 +433,12 @@ describe("VS Code managed worktree routing", () => {
     sidebar.selectedRepoCwd = cwd;
     GrokSidebar.prototype["postRepoCatalog"].call(sidebar);
     expect(sidebar.selectedRepoCwd).toBe(cwd);
+    // The rail shows the row the host selected, and History lists that folder.
+    expect(sidebar.postLocal).toHaveBeenLastCalledWith(expect.objectContaining({ type: "repos", selectedCwd: cwd }));
+    sidebar.buildSessionsList = vi.fn(() => ({ type: "sessions", sessions: [] }));
+    sidebar.postSessionName = vi.fn();
+    sidebar.postSessionsListNow({});
+    expect(sidebar.buildSessionsList).toHaveBeenCalledWith(cwd, {}, undefined);
   });
 
   it("lists an adapter conversation from a worktree folder in its project's history", async () => {
