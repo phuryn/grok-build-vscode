@@ -419,6 +419,22 @@ describe("VS Code managed worktree routing", () => {
     expect(sidebar.newEditorSession).toHaveBeenCalledWith(undefined, cwd);
   });
 
+  it("keeps a desktop selection on a managed checkout opened as its own project", async () => {
+    const { sidebar, project, cwd, source } = await desktop();
+    sidebar.managedWorktreeProjectFor = (p: string) => (p === cwd ? project : undefined);
+    source.cwd = cwd;
+    Object.assign(sidebar, {
+      normalizeArchiveChoices: vi.fn(), remoteClients: { clients: () => [] }, postLocal: vi.fn(),
+      localRepoCatalogEntries: () => [{ cwd: project, available: true }, { cwd, available: true }],
+      displayedRepoEntries: (entries: unknown[]) => entries, defaultProviderForProject: () => "grok",
+      canAddProjectFolder: () => true,
+    });
+    sidebar.host.workspaceRoot = () => cwd;
+    sidebar.selectedRepoCwd = cwd;
+    GrokSidebar.prototype["postRepoCatalog"].call(sidebar);
+    expect(sidebar.selectedRepoCwd).toBe(cwd);
+  });
+
   it("lists an adapter conversation from a worktree folder in its project's history", async () => {
     const { sidebar, project, cwd } = await desktop();
     const entry = { id: "codex-wt", title: "Fix the retry", updatedAt: Date.now(), cwd, provider: "codex" };

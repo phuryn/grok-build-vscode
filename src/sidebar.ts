@@ -9237,9 +9237,12 @@ Only continue if you trust this code.`,
     const activeCwd = this.sessionCwd(this.focused);
     const activeProjectCwd = this.projectCwdForDisplay(activeCwd, overrides);
     const workspaceDisplayCwd = this.projectCwdForDisplay(this.workspaceRoot(), overrides);
-    // A VS Code worktree window's selection is its checkout; the row is the project.
-    const selectedKey = normalizeRepoPath(this.projectCwdForDisplay(this.selectedHistoryCwd(), overrides));
-    const selected = localEntries.find((r) => normalizeRepoPath(r.cwd) === selectedKey);
+    // A row that IS the selection wins (a desktop project can be a managed
+    // checkout opened as its own folder); otherwise a VS Code worktree window's
+    // selection is its checkout, and the row is that checkout's project.
+    const selectedCwd = this.selectedHistoryCwd();
+    const rowFor = (p: string) => localEntries.find((r) => normalizeRepoPath(r.cwd) === normalizeRepoPath(p));
+    const selected = rowFor(selectedCwd) ?? rowFor(this.projectCwdForDisplay(selectedCwd, overrides));
     // The selection MUST name a row in the catalog. `clearAllSessions` and
     // `selectRepo` both resolve through it and bail when the lookup misses, so
     // a selection that isn't there turns a confirmed "Delete All" into a silent
@@ -19390,6 +19393,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     for (const provider of this.connectedProviders().filter(supportsSessionDeletion)) {
       try {
+        // One listing covers every folder registered for this provider.
+        for (const folder of repoCwds) this.adapterHistoryFolderMap(provider).set(projectProviderKey(folder), folder);
         await this.refreshAdapterHistory(provider, cwd);
         adapterHistoryChecked.add(provider);
       } catch (error) {
@@ -19419,7 +19424,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     })));
     const adapterEntries = adapterEntriesEligibleForClear(
       INTERNAL_PROVIDERS.filter(supportsSessionDeletion).map(provider => ({
-        provider, entries: this.adapterHistory(provider)?.cache.get(projectProviderKey(cwd)) ?? [],
+        provider, entries: repoCwds.flatMap((folder) => this.adapterHistory(provider)?.cache.get(projectProviderKey(folder)) ?? []),
       })),
       adapterHistoryChecked,
     );
@@ -19465,44 +19470,47 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const provider of INTERNAL_PROVIDERS.filter(usesAdapterHistory)) {
       if (!supportsSessionDeletion(provider)) continue;
       if (!adapterHistoryChecked.has(provider)) continue;
-      const history = this.adapterHistory(provider);
-      const entries = (history?.cache.get(projectProviderKey(cwd)) ?? [])
-        .filter((entry) => !protectedIds.has(entry.id));
-      if (!entries.length) continue;
-      let client: AcpClient | undefined;
-      const name = providerDisplayName(provider);
-      try {
-        const cliPath = this.locateProvider(provider);
-        const backend = this.createProviderBackend(provider);
-        if (!this.hasProviderConsent(provider)) throw new Error(`${name} is not connected.`);
-        if (!cliPath || !backend) throw new Error(`${name} CLI is not available.`);
-        client = new AcpClient({
-          signal: this.providerRunSignal(provider),
-          cliPath,
-          cwd,
-          env: { ...process.env },
-          backend,
-          log: (message) => this.host.appendLine(message),
-        });
-        await client.start();
-        for (const entry of entries) {
-          try {
-            await client.deleteSession(entry.id);
-            removedIds.add(entry.id);
-          } catch (error) {
-            const text = `${name} refused to delete “${entry.displayName}”: ${(error as Error).message}`;
-            this.host.appendLine(`[sessions] ${text}`);
-            if (origin === "remote" && clientId) this.sendRemoteClient(clientId, { type: "error", text });
-            else void this.host.showErrorMessage(text);
+      // A worktree folder's rows are deleted by a client started there: an
+      // adapter files each conversation under the folder it ran in.
+      for (const folder of repoCwds) {
+        const entries = (this.adapterHistory(provider)?.cache.get(projectProviderKey(folder)) ?? [])
+          .filter((entry) => !protectedIds.has(entry.id) && !removedIds.has(entry.id));
+        if (!entries.length) continue;
+        let client: AcpClient | undefined;
+        const name = providerDisplayName(provider);
+        try {
+          const cliPath = this.locateProvider(provider);
+          const backend = this.createProviderBackend(provider);
+          if (!this.hasProviderConsent(provider)) throw new Error(`${name} is not connected.`);
+          if (!cliPath || !backend) throw new Error(`${name} CLI is not available.`);
+          client = new AcpClient({
+            signal: this.providerRunSignal(provider),
+            cliPath,
+            cwd: folder,
+            env: { ...process.env },
+            backend,
+            log: (message) => this.host.appendLine(message),
+          });
+          await client.start();
+          for (const entry of entries) {
+            try {
+              await client.deleteSession(entry.id);
+              removedIds.add(entry.id);
+            } catch (error) {
+              const text = `${name} refused to delete “${entry.displayName}”: ${(error as Error).message}`;
+              this.host.appendLine(`[sessions] ${text}`);
+              if (origin === "remote" && clientId) this.sendRemoteClient(clientId, { type: "error", text });
+              else void this.host.showErrorMessage(text);
+            }
           }
+        } catch (error) {
+          const text = `${name} conversations were not cleared: ${(error as Error).message}`;
+          this.host.appendLine(`[sessions] ${text}`);
+          if (origin === "remote" && clientId) this.sendRemoteClient(clientId, { type: "error", text });
+          else void this.host.showErrorMessage(text);
+        } finally {
+          if (client) await client.dispose();
         }
-      } catch (error) {
-        const text = `${name} conversations were not cleared: ${(error as Error).message}`;
-        this.host.appendLine(`[sessions] ${text}`);
-        if (origin === "remote" && clientId) this.sendRemoteClient(clientId, { type: "error", text });
-        else void this.host.showErrorMessage(text);
-      } finally {
-        if (client) await client.dispose();
       }
     }
     const removed = [...removedIds];
