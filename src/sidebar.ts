@@ -27189,6 +27189,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // legacy HOST (Windows 11) form; clientLabel/platform/osLabel are optional
         // extras for relays that render richer device rows.
         body: JSON.stringify(startBody),
+        signal: AbortSignal.timeout(15_000),
       });
       if (!startRes.ok) throw new Error(`link/start ${startRes.status}`);
       const { code } = (await startRes.json()) as { code: string };
@@ -27234,6 +27235,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ code }),
+        signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) continue;
       const body = (await res.json()) as { status: string; token?: string; deviceId?: unknown };
