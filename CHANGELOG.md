@@ -1,5 +1,23 @@
 # Changelog
 
+## 4.17.30 — 2026-12-09
+
+### Added
+
+- **Worktrees on the desk.** Turn on **Worktrees** in **Settings → General → Coding**, then pick **New worktree** under **Where** in a new chat for a Git project. The conversation works in a separate copy of the project on its own `afk/` branch, and your checkout stays untouched. In the desktop app the conversation runs in that copy and **Changes** shows its branch, with **Ask agent to push branch** while the branch is not on the remote yet. In VS Code the copy opens in its own window, or VS Code switches to that window when it is already open. Settings lists your worktrees and removes them.
+- **A worktree conversation says so.** In Projects and history it carries a branch icon beside its title, and the tooltip gives the branch and the folder, and in VS Code what a click does. In the composer a **Worktree** marker takes the place of **Where**; when the bar is narrow it shows the icon alone.
+- **New tips on an empty chat:** agents messaging each other, continuing a chat with another agent, split view, and turning on worktrees. A one-time note says your messages are end-to-end encrypted when using Remote control.
+
+### Changed
+
+- **New installs start in Coding.** Existing installs keep their mode.
+- **Anonymous usage stats count a little more:** how far a new install gets before its first message, switching between Knowledge and Coding, and how a device-link attempt ended, with one optional question after a cancelled or expired attempt. Never prompts, code, file paths or names; the full list is in `docs/privacy.md`, and **Anonymous usage stats** in Settings turns them off.
+
+### Fixed
+
+- **A message sent from your phone or browser while the machine is away** waits on one line at the bottom of the chat, with **Cancel**, and is sent once when the machine is back. Every "Sending your message" line now ends: a send that was not confirmed comes back to the composer marked "Delivery wasn't confirmed", and is never sent again on its own.
+- **A message sent from a new chat while the machine restarted** stays in the composer instead of disappearing, and a follow-up held while the page reconnected joins the queue behind the running turn.
+
 ## 4.17.29 — 2026-12-06
 
 ### Changed
