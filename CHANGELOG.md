@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.17.32 — 2026-12-09
+
+### Changed
+
+- **New pictures on the extension's page:** a Grok Build chat with the model picker open, and a split view with Antigravity on Gemini 4 Neon beside Codex on GPT-6.2 Sol.
+- **Three icons the extension never uses are no longer packaged** (they belong to the desktop app, or to nothing), and the repository drops nine old pictures no page shows.
+
 ## 4.17.31 — 2026-12-09
 
 ### Fixed
