@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.17.31 — 2026-12-09
+
+### Fixed
+
+- **Conversations from Grok Build CLI 2.x stay in your history (#241).** Grok's new 2.x CLI (from `grok update --channel unified` or its new install script) saves conversations in a different folder, so after a restart they were missing from Recent and Projects, and reopening one was refused. They now show, reopen and delete like before, next to conversations from earlier Grok versions.
+
 ## 4.17.30 — 2026-12-09
 
 ### Added
