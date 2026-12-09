@@ -37,7 +37,8 @@ describe("Antigravity CLI (real ACP transport)", () => {
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map(made => made.dispose()));
-    fs.rmSync(home, { recursive: true, force: true });
+    // Windows frees a stopped child's working folder a moment after dispose resolves (EBUSY).
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it("finds the Windows installer without using a shell", () => {
