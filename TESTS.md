@@ -221,7 +221,7 @@ The wire format is the highest-value test surface: ACP changes break everything 
 
 - `test/managed-worktrees.test.ts` uses real Git repositories for checkout names, branch and folder cleanup, copying ignored files, ownership checks, recreation, and moving changes.
 - `test/desktop-worktree.test.ts` exercises the shared host routing, the command, legacy Apply, VS Code handoff and history, and both outcomes of cancelling the VS Code wait. It substitutes agent clients and the VS Code window command.
-- `test/worktree-clear-history.test.ts` checks that **Clear all history** deletes an agent adapter's conversations only in the project folder and keeps those in a worktree folder, which may be open in that worktree's own VS Code window.
+- `test/worktree-clear-history.test.ts` checks that **Clear all history** deletes Grok's and an agent adapter's conversations only in the project folder and keeps those in a managed worktree folder, which may be open in that worktree's own VS Code window.
 - `test/worktree-window-handoff.test.ts` uses real files to exercise the exclusive claim, cancellation before and after the destination claims, and cleanup after a late result.
 - `test/desktop-worktree.dom.test.ts`, `test/app-purpose.dom.test.ts` and `test/welcome-tips.dom.test.ts` exercise the shipped composer, recovery banner, continuation picker and worktree tip. VS Code Workspace Trust and native branch display require a real VS Code window.
 

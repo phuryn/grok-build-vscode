@@ -18,20 +18,29 @@ vi.mock("../src/acp", async (original) => ({
 
 import { GrokSidebar } from "../src/sidebar";
 import { projectProviderKey } from "../src/provider-ui";
+import { sessionsDirFor } from "../src/sessions";
 
 afterEach(() => { vi.unstubAllEnvs(); clients.length = 0; });
 
 // A managed worktree's conversation may be open in that worktree's own VS Code
 // window, which the project window cannot see: Clear all leaves those rows.
-it("clears only the project folder's own Codex conversations, never a worktree folder's", async () => {
+it("clears only the project folder's own conversations, never a managed worktree folder's, for Grok and Codex", async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-clear-"));
   try {
     vi.stubEnv("GROK_HOME", temp);
     const cwd = path.join(temp, "repo");
     const checkout = path.join(temp, "worktrees", "abc", "repo");
+    const grokSession = (at: string, id: string) => {
+      const dir = path.join(sessionsDirFor(temp, at), id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ info: { id }, session_summary: id, updated_at: "2026-12-01T00:00:00Z", num_messages: 1 }));
+      return dir;
+    };
+    const grokInProject = grokSession(cwd, "grok-in-project");
+    const grokInWorktree = grokSession(checkout, "grok-in-worktree");
     const row = (id: string, at: string) => ({ id, provider: "codex", cwd: at, displayName: id, updatedAt: Date.now() });
     const host: any = Object.create(GrokSidebar.prototype);
-    host.pool = new Set(); host.focused = undefined;
+    host.pool = new Set(); host.focused = undefined; host.managedWorktreeRoot = path.join(temp, "worktrees");
     host.state = { get: (_: string, fallback: unknown) => fallback, update: vi.fn(async () => {}) };
     host.host = { appendLine: vi.fn(), showErrorMessage: vi.fn() };
     host.localRepoCatalogEntries = () => [{ cwd }];
@@ -51,6 +60,8 @@ it("clears only the project folder's own Codex conversations, never a worktree f
     await host.clearAllSessions(cwd, "local");
     expect(clients).toEqual([{ cwd, deleted: ["in-project"] }]);
     expect(host.codexSessionCache.get(projectProviderKey(checkout))).toHaveLength(1);
+    expect(fs.existsSync(grokInProject)).toBe(false);
+    expect(fs.existsSync(grokInWorktree)).toBe(true);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

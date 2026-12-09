@@ -19346,7 +19346,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cwd = repo.cwd;
     const grokHome = resolveGrokHome(process.env);
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
-    const repoCwds = this.sessionCwdsForRepo(cwd, overrides);
+    // Never inside a managed worktree checkout, for any agent: its conversations may
+    // be open in that worktree's own VS Code window, which this host cannot see.
+    // Those rows stay listed and are deleted one at a time.
+    const managedRoot = this.managedWorktreeRoot;
+    const repoCwds = this.sessionCwdsForRepo(cwd, overrides)
+      .filter((folder) => pathsEqual(folder, cwd) || !managedRoot || !pathIsInside(folder, managedRoot));
     // Tear ownerless live processes down BEFORE touching disk. deleteSession
     // already does this: a grok process that still holds the directory makes
     // the Windows delete fail (or the CLI re-persists the shell), and the row
@@ -19474,9 +19479,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const provider of INTERNAL_PROVIDERS.filter(usesAdapterHistory)) {
       if (!supportsSessionDeletion(provider)) continue;
       if (!adapterHistoryChecked.has(provider)) continue;
-      // Only the project folder's own rows. A managed worktree's conversation may
-      // be open in that worktree's VS Code window, which this host cannot see;
-      // those rows stay listed and are deleted one at a time.
+      // Only the project folder's own rows (see repoCwds above).
       const history = this.adapterHistory(provider);
       const entries = (history?.cache.get(projectProviderKey(cwd)) ?? [])
         .filter((entry) => !protectedIds.has(entry.id));

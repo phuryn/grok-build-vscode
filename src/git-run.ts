@@ -79,6 +79,17 @@ export interface GitExecResult {
   spawnFailed?: boolean;
 }
 
+// Git's own list of the variables that point it at a repository
+// (`git rev-parse --local-env-vars`). Every call here names its folder with -C,
+// so an inherited one (a hook's GIT_INDEX_FILE, a shell's GIT_WORK_TREE) must not
+// redirect it: a managed checkout's `reset --hard` would land in another work tree.
+const REPOSITORY_ENV = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
+];
+
 function gitEnv(base: NodeJS.ProcessEnv, readOnly: boolean): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...base,
@@ -86,6 +97,7 @@ function gitEnv(base: NodeJS.ProcessEnv, readOnly: boolean): NodeJS.ProcessEnv {
     GCM_INTERACTIVE: "never",
     LC_ALL: "C",
   };
+  for (const name of REPOSITORY_ENV) delete env[name];
   if (readOnly) env.GIT_OPTIONAL_LOCKS = "0";
   return env;
 }

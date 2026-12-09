@@ -140,6 +140,20 @@ describe("runGit", () => {
     expect(await runGit("/repo", ["hash-object", "-w", "--stdin-paths"], { io, stdin: '"a.ts"\n' }))
       .toMatchObject({ ok: false, stderr: "broken pipe" });
   });
+  it("drops inherited variables that would point Git at another repository", async () => {
+    let env: NodeJS.ProcessEnv = {};
+    const io: GitIo = { execFile: ((_file: string, _args: string[], opts: any, cb: any) => {
+      env = opts.env;
+      setImmediate(() => cb(null, "", ""));
+      return {};
+    }) as any };
+    await runGit("/repo", ["reset", "--hard", "HEAD"], { io, readOnly: false, env: {
+      PATH: "/bin", GIT_CONFIG_GLOBAL: "/cfg",
+      GIT_DIR: "/other/.git", GIT_WORK_TREE: "/other", GIT_INDEX_FILE: "/other/.git/index", GIT_COMMON_DIR: "/other/.git",
+    } });
+    expect(env).toMatchObject({ PATH: "/bin", GIT_CONFIG_GLOBAL: "/cfg" });
+    for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) expect(env).not.toHaveProperty(name);
+  });
   it("passes -C root before the subcommand", async () => {
     const seen: string[][] = [];
     await runGit("/repo", ["status"], { io: fakeIo({}, seen) });
