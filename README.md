@@ -12,9 +12,15 @@ Two ways to use it:
 | **Get it** | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=PawelHuryn.grok-vscode-phuryn) · [Open VSX](https://open-vsx.org/extension/PawelHuryn/grok-vscode-phuryn) | [afkpilot.com/desktop](https://afkpilot.com/desktop) (see [Desktop install](#desktop-app)) |
 | **Best when** | You already live in the editor | You want the agent as its own window |
 
-![AFK Pilot in VS Code with the Projects rail: Antigravity on Gemini 4 Neon in Plan mode, its context and subscription usage open, beside Codex on GPT-6.2 Sol running tests with a message queued](docs/screenshots/gemini_codex.webp)
+**Examples:**
 
 <img src="docs/screenshots/grok_chat.webp" width="600" alt="A Grok Build conversation: subagents, edits and a test run, with the model picker open on Grok 4.7 at High and models from the other agents pinned">
+
+*Grok 4.7 in VS Code*
+
+![AFK Pilot in VS Code with the Projects rail: Antigravity on Gemini 4 Neon in Plan mode, its context and subscription usage open, beside Codex on GPT-6.2 Sol running tests with a message queued](docs/screenshots/gemini_codex.webp)
+
+*Split view with Gemini 4 Neon and GPT-6.2 Sol in VS Code*
 
 ---
 

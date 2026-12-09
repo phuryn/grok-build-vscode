@@ -4,9 +4,15 @@
 
 **Six coding agents in your editor's sidebar: Grok Build (Grok 4.7), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol) and DeepSeek (V4 Pro).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and steer any of them from your phone or any browser while away from your desk.
 
-![AFK Pilot in VS Code with the Projects rail: Antigravity on Gemini 4 Neon in Plan mode, its context and subscription usage open, beside Codex on GPT-6.2 Sol running tests with a message queued](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/gemini_codex.webp)
+**Examples:**
 
 <img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/grok_chat.webp" width="600" alt="A Grok Build conversation: subagents, edits and a test run, with the model picker open on Grok 4.7 at High and models from the other agents pinned">
+
+*Grok 4.7 in VS Code*
+
+![AFK Pilot in VS Code with the Projects rail: Antigravity on Gemini 4 Neon in Plan mode, its context and subscription usage open, beside Codex on GPT-6.2 Sol running tests with a message queued](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/gemini_codex.webp)
+
+*Split view with Gemini 4 Neon and GPT-6.2 Sol in VS Code*
 
 ---
 
