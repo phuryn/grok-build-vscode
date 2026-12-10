@@ -2,6 +2,10 @@
 
 Standalone Electron host for the same agent UI that the VS Code extension uses.
 
+In the first empty chat with a connected agent, choose an app purpose and, for
+Coding, a detail level. Sending a message or clicking **Done** saves the
+choices for this computer. You can revisit each preference in Settings.
+
 **It was called Grok Build Desktop until November 2026.** Everything the app
 draws says AFK Pilot: the window, About, menus, the tray, dialogs, the Windows
 shortcuts and uninstall entry, the Linux menu entry. What keeps the old name is

@@ -1,4 +1,5 @@
 import { decideDefaultModeCohort } from "./default-mode-cohort";
+import { CHAT_SETUP_KEY, chatSetupChanges, claimChatSetup, isChatSetupAnswer, type ChatSetupAnswer } from "./chat-setup";
 import { autoCompactNotice, DEFAULT_AUTO_COMPACT_AT, isAutoCompactPreset, type AutoCompactSettings, type ReportedAutoCompaction } from "./auto-compact";
 import { workspaceGrokHome } from "./workspace-grok-home";
 import { webviewHtmlText, webviewLang, webviewStringsScript, webviewText } from "./webview-l10n";
@@ -241,6 +242,7 @@ import {
   buildSessionRemoteStartedEvent,
   buildActivationEvent,
   buildAppPurposeChangedEvent,
+  buildChatSetupCompletedEvent,
   buildRemoteLinkEndedEvent,
   buildRemoteLinkFeedbackEvent,
   nextTelemetrySession,
@@ -1179,6 +1181,7 @@ export class GrokSidebar {
     "cloudHostUpdateState", "showThinking", "appPurpose", "autoCompactSettings", "fontScale", "grokUpdateStatus", "cliUpdating",
     "onboarding", "providerState", "mcpServers", "mcpConnectors", "expandCommandOutputs", "steerByDefault", "soundNotifications",
     "mcpConnectorAuthorization",
+    "chatSetupComplete",
     // Device-global, not session-scoped: a phone reading conversation B asked
     // for the routines page and must get it, even though the desk is focused on
     // conversation A. Without this, `post` routes the answer through the
@@ -1496,6 +1499,7 @@ export class GrokSidebar {
   private routineError?: { id?: string; message: string };
 
   private readonly defaultModeCohort: import("./default-mode-cohort").DefaultModeCohort;
+  private chatSetupInFlight?: Promise<void>;
   private readonly starPromptRecord: StarPromptRecord;
   private starPromptTimer?: ReturnType<typeof setTimeout>;
   private starPrompt?: {
@@ -15139,6 +15143,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.changeContextWindow(session, msg.size, msg);
         break;
       case "send":
+        if (this.chatSetupInFlight) await this.chatSetupInFlight;
         // A bare `/context-window` never arrives: the webview opens its context
         // popup for that. Here it is just a size that does not parse.
         if (session.provider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(msg.text.trim())) {
@@ -15200,6 +15205,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (this.supportsManagedWorktrees() && !isCloudEnvironment()
           && (origin === "local" || (requester && remoteBound
             && allowRemoteWorktreeAction(msg, this.canCreateRemoteWorktree())))) {
+          if (msg.action === "send" && this.chatSetupInFlight) await this.chatSetupInFlight;
           await this.onDesktopWorktree(msg, session, tab, requester);
         }
         break;
@@ -15313,6 +15319,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (this.supportsManagedWorktrees()) this.postDesktopWorktreeOptions();
         break;
       }
+      case "completeChatSetup":
+        if (isChatSetupAnswer(msg) && (origin === "local" || (remoteBound && requester))
+          && sessionReadyForPrompt(session) && !session.hasHistory && claimChatSetup(this.state)) {
+          this.chatSetupInFlight = this.applyChatSetup(msg, origin, requester)
+            .catch(error => this.host.appendLine(`[chat setup] ${errorDetail(error)}`))
+            .finally(() => {
+              this.chatSetupInFlight = undefined;
+              this.post({ type: "chatSetupComplete" });
+            });
+          await this.chatSetupInFlight;
+        }
+        break;
       case "listManagedWorktrees":
       case "setManagedWorktrees":
       case "removeManagedWorktree":
@@ -22338,6 +22356,24 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return parseAppPurpose(this.state.get<string>(APP_PURPOSE_KEY));
   }
 
+  private async applyChatSetup(answer: ChatSetupAnswer, origin: MsgOrigin, requester?: RemoteRequester): Promise<void> {
+    const cfg = this.host.getConfiguration("grok");
+    const changes = chatSetupChanges(answer, {
+      appPurpose: this.appPurpose(),
+      worktreesEnabled: this.managedWorktreePreferences().enabled,
+      showThinking: cfg.get("showThinking", false),
+      expandCommandOutputs: cfg.get("expandCommandOutputs", false),
+      expandDiffCard: cfg.get("expandDiffCard", false),
+    }, { local: origin === "local", worktrees: this.supportsManagedWorktrees() && !isCloudEnvironment() });
+    for (const change of changes) await this.onAdmittedMessage(change, origin);
+    if (requester && answer.detailChanged) {
+      this.sendRemoteRequester(requester, { type: "chatSetupComplete", expandDiffCard: answer.detail === "everything" });
+    }
+    this.reportTelemetry((sys, sessionId, timestamp) => buildChatSetupCompletedEvent({
+      ...this.telemetryInstallProps(), ...answer,
+    }, sys, sessionId, timestamp));
+  }
+
   private managedWorktreePreferences() {
     const value = this.state.get<{ enabled: boolean; branchPrefix: string }>("grok.managedWorktrees");
     return {
@@ -23096,6 +23132,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       desktopTray: cfg.get("desktop.tray", true),
       thumbsFeedback: cfg.get("thumbsFeedback", false),
       appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
+      ...(this.state.get(CHAT_SETUP_KEY) === undefined ? { chatSetup: {
+        worktreesEnabled: this.managedWorktreePreferences().enabled,
+        worktreesAvailable: this.supportsManagedWorktrees() && !isCloudEnvironment(),
+      } } : {}),
       ...(commandLanguage ? { commandLanguage } : {}),
       // For a remote's About page. A phone is looking at neither GUI,
       // so it has to be told which one is on the other end and what the machine
@@ -23541,7 +23581,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private static readonly EDITOR_CHAT_SHARED_TYPES = new Set<HostMsg["type"]>([
     "providerState", "modelPins", "fontScale", "showThinking", "expandCommandOutputs",
     "expandDiffCard", "showTurnDuration", "steerByDefault", "promptNav", "autoCompactSettings", "pinLiveWorkflows",
-    "museSettings", "thumbsFeedback", "appPurpose", "remoteStatus",
+    "museSettings", "thumbsFeedback", "appPurpose", "chatSetupComplete", "remoteStatus",
   ]);
 
   /** Chat + the settings tab (when open) both consume About update status. */

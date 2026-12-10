@@ -1,4 +1,5 @@
 import type { RemoteHandoffSource } from "./protocol";
+import type { ChatSetupAnswer } from "./chat-setup";
 import { INTERNAL_PROVIDERS } from "./acp-backend";
 import type { AcpProvider } from "./acp-backend";
 // Privacy-first, cookieless usage telemetry via Aptabase. `session_start` fires
@@ -486,6 +487,26 @@ export function buildAppPurposeChangedEvent(
   sys: SystemProps, sessionId: string, timestamp: string,
 ): AptabaseEvent {
   return buildEvent("app_purpose_changed", sanitizeTelemetryProps(props, ["installId", "hostKind", "appPurpose"]), sys, sessionId, timestamp);
+}
+
+const CHAT_SETUP_REASONS = new Set(["done", "sent"]);
+const CHAT_SETUP_PURPOSES = new Set(["knowledge", "coding", "worktrees"]);
+const CHAT_SETUP_DETAILS = new Set(["summary", "everything"]);
+
+export function buildChatSetupCompletedEvent(
+  props: InstallEventProps & ChatSetupAnswer,
+  sys: SystemProps, sessionId: string, timestamp: string,
+): AptabaseEvent {
+  const picked = sanitizeTelemetryProps(props, ["installId", "hostKind"]);
+  const reason = pickEnum(props.reason, CHAT_SETUP_REASONS);
+  const purpose = pickEnum(props.purpose, CHAT_SETUP_PURPOSES);
+  const detail = pickEnum(props.detail, CHAT_SETUP_DETAILS);
+  if (reason !== undefined) picked.reason = reason;
+  if (purpose !== undefined) picked.purpose = purpose;
+  if (detail !== undefined) picked.detail = detail;
+  if (typeof props.purposeChanged === "boolean") picked.purposeChanged = props.purposeChanged;
+  if (typeof props.detailChanged === "boolean") picked.detailChanged = props.detailChanged;
+  return buildEvent("chat_setup_completed", picked, sys, sessionId, timestamp);
 }
 
 export function buildRemoteLinkEndedEvent(

@@ -2,6 +2,7 @@ import type { ContextWindowSelection } from "./context-selection";
 import type { AgentMessageCard } from "./agent-message-inbox";
 import type { AutoCompactSettings, AutoCompactThreshold } from "./auto-compact";
 import type { ManagedWorktreeSummary } from "./managed-worktrees";
+import type { ChatSetupAnswer } from "./chat-setup";
 export type RemoteHandoffSource = "topbar" | "rail" | "projects" | "settings" | "palette";
 
 import type { AcpProvider, SessionGoal } from "./acp-backend";
@@ -421,6 +422,8 @@ export type HostMsg =
   | ({ type: "providerConfigWriteResult"; requestId?: string; provider: "grok" | "codex" | "claude"; relPath: string }
       & ({ ok: true; stamp: { mtimeMs: number; size: number } } | { ok: false; reason: string }))
   | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Absent on older hosts means pinned. */ pinLiveWorkflows?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
+      /** Present while this computer still offers first-chat setup. */
+      chatSetup?: { worktreesEnabled: boolean; worktreesAvailable: boolean };
       /** VS Code language id for command View all, from the host shell dialect.
        *  Absent on older hosts — View all then omits language. */
       commandLanguage?: string;
@@ -609,6 +612,8 @@ export type HostMsg =
   | { type: "showThinking"; value: boolean }
   /** Live update of the global app-purpose preference (Knowledge work / Coding). */
   | { type: "appPurpose"; value: "knowledge" | "coding" }
+  /** Device-wide dismissal. The submitting remote alone can receive its browser-local detail change. */
+  | { type: "chatSetupComplete"; expandDiffCard?: boolean }
   | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[];
       error?: string; workspaceTrust?: "available" | "copied" | "failed" }
   | ({ type: "desktopWorktreeState"; sessionId: string } & (
@@ -1353,6 +1358,7 @@ export type WebviewMsg =
   | { type: "setShowThinking"; value: boolean }
   /** Persist the global "Use this app for" preference (Knowledge work / Coding). */
   | { type: "setAppPurpose"; value: "knowledge" | "coding" }
+  | ({ type: "completeChatSetup" } & ChatSetupAnswer)
   | { type: "listManagedWorktrees" }
   | { type: "setManagedWorktrees"; key: "enabled"; value: boolean }
   | { type: "setManagedWorktrees"; key: "branchPrefix"; value: string }
@@ -1706,6 +1712,7 @@ export type WebviewMsg =
 // union without failing the build.
 const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   managedWorktreeSettings: true,
+  chatSetupComplete: true,
   desktopWorktreeState: true,
   museSettings: true,
   starPrompt: true,
@@ -1741,6 +1748,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   starPromptAction: true,
   listRoutines: true, saveRoutine: true, deleteRoutine: true, setRoutinePaused: true, runRoutineNow: true, showLogs: true, toggleDevTools: true, openSettings: true, openSettingsSurface: true, closeSettingsSurface: true, dismissWelcomeTip: true, welcomeTipShown: true, moveView: true,
   setShowThinking: true, setAppPurpose: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setPinLiveWorkflows: true, setExpandDiffCard: true, setShowTurnDuration: true,
+  completeChatSetup: true,
   setSoundNotifications: true, setProcessingSound: true, setInputNeededSound: true, setDeskAlerts: true, setReadRepliesAloud: true, setSummarizeRepliesAloud: true, setVoiceSendPhrase: true, setVoiceKeyterms: true, setTelemetryEnabled: true, setThumbsFeedback: true, setDesktopTray: true, summarizeSpeech: true, requestImageFull: true, requestImageOriginal: true, composerFocus: true,
   dropFile: true, permissionAnswer: true, exitPlanAnswer: true, questionAnswer: true,
   runAgentMessage: true, dismissAgentMessage: true,

@@ -737,6 +737,29 @@ describe("settings overlay (chat.js)", () => {
     expect(h.posted).toContainEqual({ type: "setShowThinking", value: true });
   });
 
+  it("keeps app purpose and the three detail switches in General Settings", () => {
+    const h = bootWebview();
+    seedChat(h);
+    openSettings(h);
+    clickSettingsNav(h, "General");
+    const overlay = h.doc.getElementById("settings-overlay")!;
+    h.posted.length = 0;
+    const switches = {
+      showThinking: "setShowThinking",
+      expandCommandOutputs: "setExpandCommandOutputs",
+      expandDiffCard: "setExpandDiffCard",
+    };
+    for (const [id, type] of Object.entries(switches)) {
+      click(h.window, overlay.querySelector(`[data-id="${id}"] .settings-switch`)!);
+      expect(h.posted).toContainEqual({ type, value: true });
+    }
+    const select = overlay.querySelector<HTMLSelectElement>('[data-id="appPurpose"] select')!;
+    select.value = "knowledge";
+    select.dispatchEvent(new h.window.Event("change", { bubbles: true }));
+    expect(h.posted).toContainEqual({ type: "setAppPurpose", value: "knowledge" });
+    for (const id of Object.keys(switches)) expect(overlay.querySelector(`[data-id="${id}"]`)).toBeNull();
+  });
+
   it("keeps a remote's input-needed sound switch on the device, through a reconnect snapshot", () => {
     const h = bootWebview({ remote: true });
     seedChat(h);

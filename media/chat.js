@@ -63,6 +63,10 @@
   }
   const hostWait = window.GrokHostWait.get();
   const pendingPreferences = new Map();
+  let chatSetupOffer = null;
+  let chatSetupSessionId = null;
+  let chatSetupCard = null;
+  let chatSetupFinished = false;
   let sendWait = null;
   const queuedWaits = new Set();
   let agentErrorHandBack = null;
@@ -10855,6 +10859,7 @@
     const welcome = $("welcome");
     if (welcome) welcome.hidden = true;
     state.welcomeVisible = false;
+    removeChatSetupCard();
   }
 
   /** The welcome panel's status line \u2014 the ONE place a pre-transcript wait is
@@ -11494,6 +11499,10 @@
   function renderWelcomeTip(advance) {
     renderCodexUpdateNudge();
     renderE2eNotice();
+    if (renderChatSetupCard()) {
+      $("welcome-tip")?.remove();
+      return;
+    }
     // Never in the browser client. The capability is mirrored to remotes with
     // the rest of initialState, but where the chat sits is a property of the
     // machine running the extension - `moveView` is host-local and the relay
@@ -11507,6 +11516,133 @@
     const stale = $("welcome-tip");
     if (stale && stale.dataset.tip === "moveView") stale.remove();
     renderWelcomeAdviceTip(advance);
+  }
+
+  // The card has no effect on the transcript or its expansion controls.
+  function chatSetupPreview(expanded) {
+    const preview = document.createElement("div");
+    preview.className = "chat-setup-preview";
+    preview.setAttribute("aria-hidden", "true");
+    const sample = document.createElement("div");
+    sample.className = "chat-setup-sample";
+    preview.appendChild(sample);
+    sample.innerHTML = (expanded ? `<div class="thinking-header">
+      <span class="thinking-icon">${ICON.brain}</span><span class="thinking-label">Thought for 1s</span>
+      <span class="thinking-chevron">${ICON.chevronRight}</span></div>` : "") + `
+      <div class="tool-group${expanded ? " expanded" : ""}">
+        <div class="tool-group-header">${TOOL_ICON.terminal}<span>Edited 1 file, ran 1 command ·
+          ${makeDiffStat(1, 1).outerHTML}</span><span class="tool-chevron">${ICON.chevronRight}</span></div>
+        ${expanded ? `<div class="tool-group-body">
+          <div class="chat-setup-preview-edit">Edit retries.ts</div>
+          <div class="tool-item-details"><div class="cmd-block">
+            <div class="cmd-io"><span class="cmd-io-tag">IN</span><pre>npm test</pre></div>
+            <div class="cmd-io"><span class="cmd-io-tag">OUT</span><pre>9 tests passed</pre></div>
+          </div></div></div>` : ""}
+      </div>
+      <div class="chat-setup-preview-reply">Updated retries. 9 tests pass.</div>
+      <div class="turn-diff-summary${expanded ? " expanded" : ""}">
+        <div class="turn-diff-summary-header"><span class="turn-diff-summary-chevron">${ICON.chevronRight}</span>
+          <span class="turn-diff-summary-title">Changed 1 file</span> · ${makeDiffStat(1, 1).outerHTML}</div>
+        ${expanded ? `<div class="turn-diff-summary-list"><div class="turn-diff-file">
+          <span class="turn-diff-file-status is-m"></span><span>retries.ts</span>${makeDiffStat(1, 1).outerHTML}
+        </div></div>` : ""}
+      </div>`;
+    if (expanded) {
+      sample.querySelector(".turn-diff-file-status").textContent = "M";
+      const result = computeLineDiff("retries: 1,", "retries: 3,");
+      sample.querySelector(".chat-setup-preview-edit").after(buildInlineDiffRegion([{ result }]));
+    }
+    return preview;
+  }
+
+  function removeChatSetupCard() {
+    chatSetupCard?.remove();
+    chatSetupCard = null;
+  }
+
+  function finishChatSetup(reason) {
+    if (!chatSetupCard || !chatSetupCard.isConnected) return;
+    const purpose = chatSetupCard.querySelector('input[name="chat-setup-purpose"]:checked').value;
+    const detail = purpose === "knowledge" ? undefined
+      : chatSetupCard.querySelector('input[name="chat-setup-detail"]:checked').value;
+    vscode.postMessage({
+      type: "completeChatSetup", reason, purpose, detail,
+      purposeChanged: purpose !== chatSetupCard.dataset.purpose,
+      detailChanged: detail !== undefined && detail !== chatSetupCard.dataset.detail,
+    });
+    chatSetupFinished = true;
+    chatSetupOffer = null;
+    renderWelcomeTip();
+    if (reason === "done" && !IS_REMOTE) input.focus();
+    return purpose;
+  }
+
+  function renderChatSetupCard() {
+    const welcome = $("welcome");
+    if (chatSetupFinished || !chatSetupOffer || !welcome || welcome.hidden || !chatSetupSessionId
+      || state.busy || state.busyLocked || state.startingPhase || state.startupStatus || state.replaying
+      || identityRestoring() || hasPendingClearNodes() || firstLiveTranscriptChild()
+      || (state.sessionName?.sessionId === chatSetupSessionId && state.sessionName.hasHistory)
+      || (state.onboardingMode && state.onboardingMode !== "provider-connected")
+      || (IS_REMOTE && !hostWait.available())) {
+      removeChatSetupCard();
+      return false;
+    }
+    if (chatSetupCard) return true;
+
+    const { purpose, detail } = window.GrokWebviewHelpers.chatSetupPreselection({
+      ...chatSetupOffer, appPurpose: state.appPurpose, showThinking: state.showThinking,
+      expandCommandOutputs: state.expandCommandOutputs, expandDiffCard: state.expandDiffCard,
+    });
+    const worktreesEditable = !IS_REMOTE && chatSetupOffer.worktreesAvailable;
+    const card = document.createElement("section");
+    card.id = "chat-setup";
+    card.className = "card chat-setup";
+    card.setAttribute("aria-labelledby", "chat-setup-title");
+    card.dataset.purpose = purpose;
+    card.dataset.detail = detail;
+
+    function option(group, value, title, description, selected, disabled = false) {
+      return `<div class="question-option">
+        <label><input type="radio" name="chat-setup-${group}" value="${value}" ${selected ? "checked" : ""} ${disabled ? "disabled" : ""}
+          aria-labelledby="chat-setup-${value}" aria-describedby="chat-setup-${value}-desc">
+          <span><span class="question-option-label" id="chat-setup-${value}">${escapeHtml(title)}</span>
+            <span class="question-option-desc" id="chat-setup-${value}-desc">${escapeHtml(description)}</span></span>
+        </label></div>`;
+    }
+
+    card.innerHTML = `
+      <fieldset class="chat-setup-purpose question-block">
+        <legend class="question-text" id="chat-setup-title">${escapeHtml(l10n("How will you use AFK Pilot?"))}</legend>
+        <div class="question-options">
+          ${option("purpose", "knowledge", l10n("Knowledge work"), l10n("Writing, research and documents. Plain answers."), purpose === "knowledge")}
+          ${option("purpose", "coding", l10n("Coding"), l10n("The agent edits files and runs commands in this project."), purpose === "coding")}
+          ${option("purpose", "worktrees", l10n("Coding with worktrees"), l10n("Each chat can get its own copy of the project."),
+            purpose === "worktrees", !worktreesEditable && !chatSetupOffer.worktreesEnabled)}
+        </div>
+      </fieldset>
+      <fieldset class="chat-setup-detail question-block" ${purpose === "knowledge" ? "hidden" : ""}>
+        <legend class="question-text">${escapeHtml(l10n("How much detail?"))}</legend>
+        <div class="question-options">
+          ${option("detail", "summary", l10n("Summary"), l10n("One line per step."), detail === "summary")}
+          ${option("detail", "everything", l10n("Everything"), l10n("Thinking, tool output, changed files."), detail === "everything")}
+        </div>
+      </fieldset>
+      ${IS_REMOTE ? `<p class="chat-setup-remote-note question-option-desc">${escapeHtml(l10n("Worktrees, thinking and tool output follow the computer’s settings. Changed files use this browser’s choice."))}</p>` : ""}
+      <div class="chat-setup-footer">
+        <span class="question-option-desc">${escapeHtml(l10n("Sending a message keeps these. Change them any time in Settings."))}</span>
+        <button class="onb-action chat-setup-done" type="button">${escapeHtml(l10n("Done"))}</button>
+      </div>`;
+    const detailOptions = card.querySelectorAll(".chat-setup-detail .question-option");
+    detailOptions[0].appendChild(chatSetupPreview(false));
+    detailOptions[1].appendChild(chatSetupPreview(true));
+    card.querySelector(".chat-setup-purpose").addEventListener("change", (event) => {
+      card.querySelector(".chat-setup-detail").hidden = event.target.value === "knowledge";
+    });
+    card.querySelector("button").onclick = () => finishChatSetup("done");
+    welcome.appendChild(card);
+    chatSetupCard = card;
+    return true;
   }
 
   // clearMessages marks existing transcript nodes instead of destroying them.
@@ -11592,7 +11728,7 @@
   }
 
   function liveTranscriptQueryAll(sel) {
-    return [...messagesEl.querySelectorAll(sel)].filter((el) => !isPendingClearNode(el));
+    return [...messagesEl.querySelectorAll(sel)].filter((el) => !chatSetupCard?.contains(el) && !isPendingClearNode(el));
   }
 
   function cancelPendingTranscriptClearRaf() {
@@ -12063,6 +12199,8 @@
   }
 
   function resetForNewSession() {
+    chatSetupSessionId = null;
+    removeChatSetupCard();
     if (IS_REMOTE) restoreRejectedRemoteText();
     beginComposerLoad();
     clearWorktreeNotice();
@@ -18672,7 +18810,7 @@ ${fullText}`
   // per element: each assignment forces layout, and a large load looks like
   // infinite scroll. historyReplay end follows the pin once.
   function scrollToBottom() {
-    if (state.replaying || !state.stickToBottom) return;
+    if (chatSetupCard || state.replaying || !state.stickToBottom) return;
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
@@ -18757,7 +18895,7 @@ ${fullText}`
   // cards and their own just-sent message. No-op during replay — the closing
   // historyReplay frame follows the pin instead of re-pinning.
   function forceScrollToBottom() {
-    if (state.replaying) return;
+    if (chatSetupCard || state.replaying) return;
     setPromptNavPin(null);
     setStickToBottom(true);
     messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -18787,7 +18925,7 @@ ${fullText}`
     const h = messagesEl.clientHeight;
     if (h === lastScrollportHeight) return;
     lastScrollportHeight = h;
-    if (state.stickToBottom && !state.replaying && !workflowMoveFrame) messagesEl.scrollTop = messagesEl.scrollHeight;
+    if (!workflowMoveFrame) scrollToBottom();
   }).observe(messagesEl);
 
   // The scrollport's own border-box does not resize when content inside an
@@ -18811,7 +18949,7 @@ ${fullText}`
     if (state.replaying || state.historyHydrating || prependLock || workflowMoveFrame || contentFollowFrame) return;
     contentFollowFrame = requestAnimationFrame(() => {
       contentFollowFrame = 0;
-      if (state.stickToBottom && !state.replaying && !prependLock && !workflowMoveFrame) messagesEl.scrollTop = messagesEl.scrollHeight;
+      if (state.stickToBottom && !state.replaying && !prependLock && !workflowMoveFrame) scrollToBottom();
       else repinIfAtBottom();
       updatePromptNav();
     });
@@ -21102,8 +21240,9 @@ ${fullText}`
       return;
     }
     stopVoiceForManualSend();
+    const setupPurpose = finishChatSetup("sent");
     if (!worktreeRecovery) clearWorktreeNotice();
-    if (startsWorktree) {
+    if (startsWorktree && (!setupPurpose || setupPurpose === "worktrees")) {
       worktreeRequest = { sessionId: where.sessionId };
       input.readOnly = true;
       renderWhereChip();
@@ -21118,6 +21257,7 @@ ${fullText}`
   }
 
   function sendComposerText(text, visibleChips, requestedChips) {
+    finishChatSetup("sent");
     agentErrorHandBack = null;
     state.busy = true;
     updateSendButton();
@@ -23204,6 +23344,7 @@ ${fullText}`
         releaseAudioIfSilent();
         // Absent appPurpose (older host) → Knowledge work — smaller surface.
         state.appPurpose = msg.appPurpose === "coding" ? "coding" : "knowledge";
+        chatSetupOffer = !chatSetupFinished && msg.chatSetup || null;
         if (typeof msg.readRepliesAloud === "boolean") {
           state.readRepliesAloud = msg.readRepliesAloud;
           if (IS_REMOTE && !state.remotePreferencesSupported) {
@@ -23218,6 +23359,15 @@ ${fullText}`
         applyThinkingVisibility();
         applyExpandCommandOutputs();
         syncGearPlacement();
+        renderWelcomeTip();
+        break;
+      case "chatSetupComplete":
+        chatSetupFinished = true;
+        chatSetupOffer = null;
+        if (IS_REMOTE && typeof msg.expandDiffCard === "boolean" && msg.expandDiffCard !== state.expandDiffCard) {
+          applySettingsChange("expandDiffCard", msg.expandDiffCard);
+          refreshSettingsOverlay();
+        }
         renderWelcomeTip();
         break;
       case "hostReachable":
@@ -23250,6 +23400,7 @@ ${fullText}`
         renderStartupStatus();
         if (msg.link.reachable) onRemoteHostReachable(msg.link);
         else noteRemoteFileDisconnect();
+        if (chatSetupOffer) renderWelcomeTip();
         break;
       case "moveViewHint":
         // Live retraction. `initialState` is not re-sent on a session swap, so a
@@ -23910,6 +24061,8 @@ ${fullText}`
         break;
       }
       case "initialized": {
+        chatSetupSessionId = null;
+        removeChatSetupCard();
         state.steeringProvider = msg.info.provider || "grok";
         state.steerSupported = msg.info.steeringSupported === true;
         state.steeringOwnsQueue = msg.info.init?.steeringOwnsQueue === true;
@@ -23947,6 +24100,7 @@ ${fullText}`
         break;
       }
       case "session": {
+        chatSetupSessionId = msg.sessionId;
         // The question was about the conversation that was on screen.
         if (projectPromptFor && projectPromptFor.sessionId && msg.sessionId !== projectPromptFor.sessionId) removeProjectPrompt();
         projectPromptView = msg.sessionId || "";
@@ -24002,6 +24156,7 @@ ${fullText}`
           updateDonut(0);
         }
         reportRemotePreferences();
+        if (chatSetupOffer) renderWelcomeTip();
         break;
       }
       case "sessionTarget": {
@@ -24444,6 +24599,7 @@ ${fullText}`
           }
           state.replayDepth += 1;
           state.replaying = true;
+          removeChatSetupCard();
         } else {
           if (state.replayDepth === 0) break;
           state.replayDepth -= 1;
@@ -24467,6 +24623,7 @@ ${fullText}`
           // stayed put. Empty replay: nothing replaced it, so the welcome
           // belongs now. A replacement already dropped the pending flag.
           if (pendingTranscriptClear) flushPendingTranscriptClear();
+          if (chatSetupOffer) renderWelcomeTip();
           takeDesktopLaunchComposerFocus();
           renderRepoChip();
           // A remote snapshot can end while its latest turn is still running.
@@ -25017,6 +25174,8 @@ ${fullText}`
         speakCompletedTurn();
         break;
       case "exit":
+        chatSetupSessionId = null;
+        if (chatSetupCard) renderWelcomeTip();
         if (IS_REMOTE && !state.replaying) {
           for (const pending of remoteSendWaits()) recoverRemoteSend(pending, true);
         }
@@ -25206,6 +25365,7 @@ ${fullText}`
         // Refresh the gear popover's model/effort lock state if it's open.
         if (!gearPopover.hidden) renderGearMain();
         syncModelChip();
+        if (chatSetupOffer) renderWelcomeTip();
         break;
       case "summarizing": {
         clearWelcome();

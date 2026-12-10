@@ -104,6 +104,7 @@ export const DISK_KEYS: Readonly<Record<string, string>> = {
   // Global progressive-disclosure preference ("knowledge" | "coding"). String
   // scalar like installId — not a record map. See src/app-purpose.ts.
   "grok.appPurpose": "app-purpose.json",
+  "grok.chatSetup": "chat-setup.json",
   "grok.managedWorktrees": "managed-worktrees.json",
   "grok.worktreeWhere": "worktree-where.json",
   [INSTALL_MILESTONE_KEYS.activation_panel_opened]: "activation-panel-opened.json",
@@ -175,7 +176,7 @@ export class PersistedState {
         && "branchPrefix" in value && typeof value.branchPrefix === "string";
     }
     if (key === "grok.installIdOrigin") return value === "first-run" || value === "reported";
-    if (key === "grok.installId" || key === "grok.appPurpose"
+    if (key === "grok.installId" || key === "grok.appPurpose" || key === "grok.chatSetup"
       || Object.values(INSTALL_MILESTONE_KEYS).some(milestone => milestone === key)) {
       return typeof value === "string";
     }

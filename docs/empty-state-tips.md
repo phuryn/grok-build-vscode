@@ -1,7 +1,9 @@
 # Tips on the empty screen
 
-Once an agent is connected, the welcome screen has nothing to say. One quiet
-line sits there instead, naming something you have not set up yet.
+The first empty chat with a connected agent offers a setup card for app purpose
+and coding detail. **Done** or sending a message saves the choices for that
+computer. On an empty chat after setup, the welcome screen can show one tip
+about something you have yet to set up.
 
 It is advice, not a call to action, and it behaves like advice: never more than
 one, never in the way, and gone entirely once there is nothing left to say.

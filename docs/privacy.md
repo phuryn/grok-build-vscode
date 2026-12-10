@@ -12,6 +12,7 @@ The following events measure activation and app preferences:
 - **`activation_agent_connected`** fires once per install on the first successful agent connection or session start. It adds `provider` (`grok`, `codex`, `claude`, `muse`, `agy`, or `deepseek`) to the anonymous install id and `hostKind`.
 - **`activation_first_message_sent`** fires once per install when a person first sends a message to an agent, including after an upgrade. Its only custom props are the anonymous install id and `hostKind`.
 - **`app_purpose_changed`** fires when someone changes the app purpose. Its only custom props are the anonymous install id, `hostKind`, and the selected `appPurpose` (`knowledge` or `coding`).
+- **`chat_setup_completed`** records the first-chat setup answer once per computer. It sends the anonymous install id, `hostKind`, `reason` (`done` or `sent`), `purpose` (`knowledge`, `coding`, or `worktrees`), and `detail` (`summary` or `everything`, omitted for Knowledge work). Boolean `purposeChanged` and `detailChanged` record whether each choice differed from the preselection.
 
 The following events measure remote intent, linking and use:
 
