@@ -5,10 +5,10 @@
 ### Added
 
 - **Recent and Projects in the chat rail.** **Recent** lists up to 50 chats from the last 30 days across your projects, newest first, including chats started in a terminal and leaving out automated runs. Each row shows its project's icon and colour. **Projects** keeps the folder tree. Phones open on Recent; wide windows and VS Code open on Projects, and each device remembers your last choice.
-- **Search from the rail's header.** The magnifier opens a search field. In Recent it searches every chat from the last 30 days by title or project, not only the rows on screen. In Projects it filters the tree.
-- **New session asks which project.** In the desktop app and on a linked phone or browser, **New session** at the top of the rail opens a project picker. The project you were last in comes first, so New then Enter starts where you were. Other projects follow by their newest chat, and typing filters the list. You can add a project from the same picker.
+- **Search from the rail's header.** In the desktop app and on a linked phone or browser, the magnifier opens a search field. In Recent it searches every chat from the last 30 days by title or project, not only the rows on screen. In Projects it filters the tree.
+- **New session asks which project.** In the desktop app and on a linked phone or browser, **New session** at the top of the rail opens a project picker (with a single project, it starts there). The project you were last in comes first, so New then Enter starts where you were. Other projects follow by their newest chat, and typing filters the list. You can add a project from the same picker, including the first one on a new cloud machine, with GitHub sign-in for a private repository.
 - **First-chat setup.** On the first empty chat with a connected agent, AFK Pilot asks how you'll use it: **Knowledge work**, **Coding** or **Coding with worktrees**. For coding, it also asks how much detail to show. **Done** or your first message saves the choice, and **Settings** changes it later, at the desk or from your phone.
-- **Worktree chats from your phone, and on cloud machines.** With the desktop app or a cloud machine as the host, a linked phone or browser can start a chat in a new worktree from **Where**. Files, Changes and their Git actions then work in that chat's checkout. Linked **Settings** lists the project's worktrees and removes one, keeping its branch. With VS Code as the host, start worktree chats in VS Code, because their new window needs you to trust it.
+- **Worktree chats from your phone, and on cloud machines.** With the desktop app or a cloud machine as the host, a linked phone or browser can start a chat in a new worktree from **Where**. Files, Changes and their Git actions then work in that chat's checkout. Linked **Settings** lists the project's AFK Pilot worktrees and removes one, keeping its branch. With VS Code as the host, start worktree chats in VS Code, because their new window needs you to trust it.
 
 ### Changed
 
@@ -17,8 +17,8 @@
 
 ### Fixed
 
-- **On a linked phone, a worktree chat's Files and Changes showed the project folder**, so Commit or Discard there could act on your uncommitted work in that folder. They now follow the chat's own checkout.
-- **Opening another chat while a new worktree was being made lost the first message.** The chat now finishes in its checkout in the background and appears in the list.
+- **On a linked phone, a worktree chat's Files and Changes showed the project folder**, so Commit or Discard there could act on your uncommitted work in that folder. For worktrees AFK Pilot made, they now follow the chat's own checkout.
+- **Opening another chat while a new worktree was being made lost the first message.** In the desktop app and from a linked phone, the chat now finishes in its checkout in the background and appears in the list.
 - **Dictating the first message with Where set to New worktree sent it to the project folder.** It now starts the worktree, as typing does.
 
 ## 4.17.32 — 2026-12-09

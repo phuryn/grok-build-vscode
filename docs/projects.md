@@ -213,7 +213,7 @@ days. After that a folder joins Projects only when you say so:
   folder**. You can answer from your phone too. The setting
   `grok.askToAddProjects` stops the question altogether.
 - **Recent** — a conversation's `⋯` offers **Add to Projects** when its folder
-  is not one.
+  is not one (not on a row found through Recent's search).
 
 **AFK Pilot: Rebuild Projects from recent activity** (command palette) forgets
 what that one-time pass added and runs it again with the same 30-day rule. It
