@@ -12,19 +12,23 @@ function openDesktop(remote = false) {
 const options = { type: "desktopWorktreeState", state: "options", sessionId: "chat",
   canChoose: true, canContinue: false, where: "project", managed: false };
 
-it.each([false, true])("uses Where for a dictated first send (remote: %s)", (remote) => {
+it.each([[false, false], [false, true], [true, false], [true, true]])(
+  "uses Where for a dictated first send (remote: %s, chose worktrees in setup: %s)", (remote, chosen) => {
   const h = openDesktop(remote);
-  dispatch(h.window, { type: "initialState", appPurpose: "coding", capabilities: {},
+  dispatch(h.window, { type: "initialState", appPurpose: "coding", capabilities: { remoteChatDetailSettings: true },
+    worktreesEnabled: true,
     chatSetup: { worktreesEnabled: true, worktreesAvailable: true } });
   dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }] });
   dispatch(h.window, { type: "initialized", info: { provider: "grok", version: "1.0.5" } });
   dispatch(h.window, { type: "session", sessionId: "chat", provider: "grok", models: [] });
   dispatch(h.window, { type: "setBusy", value: false });
   dispatch(h.window, { ...options, remoteOptions: remote, where: "worktree" });
+  if (chosen) h.doc.querySelector<HTMLInputElement>('#chat-setup input[value="worktrees"]')!.click();
   dispatch(h.window, { type: "voiceSubmit", text: "Review the checkout" });
 
   expect(h.posted.filter(msg => ["send", "desktopWorktree", "completeChatSetup"].includes(msg.type))).toEqual([
-    expect.objectContaining({ type: "completeChatSetup", reason: "sent", purpose: "worktrees" }),
+    expect.objectContaining({ type: "completeChatSetup", reason: "sent", purpose: "worktrees", purposeChanged: false,
+      ...(!chosen ? { skipped: true } : {}) }),
     { type: "desktopWorktree", action: "send", sessionId: "chat", text: "Review the checkout" },
   ]);
   const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;

@@ -214,6 +214,8 @@ export type HostUiCapabilities = {
   uploadFile: boolean;
   pasteTextMaxBytes?: number;
   remoteVoice: boolean;
+  /** Remote Settings can write the host's thinking and tool detail preferences. */
+  remoteChatDetailSettings?: true;
   deleteActiveSession?: boolean;
   /**
    * Read-only project file browse (list dir + read previewable files) for
@@ -424,6 +426,8 @@ export type HostMsg =
   | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Absent on older hosts means pinned. */ pinLiveWorkflows?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
       /** Present while this computer still offers first-chat setup. */
       chatSetup?: { worktreesEnabled: boolean; worktreesAvailable: boolean };
+      /** Present on hosts that accept the remote worktree switch. */
+      worktreesEnabled?: boolean;
       /** VS Code language id for command View all, from the host shell dialect.
        *  Absent on older hosts — View all then omits language. */
       commandLanguage?: string;
@@ -614,6 +618,7 @@ export type HostMsg =
   | { type: "appPurpose"; value: "knowledge" | "coding" }
   /** Device-wide dismissal. The submitting remote alone can receive its browser-local detail change. */
   | { type: "chatSetupComplete"; expandDiffCard?: boolean }
+  | { type: "worktreesEnabled"; value: boolean }
   | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[];
       error?: string; workspaceTrust?: "available" | "copied" | "failed" }
   | ({ type: "desktopWorktreeState"; sessionId: string } & (
@@ -1713,6 +1718,7 @@ export type WebviewMsg =
 const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   managedWorktreeSettings: true,
   chatSetupComplete: true,
+  worktreesEnabled: true,
   desktopWorktreeState: true,
   museSettings: true,
   starPrompt: true,

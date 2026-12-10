@@ -1,9 +1,11 @@
 # Tips on the empty screen
 
 The first empty chat with a connected agent offers a setup card for app purpose
-and coding detail. **Done** or sending a message saves the choices for that
-computer. On an empty chat after setup, the welcome screen can show one tip
-about something you have yet to set up.
+and reveals detail choices after a coding purpose is selected. **Done** or
+sending a message saves the selected choices. Sending a message without
+choosing a purpose keeps the current preferences and dismisses setup. On an
+empty chat after setup, the welcome screen can show one tip about something
+you have yet to set up.
 
 It is advice, not a call to action, and it behaves like advice: never more than
 one, never in the way, and gone entirely once there is nothing left to say.

@@ -583,6 +583,8 @@
   /** One sentence, one control. Visibility is decided separately. */
   const worktreesAvailable = (s) => purposeOf(s) === "coding" && !!s.managedWorktreeSettings;
   const worktreesEnabled = (s) => worktreesAvailable(s) && s.managedWorktreeSettings.enabled === true;
+  const hostChatDetailsAvailable = (s, env) => purposeOf(s) === "coding"
+    && (!env?.isRemote || env.hostCaps?.remoteChatDetailSettings === true);
 
   function worktreeSizeLabel(bytes) {
     if (bytes == null) return l10n("Size unavailable");
@@ -641,7 +643,7 @@
       description: l10n("Show the agent's reasoning traces in chat, including on already-loaded sessions."),
       kind: "toggle",
       defaultValue: false,
-      visible: (s) => purposeOf(s) === "coding",
+      visible: hostChatDetailsAvailable,
       get: (s) => !!(s && s.showThinking),
       message: (value) => ({ type: "setShowThinking", value }),
     },
@@ -652,7 +654,7 @@
       description: l10n("Pre-open each command's IN/OUT block and each edit's inline diff instead of clicking a row to expand it."),
       kind: "toggle",
       defaultValue: false,
-      visible: (s) => purposeOf(s) === "coding",
+      visible: hostChatDetailsAvailable,
       get: (s) => !!(s && s.expandCommandOutputs),
       message: (value) => ({ type: "setExpandCommandOutputs", value }),
     },
@@ -818,7 +820,6 @@
       title: l10n("Worktrees"),
       description: l10n("Offer a separate folder and branch when you start a session."),
       kind: "toggle",
-      hostLocal: true,
       defaultValue: false,
       visible: worktreesAvailable,
       get: (s) => s.managedWorktreeSettings.enabled,

@@ -77,8 +77,13 @@ describe("remote-policy classification tables", () => {
       canChoose: false, canContinue: false, remoteOptions: true, remoteFileCwd: "/isolated",
     });
   });
-  it("keeps all managed worktree settings requests and replies on the desk", () => {
-    for (const type of ["listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust"] as const) {
+  it("admits the worktree switch on desk hosts and keeps detailed managed worktree settings local", () => {
+    expect(INBOUND_DISPOSITION.setManagedWorktrees).toBe("propose");
+    expect(allowFromRemote("setManagedWorktrees", "propose")).toBe(true);
+    expect(allowFromRemote("setManagedWorktrees", "read-only")).toBe(false);
+    expect(allowFromRemote("setManagedWorktrees", "full", { isCloud: true })).toBe(false);
+    expect(remoteRequiresBoundSession("setManagedWorktrees")).toBe(false);
+    for (const type of ["listManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust"] as const) {
       expect(INBOUND_DISPOSITION[type]).toBe("host-local");
       expect(allowFromRemote(type, "full")).toBe(false);
       expect(allowFromRemote(type, "full", { isCloud: true })).toBe(false);
@@ -88,6 +93,10 @@ describe("remote-policy classification tables", () => {
     expect(OUTBOUND_DISPOSITION[frame.type]).toBe("host-local");
     expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
     expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
+    const enabled = { type: "worktreesEnabled", value: true } as const;
+    expect(OUTBOUND_DISPOSITION[enabled.type]).toBe("mirror");
+    expect(transformHostMsgForRemote(enabled)).toEqual(enabled);
+    expect(mayDeliverRemoteHostMsg(enabled, [], undefined, pathsEqual)).toBe(true);
   });
 
   it.each(["recentSessions", "pinnedSessions"] as const)("authorizes the worktree and project in %s", (type) => {
@@ -212,9 +221,13 @@ describe("remote-policy classification tables", () => {
     expect(INBOUND_DISPOSITION.remoteVoiceChunk).toBe("propose");
     expect(INBOUND_DISPOSITION.remoteVoiceStop).toBe("propose");
     expect(INBOUND_DISPOSITION.moveView).toBe("host-local");
-    // config writers mutate the HOST user's settings — blocked until a
-    // per-connection view pref exists
-    expect(INBOUND_DISPOSITION.setShowThinking).toBe("host-local");
+    for (const type of ["setShowThinking", "setExpandCommandOutputs"] as const) {
+      expect(INBOUND_DISPOSITION[type]).toBe("propose");
+      expect(allowFromRemote(type, "read-only")).toBe(false);
+      expect(allowFromRemote(type, "propose")).toBe(true);
+      expect(allowFromRemote(type, "propose", { isCloud: true })).toBe(true);
+      expect(remoteRequiresBoundSession(type)).toBe(false);
+    }
     expect(INBOUND_DISPOSITION.setReadRepliesAloud).toBe("host-local");
     expect(INBOUND_DISPOSITION.setSummarizeRepliesAloud).toBe("host-local");
     expect(INBOUND_DISPOSITION.setVoiceSendPhrase).toBe("propose");

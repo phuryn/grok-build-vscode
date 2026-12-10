@@ -1784,6 +1784,11 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
    clearWelcome()'s `hidden` attribute needs this companion rule ÔÇö without it
    the logo/byline block never actually disappears once chat content lands. */
 .welcome[hidden] { display: none; }
+@media (max-width: 600px) {
+  .welcome:has(> .chat-setup) { padding-block-start: var(--pad); }
+  .welcome:has(> .chat-setup) :is(.welcome-mark, .welcome-byline) { display: none; }
+  .welcome:has(> .chat-setup) #welcome-version { margin-block: 0; }
+}
 .card.chat-setup {
   container-type: inline-size;
   width: min(100%, 720px);
@@ -1807,7 +1812,20 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 .chat-setup-detail .question-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .chat-setup .chat-setup-purpose .question-option-label { font-weight: inherit; }
 @container (min-width: 40rem) {
-  .chat-setup-purpose .question-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .chat-setup-purpose .question-options { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+}
+@container (max-width: 24rem) {
+  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-option-desc { display: none; }
+}
+@container (18rem < width <= 24rem) {
+  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-options {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose label {
+    flex-direction: column;
+    gap: calc(var(--gap) / 2);
+  }
 }
 .chat-setup .question-option {
   position: relative;
@@ -1825,7 +1843,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   border-color: var(--vscode-focusBorder);
   background: color-mix(in srgb, var(--vscode-focusBorder) 12%, transparent);
 }
-.chat-setup .question-option:hover:not(:has(input:checked, input:disabled)) {
+.chat-setup .question-option:hover:not(:has(input:checked)) {
   background: var(--vscode-list-hoverBackground);
 }
 .chat-setup .question-option:has(input:focus-visible),
@@ -1833,7 +1851,6 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
-.chat-setup .question-option:has(input:disabled) { opacity: 0.6; }
 .chat-setup label {
   display: flex;
   align-items: flex-start;
@@ -1847,7 +1864,6 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 }
 .chat-setup-detail label > span { display: contents; }
 .chat-setup-detail label .question-option-desc { grid-column: 1 / -1; }
-.chat-setup label:has(input:disabled) { cursor: default; }
 .chat-setup label::after { content: ""; position: absolute; inset: 0; }
 .chat-setup input[type="radio"] {
   flex: 0 0 auto;
@@ -1859,7 +1875,6 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   font-size: 0.95em;
   line-height: 1.35;
 }
-.chat-setup-remote-note { margin: 0; }
 .chat-setup-preview {
   pointer-events: none;
   flex: 0 1 auto;
@@ -1896,7 +1911,9 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 body.hide-turn-diff-summary .chat-setup-preview .turn-diff-summary { display: block; }
 .chat-setup-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--pad); }
 .chat-setup-footer .chat-setup-done { flex: 0 0 auto; padding-inline: calc(var(--pad) * 1.5); }
+.chat-setup .chat-setup-done:disabled { opacity: .6; cursor: default; background: var(--vscode-button-background); }
 @media (hover: none), (pointer: coarse) {
+  .chat-setup .question-option { box-sizing: border-box; min-height: 44px; }
   .chat-setup-footer .chat-setup-done { min-height: 44px; }
 }
 .welcome-mark {

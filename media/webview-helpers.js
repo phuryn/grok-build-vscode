@@ -163,6 +163,7 @@
   // directions (and that chat.js actually handles every host type).
   const HOST_MESSAGE_TYPES = [
     "chatSetupComplete",
+    "worktreesEnabled",
     "managedWorktreeSettings",
     "desktopWorktreeState",
     "museSettings",

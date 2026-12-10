@@ -1181,7 +1181,7 @@ export class GrokSidebar {
     "cloudHostUpdateState", "showThinking", "appPurpose", "autoCompactSettings", "fontScale", "grokUpdateStatus", "cliUpdating",
     "onboarding", "providerState", "mcpServers", "mcpConnectors", "expandCommandOutputs", "steerByDefault", "soundNotifications",
     "mcpConnectorAuthorization",
-    "chatSetupComplete",
+    "chatSetupComplete", "worktreesEnabled",
     // Device-global, not session-scoped: a phone reading conversation B asked
     // for the routines page and must get it, even though the desk is focused on
     // conversation A. Without this, `post` routes the answer through the
@@ -15444,7 +15444,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "setManagedWorktrees":
       case "removeManagedWorktree":
       case "openWorktreeTrust":
-        if (origin === "local" && !isCloudEnvironment() && this.appPurpose() === "coding") {
+        if (!isCloudEnvironment() && this.appPurpose() === "coding" && (origin === "local"
+          || (msg.type === "setManagedWorktrees" && msg.key === "enabled"
+            && typeof msg.value === "boolean" && this.supportsManagedWorktrees()))) {
           await this.onManagedWorktreeSettings(msg);
         }
         break;
@@ -16023,12 +16025,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "setShowThinking":
         // Persist globally (like the other display prefs); the config watcher
         // re-posts the value, keeping every open webview in sync.
-        await this.host.getConfiguration("grok")
-          .update("showThinking", !!msg.value, "global");
+        if (typeof msg.value === "boolean") await this.host.getConfiguration("grok")
+          .update("showThinking", msg.value, "global");
         break;
       case "setExpandCommandOutputs":
-        await this.host.getConfiguration("grok")
-          .update("expandCommandOutputs", !!msg.value, "global");
+        if (typeof msg.value === "boolean") await this.host.getConfiguration("grok")
+          .update("expandCommandOutputs", msg.value, "global");
         break;
       case "setSteerByDefault":
         await this.host.getConfiguration("grok")
@@ -22457,6 +22459,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async applyChatSetup(answer: ChatSetupAnswer, origin: MsgOrigin, requester?: RemoteRequester): Promise<void> {
+    if (answer.skipped) return;
     const cfg = this.host.getConfiguration("grok");
     const changes = chatSetupChanges(answer, {
       appPurpose: this.appPurpose(),
@@ -23181,6 +23184,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     } else if (msg.type === "setManagedWorktrees") {
       if (msg.key === "enabled" && typeof msg.value === "boolean") {
         await this.state.update("grok.managedWorktrees", { ...prefs, enabled: msg.value });
+        if (this.supportsManagedWorktrees()) {
+          this.post({ type: "worktreesEnabled", value: this.managedWorktreePreferences().enabled });
+        }
       } else if (msg.key === "branchPrefix" && prefs.enabled) {
         if (validWorktreePrefix(msg.value)) {
           await this.state.update("grok.managedWorktrees", { ...prefs, branchPrefix: msg.value });
@@ -23219,6 +23225,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private buildInitialStateMsg(session: Session = this.focused): Extract<HostMsg, { type: "initialState" }> {
     const cfg = this.host.getConfiguration("grok");
     const cwd = this.workspaceRoot();
+    const worktreesAvailable = this.supportsManagedWorktrees() && !isCloudEnvironment();
+    const worktreesEnabled = this.managedWorktreePreferences().enabled;
     // Additive: older webviews ignore an unknown field; older hosts omit it
     // and command View all then leaves language unset.
     const commandLanguage = commandLanguageForDialect(resolvedTerminalShellDialect());
@@ -23250,10 +23258,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       desktopTray: cfg.get("desktop.tray", true),
       thumbsFeedback: cfg.get("thumbsFeedback", false),
       appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
-      ...(this.state.get(CHAT_SETUP_KEY) === undefined ? { chatSetup: {
-        worktreesEnabled: this.managedWorktreePreferences().enabled,
-        worktreesAvailable: this.supportsManagedWorktrees() && !isCloudEnvironment(),
-      } } : {}),
+      ...(this.state.get(CHAT_SETUP_KEY) === undefined ? { chatSetup: { worktreesEnabled, worktreesAvailable } } : {}),
+      ...(worktreesAvailable ? { worktreesEnabled } : {}),
       ...(commandLanguage ? { commandLanguage } : {}),
       // For a remote's About page. A phone is looking at neither GUI,
       // so it has to be told which one is on the other end and what the machine
@@ -23266,6 +23272,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Wire baseline + host-kind UI affordances (gear Move view / Show logs).
       capabilities: {
         ...HOST_CAPABILITIES,
+        remoteChatDetailSettings: true,
         relocateView: this.host.canRelocateView,
         // Cursor refuses extension containers in the secondary side bar, so the
         // menu offers the panel by edge there rather than a destination that

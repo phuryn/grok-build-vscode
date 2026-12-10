@@ -441,7 +441,7 @@ describe("app purpose + session menu (DOM)", () => {
         inputNeededSound: false,
         readRepliesAloud: false,
         appPurpose: "coding",
-        capabilities: { remoteSteering: true },
+        capabilities: { remoteSteering: true, remoteChatDetailSettings: true },
       });
       dispatch(h.window, { type: "initialized", info: { provider: "grok", steeringSupported: true, init: {} } });
       click(h.window, h.doc.getElementById("rail-gear-btn") || h.doc.getElementById("gear-btn"));

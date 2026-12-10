@@ -32,7 +32,7 @@ function settingsHost() {
 }
 
 describe("worktree settings host routing", () => {
-  it("defaults off, ignores Knowledge and remote requests, and publishes local changes to both Settings surfaces", async () => {
+  it("defaults off, ignores Knowledge work and unsupported remote requests, and updates both local Settings surfaces", async () => {
     const { sidebar, state, desk, editor, entry } = settingsHost();
     const list = { type: "listManagedWorktrees" };
     const enable = { type: "setManagedWorktrees", key: "enabled", value: true };

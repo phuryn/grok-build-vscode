@@ -238,7 +238,10 @@ describe("settings catalog", () => {
     expect(local.map((c) => c.id)).toEqual([
       "general", "voice", "notifications", "providers", "routines", "connectors", "account", "advanced", "about",
     ]);
-    const remoteRows = api.visibleRows(snapshot, api.defaultEnv(withMcpSettings({ isRemote: true })));
+    const remoteEnv = withMcpSettings({ isRemote: true });
+    const remoteRows = api.visibleRows(snapshot, api.defaultEnv({
+      ...remoteEnv, hostCaps: { ...remoteEnv.hostCaps, remoteChatDetailSettings: true },
+    }));
     expect(remoteRows.some((row) => row.hostLocal)).toBe(false);
     expect(remoteRows.some((row) => row.id === "openGlobalConfig")).toBe(false);
     expect(remoteRows.some((row) => row.id === "providerGrok")).toBe(false);
@@ -735,6 +738,36 @@ describe("settings overlay (chat.js)", () => {
     expect(thinking).toBeTruthy();
     click(h.window, thinking);
     expect(h.posted).toContainEqual({ type: "setShowThinking", value: true });
+  });
+
+  it("routes worktrees, thinking, and tool details from the remote Settings overlay", () => {
+    const h = bootWebview({ remote: true });
+    seedChat(h, { capabilities: { remoteChatDetailSettings: true }, worktreesEnabled: false });
+    openSettings(h);
+    const toggle = (id: string) => h.doc.querySelector(`[data-id="${id}"] .settings-switch`)!;
+    click(h.window, toggle("worktreesEnabled"));
+    expect(h.posted).toContainEqual({ type: "setManagedWorktrees", key: "enabled", value: true });
+    dispatch(h.window, { type: "worktreesEnabled", value: true });
+    expect(toggle("worktreesEnabled").getAttribute("aria-checked")).toBe("true");
+    click(h.window, toggle("worktreesEnabled"));
+    expect(h.posted).toContainEqual({ type: "setManagedWorktrees", key: "enabled", value: false });
+    click(h.window, toggle("showThinking"));
+    click(h.window, toggle("expandCommandOutputs"));
+    expect(h.posted).toContainEqual({ type: "setShowThinking", value: true });
+    expect(h.posted).toContainEqual({ type: "setExpandCommandOutputs", value: true });
+    expect(h.doc.querySelector('[data-id="worktreeBranchPrefix"], [data-id="worktreeTrust"], [data-id="managedWorktreeList"]')).toBeNull();
+  });
+
+  it("offers only supported remote Settings switches on cloud and older hosts", () => {
+    for (const supported of [true, false]) {
+      const h = bootWebview({ remote: true });
+      seedChat(h, { capabilities: supported ? { remoteChatDetailSettings: true, remoteAgentSignOut: true } : {} });
+      openSettings(h);
+      expect(h.doc.querySelector('[data-id="worktreesEnabled"]')).toBeNull();
+      expect(!!h.doc.querySelector('[data-id="showThinking"]')).toBe(supported);
+      expect(!!h.doc.querySelector('[data-id="expandCommandOutputs"]')).toBe(supported);
+      expect(h.doc.querySelector('[data-id="expandDiffCard"]')).toBeTruthy();
+    }
   });
 
   it("keeps app purpose and the three detail switches in General Settings", () => {
@@ -1857,7 +1890,7 @@ describe("settings overlay (chat.js)", () => {
       "appPurpose", "openChatFontScale", "showThinking", "expandCommandOutputs", "expandDiffCard", "showTurnDuration", "steerByDefault",
       "telemetryVsCode", "promptNav", "thumbsFeedback",
     ]);
-    expect(generalIds(fullEnv({ isDesktop: true, isRemote: true }))).toEqual([
+    expect(generalIds(fullEnv({ isDesktop: true, isRemote: true, hostCaps: { remoteChatDetailSettings: true } }))).toEqual([
       "appPurpose", "chatFontScale", "showThinking", "expandCommandOutputs", "expandDiffCard", "showTurnDuration", "steerByDefault",
       "telemetryRemote", "promptNav", "thumbsFeedbackRemote",
     ]);
@@ -3689,7 +3722,7 @@ describe("Show turn duration across settings surfaces", () => {
     const h = bootWebview({ remote: true });
     seedChat(h);
     openSettings(h);
-    expect(h.doc.querySelector('[data-id="expandCommandOutputs"]')).not.toBeNull();
+    expect(h.doc.querySelector('[data-id="expandDiffCard"]')).not.toBeNull();
     expect(h.doc.querySelector('[data-id="showTurnDuration"]')).toBeNull();
 
     const current = bootWebview({ remote: true });
@@ -3732,7 +3765,7 @@ describe("Expand diff card across settings surfaces", () => {
     expect(row).toMatchObject({ category: "general", title: "Expand diff card", defaultValue: false });
     expect(api.defaultSnapshot().expandDiffCard).toBe(false);
     for (const env of [
-      { isRemote: true }, { isRemote: false, isDesktop: true },
+      { isRemote: true, hostCaps: { remoteChatDetailSettings: true } }, { isRemote: false, isDesktop: true },
       ...["VS Code", "Cursor", "Antigravity"].map((hostName) => ({ isRemote: false, isDesktop: false, hostName })),
     ]) {
       const surface = api.defaultEnv(env);

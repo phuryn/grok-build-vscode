@@ -385,24 +385,33 @@ gap the untyped `any` direction used to leave open around restore, pagination, a
 ### First-chat setup
 
 `initialState.chatSetup` advertises the card while the computer has no
-`grok.chatSetup` completion in shared client state. The chat renderer uses
-the current purpose, worktree switch and display preferences to preselect the
-card. It mounts in the empty welcome after a session is connected, taking the
-tip's place until completion. Clients require the advertisement, including
-when the relay serves a newer renderer to an older host.
+`grok.chatSetup` completion in shared client state. The card mounts in the empty
+welcome after a session connects and takes the tip's place until completion.
+Purpose starts unselected, Done waits for a purpose, and detail appears for
+the two coding purposes. Current display preferences seed the detail choice.
+`chatSetup.worktreesAvailable` gates the worktrees option and excludes cloud hosts.
 
 Done, typed sends and dictated sends use `completeChatSetup`. The host claims the
 completion in `client-state/chat-setup.json` before applying the changed
 choices through the Settings setters. A send arriving behind this completion
 waits for its preference writes before creating a worktree or prompting the
-agent. An unchanged choice preserves its underlying
-settings, including a mix of detail switches. `chatSetupComplete` dismisses
-the card across open views, and later snapshots omit the offer.
+agent. An unchanged detail choice preserves its underlying settings, including
+a mix of detail switches. Sending without a purpose completes setup without
+writing preferences. Its legacy answer fields describe an unchanged choice so
+older hosts can accept the completion. `chatSetupComplete` dismisses the card
+across open views, and later snapshots omit the offer.
 
 Remote completion requires the `propose` tier and a bound empty session.
-Remotes can change app purpose. Worktrees, thinking, and tool details use
-the computer's settings. The submitting remote receives its changed-files
-preference on acknowledgement and stores it in `grok.remote.expandDiffCard`.
+`remoteChatDetailSettings` advertises host-backed thinking and tool detail
+writes from setup and Settings. The remote setup answer opts into those writes
+with `applyHostPreferences`. Hosts that accept the remote worktrees switch
+include `worktreesEnabled` in the initial snapshot and mirror its boolean on
+changes. Only the `enabled` key is writable remotely. Branch prefix, checkout
+management and workspace trust are host-local. With an older host, remote
+setup offers browser-local changed-files choices and offers the worktree
+purpose when worktrees are already enabled. The submitting
+remote receives its changed-files preference on acknowledgement and stores it
+in `grok.remote.expandDiffCard`, which the remote Settings overlay also edits.
 
 ## How a session starts
 

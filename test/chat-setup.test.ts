@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { APP_PURPOSE_KEY, initializeAppPurpose, parseAppPurpose } from "../src/a
 import { CHAT_SETUP_KEY, chatSetupChanges, claimChatSetup, type ChatSetupAnswer } from "../src/chat-setup";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { PersistedState } from "../src/persisted-state";
+import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
 import { allowFromRemote, OUTBOUND_DISPOSITION } from "../src/remote-policy";
 import { GrokSidebar } from "../src/sidebar";
 import type { HostMsg } from "../src/protocol";
@@ -93,14 +94,14 @@ describe("first-chat setup choices", () => {
     expect(OUTBOUND_DISPOSITION.chatSetupComplete).toBe("mirror");
     for (const tier of ["read-only", "propose", "full"] as const) {
       expect(allowFromRemote("completeChatSetup", tier)).toBe(allowFromRemote("setAppPurpose", tier));
-      for (const key of ["setShowThinking", "setExpandCommandOutputs", "setExpandDiffCard", "setManagedWorktrees"] as const) {
-        expect(allowFromRemote(key, tier)).toBe(false);
-      }
     }
     const msg = { type: "completeChatSetup", ...unchanged };
     expect(parseWebviewMsg(msg)).toEqual(msg);
     expect(parseWebviewMsg({ ...msg, reason: "unrecognized" })).toBeNull();
     expect(parseWebviewMsg({ ...msg, purpose: "knowledge" })).toBeNull();
+    expect(parseWebviewMsg({ ...msg, reason: "sent", skipped: true })).not.toBeNull();
+    expect(parseWebviewMsg({ ...msg, skipped: true })).toBeNull();
+    expect(parseWebviewMsg({ ...msg, reason: "sent", skipped: true, detailChanged: true })).toBeNull();
   });
 
   it("claims completion once across state instances and after a restart", () => {
@@ -137,20 +138,40 @@ function host() {
   };
   sidebar.host = {
     appendLine: vi.fn(), canSwitchWorkspaceFolder: true,
-    getConfiguration: () => ({ get: (key: string) => config.get(key) ?? false, update }),
+    getConfiguration: () => ({ get: (key: string, fallback: unknown) => config.get(key) ?? fallback, update }),
   };
+  sidebar.context = { extensionVersion: "test" };
+  sidebar.autoCompactSettings = () => undefined;
+  sidebar.museSettings = () => undefined;
+  sidebar.defaultEffortForProvider = () => "";
   sidebar.post = (message: HostMsg) => posted.push(message);
   sidebar.postDesktopWorktreeOptions = vi.fn();
+  sidebar.refreshManagedWorktreeSettings = vi.fn();
   sidebar.reportTelemetry = vi.fn();
   sidebar.focused = { provider: "grok", client: { sessionId: "empty" }, priming: false, hasHistory: false };
-  sidebar.remoteClients = { active: () => sidebar.focused, cwd: () => "/project" };
+  sidebar.remoteClients = { active: () => sidebar.focused, cwd: () => "/project", isCurrent: () => true, ready: vi.fn() };
   sidebar.workspaceRoot = () => "/project";
+  sidebar.sessionCwd = () => "/project";
+  sidebar.authorizedSessionCwds = () => ["/project"];
   sidebar.captureRemoteRequester = () => requester;
   sidebar.sendRemoteRequester = vi.fn();
   return { sidebar, posted, values, config, update, requester };
 }
 
 describe("host setup completion", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([false, true])("advertises worktree availability for the desktop host only (cloud: %s)", (cloud) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud ? "1" : "0");
+    const { sidebar, values } = host();
+    const initial = sidebar.buildInitialStateMsg();
+    expect(initial.chatSetup).toEqual({ worktreesAvailable: !cloud, worktreesEnabled: false });
+    expect(initial.worktreesEnabled).toBe(cloud ? undefined : false);
+    expect(initial.capabilities.remoteChatDetailSettings).toBe(true);
+    values.set(CHAT_SETUP_KEY, "done");
+    expect(sidebar.buildInitialStateMsg().chatSetup).toBeUndefined();
+    expect(sidebar.buildInitialStateMsg().worktreesEnabled).toBe(cloud ? undefined : false);
+  });
   it("applies the chosen settings before the first send and declines a second answer", async () => {
     const { sidebar, posted, values, config, update } = host();
     sidebar.handleSend = vi.fn(async () => {
@@ -171,19 +192,71 @@ describe("host setup completion", () => {
     expect(sidebar.handleSend).toHaveBeenCalledOnce();
   });
 
-  it("keeps a remote's detail change in its browser and shares completion across surfaces", async () => {
+  it("enables worktrees and host detail from a bound remote, and acknowledges changed files to that browser", async () => {
     const { sidebar, posted, values, update, requester } = host();
     await sidebar.onAdmittedMessage({
       type: "completeChatSetup", reason: "done", purpose: "worktrees", detail: "everything",
-      purposeChanged: true, detailChanged: true,
+      purposeChanged: true, detailChanged: true, applyHostPreferences: true,
     }, "remote", "phone");
     expect(values.get(APP_PURPOSE_KEY)).toBe("coding");
-    expect(values.has("grok.managedWorktrees")).toBe(false);
-    expect(update).not.toHaveBeenCalled();
+    expect(values.get("grok.managedWorktrees")).toEqual({ enabled: true, branchPrefix: "afk/" });
+    expect(update.mock.calls).toEqual([["showThinking", true, "global"], ["expandCommandOutputs", true, "global"]]);
     expect(sidebar.sendRemoteRequester).toHaveBeenCalledOnce();
     expect(sidebar.sendRemoteRequester).toHaveBeenCalledWith(requester, {
       type: "chatSetupComplete", expandDiffCard: true,
     });
     expect(posted.at(-1)).toEqual({ type: "chatSetupComplete" });
+  });
+
+  it("keeps the legacy remote answer browser-only for detail", async () => {
+    const { sidebar, values, update, requester } = host();
+    await sidebar.onAdmittedMessage({
+      type: "completeChatSetup", reason: "done", purpose: "coding", detail: "everything",
+      purposeChanged: true, detailChanged: true,
+    }, "remote", "phone");
+    expect(values.get(APP_PURPOSE_KEY)).toBe("coding");
+    expect(update).not.toHaveBeenCalled();
+    expect(sidebar.sendRemoteRequester).toHaveBeenCalledWith(requester, { type: "chatSetupComplete", expandDiffCard: true });
+  });
+
+  it("keeps cloud worktrees off even if a remote submits that choice", async () => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
+    const { sidebar, values, update } = host();
+    await sidebar.onAdmittedMessage({
+      type: "completeChatSetup", reason: "done", purpose: "worktrees", detail: "everything",
+      purposeChanged: true, detailChanged: true, applyHostPreferences: true,
+    }, "remote", "phone");
+    expect(values.get(APP_PURPOSE_KEY)).toBe("coding");
+    expect(values.has("grok.managedWorktrees")).toBe(false);
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it("claims an unchosen send without writing preferences or reporting an answer", async () => {
+    const { sidebar, posted, values, update } = host();
+    await sidebar.onAdmittedMessage({ type: "completeChatSetup", ...unchanged, reason: "sent", skipped: true }, "remote", "phone");
+    expect([...values.keys()]).toEqual([CHAT_SETUP_KEY]);
+    expect(update).not.toHaveBeenCalled();
+    expect(sidebar.reportTelemetry).not.toHaveBeenCalled();
+    expect(sidebar.sendRemoteRequester).not.toHaveBeenCalled();
+    expect(posted).toEqual([{ type: "chatSetupComplete" }]);
+  });
+
+  it("admits remote Settings writes for the worktree switch and display preferences only", async () => {
+    const { sidebar, posted, values, config } = host();
+    values.set(APP_PURPOSE_KEY, "coding");
+    values.set("grok.managedWorktrees", { enabled: false, branchPrefix: "desk/" });
+    for (const message of [
+      { type: "setManagedWorktrees", key: "enabled", value: true },
+      { type: "setManagedWorktrees", key: "branchPrefix", value: "phone/" },
+      { type: "setShowThinking", value: true },
+      { type: "setExpandCommandOutputs", value: true },
+      { type: "setExpandDiffCard", value: true },
+    ]) sidebar.handleRemoteMessage("phone", message);
+    await vi.waitFor(() => expect(posted).toContainEqual({ type: "worktreesEnabled", value: true }));
+    expect(values.get("grok.managedWorktrees")).toEqual({ enabled: true, branchPrefix: "desk/" });
+    expect([...config]).toEqual([["showThinking", true], ["expandCommandOutputs", true]]);
+    sidebar.handleRemoteMessage("phone", { type: "setManagedWorktrees", key: "enabled", value: false });
+    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ type: "worktreesEnabled", value: false }));
+    expect(values.get("grok.managedWorktrees")).toEqual({ enabled: false, branchPrefix: "desk/" });
   });
 });

@@ -94,8 +94,9 @@ it. Three things are worth knowing:
 
 - **Cloud machines use project folders.** [Worktree chats](architecture.md#worktree-sessions)
   are available on linked devices using a computer host. Starting one from a
-  linked device requires the desktop app. Worktree settings remain on the
-  computer that owns the checkouts. `removeProjectFolder` is host-local.
+  linked device requires the desktop app. When the host advertises the switch,
+  linked devices can enable or disable worktrees. Checkout management, branch
+  naming and workspace trust are host-local. `removeProjectFolder` is host-local.
 - **`keep-awake.ts` never starts.** `shouldKeepAwake` returns false as soon as
   the host is a cloud one, so the OS wake lock is skipped rather than attempted.
   That is deliberate and not a failure: a wake lock cannot stop a hypervisor

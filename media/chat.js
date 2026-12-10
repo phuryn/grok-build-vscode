@@ -11631,36 +11631,36 @@
   }
 
   // The card has no effect on the transcript or its expansion controls.
-  function chatSetupPreview(expanded) {
+  function chatSetupPreview({ thinking, tools, files }) {
     const preview = document.createElement("div");
     preview.className = "chat-setup-preview";
     preview.setAttribute("aria-hidden", "true");
     const sample = document.createElement("div");
     sample.className = "chat-setup-sample";
     preview.appendChild(sample);
-    sample.innerHTML = (expanded ? `<div class="thinking-header">
-      <span class="thinking-icon">${ICON.brain}</span><span class="thinking-label">Thought for 1s</span>
+    sample.innerHTML = (thinking ? `<div class="thinking-header">
+      <span class="thinking-icon">${ICON.brain}</span><span class="thinking-label">${escapeHtml(l10n("Thought for {0}", "1s"))}</span>
       <span class="thinking-chevron">${ICON.chevronRight}</span></div>` : "") + `
-      <div class="tool-group${expanded ? " expanded" : ""}">
-        <div class="tool-group-header">${TOOL_ICON.terminal}<span>Edited 1 file, ran 1 command ·
+      <div class="tool-group${tools ? " expanded" : ""}">
+        <div class="tool-group-header">${TOOL_ICON.terminal}<span>${escapeHtml(l10n("Edited 1 file, ran 1 command"))} ·
           ${makeDiffStat(1, 1).outerHTML}</span><span class="tool-chevron">${ICON.chevronRight}</span></div>
-        ${expanded ? `<div class="tool-group-body">
-          <div class="chat-setup-preview-edit">Edit retries.ts</div>
+        ${tools ? `<div class="tool-group-body">
+          <div class="chat-setup-preview-edit">${escapeHtml(l10n("Edit {0}", "retries.ts"))}</div>
           <div class="tool-item-details"><div class="cmd-block">
             <div class="cmd-io"><span class="cmd-io-tag">IN</span><pre>npm test</pre></div>
-            <div class="cmd-io"><span class="cmd-io-tag">OUT</span><pre>9 tests passed</pre></div>
+            <div class="cmd-io"><span class="cmd-io-tag">OUT</span><pre>${escapeHtml(l10n("9 tests passed"))}</pre></div>
           </div></div></div>` : ""}
       </div>
-      <div class="chat-setup-preview-reply">Updated retries. 9 tests pass.</div>
-      <div class="turn-diff-summary${expanded ? " expanded" : ""}">
+      <div class="chat-setup-preview-reply">${escapeHtml(l10n("Updated retries. 9 tests pass."))}</div>
+      <div class="turn-diff-summary${files ? " expanded" : ""}">
         <div class="turn-diff-summary-header"><span class="turn-diff-summary-chevron">${ICON.chevronRight}</span>
-          <span class="turn-diff-summary-title">Changed 1 file</span> · ${makeDiffStat(1, 1).outerHTML}</div>
-        ${expanded ? `<div class="turn-diff-summary-list"><div class="turn-diff-file">
+          <span class="turn-diff-summary-title">${escapeHtml(l10n("Changed 1 file"))}</span> · ${makeDiffStat(1, 1).outerHTML}</div>
+        ${files ? `<div class="turn-diff-summary-list"><div class="turn-diff-file">
           <span class="turn-diff-file-status is-m"></span><span>retries.ts</span>${makeDiffStat(1, 1).outerHTML}
         </div></div>` : ""}
       </div>`;
-    if (expanded) {
-      sample.querySelector(".turn-diff-file-status").textContent = "M";
+    if (files) sample.querySelector(".turn-diff-file-status").textContent = "M";
+    if (tools) {
       const result = computeLineDiff("retries: 1,", "retries: 3,");
       sample.querySelector(".chat-setup-preview-edit").after(buildInlineDiffRegion([{ result }]));
     }
@@ -11672,21 +11672,35 @@
     chatSetupCard = null;
   }
 
+  function currentChatSetupChoices() {
+    return window.GrokWebviewHelpers.chatSetupPreselection({
+      appPurpose: state.appPurpose,
+      worktreesEnabled: state.managedWorktreeSettings?.enabled ?? chatSetupOffer.worktreesEnabled,
+      showThinking: state.showThinking, expandCommandOutputs: state.expandCommandOutputs, expandDiffCard: state.expandDiffCard,
+    });
+  }
+
   function finishChatSetup(reason) {
     if (!chatSetupCard || !chatSetupCard.isConnected) return;
-    const purpose = chatSetupCard.querySelector('input[name="chat-setup-purpose"]:checked').value;
+    const picked = chatSetupCard.querySelector('input[name="chat-setup-purpose"]:checked')?.value;
+    if (!picked && reason === "done") return;
+    // Older hosts can still record an unchosen send as an unchanged answer.
+    const currentPurpose = currentChatSetupChoices().purpose;
+    const purpose = picked ?? currentPurpose;
     const detail = purpose === "knowledge" ? undefined
       : chatSetupCard.querySelector('input[name="chat-setup-detail"]:checked').value;
     vscode.postMessage({
       type: "completeChatSetup", reason, purpose, detail,
-      purposeChanged: purpose !== chatSetupCard.dataset.purpose,
-      detailChanged: detail !== undefined && detail !== chatSetupCard.dataset.detail,
+      purposeChanged: !!picked && purpose !== currentPurpose,
+      detailChanged: !!picked && detail !== undefined && detail !== chatSetupCard.dataset.detail,
+      ...(!picked ? { skipped: true } : {}),
+      ...(picked && IS_REMOTE && state.hostCaps.remoteChatDetailSettings === true ? { applyHostPreferences: true } : {}),
     });
     chatSetupFinished = true;
     chatSetupOffer = null;
     renderWelcomeTip();
     if (reason === "done" && !IS_REMOTE) input.focus();
-    return purpose;
+    return picked;
   }
 
   function renderChatSetupCard() {
@@ -11702,21 +11716,20 @@
     }
     if (chatSetupCard) return true;
 
-    const { purpose, detail } = window.GrokWebviewHelpers.chatSetupPreselection({
-      ...chatSetupOffer, appPurpose: state.appPurpose, showThinking: state.showThinking,
-      expandCommandOutputs: state.expandCommandOutputs, expandDiffCard: state.expandDiffCard,
-    });
-    const worktreesEditable = !IS_REMOTE && chatSetupOffer.worktreesAvailable;
+    const { detail: hostDetail } = currentChatSetupChoices();
+    const worktreesAvailable = chatSetupOffer.worktreesAvailable
+      && (!IS_REMOTE || !!state.managedWorktreeSettings || chatSetupOffer.worktreesEnabled);
+    const canSetHostDetail = !IS_REMOTE || state.hostCaps.remoteChatDetailSettings === true;
+    const detail = canSetHostDetail ? hostDetail : state.expandDiffCard ? "everything" : "summary";
     const card = document.createElement("section");
     card.id = "chat-setup";
     card.className = "card chat-setup";
     card.setAttribute("aria-labelledby", "chat-setup-title");
-    card.dataset.purpose = purpose;
     card.dataset.detail = detail;
 
-    function option(group, value, title, description, selected, disabled = false) {
+    function option(group, value, title, description, selected = false) {
       return `<div class="question-option">
-        <label><input type="radio" name="chat-setup-${group}" value="${value}" ${selected ? "checked" : ""} ${disabled ? "disabled" : ""}
+        <label><input type="radio" name="chat-setup-${group}" value="${value}" ${selected ? "checked" : ""}
           aria-labelledby="chat-setup-${value}" aria-describedby="chat-setup-${value}-desc">
           <span><span class="question-option-label" id="chat-setup-${value}">${escapeHtml(title)}</span>
             <span class="question-option-desc" id="chat-setup-${value}-desc">${escapeHtml(description)}</span></span>
@@ -11727,32 +11740,38 @@
       <fieldset class="chat-setup-purpose question-block">
         <legend class="question-text" id="chat-setup-title">${escapeHtml(l10n("How will you use AFK Pilot?"))}</legend>
         <div class="question-options">
-          ${option("purpose", "knowledge", l10n("Knowledge work"), l10n("Writing, research and documents. Plain answers."), purpose === "knowledge")}
-          ${option("purpose", "coding", l10n("Coding"), l10n("The agent edits files and runs commands in this project."), purpose === "coding")}
-          ${option("purpose", "worktrees", l10n("Coding with worktrees"), l10n("Each chat can get its own copy of the project."),
-            purpose === "worktrees", !worktreesEditable && !chatSetupOffer.worktreesEnabled)}
+          ${option("purpose", "knowledge", l10n("Knowledge work"), l10n("Writing, research and documents. Plain answers."))}
+          ${option("purpose", "coding", l10n("Coding"), l10n("The agent edits files and runs commands in this project."))}
+          ${worktreesAvailable ? option("purpose", "worktrees", l10n("Coding with worktrees"), l10n("Each chat can get its own copy of the project.")) : ""}
         </div>
       </fieldset>
-      <fieldset class="chat-setup-detail question-block" ${purpose === "knowledge" ? "hidden" : ""}>
+      <fieldset class="chat-setup-detail question-block" hidden>
         <legend class="question-text">${escapeHtml(l10n("How much detail?"))}</legend>
         <div class="question-options">
-          ${option("detail", "summary", l10n("Summary"), l10n("One line per step."), detail === "summary")}
-          ${option("detail", "everything", l10n("Everything"), l10n("Thinking, tool output, changed files."), detail === "everything")}
+          ${option("detail", "summary", l10n("Summary"), canSetHostDetail ? l10n("One line per step.") : l10n("Keep changed files collapsed."), detail === "summary")}
+          ${option("detail", "everything", canSetHostDetail ? l10n("Everything") : l10n("Changed files"),
+            canSetHostDetail ? l10n("Thinking, tool output, changed files.") : l10n("Show the list of changed files."), detail === "everything")}
         </div>
       </fieldset>
-      ${IS_REMOTE ? `<p class="chat-setup-remote-note question-option-desc">${escapeHtml(l10n("Worktrees, thinking and tool output follow the computer’s settings. Changed files use this browser’s choice."))}</p>` : ""}
       <div class="chat-setup-footer">
-        <span class="question-option-desc">${escapeHtml(l10n("Sending a message keeps these. Change them any time in Settings."))}</span>
-        <button class="onb-action chat-setup-done" type="button">${escapeHtml(l10n("Done"))}</button>
+        <span class="question-option-desc">${escapeHtml(l10n("Change your preferences anytime in Settings."))}</span>
+        <button class="onb-action chat-setup-done" type="button" disabled>${escapeHtml(l10n("Done"))}</button>
       </div>`;
     const detailOptions = card.querySelectorAll(".chat-setup-detail .question-option");
-    detailOptions[0].appendChild(chatSetupPreview(false));
-    detailOptions[1].appendChild(chatSetupPreview(true));
+    for (const [index, expanded] of [false, true].entries()) {
+      detailOptions[index].appendChild(chatSetupPreview({
+        thinking: canSetHostDetail ? expanded : state.showThinking,
+        tools: canSetHostDetail ? expanded : state.expandCommandOutputs,
+        files: expanded,
+      }));
+    }
+    const done = card.querySelector(".chat-setup-done");
     card.querySelector(".chat-setup-purpose").addEventListener("change", (event) => {
       card.querySelector(".chat-setup-detail").hidden = event.target.value === "knowledge";
+      done.disabled = false;
     });
-    card.querySelector("button").onclick = () => finishChatSetup("done");
-    welcome.appendChild(card);
+    done.onclick = () => finishChatSetup("done");
+    welcome.insertBefore(card, $("welcome-e2e-notice"));
     chatSetupCard = card;
     return true;
   }
@@ -23273,7 +23292,7 @@ ${fullText}`
   ]);
 
   const SETTINGS_LIVE_MSGS = new Set([
-    "managedWorktreeSettings",
+    "managedWorktreeSettings", "worktreesEnabled",
     "museSettings",
     "autoCompactSettings",
     "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "expandCommandOutputs",
@@ -23411,6 +23430,8 @@ ${fullText}`
         ensureRemoteFilesBrowser();
         if (typeof msg.showThinking === "boolean") state.showThinking = msg.showThinking;
         if (typeof msg.expandCommandOutputs === "boolean") state.expandCommandOutputs = msg.expandCommandOutputs;
+        if (IS_REMOTE) state.managedWorktreeSettings = typeof msg.worktreesEnabled === "boolean"
+          ? { enabled: msg.worktreesEnabled } : undefined;
         if (typeof msg.steerByDefault === "boolean") state.steerByDefault = msg.steerByDefault;
         // A remote ignores the desk's value and keeps its own: the frame is
         // suppressed on the way out, but initialState is mirrored wholesale.
@@ -23877,6 +23898,11 @@ ${fullText}`
         break;
       case "managedWorktreeSettings":
         if (!IS_REMOTE) state.managedWorktreeSettings = msg;
+        break;
+      case "worktreesEnabled":
+        if (IS_REMOTE && state.managedWorktreeSettings && typeof msg.value === "boolean") {
+          state.managedWorktreeSettings = { enabled: msg.value };
+        }
         break;
       case "desktopWorktreeState":
         handleDesktopWorktree(msg);

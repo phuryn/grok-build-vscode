@@ -330,7 +330,7 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // first send uses desktopWorktree instead, on its own bound composer.
   newWorktreeSession: "host-local",
   listManagedWorktrees: "host-local",
-  setManagedWorktrees: "host-local",
+  setManagedWorktrees: "propose", // The handler accepts only the enabled switch from a remote.
   removeManagedWorktree: "host-local",
   openWorktreeTrust: "host-local",
   desktopWorktree: "propose",
@@ -521,10 +521,9 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   remoteVoiceStart: "propose",
   remoteVoiceChunk: "propose",
   remoteVoiceStop: "propose",
-  // these write the HOST user's global config — a remote should get a
-  // per-connection view pref instead (not built yet), so they stay host-local
-  setShowThinking: "host-local",
-  setExpandCommandOutputs: "host-local",
+  // Thinking and tool detail are shared host preferences.
+  setShowThinking: "propose",
+  setExpandCommandOutputs: "propose",
   setSteerByDefault: "host-local",
   setPromptNav: "host-local",
   setAutoCompact: "full",
@@ -801,6 +800,7 @@ const TIER_RANK: Record<RemoteTier, number> = { "read-only": 0, propose: 1, full
  */
 const CLOUD_DISPOSITION: Partial<Record<WebviewMsg["type"], InboundDisposition>> = {
   desktopWorktree: "host-local",
+  setManagedWorktrees: "host-local",
   cloudHostUpdate: "full",
   logout: "full",
   githubSignOut: "full",
@@ -1075,6 +1075,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   showThinking: "mirror",
   appPurpose: "mirror",
   chatSetupComplete: "mirror",
+  worktreesEnabled: "mirror",
   managedWorktreeSettings: "host-local",
   desktopWorktreeState: "mirror",
   fontScale: "mirror",
@@ -1257,6 +1258,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   showThinking: "none",
   appPurpose: "none",
   chatSetupComplete: "none",
+  worktreesEnabled: "none",
   managedWorktreeSettings: "none",
   desktopWorktreeState: "scope",
   fontScale: "none",

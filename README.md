@@ -83,9 +83,9 @@ Details, build-from-source, and signing notes: **[docs/desktop.md](docs/desktop.
 
 Open **Settings** from **+** in VS Code, or the rail gear in Desktop and on your phone.
 
-On the first empty chat with a connected agent, AFK Pilot asks how you want to use it. Pick **Knowledge work**, **Coding**, or **Coding with worktrees**, then choose **Summary** or **Everything** for coding turns. **Done** or your first message saves the choices for that computer. New installs start with Coding and Summary. Existing installs start from their current settings.
+On the first empty chat with a connected agent, AFK Pilot asks how you want to use it. Pick **Knowledge work**, **Coding**, or, where available, **Coding with worktrees**. The detail choices appear after you choose a coding purpose. Press **Done** or send a message to save your choices. Sending a message without choosing a purpose skips setup and keeps your preferences.
 
-On a phone or in a browser, the changed-files choice applies in that browser. Worktrees, thinking and tool output follow the computer’s settings.
+On a phone or in a browser connected to a supported host, you can change the worktrees switch, thinking traces and tool details in **Settings**. The changed-files preference applies in that browser. Cloud machines use project folders and offer **Knowledge work** and **Coding** during setup.
 
 1. **Open** AFK Pilot — in VS Code: `Ctrl/Cmd+;` (Secondary Side Bar by default); in Desktop: launch the app and add a project folder.
 2. **Type a prompt** and press **Enter**; the agent's answer streams in. Want its reasoning inline? Turn on **Show thinking traces** in Settings; **Show turn duration** adds how long each reply took.

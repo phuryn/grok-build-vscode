@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
 
 const offer = { worktreesEnabled: false, worktreesAvailable: true };
+const remotePrefs = { capabilities: { remoteChatDetailSettings: true }, worktreesEnabled: false };
 const initial = {
   type: "initialState", appPurpose: "coding", chatSetup: offer, capabilities: {},
   showThinking: false, expandCommandOutputs: false, expandDiffCard: false,
@@ -26,7 +27,14 @@ describe("first-chat setup", () => {
     dispatch(h.window, initial);
     expect(card(h)).toBeNull();
     connected(h, { showThinking: true });
-    expect(radio(h, "coding").checked).toBe(true);
+    expect(card(h)!.querySelector('input[name="chat-setup-purpose"]:checked')).toBeNull();
+    expect(detail(h).hidden).toBe(true);
+    expect(card(h)!.querySelector("button")!.disabled).toBe(true);
+    expect(card(h)!.querySelector(".chat-setup-footer span")!.textContent).toBe("Change your preferences anytime in Settings.");
+    submit(h);
+    expect(answer(h)).toBeUndefined();
+    radio(h, "coding").click();
+    expect(card(h)!.querySelector("button")!.disabled).toBe(false);
     expect(radio(h, "summary").checked).toBe(true);
     expect(detail(h).hidden).toBe(false);
     expect(card(h)!.querySelectorAll(".chat-setup-preview")).toHaveLength(2);
@@ -41,10 +49,10 @@ describe("first-chat setup", () => {
     expect(h.doc.getElementById("welcome-tip")).toBeTruthy();
   });
 
-  it("shows a returning Knowledge work user's purpose, and hides detail when they choose it again", () => {
+  it("starts unselected for a Knowledge work user and hides detail when they choose Knowledge work", () => {
     const h = bootWebview();
     connected(h, { appPurpose: "knowledge", showThinking: true, expandCommandOutputs: true, expandDiffCard: true });
-    expect(radio(h, "knowledge").checked).toBe(true);
+    expect(radio(h, "knowledge").checked).toBe(false);
     expect(detail(h).hidden).toBe(true);
     radio(h, "coding").click();
     expect(detail(h).hidden).toBe(false);
@@ -56,6 +64,19 @@ describe("first-chat setup", () => {
     expect(answer(h)).toMatchObject({
       reason: "done", purpose: "knowledge", detail: undefined, purposeChanged: false, detailChanged: false,
     });
+  });
+
+  it("dismisses setup on an unchosen send with a backwards-compatible, unchanged answer", () => {
+    const h = bootWebview({ remote: true });
+    connected(h, { showThinking: true });
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "Hello";
+    click(h.window, h.doc.getElementById("send-btn")!);
+    expect(h.posted.filter((m) => m.type === "send" || m.type === "completeChatSetup")).toEqual([
+      { type: "completeChatSetup", reason: "sent", purpose: "coding", detail: "summary", purposeChanged: false, detailChanged: false, skipped: true },
+      expect.objectContaining({ type: "send", text: "Hello" }),
+    ]);
+    expect(card(h)).toBeNull();
   });
 
   it("saves changed purpose and detail on send before posting the prompt", () => {
@@ -98,16 +119,51 @@ describe("first-chat setup", () => {
 
   it("uses the phone's own diff preference and saves it only on a host acknowledgement", () => {
     const h = bootWebview({ remote: true });
-    connected(h, { showThinking: true, expandCommandOutputs: true, expandDiffCard: true });
+    connected(h, { ...remotePrefs, showThinking: true, expandCommandOutputs: true, expandDiffCard: true });
     expect(radio(h, "summary").checked).toBe(true);
-    expect(radio(h, "worktrees").disabled).toBe(true);
+    expect(radio(h, "worktrees").disabled).toBe(false);
+    radio(h, "worktrees").click();
+    expect(detail(h).hidden).toBe(false);
     radio(h, "everything").click();
     submit(h);
-    expect(answer(h)).toMatchObject({ purpose: "coding", detail: "everything", detailChanged: true });
+    expect(answer(h)).toMatchObject({ purpose: "worktrees", purposeChanged: true, detail: "everything", detailChanged: true });
     expect(h.window.localStorage.getItem("grok.remote.expandDiffCard")).toBeNull();
     dispatch(h.window, { type: "chatSetupComplete", expandDiffCard: true });
     expect(h.window.localStorage.getItem("grok.remote.expandDiffCard")).toBe("true");
     expect(h.posted.some((m) => m.type === "setExpandDiffCard")).toBe(false);
+  });
+
+  it.each([
+    ["cloud host", { capabilities: remotePrefs.capabilities, chatSetup: { worktreesAvailable: false, worktreesEnabled: true } }],
+    ["older host with worktrees off", { extVersion: "99.99.99" }],
+  ])("hides the worktrees purpose over a remote connection to %s", (_label, seed) => {
+    const h = bootWebview({ remote: true });
+    connected(h, seed);
+    expect(radio(h, "worktrees")).toBeNull();
+    expect(card(h)!.querySelector(".chat-setup-remote-note")).toBeNull();
+    radio(h, "coding").click();
+    radio(h, "everything").click();
+    submit(h);
+    expect(answer(h)).toMatchObject({ purpose: "coding", detail: "everything", detailChanged: true });
+  });
+
+  it("keeps already-enabled worktrees selectable on an older host", () => {
+    const h = bootWebview({ remote: true });
+    connected(h, { chatSetup: { worktreesAvailable: true, worktreesEnabled: true } });
+    radio(h, "worktrees").click();
+    expect(detail(h).textContent).toContain("Show the list of changed files.");
+    submit(h);
+    expect(answer(h)).toMatchObject({ purpose: "worktrees", purposeChanged: false });
+    expect(answer(h)).not.toHaveProperty("applyHostPreferences");
+  });
+
+  it("compares a worktree choice with the live switch value", () => {
+    const h = bootWebview({ remote: true });
+    connected(h, { ...remotePrefs, worktreesEnabled: true, chatSetup: { ...offer, worktreesEnabled: true } });
+    dispatch(h.window, { type: "worktreesEnabled", value: false });
+    radio(h, "worktrees").click();
+    submit(h);
+    expect(answer(h)).toMatchObject({ purpose: "worktrees", purposeChanged: true });
   });
 
   it("stays out of a restored transcript and appears on the next empty chat", () => {

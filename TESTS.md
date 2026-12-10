@@ -137,12 +137,14 @@ The goal of layers (1)+(2) is to make the protocol surface and UI logic regressi
 
 ### First-chat setup
 
-`test/chat-setup.test.ts` covers installation defaults, mixed detail settings,
-the shared disk claim, and the host's Settings and send dispatch with an
-in-memory configuration. `test/chat-setup.dom.test.ts` drives the shipped
-renderer with host frames, including a remote that receives no offer.
-`test/settings-surface.dom.test.ts` exercises the General Settings controls
-for purpose and all three detail switches.
+`test/chat-setup.test.ts` covers the disk claim, unchanged preferences on an
+unchosen send, and the host's setup and Settings dispatch with in-memory
+configuration. `test/chat-setup.dom.test.ts` drives the shipped renderer
+through purpose and detail selection, including the cloud and older-host paths.
+`test/settings-surface.dom.test.ts` exercises the Settings overlays and the
+separate IDE Settings surface. `test/remote-policy.test.ts` covers the remote
+tiers and the worktree data that stays on the host. The desktop screen harness
+checks the unselected and selected card in Electron.
 
 ### `test/acp-dispatch.test.ts` — protocol primitives (86 tests)
 
