@@ -14,6 +14,7 @@ import { RemoteClientState } from "../src/remote-client-state";
 import { GitRunGate } from "../src/git-run";
 import { publishWorktreeWindowHandoff, takeWorktreeWindowHandoff } from "../src/worktree-window-handoff";
 import { transformHostMsgForRemote } from "../src/remote-policy";
+import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
 
 const scratch: string[] = [];
 afterEach(async () => {
@@ -81,7 +82,77 @@ function linkPhone(sidebar: any, source: Session, project: string) {
 }
 
 describe("phone worktree journeys", () => {
-  it("keeps Files and Git on the registered checkout and returns both to the project on an ordinary chat", async () => {
+  it("creates, sends, lists and removes a real checkout through cloud remote ingress", async () => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
+    const { sidebar, source, project } = await desktop();
+    const { clients, frames } = linkPhone(sidebar, source, project);
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Worktree Test",
+      "-c", "user.email=worktree-test@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+    const foreign = path.join(path.dirname(project), "another project");
+    await fs.mkdir(foreign);
+    for (const root of [project, foreign]) {
+      git(root, "init", "-qb", "main");
+      git(root, "commit", "--allow-empty", "-qm", "Fixture");
+    }
+    const manager = new ManagedWorktrees(path.join(path.dirname(project), "managed"));
+    sidebar.managedWorktrees = manager;
+    sidebar.openWorkspaceFolders = () => [project, foreign];
+    sidebar.localRepoCatalogEntries = () => [project, foreign].map(cwd => ({ cwd, available: true }));
+    delete sidebar.remoteTargetableCwd;
+    sidebar.focusRemoteSession = (clientId: string, session: Session) => clients.setActive(clientId, session);
+    sidebar.disposeSession = async (session: Session) => { sidebar.pool.delete(session); };
+    const foreignCheckout = await manager.create(foreign, "Private task");
+    const send = (msg: WebviewMsg) => sidebar.handleRemoteMessage("phone", msg);
+    send({ type: "desktopWorktree", sessionId: "source", action: "where", where: "worktree" });
+    await vi.waitFor(() => expect(frames.at(-1)).toMatchObject({ remoteOptions: true, canChoose: true, where: "worktree" }));
+    send({ type: "desktopWorktree", sessionId: "source", action: "send", text: "Phone task" });
+    await vi.waitFor(() => expect(sidebar.handleSend).toHaveBeenCalledOnce(), { timeout: 15_000 });
+    const target = clients.active("phone")!;
+    const { managedId: id, path: cwd } = target.worktree!;
+    expect(id).toBeTruthy();
+    expect(sidebar.handleSend.mock.calls[0].slice(0, 4)).toEqual(["Phone task", false, target, "remote"]);
+    expect(git(cwd, "branch", "--show-current")).toBe("try/phone-task");
+
+    let requestId = 0;
+    const settings = async (remove?: string) => {
+      const request = ++requestId;
+      send(remove ? { type: "removeManagedWorktree", id: remove, requestId: request, confirmed: true }
+        : { type: "listManagedWorktrees", requestId: request });
+      return vi.waitFor(() => {
+        const reply = frames.find((frame) => frame.type === "remoteManagedWorktreeList" && frame.requestId === request);
+        expect(reply).toBeDefined();
+        return reply;
+      }, { timeout: 15_000 });
+    };
+    const entry = { id, project: "project", branch: "try/phone-task", hasChanges: false };
+    expect(await settings()).toEqual({ type: "remoteManagedWorktreeList", requestId: 1, entries: [entry] });
+    expect(await settings(foreignCheckout.id)).toMatchObject({ entries: [entry], error: "remove-failed" });
+    expect(await manager.hasCheckout(foreignCheckout.id, foreignCheckout.cwd)).toBe(true);
+    expect(await settings(id)).toMatchObject({ entries: [entry], error: "in-use" });
+    clients.setActive("phone", source);
+    target.status = "working";
+    expect(await settings(id)).toMatchObject({ entries: [entry], error: "in-use" });
+    target.status = "idle";
+
+    // Both listing and deletion must see untracked data even when the repo's
+    // Git configuration hides those files from ordinary status.
+    git(project, "config", "status.showUntrackedFiles", "no");
+    const notes = path.join(cwd, "local-notes.txt");
+    await fs.writeFile(notes, "Do not discard");
+    expect(await settings()).toMatchObject({ entries: [{ ...entry, hasChanges: true }] });
+    send({ type: "removeManagedWorktree", id: id!, requestId: 99 });
+    expect(await settings(id)).toMatchObject({ entries: [{ ...entry, hasChanges: true }], error: "has-changes" });
+    expect(await fs.readFile(notes, "utf8")).toBe("Do not discard");
+    expect(frames).not.toContainEqual(expect.objectContaining({ requestId: 99 }));
+    await fs.unlink(notes);
+    clients.deleteActiveValue(source);
+    expect(await settings(id)).toMatchObject({ entries: [] });
+    expect(await manager.hasCheckout(id!, cwd)).toBe(false);
+    expect(git(project, "branch", "--list", "try/phone-task")).toBe("try/phone-task");
+  }, 90_000); // Real Git init, checkout, status, removal and branch verification.
+
+  it.each(["desk", "cloud"])("keeps Files and Git on the registered checkout on a %s host", async (host) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, host === "cloud" ? "1" : "0");
     const { sidebar, source, project } = await desktop();
     const { clients, send } = linkPhone(sidebar, source, project);
     const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
@@ -131,7 +202,8 @@ describe("phone worktree journeys", () => {
     expect(await send({ type: "gitFileDiff", cwd: project, path: relPath })).toMatchObject({ ok: true, patch: expect.stringContaining("+keep this project edit") });
   }, 90_000); // a real-git journey: init, worktree, edit, branch, commit, revert, diff
 
-  it("starts in the phone's bound checkout and leaves the desk on its original session", async () => {
+  it.each(["desk", "cloud"])("starts in the phone's bound checkout on a %s host", async (host) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, host === "cloud" ? "1" : "0");
     const { sidebar, source, project, cwd } = await desktop();
     const { clients, frames, send } = linkPhone(sidebar, source, project);
     sidebar.editorDrafts = new Map([[source, { text: "Desk draft" }]]);
@@ -147,7 +219,8 @@ describe("phone worktree journeys", () => {
     expect(frames).toContainEqual({ type: "desktopWorktreeState", sessionId: "source", state: "done", sent: true });
   });
 
-  it("offers the missing-folder recovery and recreates the recorded checkout for the phone", async () => {
+  it.each(["desk", "cloud"])("offers missing-folder recovery and recreates the checkout on a %s host", async (host) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, host === "cloud" ? "1" : "0");
     const { sidebar, source, project, cwd, worktree, data } = await desktop();
     const { clients, frames, send } = linkPhone(sidebar, source, project);
     sidebar.managedWorktrees.recordSync = () => worktree;
@@ -185,7 +258,9 @@ describe("phone worktree journeys", () => {
 });
 
 describe("desktop managed worktree routing", () => {
-  it.each(["local", "remote"] as const)("finishes a %s first send in the checkout after opening another chat", async (origin) => {
+  it.each([["local", false], ["remote", false], ["remote", true]] as const)(
+    "finishes a %s first send after opening another chat (cloud: %s)", async (origin, cloud) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud ? "1" : "0");
     const { sidebar, source, project, cwd, worktree } = await desktop();
     const phone = origin === "remote" ? linkPhone(sidebar, source, project) : undefined;
     const other = new Session();
@@ -241,7 +316,8 @@ describe("desktop managed worktree routing", () => {
     expect(sidebar.focusRemoteSession).not.toHaveBeenCalled();
   });
 
-  it("uses the managed Where choice for the Grok command and creates only on first send", async () => {
+  it.each(["desk", "cloud"])("uses the Where choice for the command on a %s host and creates only on first send", async (host) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, host === "cloud" ? "1" : "0");
     const { sidebar, source, messages } = await desktop();
     const createWorktree = vi.fn();
     source.client = { sessionId: "source", createWorktree } as unknown as Session["client"];

@@ -1790,7 +1790,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 .welcome[hidden] { display: none; }
 @media (max-width: 600px) {
   .welcome:has(> .chat-setup) { padding-block-start: var(--pad); }
-  .welcome:has(> .chat-setup) :is(.welcome-mark, .welcome-byline) { display: none; }
+  .welcome:has(> .chat-setup) .welcome-byline { display: none; }
   .welcome:has(> .chat-setup) #welcome-version { margin-block: 0; }
 }
 .card.chat-setup {

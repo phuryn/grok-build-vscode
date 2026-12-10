@@ -165,6 +165,7 @@
     "chatSetupComplete",
     "worktreesEnabled",
     "managedWorktreeSettings",
+    "remoteManagedWorktreeList",
     "desktopWorktreeState",
     "museSettings",
     "cloudHostUpdateState",

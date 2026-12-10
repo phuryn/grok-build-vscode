@@ -216,14 +216,66 @@ describe("managed worktree settings", () => {
     surface.dispose();
   });
 
-  it("does not request or expose worktree settings from a remote", () => {
+  it("keeps the previous Settings behaviour when the host never offers remote management", () => {
     const h = bootWebview({ remote: true });
     seedChat(h);
     dispatch(h.window, { ...on, workspaceTrust: "available" });
     openSettings(h);
     expect(h.doc.querySelector(selector("worktreesEnabled"))).toBeNull();
     expect(h.doc.querySelector(selector("worktreeTrust"))).toBeNull();
-    expect(h.posted).not.toContainEqual({ type: "listManagedWorktrees" });
+    expect(h.posted.some((m) => m.type === "listManagedWorktrees")).toBe(false);
+    seedChat(h, { worktreesEnabled: true });
+    expect(h.doc.querySelector(selector("worktreesEnabled"))).toBeTruthy();
+    expect(h.doc.querySelector(selector("managedWorktreeList"))).toBeNull();
+    expect(h.posted.some((m) => m.type === "listManagedWorktrees")).toBe(false);
+  });
+
+  it("lists the selected cloud project, confirms in Settings, and displays the refusal", async () => {
+    const h = bootWebview({ remote: true, beforeScripts(w) { (w as any).grokCloudHost = true; } });
+    const project = "/home/sprite/AFK Pilot";
+    const other = "/home/sprite/Another project";
+    seedChat(h, { worktreesEnabled: true, capabilities: { remoteWorktreeManagement: true } });
+    const repos = (selectedCwd: string) => dispatch(h.window, { type: "repos", selectedCwd, activeCwd: selectedCwd,
+      entries: [project, other].map(cwd => ({ cwd, label: cwd.split("/").at(-1), available: true })) });
+    repos(project);
+    openSettings(h);
+    const request = h.posted.findLast((m) => m.type === "listManagedWorktrees")!;
+    expect(request).toEqual({ type: "listManagedWorktrees", requestId: expect.any(Number) });
+    const entry = { id, project: "AFK Pilot", branch: "afk/task", hasChanges: true };
+    const frame = { type: "remoteManagedWorktreeList", requestId: request.requestId, entries: [entry] };
+    dispatch(h.window, frame);
+    const row = () => h.doc.querySelector(selector("managedWorktree-" + id));
+    expect(row()?.textContent).toContain("AFK Pilot · Uncommitted changes");
+    for (const local of ["worktreeBranchPrefix", "worktreeCopyFiles", "worktreeTrust"]) {
+      expect(h.doc.querySelector(selector(local))).toBeNull();
+    }
+
+    click(h.window, row()!.querySelector("button")!);
+    expect(h.doc.querySelector(".confirm-title")?.textContent).toBe("Remove afk/task?");
+    expect(h.doc.querySelector(".confirm-body")?.textContent).toContain("Ignored files in this folder will be deleted.");
+    click(h.window, h.doc.querySelector(".confirm-actions .confirm-btn")!);
+    await Promise.resolve();
+    expect(h.posted.some((m) => m.type === "removeManagedWorktree")).toBe(false);
+    click(h.window, row()!.querySelector("button")!);
+    click(h.window, h.doc.querySelector(".confirm-danger")!);
+    await Promise.resolve();
+    const remove = h.posted.findLast((m) => m.type === "removeManagedWorktree")!;
+    expect(remove).toEqual({ type: "removeManagedWorktree", id, confirmed: true, requestId: expect.any(Number) });
+    dispatch(h.window, { ...frame, requestId: remove.requestId, error: "has-changes" });
+    expect(h.doc.querySelector(selector("managedWorktreeList"))?.textContent).toContain("Commit or move the uncommitted changes");
+    expect(row()).toBeTruthy();
+
+    click(h.window, row()!.querySelector("button")!);
+    repos(other);
+    click(h.window, h.doc.querySelector(".confirm-danger")!);
+    await Promise.resolve();
+    expect(h.posted.filter((m) => m.type === "removeManagedWorktree")).toHaveLength(1);
+    dispatch(h.window, frame);
+    expect(row()).toBeNull();
+    const next = h.posted.findLast((m) => m.type === "listManagedWorktrees")!;
+    expect(next.requestId).not.toBe(request.requestId);
+    dispatch(h.window, { type: "remoteManagedWorktreeList", requestId: next.requestId, entries: [] });
+    expect(h.doc.querySelector(selector("managedWorktreeList"))?.textContent).toContain("No worktrees");
   });
 });
 

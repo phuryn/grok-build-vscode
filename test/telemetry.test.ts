@@ -651,7 +651,7 @@ function makeTelemetrySidebar(cwd = "/repo"): any {
   instance.connectedConnectorStore = vi.fn(() => ({}));
   const saved = new Map<string, unknown>([["grok.installId", "already-installed"]]);
   instance.state = {
-    get: vi.fn((key: string) => saved.get(key)),
+    get: vi.fn((key: string, fallback?: unknown) => saved.get(key) ?? fallback),
     getOrCreate: vi.fn((key: string, create: () => unknown) => {
       if (!saved.has(key)) saved.set(key, create());
       return saved.get(key);

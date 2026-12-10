@@ -2,6 +2,7 @@ import { isInternalProvider } from "./acp-backend";
 import { isAgentMessageId } from "./agent-tools";
 import { isModelPinId } from "./model-pins";
 import { isModeId } from "./mode-prefs";
+import { isManagedWorktreeId } from "./managed-worktrees";
 import { isPastedText, isPasteTextId } from "./chips";
 import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
 // Extension <-> relay wire contract (Phase 1, topology B — the extension dials
@@ -284,6 +285,13 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       return isModeId(value.modeId) ? { type: "setMode", modeId: value.modeId } : null;
     case "cloudHostUpdate":
       return Object.keys(value).length === 1 ? { type: "cloudHostUpdate" } : null;
+    case "listManagedWorktrees":
+      return typeof value.requestId === "number" && Number.isSafeInteger(value.requestId)
+        ? { type: "listManagedWorktrees", requestId: value.requestId } : null;
+    case "removeManagedWorktree":
+      return typeof value.requestId === "number" && Number.isSafeInteger(value.requestId)
+        && isManagedWorktreeId(value.id) && value.confirmed === true
+        ? { type: "removeManagedWorktree", requestId: value.requestId, id: value.id, confirmed: true } : null;
     case "connectMcpConnector":
       if (typeof value.id !== "string" || (value.key !== undefined && typeof value.key !== "string")
         || (value.readOnly !== undefined && typeof value.readOnly !== "boolean")) return null;

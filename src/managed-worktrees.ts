@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { runGit, type GitExecResult } from "./git-run";
+import { parseGitStatusPorcelain2 } from "./git-status";
 import { pathIsInside, pathsEqual } from "./worktree";
 
 export const DEFAULT_WORKTREE_PREFIX = "afk/";
@@ -43,6 +44,11 @@ export interface ManagedWorktreeSummary {
   project: string;
   branch: string;
   sizeBytes: number | null;
+  hasChanges?: boolean | null;
+}
+
+export class WorktreeRemovalError extends Error {
+  constructor(readonly reason: "has-changes" | "in-use", message: string) { super(message); }
 }
 
 type Progress = "preparing" | "checkingOut" | "copyingFiles";
@@ -161,6 +167,7 @@ async function worktreeSize(root: string): Promise<number> {
 /** Git operations and the on-disk ownership records shared by the two desk hosts. */
 export class ManagedWorktrees {
   private readonly busy = new Set<string>();
+  private readonly removing = new Set<string>();
 
   constructor(private readonly root: string, private readonly git = runGit) {}
 
@@ -286,7 +293,7 @@ export class ManagedWorktrees {
     return repo.sourceRepo;
   }
 
-  async list(): Promise<ManagedWorktreeSummary[]> {
+  async list(sourceRepo?: string): Promise<ManagedWorktreeSummary[]> {
     let ids: string[];
     try { ids = await fs.readdir(this.root); }
     catch (error) {
@@ -296,9 +303,17 @@ export class ManagedWorktrees {
     const entries: ManagedWorktreeSummary[] = [];
     for (const id of ids) {
       const wt = await this.read(id);
-      if (!wt || !await this.ownsCheckout(wt)) continue;
-      const sizeBytes = await worktreeSize(wt.cwd).catch(() => null);
-      entries.push({ id, project: path.basename(wt.sourceRepo), branch: wt.branch, sizeBytes });
+      if (!wt || (sourceRepo && !pathsEqual(sourceRepo, wt.sourceRepo)) || !await this.ownsCheckout(wt)) continue;
+      const entry = { id, project: path.basename(wt.sourceRepo), branch: wt.branch };
+      if (sourceRepo) {
+        const status = await this.git(wt.cwd, ["-c", "core.fsmonitor=false", "status", "--porcelain=2",
+          "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=none"]);
+        const snapshot = status.ok ? parseGitStatusPorcelain2(status.stdout) : undefined;
+        entries.push({ ...entry, branch: snapshot?.headers.branch || wt.branch, sizeBytes: null,
+          hasChanges: snapshot ? snapshot.files.length > 0 : null });
+      } else {
+        entries.push({ ...entry, sizeBytes: await worktreeSize(wt.cwd).catch(() => null) });
+      }
     }
     return entries.sort((a, b) => a.project.localeCompare(b.project) || a.branch.localeCompare(b.branch));
   }
@@ -416,13 +431,35 @@ export class ManagedWorktrees {
     }
   }
 
-  async remove(id: string, inUse?: (cwd: string) => boolean | Promise<boolean>): Promise<void> {
+  isRemoving(cwd: string): boolean {
+    return [...this.removing].some(root => pathIsInside(cwd, root));
+  }
+
+  async remove(id: string, inUse?: (cwd: string) => boolean | Promise<boolean>, authorize?: (wt: ManagedWorktree) => boolean): Promise<void> {
     return this.withWorktree(id, async (wt) => {
-      if (!await this.ownsCheckout(wt)) throw new Error("This worktree is no longer available.");
+      const checkAccess = () => {
+        if ((authorize && !authorize(wt)) || !this.ownsCheckoutSync(wt)) throw new Error("This worktree is no longer available.");
+      };
+      checkAccess();
       const source = await this.checkedSource(wt);
-      if (await inUse?.(wt.cwd)) throw new Error("Close the conversation using this worktree before removing it.");
-      if (!await this.ownsCheckout(wt)) throw new Error("This worktree is no longer available.");
-      gitOutput(await this.git(source, ["worktree", "remove", "--", wt.cwd], { readOnly: false }));
+      this.removing.add(wt.cwd);
+      try {
+        checkAccess();
+        if (await inUse?.(wt.cwd)) {
+          throw new WorktreeRemovalError("in-use", "Close the conversation using this worktree before removing it.");
+        }
+        checkAccess();
+        // Git's non-forced remove inherits status.showUntrackedFiles. Pin it
+        // so a repo setting cannot make worktree removal discard untracked files.
+        const result = await this.git(source, ["-c", "status.showUntrackedFiles=all", "-c", "core.fsmonitor=false",
+          "worktree", "remove", "--", wt.cwd], { readOnly: false });
+        if (!result.ok && result.stderr.includes("contains modified or untracked files")) {
+          throw new WorktreeRemovalError("has-changes", result.stderr.trim());
+        }
+        gitOutput(result);
+      } finally {
+        this.removing.delete(wt.cwd);
+      }
     });
   }
 

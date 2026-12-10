@@ -161,16 +161,17 @@ function host() {
 describe("host setup completion", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each([false, true])("advertises worktree availability for the desktop host only (cloud: %s)", (cloud) => {
+  it.each([false, true])("advertises worktree availability on the desktop host (cloud: %s)", (cloud) => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud ? "1" : "0");
     const { sidebar, values } = host();
     const initial = sidebar.buildInitialStateMsg();
-    expect(initial.chatSetup).toEqual({ worktreesAvailable: !cloud, worktreesEnabled: false });
-    expect(initial.worktreesEnabled).toBe(cloud ? undefined : false);
+    expect(initial.chatSetup).toEqual({ worktreesAvailable: true, worktreesEnabled: false });
+    expect(initial.worktreesEnabled).toBe(false);
+    expect(initial.capabilities.remoteWorktreeManagement).toBe(true);
     expect(initial.capabilities.remoteChatDetailSettings).toBe(true);
     values.set(CHAT_SETUP_KEY, "done");
     expect(sidebar.buildInitialStateMsg().chatSetup).toBeUndefined();
-    expect(sidebar.buildInitialStateMsg().worktreesEnabled).toBe(cloud ? undefined : false);
+    expect(sidebar.buildInitialStateMsg().worktreesEnabled).toBe(false);
   });
   it("applies the chosen settings before the first send and declines a second answer", async () => {
     const { sidebar, posted, values, config, update } = host();
@@ -219,7 +220,7 @@ describe("host setup completion", () => {
     expect(sidebar.sendRemoteRequester).toHaveBeenCalledWith(requester, { type: "chatSetupComplete", expandDiffCard: true });
   });
 
-  it("keeps cloud worktrees off even if a remote submits that choice", async () => {
+  it("enables cloud worktrees when a remote chooses them in setup", async () => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
     const { sidebar, values, update } = host();
     await sidebar.onAdmittedMessage({
@@ -227,7 +228,7 @@ describe("host setup completion", () => {
       purposeChanged: true, detailChanged: true, applyHostPreferences: true,
     }, "remote", "phone");
     expect(values.get(APP_PURPOSE_KEY)).toBe("coding");
-    expect(values.has("grok.managedWorktrees")).toBe(false);
+    expect(values.get("grok.managedWorktrees")).toEqual({ enabled: true, branchPrefix: "afk/" });
     expect(update).toHaveBeenCalledTimes(2);
   });
 
@@ -241,7 +242,8 @@ describe("host setup completion", () => {
     expect(posted).toEqual([{ type: "chatSetupComplete" }]);
   });
 
-  it("admits remote Settings writes for the worktree switch and display preferences only", async () => {
+  it.each(["1", "0"])("admits remote Settings writes without exposing branch naming (cloud flag %s)", async (cloud) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud);
     const { sidebar, posted, values, config } = host();
     values.set(APP_PURPOSE_KEY, "coding");
     values.set("grok.managedWorktrees", { enabled: false, branchPrefix: "desk/" });

@@ -89,14 +89,16 @@ sessions, projects, file browse and edit, routines and permission prompts all
 behave exactly as they do on a desk, because none of them ever depended on who
 owned the machine.
 
-The capability policy is the exception, and `CLOUD_DISPOSITION` is the whole of
-it. Three things are worth knowing:
+The host advertises the controls available to linked clients. Cloud-only remote
+policy overrides live in `CLOUD_DISPOSITION`.
 
-- **Cloud machines use project folders.** [Worktree chats](architecture.md#worktree-sessions)
-  are available on linked devices using a computer host. Starting one from a
-  linked device requires the desktop app. When the host advertises the switch,
-  linked devices can enable or disable worktrees. Checkout management, branch
-  naming and workspace trust are host-local. `removeProjectFolder` is host-local.
+- **Worktree chats are available from the phone or browser.** Choose **Coding
+  with worktrees** in setup or enable **Worktrees** in Settings. A Git project's
+  new chat can then start in a worktree and use that checkout for Files and
+  Changes. Settings lists the selected project's managed worktrees and can
+  remove idle, clean checkouts while keeping their branches. Branch naming,
+  storage and workspace trust stay on the host. See [Worktree chats](architecture.md#worktree-sessions).
+  `removeProjectFolder` is host-local.
 - **`keep-awake.ts` never starts.** `shouldKeepAwake` returns false as soon as
   the host is a cloud one, so the OS wake lock is skipped rather than attempted.
   That is deliberate and not a failure: a wake lock cannot stop a hypervisor

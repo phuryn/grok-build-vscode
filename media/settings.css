@@ -823,6 +823,12 @@ body.settings-page .settings-surface {
   }
 }
 
+@media (pointer: coarse) {
+  .settings-row[data-id^="managedWorktree-"] .settings-action {
+    min-height: 44px;
+  }
+}
+
 @media (max-width: 520px) {
   .settings-nav-list { display: none; }
   .settings-nav-select.settings-select {

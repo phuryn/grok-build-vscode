@@ -329,9 +329,9 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // The command can open Settings or focus the desk composer. A remote's
   // first send uses desktopWorktree instead, on its own bound composer.
   newWorktreeSession: "host-local",
-  listManagedWorktrees: "host-local",
+  listManagedWorktrees: "view",
   setManagedWorktrees: "propose", // The handler accepts only the enabled switch from a remote.
-  removeManagedWorktree: "host-local",
+  removeManagedWorktree: "full",
   openWorktreeTrust: "host-local",
   desktopWorktree: "propose",
   applyWorktree: "host-local",
@@ -799,8 +799,6 @@ const TIER_RANK: Record<RemoteTier, number> = { "read-only": 0, propose: 1, full
  * has to be added deliberately. Everything not listed keeps its desk answer.
  */
 const CLOUD_DISPOSITION: Partial<Record<WebviewMsg["type"], InboundDisposition>> = {
-  desktopWorktree: "host-local",
-  setManagedWorktrees: "host-local",
   cloudHostUpdate: "full",
   logout: "full",
   githubSignOut: "full",
@@ -1077,6 +1075,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   chatSetupComplete: "mirror",
   worktreesEnabled: "mirror",
   managedWorktreeSettings: "host-local",
+  remoteManagedWorktreeList: "mirror",
   desktopWorktreeState: "mirror",
   fontScale: "mirror",
   telemetryEnabled: "mirror",
@@ -1260,6 +1259,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   chatSetupComplete: "none",
   worktreesEnabled: "none",
   managedWorktreeSettings: "none",
+  remoteManagedWorktreeList: "scope",
   desktopWorktreeState: "scope",
   fontScale: "none",
   telemetryEnabled: "none",
@@ -1701,6 +1701,15 @@ function inlineHistoryImageForRemote(image: HistoryImage, deps: MediaInlineDeps)
 /** The single outbound choke point: what (if anything) crosses to a remote for
  *  this HostMsg. Returns the message to send, or null to suppress. */
 export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): HostMsg | null {
+  if (msg.type === "remoteManagedWorktreeList") {
+    const { requestId, entries, error } = msg;
+    return {
+      type: msg.type,
+      requestId,
+      ...(entries && { entries: entries.map(({ id, project, branch, hasChanges }) => ({ id, project, branch, hasChanges })) }),
+      ...(error && { error }),
+    };
+  }
   if (msg.type === "desktopWorktreeState") {
     if (msg.state === "files") return null;
     if (msg.state === "options") {

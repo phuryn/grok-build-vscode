@@ -597,6 +597,20 @@
     return new Intl.NumberFormat(undefined, { style: "unit", unit: units[unit], maximumFractionDigits: 1 }).format(bytes);
   }
 
+  function worktreeListDescription(snapshot, env) {
+    const list = env?.isRemote ? snapshot.remoteManagedWorktreeList : snapshot.managedWorktreeSettings;
+    if (env?.isRemote) {
+      switch (list?.error) {
+        case "list-failed": return l10n("Could not list worktrees.");
+        case "remove-failed": return l10n("Could not remove the worktree.");
+        case "has-changes": return l10n("Commit or move the uncommitted changes before removing this worktree.");
+        case "in-use": return l10n("Close the conversation using this worktree before removing it.");
+      }
+    } else if (list?.error) return list.error;
+    if (!list?.entries) return l10n("Checking worktrees…");
+    return list.entries.length ? "" : l10n("No worktrees created by AFK Pilot.");
+  }
+
   const ROWS = [
     {
       id: "appPurpose",
@@ -872,11 +886,8 @@
       section: "coding",
       title: l10n("Existing worktrees"),
       kind: "status",
-      hostLocal: true,
-      visible: worktreesEnabled,
-      describe: (s) => s.managedWorktreeSettings.error
-        || (!s.managedWorktreeSettings.entries ? l10n("Checking worktrees…")
-          : s.managedWorktreeSettings.entries.length ? "" : l10n("No worktrees created by AFK Pilot.")),
+      visible: (s, env) => worktreesEnabled(s) && (!env?.isRemote || !!env.remoteWorktreeProject),
+      describe: worktreeListDescription,
     },
     {
       id: "voiceSendPhrase",
@@ -1810,14 +1821,18 @@
   function visibleRows(snapshot, env) {
     return ROWS.filter((row) => rowVisible(row, snapshot, env)).flatMap((row) => {
       if (row.id !== "managedWorktreeList") return [row];
-      return [row, ...(snapshot.managedWorktreeSettings.entries || []).map((entry) => ({
+      const list = env?.isRemote ? snapshot.remoteManagedWorktreeList : snapshot.managedWorktreeSettings;
+      return [row, ...(list?.entries || []).map((entry) => ({
         id: "managedWorktree-" + entry.id,
         category: row.category,
         section: row.section,
         kind: "action",
-        hostLocal: true,
         title: entry.branch,
-        description: l10n("{0} · {1}", entry.project, worktreeSizeLabel(entry.sizeBytes)),
+        description: env?.isRemote
+          ? entry.hasChanges === false ? entry.project : l10n("{0} · {1}", entry.project,
+              entry.hasChanges ? l10n("Uncommitted changes") : l10n("Change status unavailable"))
+          : l10n("{0} · {1}", entry.project, worktreeSizeLabel(entry.sizeBytes)),
+        enabled: () => !env?.isRemote || env.remoteWorktreeReady,
         actionLabel: l10n("Remove"),
         actionAriaLabel: l10n("Remove {0}", entry.branch),
         keepOpen: true,
@@ -3650,7 +3665,7 @@
     let providersChecked = false;
     let mcpChecked = false;
     let routinesChecked = false;
-    let worktreesRequested = false;
+    let worktreesRequested = "";
     let lastPaintedCategory = "";
     let lastPaintedQuery = "";
     const post = message => {
@@ -3936,13 +3951,13 @@
       maybeRefreshProviders();
       maybeRefreshMcp();
       maybeRefreshRoutines();
-      if (!env.isRemote && purposeOf(snapshot) === "coding") {
-        if (!worktreesRequested) {
-          worktreesRequested = true;
-          post({ type: "listManagedWorktrees" });
-        }
-      } else {
-        worktreesRequested = false;
+      const worktreeRequestKey = env.isRemote
+        ? env.remoteWorktreeReady && env.remoteWorktreeProject && worktreesEnabled(snapshot)
+          ? env.remoteWorktreeSettingsEpoch + ":" + env.remoteWorktreeProject : ""
+        : purposeOf(snapshot) === "coding" ? "local" : "";
+      if (worktreeRequestKey !== worktreesRequested) {
+        worktreesRequested = worktreeRequestKey;
+        if (worktreeRequestKey) post({ type: "listManagedWorktrees" });
       }
       const key = paintKey();
       if (key === lastPaintedKey && container.firstChild) {

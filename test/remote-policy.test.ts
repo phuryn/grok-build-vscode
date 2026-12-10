@@ -34,11 +34,12 @@ import { pathsEqual } from "../src/worktree";
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
-  it("admits bound worktree composer actions at propose on desk hosts and keeps the command local", () => {
+  it("admits bound worktree composer actions at propose on desktop and cloud hosts and keeps the command local", () => {
     expect(allowFromRemote("desktopWorktree", "read-only")).toBe(false);
     expect(allowFromRemote("desktopWorktree", "propose")).toBe(true);
     expect(allowFromRemote("desktopWorktree", "full")).toBe(true);
-    expect(allowFromRemote("desktopWorktree", "full", { isCloud: true })).toBe(false);
+    expect(allowFromRemote("desktopWorktree", "propose", { isCloud: true })).toBe(true);
+    expect(allowFromRemote("desktopWorktree", "read-only", { isCloud: true })).toBe(false);
     expect(remoteRequiresBoundSession("desktopWorktree")).toBe(true);
     for (const type of ["newWorktreeSession", "applyWorktree", "removeWorktree"] as const) {
       expect(allowFromRemote(type, "full")).toBe(false);
@@ -77,18 +78,14 @@ describe("remote-policy classification tables", () => {
       canChoose: false, canContinue: false, remoteOptions: true, remoteFileCwd: "/isolated",
     });
   });
-  it("admits the worktree switch on desk hosts and keeps detailed managed worktree settings local", () => {
+  it("admits the worktree switch on both hosts and keeps detailed managed worktree settings local", () => {
     expect(INBOUND_DISPOSITION.setManagedWorktrees).toBe("propose");
     expect(allowFromRemote("setManagedWorktrees", "propose")).toBe(true);
     expect(allowFromRemote("setManagedWorktrees", "read-only")).toBe(false);
-    expect(allowFromRemote("setManagedWorktrees", "full", { isCloud: true })).toBe(false);
+    expect(allowFromRemote("setManagedWorktrees", "propose", { isCloud: true })).toBe(true);
     expect(remoteRequiresBoundSession("setManagedWorktrees")).toBe(false);
-    for (const type of ["listManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust"] as const) {
-      expect(INBOUND_DISPOSITION[type]).toBe("host-local");
-      expect(allowFromRemote(type, "full")).toBe(false);
-      expect(allowFromRemote(type, "full", { isCloud: true })).toBe(false);
-      expect(remoteRequiresBoundSession(type)).toBe(false);
-    }
+    expect(INBOUND_DISPOSITION.openWorktreeTrust).toBe("host-local");
+    expect(allowFromRemote("openWorktreeTrust", "full", { isCloud: true })).toBe(false);
     const frame: HostMsg = { type: "managedWorktreeSettings", enabled: true, branchPrefix: "afk/", entries: [], workspaceTrust: "copied" };
     expect(OUTBOUND_DISPOSITION[frame.type]).toBe("host-local");
     expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
@@ -97,6 +94,25 @@ describe("remote-policy classification tables", () => {
     expect(OUTBOUND_DISPOSITION[enabled.type]).toBe("mirror");
     expect(transformHostMsgForRemote(enabled)).toEqual(enabled);
     expect(mayDeliverRemoteHostMsg(enabled, [], undefined, pathsEqual)).toBe(true);
+  });
+
+  it.each([false, true])("scopes phone worktree management on cloud=%s", (isCloud) => {
+    expect(INBOUND_DISPOSITION.listManagedWorktrees).toBe("view");
+    expect(INBOUND_DISPOSITION.removeManagedWorktree).toBe("full");
+    expect(allowFromRemote("listManagedWorktrees", "read-only", { isCloud })).toBe(true);
+    expect(allowFromRemote("removeManagedWorktree", "propose", { isCloud })).toBe(false);
+    expect(allowFromRemote("removeManagedWorktree", "full", { isCloud })).toBe(true);
+    expect(remoteRequiresBoundSession("listManagedWorktrees")).toBe(false);
+    expect(remoteRequiresBoundSession("removeManagedWorktree")).toBe(false);
+    const entry = { id: "c".repeat(32), project: "Project", branch: "afk/task", hasChanges: true };
+    const frame = { type: "remoteManagedWorktreeList", requestId: 1, entries: [entry] } as const;
+    const full = { ...frame, entries: [{ ...entry, cwd: "/isolated", sourceRepo: "/project", sizeBytes: 123 }] };
+    expect(OUTBOUND_DISPOSITION[frame.type]).toBe("mirror");
+    expect(OUTBOUND_PROJECT_AUTH[frame.type]).toBe("scope");
+    expect(mayDeliverRemoteHostMsg(full, ["/project"], "/project", pathsEqual)).toBe(true);
+    expect(mayDeliverRemoteHostMsg(full, ["/other"], "/project", pathsEqual)).toBe(false);
+    expect(mayDeliverRemoteHostMsg(full, ["/project"], undefined, pathsEqual)).toBe(false);
+    expect(transformHostMsgForRemote(full)).toEqual(frame);
   });
 
   it.each(["recentSessions", "pinnedSessions"] as const)("authorizes the worktree and project in %s", (type) => {

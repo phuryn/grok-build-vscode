@@ -121,6 +121,18 @@ describe("managed Git worktrees", () => {
     expect(git(wt.cwd, "status", "--porcelain")).toBe("");
   });
 
+  it("rechecks removal authorization after waiting for the conversation to exit", async () => {
+    const checkout = await manager.create(source, "Keep this checkout");
+    let authorized = true;
+    await expect(manager.remove(checkout.id, async cwd => {
+      expect(manager.isRemoving(cwd)).toBe(true);
+      authorized = false;
+      return false;
+    }, () => authorized)).rejects.toThrow("This worktree is no longer available.");
+    expect(manager.isRemoving(checkout.cwd)).toBe(false);
+    expect(await manager.hasCheckout(checkout.id, checkout.cwd)).toBe(true);
+  });
+
   it("uses the include file as Git ignore patterns, including negation, and only copies Git-ignored files", async () => {
     await fs.writeFile(path.join(source, ".env"), "fallback");
     await fs.mkdir(path.join(source, "secret"));

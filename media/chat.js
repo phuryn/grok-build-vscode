@@ -3847,6 +3847,9 @@
       remoteHandoffSupported: state.remoteHandoffSupported,
       remoteViewerCount: state.remoteViewerCount,
       hostCaps: state.hostCaps || {},
+      remoteWorktreeProject: IS_REMOTE && state.hostCaps?.remoteWorktreeManagement === true ? state.selectedRepoCwd : "",
+      remoteWorktreeSettingsEpoch: state.remoteWorktreeSettingsEpoch,
+      remoteWorktreeReady: IS_REMOTE && remoteWorktreeReady(),
     };
   }
 
@@ -3856,6 +3859,7 @@
       pendingPreferenceValues: Object.fromEntries([...pendingPreferences.values()].map((p) => [p.key, p.value])),
       appPurpose: state.appPurpose === "coding" ? "coding" : "knowledge",
       managedWorktreeSettings: state.managedWorktreeSettings,
+      remoteManagedWorktreeList: state.remoteManagedWorktreeList,
       showThinking: !!state.showThinking,
       expandCommandOutputs: !!state.expandCommandOutputs,
       steerByDefault: !!state.steerByDefault,
@@ -4146,6 +4150,37 @@
     return document.getElementById("gear-btn");
   }
 
+  let remoteWorktreeRequestSeq = 0;
+  function remoteWorktreeReady() {
+    const link = hostWait.snapshot();
+    return !link || (link.reachable && link.restored);
+  }
+
+  function postRemoteWorktreeSettings(message) {
+    if (state.hostCaps?.remoteWorktreeManagement !== true || !state.selectedRepoCwd || !remoteWorktreeReady()) return;
+    const send = (msg) => {
+      state.remoteWorktreeRequestId = ++remoteWorktreeRequestSeq;
+      vscode.postMessage({ ...msg, requestId: state.remoteWorktreeRequestId });
+    };
+    if (message.type === "listManagedWorktrees") {
+      send(message);
+      return;
+    }
+    const list = state.remoteManagedWorktreeList;
+    const entry = list?.entries?.find((row) => row.id === message.id);
+    if (!entry) return;
+    void uiConfirm({
+      title: l10n("Remove {0}?", entry.branch),
+      body: l10n("The branch will be kept. Ignored files in this folder will be deleted. Git will refuse removal if there are uncommitted changes."),
+      confirmLabel: l10n("Remove"),
+      danger: true,
+    }).then((ok) => {
+      if (ok && settingsSurface && list === state.remoteManagedWorktreeList && remoteWorktreeReady()) {
+        send({ ...message, confirmed: true });
+      }
+    });
+  }
+
   function openSettingsOverlay(opener, opts) {
     if (browserPane) return browserPane.openSettings(opts);
     const api = window.GrokSettings;
@@ -4168,6 +4203,10 @@
         // nothing. Remember that one is outstanding; the relay's refusal below
         // is its answer.
         if (msg && msg.type === "cloudHostUpdate") { requestCloudHostUpdate(); return; }
+        if (IS_REMOTE && (msg?.type === "listManagedWorktrees" || msg?.type === "removeManagedWorktree")) {
+          postRemoteWorktreeSettings(msg);
+          return;
+        }
         if (msg && msg.type === "saveRoutine") state.routineSavePending = true;
         if (!postPreference(msg)) vscode.postMessage(msg);
         else refreshSettingsOverlay();
@@ -23335,7 +23374,7 @@ ${fullText}`
   ]);
 
   const SETTINGS_LIVE_MSGS = new Set([
-    "managedWorktreeSettings", "worktreesEnabled",
+    "managedWorktreeSettings", "remoteManagedWorktreeList", "worktreesEnabled", "repos", "hostLink",
     "museSettings",
     "autoCompactSettings",
     "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "expandCommandOutputs",
@@ -23473,8 +23512,12 @@ ${fullText}`
         ensureRemoteFilesBrowser();
         if (typeof msg.showThinking === "boolean") state.showThinking = msg.showThinking;
         if (typeof msg.expandCommandOutputs === "boolean") state.expandCommandOutputs = msg.expandCommandOutputs;
-        if (IS_REMOTE) state.managedWorktreeSettings = typeof msg.worktreesEnabled === "boolean"
-          ? { enabled: msg.worktreesEnabled } : undefined;
+        if (IS_REMOTE) {
+          state.managedWorktreeSettings = typeof msg.worktreesEnabled === "boolean" ? { enabled: msg.worktreesEnabled } : undefined;
+          state.remoteManagedWorktreeList = undefined;
+          state.remoteWorktreeRequestId = undefined;
+          state.remoteWorktreeSettingsEpoch = (state.remoteWorktreeSettingsEpoch || 0) + 1;
+        }
         if (typeof msg.steerByDefault === "boolean") state.steerByDefault = msg.steerByDefault;
         // A remote ignores the desk's value and keeps its own: the frame is
         // suppressed on the way out, but initialState is mirrored wholesale.
@@ -23942,9 +23985,19 @@ ${fullText}`
       case "managedWorktreeSettings":
         if (!IS_REMOTE) state.managedWorktreeSettings = msg;
         break;
+      case "remoteManagedWorktreeList":
+        if (IS_REMOTE && state.hostCaps?.remoteWorktreeManagement === true
+          && state.remoteWorktreeRequestId !== undefined && msg.requestId === state.remoteWorktreeRequestId) {
+          state.remoteManagedWorktreeList = msg;
+        }
+        break;
       case "worktreesEnabled":
         if (IS_REMOTE && state.managedWorktreeSettings && typeof msg.value === "boolean") {
           state.managedWorktreeSettings = { enabled: msg.value };
+          if (!msg.value) {
+            state.remoteManagedWorktreeList = undefined;
+            state.remoteWorktreeRequestId = undefined;
+          }
         }
         break;
       case "desktopWorktreeState":
@@ -25911,6 +25964,10 @@ ${fullText}`
         settlePendingRepoColor(state.repos);
         const wasSelected = state.selectedRepoCwd;
         state.selectedRepoCwd = msg.selectedCwd || "";
+        if (IS_REMOTE && !sameCwd(wasSelected, state.selectedRepoCwd)) {
+          state.remoteManagedWorktreeList = undefined;
+          state.remoteWorktreeRequestId = undefined;
+        }
         state.activeRepoCwd = msg.activeCwd || "";
         // The folder the EDITOR has open — not the selection. The header names
         // the conversation's project only when it differs from this one.

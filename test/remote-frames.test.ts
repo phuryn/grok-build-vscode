@@ -26,6 +26,19 @@ import {
 } from "../src/remote-frames";
 
 describe("uplink frame builders", () => {
+  it("admits only correlated worktree requests and literal removal confirmation", () => {
+    const wrap = (msg: unknown) => JSON.stringify({ t: "msg", clientId: "phone", msg });
+    const list = { type: "listManagedWorktrees", requestId: 1 };
+    expect(parseRelayFrame(wrap({ ...list, cwd: "/foreign" }))).toEqual({ t: "msg", clientId: "phone", msg: list });
+    expect(parseRelayFrame(wrap({ type: list.type }))).toBeNull();
+    const remove = { type: "removeManagedWorktree", requestId: 2, id: "b".repeat(32), confirmed: true };
+    expect(parseRelayFrame(wrap({ ...remove, force: true, cwd: "/foreign" })))
+      .toEqual({ t: "msg", clientId: "phone", msg: remove });
+    expect(parseRelayFrame(wrap({ ...remove, id: "../foreign" }))).toBeNull();
+    expect(parseRelayFrame(wrap({ ...remove, confirmed: "true" }))).toBeNull();
+    expect(parseRelayFrame(wrap({ ...remove, requestId: [] }))).toBeNull();
+  });
+
   it("admits a session-bound reply point and text without attachment paths", () => {
     const wrap = (msg: unknown) => JSON.stringify({ t: "msg", clientId: "phone", msg });
     const point = { type: "forkAtReply", sessionId: "parent", messageId: "msg_1" };

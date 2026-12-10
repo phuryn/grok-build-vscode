@@ -216,6 +216,8 @@ export type HostUiCapabilities = {
   remoteVoice: boolean;
   /** Remote Settings can write the host's thinking and tool detail preferences. */
   remoteChatDetailSettings?: true;
+  /** Linked Settings can list and remove worktrees in the selected project. */
+  remoteWorktreeManagement?: true;
   deleteActiveSession?: boolean;
   /**
    * Read-only project file browse (list dir + read previewable files) for
@@ -621,6 +623,8 @@ export type HostMsg =
   | { type: "worktreesEnabled"; value: boolean }
   | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[];
       error?: string; workspaceTrust?: "available" | "copied" | "failed" }
+  | { type: "remoteManagedWorktreeList"; requestId: number; entries?: { id: string; project: string; branch: string; hasChanges: boolean | null }[];
+      error?: "list-failed" | "remove-failed" | "has-changes" | "in-use" }
   | ({ type: "desktopWorktreeState"; sessionId: string } & (
       | { state: "options"; canChoose: boolean; canContinue: boolean; where: "project" | "worktree"; managed: boolean; canEnable?: boolean; worktree?: WorktreeDisplayInfo; remoteOptions?: true; remoteFileCwd?: string | null }
       | { state: "preparing" | "checkingOut" | "copyingFiles" }
@@ -1364,10 +1368,10 @@ export type WebviewMsg =
   /** Persist the global "Use this app for" preference (Knowledge work / Coding). */
   | { type: "setAppPurpose"; value: "knowledge" | "coding" }
   | ({ type: "completeChatSetup" } & ChatSetupAnswer)
-  | { type: "listManagedWorktrees" }
+  | { type: "listManagedWorktrees"; requestId?: number }
   | { type: "setManagedWorktrees"; key: "enabled"; value: boolean }
   | { type: "setManagedWorktrees"; key: "branchPrefix"; value: string }
-  | { type: "removeManagedWorktree"; id: string }
+  | { type: "removeManagedWorktree"; id: string; confirmed?: true; requestId?: number }
   | { type: "openWorktreeTrust" }
   | ({ type: "desktopWorktree"; sessionId: string } & (
       | { action: "where"; where: "project" | "worktree" }
@@ -1719,6 +1723,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   managedWorktreeSettings: true,
   chatSetupComplete: true,
   worktreesEnabled: true,
+  remoteManagedWorktreeList: true,
   desktopWorktreeState: true,
   museSettings: true,
   starPrompt: true,

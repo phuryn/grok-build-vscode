@@ -264,7 +264,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { SubscriptionUsageBinding, SubscriptionUsageCache, subscriptionCredentialContext, type SubscriptionWindow } from "./subscription-usage";
 import { execGrokCli } from "./cli-process";
-import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix, type ManagedWorktree } from "./managed-worktrees";
+import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix, WorktreeRemovalError, type ManagedWorktree } from "./managed-worktrees";
 import { hasWorktreeWindowHandoff, publishWorktreeWindowHandoff, takeWorktreeWindowHandoff, type ClaimedWorktreeWindowHandoff, type WorktreeWindowHandoff } from "./worktree-window-handoff";
 import { inspectWorktreeChanges, moveWorktreeChanges } from "./managed-worktree-changes";
 import {
@@ -8236,7 +8236,7 @@ Only continue if you trust this code.`,
 
   /** Prepare the regular composer with its Where choice set to New worktree. */
   async newWorktreeSession(opts?: { fromRemote?: boolean; tab?: EditorChatTab }, source?: Session): Promise<void> {
-    if (opts?.fromRemote || !this.supportsManagedWorktrees() || isCloudEnvironment()) return;
+    if (opts?.fromRemote || !this.supportsManagedWorktrees()) return;
     let tab = opts?.tab ?? (!opts ? this.lastEditorChat : undefined);
     const session = source ?? tab?.session ?? this.focused;
     if (this.appPurpose() !== "coding" || !this.managedWorktreePreferences().enabled) {
@@ -13593,6 +13593,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       return undefined;
     }
+    if (target.worktree?.managedId && this.managedWorktrees.isRemoving(target.worktree.path)) {
+      target.priming = false;
+      this.emit(target, { type: "setBusy", value: false });
+      if (!opts.silent) this.emit(target, { type: "error", text: this.l10n("This worktree is being removed.") });
+      return undefined;
+    }
     // An EMPTY conversation pinned to a provider that cannot answer just moves
     // to one that can, silently. There is nothing to preserve — no history, no
     // model choice worth defending — and the alternative is what the owner hit:
@@ -15445,7 +15451,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "desktopWorktree":
-        if (this.supportsManagedWorktrees() && !isCloudEnvironment()
+        if (this.supportsManagedWorktrees()
           && (origin === "local" || (requester && remoteBound
             && allowRemoteWorktreeAction(msg, this.canCreateRemoteWorktree())))) {
           await this.onDesktopWorktree(msg, session, tab, requester);
@@ -15577,7 +15583,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "setManagedWorktrees":
       case "removeManagedWorktree":
       case "openWorktreeTrust":
-        if (!isCloudEnvironment() && this.appPurpose() === "coding" && (origin === "local"
+        if (requester && (msg.type === "listManagedWorktrees" || msg.type === "removeManagedWorktree")) {
+          await this.onRemoteWorktreeSettings(msg, requester);
+        } else if (this.appPurpose() === "coding" && (origin === "local"
           || (msg.type === "setManagedWorktrees" && msg.key === "enabled"
             && typeof msg.value === "boolean" && this.supportsManagedWorktrees()))) {
           await this.onManagedWorktreeSettings(msg);
@@ -17397,7 +17405,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const root = editorCwd ?? this.workspaceRoot();
     const remote = origin === "remote" && clientId;
     const selectedCwd = remote ? this.remoteClients.cwd(clientId) : root;
-    const session = remote && !isCloudEnvironment() ? this.remoteClients.active(clientId) : undefined;
+    const session = remote ? this.remoteClients.active(clientId) : undefined;
     const worktree = session ? this.remoteWorktreeFileBinding(session, selectedCwd) : undefined;
     const resolved = resolveRemoteFileRoot({
       origin,
@@ -22620,7 +22628,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       showThinking: cfg.get("showThinking", false),
       expandCommandOutputs: cfg.get("expandCommandOutputs", false),
       expandDiffCard: cfg.get("expandDiffCard", false),
-    }, { local: origin === "local", worktrees: this.supportsManagedWorktrees() && !isCloudEnvironment() });
+    }, { local: origin === "local", worktrees: this.supportsManagedWorktrees() });
     for (const change of changes) await this.onAdmittedMessage(change, origin);
     if (requester && answer.detailChanged) {
       this.sendRemoteRequester(requester, { type: "chatSetupComplete", expandDiffCard: answer.detail === "everything" });
@@ -22856,7 +22864,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private remoteWorktreeOptions(clientId: string, session: Session): DesktopWorktreeMessage | undefined {
     const sessionId = session.activeSessionId;
-    if (!sessionId || !this.supportsManagedWorktrees() || isCloudEnvironment()) return;
+    if (!sessionId || !this.supportsManagedWorktrees()) return;
     const selected = this.remoteClients.cwd(clientId);
     const binding = this.remoteWorktreeFileBinding(session, selected);
     const managed = !!binding.managedId;
@@ -22875,7 +22883,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private postDesktopWorktreeOptions(target?: Session): void {
-    if (isCloudEnvironment()) return;
     const remoteIds = target ? this.remoteClients?.clientsForActiveValue?.(target) : this.remoteClients?.clients?.();
     for (const clientId of remoteIds ?? []) {
       const session = this.remoteClients.active(clientId);
@@ -23161,7 +23168,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async noticeMissingDesktopWorktree(id: string, session: Session, clientId?: string): Promise<boolean> {
-    if (!this.supportsManagedWorktrees() || isCloudEnvironment()) return false;
+    if (!this.supportsManagedWorktrees()) return false;
     const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
     if (!meta?.managedWorktreeId || !meta.worktreePath || !meta.managedWorktreeProject
       || !this.worktreeProjectAvailable(meta.managedWorktreeProject, meta.worktreePath)) return false;
@@ -23319,6 +23326,61 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
+  private async onRemoteWorktreeSettings(
+    msg: Extract<WebviewMsg, { type: "listManagedWorktrees" | "removeManagedWorktree" }>,
+    requester: RemoteRequester,
+  ): Promise<void> {
+    // VS Code can have a separate host in the worktree window; its live chats
+    // can't be checked by this host. The desktop app owns all its chats.
+    const requestId = msg.requestId;
+    if (!this.canCreateRemoteWorktree() || typeof requestId !== "number" || !Number.isSafeInteger(requestId)) return;
+    const scopeFor = (clientId: string) => {
+      if (this.appPurpose() !== "coding" || !this.managedWorktreePreferences().enabled) return;
+      const cwd = this.remoteClients.cwdIfPresent(clientId);
+      if (!cwd || !this.remoteTargetableCwd(cwd)
+        || !this.localRepoCatalogEntries().some(repo => repo.available && pathsEqual(repo.cwd, cwd))) return;
+      const root = gitRootForPath(cwd, defaultFs);
+      try { return root ? { cwd, sourceRepo: fs.realpathSync(root) } : undefined; }
+      catch { return undefined; }
+    };
+    const clientId = this.resolveRemoteRequester(requester);
+    if (!clientId) return;
+    const scope = scopeFor(clientId);
+    if (!scope) {
+      const cwd = this.remoteClients.cwdIfPresent(clientId);
+      if (cwd && this.remoteTargetableCwd(cwd)) {
+        this.sendRemoteClient(clientId, { type: "remoteManagedWorktreeList", requestId, entries: [] }, cwd);
+      }
+      return;
+    }
+    const currentOwner = () => {
+      const owner = this.resolveRemoteRequester(requester);
+      const current = owner ? scopeFor(owner) : undefined;
+      return current && pathsEqual(current.cwd, scope.cwd) && pathsEqual(current.sourceRepo, scope.sourceRepo) ? owner : undefined;
+    };
+    const reply: Extract<HostMsg, { type: "remoteManagedWorktreeList" }> = { type: "remoteManagedWorktreeList", requestId };
+    if (msg.type === "removeManagedWorktree") {
+      if (msg.confirmed !== true || !isManagedWorktreeId(msg.id)) return;
+      try {
+        await this.managedWorktrees.remove(msg.id, cwd => this.managedWorktreeInUse(cwd),
+          wt => pathsEqual(wt.sourceRepo, scope.sourceRepo) && !!currentOwner());
+      } catch (error) {
+        this.host.appendLine(`[worktrees] remote remove: ${errorDetail(error)}`);
+        reply.error = error instanceof WorktreeRemovalError ? error.reason : "remove-failed";
+      }
+    }
+    if (!currentOwner()) return;
+    try {
+      const entries = await this.managedWorktrees.list(scope.sourceRepo);
+      reply.entries = entries.map(({ id, project, branch, hasChanges }) => ({ id, project, branch, hasChanges: hasChanges ?? null }));
+    } catch (error) {
+      this.host.appendLine(`[worktrees] remote list: ${errorDetail(error)}`);
+      reply.error ??= "list-failed";
+    }
+    const owner = currentOwner();
+    if (owner) this.sendRemoteClient(owner, reply, scope.cwd);
+  }
+
   private async onManagedWorktreeSettings(msg: Extract<WebviewMsg, {
     type: "listManagedWorktrees" | "setManagedWorktrees" | "removeManagedWorktree" | "openWorktreeTrust";
   }>): Promise<void> {
@@ -23370,15 +23432,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (this.openWorkspaceFolders().some(folder => pathIsInside(folder, cwd))
       || [this.focused, ...this.editorSessions()].some(session => session.client && usesFolder(session))) return true;
     const parked = [...this.pool].filter(usesFolder);
-    if (parked.some(session => sessionHasWorkInFlight(session) || session.queuedSends.length
+    if (parked.some(session => sessionHasWorkInFlight(session) || session.sendsInFlight || session.queuedSends.length
+      || this.sessionStartTails?.has(session)
       || this.remoteClients.clientsForActiveValue(session).length)) return true;
-    return parked.length ? Promise.all(parked.map(session => this.disposeSession(session))).then(() => false) : false;
+    return parked.length ? Promise.all(parked.map(session => this.disposeSession(session))).then(() => {
+      // Another view could have opened this checkout while the process exited.
+      return this.managedWorktreeInUse(cwd);
+    }) : false;
   }
 
   private buildInitialStateMsg(session: Session = this.focused): Extract<HostMsg, { type: "initialState" }> {
     const cfg = this.host.getConfiguration("grok");
     const cwd = this.workspaceRoot();
-    const worktreesAvailable = this.supportsManagedWorktrees() && !isCloudEnvironment();
+    const worktreesAvailable = this.supportsManagedWorktrees();
     const worktreesEnabled = this.managedWorktreePreferences().enabled;
     // Additive: older webviews ignore an unknown field; older hosts omit it
     // and command View all then leaves language unset.
@@ -23426,6 +23492,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       capabilities: {
         ...HOST_CAPABILITIES,
         remoteChatDetailSettings: true,
+        ...(this.canCreateRemoteWorktree() ? { remoteWorktreeManagement: true } : {}),
         relocateView: this.host.canRelocateView,
         // Cursor refuses extension containers in the secondary side bar, so the
         // menu offers the panel by edge there rather than a destination that
