@@ -306,6 +306,7 @@
   "Green": "绿色",
   "Grok Build CLI updates": "Grok Build CLI 更新",
   "Grok connectors": "Grok 连接器",
+  "Grok could not delete this conversation. Please try again.": "Grok 无法删除此对话。请重试。",
   "Grok could not delete this conversation. {0}": "Grok 无法删除此对话。{0}",
   "Grok's reply to it will be discarded and any files it changed in that turn will be restored.": "Grok 对它的回复将被丢弃，该回合中 Grok 更改的文件将被恢复。",
   "Grok.com connectors": "Grok.com 连接器",

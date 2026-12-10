@@ -348,6 +348,14 @@ async function runScenario(promptId, text, params) {
     // — the regression that doubled every sent message lived exactly here.
     notify("session/update", { sessionId: sessions.id, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } } });
 
+    if (text === "SCENARIO_DELETE_DURING_REPLY" && process.env.FAKE_GROK_WRITER_PID_FILE) {
+      fs.writeFileSync(process.env.FAKE_GROK_WRITER_PID_FILE, String(process.pid));
+      notify("session/update", { sessionId: sessions.id, update: {
+        sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Partial reply from the old chat" },
+      } });
+      return; // Hold the real ACP request open until the host stops this writer.
+    }
+
     if (text.includes("SCENARIO_VISION_ECHO")) {
       // Echo what vision payload actually crossed the wire, so the test can
       // assert the client transmits image content blocks verbatim (count,

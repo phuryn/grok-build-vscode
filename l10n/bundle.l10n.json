@@ -306,6 +306,7 @@
   "Green": "Green",
   "Grok Build CLI updates": "Grok Build CLI updates",
   "Grok connectors": "Grok connectors",
+  "Grok could not delete this conversation. Please try again.": "Grok could not delete this conversation. Please try again.",
   "Grok could not delete this conversation. {0}": "Grok could not delete this conversation. {0}",
   "Grok's reply to it will be discarded and any files it changed in that turn will be restored.": "Grok's reply to it will be discarded and any files it changed in that turn will be restored.",
   "Grok.com connectors": "Grok.com connectors",

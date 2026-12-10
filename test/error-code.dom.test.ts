@@ -25,4 +25,23 @@ describe("error.code → data-error-code", () => {
     expect(el?.textContent).toBe("Could not rename this conversation.");
     expect(el?.hasAttribute("data-error-code")).toBe(false);
   });
+
+  it("clears the old transcript and error while a replacement session is still starting", async () => {
+    const { window, doc } = bootWebview();
+    try {
+      dispatch(window, { type: "userMessage", text: "Prompt in the old chat" });
+      dispatch(window, { type: "agentStart" });
+      dispatch(window, { type: "error", text: INTERRUPTED_SEND_TEXT, code: INTERRUPTED_SEND_CODE });
+      expect(doc.querySelector(".msg.user")).not.toBeNull();
+      expect(doc.querySelector(`[data-error-code="${INTERRUPTED_SEND_CODE}"]`)).not.toBeNull();
+
+      dispatch(window, { type: "clearMessages" });
+      await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+
+      expect(doc.querySelector("#messages .msg")).toBeNull();
+      expect(doc.getElementById("welcome")?.hidden).toBe(false);
+    } finally {
+      await window.happyDOM.close();
+    }
+  });
 });

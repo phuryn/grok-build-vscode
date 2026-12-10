@@ -1164,9 +1164,13 @@ block that can be edited or removed.
 If the owning grok process exits, the host clears its pending queue and dispatch state;
 queued text is not restored to the composer.
 
-Destructive history actions follow the same ownership boundary. A delete is refused
-while the target session is owned by any browser tab or by the local VS Code view, and
-Clear all preserves every such session rather than only the requester's active row.
+Destructive history actions follow the same ownership boundary. The desk or a
+linked tab can delete the conversation it is showing, including a conversation
+shared by the two. A conversation held only by another view is protected, and
+Clear all preserves all held conversations. When a unified Grok conversation
+is replying, Delete stops its writer and clears the viewing chats into fresh
+sessions before the CLI delete finishes. A failed delete leaves the stopped
+conversation in history and reports the failure once to the requester.
 Cold `session/load` also reserves its Grok session id synchronously, before ACP can clear
 and later repopulate `Session.activeSessionId`; local/remote resume, delete, and Clear all
 all consult that bounded reservation. A same-token replacement joins the reservation's
@@ -1179,10 +1183,7 @@ id never run at once; a newer click supersedes a waiting one, and a reconnect re
 (no claim) is still refused. Hosts acknowledge every local open with
 `sessionOpening` (`queued` while waiting, `failed` when it ends elsewhere), which is
 what lets both rails keep the clicked row highlighted past their give-up timers.
-Ownerless live pool members and unreserved cold
-history remain deletable. This prevents an owner
-from retaining a rendered transcript after its backing process and disk session have
-been destroyed.
+Ownerless live pool members and unreserved cold history remain deletable.
 
 Loading a conversation renders only its most recent turns and keeps the earlier
 prefix unrendered, so a long history opens immediately instead of building every

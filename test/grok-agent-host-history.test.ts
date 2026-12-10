@@ -2,13 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { AcpClient } from "../src/acp";
+import type { HostMsg } from "../src/protocol";
 import { RemoteClientState } from "../src/remote-client-state";
-import { Session } from "../src/session";
+import { Session, turnIsInFlight } from "../src/session";
 import {
   defaultFs, discoverRepos, findSessionCatalogCwd, indexSessions, indexWellFormedSessions,
   listSessions, readSessionEntries, sessionsDirFor, type SessionMetaOverrides,
 } from "../src/sessions";
 import { GrokSidebar } from "../src/sidebar";
+import { bootWebview, dispatch } from "./webview-harness";
 
 const first = "2cce35d7-a6d9-4cf0-80c6-09bf853ed077";
 const second = "041f1eb4-d169-41be-99ae-b2a359737e82";
@@ -26,6 +29,8 @@ function fixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "grok-agent-host-")));
   roots.push(root);
   const grokHome = path.join(root, "account home");
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("USERPROFILE", root);
   vi.stubEnv("GROK_HOME", grokHome);
   const cwd = path.join(root, "project");
   const other = path.join(root, "other");
@@ -197,8 +202,10 @@ it("checks unified workspace metadata even for a recorded worktree binding", () 
   expect(sidebar.configureLocalResumeSession(new Session(), first, cwd)).toBe(false);
 });
 
-function fakeCli(root: string, grokHome: string, failId?: string) {
+function fakeCli(root: string, grokHome: string, failId?: string, hold = false) {
   const transcript = path.join(root, "cli-calls.jsonl");
+  const writerPid = path.join(root, "writer-pid");
+  const gate = path.join(root, "delete-release");
   const script = path.join(root, "fake-grok.cjs");
   fs.writeFileSync(script, `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -207,12 +214,30 @@ const args = process.argv.slice(2);
 const home = process.env.GROK_HOME;
 if (home !== ${JSON.stringify(grokHome)} || args.length !== 3 ||
     args[0] !== "sessions" || args[1] !== "delete" || !/^[a-z0-9-]+$/.test(args[2])) process.exit(2);
-fs.appendFileSync(${JSON.stringify(transcript)}, JSON.stringify({ args, home, cwd: process.cwd() }) + "\\n");
-if (args[2] === ${JSON.stringify(failId)}) {
-  process.stderr.write("Session has a writer lease");
-  process.exit(7);
+const call = { args, home, cwd: process.cwd() };
+if (${hold}) {
+  const pid = Number(fs.readFileSync(${JSON.stringify(writerPid)}, "utf8"));
+  try { process.kill(pid, 0); call.writerExited = false; }
+  catch (error) { if (error.code !== "ESRCH") throw error; call.writerExited = true; }
 }
-fs.rmSync(path.join(home, "agent-host", "sessions", args[2]), { recursive: true });
+fs.appendFileSync(${JSON.stringify(transcript)}, JSON.stringify(call) + "\\n");
+function finish() {
+  if (args[2] === ${JSON.stringify(failId)} && (!${hold} || !fs.existsSync(${JSON.stringify(gate)} + ".failed"))) {
+    if (${hold}) fs.writeFileSync(${JSON.stringify(gate)} + ".failed", "");
+    process.stderr.write("Session has a writer lease");
+    process.exit(7);
+  }
+  fs.rmSync(path.join(home, "agent-host", "sessions", args[2]), { recursive: true });
+}
+if (${hold}) {
+  const timer = setInterval(() => {
+    if (!fs.existsSync(${JSON.stringify(gate)})) return;
+    clearInterval(timer);
+    finish();
+  }, 20);
+} else {
+  finish();
+}
 `);
   let executable = script;
   if (process.platform === "win32") {
@@ -221,10 +246,10 @@ fs.rmSync(path.join(home, "agent-host", "sessions", args[2]), { recursive: true 
   } else {
     fs.chmodSync(script, 0o755);
   }
-  const calls = () => fs.existsSync(transcript)
+  const calls = (): Array<{ args: string[]; home: string; cwd: string; writerExited?: boolean }> => fs.existsSync(transcript)
     ? fs.readFileSync(transcript, "utf8").trim().split("\n").map((line) => JSON.parse(line))
     : [];
-  return { executable, calls };
+  return { executable, calls, writerPid, release: () => fs.writeFileSync(gate, "") };
 }
 
 function deletionSidebar(cwd: string, cli: string, overrides: SessionMetaOverrides = {}) {
@@ -232,7 +257,7 @@ function deletionSidebar(cwd: string, cli: string, overrides: SessionMetaOverrid
   // Use the real path locator with the same configuration the host reads.
   sidebar.locateProvider = GrokSidebar.prototype["locateProvider"];
   sidebar.host.getConfiguration = () => ({ get: () => cli });
-  sidebar.localRepoCatalogEntries = () => [{ cwd }];
+  sidebar.localRepoCatalogEntries = () => [{ cwd, available: true }];
   sidebar.selectedRepoCwd = cwd;
   sidebar.sessionLoadReservations = new Map();
   for (const method of [
@@ -274,6 +299,143 @@ it("closes a live writer before using the configured CLI and account home to del
   expect(sidebar.disposeSession).toHaveBeenCalledWith(live);
   expect(sidebar.host.showErrorMessage).not.toHaveBeenCalled();
 });
+
+it.each([
+  { origin: "local", fails: false },
+  { origin: "remote", fails: false },
+  { origin: "remote", fails: true },
+] as const)("deletes a replying unified chat from $origin (first attempt fails: $fails)", async ({ origin, fails }) => {
+  const { root, grokHome, cwd, writeHost } = fixture();
+  const dir = writeHost(first, cwd);
+  const { executable, calls, writerPid, release } = fakeCli(root, grokHome, fails ? first : undefined, true);
+  vi.stubEnv("FAKE_GROK_WRITER_PID_FILE", writerPid);
+  const sidebar = deletionSidebar(cwd, executable);
+  sidebar.dotForId = GrokSidebar.prototype["dotForId"];
+  sidebar.pendingConfirms = new Map();
+  sidebar.remoteVoice = new Map();
+  sidebar.terminalManager = { releaseOwnedBy: () => 0 };
+  sidebar.defaultProviderForProject = () => "grok";
+  sidebar.sessionCwd = (session: Session) => session.cwd ?? cwd;
+  for (const name of [
+    "mirrorToProjectsRail", "postRepoCatalog", "persistWorktreeBinding", "sweepEmptySessions", "sendRemoteSessionList",
+    "startTurnDiffBaseline", "noteSessionActivity", "reportActivation", "maybeAskToAddProject", "refreshSessionOrderAfterTurn",
+  ]) sidebar[name] = vi.fn();
+
+  const desk = bootWebview({ vscode: true });
+  const phone = bootWebview({ remote: true });
+  const deskFrames: HostMsg[] = [];
+  const phoneFrames: HostMsg[] = [];
+  const sendDesk = (msg: HostMsg) => { deskFrames.push(msg); dispatch(desk.window, { ...msg }); };
+  const sendPhone = (msg: HostMsg) => { phoneFrames.push(msg); dispatch(phone.window, { ...msg }); };
+  sidebar.view = { webview: { postMessage: sendDesk } };
+  sidebar.sendRemoteClient = (_id: string, msg: HostMsg) => sendPhone(msg);
+  sidebar.postSessionsList = () => {
+    sendDesk(sidebar.buildSessionsList(cwd, undefined, sidebar.focused.activeSessionId));
+    sendPhone(sidebar.buildSessionsList(cwd, undefined, sidebar.remoteClients.active("phone")?.activeSessionId));
+  };
+  sidebar.post = sendDesk;
+  sidebar.localizeHistoryMessage = (msg: HostMsg) => msg;
+
+  const acpClients: AcpClient[] = [];
+  async function connect(session: Session, id?: string): Promise<AcpClient> {
+    const extension = process.platform === "win32" ? "cmd" : "sh";
+    const client = new AcpClient({
+      cliPath: path.join(__dirname, "fixtures", `fake-grok-acp.${extension}`),
+      cwd, env: { ...process.env }, log: sidebar.host.appendLine,
+    });
+    acpClients.push(client);
+    await client.start();
+    if (id) await client.loadSession(id);
+    else await client.newSession();
+    session.client = client;
+    session.activeSessionId = client.sessionId;
+    sidebar.pool.add(session);
+    sidebar.emit(session, { type: "session", sessionId: client.sessionId, provider: "grok", models: [] });
+    sidebar.emit(session, { type: "sessionName", sessionId: client.sessionId, name: id ? title : "New session" });
+    sidebar.emit(session, { type: "setBusy", value: false });
+    return client;
+  }
+  // Keep the editor/bootstrap services stubbed while starting actual fake ACP clients.
+  sidebar.startSession = (id?: string, session: Session = sidebar.focused) => connect(session, id);
+  const live: Session = sidebar.focused;
+  live.cwd = cwd;
+  live.hasHistory = true;
+  sidebar.remoteClients.ready("phone");
+  sidebar.remoteClients.select("phone", cwd);
+  sidebar.remoteClients.setActive("phone", live);
+  const surfaces = [desk, phone];
+  const bindings = (): Array<Session | undefined> => [sidebar.focused, sidebar.remoteClients.active("phone")];
+  const transcript = (surface: typeof desk) => surface.doc.getElementById("messages")!.textContent;
+  const sendButton = (surface: typeof desk) => surface.doc.getElementById("send-btn")!;
+  const stop = "SCENARIO_DELETE_DURING_REPLY";
+  const deleteFromHost = () => sidebar.onMessage({ type: "deleteSession", id: first, cwd },
+    origin, origin === "remote" ? "phone" : undefined);
+  let sending: Promise<void> | undefined;
+  let deleting: Promise<void> | undefined;
+  try {
+    const client = await connect(live, first);
+    client.on("messageChunk", (text: string) => sidebar.emit(live, { type: "messageChunk", text }));
+    sending = sidebar.runPreparedPrompt(live, client, stop, [{ type: "text", text: stop }], { origin: "local" });
+    await vi.waitFor(() => {
+      expect(turnIsInFlight(live)).toBe(true);
+      for (const surface of surfaces) {
+        expect(transcript(surface)).toContain("Partial reply from the old chat");
+        expect(sendButton(surface).title).toBe("Stop");
+      }
+    }, { timeout: 10_000 });
+
+    deleting = deleteFromHost();
+    await vi.waitFor(() => expect(calls()).toHaveLength(1), { timeout: 10_000 });
+    expect(calls()[0]).toMatchObject({ args: ["sessions", "delete", first], writerExited: true });
+    await sending;
+    expect(turnIsInFlight(live)).toBe(false);
+    expect(fs.existsSync(dir)).toBe(true); // The fake CLI is still waiting for the release.
+    await Promise.all(surfaces.map(surface => new Promise<void>(resolve =>
+      surface.window.requestAnimationFrame(() => resolve()))));
+    for (const surface of surfaces) {
+      expect.soft(transcript(surface)).not.toContain("Partial reply from the old chat");
+      expect.soft(transcript(surface)).not.toContain(stop);
+      expect.soft(surface.doc.querySelector("[data-error-code='interrupted-send']")).toBeNull();
+      expect.soft(sendButton(surface).title).not.toBe("Stop");
+    }
+
+    release();
+    await deleting;
+    await vi.waitFor(() => {
+      for (const session of bindings()) expect(session?.activeSessionId).toBeDefined();
+    }, { timeout: 10_000 });
+    for (const session of bindings()) {
+      expect.soft(session?.activeSessionId).not.toBe(first);
+      expect.soft(session?.hasHistory).toBe(false);
+    }
+    const rowIds = () => sidebar.buildSessionsList(cwd).entries.map((entry: { id: string }) => entry.id);
+    if (fails) {
+      expect.soft(rowIds()).toContain(first);
+      expect.soft(sidebar.dotForId(first)).toBe("none");
+      expect.soft(phoneFrames.filter(msg => msg.type === "error")).toEqual([
+        { type: "error", text: "Grok could not delete this conversation. Please try again." },
+      ]);
+      expect.soft(phone.doc.querySelectorAll(".msg.error")).toHaveLength(1);
+      await deleteFromHost();
+      expect(calls()).toHaveLength(2);
+    }
+    expect.soft(rowIds()).not.toContain(first);
+    expect.soft(fs.existsSync(dir)).toBe(false);
+    for (const surface of surfaces) {
+      expect.soft(surface.doc.querySelector("[data-error-code='interrupted-send']")).toBeNull();
+      expect.soft(surface.doc.querySelector(".msg.user, .msg.agent")).toBeNull();
+      expect.soft(sendButton(surface).title).toBe("Send");
+    }
+    for (const output of [deskFrames, phoneFrames]) {
+      expect.soft(output.some(msg => msg.type === "error" && msg.code === "interrupted-send")).toBe(false);
+    }
+    expect(sidebar.host.showErrorMessage).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await Promise.allSettled([deleting, ...acpClients.map(client => client.dispose()), sending]);
+    await Promise.all(surfaces.map(surface => surface.window.happyDOM.close()));
+  }
+}, 30_000);
 
 it("clears mixed history through each store and keeps reserved, archived, out-of-project and refused rows", async () => {
   const { root, grokHome, cwd, other, now, writeHost, writeLegacy } = fixture();

@@ -19609,14 +19609,37 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     deleteSessionDir({ fs: defaultFs, grokHome, cwd, id });
   }
 
-  private reportAgentHostDeleteError(id: string, error: unknown, clientId?: string): void {
+  private reportAgentHostDeleteError(id: string, error: unknown, requester?: RemoteRequester, stoppedTurn = false): void {
     const detail = (error as Error).message;
     this.host.appendLine(`[sessions] Grok could not delete ${id}: ${detail}`);
     this.reportRequester(
-      clientId ? this.captureRemoteRequester(clientId) : undefined,
+      requester,
       "error",
-      this.l10n("Grok could not delete this conversation. {0}").replace("{0}", () => detail),
+      stoppedTurn ? this.l10n("Grok could not delete this conversation. Please try again.")
+        : this.l10n("Grok could not delete this conversation. {0}").replace("{0}", () => detail),
     );
+  }
+
+  private async replaceReplyingGrokChatViews(id: string, watchers: string[]): Promise<void> {
+    const starts: Promise<unknown>[] = [];
+    if (this.viewIsOnDeleted(id)) {
+      const cwd = this.historyCwdFor("local");
+      const replacement = this.newLocalSession();
+      this.setSessionCwd(replacement, cwd, this.workspaceRoot());
+      replacement.provider = this.defaultProviderForProject(cwd);
+      this.focused = replacement;
+      this.emit(replacement, { type: "clearMessages" });
+      starts.push(this.startSession(undefined, replacement));
+    }
+    for (const watcher of watchers) {
+      // As the legacy re-home below does: a dictation bound to the deleted chat ends with it.
+      this.dropRemoteVoice(watcher);
+      const cwd = this.remoteClients.cwd(watcher);
+      starts.push(this.newRemoteSession(watcher, false, undefined, { cwd, provider: this.defaultProviderForProject(cwd) }));
+    }
+    for (const result of await Promise.allSettled(starts)) {
+      if (result.status === "rejected") this.host.appendLine(`[sessions] could not start a new conversation: ${errorDetail(result.reason)}`);
+    }
   }
 
   private async deleteSession(
@@ -19719,6 +19742,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       { limit: Number.MAX_SAFE_INTEGER },
       undefined,
     ).entries;
+    let replacementStarts: Promise<void> | undefined;
     if (usesAdapterHistory(provider)) {
       // A FAILED DELETE MUST STILL REMOVE THE ROW.
       //
@@ -19793,21 +19817,36 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const grokHome = resolveGrokHome(process.env);
       const unified = readAgentHostSession({ fs: defaultFs, grokHome, log: (m) => this.host.appendLine(m) }, id);
       if (unified !== undefined) {
+        const requester = origin === "remote" && clientId ? this.captureRemoteRequester(clientId) : undefined;
+        let reservation: SessionLoadReservation | undefined;
         try {
           if (!unified || !pathsEqual(unified.cwd, cwd) || (origin === "local" && !this.isAuthorizedCwd(cwd))) {
             throw new Error("Grok session metadata does not match the project.");
           }
-          // Keep the view and its history attached if the CLI refuses the delete.
-          if (live?.client) await this.detachClient(live)?.dispose();
+          if (live && turnIsInFlight(live)) {
+            // Hold the id while the CLI owns the delete so a click on the
+            // still-listed row cannot start another writer. The disposed
+            // turn is intentional, so its late prompt rejection is silent.
+            reservation = this.reserveSessionLoad(id)?.reservation;
+            live.staleSendReported = true;
+            const exited = this.disposeSession(live);
+            replacementStarts = this.replaceReplyingGrokChatViews(id, watchers);
+            await exited;
+          } else if (live?.client) {
+            await this.detachClient(live)?.dispose();
+          }
           await this.deleteAgentHostConversation(id, cwd, grokHome);
         } catch (e) {
-          this.reportAgentHostDeleteError(id, e, origin === "remote" ? clientId : undefined);
+          this.reportAgentHostDeleteError(id, e, requester, !!replacementStarts);
+          if (replacementStarts) this.postSessionsList();
           return;
+        } finally {
+          if (reservation) this.releaseSessionLoad(id, reservation);
         }
       }
       // The legacy delete path does not await disposal, preserving its
       // existing teardown and re-home sequence.
-      if (live) this.disposeSession(live);
+      if (live && !replacementStarts) this.disposeSession(live);
       if (unified === undefined) {
         try {
           deleteSessionDir({ fs: defaultFs, grokHome, cwd, id });
@@ -19870,7 +19909,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // conflicting-owner refusal and left them with nothing. Sharing between
     // the desk and a remote is fine; between two remotes it is not, and this
     // loop is not the place to invent an exception.
-    for (const watcher of watchers) {
+    for (const watcher of replacementStarts ? [] : watchers) {
       this.dropRemoteVoice(watcher);
       if (neighbour) await this.openRemoteSession(watcher, neighbour.id, neighbour.cwd, false);
       // No neighbour, or it would not take them: a blank conversation of their
@@ -19886,6 +19925,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // a row you could click that no longer existed.
     if (cwd) this.sendLocalRepoSessionsPreview(cwd);
     this.refreshRemoteRepoPreview(clientId, authorizedRemoteCwd);
+    if (replacementStarts) await replacementStarts;
   }
 
   /** Delete every inactive session in the requested repo's history. Every session
@@ -20051,7 +20091,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.deleteAgentHostConversation(entry.id, entry.cwd, grokHome);
         removedIds.add(entry.id);
       } catch (error) {
-        this.reportAgentHostDeleteError(entry.id, error, origin === "remote" ? clientId : undefined);
+        this.reportAgentHostDeleteError(entry.id, error,
+          origin === "remote" && clientId ? this.captureRemoteRequester(clientId) : undefined);
       }
     }
     for (const provider of INTERNAL_PROVIDERS.filter(usesAdapterHistory)) {
