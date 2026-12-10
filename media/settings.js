@@ -114,7 +114,7 @@
   const CONNECTOR_SECTION_GROK = l10n("Grok.com connectors");
   const CONNECTOR_SECTION_LOCAL = l10n("Local Grok connectors");
   const CONNECTOR_BLURB_HERE =
-    l10n("These apps are available to Grok, Codex, and Claude. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.");
+    l10n("These apps are available to Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces). Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.");
   // Remote, and allowed to connect. The old copy put three referents in
   // two sentences — "the machine running this workspace", "this device",
   // "here" — so "approve access on this device" read as the host when it
@@ -122,7 +122,7 @@
   // holding (openConnectorConsent calls window.open here); only the
   // credential travels.
   const CONNECTOR_BLURB_HERE_REMOTE_CONNECT =
-    l10n("These apps are available to Grok, Codex, and Claude on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.");
+    l10n("These apps are available to Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces) on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.");
   const CONNECTOR_BLURB_HERE_REMOTE =
     l10n("These apps are connected on the machine running this workspace. Connecting and disconnecting are done there, not from this page.");
   const CONNECTOR_DISCONNECT_COPY =

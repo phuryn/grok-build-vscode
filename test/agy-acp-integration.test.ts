@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AcpClient, type PermissionRequest } from "../src/acp";
+import { AcpClient, type AcpClientOptions, type PermissionRequest } from "../src/acp";
 import { AgyBackend, agyWorkingFolderPrompt } from "../src/agy-backend";
 import { AGY_KEY_METHOD, agyCredentialEnv, agyGoogleSignInPresent, runAgySignIn, startAgyGoogleChat } from "../src/agy-auth";
 
@@ -21,13 +21,15 @@ describe("Antigravity over ACP (real subprocess, fake CLI)", () => {
   let sink: string;
   const clients: AcpClient[] = [];
 
-  function client(extraEnv: NodeJS.ProcessEnv = {}, startupAuth?: { methodId: string; meta?: Record<string, unknown> }): AcpClient {
+  function client(extraEnv: NodeJS.ProcessEnv = {}, startupAuth?: { methodId: string; meta?: Record<string, unknown> },
+    mcp: Pick<AcpClientOptions, "mcpServers" | "clientMcpServers"> = {}): AcpClient {
     const made = new AcpClient({
       cliPath: FAKE,
       cwd,
       backend: new AgyBackend({ profile: "server" }),
       env: { ...process.env, GEMINI_HOME: home, FAKE_AGY_SINK: sink, ...extraEnv },
       log: () => {},
+      ...mcp,
       ...(startupAuth ? { startupAuth } : {}),
     });
     clients.push(made);
@@ -47,6 +49,26 @@ describe("Antigravity over ACP (real subprocess, fake CLI)", () => {
     await Promise.all(clients.splice(0).map((made) => { made.removeAllListeners(); return made.dispose(); }));
     fs.rmSync(home, { recursive: true, force: true });
     fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it.each(["session/new", "session/load"])("retries a refused connector during %s with messaging alone", async method => {
+    signIn(home);
+    const afk = { name: "afkpilot", command: "node", args: ["messaging.cjs"], env: [] };
+    const connector = { name: "reject_connector", command: "node", args: ["connector.cjs"], env: [] };
+    let sessionId: string | undefined;
+    if (method === "session/load") {
+      const first = client();
+      await first.start();
+      ({ sessionId } = await first.newSession());
+      await first.dispose();
+      fs.writeFileSync(sink, "");
+    }
+    const agy = client({}, undefined, { mcpServers: [afk], clientMcpServers: [connector] });
+    await agy.start();
+    const opened = sessionId ? await agy.loadSession(sessionId) : await agy.newSession();
+    expect(opened.sessionId).toBeTruthy();
+    expect(received().filter(row => row.method === method).map(row => row.params.mcpServers))
+      .toEqual([[connector, afk], [afk]]);
   });
 
   it("opens a session with the working-folder append, one model, and effort as thought_level", async () => {

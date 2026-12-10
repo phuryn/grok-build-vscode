@@ -35,7 +35,7 @@ function deferred<T>() {
 const stageMethods = ["turn/steer", "session/compact", "skill/list", "session/fork", "session/leave"];
 const compactPrompt = [{ type: "text" as const, text: "/compact" }];
 
-function setup(methods: string[] = []) {
+function setup(methods: string[] = [], grantedCapabilities: string[] = []) {
   vi.stubEnv("MUSE_CODE_EXECUTABLE", "/fake/muse");
   let notify!: (notification: any) => void;
   let protocolError!: (error: Error) => void;
@@ -53,7 +53,7 @@ function setup(methods: string[] = []) {
       description, contextLimit: 1007997 }] })) };
   const handshake = { exited: exited.promise, onNotification: (fn: typeof notify) => { notify = fn; },
     onProtocolError: (fn: typeof protocolError) => { protocolError = fn; }, onServerRequest: vi.fn(),
-    initialize: vi.fn(async () => ({ connection, initializeResult: { serverInfo: { name: "muse", version: "1.3.0" } } })),
+    initialize: vi.fn(async () => ({ connection, initializeResult: { serverInfo: { name: "muse", version: "1.3.0" }, grantedCapabilities } })),
     close: vi.fn(async () => exited.promise) };
   const client = { notify: vi.fn(async () => {}), request: vi.fn() };
   const logs: string[] = [], fatal = vi.fn(), spawn = vi.fn((_options: { command: string; args: string[] }) => handshake);
@@ -70,6 +70,39 @@ async function ready(methods: string[] = []) {
   const result = await s.session.newSession("/workspace", []);
   return { ...s, result };
 }
+
+describe("Muse session connectors", () => {
+  const servers = [
+    { name: "github", command: "npx", args: ["proxy"], env: [{ name: "AUTH_HEADER", value: "Bearer dummy" }] },
+    { name: "afkpilot", command: "node", args: ["agent-mcp.js"], env: [{ name: "AFKPILOT_MCP_TOKEN_FILE", value: "/test/token" }] },
+  ];
+  const config = { mcpServers: {
+    github: { transport: "stdio", mode: "optional", command: "npx", args: ["proxy"], env: { AUTH_HEADER: "Bearer dummy" } },
+    afkpilot: { transport: "stdio", mode: "optional", command: "node", args: ["agent-mcp.js"], env: { AFKPILOT_MCP_TOKEN_FILE: "/test/token" } },
+  } };
+
+  it.each([true, false])("only sends MCP config when granted, including on reopen (%s)", async granted => {
+    const make = () => setup([], granted ? ["sessionMcp"] : []);
+    const fresh = make();
+    await fresh.session.initialize();
+    expect(fresh.handshake.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      capabilities: { requestedCapabilities: ["sessionMcp"], experimentalApi: false, userInputDialogs: false },
+    }));
+    await expect(fresh.session.newSession("/workspace", servers)).resolves.toMatchObject({ sessionId: "session" });
+    expect(fresh.command).toHaveBeenCalledWith("session/start", {
+      workspaceRoot: "/workspace", approvalMode: "promptUnmatched", ...(granted ? { config } : {}),
+    });
+
+    const reopened = make();
+    await reopened.session.initialize();
+    reopened.command.mockResolvedValueOnce({ session: { sessionId: "session", workspaceRoot: "/workspace",
+      approvalMode: { mode: "promptUnmatched" } }, history: { mode: "inline", items: [] } });
+    await reopened.session.loadSession("session", "/workspace", servers);
+    expect(reopened.command).toHaveBeenCalledWith("session/resume", {
+      sessionId: "session", history: "inline", ...(granted ? { config } : {}),
+    });
+  });
+});
 
 describe("Muse delegated work control", () => {
   it.each(["resultReady", "subagentResult"] as const)("settles a native card on %s and removes Stop", async signal => {
@@ -1383,7 +1416,7 @@ describe("Muse turn admission and process ownership", () => {
   it("requests no capabilities and preserves the complete model description", async () => {
     const s = await ready();
     expect(s.handshake.initialize).toHaveBeenCalledWith({ clientInfo: { name: "grok_build_muse_adapter", version: "1" },
-      capabilities: { requestedCapabilities: [], experimentalApi: false, userInputDialogs: false } });
+      capabilities: { requestedCapabilities: ["sessionMcp"], experimentalApi: false, userInputDialogs: false } });
     expect(s.result.models.availableModels[0].description).toBe(s.description);
   });
 

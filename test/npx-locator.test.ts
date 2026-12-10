@@ -159,6 +159,13 @@ describe("the child's PATH, not just the command string", () => {
 });
 
 describe("npxSpawnPlan", () => {
+  it("can give an adapter the absolute Windows launcher path", () => {
+    const dir = "C:\\Program Files\\nodejs";
+    const command = `${dir}\\npx.cmd`;
+    expect(npxSpawnPlan("win32", { absolute: true, pathEnv: dir, isFile: path => path === command }).command)
+      .toBe(command);
+  });
+
   it("keeps the Windows cmd shim with a shell when PATH is empty", () => {
     const empty = { pathEnv: "", isFile: () => false, processEnv: { PATH: "" } };
     expect(npxSpawnPlan("win32", empty)).toMatchObject({ command: "npx.cmd", shell: true, env: { PATH: "" } });

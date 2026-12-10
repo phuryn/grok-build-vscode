@@ -15,7 +15,7 @@ one, never in the way, and gone entirely once there is nothing left to say.
 | | Shown while |
 |---|---|
 | Connect another agent (names supported agents you have not connected yet) | At least one supported agent is not connected |
-| Agents can message each other | Active agent supports messaging (every agent except Muse Code); mentions other machines only when linked for Remote control |
+| Agents can message each other | Active agent supports messaging. For Muse Code this requires a reported version of 1.4.25 or later and workspace trust. Other machines appear in the tip when linked for Remote control |
 | Continue a chat with another agent | Two or more agents are connected |
 | Set up a routine | You have none |
 | Continue on your phone | This machine is not linked |

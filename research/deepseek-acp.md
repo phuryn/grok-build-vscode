@@ -128,7 +128,7 @@ Windows 11 (not run by this implementation agent):
   Windows PowerShell 5.1 was sufficient.
 - Initialize took about 6.7-7.6 seconds for Default, 1.5-2.1 seconds for Minimal.
   It reported no auth methods, no image prompts, close/list/resume and HTTP MCP.
-  v1 still disables client MCP. Image attachments are refused before sending.
+  Settings connectors are withheld: dsh 0.2.1-rc.5 requires absolute stdio commands and fails session startup on MCP initialization errors. The AFK messaging server already uses an absolute executable from the host. Image attachments are refused before sending.
 - Model values are opaque JSON tuple strings. The original names below were
   supplied by dsh; the client now formats their labels. Keyless listed only deepseek-v4-flash; keyed added DeepSeek-V4.1-Flash
   (deepseek-flash) and DeepSeek-V4-Pro. Efforts: off, low, high, max; default high.

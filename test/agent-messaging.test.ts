@@ -159,7 +159,7 @@ it("delivers straight in as the bound sender, holds after three in a row, and ke
   expect(send({ receipt: evicted })).toEqual(agentMessageNotPending(evicted));
 });
 
-it("advertises the server on every harness except Muse, which cannot start it yet", () => {
+it("offers the messaging server to every supported harness", () => {
   expect(["grok", "codex", "claude", "muse", "agy", "deepseek"].filter((p) =>
-    supportsAgentMessagingMcp(p as Parameters<typeof supportsAgentMessagingMcp>[0]))).toEqual(["grok", "codex", "claude", "agy", "deepseek"]);
+    supportsAgentMessagingMcp(p as Parameters<typeof supportsAgentMessagingMcp>[0]))).toEqual(["grok", "codex", "claude", "muse", "agy", "deepseek"]);
 });

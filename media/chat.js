@@ -11376,6 +11376,12 @@
         })
       : [];
     const worktreeOpts = desktopWorktreeOptions();
+    const museVersion = /^(\d+)\.(\d+)\.(\d+)/.exec(byId.get("muse")?.cliVersion || "");
+    // The adapter negotiates sessionMcp. Keep the welcome suggestion off when
+    // the reported CLI predates support or Muse is opening without trust.
+    const museMessaging = museVersion && (+museVersion[1] > 1 || (+museVersion[1] === 1
+      && (+museVersion[2] > 4 || (+museVersion[2] === 4 && +museVersion[3] >= 25))))
+      && (state.currentModeId === "yolo" || state.museSettings?.trustWorkspaces === true);
     return {
       appPurpose: state.appPurpose === "coding" ? "coding" : "knowledge",
       isRemote: IS_REMOTE,
@@ -11403,7 +11409,8 @@
       unconnectedProviders,
       connectedProviderCount: connectedProviders.length,
       providerContinuation: state.providerContinuation === true,
-      agentMessagingSupported: helpers.providerSupports(state.activeProvider, "agentMessaging"),
+      agentMessagingSupported: helpers.providerSupports(state.activeProvider, "agentMessaging")
+        && (state.activeProvider !== "muse" || !!museMessaging),
       remoteCanConnectAgents: !!(state.hostCaps && state.hostCaps.remoteAgentSignIn),
       routineCount: host.routineCount,
       // A phone's read-aloud is its own client-side preference, not the desk's.

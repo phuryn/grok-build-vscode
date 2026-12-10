@@ -156,6 +156,7 @@ export function npxSpawnPlan(
     pathEnv?: string;
     isFile?: (candidate: string) => boolean;
     processEnv?: NodeJS.ProcessEnv;
+    absolute?: boolean;
   } = {},
 ): { command: string; shell: boolean; env: NodeJS.ProcessEnv } {
   const processEnv = env.processEnv ?? process.env;
@@ -165,7 +166,7 @@ export function npxSpawnPlan(
     isFile: env.isFile ?? defaultIsFile,
   });
   return {
-    command: resolved.command,
+    command: env.absolute && resolved.dir ? join(resolved.dir, BINARY(platform)) : resolved.command,
     shell: resolved.shell,
     env: withNpxChildEnv(processEnv, platform, resolved.dir),
   };

@@ -1,11 +1,28 @@
 # Host-owned MCP connectors (Tier 1)
 
-One connector list, handed to whichever agent is active through ACP
-`session/new` / `session/load` `mcpServers`. OAuth tokens stay in `~/.mcp-auth`
-(`mcp-remote`). Key-auth tokens (GitHub PAT) live in `HostSecrets`
-(`mcpConnectorSecretKey`) and reach mcp-remote as `AUTH_HEADER` in env —
-never argv, never `grok.mcpConnectors`, never PersistedState. The host store
+The host sends the connector list to Grok, Codex, Claude, Antigravity and
+supported Muse sessions through ACP `session/new` and `session/load`.
+OAuth tokens stay in the mcp-remote token store. Key-auth tokens (GitHub PAT)
+live in `HostSecrets` and reach the proxy as `AUTH_HEADER`. The host store
 records ids, endpoints, and optional `readOnly`.
+
+The Antigravity and Muse recipes pass a private preload path. The proxy reads
+the Authorization header from an owner-only file beside the preload, and the
+host removes both when the CLI exits. The preload also prevents a proxy that
+needs authorization from opening a browser during chat startup. Muse needs
+an explicit `npx.cmd` path on Windows and uses the host's OAuth store path.
+The host retries an explicit connector rejection once with AFK messaging
+alone. Muse marks each injected MCP server optional, so a failed proxy can
+leave the other tools available.
+
+On Windows, Antigravity 1.5.28 passed explicit env into the MCP process without
+adding it to argv. A dummy header sent directly was found in the conversation
+database, which is why the host gives it a file path. Muse 1.4.25 and 1.4.28 granted
+`sessionMcp` and passed explicit env into the MCP child; their command lines held
+only the executable and arguments. Muse withheld the MCP server when the
+workspace was untrusted. DeepSeek 0.2.1-rc.5 requires absolute commands and
+treats ACP MCP startup errors as fatal to that startup. AFK keeps Settings
+connectors off for it pending a live check with the installed runtime.
 
 ## Catalog (verified 2026-08-19; Figma measured out 2026-08-20)
 

@@ -23,6 +23,10 @@ const messages = [
 ];
 
 describe("provider registration across surfaces", () => {
+  it("enables client MCP for the verified session transports", () => {
+    expect(INTERNAL_PROVIDERS.filter(supportsClientMcpServers)).toEqual(["grok", "codex", "claude", "muse", "agy"]);
+  });
+
   it("keeps host catalogs, advertisement, backend routing and renderer actions set-equal", () => {
     expect(Object.keys(PROVIDER_ACTIONS)).toEqual([...INTERNAL_PROVIDERS]);
     expect(PROVIDER_ORDER).toEqual(INTERNAL_PROVIDERS);

@@ -566,6 +566,7 @@ import { MCP_GLOBAL_SCOPE_WARNING, mergeMcpNotification, parseMcpListResponse, m
 import {
   MCP_CONNECTORS_KEY,
   MAX_CONNECTOR_KEY_CHARS,
+  MCP_REMOTE_AUTH_HEADER_ENV,
   TIER1_CONNECTORS,
   bearerAuthorizationHeader,
   collectMcpNameFiles,
@@ -596,12 +597,14 @@ import {
   authorizeMcpRemote,
   connectorsLackingOAuthToken,
   connectorsWithUnavailableServer,
+  mcpAuthRoot,
   npxSpawnPlan,
   persistConnectorOAuthClientMetadata,
   recordMcpRemoteOutcome,
   writeOAuthClientMetadataFile,
 } from "./mcp-connector-auth";
 import { authorizeMcpConnectorOAuth, ownedMcpOAuthClient, writeOAuthClientInfoFile } from "./mcp-connector-oauth";
+import { writeMcpRemoteHeadlessPreload } from "./mcp-remote-headless";
 import { adapterContextCount, rememberModelWindow, withRememberedWindows, type ModelContextWindows } from "./model-context-windows";
 
 // HostMsg (host -> webview) and WebviewMsg (webview -> host) both live in
@@ -14211,20 +14214,20 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       },
       ...(jsonKey ? { redactInbound: (text: string) => redact(text.split(jsonKey).join("[redacted]")) } : {}),
       timeouts: this.acpClientTimeouts(),
+      clientMcpServers: supportsClientMcpServers(session.provider) ? onDispose => this.hostMcpServersFor(session, onDispose) : undefined,
       mcpServers: async (onDispose) => {
         // A failed load of an unsent continuation can fall back to session/new
         // on this same client. Its old tool process loses access before reuse.
         revokeAgentMcp?.();
         revokeAgentMcp = undefined;
-        const servers = supportsClientMcpServers(session.provider) ? await this.hostMcpServersFor(session, onDispose) : [];
         if (supportsAgentMessagingMcp(session.provider)) {
           const own = await this.agentMcpServerFor(session, client, gen, (revoke) => {
             revokeAgentMcp = revoke;
             onDispose(revoke);
           });
-          if (own) servers.push(own);
+          if (own) return [own];
         }
-        return servers;
+        return [];
       },
       ...(agyMethod ? { initializeTimeoutMs: 4_000 } : {}),
       ...(agyMethod && resumeId ? { agyFork: this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.agyForkHandoff !== undefined } : {}),
@@ -17861,8 +17864,33 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       connectorsWithUnavailableServer({ store }),
     );
     const files: { dispose: () => void }[] = [];
+    const npx = session.provider === "muse" ? npxSpawnPlan(process.platform, { absolute: true }) : undefined;
+    if (npx && !path.isAbsolute(npx.command)) return [];
     try {
       for (const server of servers) {
+        if (npx) {
+          // Muse on Windows requires the explicit npx.cmd path.
+          server.command = npx.command;
+          const childPath = npx.env.PATH ?? npx.env.Path;
+          if (childPath) server.env.push({ name: "PATH", value: childPath });
+          // Muse clears most inherited environment variables for MCP children.
+          server.env.push({ name: "MCP_REMOTE_CONFIG_DIR", value: mcpAuthRoot(process.env, os.homedir()) });
+          if (process.platform === "win32") {
+            for (const name of ["APPDATA", "LOCALAPPDATA", "USERPROFILE"]) {
+              const value = npx.env[name];
+              if (value) server.env.push({ name, value });
+            }
+          }
+        }
+        if (session.provider === "agy" || session.provider === "muse") {
+          // Antigravity keeps session MCP env in conversation data. Give the
+          // adapter only a path and let the proxy read the key at spawn.
+          const header = server.env.find(({ name }) => name === MCP_REMOTE_AUTH_HEADER_ENV);
+          const preload = writeMcpRemoteHeadlessPreload(undefined, header?.value);
+          files.push(preload);
+          server.env = server.env.filter(entry => entry !== header);
+          server.env.push({ name: "NODE_OPTIONS", value: `--require ${JSON.stringify(preload.path.replace(/\\/g, "/"))}` });
+        }
         const connector = connectorById(server.name);
         if (!connector || isKeyConnector(connector)) continue;
         const client = ownedMcpOAuthClient(store[connector.id].endpoint, this.relayUrl());

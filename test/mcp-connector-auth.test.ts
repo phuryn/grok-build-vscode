@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -565,7 +565,7 @@ function githubAuth(servers: Array<{ name: string; env?: Array<{ name: string; v
 
 const proto = GrokSidebar.prototype as unknown as {
   loadMcpConnectorKeys(): Promise<void>;
-  hostMcpServersFor(session: { provider: string }): unknown;
+  hostMcpServersFor(session: { provider: string }, onDispose?: (dispose: () => void) => void): unknown;
   connectedConnectorStore(): Record<string, { endpoint: string }>;
 };
 
@@ -618,6 +618,31 @@ describe("key cache across hosts sharing grok.mcpConnectors", () => {
     const servers = await proto.hostMcpServersFor.call(b, { provider: "grok" }) as Array<{ name: string; env?: Array<{ name: string; value: string }> }>;
     expect(githubAuth(servers)).toBe(`Bearer ${PAT_B_NEXT}`);
     expect(JSON.stringify(servers)).not.toContain(PAT_B);
+  });
+
+  it.each(["agy", "muse"])("passes %s a private path instead of the GitHub header value", async provider => {
+    const { secretsB, stateA, b } = twoHosts();
+    secretsB.set(GITHUB_SECRET, PAT_B);
+    await stateA.update(MCP_CONNECTORS_KEY, connectConnector({}, "github", GITHUB_ENDPOINT));
+    await stateA.flush();
+    const cleanup: Array<() => void> = [];
+    try {
+      const servers = await proto.hostMcpServersFor.call(b, { provider }, fn => cleanup.push(fn)) as Array<{
+        name: string; command: string; env: Array<{ name: string; value: string }>; args: string[];
+      }>;
+      expect(servers.map(server => server.name)).toEqual(["github"]);
+      if (provider === "muse") expect(isAbsolute(servers[0].command)).toBe(true);
+      expect(servers[0].args).toContain(MCP_REMOTE_AUTH_HEADER_TEMPLATE);
+      expect(githubAuth(servers)).toBeUndefined();
+      expect(JSON.stringify(servers)).not.toContain(PAT_B);
+      const preload = JSON.parse(servers[0].env.find(entry => entry.name === "NODE_OPTIONS")!.value.slice("--require ".length));
+      const file = join(dirname(preload), "auth-header");
+      expect(readFileSync(file, "utf8")).toBe(`Bearer ${PAT_B}`);
+      cleanup.forEach(dispose => dispose());
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      cleanup.forEach(dispose => dispose());
+    }
   });
 
   it("a host with no key still omits GitHub and does not delete the shared record", async () => {

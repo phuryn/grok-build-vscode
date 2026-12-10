@@ -118,17 +118,19 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 | Subagent cards | ✓ | ✓ | ✓ | ✓ | ✓ | launch only |
 | Workflow cards | ✓ | ✓ | — | ✓ | — | — |
 | Plan usage meter | ✓ | ✓ | ✓ Google sign-in | ✓ | ✓ | — |
-| Connectors | ✓ | — | — | ✓ | ✓ | — |
+| Connectors | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | — ⁴ |
 | Image & video generation | ✓ | — | — | — | — | — |
 
 ¹ With a Muse Code CLI that offers it. ² The new chat gets the earlier turns as text, up to 64,000 characters, with the commands agy ran and their results in the room the words leave.
+
+³ Muse Code 1.4.25 or later with session MCP support. ⁴ DeepSeek's ACP adapter requires an absolute server command and treats connector startup failures as chat startup failures.
 
 #### What you get only here
 
 - **A full GUI for agents that ship as terminal CLIs.** Grok Build, Muse Code and DeepSeek get the same chat, cards and history as the rest.
 - **Your phone as a remote for every agent.** Follow a running turn, approve a permission, answer a question, steer, or connect an agent, from [afkpilot.com](https://afkpilot.com). The computer dials out, so there is no port to open, and it stays awake while a phone is linked.
 - **Steer without stopping.** A message you send mid-turn queues by default, and **Steer** puts it into the running turn without losing the tool work in flight.
-- **Agents that message each other, across agents and machines.** Ask a Claude Code chat to tell your Codex chat something: an agent can list your live conversations in the same window, app or cloud machine, and on your other machines linked to the same account that are connected right now and run this version or later, and send one a message, which runs there as its next turn, after anything you queued there. The tool tells the sending agent to end its turn, and any reply comes back later as a new message. The receiving agent knows another agent wrote it, its own mode and permission prompts still apply, and after three in a row with nothing from you the next waits for **Run message**. Muse Code chats receive but cannot send.
+- **Agents that message each other, across agents and machines.** Ask a Claude Code chat to tell your Codex chat something: an agent can list your live conversations in the same window, app or cloud machine, and on your other machines linked to the same account that are connected right now and run this version or later, and send one a message, which runs there as its next turn, after anything you queued there. The tool tells the sending agent to end its turn, and any reply comes back later as a new message. The receiving agent knows another agent wrote it, its own mode and permission prompts still apply, and after three in a row with nothing from you the next waits for **Run message**. Sending from Muse Code requires session MCP support and a trusted workspace.
 - **One compaction limit, set once.** Choose 200K to 750K tokens in Settings, and Grok Build, Muse Code, Claude Code, Codex and DeepSeek each compact by that point through their own settings.
 - **Voice for every agent.** Dictate with xAI, OpenAI, Google, or Muse. Say *"grok send"* to submit. Muse transcribes and checks the phrase after you stop recording.
 - **One answer to "is my work safe to walk away from?"** The Changes view says whether anything is uncommitted or unpushed, with one button to commit and push.
@@ -164,7 +166,7 @@ _Click an agent to expand._
 - **Workflows.** A running workflow shows a card with a dot per agent and **Stop**, which ends that workflow and lets the main turn carry on. Muse delegates through workflows or its own subagents; each subagent gets a card (see Subagents below).
 - **Usage meter** after each turn, and compaction at your token limit.
 - **Steer, `/compact`, your skills in the slash menu, forks and editing an earlier prompt** need a Muse Code CLI that offers them.
-- **Not here:** deleting Muse history, and connectors managed by AFK Pilot.
+- **Connectors and agent messaging.** Available in trusted workspaces with Muse Code 1.4.25 or later when the CLI grants session MCP support. Allow all trusts the workspace for the session. For other modes, see **Trust workspaces** in Settings → Providers.
 
 </details>
 
@@ -177,7 +179,7 @@ _Click an agent to expand._
 - **Subagents and skills.** Delegated work shows as a subagent card with its tool calls, and your skills appear in the slash menu.
 - **Forks as text.** Edit an earlier prompt, branch from a reply, or *Continue in a new chat*: agy cannot copy a conversation itself, so the new `(Fork) …` chat gets the earlier turns as text, a notice says so, and the original stays as it was. What it carries: **Fork conversation** below.
 - **Log Out** signs the agy CLI out of Google, or deletes the saved key.
-- **Not yet:** connectors, and compacting at your limit (Antigravity keeps its own schedule).
+- **Connectors.** Apps you connect in Settings are available in new and reopened chats. Antigravity keeps its own compaction schedule.
 
 How it works, and the choices behind it: [research/antigravity-acp.md](research/antigravity-acp.md).
 
@@ -452,7 +454,7 @@ Click the composer model chip, choose a labelled effort level, then close the pi
 
 The host talks **ACP** (JSON-RPC over stdio), not a Grok-specific protocol, with packaged adapters for **OpenAI Codex** and **Claude Code**. **Muse Code** speaks Meta's own protocol instead, and reaches the same UI through a small adapter this extension ships. Connect agents in **Settings → Providers**; each signs in with its own account. Providers also offers to **update the Grok, Codex and Claude CLIs in place** when yours is older than the version this app is built against, installed the way you installed it (npm, Homebrew, or the vendor's own installer) and never switching you to a different one, and the conversations you had open reopen when it finishes. **Antigravity** and **DeepSeek** also connect with API keys from a phone or browser.
 
-**Settings → Connectors** has three sections: apps you connect here (Connect / Disconnect — available to Grok, Codex, and Claude), grok.com connectors that follow your Grok account, and local Grok connectors declared in this machine's config files. Connecting an app is not desk-only: it works from a phone, and on a cloud machine where there is no desk at all. Project-file servers stay off this page. grok.com connectors are edited at [grok.com/connectors](https://grok.com/connectors).
+**Settings → Connectors** shows apps you connect here, grok.com connectors that follow your Grok account, and local Grok connectors declared in the workspace machine's config files. Connected apps are available in Grok, Codex, Claude, Antigravity and trusted workspaces in Muse Code 1.4.25 or later. You can connect from the desk or from a linked phone, including when the workspace runs on a cloud machine. Project-file servers stay off this page. You can edit account connectors at [grok.com/connectors](https://grok.com/connectors).
 
 Settings → Providers → **Provider config files** opens the file each CLI actually reads — `~/.grok/config.toml`, `~/.codex/config.toml`, `~/.claude/settings.json` — and edits it in place, from a phone as readily as at the desk. Those three are the whole list: the credentials that live beside them are not reachable from here. A CLI reads its config once at startup, so the panel offers to **restart the conversation you have open** after you save, and states the limit rather than hiding it — other sessions already running keep the settings they started with.
 

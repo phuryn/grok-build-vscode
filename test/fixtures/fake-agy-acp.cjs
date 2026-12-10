@@ -212,6 +212,11 @@ rl.on("line", async (line) => {
   }
   const { id, method, params = {} } = message;
   sink(method, params);
+  if ((method === "session/new" || method === "session/load")
+    && params?.mcpServers?.some(server => server.name === "reject_connector")) {
+    write({ id, error: { code: -32602, message: "Invalid MCP configuration for reject_connector" } });
+    return;
+  }
   switch (method) {
     case "initialize":
       return write({ id, result: { protocolVersion: 1,

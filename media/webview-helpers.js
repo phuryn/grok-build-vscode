@@ -49,8 +49,8 @@
     grok: { label: "Grok", deleteHistory: true, compact: true, clientMcp: true, fork: true, agentMessaging: true },
     codex: { label: "Codex", deleteHistory: true, compact: true, clientMcp: true, fork: false, agentMessaging: true },
     claude: { label: "Claude", deleteHistory: true, compact: true, clientMcp: true, fork: false, agentMessaging: true },
-    muse: { label: "Muse Code", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: false },
-    agy: { label: "Antigravity", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
+    muse: { label: "Muse Code", deleteHistory: false, compact: false, clientMcp: true, fork: false, agentMessaging: true },
+    agy: { label: "Antigravity", deleteHistory: false, compact: false, clientMcp: true, fork: false, agentMessaging: true },
     deepseek: { label: "DeepSeek", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
   };
   function providerSupports(provider, action) {

@@ -344,10 +344,10 @@ describe("settings catalog", () => {
     expect(api.CONNECTOR_SECTION_HERE_REMOTE).toBe("On the workspace machine");
     expect(api.CONNECTOR_SECTION_GROK).toBe("Grok.com connectors");
     expect(api.CONNECTOR_SECTION_LOCAL).toBe("Local Grok connectors");
-    expect(api.CONNECTOR_BLURB_HERE).toMatch(/Grok, Codex, and Claude/);
+    expect(api.CONNECTOR_BLURB_HERE).toContain("Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces)");
     expect(api.CONNECTOR_BLURB_GROK).toMatch(/follow your Grok account/);
     expect(api.CONNECTOR_BLURB_LOCAL).toMatch(/Grok config files/);
-    expect(api.CONNECTOR_BLURB_GROK).not.toMatch(/Grok, Codex, and Claude/);
+    expect(api.CONNECTOR_BLURB_GROK).not.toMatch(/Codex|Claude|Antigravity|Muse Code|DeepSeek/);
     const mcpCopy = api.ROWS.find((row) => row.id === "mcpCatalog") as { description?: string };
     expect(mcpCopy.description).toBe(api.CONNECTOR_BLURB_GROK);
   });
@@ -3557,6 +3557,13 @@ describe("the connectors header speaks to the surface it is standing on", () => 
     expect(remote).toMatch(/Sign-in opens in this browser/);
     expect(remote).toMatch(/saved on that machine, not on this one\.$/);
     expect(remote).not.toMatch(/this device/);
+  });
+
+  it("shows the supported agents on the desk and phone", () => {
+    for (const blurb of [header({}).blurb, header({ isRemote: true }, { mcpRemoteConnect: true }).blurb]) {
+      expect(blurb).toContain("Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces)");
+      expect(blurb).not.toContain("DeepSeek");
+    }
   });
 
   it("does not explain Disconnect to someone who has not pressed it", () => {

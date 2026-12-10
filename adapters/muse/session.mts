@@ -1,5 +1,5 @@
 import { MspError, spawnMspConnection, type MspHandshake, type SpawnedMspConnection } from "@muse-code/sdk";
-import { RequestError, type AgentContext, type AvailableCommand, type ContentBlock, type PromptResponse, type SessionUpdate } from "@agentclientprotocol/sdk";
+import { RequestError, type AgentContext, type AvailableCommand, type ContentBlock, type McpServer, type PromptResponse, type SessionUpdate } from "@agentclientprotocol/sdk";
 import { museCliInvocation, readMuseMethods } from "./capabilities.mjs";
 import { Projection } from "./projection.mjs";
 import { ChildActivity } from "./child-activity.mjs";
@@ -9,7 +9,7 @@ import { museSkillCommands, museSkillInput } from "./skills.mjs";
 // this is the only route to the effort vocabulary. Type-only, so it costs
 // the packaging graph nothing; the disk-read assertion in
 // `test/muse-session.test.ts` is what catches the union changing under us.
-import type { ApprovalMode, ReasoningEffort } from "@muse-code/sdk/dist/src/msp.js";
+import type { ApprovalMode, ReasoningEffort, SessionConfig, SessionMcpServerConfig } from "@muse-code/sdk/dist/src/msp.js";
 
 // MSP exposes a session-wide vocabulary, with no per-model capability list.
 export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const satisfies readonly ReasoningEffort[];
@@ -258,7 +258,7 @@ export class MuseSession {
     const timeout = setTimeout(() => this.fail(new Error("Muse initialize timed out")), 20_000);
     try {
       this.msp = await handshake.initialize({ clientInfo: { name: "grok_build_muse_adapter", version: "1" },
-        capabilities: { requestedCapabilities: [], experimentalApi: false, userInputDialogs: false } });
+        capabilities: { requestedCapabilities: ["sessionMcp"], experimentalApi: false, userInputDialogs: false } });
       this.log(`Muse initialized: ${JSON.stringify(this.msp.initializeResult.serverInfo)}`);
       if (this.msp.fingerprintWarning) this.log(`Muse schema warning: ${JSON.stringify(this.msp.fingerprintWarning)}`);
       void this.msp.connection.closed.then(() => {
@@ -281,12 +281,26 @@ export class MuseSession {
     return this.msp.connection;
   }
 
-  async newSession(workspaceRoot: string, mcpServers: unknown[]) {
+  private sessionMcpConfig(servers: McpServer[]): { config?: SessionConfig } {
+    if (!this.msp?.initializeResult.grantedCapabilities?.includes("sessionMcp")) return {};
+    const stdio = servers.filter(server => "command" in server);
+    if (!stdio.length) return {};
+    return { config: { mcpServers: Object.fromEntries(stdio.map(server => [server.name, {
+      transport: "stdio",
+      mode: "optional",
+      command: server.command,
+      args: server.args,
+      env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
+    } satisfies SessionMcpServerConfig])) } };
+  }
+
+  async newSession(workspaceRoot: string, mcpServers: McpServer[]) {
     if (this.sessionId || this.creating) throw new Error("Muse adapter already owns a session");
-    if (mcpServers.length) throw new Error("Muse adapter does not accept client MCP servers");
     this.creating = true;
     try {
-      const result = await this.connection().command("session/start", { workspaceRoot, approvalMode: this.approvalMode });
+      const result = await this.connection().command("session/start", {
+        workspaceRoot, approvalMode: this.approvalMode, ...this.sessionMcpConfig(mcpServers),
+      });
       const session = result.session as { sessionId?: string; modelId?: string; approvalMode?: { mode: ApprovalMode } } | undefined;
       if (!session?.sessionId) throw new Error("Muse session/start returned no sessionId");
       this.sessionId = session.sessionId;
@@ -451,12 +465,14 @@ export class MuseSession {
     return {};
   }
 
-  private async resumeSession(sessionId: string) {
+  private async resumeSession(sessionId: string, mcpServers: McpServer[]) {
     const deadline = Date.now() + RESUME_RETRY_WINDOW_MS;
     do {
       try {
         // Each command() mints a fresh commandId on the existing connection.
-        return await this.connection().command("session/resume", { sessionId, history: "inline" });
+        return await this.connection().command("session/resume", {
+          sessionId, history: "inline", ...this.sessionMcpConfig(mcpServers),
+        });
       } catch (error) {
         if (!(error instanceof MspError) || (error.kind !== "sessionInUse" && error.code !== -32021)) throw error;
         // Other serves briefly take the writer lease even for sessions they do
@@ -470,9 +486,8 @@ export class MuseSession {
     throw new RequestError(-32021, "Muse Code is busy with this conversation in another window. Try again in a moment.");
   }
 
-  async loadSession(sessionId: string, cwd: string, mcpServers: unknown[]) {
+  async loadSession(sessionId: string, cwd: string, mcpServers: McpServer[]) {
     if (this.sessionId || this.creating) throw new Error("Muse adapter already owns a session");
-    if (mcpServers.length) throw new Error("Muse adapter does not accept client MCP servers");
     this.creating = true;
     this.sessionId = sessionId;
     this.replayBuffer = [];
@@ -484,7 +499,7 @@ export class MuseSession {
         const storedSession = stored.session as { approvalMode?: { mode: ApprovalMode } } | undefined;
         this.assertSandbox(storedSession?.approvalMode?.mode);
       }
-      const result = await this.resumeSession(sessionId);
+      const result = await this.resumeSession(sessionId, mcpServers);
       const resumed = result.session as any;
       if (resumed?.sessionId !== sessionId || resumed.workspaceRoot !== cwd) throw new Error("Muse resume workspace/session mismatch");
       this.workspaceRoot = cwd;

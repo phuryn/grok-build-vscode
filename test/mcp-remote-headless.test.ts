@@ -43,4 +43,30 @@ describe("remote OAuth browser suppression", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("only gives the file-backed Authorization header to the proxy", () => {
+    const root = mkdtempSync(join(tmpdir(), "mcp header "));
+    const header = "Bearer fake-connector-header";
+    const hook = writeMcpRemoteHeadlessPreload(root, header);
+    try {
+      const dist = join(root, "node_modules", "mcp-remote", "dist");
+      mkdirSync(dist, { recursive: true });
+      const proxy = join(dist, "proxy.js");
+      const launcher = join(root, "npx.cjs");
+      for (const file of [proxy, launcher]) writeFileSync(file, 'process.stdout.write(process.env.AUTH_HEADER || "absent");');
+      const run = (file: string) => {
+        const result = spawnSync(process.execPath, [file], {
+          encoding: "utf8", windowsHide: true, timeout: 5000,
+          env: { ...process.env, AUTH_HEADER: "", NODE_OPTIONS: `--require ${JSON.stringify(hook.path.replace(/\\/g, "/"))}` },
+        });
+        expect(result.status).toBe(0);
+        return result.stdout;
+      };
+      expect(run(launcher)).toBe("absent");
+      expect(run(proxy)).toBe(header);
+    } finally {
+      hook.dispose();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

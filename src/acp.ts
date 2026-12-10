@@ -145,6 +145,7 @@ export interface AcpClientOptions {
    * grok rejects session/new without it.
    */
   mcpServers?: AcpMcpStdioServer[] | ((onDispose: (dispose: () => void) => void) => AcpMcpStdioServer[] | Promise<AcpMcpStdioServer[]>);
+  clientMcpServers?: AcpClientOptions["mcpServers"];
 }
 
 export interface ModelInfo {
@@ -654,13 +655,33 @@ export class AcpClient extends EventEmitter {
     if (auth) await this.authenticate(auth.methodId, this.timeouts.requestTimeoutMs);
   }
 
-  private async mcpServersForSession(): Promise<AcpMcpStdioServer[]> {
-    const value = this.opts.mcpServers;
+  private async mcpServersForSession(value = this.opts.mcpServers): Promise<AcpMcpStdioServer[]> {
     if (typeof value === "function") return await value((dispose) => {
       if (this.mcpFilesDisposed) dispose();
       else this.mcpFileDisposers.add(dispose);
     });
     return Array.isArray(value) ? value : [];
+  }
+
+  private async requestSessionWithMcp(method: "session/new" | "session/load" | "session/resume", params: Record<string, unknown>) {
+    let connectors: AcpMcpStdioServer[] = [];
+    try {
+      if (this.opts.clientMcpServers) connectors = await this.mcpServersForSession(this.opts.clientMcpServers);
+    } catch {
+      this.opts.log("[mcp] Could not prepare connectors. Starting the conversation without them.");
+    }
+    const sessionServers = await this.mcpServersForSession();
+    try {
+      return await this.request(method, { ...params, mcpServers: [...connectors, ...sessionServers] });
+    } catch (error) {
+      const { code, message } = (error ?? {}) as { code?: number; message?: string };
+      // Retry an explicit connector rejection, where the CLI answered the RPC.
+      // A timeout or disconnect can leave a newly created conversation behind.
+      if (!connectors.length || this.opts.signal?.aborted || typeof code !== "number"
+        || this.backend.isCredentialError(error) || (code !== -32602 && !/\b(?:mcp|connector)\b/i.test(message ?? ""))) throw error;
+      this.opts.log("[mcp] The agent refused the connector configuration. Retrying without connectors.");
+      return this.request(method, { ...params, mcpServers: sessionServers });
+    }
   }
 
   private readonly mcpFileDisposers = new Set<() => void>();
@@ -678,9 +699,8 @@ export class AcpClient extends EventEmitter {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
     this.currentGoal = undefined;
-    const raw = await this.request("session/new", {
+    const raw = await this.requestSessionWithMcp("session/new", {
       cwd: this.opts.cwd,
-      mcpServers: await this.mcpServersForSession(),
       ...this.backend.sessionParams?.(this.opts.cwd),
       ...this.handoffSessionParams(),
     });
@@ -760,7 +780,6 @@ export class AcpClient extends EventEmitter {
   async loadSession(sessionId: string, modelId?: string, resumeOnly = false): Promise<{ sessionId: string }> {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
-    const mcpServers = await this.mcpServersForSession();
     // Replay precedes the response and may use a different parent wire ID.
     // Only an explicit spawn identifies a child until the load completes.
     this.loadingChildSessionIds = new Set();
@@ -779,8 +798,8 @@ export class AcpClient extends EventEmitter {
           this.opts.log(`[acp] Could not read child history for session ${sessionId}: ${(error as Error).message}`);
         }
       }
-      raw = await this.request(resumeOnly || this.provider === "deepseek" ? "session/resume" : "session/load", {
-        sessionId, cwd: this.opts.cwd, mcpServers, ...this.backend.sessionParams?.(this.opts.cwd), ...this.handoffSessionParams(),
+      raw = await this.requestSessionWithMcp(resumeOnly || this.provider === "deepseek" ? "session/resume" : "session/load", {
+        sessionId, cwd: this.opts.cwd, ...this.backend.sessionParams?.(this.opts.cwd), ...this.handoffSessionParams(),
       });
       // The replay is the session's past turns; whatever the backend still
       // holds open from it is settled, inside the host's replay window.

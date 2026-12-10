@@ -1,6 +1,6 @@
 # Antigravity over ACP
 
-AFK uses Google's `agy acp` for Antigravity. `AgyBackend` uses stdio with `mcpServers: []` and advertises no host filesystem or terminal tools. The CLI owns those tools and its conversations. Version 1.5.8 still identifies itself as `Antigravity ACP Server` in `agentInfo`. Capabilities come from the protocol.
+AFK uses Google's `agy acp` for Antigravity. `AgyBackend` uses stdio and advertises no host filesystem or terminal tools. The CLI owns those tools and its conversations. Chat sessions receive host-owned connectors and AFK's messaging server as ACP `mcpServers`. Version 1.5.8 identifies itself as `Antigravity ACP Server` in `agentInfo`. Capabilities come from the protocol.
 
 ## Installation and history
 
