@@ -560,6 +560,7 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // Machine-global disclosure preference in ~/.grok/client-state — the web
   // client inherits and may set it (host-owned store, not VS Code settings).
   setAppPurpose: "propose",
+  completeChatSetup: "propose",
   // A remote may spend one extra xAI call to shorten text it is about to speak.
   // The host independently requires that tab's reported TTS + summary prefs.
   summarizeSpeech: "propose",
@@ -762,6 +763,7 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   setThumbsFeedback: false,
   setDesktopTray: false,
   setAppPurpose: false,
+  completeChatSetup: true,
   summarizeSpeech: true,
   requestImageFull: true,
   requestImageOriginal: true,
@@ -1051,6 +1053,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   githubRepos: "mirror",
   showThinking: "mirror",
   appPurpose: "mirror",
+  chatSetupComplete: "mirror",
   managedWorktreeSettings: "host-local",
   desktopWorktreeState: "host-local",
   fontScale: "mirror",
@@ -1232,6 +1235,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   githubRepos: "none",
   showThinking: "none",
   appPurpose: "none",
+  chatSetupComplete: "none",
   managedWorktreeSettings: "none",
   desktopWorktreeState: "none",
   fontScale: "none",

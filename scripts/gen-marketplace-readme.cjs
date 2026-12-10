@@ -62,6 +62,8 @@ AFK Pilot defaults to the **Secondary Side Bar** (right side, next to other AI t
 
 ## Quick start
 
+On the first empty chat with a connected agent, choose **Knowledge work**, **Coding**, or **Coding with worktrees**. For coding turns, choose **Summary** or **Everything**. **Done** or your first message saves the choices for that computer. You can change them later in Settings.
+
 1. **Open** the AFK Pilot view (\`Ctrl/Cmd+;\`, or **AFK Pilot: Open** from the command palette) — it lives in the Secondary Side Bar by default.
 2. **Type a prompt** and press **Enter**; the agent's answer streams in. Want its reasoning inline? Turn on **Show thinking traces** in Settings.
 3. **Approve actions.** When the agent wants to write a file or run a command it may raise a permission card — preview an edit in the native **diff editor**, with full-file context focused on the first changed line, then pick one of the card's options, such as *Allow once* or *Reject*.

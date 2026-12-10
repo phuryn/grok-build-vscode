@@ -382,6 +382,27 @@ webview's mirror of the type list ([media/webview-helpers.js](../media/webview-h
 in sync and that `chat.js` handles every host type — closing the "post one shape, handle another"
 gap the untyped `any` direction used to leave open around restore, pagination, and media.
 
+### First-chat setup
+
+`initialState.chatSetup` advertises the card while the computer has no
+`grok.chatSetup` completion in shared client state. The chat renderer uses
+the current purpose, worktree switch and display preferences to preselect the
+card. It mounts in the empty welcome after a session is connected, taking the
+tip's place until completion. Clients require the advertisement, including
+when the relay serves a newer renderer to an older host.
+
+Done and the composer send path use `completeChatSetup`. The host claims the
+completion in `client-state/chat-setup.json` before applying the changed
+choices through the Settings setters. A send arriving behind this completion
+waits for its preference writes. An unchanged choice preserves its underlying
+settings, including a mix of detail switches. `chatSetupComplete` dismisses
+the card across open views, and later snapshots omit the offer.
+
+Remote completion requires the `propose` tier and a bound empty session.
+Remotes can change app purpose. Worktrees, thinking, and tool details use
+the computer's settings. The submitting remote receives its changed-files
+preference on acknowledgement and stores it in `grok.remote.expandDiffCard`.
+
 ## How a session starts
 
 When the panel opens (or you click **+** for a new session):

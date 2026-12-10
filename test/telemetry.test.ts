@@ -739,6 +739,18 @@ describe("activation and link payloads", () => {
     expect(telemetry.buildAppPurposeChangedEvent({ ...junk, appPurpose: "free text" } as any, sys, "s", "t").props).toEqual({});
   });
 
+  it("reports setup completions with only fixed choices and change flags", () => {
+    const selection = { reason: "sent", purpose: "worktrees", detail: "everything", purposeChanged: true, detailChanged: true } as const;
+    const event = telemetry.buildChatSetupCompletedEvent({ ...junk, ...base, ...selection }, sys, "s", "t");
+    expect(event.eventName).toBe("chat_setup_completed");
+    expect(event.props).toEqual({ ...base, ...selection });
+    expect(telemetry.buildChatSetupCompletedEvent({ ...base, reason: "done", purpose: "knowledge",
+      purposeChanged: false, detailChanged: false }, sys, "s", "t").props).not.toHaveProperty("detail");
+    expect(telemetry.buildChatSetupCompletedEvent({
+      ...junk, reason: "free text", purpose: "https://example.invalid", detail: "/private/file", detailChanged: "true",
+    } as any, sys, "s", "t").props).toEqual({});
+  });
+
   it("reports a link refusal only with a recognized refused outcome", () => {
     const end = { ...base, outcome: "refused", stage: "signed_in", refusal: "limit" } as const;
     const event = telemetry.buildRemoteLinkEndedEvent(end, sys, "s", "t");

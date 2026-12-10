@@ -135,6 +135,15 @@ The goal of layers (1)+(2) is to make the protocol surface and UI logic regressi
 
 ## What we test
 
+### First-chat setup
+
+`test/chat-setup.test.ts` covers installation defaults, mixed detail settings,
+the shared disk claim, and the host's Settings and send dispatch with an
+in-memory configuration. `test/chat-setup.dom.test.ts` drives the shipped
+renderer with host frames, including a remote that receives no offer.
+`test/settings-surface.dom.test.ts` exercises the General Settings controls
+for purpose and all three detail switches.
+
 ### `test/acp-dispatch.test.ts` — protocol primitives (86 tests)
 
 Includes v1.4.0 generated-media extraction: `isMediaGenToolCall` / `extractGeneratedMediaPaths` covering **both** wire forms — the Linux/macOS JSON-in-text (`image_gen`, `image_to_video`) and the **native-Windows prose-in-text** (`Image/Video generated and saved to \\?\C:\…`, tool names `image_gen` / `video_gen`, variants `ImageGen` / `VideoGen`) — with image-vs-video classification, `\\?\` extended-path stripping, the trailing-period-not-swallowed guard, and the collapsed-resume shape. Plus the ACP-standard `extractImageContent`/`collectToolImages` fallback.

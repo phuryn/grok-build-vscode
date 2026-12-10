@@ -1,4 +1,5 @@
 import { isModeId } from "../mode-prefs";
+import { isChatSetupAnswer } from "../chat-setup";
 import { isAgentMessageId } from "../agent-tools";
 import { isAutoCompactPreset } from "../auto-compact";
 import { isPastedText, isPasteTextId } from "../chips";
@@ -304,6 +305,9 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "setAppPurpose":
       if (raw.value !== "knowledge" && raw.value !== "coding") return null;
+      break;
+    case "completeChatSetup":
+      if (!isChatSetupAnswer(raw)) return null;
       break;
     case "listManagedWorktrees":
       return { type: "listManagedWorktrees" };
