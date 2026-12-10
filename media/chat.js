@@ -4666,12 +4666,19 @@
     closePopovers();
     if (!open) return;
     wherePopover.replaceChildren();
-    for (const [where, label] of [["project", l10n("Project folder")], ["worktree", l10n("New worktree")]]) {
+    for (const [where, label, icon] of [
+      ["project", l10n("Project folder"), ICON.folder],
+      ["worktree", l10n("New worktree"), ICON.gitBranch],
+    ]) {
       const item = document.createElement("button");
       item.type = "button";
-      item.className = "toolbar-popover-item" + (options.where === where ? " active" : "");
-      item.setAttribute("aria-pressed", String(options.where === where));
-      item.textContent = label;
+      const active = options.where === where;
+      item.className = "toolbar-popover-item" + (active ? " active" : "");
+      item.setAttribute("aria-pressed", String(active));
+      // The same glyphs the chip shows, and the mode menu's check on the choice.
+      item.innerHTML = `<span class="add-item-icon" aria-hidden="true">${icon}</span>`
+        + `<span class="where-item-label">${escapeHtml(label)}</span>`
+        + (active ? '<span class="popover-check" aria-hidden="true">✓</span>' : "");
       item.onclick = (event) => {
         event.stopPropagation();
         chooseWorktreeWhere(where, options);
@@ -10423,7 +10430,9 @@
     add.disabled = !repo.available;
     add.onclick = (e) => {
       e.stopPropagation();
-      startRailSessionInProject(repo);
+      // Like New session at the top: on a phone the drawer has nothing left to
+      // do once a new chat is on its way, so it gets out of the way.
+      startRailSessionInProject(repo, true);
     };
     actions.appendChild(add);
 
