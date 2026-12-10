@@ -4959,6 +4959,9 @@ textarea#input {
   background: var(--vscode-list-activeSelectionBackground);
   color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
 }
+#where-popover button.toolbar-popover-item { justify-content: flex-start; }
+#where-popover .where-item-label { flex: 1 1 auto; }
+#where-popover button.toolbar-popover-item.active .add-item-icon { color: inherit; }
 /* Every row sits in a 4px gutter with rounded corners. The selected row is
    outlined, and an edge-to-edge row put that outline on the popover's own border
    on one side and against the scrollbar on the other. The effort segments sit on

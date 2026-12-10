@@ -116,6 +116,20 @@ describe("New session in the rail", () => {
     expect(controls(h)).toHaveLength(1); // The relay owns the second leg on a linked page.
   });
 
+  it("closes the phone drawer from a project's own new-session button, like the top button", () => {
+    const h = boot({ active: beta.cwd, selected: beta.cwd });
+    const own = (title: string) => h.doc.querySelector<HTMLButtonElement>(`.rail-action-btn[title="${title}"]`)!;
+    click(h.window, own("New session here"));
+    expect(h.doc.body.classList.contains("rail-open")).toBe(false);
+    expect(controls(h).map(({ type }) => type)).toEqual(["newSession"]);
+    h.doc.body.classList.add("rail-open");
+    h.posted.length = 0;
+    click(h.window, own("Switch to this project and start a new session"));
+    expect(h.doc.body.classList.contains("rail-open")).toBe(false);
+    expect(controls(h)).toEqual([{ type: "selectRepo", cwd: alpha.cwd }]);
+    expect(h.bridgeIntents).toEqual([alpha.cwd]);
+  });
+
   it("moves with arrows and returns to the live trigger on Escape", () => {
     const h = boot();
     click(h.window, trigger(h.doc));
