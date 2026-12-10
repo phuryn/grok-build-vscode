@@ -185,6 +185,62 @@ describe("phone worktree journeys", () => {
 });
 
 describe("desktop managed worktree routing", () => {
+  it.each(["local", "remote"] as const)("finishes a %s first send in the checkout after opening another chat", async (origin) => {
+    const { sidebar, source, project, cwd, worktree } = await desktop();
+    const phone = origin === "remote" ? linkPhone(sidebar, source, project) : undefined;
+    const other = new Session();
+    other.cwd = path.join(path.dirname(project), "other-project");
+    other.activeSessionId = "other";
+    sidebar.openWorkspaceFolders = () => [project, other.cwd];
+    if (phone) sidebar.focused = other;
+    sidebar.remoteClients ??= new RemoteClientState<Session>(project);
+    sidebar.stopSplitSidebarVoice = vi.fn();
+    sidebar.removeSessionFromDisk = vi.fn(() => true);
+    sidebar.postSessionRemoved = vi.fn();
+    sidebar.disposeSession = vi.fn((session: Session) => {
+      session.deleted = true;
+      sidebar.pool.delete(session);
+    });
+    sidebar.focusRemoteSession = vi.fn();
+    let checkoutStarted!: () => void;
+    let finishCheckout!: (value: typeof worktree) => void;
+    const creating = new Promise<void>(resolve => { checkoutStarted = resolve; });
+    sidebar.managedWorktrees.create.mockImplementation(() => new Promise(resolve => {
+      finishCheckout = resolve;
+      checkoutStarted();
+    }));
+
+    const sending = sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Keep this prompt" },
+      origin, phone ? "phone" : undefined);
+    await creating;
+    const host = GrokSidebar.prototype as any;
+    if (phone) {
+      host.parkRemoteSession.call(sidebar, "phone", other);
+      phone.clients.select("phone", other.cwd);
+      phone.clients.setActive("phone", other);
+    } else {
+      host.parkFocused.call(sidebar);
+      sidebar.focused = other;
+    }
+    finishCheckout(worktree);
+    await sending;
+
+    expect(sidebar.handleSend).toHaveBeenCalledOnce();
+    expect(sidebar.handleSend).toHaveBeenCalledWith("Keep this prompt", false,
+      expect.objectContaining({ cwd, activeSessionId: "isolated" }), origin,
+      undefined, undefined, undefined, [], expect.any(Function), false);
+    expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalled();
+    expect(sidebar.focused).toBe(other);
+    if (phone) {
+      expect(phone.clients.active("phone")).toBe(other);
+      expect(phone.clients.cwd("phone")).toBe(other.cwd);
+      expect(phone.frames).toEqual([]);
+    }
+    expect(sidebar.writeDesktopMainDraft).not.toHaveBeenCalled();
+    expect(sidebar.pool).toContainEqual(expect.objectContaining({ cwd, activeSessionId: "isolated" }));
+    expect(sidebar.focusRemoteSession).not.toHaveBeenCalled();
+  });
+
   it("uses the managed Where choice for the Grok command and creates only on first send", async () => {
     const { sidebar, source, messages } = await desktop();
     const createWorktree = vi.fn();

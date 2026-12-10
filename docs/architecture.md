@@ -391,10 +391,11 @@ card. It mounts in the empty welcome after a session is connected, taking the
 tip's place until completion. Clients require the advertisement, including
 when the relay serves a newer renderer to an older host.
 
-Done and the composer send path use `completeChatSetup`. The host claims the
+Done, typed sends and dictated sends use `completeChatSetup`. The host claims the
 completion in `client-state/chat-setup.json` before applying the changed
 choices through the Settings setters. A send arriving behind this completion
-waits for its preference writes. An unchanged choice preserves its underlying
+waits for its preference writes before creating a worktree or prompting the
+agent. An unchanged choice preserves its underlying
 settings, including a mix of detail switches. `chatSetupComplete` dismisses
 the card across open views, and later snapshots omit the offer.
 
@@ -1038,9 +1039,10 @@ page before the client boots). Other projects' rows arrive on `repoSessions`
 (answering `listRepoSessions`); where that frame never comes the rail degrades
 to the selected repo's own list, and a probe that goes unanswered is re-asked
 on the next reconnect rather than latched as "this host is too old". A
-session is keyed by id even when display names match. The switch above the list
-defaults to Recent below 900 px in the chat rail and to Projects on wider
-screens and in VS Code. The chat rail saves the choice in local storage and the
+session is keyed by id even when display names match. The chat rail displays the
+Projects tree until the first `recentSessions` frame arrives, including an empty
+one. The switch then defaults to Recent below 900 px and to Projects on wider
+screens. VS Code defaults to Projects. The chat rail saves the choice in local storage and the
 VS Code rail saves it in webview state. Above both tabs, the desktop app and
 linked clients offer **New session**. It starts directly when the list contains
 a single, available project. Otherwise the picker focuses the last-used
@@ -1537,7 +1539,9 @@ The history popover loads sessions **one page at a time** (`SESSION_PAGE_SIZE = 
 
 ## Worktree sessions
 
-The desktop app and VS Code offer **Worktrees** in Coding settings, off by default. A new composer for a Git project gets its **Where** choice from `desktopWorktreeState` and remembers it per project. On the desk, `canEnable` lets the command and worktree tips open the switch. On a linked tab, `remoteOptions` advertises the same picker when the host is the desktop app and `canChoose` is true. VS Code leaves the picker to the desk, where the new window can request Workspace Trust. The first send chooses a branch name from the message and creates the checkout with cancellable progress. At the desk, **Continue in a new worktree** passes the earlier transcript to the new conversation and can move the project's uncommitted changes. A conversation already in a managed worktree continues in place.
+The desktop app and VS Code offer **Worktrees** in Coding settings, off by default. A new composer for a Git project gets its **Where** choice from `desktopWorktreeState` and remembers it per project. On the desk, `canEnable` lets the command and worktree tips open the switch. On a linked tab, `remoteOptions` advertises the same picker when the host is the desktop app and `canChoose` is true. VS Code leaves the picker to the desk, where the new window can request Workspace Trust. Typed and dictated first sends share the Where choice. A send to a new worktree chooses a branch name from the message and creates the checkout with cancellable progress.
+
+In the desktop app and its linked tabs, an accepted first send can start in the background while its project is authorized. `onDesktopWorktree` keeps the source out of empty-session cleanup during setup and checkout creation. It shows the result in the originating view if that view still shows the source. Otherwise the working chat appears in history while the view stays on its current conversation. Checkout or startup failure leaves the draft in the source composer. In VS Code, leaving the composer before the window handoff keeps the draft there. At the desk, **Continue in a new worktree** passes the earlier transcript to the new conversation and can move the project's uncommitted changes. A conversation already in a managed worktree continues in place.
 
 [ManagedWorktrees](../src/managed-worktrees.ts) runs Git on the host. It checks out the selected project's HEAD on a fresh branch at `~/.afk-pilot/worktrees/<id>/<repository-name>`, copies the configured ignored files and reports cancellable progress. It follows the checkout's `.git` pointer and checks Git's backlink and its own marker before using a checkout. The settings list shows only managed worktrees, including their sizes. Removal keeps the branch. Moving changes uses the project's staged, unstaged and untracked files and restores them to the project if the handoff is withdrawn.
 

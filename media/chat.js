@@ -8958,18 +8958,21 @@
 
     root.innerHTML = "";
     syncGearPlacement();
-    paintRailTabs(root, railView, (view) => {
-      if (view === railView) return;
-      railView = view;
-      storeRemotePref(RAIL_VIEW_KEY, view);
-      root.scrollTop = 0;
-      renderRail();
-    }, root === panel);
-    paintRailNewSession(root === panel ? root.firstElementChild : root.previousElementSibling);
+    const hasRecent = state.recentSessions !== null;
+    if (hasRecent) {
+      paintRailTabs(root, railView, (view) => {
+        if (view === railView) return;
+        railView = view;
+        storeRemotePref(RAIL_VIEW_KEY, view);
+        root.scrollTop = 0;
+        renderRail();
+      }, root === panel);
+    }
+    paintRailNewSession(root, root === panel, hasRecent);
     const q = railFilterText();
     let shownAnything = false;
 
-    const recentView = railView === "recent";
+    const recentView = hasRecent && railView === "recent";
     const pins = uniqueSessionRows(pinnedRows());
     const groups = recentView ? recentRailGroups(state.recentSessions, pins,
       (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s)))) : null;
@@ -9258,9 +9261,10 @@
     return btn;
   }
 
-  function paintRailNewSession(tabs) {
-    if (!tabs || (!IS_REMOTE && !IS_DESKTOP_CLIENT)) return;
-    let button = tabs.previousElementSibling;
+  function paintRailNewSession(root, inPanel, hasRecent) {
+    if (!IS_REMOTE && !IS_DESKTOP_CLIENT) return;
+    const anchor = inPanel ? root.firstElementChild : hasRecent ? root.previousElementSibling : root;
+    let button = anchor?.previousElementSibling;
     if (!button?.classList.contains("rail-new-session")) {
       button = document.createElement("button");
       button.type = "button";
@@ -9268,7 +9272,8 @@
       button.dataset.railMenuKey = "new-session";
       button.innerHTML = `<span class="rail-new-session-icon" aria-hidden="true">${ICON.squarePen}</span>`;
       button.appendChild(document.createTextNode(l10n("New session")));
-      tabs.before(button);
+      if (anchor) anchor.before(button);
+      else root.prepend(button);
       button.onclick = () => openNewSessionPicker(button);
     }
     const shortcut = state.repos.length === 1 && state.repos[0].available;
@@ -21328,6 +21333,10 @@ ${fullText}`
     // Sendable = typed text or any visible chip (file or image alike — image
     // chips render as remove-only attachment rows, so they're never hidden).
     if (!text && state.chips.every((c) => c.hidden)) return;
+    submitMessage(text);
+  }
+
+  function submitMessage(text, dictated = false) {
     // A chip can have been pasted before switching provider. Refuse while the
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
@@ -21340,16 +21349,17 @@ ${fullText}`
     const away = IS_REMOTE && !startsWorktree && window.__grokHoldRemoteSend?.(text, visibleChipIds(explicitVisibleChips(state.chips)));
     if (away) {
       if (away === "held") {
-        stopVoiceForManualSend();
+        if (!dictated) stopVoiceForManualSend();
         clearSentComposer(true);
         updateSendButton();
       }
       return;
     }
-    stopVoiceForManualSend();
+    if (!dictated) stopVoiceForManualSend();
     const setupPurpose = finishChatSetup("sent");
     if (!worktreeRecovery) clearWorktreeNotice();
     if (startsWorktree && (!setupPurpose || setupPurpose === "worktrees")) {
+      if (dictated) stopVoiceForManualSend();
       worktreeRequest = { sessionId: where.sessionId };
       input.readOnly = true;
       renderWhereChip();
@@ -22203,34 +22213,6 @@ ${fullText}`
       close.onclick = () => void browserChat.close?.();
     }
     browserChat.watch?.(document);
-  }
-
-  // Submit a message with explicit text — the send half of sendOrStop without
-  // reading the composer. Used by the busy-queue flush and by continuous voice
-  // ("grok send"), whose composer is cleared separately so the mic can keep
-  // listening for the next utterance.
-  function submitMessage(text) {
-    if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test((text || "").trim())) {
-      sendContextWindowCommand((text || "").trim());
-      return;
-    }
-    const t = (text || "").trim();
-    if (!t) return;
-    if (IS_REMOTE) {
-      sendComposerText(t, state.chips.filter(c => !c.hidden), undefined);
-      return;
-    }
-    state.busy = true;
-    updateSendButton();
-    state.activeAgentEl = null;
-    state.activeAgentRaw = "";
-    state.activeThoughtEl = null;
-    state.activeThoughtHdrEl = null;
-    state.thoughtStartTime = null;
-    state.activeToolGroupEl = null;
-    state.pendingSubmissionText = t;
-    showOptimisticSend(t, []);
-    vscode.postMessage({ type: "send", text: t });
   }
 
   // ---------- queued sends (#37) ----------
@@ -24438,7 +24420,7 @@ ${fullText}`
         }
         break;
       case "voiceSubmit": {
-        if (state.voiceDiscarded) break;
+        if (state.voiceDiscarded || worktreeRequest) break;
         // The webview is the submission boundary for local and remote voice.
         // In AFK Pilot this makes the spoken prompt cross the relay as the same
         // send/queueSend frame as typed input, so relay metering and busy-turn
@@ -24467,7 +24449,7 @@ ${fullText}`
         state.voiceDraft = "";
         state.voiceInsertionActive = true;
         state.voiceLive = false;
-        input.value = "";
+        input.value = t && !state.busy ? composed : "";
         renderInputHighlight();
         if (t) {
           // Speech is the composer's other door, and no click precedes it:
@@ -24475,19 +24457,17 @@ ${fullText}`
           // `closePopovers` to commit what the picker is showing -- and
           // `micBtn.onclick` stops propagation, so even pressing the mic does
           // not. Opening the picker mid-dictation and saying the phrase is the
-          // way in. Above the branch rather than inside `submitMessage`,
-          // because the gesture is one gesture; the queueing branch cannot
-          // itself carry a pending pick (`modelSelectionLocked` refuses a
-          // preview while a turn runs) and costs nothing to cover. The typed
-          // and pressed doors are flushed once in `sendOrStop`, the same way.
+          // way in. The typed and pressed doors flush in `sendOrStop`.
           flushPicker();
-          const away = IS_REMOTE && window.__grokHoldRemoteSend?.(t, visibleChipIds(explicitVisibleChips(state.chips)));
-          if (away === "keep") {
-            handleHostMessage({ type: "restoreComposer", text: t, handedBack: true, waitingSend: true }, false);
-          } else if (away) {
-            break;
-          } else if (state.busy) queueOutgoing(t);
-          else submitMessage(t);
+          if (state.busy) {
+            const away = IS_REMOTE && window.__grokHoldRemoteSend?.(t, visibleChipIds(explicitVisibleChips(state.chips)));
+            if (away === "keep") {
+              handleHostMessage({ type: "restoreComposer", text: t, handedBack: true, waitingSend: true }, false);
+            } else if (!away) queueOutgoing(t);
+          } else if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(t)) {
+            clearSentComposer(true);
+            sendContextWindowCommand(t);
+          } else submitMessage(t, true);
         }
         break;
       }

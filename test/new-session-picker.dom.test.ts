@@ -60,6 +60,7 @@ function press(h: Harness, key: string) {
 describe("New session in the rail", () => {
   it.each(["desktop", "phone", "browser"] as const)("shows the button above both tabs on %s", (surface) => {
     const h = boot({ surface });
+    dispatch(h.window, { type: "recentSessions", entries: [], dots: {} });
     expect(h.doc.querySelector(".rail-new-session + [role=tablist]")).not.toBeNull();
     for (const view of ["projects", "recent"]) {
       click(h.window, h.doc.getElementById(`rail-tab-${view}`)!);

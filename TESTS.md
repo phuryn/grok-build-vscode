@@ -230,6 +230,7 @@ The wire format is the highest-value test surface: ACP changes break everything 
 
 - `test/managed-worktrees.test.ts` uses real Git repositories for checkout names, branch and folder cleanup, copying ignored files, ownership checks, recreation, and moving changes.
 - `test/desktop-worktree.test.ts` exercises shared host routing, the desk command, legacy Apply, VS Code handoff and history, and linked worktree creation and recovery. It uses Git worktrees in temporary repositories to check that linked Files, edits, diffs and Git writes follow the bound checkout and return to the project folder for an ordinary chat. Agent clients and VS Code's window command are substituted.
+- The host test also pauses checkout creation during desktop and phone navigation and verifies that the accepted first prompt reaches the checkout while the view stays on its new chat. The composer DOM test checks that a dictated send with Where set to New worktree completes first-chat setup before sending the worktree request.
 - `test/worktree-clear-history.test.ts` checks that **Clear all history** deletes Grok's and an agent adapter's conversations only in the project folder and keeps those in a managed worktree folder, which may be open in that worktree's own VS Code window.
 - `test/worktree-window-handoff.test.ts` uses real files to exercise the exclusive claim, cancellation before and after the destination claims, and cleanup after a late result.
 - `test/desktop-worktree.dom.test.ts`, `test/app-purpose.dom.test.ts` and `test/welcome-tips.dom.test.ts` exercise the shipped composer, recovery banner, continuation picker and worktree tip. `test/changes-view.dom.test.ts` drives the linked worktree marker, checkout and project Changes scopes, file links and push draft through the shared renderer. `test/remote-files.test.ts` and `test/remote-policy.test.ts` cover the checkout fence and remote message policy. VS Code Workspace Trust and native branch display require a real VS Code window.
@@ -528,6 +529,7 @@ posted.
   usable rail (the selected repo reads the ordinary `sessions` frame), is probed **once**
   rather than once per project, and is never offered controls it would drop: cross-project
   *Clear all history* and *Archive project* are both withheld until the host proves itself
+- A phone shows the Projects tree and New session until the host supplies `recentSessions`, even with Recent saved. An empty frame enables the switch.
 - **Ordering is by the newest conversation**, not the catalog's `updatedAt` — that is the
   session directory's mtime, which *clearing a project touches*, so the emptied project
   used to jump to the top. Ties break on the name for the same reason

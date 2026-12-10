@@ -12,6 +12,28 @@ function openDesktop(remote = false) {
 const options = { type: "desktopWorktreeState", state: "options", sessionId: "chat",
   canChoose: true, canContinue: false, where: "project", managed: false };
 
+it.each([false, true])("uses Where for a dictated first send (remote: %s)", (remote) => {
+  const h = openDesktop(remote);
+  dispatch(h.window, { type: "initialState", appPurpose: "coding", capabilities: {},
+    chatSetup: { worktreesEnabled: true, worktreesAvailable: true } });
+  dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }] });
+  dispatch(h.window, { type: "initialized", info: { provider: "grok", version: "1.0.5" } });
+  dispatch(h.window, { type: "session", sessionId: "chat", provider: "grok", models: [] });
+  dispatch(h.window, { type: "setBusy", value: false });
+  dispatch(h.window, { ...options, remoteOptions: remote, where: "worktree" });
+  dispatch(h.window, { type: "voiceSubmit", text: "Review the checkout" });
+
+  expect(h.posted.filter(msg => ["send", "desktopWorktree", "completeChatSetup"].includes(msg.type))).toEqual([
+    expect.objectContaining({ type: "completeChatSetup", reason: "sent", purpose: "worktrees" }),
+    { type: "desktopWorktree", action: "send", sessionId: "chat", text: "Review the checkout" },
+  ]);
+  const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+  expect(input.value).toBe("Review the checkout");
+  dispatch(h.window, { type: "desktopWorktreeState", state: "done", sessionId: "chat" });
+  expect(input.value).toBe("Review the checkout");
+  expect(input.readOnly).toBe(false);
+});
+
 it("chooses Where using a composer chip and preserves a cancelled first message", () => {
   const h = openDesktop();
   const chip = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;

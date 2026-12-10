@@ -3166,6 +3166,7 @@ describe("Recent from the host", () => {
         withRail(w);
       } });
       dispatch(h.window, { type: "repos", entries: repos, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
+      dispatch(h.window, { type: "recentSessions", entries: [], dots: {} });
       return h;
     };
     const phone = bootWidth(390);
@@ -3248,10 +3249,20 @@ describe("Recent from the host", () => {
     expect(recentNames(doc)).toEqual(["sent in"]);
   });
 
-  it("leaves Recent empty until the host sends its own record", () => {
-    const { doc, window } = boot();
-    dispatch(window, sessionsFrame([row("a1", "/work/alpha", "listed only", 9), row("a2", "/work/alpha", "sent in", 8)]));
-    openRecent(doc, window);
+  it("shows Projects on a phone until the host provides Recent, even with Recent saved", () => {
+    const { doc, window } = bootWebview({ remote: true, beforeScripts: (w) => {
+      Object.defineProperty(w, "innerWidth", { value: 390 });
+      w.localStorage.setItem("grok.railView", "recent");
+      withRail(w);
+    } });
+    dispatch(window, { type: "repos", entries: repos, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
+    dispatch(window, sessionsFrame([row("a1", "/work/alpha", "Listed in the project", Date.now())]));
+    expect(doc.querySelector(".rail-projects .rail-session-name")?.textContent).toBe("Listed in the project");
+    expect(doc.querySelector("#rail-tab-recent")).toBeNull();
+    expect(doc.querySelector(".rail-new-session")?.textContent).toBe("New session");
+
+    dispatch(window, { type: "recentSessions", entries: [], dots: {} });
+    expect(doc.querySelector("#rail-tab-recent")?.getAttribute("aria-selected")).toBe("true");
     expect(recentNames(doc)).toEqual([]);
   });
 });

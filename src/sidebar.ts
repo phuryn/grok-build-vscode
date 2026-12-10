@@ -949,7 +949,7 @@ type NewChatSpawn = {
 };
 type StartSessionOptions = {
   silent?: boolean; canReplace?: () => boolean; modelId?: string; deepseekHarness?: DeepSeekHarness;
-  agyRemoteClientId?: string; continuation?: ProviderContinuation;
+  agyRemoteClientId?: string; remoteStart?: boolean; continuation?: ProviderContinuation;
   pinProvider?: boolean;
 };
 
@@ -13722,7 +13722,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const agyMethod = session.provider === "agy" ? this.agyMethod() : undefined;
     const agyHistory = agyMethod ? this.agyProfileForChat(resumeId, agyMethod) : undefined;
     const agyRequester = agyMethod ? this.agyChatRequester(session, opts.agyRemoteClientId) : undefined;
-    const agyRemote = !!(agyRequester || opts.agyRemoteClientId);
+    const agyRemote = !!(agyRequester || opts.remoteStart);
     const agyDeskRemote = agyRemote && !isCloudEnvironment();
     const mayRequestInstall = !agyRemote || allowFromRemote("installAgy", GrokSidebar.REMOTE_TIER, { isCloud: isCloudEnvironment() });
     if (agyMethod && mayRequestInstall && !opts.silent && (!cliPath || this.agyCliInstall)) {
@@ -15315,7 +15315,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (this.supportsManagedWorktrees() && !isCloudEnvironment()
           && (origin === "local" || (requester && remoteBound
             && allowRemoteWorktreeAction(msg, this.canCreateRemoteWorktree())))) {
-          if (msg.action === "send" && this.chatSetupInFlight) await this.chatSetupInFlight;
           await this.onDesktopWorktree(msg, session, tab, requester);
         }
         break;
@@ -22799,8 +22798,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.desktopWorktreeCreates.get(session)?.abort();
       return;
     }
-    const project = this.desktopWorktreeProject(session);
-    if (requester && (!project || !pathsEqual(project, this.remoteClients.cwd(requester.clientId)))) {
+    const sending = msg.action === "send";
+    const project = sending ? this.desktopWorktreeEligibleProject(session) : this.desktopWorktreeProject(session);
+    const owner = remoteOwner();
+    if (requester && (!owner || !project || !pathsEqual(project, this.remoteClients.cwd(owner)))) {
       return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
     }
     // Continuing a worktree conversation in another new worktree would branch
@@ -22841,9 +22842,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (continuing && !preview) return fail(this.l10n("Review the project changes before continuing."));
     const controller = new AbortController();
     this.desktopWorktreeCreates.set(session, controller);
-    const current = () => session.activeSessionId === id && !session.deleted &&
-      (requester ? !!remoteOwner() : tab ? this.editorChatFor(session) === tab : this.focused === session);
+    const stillViewing = () => requester ? !!remoteOwner()
+      : tab ? this.editorChatFor(session) === tab : this.focused === session;
+    // VS Code hands off to a separate window. In the desktop app an accepted
+    // first send belongs to the checkout even after its composer moves away.
+    const backgroundSend = sending && !this.host.openWorktreeWindow;
+    const canStart = () => session.activeSessionId === id && !session.deleted && !controller.signal.aborted &&
+      (backgroundSend ? this.isAuthorizedCwd(project) : stillViewing());
     const target = this.newLocalSession();
+    target.sendsInFlight++;
     let transfer: Awaited<ReturnType<typeof moveWorktreeChanges>> | undefined;
     let transferRoot: string | undefined;
     let file: string | undefined;
@@ -22851,28 +22858,34 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     let started = false;
     let failure: unknown;
     try {
+      if (sending) {
+        if (this.chatSetupInFlight) await this.chatSetupInFlight;
+        if (!this.managedWorktreePreferences().enabled) {
+          throw new Error(this.l10n("Worktrees are unavailable for this conversation right now."));
+        }
+      }
       await this.pickerFor(session);
       if (session.codexModeChange && !await session.codexModeChange) {
         throw new Error(this.l10n("Choose a mode and send again."));
       }
       await Promise.allSettled([...this.pendingAttach, ...(this.editorPendingAttach?.get(session) ?? [])]);
-      if (!current()) return;
-      controller.signal.throwIfAborted();
-      const chips = msg.action === "send" ? this.composerChipsForSend(session, msg.chips) : [];
-      const mode = msg.action === "send" && session.client ? this.displayMode(session) : undefined;
-      if (msg.action === "send" && !msg.text.trim() && !chips.some(chip => !chip.hidden)) return;
+      if (!canStart()) return;
+      const chips = sending ? this.composerChipsForSend(session, msg.chips) : [];
+      const mode = sending && session.client ? this.displayMode(session) : undefined;
+      const modelId = session.client?.currentModelId;
+      const { provider, deepseekHarness } = session;
+      if (sending && !msg.text.trim() && !chips.some(chip => !chip.hidden)) return;
       const title = continuing ? this.sessionDisplayName(session) : msg.text;
       created = await this.managedWorktrees.create(project, title, this.managedWorktreePreferences().branchPrefix, {
         signal: controller.signal,
         onProgress: state => post({ type: "desktopWorktreeState", sessionId: id, state }),
       });
-      if (!current()) return;
-      controller.signal.throwIfAborted();
+      if (!canStart()) return;
       post({ type: "desktopWorktreeState", sessionId: id, state: "starting",
         ...(this.host.openWorktreeWindow ? { cancellable: true } : {}) });
       target.cwd = created.cwd;
-      target.provider = session.provider;
-      target.deepseekHarness = session.deepseekHarness;
+      target.provider = provider;
+      target.deepseekHarness = deepseekHarness;
       target.worktree = { path: created.cwd, label: "", sourceGitRoot: created.sourceRepo, managedId: created.id, project };
       target.chips = chips;
       let continuation: ProviderContinuation | undefined;
@@ -22884,7 +22897,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         continuation = { parent: { id, title }, name, file, keepSource: true,
           prompt: continuationPrompt(session.buffer, providerDisplayName(session.provider), file, "worktree") };
       }
-      if (!current()) return;
+      if (!canStart()) return;
       if (msg.action === "continue" && msg.moveChanges && preview) {
         if ([...this.pool].some(other => other !== session && !other.worktree && sessionHasWorkInFlight(other)
           && pathsEqual(gitRootForPath(this.sessionCwd(other), defaultFs) ?? "", preview.root))) {
@@ -22896,11 +22909,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         transferRoot = preview.root;
         transfer = await moveWorktreeChanges(preview.root, created.cwd, preview.status);
       }
-      if (!current()) return;
-      controller.signal.throwIfAborted();
+      if (!canStart()) return;
       if (this.host.openWorktreeWindow) {
-        const options = { project, provider: session.provider, modelId: session.client?.currentModelId,
-          deepseekHarness: session.deepseekHarness };
+        const options = { project, provider, modelId, deepseekHarness };
         const handoff: WorktreeWindowHandoff = msg.action === "send"
           ? { ...options, kind: "start", text: msg.text, chips, mode: isModeId(mode) ? mode : undefined }
           : { ...options, kind: "continue", continuation: continuation! };
@@ -22932,21 +22943,24 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       this.pool.add(target); // Auth recognizes the worktree through its bound session.
       const client = await this.startSession(undefined, target, "replace", undefined, {
-        modelId: session.client?.currentModelId, continuation, deepseekHarness: session.deepseekHarness,
-        canReplace: current, silent: true, pinProvider: true, agyRemoteClientId: remoteOwner(),
+        modelId, continuation, deepseekHarness,
+        canReplace: canStart, silent: true, pinProvider: true, agyRemoteClientId: remoteOwner(), remoteStart: !!requester,
       });
-      if (!client || !current() || !target.activeSessionId) throw new Error(this.l10n("The new chat did not start."));
+      if (!canStart()) return;
+      if (!client || !target.activeSessionId) throw new Error(this.l10n("The new chat did not start."));
       if (isModeId(mode) && this.displayMode(target) !== mode) {
         await this.setMode(mode, target);
         if (this.displayMode(target) !== mode) throw new Error(this.l10n("Could not keep the selected mode in the worktree."));
       }
       await this.persistWorktreeBinding(target);
-      if (!current()) return;
+      if (!canStart()) return;
       const clientId = remoteOwner();
+      const showTarget = stillViewing();
       started = true;
+      if (sending) this.desktopWorktreeCreates.delete(session);
       this.desktopWorktreeMissing.delete(session);
-      post({ type: "desktopWorktreeState", sessionId: id, state: "done", ...(msg.action === "send" ? { sent: true } : {}) });
-      if (msg.action === "send" && !requester) {
+      post({ type: "desktopWorktreeState", sessionId: id, state: "done", ...(sending ? { sent: true } : {}) });
+      if (sending && showTarget && !requester) {
         this.editorDrafts?.delete(session);
         if (!tab) this.writeDesktopMainDraft(session, undefined);
       }
@@ -22954,25 +22968,28 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.parkRemoteSession(clientId, target);
         this.dropRemoteVoice(clientId);
         this.focusRemoteSession(clientId, target);
-      } else if (tab) this.showEditorConversation(target, tab);
-      else {
+      } else if (showTarget && tab) this.showEditorConversation(target, tab);
+      else if (showTarget) {
         this.parkFocused();
         this.focusSession(target);
+      } else if (this.sessionIsReusableEmpty(session) && !this.sessionHasLiveOwner(session)) {
+        this.discardEmptySession(session);
       }
       this.postSessionsList();
-      if (msg.action === "send") {
+      if (sending) {
         await this.handleSend(msg.text, false, target, requester ? "remote" : "local", undefined, undefined, undefined, chips,
           () => this.restoreComposerFor(target, requester, msg.text, chips, false, tab), !!tab);
       }
     } catch (error) {
       if (!controller.signal.aborted || !(error instanceof Error && error.name === "AbortError")) failure = error;
     } finally {
+      target.sendsInFlight--;
       if (transfer) {
         try { await transfer.finish(started); }
         catch (error) { failure = error; }
       }
       if (transferRoot) this.gitRunGate.release(transferRoot);
-      this.desktopWorktreeCreates.delete(session);
+      if (this.desktopWorktreeCreates.get(session) === controller) this.desktopWorktreeCreates.delete(session);
       if (!started) {
         if (this.pool.has(target)) await this.disposeSession(target);
         if (file) await this.removeHandoffFile(file);
@@ -24478,6 +24495,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return !!session.activeSessionId
       && !session.hasHistory
       && !this.pendingPromptHandoff(session)
+      && !this.desktopWorktreeCreates?.has(session)
       && !session.worktree
       && session.chips.length === 0
       && !this.editorDrafts?.has(session.activeSessionId)
@@ -24768,6 +24786,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // counts as a draft. Deleting it a second time works, which is exactly the
     // “it came back” complaint this change set out to fix, by a new route.
     if (cur.deleted) return;
+    if (this.desktopWorktreeCreates?.has(cur)) return;
     const busy = cur.status === "working" || cur.status === "needs-you";
     if (cur.needsProvider || cur.strandedDraft || cur.queuedSends.length > 0) {
       this.pool.add(cur);
@@ -24793,27 +24812,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // another): tear down its process AND delete its on-disk dir so it doesn't pile
     // up in history (#24). The next focused session becomes the single live "New
     // session"; abandoning this one removes it entirely.
-    const id = cur.activeSessionId;
-    const cwd = this.sessionCwd(cur);
-    const provider = cur.provider;
-    // Retain the pipe for session/delete. disposeSession still owns all pool
-    // and remote bookkeeping; its second detach finds no client to terminate.
-    const client = usesAdapterHistory(provider) ? this.detachClient(cur) : undefined;
-    this.disposeSession(cur);
-    if (usesAdapterHistory(provider)) {
-      void this.discardAdapterEmptySession(provider, id, cwd, client).finally(() => client?.dispose()).then((removed) => {
-        if (removed) this.postSessionRemoved(id, cwd);
-      }).catch((error) => {
-        this.host.appendLine(`[${provider}] empty-session cleanup failed: ${(error as Error).message}`);
-      });
-    } else if (this.removeSessionFromDisk(id, cwd)) this.postSessionRemoved(id, cwd);
+    this.discardEmptySession(cur);
   }
 
   /** Remote counterpart of parkFocused: abandoning an empty tab session
    * must not leave an ownerless process or history row behind. */
   private parkRemoteSession(clientId: string, next?: Session): void {
     const current = this.remoteClients.active(clientId);
-    if (!current || current === next) return;
+    if (!current || current === next || this.desktopWorktreeCreates?.has(current)) return;
     const busy = current.status === "working" || current.status === "needs-you";
     if (current.needsProvider || current.strandedDraft) {
       this.pool.add(current);
@@ -24834,11 +24840,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // tab): the session is still on screen there; only this tab lets go.
     if (current === this.focused || this.editorChatFor(current)) return;
     if (this.remoteClients.clientsForActiveValue(current).some((ownerId) => ownerId !== clientId)) return;
-    const id = current.activeSessionId;
-    const cwd = this.sessionCwd(current);
-    const provider = current.provider;
-    const client = usesAdapterHistory(provider) ? this.detachClient(current) : undefined;
-    this.disposeSession(current);
+    this.discardEmptySession(current);
+  }
+
+  private discardEmptySession(session: Session): void {
+    const id = session.activeSessionId;
+    const cwd = this.sessionCwd(session);
+    const provider = session.provider;
+    // Retain the pipe for session/delete. disposeSession still owns all pool
+    // and remote bookkeeping; its second detach finds no client to terminate.
+    const client = usesAdapterHistory(provider) ? this.detachClient(session) : undefined;
+    this.disposeSession(session);
     if (usesAdapterHistory(provider)) {
       void this.discardAdapterEmptySession(provider, id, cwd, client).finally(() => client?.dispose()).then((removed) => {
         if (removed) this.postSessionRemoved(id, cwd);
@@ -24864,6 +24876,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.remoteClients.requiresExplicitSession(clientId) ||
       (!!current && (
         current.needsProvider ||
+        this.desktopWorktreeCreates?.has(current) ||
         !!current.strandedDraft ||
         current.priming ||
         current.queuedSends.length > 0 ||
@@ -25177,7 +25190,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    */
   private reapPool(): void {
     const candidates = buildReapCandidates(
-      this.pool,
+      [...this.pool].filter(session => !this.desktopWorktreeCreates?.has(session) && !session.sendsInFlight),
       this.focused,
       (session) => this.remoteClients.isActiveValueVisible(session),
       (session) => !!this.editorChatFor(session),

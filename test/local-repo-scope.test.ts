@@ -170,7 +170,8 @@ describe("cross-project fallout of following the selection", () => {
     const body = methodBody("private parkFocused()");
     expect(body).toMatch(/if \(cur\.priming\) return;/);
     // …and the guard has to come first, or it guards nothing.
-    expect(body.indexOf("cur.priming")).toBeLessThan(body.indexOf("removeSessionFromDisk"));
+    expect(body.indexOf("cur.priming")).toBeLessThan(body.indexOf("this.discardEmptySession(cur)"));
+    expect(methodBody("private discardEmptySession(")).toContain("this.removeSessionFromDisk(");
   });
 });
 
