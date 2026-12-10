@@ -300,6 +300,23 @@ describe("add completion through desktop and linked-host message handlers", () =
     expect(h.sidebar.postProjectSetup).toHaveBeenLastCalledWith({ done: true });
   });
 
+  it("lets a linked tab with no folder sign in to GitHub and list repositories for its first clone", async () => {
+    const h = bootHost(true);
+    h.sidebar.setupGithubCli = vi.fn(async () => {});
+    h.sidebar.listGithubRepos = vi.fn(async () => {});
+    h.sidebar.cancelGithubDeviceLogin = vi.fn();
+    await h.remote({ type: "setupGithubCli", action: "auth", surface: "clone" });
+    expect(h.sidebar.setupGithubCli).toHaveBeenCalledWith("auth", "remote", "phone", "clone");
+    await h.remote({ type: "listGithubRepos" });
+    expect(h.sidebar.listGithubRepos).toHaveBeenCalledOnce();
+    await h.remote({ type: "cancelDeviceLogin", provider: "github" });
+    expect(h.sidebar.cancelGithubDeviceLogin).toHaveBeenCalledOnce();
+    // Only GitHub's sign-in: an agent's sign-in still needs a folder.
+    const before = vi.mocked(h.sidebar.onMessage).mock.calls.length;
+    h.sidebar.handleRemoteMessage("phone", { type: "cancelDeviceLogin", provider: "grok" });
+    expect(vi.mocked(h.sidebar.onMessage).mock.calls.length).toBe(before);
+  });
+
   it("registers the desktop clone without opening it after a later New", async () => {
     const h = bootHost();
     const completeClone = pauseClone();

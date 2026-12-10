@@ -224,11 +224,9 @@ describe("the local vs remote branch in the host", () => {
     const cancel = methodBody("private cancelGithubDeviceLogin(");
     expect(cancel).toContain("running.handle?.cancel()");
     expect(cancel).toContain("this.postGithubState()");
-    const handler = sidebar.slice(
-      sidebar.indexOf('case "cancelDeviceLogin"'),
-      sidebar.indexOf('case "recheckConnection"'),
-    );
-    expect(handler).toContain('msg.provider === "github"');
-    expect(handler).toContain("cancelGithubDeviceLogin");
+    // Handled before the folder lookup, so a linked tab with no project can cancel too.
+    const start = sidebar.indexOf('msg.type === "cancelDeviceLogin" && msg.provider === "github"');
+    expect(start).toBeGreaterThan(-1);
+    expect(sidebar.slice(start, start + 200)).toContain("this.cancelGithubDeviceLogin()");
   });
 });

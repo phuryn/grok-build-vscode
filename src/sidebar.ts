@@ -15432,6 +15432,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       return;
     }
+    // GitHub sign-in and the repository list act on the machine's GitHub
+    // account, not a folder, so they run before the folder lookup below: a
+    // linked tab adding its first project has no folder yet.
+    if (msg.type === "setupGithubCli") {
+      await this.setupGithubCli(msg.action === "install" ? "install" : "auth", origin, clientId, msg.surface);
+      return;
+    }
+    if (msg.type === "listGithubRepos") {
+      await this.listGithubRepos();
+      return;
+    }
+    if (msg.type === "cancelDeviceLogin" && msg.provider === "github") {
+      this.cancelGithubDeviceLogin();
+      return;
+    }
     const remoteBound = origin === "remote" && clientId
       ? this.remoteClients.active(clientId)
       : undefined;
@@ -16250,17 +16265,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // anything not in the open set.
         await this.removeProjectFolder(msg.cwd, origin, clientId);
         break;
-      case "setupGithubCli":
-        await this.setupGithubCli(
-          msg.action === "install" ? "install" : "auth",
-          origin,
-          clientId,
-          msg.surface,
-        );
-        break;
-      case "listGithubRepos":
-        await this.listGithubRepos();
-        break;
       case "githubSignOut":
         await this.githubSignOut(origin);
         break;
@@ -16809,10 +16813,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "cancelDeviceLogin": {
-        if (msg.provider === "github") {
-          this.cancelGithubDeviceLogin();
-          break;
-        }
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : "grok";
         this.providerLoginAttempts?.get(provider)?.abort();
         this.providerLoginAttempts?.delete(provider);
@@ -27627,8 +27627,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const boundCwd = active
           ? this.sessionCwd(active)
           : this.remoteClients.cwdIfPresent(clientId);
-        // Adding a first project needs no existing folder or conversation.
-        const addsFirstProject = boundCwd === "" && (m.type === "createProject" || m.type === "cloneProject");
+        // Adding a first project needs no existing folder or conversation, and
+        // neither does the clone form's GitHub sign-in and repository list. The
+        // host still refuses a remote's install action (setupGithubCli).
+        const addsFirstProject = boundCwd === "" && (m.type === "createProject" || m.type === "cloneProject"
+          || m.type === "setupGithubCli" || m.type === "listGithubRepos"
+          || (m.type === "cancelDeviceLogin" && m.provider === "github"));
         // Fresh tab with no binding yet may still only call ready / list — if
         // it has a client cwd (after ready), that cwd must remain authorized.
         if (
