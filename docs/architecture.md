@@ -1074,7 +1074,8 @@ Search button opens a shared field for both tabs. Projects filters its local
 tree. Recent searches the host's full in-horizon catalog by the displayed chat
 title or project label. The client debounces `searchRecentSessions` when the
 host advertises `capabilities.recentSessionSearch`. It accepts only the current
-request's `recentSessionSearch` batches and uses the ordinary Recent renderer
+request's `recentSessionSearch` reply, which carries every match in one message
+because each remote message is authorized as it leaves the host, and uses the ordinary Recent renderer
 in newest-first order. Older hosts filter the received rows locally.
 `buildRecentSessions` gathers chats from
 authorized folders via the Grok indexes and row cache shared with Projects,

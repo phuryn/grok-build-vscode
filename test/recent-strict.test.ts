@@ -209,7 +209,8 @@ describe("buildRecentSessions", () => {
       await sidebar.searchRecentSessions({ query: "(work)", requestId: 3 });
       await stale;
       const frames = sidebar.postLocal.mock.calls.map(([frame]: any[]) => frame);
-      expect(frames.map((frame: any) => [frame.requestId, frame.done])).toEqual([[3, false], [3, true]]);
+      // One reply per search, however many rows match (past 50 here).
+      expect(frames.map((frame: any) => [frame.requestId, frame.done])).toEqual([[3, true]]);
       expect(frames.flatMap((frame: any) => frame.entries.map((entry: SessionListEntry) => entry.id)))
         .toEqual([...newest.map(({ id }) => id), "renamed", "human"]);
     } finally {

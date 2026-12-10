@@ -11607,14 +11607,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
       }
       matches.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-      let entries: SessionListEntry[] = [];
-      const send = (done: boolean) => this.inBackgroundHistoryScope(roots, () => {
-        const dots = Object.fromEntries(entries.map((row) => [row.id, this.dotForId(row.id, overrides)]));
-        const result: HostMsg = { type: "recentSessionSearch", requestId: request.requestId, entries, dots, done };
-        if (clientId !== undefined) this.sendRemoteClient(clientId, result);
-        else this.postLocal(result);
-        entries = [];
-      });
+      // One reply per search. Every message a remote receives is authorized
+      // against the host's folders as it goes out, and on VS Code that check
+      // reads the whole project catalog (tens of milliseconds each, measured
+      // 2026-12-10); replying in batches of 50 repeated it per batch.
+      const entries: SessionListEntry[] = [];
       for (const row of matches) {
         if (performance.now() >= deadline) {
           await yieldToHost();
@@ -11629,9 +11626,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (cache.get(row.id) || this.recentRemovedIds?.has(row.id)) continue;
         this.annotateWorktreeLabels([row], overrides, "");
         entries.push(row);
-        if (entries.length === GrokSidebar.RECENT_LIMIT) send(false);
       }
-      if (current() && epoch === this.authEpoch) send(true);
+      if (!current() || epoch !== this.authEpoch) return;
+      this.inBackgroundHistoryScope(roots, () => {
+        const dots = Object.fromEntries(entries.map((row) => [row.id, this.dotForId(row.id, overrides)]));
+        const result: HostMsg = { type: "recentSessionSearch", requestId: request.requestId, entries, dots, done: true };
+        if (clientId !== undefined) this.sendRemoteClient(clientId, result);
+        else this.postLocal(result);
+      });
     } finally {
       if (searches.get(clientId) === token) searches.delete(clientId);
     }
