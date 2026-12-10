@@ -891,6 +891,10 @@ body.rail-resizing * {
 }
 .rail-add-project-wide:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .rail-add-project-wide-plus { font-size: 14px; line-height: 1; opacity: 0.9; }
+.rail-new-session { flex: none; align-self: stretch; width: auto; margin: 6px 12px; }
+.rail-new-session:disabled { opacity: .4; cursor: default; }
+.rail-new-session-icon { display: inline-flex; }
+.rail-new-session-icon svg { width: 14px; height: 14px; }
 /* The 36px floor every other control here uses; 44 on a phone, where this is
    the primary way to add a project. */
 @media (hover: none), (pointer: coarse) {
@@ -1085,6 +1089,16 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-menu-icon svg { width: 13px; height: 13px; }
 .rail-menu-item.danger .rail-menu-icon { color: inherit; }
 .rail-menu-sep { height: 1px; margin: 3px 2px; background: var(--vscode-panel-border); }
+.rail-menu[data-anchor-id="new-session"] { overflow-y: auto; }
+.rail-menu[data-anchor-id="new-session"] > * { flex: none; }
+.rail-menu-heading { padding: 8px 9px 3px; font-weight: normal; }
+.rail-menu-project { min-height: 44px; padding-inline: 12px; }
+.rail-menu-project:focus { background: var(--vscode-list-hoverBackground); }
+.rail-menu-project .rail-twisty { width: var(--rail-mark-size); }
+.rail-menu-project .rail-twisty svg { width: var(--rail-mark-size); height: var(--rail-mark-size); }
+.rail-menu-project .rail-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-menu-enter { visibility: hidden; color: var(--vscode-descriptionForeground); }
+.rail-menu-project:focus .rail-menu-enter { visibility: visible; }
 
 /* Project colour swatch picker ÔÇö fixed under <body> like .rail-menu so the
    rail scroller cannot clip it. Seven equal cells: six hues + empty "none". */

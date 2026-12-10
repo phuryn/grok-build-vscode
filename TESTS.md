@@ -579,6 +579,10 @@ posted.
   read), `adapter-history-catalog.test.ts` (one listing per provider for every project)
   and `session-open-click-wins.test.ts` (a click waits behind another view's load
   instead of being refused).
+- **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,
+  keyboard and project routing, and the advertised add options on each surface.
+  `clone-and-enter.test.ts` drives the host's create, clone and folder-picker
+  handlers and checks that a later chat navigation supersedes a pending open.
 
 ### `test/file-ref.test.ts` — open-file refs + inline-read guard (8 tests)
 

@@ -3172,7 +3172,7 @@ describe("Recent from the host", () => {
     const wide = bootWidth(1280);
     expect(phone.doc.querySelector("#rail-tab-recent")?.getAttribute("aria-selected")).toBe("true");
     expect(wide.doc.querySelector("#rail-tab-projects")?.getAttribute("aria-selected")).toBe("true");
-    expect(phone.doc.querySelector("#rail-search")?.nextElementSibling?.getAttribute("role")).toBe("tablist");
+    expect(phone.doc.querySelector("#rail-search + .rail-new-session + [role=tablist]")).not.toBeNull();
     const tab = phone.doc.querySelector("#rail-tab-recent") as HTMLElement;
     tab.dispatchEvent(new phone.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     expect(phone.doc.activeElement?.id).toBe("rail-tab-projects");

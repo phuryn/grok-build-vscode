@@ -199,8 +199,11 @@ describe("sidebar close-revocation wiring (source)", () => {
 
     // Bound-cwd gate on remote ops (not only cwd-bearing messages).
     const remoteStart = src.indexOf("private handleRemoteMessage(");
-    const remoteBody = src.slice(remoteStart, remoteStart + 2500);
-    expect(remoteBody).toContain("remoteBoundCwdStillAuthorized");
+    const remoteEnd = src.indexOf("private handleRemoteClientReady(", remoteStart);
+    expect(remoteStart).toBeGreaterThan(0);
+    expect(remoteEnd).toBeGreaterThan(remoteStart);
+    const remoteBody = src.slice(remoteStart, remoteEnd);
+    expect(remoteBody).toContain("!remoteBoundCwdStillAuthorized(boundCwd, this.authorizedSessionCwds(), pathsEqual)");
     expect(remoteBody).toContain('m.type !== "selectRepo"');
 
     // startSession refuses unauthorized target.cwd even with resumeId.

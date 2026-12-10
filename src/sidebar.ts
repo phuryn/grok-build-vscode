@@ -9633,7 +9633,7 @@ Only continue if you trust this code.`,
    * Public: desktop File menu / host asks the sidebar to open another folder.
    * Picks a directory when `cwd` is omitted.
    */
-  async addProjectFolder(cwd?: string): Promise<void> {
+  async addProjectFolder(cwd?: string, openSession?: () => boolean): Promise<void> {
     if (!this.canAddProjectFolder()) return;
     const wasEmpty =
       this.host.canSwitchWorkspaceFolder && !this.openWorkspaceFolders().length;
@@ -9658,12 +9658,18 @@ Only continue if you trust this code.`,
       await this.rememberExtraProjectFolder(resolved);
       return;
     }
-    if (!this.host.addWorkspaceFolder(folder)) {
+    const activate = openSession?.() ?? true;
+    if (!this.host.addWorkspaceFolder(folder, activate)) {
       void this.host.showWarningMessage(`Could not open folder:\n${folder}`);
       return;
     }
     this.authEpoch++;
+    if (!activate) {
+      this.postRepoCatalog();
+      return;
+    }
     await this.switchLocalWorkspaceFolder(resolved);
+    if (openSession && !openSession()) return;
     // 0 → 1 folders is not "browse another project" — there is no conversation
     // to protect. Start one in the folder just added so Add project folder
     // from the empty state is connect-or-chat, not another dead Starting.
@@ -9673,6 +9679,8 @@ Only continue if you trust this code.`,
         this.focused.provider = this.defaultProviderForProject(resolved);
       }
       await this.startSession(undefined, this.focused, "ensure");
+    } else if (openSession && pathsEqual(this.selectedRepoCwd ?? "", resolved)) {
+      await this.newFocusedSession("local", resolved);
     }
   }
 
@@ -9792,6 +9800,36 @@ Only continue if you trust this code.`,
     this.post(this.projectSetupMessage(extra));
   }
 
+  // A later navigation supersedes the pending open, while the folder still joins Projects.
+  private projectAdds?: Map<string, symbol>;
+
+  private remoteProjectAddKey(clientId: string): string {
+    const token = this.remoteClients.tabToken(clientId);
+    return token ? `tab:${token}` : `client:${clientId}`;
+  }
+
+  private async handleProjectAdd(
+    msg: Extract<WebviewMsg, { type: "addProjectFolder" | "createProject" | "cloneProject" }>,
+    origin: MsgOrigin,
+    clientId?: string,
+    tab?: EditorChatTab,
+  ): Promise<void> {
+    // The local Electron renderer ships with this host. Linked clients send the
+    // original messages and already enter the project for the requesting tab.
+    const openLocal = origin === "local" && !tab && this.host.canSwitchWorkspaceFolder && msg.openSession === true;
+    const key = openLocal ? "desktop" : origin === "remote" && clientId ? this.remoteProjectAddKey(clientId) : undefined;
+    const intent = Symbol();
+    if (key) (this.projectAdds ??= new Map()).set(key, intent);
+    const canOpen = key ? () => this.projectAdds?.get(key) === intent : undefined;
+    try {
+      if (msg.type === "addProjectFolder") await this.addProjectFolder(undefined, canOpen);
+      else if (msg.type === "createProject") await this.createProject(msg.name, origin, clientId, canOpen);
+      else await this.cloneProject(msg.url, origin, clientId, msg.name, canOpen);
+    } finally {
+      if (key && canOpen?.()) this.projectAdds?.delete(key);
+    }
+  }
+
   /**
    * Make `<root>/<name>` and open it.
    *
@@ -9825,8 +9863,9 @@ Only continue if you trust this code.`,
     origin: MsgOrigin,
     clientId?: string,
     tabToken?: string,
+    canOpen?: () => boolean,
   ): Promise<void> {
-    if (origin !== "remote" || !clientId) return;
+    if (origin !== "remote" || !clientId || canOpen?.() === false) return;
     // FOLLOW THE TAB ACROSS A RECONNECT. A clone runs for seconds to minutes and
     // a phone changing network in that window is ordinary, not exotic. When it
     // reconnects, `identify()` moves the tab's state to a NEW client id and
@@ -9862,7 +9901,7 @@ Only continue if you trust this code.`,
     await this.selectRemoteRepo(current, dest);
   }
 
-  async createProject(name: string, origin: MsgOrigin = "local", clientId?: string): Promise<void> {
+  async createProject(name: string, origin: MsgOrigin = "local", clientId?: string, canOpen?: () => boolean): Promise<void> {
     // Read BEFORE the long-running work: the connection that asked may be gone
     // by the time it finishes, but its logical tab is what we want to land on.
     const requesterTab = origin === "remote" && clientId
@@ -9896,8 +9935,8 @@ Only continue if you trust this code.`,
       this.postProjectSetup({ error: `Could not create the folder: ${(e as Error).message}` });
       return;
     }
-    await this.addProjectFolder(dest);
-    await this.enterProjectForRequester(dest, origin, clientId, requesterTab);
+    await this.addProjectFolder(dest, origin === "local" ? canOpen : undefined);
+    await this.enterProjectForRequester(dest, origin, clientId, requesterTab, canOpen);
     this.postProjectSetup({ done: true });
   }
 
@@ -9913,7 +9952,7 @@ Only continue if you trust this code.`,
    * username prompt against a terminal that does not exist, and the form waits
    * for ever instead of reporting an auth failure it could offer to fix.
    */
-  async cloneProject(url: string, origin: MsgOrigin = "local", clientId?: string, name?: string): Promise<void> {
+  async cloneProject(url: string, origin: MsgOrigin = "local", clientId?: string, name?: string, canOpen?: () => boolean): Promise<void> {
     // Read BEFORE the long-running work: the connection that asked may be gone
     // by the time it finishes, but its logical tab is what we want to land on.
     const requesterTab = origin === "remote" && clientId
@@ -9978,8 +10017,8 @@ Only continue if you trust this code.`,
       this.postProjectSetup({ error, ...fix });
       return;
     }
-    await this.addProjectFolder(dest);
-    await this.enterProjectForRequester(dest, origin, clientId, requesterTab);
+    await this.addProjectFolder(dest, origin === "local" ? canOpen : undefined);
+    await this.enterProjectForRequester(dest, origin, clientId, requesterTab, canOpen);
     this.postProjectSetup({ done: true });
   }
 
@@ -15040,6 +15079,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async onAdmittedMessage(msg: WebviewMsg, origin: MsgOrigin, clientId?: string, tab?: EditorChatTab): Promise<void> {
+    if (origin === "local" && !tab && serializesRemoteSessionTransition(msg.type)) this.projectAdds?.delete("desktop");
+    if (msg.type === "addProjectFolder" || msg.type === "createProject" || msg.type === "cloneProject") {
+      await this.handleProjectAdd(msg, origin, clientId, tab);
+      return;
+    }
     if (msg.type === "starPromptAction") {
       if (!tab) await this.handleStarPromptAction(msg, origin);
       return;
@@ -15851,9 +15895,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "setEffort":
         await this.trackPickerChange(this.applyEffort(msg.level, session, origin, clientId, requester), tab ? session : undefined);
         break;
-      case "addProjectFolder":
-        await this.addProjectFolder();
-        break;
       case "addToProjects":
         await this.addToProjects(msg.cwd, origin);
         break;
@@ -15867,12 +15908,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // cwd the catalog knows, and removeWorkspaceFolder returns false for
         // anything not in the open set.
         await this.removeProjectFolder(msg.cwd, origin, clientId);
-        break;
-      case "createProject":
-        await this.createProject(msg.name, origin, clientId);
-        break;
-      case "cloneProject":
-        await this.cloneProject(msg.url, origin, clientId, msg.name);
         break;
       case "setupGithubCli":
         await this.setupGithubCli(
@@ -27069,10 +27104,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const boundCwd = active
           ? this.sessionCwd(active)
           : this.remoteClients.cwdIfPresent(clientId);
+        // Adding a first project needs no existing folder or conversation.
+        const addsFirstProject = boundCwd === "" && (m.type === "createProject" || m.type === "cloneProject");
         // Fresh tab with no binding yet may still only call ready / list — if
         // it has a client cwd (after ready), that cwd must remain authorized.
         if (
           boundCwd !== undefined &&
+          !addsFirstProject &&
           !remoteBoundCwdStillAuthorized(boundCwd, this.authorizedSessionCwds(), pathsEqual)
         ) {
           this.host.appendLine(
@@ -27100,6 +27138,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
       const requester = this.captureRemoteRequester(clientId);
+      // Reconnecting tabs restore the same selection and resume without a claim.
+      if (this.projectAdds && (m.type === "newSession" || (m.type === "resumeSession" && m.claim === true)
+        || (m.type === "selectRepo" && !pathsEqual(m.cwd, this.remoteClients.cwdIfPresent(clientId) ?? "")))) {
+        this.projectAdds.delete(this.remoteProjectAddKey(clientId));
+      }
       const transition = async (currentClientId: string) => {
         if (m.type === "newSession") {
           await this.newRemoteSession(currentClientId, true, this.composerDraftReply(m.draftId, requester));

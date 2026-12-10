@@ -7225,6 +7225,7 @@
    *  resize, which is usually the on-screen keyboard opening underneath a
    *  picker the user is working in. */
   function closeRailMenuOnly() {
+    if (railMenuEl?.dataset.anchorId === "new-session") railMenuAnchorEl?.setAttribute("aria-expanded", "false");
     railMenuAnchorEl = null;
     if (railMenuEl) { railMenuEl.remove(); railMenuEl = null; }
   }
@@ -7245,8 +7246,16 @@
     // overrides that, so the zoom-corrected calc must keep the 280px ceiling
     // and never let the 160px floor exceed the viewport (below 176px).
     const viewportCap = Math.max(0, vw - 16);
-    const maxW = Math.min(280, Math.max(Math.min(160, viewportCap), viewportCap));
+    const newSession = el.dataset.anchorId === "new-session";
+    const rect = anchor.getBoundingClientRect();
+    const maxW = newSession
+      ? Math.min(viewportCap, Math.max(260, unzoomClientPx(rect.width, z)))
+      : Math.min(280, Math.max(Math.min(160, viewportCap), viewportCap));
     el.style.maxWidth = `${Math.round(maxW)}px`;
+    if (newSession) {
+      el.style.width = el.style.maxWidth;
+      el.style.maxHeight = `${Math.max(0, Math.floor(vh - unzoomClientPx(rect.bottom, z) - 12))}px`;
+    }
     // CSS also declares min-width: 190px, and a CSS minimum BEATS an inline
     // maximum — on a tiny zoomed viewport the menu would still overflow. Drop
     // the floor with the cap when the cap falls under it.
@@ -7258,12 +7267,12 @@
     // `at` is a pointer position (right-click); otherwise hang off the control.
     // Both arrive as VISUAL px — body `zoom` scales client rects and pointer
     // coordinates alike, while fixed top/left are layout px.
-    const anchorTop = at ? unzoomClientPx(at.y, z) : unzoomClientPx(anchor.getBoundingClientRect().top, z);
-    const anchorBottom = at ? anchorTop : unzoomClientPx(anchor.getBoundingClientRect().bottom, z);
-    const anchorRight = at ? unzoomClientPx(at.x, z) + menuW : unzoomClientPx(anchor.getBoundingClientRect().right, z);
+    const anchorTop = unzoomClientPx(at ? at.y : rect.top, z);
+    const anchorBottom = at ? anchorTop : unzoomClientPx(rect.bottom, z);
+    const anchorRight = at ? unzoomClientPx(at.x, z) + menuW : unzoomClientPx(rect.right, z);
     let top = anchorBottom + gap;
-    if (top + menuH > vh - 8) top = Math.max(8, anchorTop - menuH - gap);
-    let left = anchorRight - menuW;
+    if (!newSession && top + menuH > vh - 8) top = Math.max(8, anchorTop - menuH - gap);
+    let left = newSession ? unzoomClientPx(rect.left, z) : anchorRight - menuW;
     left = Math.max(8, Math.min(left, vw - menuW - 8));
     el.style.top = `${Math.round(top)}px`;
     el.style.left = `${Math.round(left)}px`;
@@ -7430,11 +7439,39 @@
     menu.className = "rail-menu";
     menu.dataset.anchorId = key || anchor.dataset.railMenuId;
     menu.setAttribute("role", "menu");
+    if (key === "new-session") {
+      menu.setAttribute("aria-label", l10n("New session"));
+      anchor.setAttribute("aria-expanded", "true");
+      menu.onkeydown = (e) => {
+        const buttons = [...menu.querySelectorAll(".rail-menu-item:not(:disabled)")];
+        const index = buttons.indexOf(document.activeElement);
+        if (e.key === "Escape" || e.key === "Tab") {
+          const trigger = railMenuAnchorEl;
+          closeRailMenu();
+          trigger?.focus();
+          if (e.key === "Tab") return;
+        } else if (e.key === "ArrowDown") buttons[(index + 1) % buttons.length]?.focus();
+        else if (e.key === "ArrowUp") buttons[(index - 1 + buttons.length) % buttons.length]?.focus();
+        else if (e.key === "Enter") buttons[index]?.click();
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+    }
     for (const item of items) {
       if (!item) {
         const sep = document.createElement("div");
         sep.className = "rail-menu-sep";
+        sep.setAttribute("role", "separator");
         menu.appendChild(sep);
+        continue;
+      }
+      if (item.heading) {
+        const heading = document.createElement("div");
+        heading.className = "rail-head-title rail-menu-heading";
+        heading.setAttribute("role", "presentation");
+        heading.textContent = item.heading;
+        menu.appendChild(heading);
         continue;
       }
       const btn = document.createElement("button");
@@ -7450,7 +7487,21 @@
         (item.description
           ? `<span class="rail-menu-text"><span class="rail-menu-label"></span><small class="rail-menu-desc"></small></span>`
           : `<span></span>`);
-      if (item.description) {
+      if (item.repo) {
+        btn.classList.add("rail-menu-project");
+        const mark = btn.firstElementChild;
+        mark.classList.add("rail-twisty");
+        mark.setAttribute("aria-hidden", "true");
+        const color = repoColorOf(item.repo);
+        if (color) mark.dataset.repoColor = color;
+        btn.lastElementChild.className = "rail-menu-label";
+        btn.lastElementChild.textContent = item.label;
+        const hint = document.createElement("small");
+        hint.className = "rail-menu-enter";
+        hint.setAttribute("aria-hidden", "true");
+        hint.textContent = l10n("Enter");
+        btn.appendChild(hint);
+      } else if (item.description) {
         btn.classList.add("rail-menu-item-rich");
         btn.querySelector(".rail-menu-label").textContent = item.label;
         btn.querySelector(".rail-menu-desc").textContent = item.description;
@@ -8914,6 +8965,7 @@
       root.scrollTop = 0;
       renderRail();
     }, root === panel);
+    paintRailNewSession(root === panel ? root.firstElementChild : root.previousElementSibling);
     const q = railFilterText();
     let shownAnything = false;
 
@@ -9099,6 +9151,7 @@
     const anchor = railPopoverAnchorFor(openMenuKey);
     if (anchor) {
       railMenuAnchorEl = anchor;
+      if (openMenuKey === "new-session") anchor.setAttribute("aria-expanded", "true");
       // Re-place it. Keeping the menu open but leaving it at the old fixed
       // coordinates is worse than closing it: rows insert and reorder as
       // frames arrive, so the menu would end up beside whichever row moved
@@ -9205,6 +9258,63 @@
     return btn;
   }
 
+  function paintRailNewSession(tabs) {
+    if (!tabs || (!IS_REMOTE && !IS_DESKTOP_CLIENT)) return;
+    let button = tabs.previousElementSibling;
+    if (!button?.classList.contains("rail-new-session")) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "rail-add-project-wide rail-new-session";
+      button.dataset.railMenuKey = "new-session";
+      button.innerHTML = `<span class="rail-new-session-icon" aria-hidden="true">${ICON.squarePen}</span>`;
+      button.appendChild(document.createTextNode(l10n("New session")));
+      tabs.before(button);
+      button.onclick = () => openNewSessionPicker(button);
+    }
+    const shortcut = state.repos.length === 1 && state.repos[0].available;
+    const hasMenu = !shortcut && (state.repos.some((repo) => repo.available) || canAddProjectFolder());
+    button.disabled = !shortcut && !hasMenu;
+    if (hasMenu) {
+      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-expanded", String(railMenuEl?.dataset.anchorId === "new-session"));
+    } else {
+      if (railMenuEl?.dataset.anchorId === "new-session") closeRailMenu();
+      button.removeAttribute("aria-haspopup");
+      button.removeAttribute("aria-expanded");
+    }
+  }
+
+  function openNewSessionPicker(anchor) {
+    const repos = railRepos();
+    if (repos.length === 1 && repos[0].available) {
+      startRailSessionInProject(repos[0], true);
+      return;
+    }
+    const preferred = [railConfirmedTarget()?.repoCwd || state.activeRepoCwd, state.selectedRepoCwd]
+      .map((cwd) => repos.find((repo) => repo.available && sameCwd(repo.cwd, cwd)))
+      .find(Boolean);
+    if (preferred) {
+      repos.splice(repos.indexOf(preferred), 1);
+      repos.unshift(preferred);
+    }
+    const items = repos.length ? [{ heading: l10n("Start in") }] : [];
+    for (const repo of repos) {
+      items.push({
+        repo,
+        label: repo.label || cwdLeaf(repo.cwd),
+        icon: repoMarkHTML(repo),
+        disabled: !repo.available,
+        onSelect: () => startRailSessionInProject(repo, true),
+      });
+    }
+    const add = railAddProjectItems(true);
+    if (add.length) {
+      if (items.length) items.push(null);
+      items.push({ heading: l10n("Or add a project") }, ...add);
+    }
+    if (items.length) openRailMenu(anchor, items, "new-session");
+  }
+
   /**
    * What this host offers as ways into a project.
    *
@@ -9261,38 +9371,34 @@
    * behaves exactly as it did before, with no menu at all.
    */
   function openAddProjectMenu(anchor) {
-    const helpers = window.GrokWebviewHelpers;
-    if (!helpers || typeof helpers.addProjectMenuItems !== "function") {
-      vscode.postMessage({ type: "addProjectFolder" });
-      return;
-    }
-    const spec = helpers.addProjectMenuItems(addProjectCaps());
-    const run = (id) => {
-      // The knowledge-work hint acts instead of instructing: it opens the
-      // setting that would put Clone in this menu.
-      if (id === "import") vscode.postMessage({ type: "addProjectFolder" });
-      else openAddProjectForm(id);
-    };
+    const items = railAddProjectItems();
     // One way in is a click, not a menu that asks permission to be a click.
     // NONE at all means the host has not said yet — the no-project onboarding
     // card can be on screen before `initialState` lands, and its button has to
     // do something. Falling through to the picker is what it did before.
-    if (spec.length <= 1) { run(spec.length ? spec[0].id : "import"); return; }
-    openRailMenu(
-      anchor,
-      spec.map((item) => ({
-        label: item.label,
-        description: item.description,
-        icon: ADD_PROJECT_ICON[item.id] || "",
-        onSelect: () => run(item.id),
-      })),
-      "add-project",
-    );
+    if (!items.length) vscode.postMessage({ type: "addProjectFolder" });
+    else if (items.length === 1) items[0].onSelect();
+    else openRailMenu(anchor, items, "add-project");
+  }
+
+  function railAddProjectItems(fromNew = false) {
+    const spec = window.GrokWebviewHelpers?.addProjectMenuItems?.(addProjectCaps()) || [];
+    return spec.map((item) => ({
+      label: item.label,
+      description: item.description,
+      icon: ADD_PROJECT_ICON[item.id] || "",
+      onSelect: () => {
+        if (item.id === "import") {
+          vscode.postMessage({ type: "addProjectFolder", ...(fromNew ? { openSession: true } : {}) });
+        } else openAddProjectForm(item.id, fromNew);
+      },
+    }));
   }
 
   let addProjectFormApi = null;
   let addProjectFormScrim = null;
   let addProjectFormKeydown = null;
+  let addProjectSubmittedFromNew = false;
 
   /**
    * Cancel a GitHub device login, but only at a host that knows what that
@@ -9320,6 +9426,7 @@
     addProjectFormKeydown = null;
     addProjectFormScrim = null;
     addProjectFormApi = null;
+    addProjectSubmittedFromNew = false;
     unmarkModalAbove(scrim);
   }
 
@@ -9330,7 +9437,7 @@
    * re-renders on every catalog frame — an inline form would be rebuilt out
    * from under the caret, which is the bug the routines form spent a round on.
    */
-  function openAddProjectForm(kind) {
+  function openAddProjectForm(kind, fromNew = false) {
     const helpers = window.GrokWebviewHelpers;
     if (!helpers || typeof helpers.addProjectForm !== "function") return;
     closeAddProjectForm();
@@ -9351,11 +9458,11 @@
       canGithubCli: githubSignIn,
       canUseToken: githubToken,
       onSubmit: (value, extra) => {
-        vscode.postMessage(
-          kind === "clone"
-            ? { type: "cloneProject", url: value, ...(extra && extra.name ? { name: extra.name } : {}) }
-            : { type: "createProject", name: value },
-        );
+        addProjectSubmittedFromNew = fromNew;
+        const message = kind === "clone"
+          ? { type: "cloneProject", url: value, ...(extra && extra.name ? { name: extra.name } : {}) }
+          : { type: "createProject", name: value };
+        vscode.postMessage(fromNew && !IS_REMOTE ? { ...message, openSession: true } : message);
       },
       onLoginWithToken: (token) => {
         vscode.postMessage({ type: "githubLoginWithToken", token });
@@ -10119,19 +10226,7 @@
     add.disabled = !repo.available;
     add.onclick = (e) => {
       e.stopPropagation();
-      if (!repo.available) return;
-      if (selected) {
-        // Same path as the header New — optimistic placeholder + host create.
-        beginNewSession();
-        return;
-      }
-      // Switch first, create once the catalog names this project. The transition
-      // starts in switching-repo so the placeholder paints on the destination
-      // immediately; repos advances it to creating (and __grokRailNewIntent
-      // still posts newSession when the switch lands).
-      startRailNewTransition(repo.cwd, "switching-repo", state.activeSessionId);
-      window.__grokRailNewIntent = repo.cwd;
-      selectRailRepo(repo);
+      startRailSessionInProject(repo);
     };
     actions.appendChild(add);
 
@@ -10821,6 +10916,26 @@
     state.railSessionsStale = false;
     renderRail();
     renderSessionHead();
+  }
+
+  function closeProjectsDrawer() {
+    if (IS_REMOTE && document.body.classList.contains("rail-open") && window.innerWidth < 900) {
+      document.getElementById("rail-toggle")?.click();
+    } else window.__grokCloseCompactProjects?.();
+  }
+
+  function startRailSessionInProject(repo, closeDrawer = false) {
+    const current = state.repos.find((entry) => sameCwd(entry.cwd, repo.cwd));
+    if (!current?.available) return;
+    if (closeDrawer) closeProjectsDrawer();
+    if (sameCwd(current.cwd, state.selectedRepoCwd)) {
+      beginNewSession();
+      return;
+    }
+    // Both New controls use the existing selectRepo → newSession handshake.
+    startRailNewTransition(current.cwd, "switching-repo", state.activeSessionId);
+    window.__grokRailNewIntent = current.cwd;
+    selectRailRepo(current);
   }
 
   function selectRailRepo(repo) {
@@ -23411,8 +23526,10 @@ ${fullText}`
         // also stops being busy, and closing on that would throw away the error
         // the user needs to read.
         if (msg.done) {
+          const closeDrawer = addProjectSubmittedFromNew;
           state.projectGithub = null;
           closeAddProjectForm();
+          if (closeDrawer) closeProjectsDrawer();
           break;
         }
         if (msg.busy) state.projectGithub = null;

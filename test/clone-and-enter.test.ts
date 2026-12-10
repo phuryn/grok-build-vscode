@@ -10,10 +10,27 @@
 //
 // The same shape was in `createProject`, unreported only because nobody had
 // tried it from a browser yet.
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import path from "node:path";
 import { GrokSidebar } from "../src/sidebar";
+import { AsyncSerialQueue } from "../src/async-serial";
+import { runGitClone } from "../src/git-clone";
+import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
+import type { WebviewMsg } from "../src/protocol";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
+
+vi.mock("../src/git-clone", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/git-clone")>(),
+  runGitClone: vi.fn(),
+}));
+
+const scratch: string[] = [];
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  vi.resetAllMocks();
+});
 
 function makeSidebar(): any {
   const sidebar = Object.create(GrokSidebar.prototype) as any;
@@ -130,34 +147,183 @@ describe("a clone enters the project for the tab that asked", () => {
   });
 });
 
-describe("both ways of adding a project enter it", () => {
-  /**
-   * A source check, deliberately. The behaviour above is unit-tested through
-   * the helper; what this pins is that BOTH callers actually call it, which is
-   * the part that was missing and the part a refactor would drop silently.
-   * `createProject` had the identical defect and was found only by reading it
-   * beside the reported one.
-   */
-  it("clone and create both bind the requester before reporting done", async () => {
-    const { readFileSync } = await import("node:fs");
-    const { fileURLToPath } = await import("node:url");
-    const src = readFileSync(fileURLToPath(new URL("../src/sidebar.ts", import.meta.url)), "utf8");
+function bootHost(empty = false) {
+  const root = mkdtempSync(path.join(process.cwd(), ".tmp-q2-project-"));
+  scratch.push(root);
+  const first = empty ? "" : path.join(root, "existing");
+  const folders = first ? [first] : [];
+  if (first) mkdirSync(first);
+  let activeRoot = first;
+  const sidebar = Object.create(GrokSidebar.prototype) as any;
+  const previous = new Session();
+  previous.cwd = first || undefined;
+  previous.activeSessionId = first ? "previous" : undefined;
+  sidebar.focused = previous;
+  sidebar.pool = new Set([previous]);
+  sidebar.selectedRepoCwd = first;
+  sidebar.remoteClients = new RemoteClientState<Session>(() => activeRoot);
+  sidebar.remoteClients.ready("phone");
+  sidebar.remoteClients.identify("phone", "same-tab");
+  if (first) sidebar.remoteClients.setActive("phone", previous);
+  sidebar.localWorkspaceSwitchQueue = new AsyncSerialQueue();
+  sidebar.remoteVoice = new Map();
+  sidebar.authEpoch = 0;
+  sidebar.host = {
+    canSwitchWorkspaceFolder: true,
+    workspaceFolders: () => folders,
+    workspaceRoot: () => activeRoot,
+    addWorkspaceFolder(cwd: string, activate = true) {
+      folders.push(cwd);
+      if (activate) activeRoot = cwd;
+      return true;
+    },
+    showOpenDialog: vi.fn(),
+    appendLine: vi.fn(),
+  };
+  sidebar.projectRootPath = () => root;
+  sidebar.authorizedSessionCwds = () => folders;
+  sidebar.localRepoCatalogEntries = () => folders.map((cwd) => ({ cwd, available: true }));
+  sidebar.windowCheckoutFor = (cwd: string) => cwd;
+  sidebar.buildSessionsList = () => ({ type: "sessions", entries: [] });
+  sidebar.defaultProviderForProject = () => "codex";
+  sidebar.findUnusedEmptySession = () => undefined;
+  sidebar.clearSettledCliUpdates = vi.fn();
+  sidebar.parkFocused = vi.fn();
+  sidebar.parkRemoteSession = (id: string) => sidebar.remoteClients.deleteActive(id);
+  sidebar.dropRemoteVoice = vi.fn();
+  sidebar.emit = vi.fn();
+  sidebar.persistWorktreeBinding = vi.fn(async () => {});
+  sidebar.restoreClosedDesktopDraft = vi.fn();
+  sidebar.sweepEmptySessions = vi.fn();
+  sidebar.setSessionCwd = (session: Session, cwd: string) => { session.cwd = cwd; };
+  sidebar.postRepoCatalog = vi.fn();
+  sidebar.postSessionsList = vi.fn();
+  sidebar.sendRemoteRepoCatalog = vi.fn();
+  sidebar.sendRemoteSessionList = vi.fn();
+  sidebar.sendRemoteClient = vi.fn();
+  sidebar.postProjectSetup = vi.fn();
+  sidebar.startSession = vi.fn(async (_: string, session: Session) => {
+    session.activeSessionId = `started:${session.cwd}`;
+  });
+  const message = vi.spyOn(sidebar, "onMessage");
+  return {
+    sidebar, root, first, folders, previous,
+    desktop: (msg: WebviewMsg) => {
+      const parsed = parseWebviewMsg(msg);
+      expect(parsed).not.toBeNull();
+      return sidebar.onMessage(parsed, "local");
+    },
+    remote: (msg: WebviewMsg, clientId = "phone") => {
+      sidebar.handleRemoteMessage(clientId, msg);
+      const last = message.mock.results.at(-1);
+      expect(last?.type).toBe("return");
+      return last?.value;
+    },
+  };
+}
 
-    // Look only BETWEEN each `addProjectFolder(dest)` and the `done: true` that
-    // follows it. Splitting on `done: true` alone passes trivially, because the
-    // first segment contains the helper's own definition — which is exactly how
-    // this check failed to catch a deleted caller the first time it was written.
-    const ADD = "await this.addProjectFolder(dest);";
-    const DONE = "this.postProjectSetup({ done: true });";
-    const starts: number[] = [];
-    for (let i = src.indexOf(ADD); i !== -1; i = src.indexOf(ADD, i + 1)) starts.push(i);
-    expect(starts.length).toBe(2); // clone and create
+const create = { type: "createProject", name: "fresh" } as const;
+const clone = { type: "cloneProject", url: "https://github.com/example/fresh" } as const;
+const importFolder = { type: "addProjectFolder" } as const;
 
-    for (const start of starts) {
-      const done = src.indexOf(DONE, start);
-      expect(done).toBeGreaterThan(start);
-      const between = src.slice(start, done);
-      expect(between).toContain("enterProjectForRequester");
+function mockClone() {
+  vi.mocked(runGitClone).mockImplementation(async (_url, dest) => {
+    mkdirSync(dest);
+    return "";
+  });
+}
+
+function pauseClone() {
+  let finish!: () => void;
+  vi.mocked(runGitClone).mockImplementation((_url, dest) => new Promise((resolve) => {
+    finish = () => { mkdirSync(dest); resolve(""); };
+  }));
+  return () => finish();
+}
+
+describe("add completion through desktop and linked-host message handlers", () => {
+  it.each([create, clone, importFolder])("opens exactly one desktop chat after New → $type", async (msg) => {
+    const h = bootHost();
+    mockClone();
+    const dest = path.join(h.root, "fresh");
+    if (msg.type === "addProjectFolder") {
+      mkdirSync(dest);
+      h.sidebar.host.showOpenDialog.mockResolvedValue([dest]);
     }
+    await h.desktop({ ...msg, openSession: true });
+    expect(h.folders).toContain(dest);
+    expect(h.sidebar.focused.cwd).toBe(dest);
+    expect(h.sidebar.startSession).toHaveBeenCalledOnce();
+    expect(h.sidebar.remoteClients.active("phone")).toBe(h.previous);
+  });
+
+  it.each([create, clone, importFolder])("keeps the existing desktop conversation after Add → $type", async (msg) => {
+    const h = bootHost();
+    mockClone();
+    const dest = path.join(h.root, "fresh");
+    if (msg.type === "addProjectFolder") {
+      mkdirSync(dest);
+      h.sidebar.host.showOpenDialog.mockResolvedValue([dest]);
+    }
+    await h.desktop(msg);
+    expect(h.folders).toContain(dest);
+    expect(h.sidebar.selectedRepoCwd).toBe(dest);
+    expect(h.sidebar.focused).toBe(h.previous);
+    expect(h.sidebar.startSession).not.toHaveBeenCalled();
+  });
+
+  it("starts only once when New creates the desktop's first project", async () => {
+    const h = bootHost(true);
+    await h.desktop({ ...create, openSession: true });
+    expect(h.sidebar.focused.cwd).toBe(path.join(h.root, "fresh"));
+    expect(h.sidebar.startSession).toHaveBeenCalledOnce();
+  });
+
+  it.each([create, clone])("opens a chat for the requesting tab with the original $type message", async (msg) => {
+    const h = bootHost();
+    mockClone();
+    h.sidebar.remoteClients.ready("other");
+    await h.remote(msg);
+    const dest = path.join(h.root, "fresh");
+    expect(h.folders).toContain(dest);
+    expect(h.sidebar.remoteClients.active("phone")?.cwd).toBe(dest);
+    expect(h.sidebar.remoteClients.cwd("other")).toBe(h.first);
+    expect(h.sidebar.focused).toBe(h.previous);
+    expect(h.sidebar.startSession).toHaveBeenCalledOnce();
+    expect(h.sidebar.postProjectSetup).toHaveBeenLastCalledWith({ done: true });
+  });
+
+  it("allows a linked tab with no folder to create its first project", async () => {
+    const h = bootHost(true);
+    await h.remote(create);
+    expect(h.sidebar.remoteClients.active("phone")?.cwd).toBe(path.join(h.root, "fresh"));
+    expect(h.sidebar.postProjectSetup).toHaveBeenLastCalledWith({ done: true });
+  });
+
+  it("registers the desktop clone without opening it after a later New", async () => {
+    const h = bootHost();
+    const completeClone = pauseClone();
+    const adding = h.desktop({ ...clone, openSession: true });
+    await h.desktop({ type: "newSession" });
+    completeClone();
+    await adding;
+    expect(existsSync(path.join(h.root, "fresh"))).toBe(true);
+    expect(h.folders).toContain(path.join(h.root, "fresh"));
+    expect(h.sidebar.startSession).toHaveBeenCalledOnce();
+    expect(h.sidebar.focused.cwd).toBe(h.first);
+    expect(h.sidebar.selectedRepoCwd).toBe(h.first);
+  });
+
+  it("registers a linked clone without opening it after the same tab starts another chat", async () => {
+    const h = bootHost();
+    const completeClone = pauseClone();
+    const adding = h.remote(clone);
+    h.sidebar.handleRemoteMessage("phone", { type: "newSession" });
+    await h.sidebar.remoteClients.runAfterSessionTransition("phone", async () => {});
+    completeClone();
+    await adding;
+    expect(h.folders).toContain(path.join(h.root, "fresh"));
+    expect(h.sidebar.startSession).toHaveBeenCalledOnce();
+    expect(h.sidebar.remoteClients.active("phone")?.cwd).toBe(h.first);
   });
 });

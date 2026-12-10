@@ -1245,7 +1245,7 @@ export type WebviewMsg =
     }
   | { type: "exportExpr"; action: string; kind: string; current?: string; svg?: string; png?: string; svgDark?: string; svgLight?: string }
   | { type: "setEffort"; level: string }
-  | { type: "addProjectFolder" }
+  | { type: "addProjectFolder"; openSession?: boolean }
   /** Add a folder this host offered (the Add-to-Projects prompt, Recent's
    *  "Add to Projects") to the host's project list, from any view. */
   | { type: "addToProjects"; cwd: string }
@@ -1310,14 +1310,14 @@ export type WebviewMsg =
    * call it; the host decides where it goes and refuses anything that resolves
    * outside the root. See src/project-create.ts.
    */
-  | { type: "createProject"; name: string }
+  | { type: "createProject"; name: string; openSession?: boolean }
   /**
    * Clone `url` into the same root, under the folder name the URL implies.
    *
    * Same containment: a URL is not a destination. Git's own credential helper
    * does the authenticating — nothing here mints, stores or forwards a token.
    */
-  | { type: "cloneProject"; url: string; name?: string }
+  | { type: "cloneProject"; url: string; name?: string; openSession?: boolean }
   /**
    * Install or sign in to the GitHub CLI.
    *

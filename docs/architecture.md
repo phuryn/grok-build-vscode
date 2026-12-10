@@ -1041,7 +1041,17 @@ on the next reconnect rather than latched as "this host is too old". A
 session is keyed by id even when display names match. The switch above the list
 defaults to Recent below 900 px in the chat rail and to Projects on wider
 screens and in VS Code. The chat rail saves the choice in local storage and the
-VS Code rail saves it in webview state. Projects shows Pinned, the project tree
+VS Code rail saves it in webview state. Above both tabs, the desktop app and
+linked clients offer **New session**. It starts directly when the list contains
+a single, available project. Otherwise the picker focuses the last-used
+project and uses the same `selectRepo` and `newSession` path as the project-row
+New. It also exposes the host's advertised Add project options, including the
+native folder picker in the desktop app. The desktop's New adds the folder and
+opens a chat there. The desktop's Add project adds and selects the folder, and
+opens a chat for the first project. Linked clients use the existing create and clone requests,
+which open the added project for the requesting tab. A later conversation or
+project selection supersedes that pending open. VS Code offers New in the
+chat header and on project rows. Projects shows Pinned, the project tree
 and the archive. Pins also remain reachable under their own project.
 Recent filters the host's ordered `recentSessions` rows, lifts eligible pins
 above them, and shows each id once. `buildRecentSessions` selects from the

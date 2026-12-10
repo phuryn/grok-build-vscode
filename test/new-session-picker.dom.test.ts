@@ -1,0 +1,209 @@
+import { describe, expect, it } from "vitest";
+import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
+
+const alpha = { cwd: "/work/alpha", label: "Alpha", available: true };
+const beta = { cwd: "/work/beta", label: "Beta", available: true, icon: "cloud", color: "blue" };
+const offline = { cwd: "/work/offline", label: "Offline", available: false };
+const capabilities = { cloneProject: true, createProject: true, addProjectFolder: true };
+const controlTypes = ["selectRepo", "newSession", "createProject", "cloneProject", "addProjectFolder"];
+
+function boot(opts: {
+  surface?: "desktop" | "phone" | "browser" | "vscode";
+  entries?: typeof alpha[];
+  selected?: string;
+  active?: string;
+  caps?: Record<string, boolean>;
+} = {}) {
+  const { surface = "phone", entries = [alpha, beta, offline], selected = beta.cwd, active = selected, caps = capabilities } = opts;
+  const remote = surface === "phone" || surface === "browser";
+  const bridgeIntents: string[] = [];
+  const h: Harness = bootWebview({
+    remote,
+    vscode: surface === "vscode",
+    beforeScripts(window) {
+      Object.defineProperty(window, "innerWidth", { value: surface === "phone" ? 390 : 1280 });
+      if (surface === "vscode") return;
+      if (surface === "desktop") {
+        (window as any).grokDesktopShell = true;
+        window.document.body.classList.add("desk");
+      }
+      window.document.body.insertAdjacentHTML("afterbegin", '<aside id="projects-rail"><button id="rail-toggle"></button><input id="rail-search"><div id="rail-scroll"></div></aside>');
+      if (surface === "phone") {
+        window.document.body.classList.add("rail-open");
+        window.document.getElementById("rail-toggle")!.onclick = () => window.document.body.classList.remove("rail-open");
+      }
+    },
+    postMessage(message: Posted) {
+      if (remote && message.type === "selectRepo") {
+        const w = h.window as any;
+        bridgeIntents.push(w.__grokRailNewIntent);
+        w.__grokRailNewIntent = null;
+      }
+    },
+  });
+  dispatch(h.window, { type: "initialState", capabilities: caps, appPurpose: "coding" });
+  const catalog = (cwd = selected) => dispatch(h.window, { type: "repos", entries, selectedCwd: cwd, activeCwd: active });
+  catalog();
+  h.posted.length = 0;
+  return { ...h, catalog, bridgeIntents };
+}
+
+const trigger = (doc: Document) => doc.querySelector<HTMLButtonElement>(".rail-new-session")!;
+const items = (doc: Document) => [...doc.querySelectorAll<HTMLButtonElement>(".rail-menu-item")];
+const labels = (doc: Document) => items(doc).map((button) => button.querySelector(".rail-menu-label")?.textContent);
+const controls = (h: Harness) => h.posted.filter(({ type }) => controlTypes.includes(type));
+
+function press(h: Harness, key: string) {
+  h.doc.activeElement!.dispatchEvent(new h.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+}
+
+describe("New session in the rail", () => {
+  it.each(["desktop", "phone", "browser"] as const)("shows the button above both tabs on %s", (surface) => {
+    const h = boot({ surface });
+    expect(h.doc.querySelector(".rail-new-session + [role=tablist]")).not.toBeNull();
+    for (const view of ["projects", "recent"]) {
+      click(h.window, h.doc.getElementById(`rail-tab-${view}`)!);
+      expect(h.doc.querySelectorAll(".rail-new-session")).toHaveLength(1);
+      expect(trigger(h.doc).textContent).toBe("New session");
+    }
+  });
+
+  it("keeps the VS Code chat's existing New", () => {
+    const h = boot({ surface: "vscode" });
+    expect(trigger(h.doc)).toBeNull();
+    expect(h.doc.getElementById("new-btn")).not.toBeNull();
+  });
+
+  it("focuses the last-used project, shows its mark, and starts there on Enter", () => {
+    const h = boot({ active: beta.cwd, selected: alpha.cwd });
+    click(h.window, trigger(h.doc));
+    expect(labels(h.doc).slice(0, 3)).toEqual(["Beta", "Alpha", "Offline"]);
+    const [first, , unavailable] = items(h.doc);
+    expect(first.querySelector('.rail-twisty[data-repo-color="blue"] svg')).not.toBeNull();
+    expect(first.querySelector(".rail-menu-enter")?.textContent).toBe("Enter");
+    expect(h.doc.activeElement).toBe(first);
+    expect(unavailable.disabled).toBe(true);
+    press(h, "Enter");
+    expect(h.doc.body.classList.contains("rail-open")).toBe(false);
+    expect(controls(h)).toEqual([{ type: "selectRepo", cwd: beta.cwd }]);
+    expect(h.bridgeIntents).toEqual([beta.cwd]);
+    h.catalog(beta.cwd);
+    expect(controls(h)).toHaveLength(1); // The relay owns the second leg on a linked page.
+  });
+
+  it("moves with arrows and returns to the live trigger on Escape", () => {
+    const h = boot();
+    click(h.window, trigger(h.doc));
+    expect(trigger(h.doc).getAttribute("aria-expanded")).toBe("true");
+    press(h, "ArrowDown");
+    expect(h.doc.activeElement).toBe(items(h.doc)[1]);
+    press(h, "ArrowDown");
+    expect(h.doc.activeElement).toBe(items(h.doc)[3]);
+    h.catalog();
+    press(h, "ArrowUp");
+    expect(h.doc.activeElement).toBe(items(h.doc)[1]);
+    press(h, "Escape");
+    expect(h.doc.body.classList.contains("rail-open")).toBe(true);
+    expect(h.doc.activeElement).toBe(trigger(h.doc));
+    expect(trigger(h.doc).getAttribute("aria-expanded")).toBe("false");
+    expect(items(h.doc)).toEqual([]);
+    expect(controls(h)).toEqual([]);
+  });
+
+  it("skips the picker with one project", () => {
+    const h = boot({ entries: [alpha], selected: alpha.cwd });
+    click(h.window, trigger(h.doc));
+    expect(items(h.doc)).toEqual([]);
+    expect(controls(h)).toEqual([expect.objectContaining({ type: "newSession" })]);
+  });
+
+  it("keeps the existing Where chip in a chat started from the picker", () => {
+    const h = boot({ surface: "desktop" });
+    click(h.window, trigger(h.doc));
+    press(h, "Enter");
+    expect(controls(h).map(({ type }) => type)).toEqual(["newSession"]);
+    dispatch(h.window, { type: "session", sessionId: "fresh", provider: "codex", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "fresh", name: "New session", cwd: beta.cwd });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fresh", canChoose: true, where: "project" });
+    const chip = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+    expect(chip.hidden).toBe(false);
+    expect(chip.textContent).toBe("Project folder");
+  });
+
+  it("starts in another desktop project through the same handshake as row New", () => {
+    const from = (picker: boolean) => {
+      const h = boot({ surface: "desktop" });
+      if (picker) {
+        click(h.window, trigger(h.doc));
+        click(h.window, items(h.doc)[1]);
+      } else {
+        click(h.window, h.doc.querySelector('.rail-repo-head[title="/work/alpha"] button[title^="Switch to"]')!);
+      }
+      expect(controls(h)).toEqual([{ type: "selectRepo", cwd: alpha.cwd }]);
+      h.catalog(alpha.cwd);
+      h.catalog(alpha.cwd);
+      expect(controls(h).map(({ type }) => type)).toEqual(["selectRepo", "newSession"]);
+    };
+    from(true);
+    from(false);
+  });
+
+  it.each(["desktop", "phone", "browser"] as const)("offers the advertised add options on %s", (surface) => {
+    const h = boot({ surface });
+    click(h.window, trigger(h.doc));
+    expect([...h.doc.querySelectorAll(".rail-menu-heading")].map((el) => el.textContent)).toEqual(["Start in", "Or add a project"]);
+    expect(h.doc.querySelector('.rail-menu [role="separator"]')).not.toBeNull();
+    expect(labels(h.doc).slice(3)).toEqual(surface === "desktop"
+      ? ["Clone from GitHub", "New project", "Import a folder"]
+      : ["Clone from GitHub", "New project"]);
+  });
+
+  it("uses only existing project messages against an older host", () => {
+    const h = boot({ caps: { addProjectFolder: true } });
+    click(h.window, trigger(h.doc));
+    expect(labels(h.doc)).toEqual(["Beta", "Alpha", "Offline"]);
+    expect(h.doc.querySelector('.rail-menu [role="separator"]')).toBeNull();
+    press(h, "Enter");
+    expect(controls(h)).toEqual([{ type: "newSession", draftId: expect.any(String) }]);
+  });
+
+  it("can add a first project and never starts a projectless chat", () => {
+    const h = boot({ entries: [], selected: "" });
+    click(h.window, trigger(h.doc));
+    expect(labels(h.doc)).toEqual(["Clone from GitHub", "New project"]);
+    expect(h.doc.querySelector(".rail-menu-heading")?.textContent).toBe("Or add a project");
+    expect(controls(h)).toEqual([]);
+  });
+
+  it.each(["desktop", "phone"] as const)("opens the existing forms on %s and scopes the desktop request to New", (surface) => {
+    const h = boot({ surface });
+    click(h.window, trigger(h.doc));
+    click(h.window, items(h.doc)[3]);
+    expect(h.doc.querySelector<HTMLFormElement>(".add-project-form")?.dataset.kind).toBe("clone");
+    expect(h.doc.querySelector(".add-project-form")?.textContent).toContain("Connect GitHub");
+    press(h, "Escape");
+    click(h.window, trigger(h.doc));
+    click(h.window, items(h.doc)[4]);
+    const input = h.doc.querySelector<HTMLInputElement>(".add-project-input")!;
+    input.value = "New folder";
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    click(h.window, h.doc.querySelector(".add-project-primary")!);
+    expect(controls(h)).toEqual([surface === "desktop"
+      ? { type: "createProject", name: "New folder", openSession: true }
+      : { type: "createProject", name: "New folder" }]);
+    if (surface === "phone") expect(h.doc.body.classList.contains("rail-open")).toBe(true);
+    dispatch(h.window, { type: "projectSetup", done: true });
+    expect(h.doc.querySelector(".add-project-form")).toBeNull();
+    expect(h.doc.body.classList.contains("rail-open")).toBe(false);
+  });
+
+  it("scopes the desktop native picker request to New", () => {
+    const h = boot({ surface: "desktop" });
+    click(h.window, trigger(h.doc));
+    click(h.window, items(h.doc)[5]);
+    expect(controls(h)).toEqual([{ type: "addProjectFolder", openSession: true }]);
+    click(h.window, h.doc.querySelector(".rail-add-project-wide:not(.rail-new-session)")!);
+    click(h.window, items(h.doc)[2]);
+    expect(controls(h)[1]).toEqual({ type: "addProjectFolder" });
+  });
+});

@@ -1092,9 +1092,9 @@ export function createElectronHost(opts: ElectronHostOptions): Host {
       notifyFolders(prev);
       return true;
     },
-    addWorkspaceFolder(cwd: string) {
+    addWorkspaceFolder(cwd: string, activate = true) {
       const prev = config.getWorkspaceRoot();
-      if (!config.addWorkspaceRoot(cwd, true)) return false;
+      if (!config.addWorkspaceRoot(cwd, activate)) return false;
       notifyFolders(prev);
       return true;
     },

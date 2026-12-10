@@ -599,10 +599,10 @@ export interface Host {
    */
   setActiveWorkspaceFolder(cwd: string): boolean;
   /**
-   * Open an additional folder (desktop multi-folder). Returns false when the
+   * Register an additional folder (desktop multi-folder), activating it by default. Returns false when the
    * host cannot add folders or the path is invalid.
    */
-  addWorkspaceFolder(cwd: string): boolean;
+  addWorkspaceFolder(cwd: string, activate?: boolean): boolean;
   /**
    * Close an open folder. Returns false when refused (last folder, unknown
    * path, or host does not manage folders).

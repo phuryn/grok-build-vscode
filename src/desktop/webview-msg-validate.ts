@@ -108,10 +108,12 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       // chips: host re-validates; only require array-or-absent
       if (raw.chips !== undefined && !Array.isArray(raw.chips)) return null;
       break;
+    case "addProjectFolder":
+      if (!opt(raw.openSession, isBoolean)) return null;
+      break;
     case "newSession":
     case "cancel":
     case "pickModel":
-    case "addProjectFolder":
     case "removeProjectFolder":
     case "openGlobalConfig":
     case "openProjectConfig":
@@ -565,11 +567,13 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       // Bounded here as well as in the host: the name becomes a path segment,
       // and an unbounded string should not reach the code that joins it.
       if (!isString(raw.name) || !raw.name || raw.name.length > 256) return null;
+      if (!opt(raw.openSession, isBoolean)) return null;
       break;
     case "cloneProject":
       if (!isString(raw.url) || !raw.url || raw.url.length > 2048) return null;
       if (!opt(raw.name, isString)) return null;
       if (typeof raw.name === "string" && raw.name.length > 256) return null;
+      if (!opt(raw.openSession, isBoolean)) return null;
       break;
     case "setupGithubCli":
       if (raw.action !== "install" && raw.action !== "auth") return null;
