@@ -154,7 +154,7 @@ function coldSidebar(folders: string[], overrides: SessionMetaOverrides = {}) {
   return sidebar;
 }
 
-it("rebuilds Projects, Recent and pins from disk after restart and refreshes a title at the same activity time", () => {
+it("rebuilds Projects, Recent and pins from disk after restart and refreshes a title at the same activity time", async () => {
   const { cwd, other, now, writeHost } = fixture();
   writeHost(first, cwd);
   writeHost(second, other, { updatedAtMs: now });
@@ -165,7 +165,10 @@ it("rebuilds Projects, Recent and pins from disk after restart and refreshes a t
   });
   expect(sidebar.buildSessionsList(cwd).entries.map((row: any) => row.id)).toEqual([first]);
   expect(sidebar.buildSessionsList(other).entries.map((row: any) => row.id)).toEqual([second, third]);
-  expect(sidebar.buildRecentSessions().entries.map((row: any) => row.id)).toEqual([second, first]);
+  sidebar.postRecentSessions = vi.fn();
+  sidebar.buildRecentSessions();
+  await sidebar.recentHistoryRefresh;
+  expect(sidebar.buildRecentSessions().entries.map((row: any) => row.id)).toEqual([second, third, first]);
   expect(sidebar.buildPinnedSessions().entries.map((row: any) => row.id)).toEqual([first]);
   writeHost(first, cwd, { title: "Refreshed title" });
   expect(sidebar.buildSessionsList(cwd).entries[0].displayName).toBe("Refreshed title");

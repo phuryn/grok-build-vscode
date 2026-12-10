@@ -879,7 +879,7 @@
     // pushes it; the client never has to ask, and an older host simply never
     // sends it, leaving the group absent rather than empty.
     pinnedSessions: [],
-    // Recent comes from the host's own record.
+    // Recent comes from the host's authorized history.
     recentSessions: null,
     // Capability latch: the host announces per-session pinning by sending the
     // frame at all — even empty. Without this the pin renders against a host
@@ -7240,13 +7240,13 @@
    *  picker so they never disagree about zoom/viewport edges). */
   function placeRailPopover(el, anchor, at) {
     const z = chatZoomFactor();
-    const vh = unzoomClientPx(window.innerHeight, z);
+    const newSession = el.dataset.anchorId === "new-session";
+    const vh = unzoomClientPx(newSession ? (window.visualViewport?.height || window.innerHeight) : window.innerHeight, z);
     const vw = unzoomClientPx(window.innerWidth, z);
     // CSS is max-width: min(280px, 100vw - 16px). An inline max-width
     // overrides that, so the zoom-corrected calc must keep the 280px ceiling
     // and never let the 160px floor exceed the viewport (below 176px).
     const viewportCap = Math.max(0, vw - 16);
-    const newSession = el.dataset.anchorId === "new-session";
     const rect = anchor.getBoundingClientRect();
     const maxW = newSession
       ? Math.min(viewportCap, Math.max(260, unzoomClientPx(rect.width, z)))
@@ -7439,31 +7439,14 @@
     menu.className = "rail-menu";
     menu.dataset.anchorId = key || anchor.dataset.railMenuId;
     menu.setAttribute("role", "menu");
-    if (key === "new-session") {
-      menu.setAttribute("aria-label", l10n("New session"));
-      anchor.setAttribute("aria-expanded", "true");
-      menu.onkeydown = (e) => {
-        const buttons = [...menu.querySelectorAll(".rail-menu-item:not(:disabled)")];
-        const index = buttons.indexOf(document.activeElement);
-        if (e.key === "Escape" || e.key === "Tab") {
-          const trigger = railMenuAnchorEl;
-          closeRailMenu();
-          trigger?.focus();
-          if (e.key === "Tab") return;
-        } else if (e.key === "ArrowDown") buttons[(index + 1) % buttons.length]?.focus();
-        else if (e.key === "ArrowUp") buttons[(index - 1 + buttons.length) % buttons.length]?.focus();
-        else if (e.key === "Enter") buttons[index]?.click();
-        else return;
-        e.preventDefault();
-        e.stopPropagation();
-      };
-    }
+    const pickingProject = key === "new-session";
+    const choices = pickingProject ? document.createElement("div") : menu;
     for (const item of items) {
       if (!item) {
         const sep = document.createElement("div");
         sep.className = "rail-menu-sep";
         sep.setAttribute("role", "separator");
-        menu.appendChild(sep);
+        choices.appendChild(sep);
         continue;
       }
       if (item.heading) {
@@ -7471,13 +7454,13 @@
         heading.className = "rail-head-title rail-menu-heading";
         heading.setAttribute("role", "presentation");
         heading.textContent = item.heading;
-        menu.appendChild(heading);
+        choices.appendChild(heading);
         continue;
       }
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "rail-menu-item" + (item.danger ? " danger" : "");
-      btn.setAttribute("role", "menuitem");
+      if (!pickingProject) btn.setAttribute("role", "menuitem");
       btn.disabled = !!item.disabled;
       if (item.title) btn.title = item.title;
       // A description is optional and only the Add project menu uses one: its
@@ -7489,6 +7472,7 @@
           : `<span></span>`);
       if (item.repo) {
         btn.classList.add("rail-menu-project");
+        btn.dataset.projectFilterText = `${item.label}\n${item.repo.cwd}`.toLowerCase();
         const mark = btn.firstElementChild;
         mark.classList.add("rail-twisty");
         mark.setAttribute("aria-hidden", "true");
@@ -7513,8 +7497,9 @@
         closeRailMenu();
         item.onSelect();
       };
-      menu.appendChild(btn);
+      choices.appendChild(btn);
     }
+    const filter = pickingProject ? addNewSessionFilter(menu, choices, anchor) : null;
     document.body.appendChild(menu);
     railMenuEl = menu;
 
@@ -7522,10 +7507,63 @@
     // left edge on desktop and the drawer covers the screen on a phone.
     // Body `zoom` scales visual rects; fixed style top/left are layout px.
     placeRailPopover(menu, anchor, at);
+    const touch = window.matchMedia?.("(hover: none), (pointer: coarse)").matches;
     const first = menu.querySelector(".rail-menu-item:not(:disabled)");
-    if (first) first.focus();
+    (filter && !touch ? filter : first)?.focus();
   }
   openRailMenu.seq = 0;
+
+  function addNewSessionFilter(menu, choices, anchor) {
+    menu.setAttribute("role", "dialog");
+    menu.setAttribute("aria-label", l10n("New session"));
+    anchor.setAttribute("aria-expanded", "true");
+    choices.className = "rail-project-choices";
+    const rows = [...choices.children];
+    const projects = rows.filter((row) => row.classList.contains("rail-menu-project"));
+    const empty = railNote(l10n("No matches."));
+    empty.hidden = true;
+    empty.setAttribute("role", "status");
+    choices.appendChild(empty);
+    const filter = projects.length ? document.createElement("input") : null;
+    if (filter) {
+      filter.type = "search";
+      filter.className = "rail-search rail-project-filter";
+      filter.placeholder = l10n("Filter projects…");
+      filter.setAttribute("aria-label", l10n("Filter projects"));
+      filter.setAttribute("enterkeyhint", "go");
+      filter.oninput = () => {
+        const query = filter.value.trim().toLowerCase();
+        for (const row of rows) row.hidden = !!query && !row.dataset.projectFilterText?.includes(query);
+        empty.hidden = projects.some((row) => !row.hidden);
+        choices.scrollTop = 0;
+      };
+      menu.appendChild(filter);
+    }
+    menu.appendChild(choices);
+    menu.onkeydown = (e) => {
+      if (e.isComposing) return;
+      const buttons = [...choices.querySelectorAll(".rail-menu-item:not(:disabled):not([hidden])")];
+      const focused = document.activeElement;
+      const index = buttons.indexOf(focused);
+      if (e.key === "Escape") {
+        const trigger = railMenuAnchorEl;
+        closeRailMenu();
+        trigger?.focus();
+      } else if (e.key === "ArrowDown") {
+        (buttons[index + 1] || filter || buttons[0])?.focus();
+      } else if (e.key === "ArrowUp") {
+        (buttons[index - 1] || (index === 0 && filter) || buttons.at(-1))?.focus();
+      } else if (e.key === "Enter") {
+        const target = focused === filter
+          ? buttons.find((button) => button.classList.contains("rail-menu-project"))
+          : buttons[index];
+        target?.click();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    return filter;
+  }
 
   // Rail menus are fixed-position under <body>; close on outside click / Esc /
   // resize regardless of remote vs desktop once a rail mount exists (or may).
@@ -7577,8 +7615,14 @@
      raised it -- every time, so the box could never be typed into. Nothing
      here removes a picker except the one case that must: the anchor is gone, a
      rebuild took the row away, and there is nothing left to point at. */
+  function repositionNewSessionPicker() {
+    if (railMenuEl?.dataset.anchorId !== "new-session" || !railMenuAnchorEl?.isConnected) return false;
+    placeRailPopover(railMenuEl, railMenuAnchorEl);
+    return true;
+  }
+  window.visualViewport?.addEventListener("resize", repositionNewSessionPicker);
   window.addEventListener("resize", () => {
-    closeRailMenuOnly();
+    if (!repositionNewSessionPicker()) closeRailMenuOnly();
     if (railIconPickerEl) {
       if (railIconPickerAnchorEl && railIconPickerAnchorEl.isConnected) {
         placeRailPopover(railIconPickerEl, railIconPickerAnchorEl);
@@ -8998,9 +9042,6 @@
       }
       root.appendChild(list);
       if (!shownAnything && !groups.recent.length && q) root.appendChild(railNote(l10n("No matches.")));
-      const note = railNote(l10n("Chats started in a terminal are under Projects."));
-      note.classList.add("rail-recent-note");
-      root.appendChild(note);
     } else {
       renderProjectTree(root, q, shownAnything);
     }
@@ -9280,7 +9321,7 @@
     const hasMenu = !shortcut && (state.repos.some((repo) => repo.available) || canAddProjectFolder());
     button.disabled = !shortcut && !hasMenu;
     if (hasMenu) {
-      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-haspopup", "dialog");
       button.setAttribute("aria-expanded", String(railMenuEl?.dataset.anchorId === "new-session"));
     } else {
       if (railMenuEl?.dataset.anchorId === "new-session") closeRailMenu();
@@ -9298,6 +9339,8 @@
     const preferred = [railConfirmedTarget()?.repoCwd || state.activeRepoCwd, state.selectedRepoCwd]
       .map((cwd) => repos.find((repo) => repo.available && sameCwd(repo.cwd, cwd)))
       .find(Boolean);
+    const activity = new Map(repos.map((repo) => [repo, railKnownRows(repo) ? railRepoActivity(repo) : 0]));
+    repos.sort((a, b) => activity.get(b) - activity.get(a));
     if (preferred) {
       repos.splice(repos.indexOf(preferred), 1);
       repos.unshift(preferred);

@@ -826,8 +826,7 @@ describe("VS Code projects rail renderer", () => {
       search.value = "beta";
       search.dispatchEvent(new window.Event("input"));
       expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(1);
-      expect(doc.getElementById("rail-scroll")?.lastElementChild?.textContent)
-        .toBe("Chats started in a terminal are under Projects.");
+      expect(doc.querySelector(".rail-recent-note")).toBeNull();
     });
   });
 

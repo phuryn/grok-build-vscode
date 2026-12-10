@@ -22,6 +22,9 @@ function boot(opts: {
     vscode: surface === "vscode",
     beforeScripts(window) {
       Object.defineProperty(window, "innerWidth", { value: surface === "phone" ? 390 : 1280 });
+      if (surface === "phone") Object.defineProperty(window, "matchMedia", {
+        value: (query: string) => ({ matches: /hover: none|pointer: coarse/.test(query) }),
+      });
       if (surface === "vscode") return;
       if (surface === "desktop") {
         (window as any).grokDesktopShell = true;
@@ -58,6 +61,27 @@ function press(h: Harness, key: string) {
 }
 
 describe("New session in the rail", () => {
+  it("keeps the active project first, then orders by chat activity and starts in the first match", () => {
+    const gamma = { cwd: "/work/gamma", label: "Gamma", available: true };
+    const h = boot({ surface: "desktop", entries: [alpha, beta, gamma] });
+    for (const [repo, updatedAt] of [[alpha, 100], [gamma, 200]] as const) {
+      dispatch(h.window, { type: "repoSessions", cwd: repo.cwd, dots: {}, entries: [{
+        id: repo.label, cwd: repo.cwd, displayName: "Latest chat", updatedAt,
+      }] });
+    }
+    click(h.window, trigger(h.doc));
+    expect(labels(h.doc).slice(0, 3)).toEqual(["Beta", "Gamma", "Alpha"]);
+    const input = h.doc.querySelector<HTMLInputElement>('.rail-project-filter')!;
+    expect(h.doc.activeElement).toBe(input);
+    input.value = "  GA  ";
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    expect(items(h.doc).filter((button) => !button.hidden).map((button) => button.querySelector(".rail-menu-label")?.textContent)).toEqual(["Gamma"]);
+    press(h, "Enter");
+    expect(controls(h)).toEqual([{ type: "selectRepo", cwd: gamma.cwd }]);
+    h.catalog(gamma.cwd);
+    expect(controls(h).map(({ type }) => type)).toEqual(["selectRepo", "newSession"]);
+  });
+
   it.each(["desktop", "phone", "browser"] as const)("shows the button above both tabs on %s", (surface) => {
     const h = boot({ surface });
     dispatch(h.window, { type: "recentSessions", entries: [], dots: {} });
@@ -166,6 +190,25 @@ describe("New session in the rail", () => {
     expect(h.doc.querySelector('.rail-menu [role="separator"]')).toBeNull();
     press(h, "Enter");
     expect(controls(h)).toEqual([{ type: "newSession", draftId: expect.any(String) }]);
+  });
+
+  it("lets a phone filter an older host's projects without focusing the input on open", () => {
+    const h = boot({ caps: {} });
+    click(h.window, trigger(h.doc));
+    const input = h.doc.querySelector<HTMLInputElement>(".rail-project-filter")!;
+    expect(h.doc.activeElement).not.toBe(input);
+    input.focus();
+    input.value = "missing";
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    h.window.dispatchEvent(new h.window.Event("resize"));
+    expect(h.doc.activeElement).toBe(input);
+    expect(h.doc.querySelector(".rail-project-choices [role=status]:not([hidden])")?.textContent).toBe("No matches.");
+    press(h, "Enter");
+    expect(controls(h)).toEqual([]);
+    input.value = "/work/alpha";
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    press(h, "Enter");
+    expect(controls(h)).toEqual([{ type: "selectRepo", cwd: alpha.cwd }]);
   });
 
   it("can add a first project and never starts a projectless chat", () => {

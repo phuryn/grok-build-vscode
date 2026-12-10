@@ -576,15 +576,16 @@ posted.
   Pinned/Recent/project groups, while two different ids both named `GPT` select and
   highlight independently. The real-Electron provider journey repeats this through
   Codex create/send/list/rename/re-list using adapter cwd casing drift.
-- **Projects are chosen, Recent is strict, history has a horizon** —
+- **Projects are chosen and history has a horizon** —
   `projects-chosen.test.ts` / `projects-chosen.dom.test.ts` (the one-time pass, the
-  "Add … to Projects?" strip, Rebuild), `recent-strict.test.ts` (sent or opened here,
-  automated runs left out), `history-horizon.test.ts` (30 days, cut before anything is
+  "Add … to Projects?" strip, Rebuild), `recent-strict.test.ts` (terminal history,
+  authorized folders, shared caches and automation markers), `history-horizon.test.ts` (30 days, cut before anything is
   read), `adapter-history-catalog.test.ts` (one listing per provider for every project)
   and `session-open-click-wins.test.ts` (a click waits behind another view's load
   instead of being refused).
 - **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,
-  keyboard and project routing, and the advertised add options on each surface.
+  recency ordering, filtering, touch focus, keyboard project routing, old-host data
+  and the advertised add options on each surface.
   `clone-and-enter.test.ts` drives the host's create, clone and folder-picker
   handlers and checks that a later chat navigation supersedes a pending open.
 

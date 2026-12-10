@@ -3147,9 +3147,7 @@ describe("a click the host is opening", () => {
   });
 });
 
-// Recent is the host's when the host builds one: what you sent in or opened,
-// across every folder (one that is not a project included), and nothing a
-// project's preview merely lists.
+// Recent uses the host?s authorized rows, including folders outside Projects.
 describe("Recent from the host", () => {
   const openRecent = (doc: Document, window: Window) => {
     const btn = doc.querySelector("#rail-tab-recent") as HTMLElement;
@@ -3185,14 +3183,14 @@ describe("Recent from the host", () => {
       .doc.querySelector("#rail-tab-recent")?.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("shows a parent's mark and the agent status and keeps terminal-only pins in Projects", () => {
+  it("shows a parent's mark and the agent status and keeps ineligible pins in Projects", () => {
     const { doc, window } = boot();
     const t = Date.now();
     const project = "/work/alpha";
     const worktree = { ...row("wt", "/worktrees/task", "Fix the scheduler", t - 120_000),
       projectCwd: project, managedWorktree: true, provider: "claude" };
     const human = { ...row("human", "/work/beta", "Pinned chat", t - 86_400_000), pinnedAt: t, recentEligible: true };
-    const terminal = { ...row("cli", project, "Terminal only", t - 2), pinnedAt: t - 1, recentEligible: false };
+    const terminal = { ...row("cli", project, "Automated run", t - 2), pinnedAt: t - 1, recentEligible: false };
     dispatch(window, { type: "repos", entries: repos.map((repo) => repo.cwd === project
       ? { ...repo, icon: "cloud", color: "blue" } : repo), selectedCwd: project, activeCwd: project });
     const treeMark = doc.querySelector('.rail-repo-head[title="/work/alpha"] .rail-twisty')!;
@@ -3215,8 +3213,7 @@ describe("Recent from the host", () => {
     search.dispatchEvent(new window.Event("input"));
     expect(recentNames(doc)).toEqual(["Fix the scheduler"]);
     expect(doc.querySelector(".rail-recent-pinned")).toBeNull();
-    expect(doc.getElementById("rail-scroll")?.lastElementChild?.textContent)
-      .toBe("Chats started in a terminal are under Projects.");
+    expect(doc.querySelector(".rail-recent-note")).toBeNull();
     search.value = "";
     click(window, doc.querySelector("#rail-tab-projects") as HTMLElement);
     expect(doc.querySelector('.rail-projects [data-session-id="wt"]')).toBeTruthy();

@@ -1054,9 +1054,13 @@ one. The switch then defaults to Recent below 900 px and to Projects on wider
 screens. VS Code defaults to Projects. The chat rail saves the choice in local storage and the
 VS Code rail saves it in webview state. Above both tabs, the desktop app and
 linked clients offer **New session**. It starts directly when the list contains
-a single, available project. Otherwise the picker focuses the last-used
-project and uses the same `selectRepo` and `newSession` path as the project-row
-New. It also exposes the host's advertised Add project options, including the
+a single, available project. The picker puts the last-used project first and
+orders the rest by their newest chat in the selected list or project previews.
+Projects without available history data retain alphabetical order. The filter
+matches project names and paths, and Enter from the field starts in the first
+available match. Desk clients focus the field on open. Touch clients let the
+person tap it to open the keyboard. Starting uses the same `selectRepo` and
+`newSession` path as the project-row New. The picker also exposes the host's advertised Add project options, including the
 native folder picker in the desktop app. The desktop's New adds the folder and
 opens a chat there. The desktop's Add project adds and selects the folder, and
 opens a chat for the first project. Linked clients use the existing create and clone requests,
@@ -1065,11 +1069,15 @@ project selection supersedes that pending open. VS Code offers New in the
 chat header and on project rows. Projects shows Pinned, the project tree
 and the archive. Pins also remain reachable under their own project.
 Recent filters the host's ordered `recentSessions` rows, lifts eligible pins
-above them, and shows each id once. `buildRecentSessions` selects from the
-host's send and deliberate-open metadata, resolves only those ids from the
-legacy and unified Grok stores, adapter caches and the live pool, and returns
-up to 50 human chats within the 30-day history horizon. Automation is excluded
-before the cap. A row's `cwd` still targets its checkout, while an authorized
+above them, and shows each id once. `buildRecentSessions` gathers chats from
+authorized folders via the Grok indexes and row cache shared with Projects,
+the adapter history caches and the live pool. A background scan yields between
+catalog entries and refreshes about every ten seconds while the rail has a
+viewer. List refreshes reuse its ranked rows and merge live sends immediately,
+including while an initial scan or a refresh is pending. It returns up to 50 chats within
+the 30-day history horizon, newest first. It excludes marked automated runs and
+routines before applying the cap. In-horizon human pins can appear above the
+feed even when they fall beyond its cap. A row's `cwd` targets its checkout, while an authorized
 `projectCwd` resolves the mark and label via `repos`. The remote transform
 strips the worktree tooltip metadata and preserves the branch marker and
 authorized project identity. Older frames work without the optional project

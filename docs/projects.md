@@ -161,17 +161,22 @@ point of it.
 ## Recent
 
 Use **Recent** for a flat list of chats across folders and **Projects** to
-browse the project tree, including archived projects and terminal history.
+browse the project tree, including archived projects.
 Both tabs are below the search box. Phones start in Recent. Wide screens and
 VS Code start in Projects. Your last choice is remembered on the device.
 
-Recent shows up to 50 chats active in the last 30 days, newest first. It
-includes chats you sent a message in through AFK Pilot and chats you opened
-here in the last three days. Automation runs stay out of Recent. Eligible
+Recent shows up to 50 chats active in the last 30 days across folders the host
+can list, newest first. That includes chats started in a terminal. Automation
+runs stay out of Recent. Eligible
 pinned chats stay at the top. Each row shows the project's icon and colour
 or a folder glyph, its name, the time since the chat's last activity, and
 the agent's status. Worktree chats show their parent project. The search box
 filters the visible tab.
+
+On desktop, phones and browsers, **New session** puts the last-used project
+first and orders the others by their newest chat. Type part of a project name
+or folder path to filter, and press Enter in the filter to start in the first
+available match.
 
 ## Removing a project
 

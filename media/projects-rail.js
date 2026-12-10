@@ -89,7 +89,7 @@
     pinnedKnown: false,
     showProviderGlyphs: false,
     dots: {},
-    // Recent comes from the host's own record.
+    // Recent comes from the host's authorized history.
     recentSessions: null,
     view: savedRailShape.view,
     filter: "",
@@ -982,10 +982,6 @@
         empty.textContent = l10n("No matches.");
         root.appendChild(empty);
       }
-      const note = document.createElement("div");
-      note.className = "rail-note rail-recent-note";
-      note.textContent = l10n("Chats started in a terminal are under Projects.");
-      root.appendChild(note);
     } else {
       renderProjectTree(root, q, shown);
     }

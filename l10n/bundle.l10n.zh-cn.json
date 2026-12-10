@@ -100,7 +100,6 @@
   "Chat history": "聊天记录",
   "Chat text size on this device only. Keyboard zoom stays in sync with this slider.": "仅此设备上的聊天文字大小。键盘缩放与此滑块保持同步。",
   "Chat zoom lives in VS Code settings so it can stay a user or workspace preference.": "聊天缩放在 VS Code 设置中，可作为用户或工作区首选项保存。",
-  "Chats started in a terminal are under Projects.": "在终端中发起的聊天可在“项目”中找到。",
   "Check a sent message": "查看已发送消息的状态",
   "Checking the CLI's existing sign-in.": "正在检查 CLI 现有的登录。",
   "Checking worktrees…": "正在检查工作树…",

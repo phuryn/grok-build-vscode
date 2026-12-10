@@ -110,12 +110,9 @@ export interface SessionMetaOverride {
   activeAt?: number;
   /** When the person last SENT a message in this conversation through this host
    *  (desk, desktop or phone). Written at send time only, never by a listing or
-   *  an open, and not for a routine's run: it is what makes a conversation
-   *  Recent (`isRecentConversation`). */
+   *  an open, and not for a routine's run. Used to seed Projects. */
   sentAt?: number;
-  /** When the person last opened this conversation through this host on purpose
-   *  (a click, a phone tap), never a listing or a reconnect restore. Keeps it in
-   *  Recent for `RECENT_OPENED_MS`. */
+  /** Legacy Recent metadata, persisted by older hosts. */
   openedAt?: number;
   customName?: string;
   /** The extension's own title, taken from the first user message when a session's
@@ -705,6 +702,17 @@ export interface SessionDirOpts {
   platform?: NodeJS.Platform;
 }
 
+function existingSessionDir(
+  fs: Pick<FsLike, "existsSync">, catalogs: readonly string[], id: string, platform: NodeJS.Platform,
+): string | undefined {
+  for (const base of catalogs) {
+    const candidate = path.join(base, id);
+    if (!isSessionDirChild(base, candidate, platform)) continue;
+    try { if (fs.existsSync(candidate)) return candidate; } catch { /* try next alias */ }
+  }
+  return undefined;
+}
+
 /** Resolve one session directory and independently prove it is a direct child
  * of a catalog directory for `cwd`. With `opts.fs`, searches every case-alias
  * so a session stored under `c:\…` is found when the workspace is `C:\…`.
@@ -720,20 +728,8 @@ export function sessionDirFor(
   const platform = opts?.platform ?? process.platform;
 
   if (opts?.fs) {
-    for (const base of sessionCatalogDirs({
-      fs: opts.fs,
-      grokHome,
-      cwd,
-      platform,
-    })) {
-      const candidate = path.join(base, id);
-      if (!isSessionDirChild(base, candidate, platform)) continue;
-      try {
-        if (opts.fs.existsSync(candidate)) return candidate;
-      } catch {
-        /* try next alias */
-      }
-    }
+    const hit = existingSessionDir(opts.fs, sessionCatalogDirs({ fs: opts.fs, grokHome, cwd, platform }), id, platform);
+    if (hit) return hit;
   }
 
   const base = path.normalize(sessionsDirFor(grokHome, cwd));
@@ -819,6 +815,11 @@ export function readAgentHostSession(
 
 /** Read the unified catalog once for an operation spanning several folders. */
 export function readAgentHostCatalog(deps: AgentHostCatalogDeps): AgentHostCatalog {
+  return finishSessionScan(scanAgentHostCatalog(deps));
+}
+
+/** Step between metadata files so an across-project scan can yield to the host. */
+export function* scanAgentHostCatalog(deps: AgentHostCatalogDeps): Generator<void, AgentHostCatalog> {
   const root = agentHostSessionsRoot(deps.grokHome);
   const out = new Map<string, AgentHostSession | null>();
   let ids: string[];
@@ -830,6 +831,7 @@ export function readAgentHostCatalog(deps: AgentHostCatalogDeps): AgentHostCatal
     return out;
   }
   for (const id of ids) {
+    yield;
     const meta = readAgentHostSession(deps, id);
     if (meta !== undefined) out.set(id, meta);
   }
@@ -1373,36 +1375,15 @@ export function statSessionActivity(
   }
 }
 
-/** How long opening a conversation keeps it in Recent without a message sent. */
-export const RECENT_OPENED_MS = 3 * 24 * 60 * 60 * 1000;
-
 /** `[Routine]`: the tag a routine run's conversation is named with (routines.ts). */
 const ROUTINE_TAG = "[Routine]";
 
-/**
- * Whether a conversation belongs in Recent, from our own record of it alone:
- * the person sent something in it through this host, or opened it here in the
- * last {@link RECENT_OPENED_MS}. Merely being listed from a CLI's history says
- * nothing, and is never enough.
- *
- * "Sent" is `sentAt`, and for conversations from before it existed the marks a
- * send already left: a `usageLog` (written only after one of our turns) or a
- * Grok `activeAt` (Grok's is written only at send and turn end -- an adapter
- * row's is stamped by its listing, so it does not count). A routine's run is
- * the host's own automation, not the person, and never counts.
- */
-export function isRecentConversation(meta: SessionMetaOverride | undefined, now: number = Date.now()): boolean {
-  if (!meta || isRoutineRun(meta)) return false;
-  if (hasSentSignal(meta)) return true;
-  return typeof meta.openedAt === "number" && meta.openedAt >= now - RECENT_OPENED_MS;
-}
-
-export function isRoutineRun(meta: SessionMetaOverride): boolean {
-  return typeof meta.customName === "string" && meta.customName.trim().startsWith(ROUTINE_TAG);
+export function isRoutineRun(meta: SessionMetaOverride | undefined): boolean {
+  return typeof meta?.customName === "string" && meta.customName.trim().startsWith(ROUTINE_TAG);
 }
 
 /** The person sent a message in this conversation through this host, by our
- *  own record (see isRecentConversation). Never true for a routine's run. */
+ *  own record. Older records preserve usage or Grok activity as a send signal. */
 export function hasSentSignal(meta: SessionMetaOverride): boolean {
   if (isRoutineRun(meta)) return false;
   if (typeof meta.sentAt === "number") return true;
@@ -1436,6 +1417,17 @@ export function withinHistoryHorizon(at: number | undefined, now: number = Date.
  *  Scans **all case-aliases** of `cwd` ({@link sessionCatalogDirs}) so a Windows project split
  *  across `c:\…` and `C:\…` catalog leaves returns the union. Duplicate ids keep the higher mtime. */
 export function indexLegacySessions(deps: IndexDeps, ids?: readonly string[]): SessionIndexEntry[] {
+  return finishSessionScan(scanLegacySessionIndex(deps, ids));
+}
+
+function finishSessionScan<T>(scan: Generator<void, T>): T {
+  let step = scan.next();
+  while (!step.done) step = scan.next();
+  return step.value;
+}
+
+/** The same index as Projects, with a pause point between conversation directories. */
+export function* scanLegacySessionIndex(deps: IndexDeps, ids?: readonly string[]): Generator<void, SessionIndexEntry[]> {
   const { fs, grokHome, cwd, log } = deps;
   const platform = deps.platform ?? process.platform;
   const catalogs = sessionCatalogDirs({ fs, grokHome, cwd, platform });
@@ -1450,6 +1442,7 @@ export function indexLegacySessions(deps: IndexDeps, ids?: readonly string[]): S
       continue;
     }
     for (const name of names) {
+      yield;
       if (!isValidSessionId(name)) continue;
       const resolvedSessionDir = path.join(dir, name);
       if (!isSessionDirChild(dir, resolvedSessionDir, platform)) continue;
@@ -1487,8 +1480,8 @@ function mergeAgentHostIndex(
   return entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
-export function indexSessions(deps: IndexDeps): SessionIndexEntry[] {
-  return mergeAgentHostIndex(indexLegacySessions(deps), deps);
+export function indexSessions(deps: IndexDeps, legacy = indexLegacySessions(deps)): SessionIndexEntry[] {
+  return mergeAgentHostIndex(legacy, deps);
 }
 
 /**
@@ -1611,6 +1604,7 @@ export function readSessionEntries(deps: ReadEntriesDeps): SessionListEntry[] {
   const now = deps.now ? deps.now() : Date.now();
   const out: SessionListEntry[] = [];
   const key = normalizeRepoPath(cwd, platform);
+  let catalogs: string[] | undefined;
   let useUnifiedLookup = false;
   if (!deps.agentHostCatalog) {
     try { useUnifiedLookup = fs.existsSync(agentHostSessionsRoot(grokHome)); } catch { /* best effort */ }
@@ -1627,7 +1621,9 @@ export function readSessionEntries(deps: ReadEntriesDeps): SessionListEntry[] {
       }
       continue;
     }
-    const resolvedSessionDir = sessionDirFor(grokHome, cwd, id, { fs, platform });
+    if (!isValidSessionId(id)) continue;
+    catalogs ??= sessionCatalogDirs({ fs, grokHome, cwd, platform });
+    const resolvedSessionDir = existingSessionDir(fs, catalogs, id, platform) ?? sessionDirFor(grokHome, cwd, id, { platform });
     if (!resolvedSessionDir) continue;
     const summaryPath = path.join(resolvedSessionDir, "summary.json");
     let raw: any;

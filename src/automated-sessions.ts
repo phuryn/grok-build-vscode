@@ -50,12 +50,12 @@ function firstLines(text: string, max: number): unknown[] {
 }
 
 /**
- * The `originator` of each Codex session in `ids`, from its rollout's first
- * line. Rollouts live at `<codexHome>/sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl`;
+ * Locate rollout files for Codex sessions in `ids`. Rollouts live at
+ * `<codexHome>/sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl`;
  * only the day directories of the last `days` days are read, since Recent only
  * considers conversations inside the history horizon.
  */
-export function codexOriginators(
+export function codexRolloutPaths(
   codexHome: string,
   ids: ReadonlySet<string>,
   now: number,
@@ -75,14 +75,19 @@ export function codexOriginators(
       if (!name.startsWith("rollout-") || !name.endsWith(".jsonl")) continue;
       const id = [...ids].find((candidate) => name.endsWith(`-${candidate}.jsonl`));
       if (!id || found.has(id)) continue;
-      let head: string;
-      try { head = io.readHead(path.join(dir, name), HEAD_BYTES); } catch { continue; }
-      const meta = firstLines(head, 1)[0] as { type?: unknown; payload?: { originator?: unknown } } | undefined;
-      const originator = meta?.type === "session_meta" ? meta.payload?.originator : undefined;
-      if (typeof originator === "string") found.set(id, originator);
+      found.set(id, path.join(dir, name));
     }
   }
   return found;
+}
+
+/** Read the originator only once this row is near enough to the top to show. */
+export function codexOriginator(file: string, io: MarkerFs = defaultMarkerFs): string | undefined {
+  let head: string;
+  try { head = io.readHead(file, HEAD_BYTES); } catch { return undefined; }
+  const meta = firstLines(head, 1)[0] as { type?: unknown; payload?: { originator?: unknown } } | undefined;
+  const originator = meta?.type === "session_meta" ? meta.payload?.originator : undefined;
+  return typeof originator === "string" ? originator : undefined;
 }
 
 /** Claude Code's project folder name for a cwd: every character that is not a

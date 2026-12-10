@@ -635,11 +635,6 @@ body.rail-resizing * {
   margin-bottom: 6px;
   border-bottom: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
 }
-.rail-note.rail-recent-note {
-  margin-top: 8px;
-  font-size: calc(var(--rail-row-font-size) - 2px);
-  font-style: normal;
-}
 @media (hover: hover) {
   .rail-session-recent .rail-session-actions {
     right: calc(4px + var(--rail-mark-size) + var(--rail-row-gap));
@@ -1089,8 +1084,12 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-menu-icon svg { width: 13px; height: 13px; }
 .rail-menu-item.danger .rail-menu-icon { color: inherit; }
 .rail-menu-sep { height: 1px; margin: 3px 2px; background: var(--vscode-panel-border); }
-.rail-menu[data-anchor-id="new-session"] { overflow-y: auto; }
-.rail-menu[data-anchor-id="new-session"] > * { flex: none; }
+.rail-menu .rail-project-filter { flex: none; padding-inline: 9px; }
+.rail-project-choices { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.rail-project-choices > [hidden] { display: none; }
+@media (hover: none), (pointer: coarse) {
+  .rail-menu .rail-project-filter { min-height: 44px; font-size: 16px; }
+}
 .rail-menu-heading { padding: 8px 9px 3px; font-weight: normal; }
 .rail-menu-project { min-height: 44px; padding-inline: 12px; }
 .rail-menu-project:focus { background: var(--vscode-list-hoverBackground); }
@@ -1098,7 +1097,12 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-menu-project .rail-twisty svg { width: var(--rail-mark-size); height: var(--rail-mark-size); }
 .rail-menu-project .rail-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-menu-enter { visibility: hidden; color: var(--vscode-descriptionForeground); }
-.rail-menu-project:focus .rail-menu-enter { visibility: visible; }
+@media (hover: hover) and (pointer: fine) {
+  .rail-menu-project:focus .rail-menu-enter,
+  .rail-project-filter:focus + .rail-project-choices > :nth-child(1 of .rail-menu-project:not(:disabled):not([hidden])) .rail-menu-enter {
+    visibility: visible;
+  }
+}
 
 /* Project colour swatch picker ÔÇö fixed under <body> like .rail-menu so the
    rail scroller cannot clip it. Seven equal cells: six hues + empty "none". */

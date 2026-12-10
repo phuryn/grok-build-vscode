@@ -7,7 +7,7 @@ import { INBOUND_DISPOSITION, allowFromRemote } from "../src/remote-policy";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { AcpClient } from "../src/acp";
 import type { SessionMetaOverrides } from "../src/sessions";
-import { isRecentConversation } from "../src/sessions";
+import { projectProviderKey } from "../src/provider-ui";
 
 function host(enabled = true): any {
   const s = Object.create(GrokSidebar.prototype);
@@ -110,10 +110,10 @@ describe("DeepSeek history", () => {
     s.adapterHistory = () => ({ cache });
     s.connectedProviders = () => ["deepseek"];
     s.providerRunSignal = () => new AbortController().signal;
-    s.adapterHistoryFolderMap = () => new Map([["workspace", "/workspace"]]);
+    s.adapterHistoryFolderMap = () => new Map([[projectProviderKey("/workspace"), "/workspace"]]);
     s.authorizedSessionCwds = () => ["/workspace"];
     s.projectHomeDir = () => "/workspace";
-    s.postSessionsList = vi.fn(); s.sendLocalRepoSessionsPreview = vi.fn();
+    s.postSessionsList = vi.fn(); s.postRecentSessions = vi.fn(); s.sendLocalRepoSessionsPreview = vi.fn();
     s.allAdapterCatalogs = () => cache.values();
     s.scheduleAdapterHistoryRefresh = vi.fn(); s.dotForId = () => "idle";
     vi.spyOn(AcpClient.prototype, "start").mockResolvedValue(undefined);
@@ -132,14 +132,16 @@ describe("DeepSeek history", () => {
     expect(h.metadata().run.sentAt).toBeUndefined();
     expect(h.metadata().run.autoName).toBeUndefined();
     expect(h.metadata().run.usageLog).toBeUndefined();
-    expect(isRecentConversation(h.metadata().run, Date.now())).toBe(false);
     h.s.pool.clear();
     vi.spyOn(AcpClient.prototype, "listSessions")
       .mockResolvedValueOnce({ sessions: [{ sessionId: "run", cwd: "/workspace" }] })
       .mockResolvedValueOnce({ sessions: [] });
     await h.s.listAdapterHistory("deepseek");
-    expect(h.cache.get("workspace").map((row: any) => row.id)).toEqual(["run"]);
-    expect(h.s.buildPinnedSessions().entries.map((row: any) => row.id)).toEqual(["run"]);
+    expect(h.cache.get(projectProviderKey("/workspace")).map((row: any) => row.id)).toEqual(["run"]);
+    expect(h.s.buildPinnedSessions().entries).toEqual([expect.objectContaining({ id: "run", recentEligible: false })]);
+    h.s.buildRecentSessions();
+    await h.s.recentHistoryRefresh;
+    expect(h.s.buildRecentSessions().entries).toEqual([]);
   });
 
   it("omits unprompted harness sessions without deleting them, but keeps failed sends", async () => {
@@ -159,7 +161,7 @@ describe("DeepSeek history", () => {
     await s.listAdapterHistory("deepseek");
     const metadata = h.metadata();
     expect(list).toHaveBeenCalledTimes(2);
-    expect(cache.get("workspace").map((row: any) => row.id).sort()).toEqual(["failed", "prompted", "unknownTime", "unmarked"]);
+    expect(cache.get(projectProviderKey("/workspace")).map((row: any) => row.id).sort()).toEqual(["failed", "prompted", "unknownTime", "unmarked"]);
     expect(metadata.abandoned).toEqual({ provider: "deepseek", deepseekHarness: "default", activeAt: 123, customName: "Renamed but empty" });
     expect(metadata.unknownTime.activeAt).toBeUndefined();
     expect(metadata.failed.activeAt).toBeUndefined();

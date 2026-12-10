@@ -39,6 +39,7 @@ import * as os from "node:os";
 import { MISSING_PROVIDER_CONFIG_STAMP, resolveProviderConfigFile, writeProviderConfigFile } from "./provider-config";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
+import { setImmediate as yieldToHost } from "node:timers/promises";
 import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRequest, QuestionRequest } from "./acp";
 import { AgentBridge } from "./agent-bridge";
 import { agentMcpEntry } from "./agent-mcp";
@@ -56,7 +57,8 @@ import {
   AUTOMATED_CODEX_ORIGINATOR,
   claudeConfigDir,
   claudeEntrypoint,
-  codexOriginators,
+  codexOriginator,
+  codexRolloutPaths,
 } from "./automated-sessions";
 import { readCodexSubscriptionWindows } from "./codex-usage";
 import {
@@ -448,7 +450,7 @@ import {
   indexSessions,
   withinHistoryHorizon,
   HISTORY_HORIZON_MS,
-  isRecentConversation,
+  isRoutineRun,
   isEmptySession,
   isPathInside,
   isRepoColor,
@@ -464,6 +466,8 @@ import {
   contextUsageFromLog,
   readContextUsage,
   readAgentHostCatalog,
+  scanAgentHostCatalog,
+  scanLegacySessionIndex,
   readAgentHostSession,
   relativePathWithin,
   readSessionEntries,
@@ -473,6 +477,7 @@ import {
   sessionCatalogDirs,
   sessionDirFor,
   type AgentHostCatalog,
+  type SessionIndexEntry,
 } from "./sessions";
 import {
   base64DecodedByteLength,
@@ -858,6 +863,17 @@ interface SessionsListOptions {
 
 type GrokSessionsListOptions = Omit<SessionsListOptions, "providerCursor">;
 type GrokSessionsListMessage = Extract<HostMsg, { type: "sessions" }>;
+
+interface RecentCatalog {
+  scope: string;
+  grokHome: string;
+  at: number;
+  rows: SessionListEntry[];
+  byId: Map<string, SessionListEntry>;
+  indexedIds: ReadonlySet<string>;
+  agentHostCatalog: AgentHostCatalog;
+}
+
 
 // History pagination: rows fetched per "page" (initial open + each load-more / search page).
 const SESSION_PAGE_SIZE = 100;
@@ -4379,7 +4395,7 @@ export class GrokSidebar {
         if (this.host.canSwitchWorkspaceFolder && this.lastEditorChat === tab) this.revealEditorComposer(tab);
       }
       this.touch(session);
-      if (session.activeSessionId === id && session.client) void this.noteSessionOpened(id);
+      if (session.activeSessionId === id && session.client) this.postSessionsList();
     } catch (error) {
       failure = error;
       throw error;
@@ -6381,23 +6397,13 @@ Only continue if you trust this code.`,
    * case for archived, which is a client presentation concept and has no
    * business in the activity path.
    */
-  /** A conversation the person opened on purpose (`openedAt`), which keeps it
-   *  in Recent for a few days (RECENT_OPENED_MS). Never written by a listing. */
-  private async noteSessionOpened(id: string): Promise<void> {
-    const openedAt = Date.now();
-    await this.updateSessionMeta((current) => ({ ...current, [id]: { ...(current[id] ?? {}), openedAt } }));
-    this.postSessionsList();
-  }
-
   private noteSessionActivity(session: Session, sent = false, prompted = sent): void {
     const sid = session.activeSessionId ?? session.client?.sessionId;
     if (!sid) return;
     const activeAt = Date.now();
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const previous = overrides[sid] ?? {};
-    // `sentAt` is what puts a conversation in Recent (isRecentConversation).
-    // A routine's run is named before it sends, and is not the person.
-    const routineRun = (previous.customName ?? "").trim().startsWith(ROUTINE_SESSION_TAG);
+    const routineRun = isRoutineRun(previous);
     void this.state.update(SESSION_META_KEY, {
       ...overrides,
       [sid]: { ...previous, activeAt,
@@ -6413,6 +6419,14 @@ Only continue if you trust this code.`,
       }
     }
     const cwd = this.sessionCwd(session);
+    if (cwd && !routineRun && !session.deleted && (sent || this.recentSends?.has(sid))) {
+      const recent = this.recentSends ??= new Map();
+      const cached = this.recentCatalog?.byId.get(sid);
+      const entry = cached && pathsEqual(cached.cwd, cwd) ? cached : this.liveSessionEntry(session, sid, cwd, overrides);
+      recent.delete(sid);
+      recent.set(sid, { ...entry, updatedAt: activeAt });
+      if (recent.size > GrokSidebar.RECENT_LIMIT) recent.delete(recent.keys().next().value!);
+    }
     this.postSessionsList();
     if (cwd) this.sendLocalRepoSessionsPreview(cwd);
     // Once per connected client. This was `refreshRemoteRepoPreview(undefined,
@@ -11210,8 +11224,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.annotateWorktreeLabels(filtered, overrides, "");
     filtered.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
     const now = Date.now();
-    const recentPins = filtered.filter((entry) => isRecentConversation(overrides[entry.id], now));
-    const humanPins = new Set(this.humanRecentRows(recentPins, now, recentPins.length).map((entry) => entry.id));
+    const recentPins = filtered.filter((entry) => entry.kind !== "subagent" && withinHistoryHorizon(entry.updatedAt, now));
+    const humanPins = new Set(this.humanRecentRows(recentPins, overrides, now, recentPins.length).map((entry) => entry.id));
     this.annotateRailProjects(filtered, overrides, authorized);
     const dots: Record<string, Dot> = {};
     for (const e of filtered) {
@@ -11225,114 +11239,205 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  per id: the marker is in a file the CLI wrote once, so it never changes. */
   private automatedSessionCache?: Map<string, boolean>;
 
-  /**
-   * Recent: the conversations the person sent something in through this host,
-   * or opened here in the last few days (isRecentConversation) -- across every
-   * folder this host may list, including folders that are not projects -- minus
-   * anything automation started, newest first, inside the history horizon.
-   *
-   * Resolve the ids in our own record directly. Project pages also list
-   * terminal history, so a page can bury an eligible id behind unrelated rows.
-   */
-  private buildRecentSessions(): { entries: SessionListEntry[]; dots: Record<string, Dot> } {
+  /** A just-read Projects index can supply the background Recent scan. */
+  private grokHistoryIndexes?: Map<string, { at: number; entries: SessionIndexEntry[] }>;
+  private recentCatalog?: RecentCatalog;
+  private recentHistoryRefresh?: Promise<void>;
+  private recentHistoryTimer?: ReturnType<typeof setTimeout>;
+  private recentHistoryRevision = 0;
+  private recentRemovedIds?: Set<string>;
+  private recentSends?: Map<string, SessionListEntry>;
+  private recentHistoryStopped = false;
+  private static readonly RECENT_REFRESH_MS = 10_000;
+
+  private requestRecentHistory(authorized: string[], providers: AcpProvider[], grokHome: string, now: number): void {
+    if (this.recentHistoryRefresh || this.recentHistoryStopped) return;
+    const scope = JSON.stringify([grokHome, authorized.map(normalizeFsPath).sort(), providers]);
+    const current = this.recentCatalog;
+    if (current?.scope === scope && now - current.at < GrokSidebar.RECENT_REFRESH_MS) return;
+    clearTimeout(this.recentHistoryTimer);
+    this.recentHistoryTimer = undefined;
+    const revision = this.recentHistoryRevision;
+    const scan = this.scanRecentHistory(authorized, providers, grokHome, now);
+    this.recentHistoryRefresh = (async () => {
+      while (!this.recentHistoryStopped && revision === this.recentHistoryRevision) {
+        await yieldToHost();
+        if (this.recentHistoryStopped || revision !== this.recentHistoryRevision) return;
+        // Yield inside a folder, including a single folder with thousands of chats.
+        const deadline = performance.now() + 6;
+        do {
+          const step = scan.next();
+          if (step.done) {
+            this.recentCatalog = { ...step.value, scope, grokHome, at: Date.now() };
+            this.recentRemovedIds?.clear();
+            for (const [id, entry] of this.recentSends ?? []) {
+              if (entry.updatedAt <= now - GrokSidebar.RECENT_REFRESH_MS
+                || entry.updatedAt <= (step.value.byId.get(id)?.updatedAt ?? 0)) this.recentSends?.delete(id);
+            }
+            return;
+          }
+        } while (performance.now() < deadline);
+      }
+    })().catch((error) => {
+      this.host.appendLine(`[sessions] Recent refresh failed: ${errorDetail(error)}`);
+    }).finally(() => {
+      this.recentHistoryRefresh = undefined;
+      if (this.recentHistoryStopped) return;
+      this.recentHistoryTimer = setTimeout(() => {
+        this.recentHistoryTimer = undefined;
+        this.postRecentSessions(true);
+      }, GrokSidebar.RECENT_REFRESH_MS);
+      this.recentHistoryTimer.unref?.();
+      if (this.recentCatalog !== current || revision !== this.recentHistoryRevision) this.postRecentSessions();
+    });
+  }
+
+  private *scanRecentHistory(
+    authorized: string[], providers: AcpProvider[], grokHome: string, now: number,
+  ): Generator<void, Omit<RecentCatalog, "scope" | "grokHome" | "at">> {
+    const log = (msg: string) => this.host.appendLine(msg);
+    const disk = { fs: defaultFs, grokHome, log };
+    const agentHostCatalog = yield* scanAgentHostCatalog(disk);
+    const authorizedKeys = new Set(authorized.map(normalizeFsPath));
+    const indexes = this.grokHistoryIndexes ??= new Map();
+    const perFolder = [];
+    for (const cwd of authorized) {
+      yield;
+      const key = path.join(grokHome, normalizeFsPath(cwd));
+      const cached = indexes.get(key);
+      const legacy = cached && now - cached.at < 2_000
+        ? cached.entries
+        : yield* scanLegacySessionIndex({ ...disk, cwd });
+      perFolder.push({ cwd, entries: indexSessions({ ...disk, cwd, agentHostCatalog }, legacy) });
+    }
+    const index = mergeSessionIndexes(perFolder);
+    const indexedIds = new Set(index.map((entry) => entry.id));
+    const inHorizon = index.filter((entry) => withinHistoryHorizon(entry.mtimeMs, now));
+    const mtimeById = new Map(inHorizon.map((entry) => [entry.id, entry.mtimeMs]));
+    const cwdById = new Map(inHorizon.map((entry) => [entry.id, entry.cwd]));
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const byId = new Map<string, SessionListEntry>();
+    for (let offset = 0; offset < inHorizon.length; offset += 8) {
+      yield;
+      const ids = inHorizon.slice(offset, offset + 8).map((entry) => entry.id);
+      for (const entry of this.readEntriesCachedMulti(ids, mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog)) {
+        byId.set(entry.id, entry);
+      }
+    }
+    for (const provider of providers) {
+      const history = this.adapterHistory(provider)?.cache;
+      for (const cwd of authorized) {
+        yield;
+        const rows = history?.get(projectProviderKey(cwd));
+        if (!rows) this.scheduleAdapterHistoryRefresh(provider, cwd, authorized);
+        const key = normalizeFsPath(cwd);
+        for (const entry of rows ?? []) {
+          if (normalizeFsPath(entry.cwd) === key) byId.set(entry.id, entry);
+        }
+      }
+    }
+    for (const [id, meta] of Object.entries(overrides)) {
+      if (!meta.promptHandoff || meta.sentAt !== undefined || !meta.providerCwd || byId.has(id) || indexedIds.has(id)
+        || agentHostCatalog.has(id) || !authorizedKeys.has(normalizeFsPath(meta.providerCwd))) continue;
+      const provider = meta.provider ?? "grok";
+      if (provider === "grok" || providers.includes(provider)) {
+        byId.set(id, adapterListEntry({ sessionId: id, cwd: meta.providerCwd }, overrides, provider));
+      }
+    }
+    const ordered = [...byId.values()]
+      .filter((entry) => entry.kind !== "subagent" && withinHistoryHorizon(entry.updatedAt, now) && authorizedKeys.has(normalizeFsPath(entry.cwd)))
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    const rows = yield* this.scanHumanRecentRows(ordered, overrides, now, GrokSidebar.RECENT_LIMIT);
+    return { rows, byId, indexedIds, agentHostCatalog };
+  }
+
+  /** A host send can promote a live row while the next disk scan is pending. */
+  private buildRecentSessions(authorized = this.authorizedSessionCwds()): { entries: SessionListEntry[]; dots: Record<string, Dot> } {
+    if (!authorized.length) {
+      this.recentAddable?.clear();
+      return { entries: [], dots: {} };
+    }
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const now = Date.now();
-    const authorized = this.authorizedSessionCwds();
-    const byPath = new Map(authorized.map((cwd) => [normalizeFsPath(cwd), cwd]));
-    const live = new Map([...(this.pool ?? [])].filter((s) => s.activeSessionId).map((s) => [s.activeSessionId!, s]));
-    let providers: AcpProvider[] | undefined;
-    const groups = new Map<AcpProvider, Map<string, Set<string>>>();
-
-    for (const [id, meta] of Object.entries(overrides)) {
-      if (!isRecentConversation(meta, now)) continue;
-      const ours = Math.max(meta.sentAt ?? 0, meta.activeAt ?? 0, meta.openedAt ?? 0);
-      if (!(ours > 0) || !withinHistoryHorizon(ours, now)) continue;
-      const session = live.get(id);
-      const cwd = byPath.get(normalizeFsPath((session && this.sessionCwd(session)) || meta.providerCwd || ""));
-      if (!cwd) continue;
-      const provider = session?.provider ?? meta.provider ?? "grok";
-      if (provider !== "grok" && !session) {
-        providers ??= this.connectedProviders();
-        if (!(providers.includes(provider) || (provider === "agy" && this.hasProviderConsent("agy")))) continue;
-      }
-      const folders = groups.get(provider) ?? new Map<string, Set<string>>();
-      const ids = folders.get(cwd) ?? new Set<string>();
-      ids.add(id);
-      folders.set(cwd, ids);
-      groups.set(provider, folders);
-    }
-
-    const byId = new Map<string, SessionListEntry>();
+    const authorizedKeys = new Set(authorized.map(normalizeFsPath));
+    const connected = this.connectedProviders();
+    const providers = INTERNAL_PROVIDERS.filter(usesAdapterHistory)
+      .filter((provider) => provider === "agy" ? this.hasProviderConsent("agy") : connected.includes(provider));
     const grokHome = resolveGrokHome(process.env);
-    const disk = { fs: defaultFs, grokHome, log: (m: string) => this.host.appendLine(m) };
-    const unified = new Map<string, Exclude<ReturnType<typeof readAgentHostSession>, undefined>>();
-    const mtimeById = new Map<string, number>();
-    const cwdById = new Map<string, string>();
-    for (const [provider, folders] of groups) {
-      const cache = provider === "grok" ? undefined : this.adapterHistory(provider)?.cache;
-      for (const [cwd, ids] of folders) {
-        if (provider === "grok") {
-          const legacy: string[] = [];
-          for (const id of ids) {
-            const info = readAgentHostSession(disk, id);
-            if (info === undefined) legacy.push(id);
-            else unified.set(id, info);
-            if (info && !info.archived && pathsEqual(info.cwd, cwd)) {
-              mtimeById.set(id, info.updatedAt);
-              cwdById.set(id, cwd);
-            }
-          }
-          for (const e of legacy.length ? indexLegacySessions({ ...disk, cwd }, legacy) : []) {
-            mtimeById.set(e.id, e.mtimeMs);
-            cwdById.set(e.id, cwd);
-          }
-        } else {
-          const rows = cache?.get(projectProviderKey(cwd));
-          if (!rows) this.scheduleAdapterHistoryRefresh(provider, cwd);
-          for (const entry of rows ?? []) {
-            if (ids.has(entry.id) && pathsEqual(entry.cwd, cwd)) {
-              byId.set(entry.id, this.withLiveSessionTitle(entry, overrides));
-            }
-          }
-        }
+    this.requestRecentHistory(authorized, providers, grokHome, now);
+    const catalog = this.recentCatalog?.grokHome === grokHome ? this.recentCatalog : undefined;
+    const byId = new Map<string, SessionListEntry>();
+    for (const entry of catalog?.rows ?? []) {
+      const provider = entry.provider ?? "grok";
+      if (authorizedKeys.has(normalizeFsPath(entry.cwd)) && (provider === "grok" || providers.includes(provider))) {
+        byId.set(entry.id, entry);
       }
     }
-    const diskIds = [...cwdById.keys()].filter((id) => withinHistoryHorizon(mtimeById.get(id), now));
-    for (const entry of this.readEntriesCachedMulti(diskIds, mtimeById, cwdById, overrides, grokHome, disk.log, unified)) {
-      byId.set(entry.id, entry);
-    }
-    for (const [provider, folders] of groups) {
-      for (const [cwd, ids] of folders) {
-        for (const id of ids) {
-          if (byId.has(id) || unified.has(id) || cwdById.has(id)) continue;
-          const session = live.get(id);
-          const meta = overrides[id];
-          if (session && (provider !== "deepseek" || this.deepseekSessionHasPrompt(id, overrides))) {
-            byId.set(id, this.liveSessionEntry(session, id, cwd, overrides));
-          } else if (meta.promptHandoff && meta.sentAt === undefined) {
-            byId.set(id, adapterListEntry({ sessionId: id, cwd }, overrides, provider));
-          }
+    const newLiveRows: SessionListEntry[] = [];
+    for (const session of this.pool ?? []) {
+      const id = session.activeSessionId;
+      if (!id || session.deleted || this.recentRemovedIds?.has(id)) continue;
+      const cwd = this.sessionCwd(session);
+      if (!authorizedKeys.has(normalizeFsPath(cwd))) continue;
+      const unified = catalog?.agentHostCatalog.get(id);
+      if (unified === null || (unified && (unified.archived || !pathsEqual(unified.cwd, cwd)))) continue;
+      const meta = overrides[id];
+      const cached = catalog?.byId.get(id);
+      if (cached) {
+        const activity = meta?.activeAt ?? 0;
+        if (cached.kind !== "subagent" && activity > cached.updatedAt && pathsEqual(cached.cwd, cwd)) {
+          const entry = { ...cached, updatedAt: activity };
+          if (byId.has(id)) byId.set(id, entry);
+          else newLiveRows.push(entry);
         }
+        continue;
       }
+      if (catalog?.indexedIds.has(id) && meta?.sentAt === undefined) continue;
+      if (!(session.hasHistory || session.userMessageCount > 0 || meta?.sentAt !== undefined || meta?.promptHandoff)) continue;
+      if (session.provider === "deepseek" && !this.deepseekSessionHasPrompt(id, overrides)) continue;
+      const entry = this.liveSessionEntry(session, id, cwd, overrides);
+      newLiveRows.push({ ...entry, updatedAt: Math.max(entry.updatedAt, meta?.activeAt ?? 0) });
+    }
+    for (const entry of this.recentSends?.values() ?? []) {
+      const provider = entry.provider ?? "grok";
+      const unified = catalog?.agentHostCatalog.get(entry.id);
+      if (unified === null || (unified && (unified.archived || !pathsEqual(unified.cwd, entry.cwd)))) continue;
+      if (authorizedKeys.has(normalizeFsPath(entry.cwd)) && (provider === "grok" || providers.includes(provider))
+        && withinHistoryHorizon(entry.updatedAt, now) && entry.kind !== "subagent"
+        && entry.updatedAt > (catalog?.byId.get(entry.id)?.updatedAt ?? 0)) {
+        newLiveRows.push(entry);
+      }
+    }
+    for (const entry of this.humanRecentRows(newLiveRows, overrides, now, newLiveRows.length)) {
+      if (entry.updatedAt > (byId.get(entry.id)?.updatedAt ?? -1)) byId.set(entry.id, entry);
     }
 
-    const ordered = [...byId.values()].filter((entry) => entry.kind !== "subagent" && withinHistoryHorizon(entry.updatedAt, now))
+    const ordered = [...byId.values()]
+      .filter((entry) => withinHistoryHorizon(entry.updatedAt, now) && !isRoutineRun(overrides[entry.id]))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-    const entries = this.humanRecentRows(ordered, now, GrokSidebar.RECENT_LIMIT).map((entry) => ({ ...entry }));
+    const entries = ordered.slice(0, GrokSidebar.RECENT_LIMIT).map((entry) => {
+      const meta = overrides[entry.id];
+      const customName = meta?.customName?.trim() || undefined;
+      const titled = this.withLiveSessionTitle(entry, overrides);
+      const displayName = customName ?? (entry.customName && titled.displayName === entry.displayName
+        ? fallbackName(entry.rawSummary || meta?.autoName || "", entry.updatedAt)
+        : titled.displayName);
+      return { ...titled, customName, displayName, pinnedAt: meta?.pinnedAt };
+    });
     this.annotateWorktreeLabels(entries, overrides, "");
     this.annotateRailProjects(entries, overrides, authorized);
     // A conversation in a folder that is not a project offers to add it
     // (Recent's "Add to Projects"). VS Code only: elsewhere every folder a
     // conversation can run in is already one.
     const addable = new Set<string>();
-    if (this.host && !this.host.canSwitchWorkspaceFolder) {
+    if (entries.length && this.host && !this.host.canSwitchWorkspaceFolder) {
       const chosen = this.chosenProjectFolders();
       const rows = this.localRepoCatalogEntries();
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
         const home = entry.projectCwd || entry.worktreeInfo?.projectPath || entry.cwd;
         const row = rows.find((r) => pathsEqual(r.cwd, home));
-        if (!row || chosen.has(normalizeRepoPath(row.cwd))) continue;
+        if (!row || !authorizedKeys.has(normalizeFsPath(row.cwd)) || chosen.has(normalizeRepoPath(row.cwd))) continue;
         addable.add(normalizeRepoPath(row.cwd));
         entries[i] = { ...entry, addableCwd: row.cwd };
       }
@@ -11360,33 +11465,59 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
-  private humanRecentRows(rows: SessionListEntry[], now: number, limit: number): SessionListEntry[] {
+  private humanRecentRows(rows: SessionListEntry[], overrides: SessionMetaOverrides, now: number, limit: number): SessionListEntry[] {
+    const scan = this.scanHumanRecentRows(rows, overrides, now, limit);
+    let step = scan.next();
+    while (!step.done) step = scan.next();
+    return step.value;
+  }
+
+  private *scanHumanRecentRows(
+    rows: SessionListEntry[], overrides: SessionMetaOverrides, now: number, limit: number,
+  ): Generator<void, SessionListEntry[]> {
     const cache = this.automatedSessionCache ??= new Map();
-    const codexIds = new Set(rows.filter((e) => e.provider === "codex" && !cache.has(e.id)).map((e) => e.id));
-    if (codexIds.size) {
-      const days = Math.ceil(HISTORY_HORIZON_MS / (24 * 60 * 60 * 1000));
-      const origins = codexOriginators(resolveCodexHome(process.env), codexIds, now, days);
-      for (const id of codexIds) cache.set(id, origins.get(id) === AUTOMATED_CODEX_ORIGINATOR);
-    }
+    let rollouts: Map<string, string> | undefined;
     const entries: SessionListEntry[] = [];
     for (const entry of rows) {
       if (entries.length >= limit) break;
-      if (entry.automated || cache.get(entry.id) === true) continue;
-      if (entry.provider === "claude" && !cache.has(entry.id)) {
-        const origin = claudeEntrypoint(claudeConfigDir(process.env), entry.cwd, entry.id);
-        cache.set(entry.id, origin === AUTOMATED_CLAUDE_ENTRYPOINT);
-        if (origin === AUTOMATED_CLAUDE_ENTRYPOINT) continue;
+      yield;
+      if (entry.automated || cache.get(entry.id) === true || isRoutineRun(overrides[entry.id])) continue;
+      if (!cache.has(entry.id)) {
+        if (entry.provider === "codex") {
+          if (!rollouts) {
+            const ids = new Set(rows.filter((e) => e.provider === "codex" && !cache.has(e.id)).map((e) => e.id));
+            const days = Math.ceil(HISTORY_HORIZON_MS / (24 * 60 * 60 * 1000));
+            rollouts = codexRolloutPaths(resolveCodexHome(process.env), ids, now, days);
+          }
+          const file = rollouts.get(entry.id);
+          const origin = file ? codexOriginator(file) : undefined;
+          if (origin !== undefined) cache.set(entry.id, origin === AUTOMATED_CODEX_ORIGINATOR);
+        } else if (entry.provider === "claude") {
+          const origin = claudeEntrypoint(claudeConfigDir(process.env), entry.cwd, entry.id);
+          if (origin !== undefined) cache.set(entry.id, origin === AUTOMATED_CLAUDE_ENTRYPOINT);
+        }
       }
-      entries.push(entry);
+      if (!cache.get(entry.id)) entries.push(entry);
     }
     return entries;
   }
 
-  private postRecentSessions(): void {
+  private postRecentSessions(refreshAdapters = false): void {
     const hasRemote = this.remoteClients.clients().length > 0;
     const hasLocalRail = this.host.canSwitchWorkspaceFolder || !!this.projectsRail;
     if (!hasRemote && !hasLocalRail) return;
-    const message: HostMsg = { type: "recentSessions", ...this.buildRecentSessions() };
+    const authorized = this.authorizedSessionCwds();
+    if (refreshAdapters) {
+      if (this.recentCatalog) this.recentCatalog.at = 0;
+      const cwd = authorized[0];
+      // One request per provider refreshes all the folders already registered by Projects.
+      if (cwd) {
+        for (const provider of INTERNAL_PROVIDERS.filter(usesAdapterHistory)) {
+          this.scheduleAdapterHistoryRefresh(provider, cwd, authorized);
+        }
+      }
+    }
+    const message: HostMsg = { type: "recentSessions", ...this.buildRecentSessions(authorized) };
     if (hasLocalRail) this.postLocal(message);
     for (const id of this.remoteClients.clients()) this.sendRemoteClient(id, message);
   }
@@ -12273,6 +12404,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   dispose(): void {
+    this.recentHistoryStopped = true;
+    clearTimeout(this.recentHistoryTimer);
     this.worktreeWindowWatcher?.close();
     this.agentBridge?.dispose();
     this.cancelStarPrompt();
@@ -16661,11 +16794,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           await this.openRemoteSession(clientId, msg.id, msg.cwd, true, msg.claim === true);
           // A tap is the person choosing it; a reconnect restore is not.
           if (msg.claim === true && this.remoteClients.active(clientId)?.activeSessionId === msg.id) {
-            void this.noteSessionOpened(msg.id);
+            this.postSessionsList();
           }
         } else {
           await this.openSession(msg.id, msg.cwd);
-          if (this.focused.activeSessionId === msg.id) void this.noteSessionOpened(msg.id);
+          if (this.focused.activeSessionId === msg.id) this.postSessionsList();
         }
         break;
        case "renameSession":
@@ -18143,11 +18276,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * conversations. A folder that arrives while a listing runs is in it when
    * the listing reads, or is listed straight after if it came too late.
    */
-  private scheduleAdapterHistoryRefresh(provider: AcpProvider, cwd: string): void {
+  private scheduleAdapterHistoryRefresh(provider: AcpProvider, cwd: string, authorized?: readonly string[]): void {
     if (this.providerCliUpdate?.provider === provider) return;
     if (!usesAdapterHistory(provider) || !(provider === "agy" ? this.hasProviderConsent("agy") : this.connectedProviders().includes(provider))) return;
     const history = this.adapterHistory(provider);
-    if (!history || !authorizedListCwd(cwd, this.authorizedSessionCwds(), pathsEqual)) return;
+    if (!history || !authorizedListCwd(cwd, authorized ?? this.authorizedSessionCwds(), pathsEqual)) return;
     const key = projectProviderKey(cwd);
     this.adapterHistoryFolderMap(provider).set(key, cwd);
     const running = this.adapterHistoryRuns?.get(provider);
@@ -18506,6 +18639,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // which asks for its folders again -- an ask this listing has just
     // answered, so it ends here instead of re-arming another. A project's own
     // rail preview is re-sent only where its rows moved.
+    if (moved.length && this.recentCatalog) this.recentCatalog.at = 0;
     this.postSessionsList();
     for (const key of moved) {
       const cwd = folders.get(key);
@@ -18555,12 +18689,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // The 30-day horizon is applied here, on stat mtimes, so an old conversation
     // costs one stat and is never parsed, paged or searched.
     const now = Date.now();
-    const index = mergeSessionIndexes(
-      repoCwds.map((c) => ({
-        cwd: c,
-        entries: indexSessions({ fs: defaultFs, grokHome, cwd: c, log, agentHostCatalog }),
-      })),
-    ).filter((e) => withinHistoryHorizon(e.mtimeMs, now));
+    const indexes = this.grokHistoryIndexes ??= new Map();
+    const index = mergeSessionIndexes(repoCwds.map((c) => {
+      const deps = { fs: defaultFs, grokHome, cwd: c, log, agentHostCatalog };
+      const entries = indexLegacySessions(deps);
+      indexes.set(path.join(grokHome, normalizeFsPath(c)), { at: now, entries });
+      return { cwd: c, entries: indexSessions(deps, entries) };
+    })).filter((e) => withinHistoryHorizon(e.mtimeMs, now));
     const mtimeById = new Map(index.map((e) => [e.id, e.mtimeMs]));
     const cwdById = new Map(index.map((e) => [e.id, e.cwd]));
 
@@ -18778,8 +18913,24 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     };
   }
 
+  private forgetRecentSessions(ids: string[]): void {
+    this.grokHistoryIndexes?.clear();
+    this.recentHistoryRevision = (this.recentHistoryRevision ?? 0) + 1;
+    const removed = this.recentRemovedIds ??= new Set();
+    for (const id of ids) {
+      removed.add(id);
+      this.recentSends?.delete(id);
+    }
+    const catalog = this.recentCatalog;
+    if (!catalog) return;
+    catalog.rows = catalog.rows.filter((entry) => !removed.has(entry.id));
+    for (const id of ids) catalog.byId.delete(id);
+    catalog.at = 0;
+  }
+
   private postSessionRemoved(id: string | undefined, cwd: string): void {
     if (!id) return;
+    this.forgetRecentSessions([id]);
     const message: HostMsg = { type: "sessionRemoved", id, cwd };
     this.postLocal(message);
     // Every tab holds previews and pins, including for projects it isn't viewing.
@@ -19394,6 +19545,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (live) live.deleted = true;
     this.editorDrafts?.delete(id);
     this.sessionCache.delete(id);
+    this.forgetRecentSessions([id]);
     this.removePlanReviews(id); // snapshots live outside grok's session dir
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     await this.removeUploadsForSessions([id], overrides);
@@ -19684,6 +19836,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
     // Purge our meta overrides + read cache for every removed id.
     if (removed.length) {
+      this.forgetRecentSessions(removed);
       await this.removeUploadsForSessions(removed, overrides);
       for (const id of removed) {
         this.sessionCache.delete(id);
@@ -22598,16 +22751,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const existingTab = this.editorChatById?.(handoff.id);
       if (existingTab) {
         this.revealConversationEditor(existingTab);
-        void this.noteSessionOpened(handoff.id);
+        this.postSessionsList();
         return;
       }
       if (this.focused.activeSessionId === handoff.id && this.focused.client) {
         this.markRead?.(this.focused);
-        void this.noteSessionOpened(handoff.id);
+        this.postSessionsList();
         return;
       }
       await this.openSession(handoff.id, worktree.cwd);
-      if (this.focused.activeSessionId === handoff.id) void this.noteSessionOpened(handoff.id);
+      if (this.focused.activeSessionId === handoff.id) this.postSessionsList();
       return;
     }
     const target = this.newLocalSession();
@@ -27839,7 +27992,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // pushed from there would simply never arrive on a fresh tab or a reconnect.
     // buildPinnedSessions filters to the live authorized set.
     snap.push({ type: "pinnedSessions", ...this.buildPinnedSessions(), pinRequests: true });
-    snap.push({ type: "recentSessions", ...this.buildRecentSessions() });
+    snap.push({ type: "recentSessions", ...this.buildRecentSessions(authorized) });
     const out: HostMsg[] = [];
     for (const m of snap) {
       const t = transformHostMsgForRemote(m, this.remoteMediaDeps);

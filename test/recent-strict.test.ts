@@ -1,8 +1,3 @@
-/**
- * Recent is strict: conversations the person sent something in through this
- * host, or opened here in the last three days, minus automation, newest first.
- * Being in a CLI's history is never enough.
- */
 import { describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -11,40 +6,18 @@ import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import {
-  RECENT_OPENED_MS,
-  isRecentConversation,
   readSessionEntries,
   sessionsDirFor,
   defaultFs,
   type SessionListEntry,
   type SessionMetaOverrides,
 } from "../src/sessions";
-import { claudeEntrypoint, claudeProjectDirName, codexOriginators, type MarkerFs } from "../src/automated-sessions";
+import { claudeEntrypoint, claudeProjectDirName, codexOriginator, codexRolloutPaths, type MarkerFs } from "../src/automated-sessions";
 import { ROUTINE_SESSION_TAG } from "../src/routines";
 import { projectProviderKey } from "../src/provider-ui";
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = Date.UTC(2026, 9, 15, 12);
-
-describe("isRecentConversation", () => {
-  it("is our own record of a send or a deliberate open, never a listing", () => {
-    expect(RECENT_OPENED_MS).toBe(3 * DAY);
-    expect(isRecentConversation({ sentAt: now - 20 * DAY }, now)).toBe(true);
-    // Conversations from before sentAt existed: the marks a send already left.
-    expect(isRecentConversation({ usageLog: [{ afterUserMessage: 1, usage: {} }] as any }, now)).toBe(true);
-    expect(isRecentConversation({ provider: "grok", activeAt: now - DAY }, now)).toBe(true);
-    expect(isRecentConversation({ activeAt: now - DAY }, now)).toBe(true);
-    // An adapter row's activeAt is stamped by its listing: not a send.
-    expect(isRecentConversation({ provider: "codex", providerCwd: "/r", activeAt: now - DAY, autoName: "x" }, now)).toBe(false);
-    expect(isRecentConversation({ provider: "claude", providerCwd: "/r" }, now)).toBe(false);
-    // Opened on purpose: three days.
-    expect(isRecentConversation({ provider: "codex", openedAt: now - 2 * DAY }, now)).toBe(true);
-    expect(isRecentConversation({ provider: "codex", openedAt: now - 4 * DAY }, now)).toBe(false);
-    // A routine's run is the host's own automation.
-    expect(isRecentConversation({ sentAt: now, customName: `${ROUTINE_SESSION_TAG} Nightly` }, now)).toBe(false);
-    expect(isRecentConversation(undefined, now)).toBe(false);
-  });
-});
 
 describe("automation markers", () => {
   it("reads Grok's headless session_kind where the summary is already parsed", () => {
@@ -82,9 +55,11 @@ describe("automation markers", () => {
       },
       readHead: (file) => { reads.push(path.basename(file)); return files[file]; },
     };
-    const found = codexOriginators("/codex", new Set(["exec-1", "ours-1", "missing-1"]), now, 30, io);
-    expect(Object.fromEntries(found)).toEqual({ "exec-1": "codex_exec", "ours-1": "@agentclientprotocol/codex-acp" });
-    expect(reads.length).toBe(2);
+    const found = codexRolloutPaths("/codex", new Set(["exec-1", "ours-1", "missing-1"]), now, 30, io);
+    expect(reads).toEqual([]);
+    expect([...found.keys()]).toEqual(["exec-1", "ours-1"]);
+    expect(codexOriginator(found.get("exec-1")!, io)).toBe("codex_exec");
+    expect(codexOriginator(found.get("ours-1")!, io)).toBe("@agentclientprotocol/codex-acp");
   });
 
   it("reads Claude's entrypoint from the transcript's first records, past the queue lines", () => {
@@ -125,6 +100,7 @@ function makeSidebar(overrides: SessionMetaOverrides, rowsByFolder: Record<strin
   sidebar.sessionCache = new Map();
   sidebar.automatedSessionCache = new Map(Object.values(rowsByFolder).flat().map((entry) => [entry.id, false]));
   sidebar.postSessionsList = vi.fn();
+  sidebar.postRecentSessions = vi.fn();
   sidebar.sendLocalRepoSessionsPreview = vi.fn();
   sidebar.refreshRemoteRepoPreview = vi.fn();
   sidebar.adapterHistory = (provider: string) => ({
@@ -140,8 +116,139 @@ const row = (id: string, cwd: string, updatedAt: number, extra: Partial<SessionL
   id, cwd, displayName: id, rawSummary: "", updatedAt, createdAt: 1, numMessages: 1, ...extra,
 });
 
+async function warmRecent(sidebar: any): Promise<{ entries: SessionListEntry[] }> {
+  sidebar.buildRecentSessions();
+  await sidebar.recentHistoryRefresh;
+  return sidebar.buildRecentSessions();
+}
+
 describe("buildRecentSessions", () => {
-  it("lists what was sent in or opened here, across folders, newest first, without automation", () => {
+  it("keeps sending in an older chat immediate without rescanning disk on a refresh", async () => {
+    const grokHome = fs.mkdtempSync(path.join(os.tmpdir(), "recent-hot-"));
+    const cwd = path.join(grokHome, "project");
+    const t = Date.now();
+    const older = "01a0f5ae-e280-7e03-a0be-f7732d081be5";
+    const newer = "01a0f5c6-8aec-7f43-962f-9c007f2929d6";
+    const terminal = "01a0f5c6-8aec-7f43-962f-9c007f2929d7";
+    function writeChat(id: string, at: number) {
+      const dir = path.join(sessionsDirFor(grokHome, cwd), id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ session_summary: id }));
+      for (const name of ["events.jsonl", "updates.jsonl"]) {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, "{}\n");
+        fs.utimesSync(file, new Date(at), new Date(at));
+      }
+    }
+    try {
+      vi.stubEnv("GROK_HOME", grokHome);
+      writeChat(older, t - DAY);
+      writeChat(newer, t - 60_000);
+      const sidebar = makeSidebar({}, { [cwd]: [] });
+      sidebar.buildRecentSessions();
+      await sidebar.recentHistoryRefresh;
+      expect(sidebar.buildRecentSessions().entries.map((e: SessionListEntry) => e.id)).toEqual([newer, older]);
+
+      const stat = vi.spyOn(defaultFs, "statSync");
+      vi.spyOn(Date, "now").mockReturnValue(t + 20_000);
+      writeChat(terminal, t + 10_000);
+      sidebar.buildRecentSessions();
+      expect(stat.mock.calls.filter(([file]) => file.endsWith("updates.jsonl"))).toHaveLength(0);
+
+      const session = new Session();
+      Object.assign(session, { activeSessionId: older, cwd, hasHistory: true });
+      sidebar.pool.add(session);
+      sidebar.noteSessionActivity(session, true);
+      expect(sidebar.buildRecentSessions().entries.map((e: SessionListEntry) => e.id)).toEqual([older, newer]);
+      expect(stat.mock.calls.filter(([file]) => file.endsWith("updates.jsonl"))).toHaveLength(0);
+      sidebar.pool.delete(session);
+      expect(sidebar.buildRecentSessions().entries.map((e: SessionListEntry) => e.id)).toEqual([older, newer]);
+      await sidebar.recentHistoryRefresh;
+      expect(sidebar.buildRecentSessions().entries.map((e: SessionListEntry) => e.id)).toEqual([older, terminal, newer]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      fs.rmSync(grokHome, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes a terminal chat after the refresh interval with an idle rail", async () => {
+    const grokHome = fs.mkdtempSync(path.join(os.tmpdir(), "recent-poll-"));
+    const cwd = path.join(grokHome, "project");
+    const id = "01a0f5ae-e280-7e03-a0be-f7732d081be5";
+    const sidebar = makeSidebar({}, { [cwd]: [] });
+    sidebar.connectedProviders = () => [];
+    sidebar.postRecentSessions = (GrokSidebar.prototype as any).postRecentSessions;
+    sidebar.postLocal = vi.fn();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.stubEnv("GROK_HOME", grokHome);
+    try {
+      sidebar.postRecentSessions();
+      await sidebar.recentHistoryRefresh;
+      expect(sidebar.postLocal).toHaveBeenLastCalledWith({ type: "recentSessions", entries: [], dots: {} });
+
+      const dir = path.join(sessionsDirFor(grokHome, cwd), id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ session_summary: "Terminal chat" }));
+      await vi.advanceTimersByTimeAsync(10_000);
+      await sidebar.recentHistoryRefresh;
+      expect(sidebar.postLocal).toHaveBeenLastCalledWith(expect.objectContaining({
+        type: "recentSessions", entries: [expect.objectContaining({ id, displayName: "Terminal chat" })],
+      }));
+    } finally {
+      clearTimeout(sidebar.recentHistoryTimer);
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      fs.rmSync(grokHome, { recursive: true, force: true });
+    }
+  });
+
+  it("checks Codex and Claude markers before applying the cap", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "recent-markers-"));
+    const cwd = path.join(root, "project");
+    const t = Date.now();
+    const codex = row("exec-run", cwd, t, { provider: "codex" });
+    const claude = row("script-run", cwd, t, { provider: "claude" });
+    const terminal = row("terminal-chat", cwd, t - 1, { provider: "claude" });
+    const sidebar = makeSidebar({}, { [cwd]: [codex, claude, terminal] });
+    sidebar.automatedSessionCache.clear();
+    try {
+      vi.stubEnv("GROK_HOME", root);
+      vi.stubEnv("CODEX_HOME", root);
+      vi.stubEnv("CLAUDE_CONFIG_DIR", root);
+      const day = new Date(t);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const rolloutDir = path.join(root, "sessions", String(day.getFullYear()), pad(day.getMonth() + 1), pad(day.getDate()));
+      fs.mkdirSync(rolloutDir, { recursive: true });
+      fs.writeFileSync(path.join(rolloutDir, `rollout-test-${codex.id}.jsonl`),
+        JSON.stringify({ type: "session_meta", payload: { originator: "codex_exec" } }));
+      const transcriptDir = path.join(root, "projects", claudeProjectDirName(cwd));
+      fs.mkdirSync(transcriptDir, { recursive: true });
+      fs.writeFileSync(path.join(transcriptDir, `${claude.id}.jsonl`), JSON.stringify({ entrypoint: "sdk-cli" }));
+      fs.writeFileSync(path.join(transcriptDir, `${terminal.id}.jsonl`), JSON.stringify({ entrypoint: "cli" }));
+      expect((await warmRecent(sidebar)).entries.map((e: SessionListEntry) => e.id)).toEqual([terminal.id]);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("scopes cached and live rows to currently authorized folders", async () => {
+    const t = Date.now();
+    const sidebar = makeSidebar({}, {
+      "/a": [row("inside", "/a", t - 10, { provider: "claude" }), row("misbucketed", "/b", t, { provider: "claude" })],
+      "/b": [row("outside", "/b", t, { provider: "codex" })],
+    });
+    sidebar.authorizedSessionCwds = () => ["/a"];
+    for (const [id, cwd, hasHistory] of [["live", "/a", true], ["closed", "/b", true], ["blank", "/a", false]] as const) {
+      const session = new Session();
+      Object.assign(session, { activeSessionId: id, cwd, hasHistory, lastActiveAt: t });
+      sidebar.pool.add(session);
+    }
+    expect((await warmRecent(sidebar)).entries.map((e: SessionListEntry) => e.id)).toEqual(["live", "inside"]);
+  });
+
+  it("includes terminal chats across folders, newest first, and excludes routines", async () => {
     const t = Date.now();
     const overrides: SessionMetaOverrides = {
       sent: { provider: "claude", providerCwd: "/a", sentAt: t - DAY },
@@ -163,13 +270,13 @@ describe("buildRecentSessions", () => {
       "/b": [row("opened", "/b", t - 3 * DAY, { provider: "codex" }), claude("legacy", "/b", t - 2 * DAY), row("openedLongAgo", "/b", t - 4 * DAY, { provider: "codex" })],
       "/c": [claude("ancient", "/c", t - 40 * DAY)],
     });
-    const { entries } = sidebar.buildRecentSessions();
-    expect(entries.map((e: SessionListEntry) => e.id)).toEqual(["sent", "legacy", "opened"]);
+    const { entries } = await warmRecent(sidebar);
+    expect(entries.map((e: SessionListEntry) => e.id)).toEqual(["listedOnly", "sent", "legacy", "opened", "openedLongAgo"]);
     expect(sidebar.scheduleAdapterHistoryRefresh).not.toHaveBeenCalled();
   });
 
-  it("uses the 30-day cutoff and takes 50 human chats after filtering", () => {
-    vi.useFakeTimers().setSystemTime(now);
+  it("uses the 30-day cutoff and takes 50 human chats after filtering", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
     try {
       const cwd = "/a";
       const boundary = row("boundary", cwd, now - 30 * DAY, { provider: "claude" });
@@ -182,16 +289,16 @@ describe("buildRecentSessions", () => {
         entry.id, { provider: entry.provider, providerCwd: cwd, sentAt: entry.updatedAt },
       ]));
       const sidebar = makeSidebar(overrides, { [cwd]: candidates });
-      expect(sidebar.buildRecentSessions().entries.map((e: SessionListEntry) => e.id))
+      expect((await warmRecent(sidebar)).entries.map((e: SessionListEntry) => e.id))
         .toEqual(recent.slice(0, 50).map((e) => e.id));
       const small = makeSidebar(overrides, { [cwd]: [earlier, boundary, automatic] });
-      expect(small.buildRecentSessions().entries.map((e: SessionListEntry) => e.id)).toEqual(["boundary"]);
+      expect((await warmRecent(small)).entries.map((e: SessionListEntry) => e.id)).toEqual(["boundary"]);
     } finally {
-      vi.useRealTimers();
+      vi.restoreAllMocks();
     }
   });
 
-  it("keeps the worktree checkout for actions and identifies its parent in Recent and Pinned", () => {
+  it("keeps the worktree checkout for actions and identifies its parent in Recent and Pinned", async () => {
     const t = Date.now();
     const checkout = "/worktrees/task";
     const project = "/work/project";
@@ -205,17 +312,18 @@ describe("buildRecentSessions", () => {
       terminal: { ...meta, pinnedAt: t - 1 },
       auto: { ...meta, sentAt: t, pinnedAt: t - 2 },
     }, { [checkout]: [chat, terminal, auto], [project]: [] });
-    expect(sidebar.buildRecentSessions().entries).toEqual([
+    expect((await warmRecent(sidebar)).entries).toEqual([
       expect.objectContaining({ id: "chat", cwd: checkout, projectCwd: project, worktreeInfo: expect.objectContaining({ managed: true }) }),
+      expect.objectContaining({ id: "terminal", cwd: checkout, projectCwd: project }),
     ]);
     expect(sidebar.buildPinnedSessions().entries).toEqual([
       expect.objectContaining({ id: "chat", cwd: checkout, projectCwd: project, recentEligible: true }),
-      expect.objectContaining({ id: "terminal", recentEligible: false }),
+      expect.objectContaining({ id: "terminal", recentEligible: true }),
       expect.objectContaining({ id: "auto", recentEligible: false }),
     ]);
   });
 
-  it("reads just the recorded Grok ids from the legacy and unified stores", () => {
+  it("reuses the Projects stat and row caches for Grok and includes an unrecorded unified chat", async () => {
     const grokHome = fs.mkdtempSync(path.join(os.tmpdir(), "recent-grok-"));
     const cwd = path.join(grokHome, "project");
     const t = Date.now();
@@ -241,9 +349,17 @@ describe("buildRecentSessions", () => {
       const overrides = Object.fromEntries([legacy, unified, archived].map((id) =>
         [id, { providerCwd: cwd, sentAt: t }]));
       const sidebar = makeSidebar(overrides, { [cwd]: [] });
-      expect(sidebar.buildRecentSessions().entries.map((entry: SessionListEntry) => [entry.id, entry.displayName]))
-        .toEqual([[unified, "Unified chat"], [legacy, "Legacy chat"]]);
-      expect(read.mock.calls.map(([file]) => file)).not.toContain(path.join(grokHome, "agent-host", "sessions", untracked, "meta.json"));
+      sidebar.workspaceRoot = () => cwd;
+      sidebar.sessionCwdsForRepo = () => [cwd];
+      sidebar.refreshWorktreeCache = vi.fn();
+      sidebar.buildSessionsList(cwd, undefined, null);
+      sidebar.scheduleAdapterHistoryRefresh.mockClear();
+      read.mockClear();
+      const stat = vi.spyOn(defaultFs, "statSync");
+      expect((await warmRecent(sidebar)).entries.map((entry: SessionListEntry) => [entry.id, entry.displayName]))
+        .toEqual([[unified, "Unified chat"], [untracked, "Unified chat"], [legacy, "Legacy chat"]]);
+      expect(read.mock.calls.some(([file]) => file.endsWith("summary.json"))).toBe(false);
+      expect(stat.mock.calls.some(([file]) => file.endsWith("summary.json"))).toBe(false);
       expect(sidebar.scheduleAdapterHistoryRefresh).not.toHaveBeenCalled();
       read.mockRestore();
     } finally {
@@ -253,7 +369,7 @@ describe("buildRecentSessions", () => {
     }
   });
 
-  it("stamps sentAt at send (never for a routine's run) and openedAt on a deliberate open", async () => {
+  it("stamps sentAt at send for Projects seeding", () => {
     const sidebar = makeSidebar({ chat: { provider: "grok" }, run: { customName: `${ROUTINE_SESSION_TAG} nightly` } }, {});
     const session = new Session();
     session.activeSessionId = "chat";
@@ -268,20 +384,5 @@ describe("buildRecentSessions", () => {
     routine.activeSessionId = "run";
     sidebar.noteSessionActivity(routine, true);
     expect(sidebar.memento["grok.sessionMeta"].run.sentAt).toBeUndefined();
-    await sidebar.noteSessionOpened("chat");
-    expect(sidebar.memento["grok.sessionMeta"].chat.openedAt).toEqual(expect.any(Number));
-  });
-});
-
-describe("where the stamps are written", () => {
-  const source = fs.readFileSync(path.join(__dirname, "..", "src", "sidebar.ts"), "utf8").replace(/\r\n/g, "\n");
-  it("stamps openedAt only for a person's open: a desk click or a tab's claim, not a reconnect restore", () => {
-    const start = source.indexOf('      case "resumeSession":');
-    const body = source.slice(start, source.indexOf("        break;", start));
-    expect(body).toContain('if (msg.claim === true && this.remoteClients.active(clientId)?.activeSessionId === msg.id)');
-    expect(body).toContain("if (this.focused.activeSessionId === msg.id) void this.noteSessionOpened(msg.id);");
-    // No listing path writes either stamp.
-    const listing = source.slice(source.indexOf("private async listAdapterHistory("), source.indexOf("private async listAdapterHistory(") + 6000);
-    expect(listing).not.toMatch(/sentAt|openedAt/);
   });
 });

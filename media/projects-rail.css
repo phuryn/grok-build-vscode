@@ -357,11 +357,6 @@ html, body {
   margin-bottom: 6px;
   border-bottom: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
 }
-.rail-note.rail-recent-note {
-  margin-top: 8px;
-  font-size: calc(var(--rail-row-font-size) - 2px);
-  font-style: normal;
-}
 @media (hover: hover) {
   .rail-session-recent .rail-session-actions {
     right: calc(4px + var(--rail-mark-size) + var(--rail-row-gap));
