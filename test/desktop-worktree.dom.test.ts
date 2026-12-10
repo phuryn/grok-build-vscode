@@ -154,7 +154,7 @@ it.each([true, false])("lists uncommitted files and sends the selected move choi
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "continue", sessionId: "chat", moveChanges: move });
 });
 
-it("shows a read-only composer marker for a managed worktree on VS Code and desktop, and nothing on remote", async () => {
+it("shows the read-only composer marker on each surface when the host advertises it", async () => {
   const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const worktree = {
@@ -211,15 +211,48 @@ it("shows a read-only composer marker for a managed worktree on VS Code and desk
   expect(deskMarker.title).not.toContain("Explorer, Source Control");
   expect(deskMarker.title).not.toContain("Click to open it in its own VS Code window");
 
-  // Phone/browser remote: never shows the composer marker.
+  // A local options frame alone never authorizes the remote affordance.
   const phone = openDesktop(true);
   dispatch(phone.window, {
     type: "desktopWorktreeState", state: "options", sessionId: "chat", where: "project",
     canChoose: false, canContinue: false, managed: true, worktree,
   });
-  expect((phone.doc.querySelector("#where-btn") as HTMLButtonElement).hidden).toBe(true);
+  const phoneMarker = phone.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+  expect(phoneMarker.hidden).toBe(true);
+  dispatch(phone.window, { ...options, remoteOptions: true, managed: true, canChoose: false, remoteFileCwd: worktree.path });
+  expect(phoneMarker.hidden).toBe(false);
+  expect(phoneMarker.classList.contains("where-readonly")).toBe(true);
+  expect(phoneMarker.getAttribute("aria-label")).toBe("Worktree");
 
   // Narrow-width collapse reuses the existing #where-btn .btn-label rule, leaving glyph + aria-label.
   const css = readFileSync(fileURLToPath(new URL("../media/chat.css", import.meta.url)), "utf8");
   expect(css).toMatch(/@container\s+composer-card\s*\(max-width:\s*430px\)\s*\{[^}]*#where-btn\s+\.btn-label\s*\{\s*display:\s*none;\s*\}/);
+});
+
+it("sends and cancels using the advertised remote Where choice, and shows the missing-folder actions", () => {
+  const h = openDesktop(true);
+  const where = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+  dispatch(h.window, { ...options, remoteOptions: true, canChoose: false });
+  expect(where.hidden).toBe(true);
+  dispatch(h.window, { ...options, remoteOptions: true });
+  expect(where.hidden).toBe(false);
+  click(h.window, where);
+  click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.textContent === "New worktree")!);
+  const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+  input.value = "First worktree message";
+  click(h.window, h.doc.querySelector("#send-btn")!);
+  expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "send", sessionId: "chat", text: input.value });
+  expect(h.posted.some(msg => msg.type === "send")).toBe(false);
+  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
+  click(h.window, h.doc.querySelector(".session-context-banner button")!);
+  expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "cancel", sessionId: "chat" });
+  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done" });
+  expect(input.value).toBe("First worktree message");
+  expect(input.readOnly).toBe(false);
+
+  dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "missing", canRecreate: true });
+  const actions = [...h.doc.querySelectorAll(".session-context-banner button")];
+  expect(actions.map(button => button.textContent)).toEqual(["Recreate the folder from the branch", "Continue in the project folder"]);
+  click(h.window, actions[1]);
+  expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "useProject", sessionId: "chat" });
 });

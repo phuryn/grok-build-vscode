@@ -15,7 +15,7 @@ import { Window } from "happy-dom";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describeGitFailure } from "../src/git-status";
-import { bootWebview, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch } from "./webview-harness";
 import { fileTreePanelBootSource } from "../src/desktop/file-tree-panel";
 // @ts-expect-error Plain-JS webview module intentionally has no TS build step.
 import {
@@ -56,6 +56,82 @@ async function settle() {
   await Promise.resolve();
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+it("scopes the remote Files and Changes panel per conversation within the same project", async () => {
+  const h = bootWebview({ remote: true, beforeScripts(window) {
+    const rail = window.document.createElement("aside");
+    rail.id = "projects-rail";
+    rail.innerHTML = '<div id="rail-scroll"></div>';
+    window.document.body.append(rail);
+  } });
+  const project = "/work/app";
+  const checkout = "/managed/checkout/app";
+  const repo = { cwd: project, label: "app", available: true, pinned: false, updatedAt: 1 };
+  const q = (selector: string) => h.doc.querySelector<HTMLElement>(selector)!;
+  const last = (type: string) => h.posted.filter(message => message.type === type).at(-1)!;
+  const connect = (sessionId: string, cwd: string, managed: boolean) => {
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "session", sessionId, provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId, name: sessionId, cwd, repoCwd: project });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId, remoteOptions: true,
+      where: "project", canChoose: false, canContinue: false, managed, ...(managed ? { remoteFileCwd: cwd } : {}) });
+  };
+  const status = (cwd: string, snapshot: Snapshot) => {
+    const request = last("gitStatus");
+    expect(request).toMatchObject({ cwd, requestId: expect.any(String) });
+    dispatch(h.window, { ...request, type: "gitStatusResult", ok: true, snapshot });
+  };
+
+  dispatch(h.window, { type: "initialState", cwd: project, capabilities: { browseProjectFiles: true, gitChanges: true } });
+  dispatch(h.window, { type: "repos", entries: [repo], selectedCwd: project, activeCwd: project });
+  await settle();
+  status(project, snap({ files: [file("project.txt", "M")] }));
+  await settle();
+  connect("task", checkout, true);
+  dispatch(h.window, { type: "sessions", entries: [{ id: "task", cwd: checkout, displayName: "Task", managedWorktree: true }],
+    activeId: "task", dots: {}, offset: 0, total: 1, hasMore: false, query: "" });
+  expect(q(".rail-session-branch").getAttribute("title")).toBe("Worktree");
+  await settle();
+  const taskStatus = snap({ branch: "afk/task", hasUpstream: false, files: [file("worktree.txt", "M")] });
+  status(checkout, taskStatus);
+  await settle();
+  click(h.window, q("#files-browse-btn"));
+  await settle();
+  expect(last("listProjectDir")).toMatchObject({ cwd: checkout });
+  click(h.window, q(".gfp-changes-btn"));
+  await settle();
+  status(checkout, taskStatus);
+  await settle();
+  expect(q(".gfp-changes-branch-name").textContent).toBe("afk/task");
+  expect(q("#files-browse-panel").textContent).toContain("worktree.txt");
+  click(h.window, q(".gfp-changes-ask-push"));
+  expect((q("#input") as HTMLTextAreaElement).value).toBe("Push this branch to the remote and set its upstream.");
+
+  dispatch(h.window, { type: "agentStart" });
+  dispatch(h.window, { type: "messageChunk", text: `Open [worktree file](${checkout}/worktree.txt#L1).` });
+  dispatch(h.window, { type: "agentEnd" });
+  const link = `#messages a[href^="${checkout}"]`;
+  await vi.waitFor(() => expect(q(link)).not.toBeNull());
+  click(h.window, q(link));
+  await settle();
+  expect(last("readProjectFile")).toMatchObject({ cwd: checkout, relPath: "worktree.txt" });
+  expect(h.posted.some(message => message.type === "openFile")).toBe(false);
+
+  connect("ordinary", project, false);
+  await settle();
+  status(project, snap({ files: [file("project.txt", "M")] }));
+  await settle();
+  expect(q(".gfp-changes-branch-name").closest("[hidden]")).not.toBeNull();
+  expect(q(".gfp-viewer").hidden).toBe(true);
+  expect(last("listProjectDir")).toMatchObject({ cwd: project });
+  click(h.window, q(".gfp-changes-btn"));
+  await settle();
+  status(project, snap({ files: [file("project.txt", "M")] }));
+  await settle();
+  expect(q(".gfp-changes-branch-name").textContent).toBe("main");
+  expect(q("#files-browse-panel").textContent).toContain("project.txt");
+  expect(q(".gfp-changes-branch-name").closest("[hidden]")).toBeNull();
+});
 
 /**
  * A panel wired to a scripted host.

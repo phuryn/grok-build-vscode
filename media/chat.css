@@ -5904,6 +5904,17 @@ body.session-superseded .msg-fork-btn {
 .plan-file-link:hover {
   background: var(--vscode-list-hoverBackground);
 }
+
+/* The remote shell normally makes local paths in the transcript inert. */
+body.remote-worktree-scope-pending #files-browse-panel {
+  visibility: hidden;
+}
+body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: underline;
+  cursor: pointer;
+  pointer-events: auto;
+}
 .card .plan-body {
   margin: 0;
   font-size: var(--vscode-font-size, 13px);

@@ -385,7 +385,9 @@ In VS Code, AFK Pilot opens the checkout in a separate window (or switches to th
 
 To trust future worktrees together, click **Trust the worktrees folder** under **Worktrees** in Coding settings. AFK Pilot copies the folder path and opens **Manage Workspace Trust**. Click **Add Folder** and paste the copied path.
 
-Worktree conversations appear under their project in Projects and history with a branch icon and tooltip showing the branch, worktree path and untouched checkout, and reopen in their checkout. If the folder is missing, you can recreate it from the branch if it still exists, or continue in the project folder. Start worktrees in VS Code or on desktop. Linked devices can continue existing worktree conversations. Older Grok worktree conversations still reopen and have their original **Apply Worktree** and **Remove Worktree** actions.
+Worktree conversations appear under their project with a branch icon. On the host, the icon's tooltip shows the branch and checkout paths. On a linked phone or browser, the composer shows **Worktree** and **Files** and **Changes** follow that conversation's checkout. You can edit files, review diffs, commit or discard changes, move the changes to a new branch, and ask the agent to push from there. Opening a project-folder conversation brings the panel back to that folder.
+
+Start a worktree chat from a linked phone or browser when the computer is running AFK Pilot Desktop. The **Where** choice follows the same Coding and Worktrees settings and is remembered per project. With a VS Code host, start the chat in VS Code so you can trust its new window. When reopening a worktree whose folder is missing, you can recreate the folder if its branch still exists or continue in the project folder. Older Grok worktree conversations still reopen and keep their original **Apply Worktree** and **Remove Worktree** actions on the computer.
 
 </details>
 

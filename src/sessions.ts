@@ -50,6 +50,8 @@ export interface SessionListEntry {
   worktreeLabel?: string;
   /** Host-local worktree metadata (stripped before remote delivery). */
   worktreeInfo?: WorktreeDisplayInfo;
+  /** Display-only marker for a managed worktree on a remote surface. */
+  managedWorktree?: true;
   /** When the user pinned this conversation, from `SessionMetaOverride`. Drives
    *  the projects rail's Pinned group; absent means unpinned. */
   pinnedAt?: number;

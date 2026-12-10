@@ -92,10 +92,10 @@ owned the machine.
 The capability policy is the exception, and `CLOUD_DISPOSITION` is the whole of
 it. Three things are worth knowing:
 
-- **Worktree actions are host-local.** Starting and managing worktrees is
-  available in the local desktop app and VS Code. Linked devices can still
-  view existing worktree conversations. `removeProjectFolder` is host-local
-  for the same reason.
+- **Cloud machines use project folders.** [Worktree chats](architecture.md#worktree-sessions)
+  are available on linked devices using a computer host. Starting one from a
+  linked device requires the desktop app. Worktree settings remain on the
+  computer that owns the checkouts. `removeProjectFolder` is host-local.
 - **`keep-awake.ts` never starts.** `shouldKeepAwake` returns false as soon as
   the host is a cloud one, so the OS wake lock is skipped rather than attempted.
   That is deliberate and not a failure: a wake lock cannot stop a hypervisor

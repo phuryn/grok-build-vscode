@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { execFileSync } from "node:child_process";
 import { projectProviderKey } from "../src/provider-ui";
 import { INTERNAL_PROVIDERS } from "../src/acp-backend";
 import { GrokSidebar } from "../src/sidebar";
@@ -8,7 +9,9 @@ import { ManagedWorktrees } from "../src/managed-worktrees";
 import { Session } from "../src/session";
 import { pathsEqual } from "../src/worktree";
 import { saveWorktreeTranscript } from "../src/provider-continuation";
-import type { HostMsg } from "../src/protocol";
+import type { HostMsg, WebviewMsg } from "../src/protocol";
+import { RemoteClientState } from "../src/remote-client-state";
+import { GitRunGate } from "../src/git-run";
 import { publishWorktreeWindowHandoff, takeWorktreeWindowHandoff } from "../src/worktree-window-handoff";
 import { transformHostMsgForRemote } from "../src/remote-policy";
 
@@ -57,6 +60,129 @@ async function desktop() {
   });
   return { sidebar, source, project, cwd, worktree, messages, data };
 }
+
+function linkPhone(sidebar: any, source: Session, project: string) {
+  const clients = new RemoteClientState<Session>(project);
+  clients.ready("phone");
+  clients.setActive("phone", source);
+  const frames: HostMsg[] = [];
+  Object.assign(sidebar, {
+    remoteClients: clients,
+    localRepoCatalogEntries: () => [{ cwd: project, available: true }],
+    remoteTargetableCwd: (cwd: string) => pathsEqual(cwd, project),
+    sendRemoteClient: (_id: string, message: HostMsg) => frames.push(message),
+    dropRemoteVoice: vi.fn(), parkRemoteSession: vi.fn(), postSessionName: vi.fn(),
+  });
+  const send = async (message: WebviewMsg) => {
+    await sidebar.onAdmittedMessage(message, "remote", "phone");
+    return frames.at(-1);
+  };
+  return { clients, frames, send };
+}
+
+describe("phone worktree journeys", () => {
+  it("keeps Files and Git on the registered checkout and returns both to the project on an ordinary chat", async () => {
+    const { sidebar, source, project } = await desktop();
+    const { clients, send } = linkPhone(sidebar, source, project);
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+    git(project, "init", "-q", "-b", "main");
+    git(project, "config", "user.name", "Worktree Test");
+    git(project, "config", "user.email", "worktree-test@example.test");
+    git(project, "config", "commit.gpgsign", "false");
+    git(project, "config", "core.autocrlf", "false");
+    await fs.writeFile(path.join(project, "same.txt"), "committed\n");
+    git(project, "add", "same.txt");
+    git(project, "commit", "-qm", "Fixture");
+    const manager = new ManagedWorktrees(path.join(path.dirname(project), "managed"));
+    const checkout = await manager.create(project, "Phone change");
+    const wt = new Session();
+    wt.activeSessionId = "worktree-chat";
+    wt.cwd = checkout.cwd;
+    wt.worktree = { managedId: checkout.id, path: checkout.cwd, label: "", project, sourceGitRoot: project };
+    clients.setActive("phone", wt);
+    sidebar.managedWorktrees = manager;
+    sidebar.gitRunGate = new GitRunGate();
+    sidebar.turnDiffBaselines = new Map([["turn", { root: checkout.cwd, sha: git(checkout.cwd, "rev-parse", "HEAD") }]]);
+    await fs.writeFile(path.join(project, "same.txt"), "keep this project edit\n");
+    const cwd = checkout.cwd;
+    const relPath = "same.txt";
+
+    expect(await send({ type: "gitRun", op: "revertFile", cwd: project, path: relPath })).toMatchObject({ ok: false });
+    expect(await send({ type: "listProjectDir", cwd })).toMatchObject({ ok: true,
+      entries: expect.arrayContaining([expect.objectContaining({ relPath })]) });
+    const read = await send({ type: "readProjectFile", cwd, relPath });
+    expect(read).toMatchObject({ ok: true, text: "committed\n", absPath: path.join(cwd, relPath) });
+    if (read?.type !== "projectFileContent" || !read.ok) throw new Error("Expected worktree file content");
+    expect(await send({ type: "writeProjectFile", cwd, relPath, text: "worktree edit\n", stamp: read.stamp!, expectedAbsPath: read.absPath! })).toMatchObject({ ok: true });
+    expect(await send({ type: "gitStatus", cwd })).toMatchObject({ ok: true, snapshot: { branch: checkout.branch, files: [expect.objectContaining({ path: relPath })] } });
+    expect(await send({ type: "gitFileDiff", cwd, path: relPath })).toMatchObject({ ok: true, patch: expect.stringContaining("+worktree edit") });
+    expect(await send({ type: "turnFileDiff", cwd, requestId: "diff", turnId: "turn", path: relPath })).toMatchObject({ ok: true, patch: expect.stringContaining("+worktree edit") });
+    expect(await send({ type: "gitRun", cwd, op: "newBranch", branch: "phone-edits" })).toMatchObject({ ok: true, snapshot: { branch: "phone-edits" } });
+    expect(await send({ type: "gitRun", cwd, op: "commit", message: "Phone edits" })).toMatchObject({ ok: true });
+    await fs.writeFile(path.join(cwd, relPath), "discard this\n");
+    expect(await send({ type: "gitRun", cwd, op: "revertFile", path: relPath })).toMatchObject({ ok: true });
+    expect(await fs.readFile(path.join(cwd, relPath), "utf8")).toBe("worktree edit\n");
+    expect(await fs.readFile(path.join(project, relPath), "utf8")).toBe("keep this project edit\n");
+
+    clients.setActive("phone", source);
+    expect(await send({ type: "readProjectFile", cwd, relPath })).toMatchObject({ ok: false });
+    expect(await send({ type: "readProjectFile", cwd: project, relPath })).toMatchObject({ ok: true, text: "keep this project edit\n" });
+    expect(await send({ type: "gitStatus", cwd: project })).toMatchObject({ ok: true, snapshot: { branch: "main" } });
+    expect(await send({ type: "gitFileDiff", cwd: project, path: relPath })).toMatchObject({ ok: true, patch: expect.stringContaining("+keep this project edit") });
+  }, 90_000); // a real-git journey: init, worktree, edit, branch, commit, revert, diff
+
+  it("starts in the phone's bound checkout and leaves the desk on its original session", async () => {
+    const { sidebar, source, project, cwd } = await desktop();
+    const { clients, frames, send } = linkPhone(sidebar, source, project);
+    sidebar.editorDrafts = new Map([[source, { text: "Desk draft" }]]);
+    sidebar.focusRemoteSession = (clientId: string, session: Session) => clients.setActive(clientId, session);
+    await send({ type: "desktopWorktree", action: "where", sessionId: "source", where: "worktree" });
+    expect(frames.at(-1)).toMatchObject({ state: "options", remoteOptions: true, where: "worktree", canChoose: true });
+    await send({ type: "desktopWorktree", action: "send", sessionId: "source", text: "From phone" });
+    const target = clients.active("phone");
+    expect(target?.cwd).toBe(cwd);
+    expect(sidebar.handleSend.mock.calls[0].slice(0, 4)).toEqual(["From phone", false, target, "remote"]);
+    expect(sidebar.focused).toBe(source);
+    expect(sidebar.editorDrafts.get(source)).toEqual({ text: "Desk draft" });
+    expect(frames).toContainEqual({ type: "desktopWorktreeState", sessionId: "source", state: "done", sent: true });
+  });
+
+  it("offers the missing-folder recovery and recreates the recorded checkout for the phone", async () => {
+    const { sidebar, source, project, cwd, worktree, data } = await desktop();
+    const { clients, frames, send } = linkPhone(sidebar, source, project);
+    sidebar.managedWorktrees.recordSync = () => worktree;
+    sidebar.openRemoteSession = vi.fn();
+    data.set("grok.sessionMeta", { archived: { provider: "grok", worktreePath: cwd, managedWorktreeProject: project,
+      managedWorktreeId: worktree.id, sourceGitRoot: project } });
+    const missing = new Session();
+    expect(await sidebar.noticeMissingDesktopWorktree("archived", missing, "phone")).toBe(true);
+    expect(clients.active("phone")).toBe(missing);
+    expect(frames.at(-1)).toMatchObject({ state: "missing", sessionId: "archived", canRecreate: true });
+    await send({ type: "desktopWorktree", action: "recreate", sessionId: "archived" });
+    expect(sidebar.managedWorktrees.recreate).toHaveBeenCalledWith(worktree.id, { signal: expect.anything() });
+    expect(sidebar.openRemoteSession).toHaveBeenCalledWith("phone", "archived", cwd);
+    expect(sidebar.openSession).not.toHaveBeenCalled();
+  });
+
+  it("continues a missing worktree chat in the selected project even if the managed record was removed", async () => {
+    const { sidebar, source, project, cwd, worktree, data } = await desktop();
+    const { clients, frames, send } = linkPhone(sidebar, source, project);
+    sidebar.focusRemoteSession = (clientId: string, session: Session) => clients.setActive(clientId, session);
+    sidebar.managedWorktrees.recordSync = () => undefined;
+    sidebar.managedWorktrees.canRecreate.mockResolvedValue(false);
+    data.set("grok.sessionMeta", { archived: { provider: "grok", customName: "Earlier chat", worktreePath: cwd,
+      managedWorktreeProject: project, managedWorktreeId: worktree.id, sourceGitRoot: project } });
+    await saveWorktreeTranscript(sidebar.context.globalStorageUri.fsPath, "archived", [{ type: "userMessage", text: "Previous task" }]);
+    expect(await sidebar.noticeMissingDesktopWorktree("archived", new Session(), "phone")).toBe(true);
+    expect(frames.at(-1)).toMatchObject({ state: "missing", sessionId: "archived", canRecreate: false });
+    await send({ type: "desktopWorktree", action: "useProject", sessionId: "archived" });
+    expect(clients.active("phone")).toMatchObject({ cwd: project });
+    expect(sidebar.focused).toBe(source);
+    const handoff = sidebar.startSession.mock.calls[0][4].continuation;
+    expect(handoff).toMatchObject({ parent: { id: "archived", title: "Earlier chat" }, keepSource: true });
+    expect(await fs.readFile(handoff.file, "utf8")).toContain("Previous task");
+  });
+});
 
 describe("desktop managed worktree routing", () => {
   it("uses the managed Where choice for the Grok command and creates only on first send", async () => {
@@ -685,6 +811,7 @@ describe("VS Code managed worktree routing", () => {
       query: "",
     }, {}) as Extract<HostMsg, { type: "sessions" }>;
     expect(stripped.entries[0]).not.toHaveProperty("worktreeInfo");
+    expect(stripped.entries[0]).toHaveProperty("managedWorktree", true);
   });
 
   it("handles a resume handoff in an already-open worktree window without opening a second window", async () => {

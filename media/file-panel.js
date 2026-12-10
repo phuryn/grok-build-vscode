@@ -1655,7 +1655,7 @@
      * arrival of a second snapshot. `refreshDisplayed` below is that job, asked
      * for explicitly by whoever actually knows.
      */
-    async function setScope(scope) {
+    async function setScope(scope, { clearMissing = false } = {}) {
       if (destroyed) return;
       // "The host did not say which project is current" is not "there is no
       // project". A remote's wake snapshot can arrive before the host has
@@ -1674,7 +1674,7 @@
       // nothing better to show, and the cwd arrives a frame later. The price,
       // stated plainly: close the last project and the panel keeps listing it
       // until a real scope replaces it or the page is refreshed.
-      if (!scope && currentScope && !options.clearScopeOnMissing) return;
+      if (!scope && currentScope && !clearMissing && !options.clearScopeOnMissing) return;
       const nextState = scope ? scopeState(scope) : null;
       const switched = currentState !== nextState;
       if (switched) { cancelOperations(); abortPending(); }
@@ -4251,7 +4251,7 @@
     if (typeof access.onScopeChanged === "function") {
       unsubscribeScope = access.onScopeChanged((scope) => void setScope(scope));
     }
-    Promise.resolve(access.currentScope()).then((scope) => setScope(scope));
+    if (access.currentScope) Promise.resolve(access.currentScope()).then((scope) => setScope(scope));
 
     if (options.initialOpen) setOpen(true);
     else {

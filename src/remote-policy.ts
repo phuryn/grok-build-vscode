@@ -326,15 +326,14 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   turnFeedback: "propose",
   forkSession: "propose",
   forkAtReply: "propose",
-  // Creating and managing checkouts is local to the desktop app and VS Code.
-  // Remote clients still use the ordinary conversation messages to view and
-  // resume worktree conversations. Apply and Remove act on legacy Grok worktrees.
+  // The command can open Settings or focus the desk composer. A remote's
+  // first send uses desktopWorktree instead, on its own bound composer.
   newWorktreeSession: "host-local",
   listManagedWorktrees: "host-local",
   setManagedWorktrees: "host-local",
   removeManagedWorktree: "host-local",
   openWorktreeTrust: "host-local",
-  desktopWorktree: "host-local",
+  desktopWorktree: "propose",
   applyWorktree: "host-local",
   removeWorktree: "host-local",
   // Rewind and edit-and-resend were `host-local` until 2026-09-01, on the
@@ -662,7 +661,7 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   setManagedWorktrees: false,
   removeManagedWorktree: false,
   openWorktreeTrust: false,
-  desktopWorktree: false,
+  desktopWorktree: true,
   applyWorktree: true,
   removeWorktree: true,
   rewindSession: true,
@@ -799,6 +798,7 @@ const TIER_RANK: Record<RemoteTier, number> = { "read-only": 0, propose: 1, full
  * has to be added deliberately. Everything not listed keeps its desk answer.
  */
 const CLOUD_DISPOSITION: Partial<Record<WebviewMsg["type"], InboundDisposition>> = {
+  desktopWorktree: "host-local",
   cloudHostUpdate: "full",
   logout: "full",
   githubSignOut: "full",
@@ -904,6 +904,27 @@ export function allowRemoteRepoTarget(msg: WebviewMsg, isKnownCwd: (cwd: string)
       return !!msg.cwd && isKnownCwd(msg.cwd);
     default:
       return true;
+  }
+}
+
+/** Creation can send a prompt and create a checkout from the bound project.
+ * Recovery uses the same project's recorded conversation. Continuation with
+ * a change transfer and all worktree inventory/management stay at the desk. */
+export function allowRemoteWorktreeAction(
+  msg: Extract<WebviewMsg, { type: "desktopWorktree" }>, canCreate: boolean,
+): boolean {
+  switch (msg.action) {
+    case "recreate":
+    case "useProject":
+      return true;
+    case "cancel":
+      return canCreate;
+    case "send":
+      return canCreate && typeof msg.text === "string";
+    case "where":
+      return canCreate && (msg.where === "project" || msg.where === "worktree");
+    default:
+      return false;
   }
 }
 
@@ -1052,7 +1073,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   showThinking: "mirror",
   appPurpose: "mirror",
   managedWorktreeSettings: "host-local",
-  desktopWorktreeState: "host-local",
+  desktopWorktreeState: "mirror",
   fontScale: "mirror",
   telemetryEnabled: "mirror",
   thumbsFeedback: "mirror",
@@ -1233,7 +1254,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   showThinking: "none",
   appPurpose: "none",
   managedWorktreeSettings: "none",
-  desktopWorktreeState: "none",
+  desktopWorktreeState: "scope",
   fontScale: "none",
   telemetryEnabled: "none",
   thumbsFeedback: "none",
@@ -1421,7 +1442,11 @@ export function mayDeliverRemoteHostMsg(
   scopeCwd: string | undefined,
   sameCwd: (a: string, b: string) => boolean,
 ): boolean {
-  if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings" || msg.type === "desktopWorktreeState") return false;
+  if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings") return false;
+  if (msg.type === "desktopWorktreeState" && (msg.state === "files"
+    || (msg.state === "options" && !msg.remoteOptions))) return false;
+  if (msg.type === "desktopWorktreeState" && msg.state === "options" && msg.remoteFileCwd
+    && (!scopeCwd || !sameCwd(msg.remoteFileCwd, scopeCwd))) return false;
   if (msg.type === "historyBatch") {
     return msg.messages.every((nested) =>
       mayDeliverRemoteHostMsg(nested, authorizedCwds, scopeCwd, sameCwd),
@@ -1669,6 +1694,14 @@ function inlineHistoryImageForRemote(image: HistoryImage, deps: MediaInlineDeps)
 /** The single outbound choke point: what (if anything) crosses to a remote for
  *  this HostMsg. Returns the message to send, or null to suppress. */
 export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): HostMsg | null {
+  if (msg.type === "desktopWorktreeState") {
+    if (msg.state === "files") return null;
+    if (msg.state === "options") {
+      if (!msg.remoteOptions) return null;
+      const { worktree, canEnable, ...rest } = msg;
+      return { ...rest, canContinue: false };
+    }
+  }
   if (msg.type === "initialState" && msg.deskAlerts !== undefined) {
     const { deskAlerts, ...rest } = msg;
     return rest;
@@ -1682,7 +1715,7 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
       entries: msg.entries.map((entry) => {
         if (entry.worktreeInfo === undefined) return entry;
         const { worktreeInfo: _wt, ...rest } = entry;
-        return rest;
+        return _wt.managed ? { ...rest, managedWorktree: true as const } : rest;
       }),
     };
   }

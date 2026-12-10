@@ -374,7 +374,7 @@ import { RemoteUplink } from "./remote-uplink";
 import { RemoteClientState, serializesRemoteSessionTransition } from "./remote-client-state";
 import { RemotePcmIngress, acceptRemotePcm } from "./remote-voice";
 import { SessionRequestState } from "./session-request-state";
-import { allowFromRemote, capabilitiesForRemote, allowRemoteRepoTarget, bracketRemoteSnapshot, mayDeliverRemoteHostMsg, remoteRequiresBoundSession, repoScopeFor, repoSessionsMessageForRemote, sessionCwdBelongsToRepo, sessionForRequest, shouldAdoptDeskSession, transformHostMsgForRemote, type MediaInlineDeps, type MsgOrigin, type RemoteTier } from "./remote-policy";
+import { allowFromRemote, capabilitiesForRemote, allowRemoteRepoTarget, allowRemoteWorktreeAction, bracketRemoteSnapshot, mayDeliverRemoteHostMsg, remoteRequiresBoundSession, repoScopeFor, repoSessionsMessageForRemote, sessionCwdBelongsToRepo, sessionForRequest, shouldAdoptDeskSession, transformHostMsgForRemote, type MediaInlineDeps, type MsgOrigin, type RemoteTier } from "./remote-policy";
 import {
   listRemoteProjectDir,
   projectFileContentForWire,
@@ -1266,7 +1266,7 @@ export class GrokSidebar {
   private readonly desktopWorktreeCreates = new WeakMap<Session, AbortController>();
   private readonly desktopWorktreeOptionsShown = new WeakSet<Session>();
   private readonly desktopWorktreePreviews = new WeakMap<Session, { root: string; status: string }>();
-  private readonly desktopWorktreeMissing = new WeakMap<Session, string>();
+  private readonly desktopWorktreeMissing = new WeakMap<Session, Extract<DesktopWorktreeMessage, { state: "missing" }>>();
   private static readonly SETTINGS_PANEL_TYPES = new Set<WebviewMsg["type"]>([
     "openSettingsSurface",
     "closeSettingsSurface",
@@ -15197,8 +15197,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "desktopWorktree":
-        if (origin === "local" && this.supportsManagedWorktrees() && !isCloudEnvironment()) {
-          await this.onDesktopWorktree(msg, session, tab);
+        if (this.supportsManagedWorktrees() && !isCloudEnvironment()
+          && (origin === "local" || (requester && remoteBound
+            && allowRemoteWorktreeAction(msg, this.canCreateRemoteWorktree())))) {
+          await this.onDesktopWorktree(msg, session, tab, requester);
         }
         break;
       case "newSession": {
@@ -16689,20 +16691,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // never mount a second explorer — only remotes post these messages.
         const rel = typeof msg.relPath === "string" ? msg.relPath : "";
         const correlation = typeof msg.requestId === "string" ? { requestId: msg.requestId } : {};
-        const selectedCwd = origin === "remote" && clientId
-          ? this.remoteClients.cwd(clientId)
-          : this.workspaceRoot();
-        const rootResult = resolveRemoteFileRoot({
-          origin,
-          claimedCwd: msg.cwd,
-          selectedCwd,
-          workspaceRoot: this.workspaceRoot(),
-          isKnownCwd: (cwd) =>
-            origin === "remote"
-              ? this.remoteTargetableCwd(cwd)
-              : pathsEqual(cwd, this.workspaceRoot()),
-          sameCwd: pathsEqual,
-        });
+        const rootResult = this.resolveFileRoot(msg.cwd, origin, clientId);
         const replyList = (body: Extract<HostMsg, { type: "projectDirListing" }>) => {
           if (requester) this.sendRemoteRequester(requester, body);
           else this.post(body);
@@ -16734,25 +16723,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // round-trip (see writeProjectFile).
         const correlation = typeof msg.requestId === "string" ? { requestId: msg.requestId } : {};
         const pane = tab && this.host.canSwitchWorkspaceFolder;
-        const selectedCwd = origin === "remote" && clientId
-          ? this.remoteClients.cwd(clientId)
-          : this.workspaceRoot();
         const paneRoot = pane && this.desktopPaneAuthRoots(session).find(root => pathsEqual(root, msg.cwd));
         const rootResult = pane
           ? paneRoot
             ? { ok: true as const, root: paneRoot }
             : { ok: false as const, reason: "cwd is outside this conversation's roots" }
-          : resolveRemoteFileRoot({
-              origin,
-              claimedCwd: msg.cwd,
-              selectedCwd,
-              workspaceRoot: this.workspaceRoot(),
-              isKnownCwd: (cwd) =>
-                origin === "remote"
-                  ? this.remoteTargetableCwd(cwd)
-                  : pathsEqual(cwd, this.workspaceRoot()),
-              sameCwd: pathsEqual,
-            });
+          : this.resolveFileRoot(msg.cwd, origin, clientId);
         const replyFile = (body: Extract<HostMsg, { type: "projectFileContent" }>) => {
           if (requester) this.sendRemoteRequester(requester, body);
           else if (pane) replyLocal(body);
@@ -16825,20 +16801,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           });
           break;
         }
-        const selectedCwd = origin === "remote" && clientId
-          ? this.remoteClients.cwd(clientId)
-          : this.workspaceRoot();
-        const rootResult = resolveRemoteFileRoot({
-          origin,
-          claimedCwd: msg.cwd,
-          selectedCwd,
-          workspaceRoot: this.workspaceRoot(),
-          isKnownCwd: (cwd) =>
-            origin === "remote"
-              ? this.remoteTargetableCwd(cwd)
-              : pathsEqual(cwd, this.workspaceRoot()),
-          sameCwd: pathsEqual,
-        });
+        const rootResult = this.resolveFileRoot(msg.cwd, origin, clientId);
         if (!rootResult.ok) {
           this.host.appendLine(`[remote-files] write rejected: ${rootResult.reason} (${msg.cwd})`);
           replyWrite({
@@ -16892,7 +16855,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (requester) this.sendRemoteRequester(requester, body);
           else this.post(body);
         };
-        const rootResult = this.resolveGitRoot(msg.cwd, origin, clientId);
+        const rootResult = this.resolveFileRoot(msg.cwd, origin, clientId);
         if (!rootResult.ok) {
           reply({ type: "gitStatusResult", ...correlation, cwd: msg.cwd, ok: false, kind: "failed", reason: rootResult.reason });
           break;
@@ -16918,7 +16881,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (requester) this.sendRemoteRequester(requester, body);
           else this.post(body);
         };
-        const rootResult = this.resolveGitRoot(msg.cwd, origin, clientId);
+        const rootResult = this.resolveFileRoot(msg.cwd, origin, clientId);
         if (!rootResult.ok) {
           reply({ type: "gitFileDiffResult", ...correlation, cwd: msg.cwd, path: String(msg.path || ""), ok: false, reason: rootResult.reason });
           break;
@@ -16970,7 +16933,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           else this.post(body);
         };
         const fail = (reason: string) => reply({ type: "turnFileDiffResult", ...correlation, ok: false, reason });
-        const rootResult = this.resolveGitRoot(msg.cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
+        const rootResult = this.resolveFileRoot(msg.cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
         if (!rootResult.ok) { fail(rootResult.reason); break; }
         const baseline = this.turnDiffBaselines.get(msg.turnId);
         if (!baseline?.sha || !pathsEqual(baseline.root, rootResult.root)) {
@@ -17003,7 +16966,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (tab) replyLocal({ type: "error", text });
           else this.post({ type: "error", text });
         };
-        const rootResult = this.resolveGitRoot(msg.cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
+        const rootResult = this.resolveFileRoot(msg.cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
         if (!rootResult.ok) { fail(rootResult.reason); break; }
         const baseline = this.turnDiffBaselines.get(msg.turnId);
         if (!baseline?.sha || !pathsEqual(baseline.root, rootResult.root)) {
@@ -17054,7 +17017,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const fail = (reason: string, detail?: string, snapshot?: Extract<HostMsg, { type: "gitRunResult"; ok: true }>["snapshot"]) =>
           reply({ type: "gitRunResult", ...correlation, cwd: msg.cwd, op, ok: false, reason, ...(detail ? { detail } : {}), ...(snapshot ? { snapshot } : {}) });
 
-        const rootResult = this.resolveGitRoot(msg.cwd, origin, clientId);
+        const rootResult = this.resolveFileRoot(msg.cwd, origin, clientId);
         if (!rootResult.ok) {
           fail(rootResult.reason);
           break;
@@ -17087,6 +17050,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           );
           if (!plan.ok) {
             fail(plan.reason, undefined, status.snapshot);
+            break;
+          }
+          if (origin === "remote" && !this.resolveFileRoot(msg.cwd, origin, clientId).ok) {
+            fail("The conversation's file scope changed. Reopen Changes and try again.");
             break;
           }
           this.host.appendLine(`[git] ${plan.display.split("\n").join(" ; ")}`);
@@ -17165,30 +17132,48 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * Deliberately the SAME fence as the file browse rather than a second root
    * concept: one place decides what a remote may reach, and a git read is not
    * a weaker claim than a file read. A local webview resolves to the workspace
-   * root; a remote resolves to its own tab's selected repository, checked
-   * against the live catalog.
+   * root. Remotes use the tab's selected repository or its bound managed
+   * checkout, checked against the live catalog and registration.
    */
-  private resolveGitRoot(
+  private resolveFileRoot(
     claimedCwd: string,
     origin: MsgOrigin,
     clientId?: string,
     editorCwd?: string,
   ): { ok: true; root: string } | { ok: false; reason: string } {
     const root = editorCwd ?? this.workspaceRoot();
-    const selectedCwd = origin === "remote" && clientId ? this.remoteClients.cwd(clientId) : root;
+    const remote = origin === "remote" && clientId;
+    const selectedCwd = remote ? this.remoteClients.cwd(clientId) : root;
+    const session = remote && !isCloudEnvironment() ? this.remoteClients.active(clientId) : undefined;
+    const worktree = session ? this.remoteWorktreeFileBinding(session, selectedCwd) : undefined;
     const resolved = resolveRemoteFileRoot({
       origin,
       claimedCwd,
       selectedCwd,
       workspaceRoot: root,
-      isKnownCwd: (cwd) => (origin === "remote" ? this.remoteTargetableCwd(cwd) : pathsEqual(cwd, root)),
+      isKnownCwd: (cwd) => origin === "local" ? pathsEqual(cwd, root)
+        : worktree?.managedId ? this.localRepoCatalogEntries().some(repo => repo.available && pathsEqual(repo.cwd, cwd))
+          : this.remoteTargetableCwd(cwd),
       sameCwd: pathsEqual,
+      worktree,
     });
     if (!resolved.ok) {
-      this.host.appendLine(`[git] request rejected: ${resolved.reason}`);
+      this.host.appendLine(`[files] request rejected: ${resolved.reason}`);
       return { ok: false, reason: resolved.reason };
     }
     return { ok: true, root: resolved.root };
+  }
+
+  private remoteWorktreeFileBinding(session: Session, selectedCwd: string) {
+    const cwd = this.sessionCwd(session);
+    const managedId = session.worktree?.managedId;
+    const checkout = this.managedWorktrees?.checkoutAtSync?.(cwd);
+    return {
+      cwd,
+      managedId: managedId ?? checkout?.id,
+      checkout,
+      selectedGitRoot: selectedCwd && (managedId || checkout) ? gitRootForPath(selectedCwd, defaultFs) : undefined,
+    };
   }
 
   /**
@@ -22573,8 +22558,39 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     await this.state.update(key, { ...all, [normalizeFsPath(project)]: { where } });
   }
 
+  private canCreateRemoteWorktree(): boolean {
+    return this.host.canSwitchWorkspaceFolder && !this.host.openWorktreeWindow;
+  }
+
+  private remoteWorktreeOptions(clientId: string, session: Session): DesktopWorktreeMessage | undefined {
+    const sessionId = session.activeSessionId;
+    if (!sessionId || !this.supportsManagedWorktrees() || isCloudEnvironment()) return;
+    const selected = this.remoteClients.cwd(clientId);
+    const binding = this.remoteWorktreeFileBinding(session, selected);
+    const managed = !!binding.managedId;
+    const project = this.canCreateRemoteWorktree() && !managed && !session.worktree && !session.hasHistory
+      && !this.continuationMeta(sessionId)?.continuationFile && pathsEqual(this.sessionCwd(session), selected)
+      ? this.desktopWorktreeProject(session) : undefined;
+    const where = project
+      ? this.state.get<Record<string, { where: "project" | "worktree" }>>("grok.worktreeWhere", {})[normalizeFsPath(project)]?.where
+      : undefined;
+    const root = managed ? this.resolveFileRoot(binding.cwd, "remote", clientId) : undefined;
+    return {
+      type: "desktopWorktreeState", state: "options", sessionId, remoteOptions: true,
+      canChoose: !!project, canContinue: false, managed, where: where === "worktree" ? where : "project",
+      ...(root ? { remoteFileCwd: root.ok ? root.root : null } : {}),
+    };
+  }
+
   private postDesktopWorktreeOptions(target?: Session): void {
     if (isCloudEnvironment()) return;
+    const remoteIds = target ? this.remoteClients?.clientsForActiveValue?.(target) : this.remoteClients?.clients?.();
+    for (const clientId of remoteIds ?? []) {
+      const session = this.remoteClients.active(clientId);
+      if (!session) continue;
+      const options = this.remoteWorktreeOptions(clientId, session);
+      if (options) this.sendRemoteClient(clientId, options);
+    }
     const enabled = this.managedWorktreePreferences().enabled;
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     for (const session of target ? [target] : [this.focused, ...this.editorSessions()]) {
@@ -22617,14 +22633,26 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
-  private async onDesktopWorktree(msg: DesktopWorktreeAction, session: Session, tab?: EditorChatTab): Promise<void> {
+  private async onDesktopWorktree(
+    msg: DesktopWorktreeAction, session: Session, tab?: EditorChatTab, requester?: RemoteRequester,
+  ): Promise<void> {
     const id = msg.sessionId;
-    const post = (state: DesktopWorktreeMessage) => this.emitLocalTransient(session, state);
+    const remoteOwner = () => {
+      const clientId = requester && this.resolveRemoteRequester(requester);
+      return clientId && this.remoteClients.active(clientId) === session ? clientId : undefined;
+    };
+    const post = (state: DesktopWorktreeMessage) => {
+      if (!requester) this.emitLocalTransient(session, state);
+      else {
+        const clientId = remoteOwner();
+        if (clientId) this.sendRemoteClient(clientId, state);
+      }
+    };
     const finish = () => post({ type: "desktopWorktreeState", sessionId: id, state: "done" });
     const fail = (text: string) => post({ type: "desktopWorktreeState", sessionId: id, state: "failed", text });
     if (msg.action === "recreate" || msg.action === "useProject") {
-      if (this.desktopWorktreeMissing.get(session) === id) {
-        try { await this.recoverDesktopWorktree(id, session, tab, msg.action === "recreate", finish); }
+      if (this.desktopWorktreeMissing.get(session)?.sessionId === id) {
+        try { await this.recoverDesktopWorktree(id, session, tab, msg.action === "recreate", finish, requester); }
         catch (error) { fail(errorDetail(error)); }
       }
       return;
@@ -22635,6 +22663,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
     const project = this.desktopWorktreeProject(session);
+    if (requester && (!project || !pathsEqual(project, this.remoteClients.cwd(requester.clientId)))) {
+      return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
+    }
     // Continuing a worktree conversation in another new worktree would branch
     // from the project's checkout, not this one, so it is not offered.
     const inManagedWorktree = !!(session.worktree?.managedId
@@ -22674,7 +22705,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const controller = new AbortController();
     this.desktopWorktreeCreates.set(session, controller);
     const current = () => session.activeSessionId === id && !session.deleted &&
-      (tab ? this.editorChatFor(session) === tab : this.focused === session);
+      (requester ? !!remoteOwner() : tab ? this.editorChatFor(session) === tab : this.focused === session);
     const target = this.newLocalSession();
     let transfer: Awaited<ReturnType<typeof moveWorktreeChanges>> | undefined;
     let transferRoot: string | undefined;
@@ -22765,7 +22796,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.pool.add(target); // Auth recognizes the worktree through its bound session.
       const client = await this.startSession(undefined, target, "replace", undefined, {
         modelId: session.client?.currentModelId, continuation, deepseekHarness: session.deepseekHarness,
-        canReplace: current, silent: true, pinProvider: true,
+        canReplace: current, silent: true, pinProvider: true, agyRemoteClientId: remoteOwner(),
       });
       if (!client || !current() || !target.activeSessionId) throw new Error(this.l10n("The new chat did not start."));
       if (isModeId(mode) && this.displayMode(target) !== mode) {
@@ -22774,22 +22805,27 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       await this.persistWorktreeBinding(target);
       if (!current()) return;
+      const clientId = remoteOwner();
       started = true;
       this.desktopWorktreeMissing.delete(session);
       post({ type: "desktopWorktreeState", sessionId: id, state: "done", ...(msg.action === "send" ? { sent: true } : {}) });
-      if (msg.action === "send") {
+      if (msg.action === "send" && !requester) {
         this.editorDrafts?.delete(session);
         if (!tab) this.writeDesktopMainDraft(session, undefined);
       }
-      if (tab) this.showEditorConversation(target, tab);
+      if (clientId) {
+        this.parkRemoteSession(clientId, target);
+        this.dropRemoteVoice(clientId);
+        this.focusRemoteSession(clientId, target);
+      } else if (tab) this.showEditorConversation(target, tab);
       else {
         this.parkFocused();
         this.focusSession(target);
       }
       this.postSessionsList();
       if (msg.action === "send") {
-        await this.handleSend(msg.text, false, target, "local", undefined, undefined, undefined, chips,
-          () => this.restoreComposerFor(target, undefined, msg.text, chips, false, tab), !!tab);
+        await this.handleSend(msg.text, false, target, requester ? "remote" : "local", undefined, undefined, undefined, chips,
+          () => this.restoreComposerFor(target, requester, msg.text, chips, false, tab), !!tab);
       }
     } catch (error) {
       if (!controller.signal.aborted || !(error instanceof Error && error.name === "AbortError")) failure = error;
@@ -22807,46 +22843,94 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (failure) fail(errorDetail(failure));
         else finish();
       } else if (failure) {
-        this.emitLocalTransient(target, { type: "error", text: errorDetail(failure) });
+        const message: HostMsg = { type: "error", text: errorDetail(failure) };
+        if (requester) this.sendRemoteSession(target, message);
+        else this.emitLocalTransient(target, message);
       }
     }
   }
 
-  private async noticeMissingDesktopWorktree(id: string, session: Session): Promise<boolean> {
+  private async noticeMissingDesktopWorktree(id: string, session: Session, clientId?: string): Promise<boolean> {
     if (!this.supportsManagedWorktrees() || isCloudEnvironment()) return false;
     const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
     if (!meta?.managedWorktreeId || !meta.worktreePath || !meta.managedWorktreeProject
       || !this.worktreeProjectAvailable(meta.managedWorktreeProject, meta.worktreePath)) return false;
+    const selected = clientId ? this.remoteClients.cwd(clientId) : undefined;
+    const active = clientId ? this.remoteClients.active(clientId) : undefined;
+    if (clientId && !this.remoteWorktreeRecoveryProject(clientId, meta)) return false;
     if (await this.managedWorktrees.hasCheckout(meta.managedWorktreeId, meta.worktreePath).catch(() => false)) return false;
     const canRecreate = await this.managedWorktrees.canRecreate(meta.managedWorktreeId).catch(() => false);
-    this.desktopWorktreeMissing.set(session, id);
-    this.emitLocalTransient(session, { type: "desktopWorktreeState", sessionId: id, state: "missing", canRecreate });
+    const message = { type: "desktopWorktreeState", sessionId: id, state: "missing", canRecreate } as const;
+    if (clientId) {
+      if (!this.remoteClients.isCurrent(clientId) || this.remoteClients.cwd(clientId) !== selected
+        || this.remoteClients.active(clientId) !== active) return true;
+      if (session !== active) {
+        session.activeSessionId = id;
+        session.cwd = meta.worktreePath;
+        session.provider = meta.provider ?? "grok";
+        session.hasHistory = true;
+        session.worktree = { path: meta.worktreePath, managedId: meta.managedWorktreeId,
+          project: meta.managedWorktreeProject, sourceGitRoot: meta.sourceGitRoot ?? meta.managedWorktreeProject, label: "" };
+        this.parkRemoteSession(clientId);
+        this.dropRemoteVoice(clientId);
+        this.remoteClients.setActive(clientId, session);
+        this.sendRemoteClient(clientId, { type: "clearMessages" });
+        this.postSessionName(session);
+      }
+      this.desktopWorktreeMissing.set(session, message);
+      this.sendRemoteClient(clientId, message);
+    } else {
+      this.desktopWorktreeMissing.set(session, message);
+      this.emitLocalTransient(session, message);
+    }
     return true;
+  }
+
+  private remoteWorktreeRecoveryProject(clientId: string, meta: SessionMetaOverrides[string]): string | undefined {
+    const selected = this.remoteClients.cwd(clientId);
+    const record = meta.managedWorktreeId && this.managedWorktrees.recordSync(meta.managedWorktreeId);
+    if (!meta.worktreePath || !meta.managedWorktreeProject || (record && !pathsEqual(record.cwd, meta.worktreePath))
+      || !this.localRepoCatalogEntries().some(repo => repo.available && pathsEqual(repo.cwd, selected))) return;
+    const root = gitRootForPath(selected, defaultFs);
+    const source = record ? record.sourceRepo : meta.sourceGitRoot;
+    if (root && source && pathsEqual(root, source)) return selected;
+    // The entire managed directory can be gone. The saved project still owns
+    // Continue in the project folder, and the manager will refuse Recreate.
+    if (!record && pathsEqual(selected, meta.managedWorktreeProject)) return selected;
   }
 
   private async recoverDesktopWorktree(
     id: string, source: Session, tab: EditorChatTab | undefined, recreate: boolean, finish: () => void,
+    requester?: RemoteRequester,
   ): Promise<void> {
     const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
-    const project = meta?.managedWorktreeProject;
-    if (!meta?.managedWorktreeId || !meta.worktreePath || !project
-      || !this.worktreeProjectAvailable(project, meta.worktreePath)) {
+    const remoteOwner = () => {
+      const clientId = requester && this.resolveRemoteRequester(requester);
+      return clientId && this.remoteClients.active(clientId) === source ? clientId : undefined;
+    };
+    const clientId = remoteOwner();
+    const project = requester ? (clientId && meta && this.remoteWorktreeRecoveryProject(clientId, meta)) : meta?.managedWorktreeProject;
+    if (!meta?.managedWorktreeId || !meta.worktreePath || !meta.managedWorktreeProject || !project
+      || !this.worktreeProjectAvailable(meta.managedWorktreeProject, meta.worktreePath)) {
       throw new Error(this.l10n("The project folder is no longer open."));
     }
     if (this.desktopWorktreeCreates.has(source)) return;
-    const current = () => this.desktopWorktreeMissing.get(source) === id &&
-      (tab ? this.editorChatFor(source) === tab : this.focused === source);
+    const current = () => this.desktopWorktreeMissing.get(source)?.sessionId === id &&
+      (requester ? !!remoteOwner() : tab ? this.editorChatFor(source) === tab : this.focused === source);
     const controller = new AbortController();
     this.desktopWorktreeCreates.set(source, controller);
     try {
       if (recreate) {
+        if (!this.desktopWorktreeMissing.get(source)?.canRecreate) return finish();
         if (!await this.managedWorktrees.hasCheckout(meta.managedWorktreeId, meta.worktreePath)) {
           await this.managedWorktrees.recreate(meta.managedWorktreeId, { signal: controller.signal });
         }
         if (!current()) return;
         this.desktopWorktreeMissing.delete(source);
         finish();
-        if (source.activeSessionId === id && tab) await this.startSession(id, source, "ensure");
+        const clientId = remoteOwner();
+        if (clientId) await this.openRemoteSession(clientId, id, meta.worktreePath);
+        else if (source.activeSessionId === id && tab) await this.startSession(id, source, "ensure");
         else if (tab) await this.openEditorConversation(id, meta.worktreePath, tab);
         else await this.openSession(id, meta.worktreePath);
         return;
@@ -22873,15 +22957,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           continuation: { parent: { id, title }, name, file, prompt, keepSource: true },
           modelId: held?.client?.currentModelId || meta.continuationModel,
           deepseekHarness: target.deepseekHarness, silent: true, canReplace: current, pinProvider: true,
+          agyRemoteClientId: remoteOwner(),
         });
         if (!client || !target.activeSessionId) {
           throw new Error(this.l10n("Could not resume this conversation in the project folder."));
         }
-        recovered = true;
         if (!current()) return;
+        recovered = true;
         this.desktopWorktreeMissing.delete(source);
         finish();
-        if (tab) this.showEditorConversation(target, tab);
+        const clientId = remoteOwner();
+        if (clientId) {
+          this.parkRemoteSession(clientId, target);
+          this.dropRemoteVoice(clientId);
+          this.focusRemoteSession(clientId, target);
+        } else if (tab) this.showEditorConversation(target, tab);
         else { this.parkFocused(); this.focusSession(target); }
         this.postRepoCatalog();
         this.postSessionsList();
@@ -26142,6 +26232,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       );
       return;
     }
+    if (await this.noticeMissingDesktopWorktree(id, new Session(), clientId)) return;
     if (target.kind === "live") {
       this.parkRemoteSession(clientId, target.session);
       this.dropRemoteVoice(clientId);
@@ -27569,6 +27660,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ...(session.hasHistory || this.continuationMeta(session.activeSessionId)?.continuationFile ? { hasHistory: true } : {}),
         ...(session.provider === "agy" || session.client?.supportsTurnFork?.() ? { turnForkSupported: true } : {}),
       });
+      const options = this.remoteWorktreeOptions(clientId, session);
+      if (options) snap.push(options);
+      const missing = this.desktopWorktreeMissing?.get(session);
+      if (missing) snap.push(missing);
     }
     // Pins belong in the snapshot, not behind a `ready` handler: `ready` from a
     // remote is answered HERE and never reaches onMessage's switch, so anything

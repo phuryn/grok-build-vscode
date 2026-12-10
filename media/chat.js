@@ -583,6 +583,7 @@
   wherePopover.hidden = true;
   document.body.appendChild(wherePopover);
   let worktreeOptions, worktreeRequest, worktreeNotice, worktreeRecovery;
+  let remoteFileScopePending = false;
   const addBtn = $("add-btn");
   const chipsEl = $("chips");
   const attachmentsEl = $("attachments");
@@ -3421,7 +3422,7 @@
     const raw = String(pathStr || "").replace(/\\/g, "/").trim();
     if (!raw || raw === "." || raw === "./") return "";
     if (raw === "~" || raw.startsWith("~/")) return "";
-    const cwd = String(state.cwd || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const cwd = String(desktopWorktreeOptions()?.remoteFileCwd || state.cwd || "").replace(/\\/g, "/").replace(/\/+$/, "");
     const isAbs = raw.startsWith("/") || /^[A-Za-z]:\//.test(raw);
     if (!isAbs) return raw.replace(/^\.\//, "");
     if (!cwd) return "";
@@ -4559,7 +4560,7 @@
   }
 
   function desktopWorktreeOptions() {
-    return !IS_REMOTE && worktreeOptions?.sessionId === state.activeSessionId
+    return worktreeOptions?.sessionId === state.activeSessionId
       ? worktreeOptions : undefined;
   }
 
@@ -4674,9 +4675,10 @@
   }
 
   function handleDesktopWorktree(msg) {
-    if (IS_REMOTE) return;
+    if (IS_REMOTE && (msg.state === "files" || (msg.state === "options" && !msg.remoteOptions))) return;
     if (msg.state === "missing") {
       worktreeRecovery = msg.sessionId;
+      if (IS_REMOTE) refreshRemoteWorktreeFiles();
       const recover = (action) => {
         for (const button of worktreeNotice?.querySelectorAll("button") || []) button.disabled = true;
         vscode.postMessage({ type: "desktopWorktree", action, sessionId: msg.sessionId });
@@ -4692,7 +4694,9 @@
       const couldChoose = !!worktreeOptions?.canChoose;
       const couldEnable = !!worktreeOptions?.canEnable;
       worktreeOptions = msg;
+      remoteFileScopePending = false;
       renderWhereChip();
+      if (IS_REMOTE) refreshRemoteWorktreeFiles();
       if (couldChoose !== !!msg.canChoose || couldEnable !== !!msg.canEnable) renderWelcomeTip();
     } else if (msg.state === "files") {
       const files = msg.files;
@@ -4737,6 +4741,7 @@
       if (msg.state === "failed") addError(msg.text);
       if (msg.state === "done" && msg.windowStatus) worktreeBanner(msg.windowStatus, []);
       renderWhereChip();
+      if (IS_REMOTE) refreshRemoteWorktreeFiles();
     } else {
       const text = msg.state === "copyingFiles" ? l10n("Copying worktree files…")
         : msg.state === "starting"
@@ -6863,7 +6868,7 @@
         name.className = "history-row-name";
         // Tooltip is the name the USER sees/gave — never a legacy primer-derived
         // summary (rawSummary), which is internal compatibility data.
-        const wtTooltip = !IS_REMOTE && s.worktreeInfo
+        const wtTooltip = s.managedWorktree ? l10n("Worktree") : !IS_REMOTE && s.worktreeInfo
           ? formatWorktreeTooltip(s.worktreeInfo, { opensOwnVsCodeWindow: false })
           : s.worktreeLabel ? l10n("Worktree: {0}", s.worktreeLabel) : "";
         name.title = wtTooltip || sessionRowName(s);
@@ -6871,7 +6876,7 @@
         // off the status-dot palette), not a "(WT)" text prefix like a fork's
         // "(Fork)" — it's an isolated checkout, not a renamed conversation.
         let displayName = sessionRowName(s);
-        if ((!IS_REMOTE && s.worktreeInfo) || s.worktreeLabel) {
+        if (s.managedWorktree || (!IS_REMOTE && s.worktreeInfo) || s.worktreeLabel) {
           if (s.worktreeLabel && displayName.startsWith("(WT)")) displayName = displayName.slice(4).trim() || l10n("Worktree");
           const branch = document.createElement("span");
           branch.className = "history-row-branch";
@@ -10404,7 +10409,7 @@
       && desktopRailTarget.openSessionIds.has(s.id);
     row.className = "rail-session";
     row.dataset.sessionId = s.id || "";
-    const wtTooltip = !IS_REMOTE && s.worktreeInfo
+    const wtTooltip = s.managedWorktree ? l10n("Worktree") : !IS_REMOTE && s.worktreeInfo
       ? formatWorktreeTooltip(s.worktreeInfo, { opensOwnVsCodeWindow: false })
       : s.worktreeLabel ? l10n("Worktree: {0}", s.worktreeLabel) : "";
     row.title = wtTooltip || sessionRowName(s);
@@ -10440,7 +10445,7 @@
 
     const label = document.createElement("span");
     label.className = "rail-session-name";
-    if ((!IS_REMOTE && s.worktreeInfo) || s.worktreeLabel) {
+    if (s.managedWorktree || (!IS_REMOTE && s.worktreeInfo) || s.worktreeLabel) {
       const branch = document.createElement("span");
       branch.className = "rail-session-branch";
       branch.innerHTML = ICON.gitBranch;
@@ -12062,6 +12067,11 @@
     beginComposerLoad();
     clearWorktreeNotice();
     worktreeRecovery = undefined;
+    if (IS_REMOTE && worktreeOptions?.remoteOptions) {
+      remoteFileScopePending = true;
+      document.body.classList.add("remote-worktree-scope-pending");
+    }
+    document.body.classList.remove("remote-worktree-files");
     worktreeOptions = undefined;
     if (worktreeRequest) {
       worktreeRequest = undefined;
@@ -14223,6 +14233,7 @@
   //   "inline"  a remote. `openFile` is host-local in remote-policy, so a phone
   //             can only reveal the text already on the wire.
   function readLinkMode() {
+    if (IS_REMOTE && desktopWorktreeOptions()?.remoteFileCwd && !worktreeRecovery) return "panel";
     if (IS_REMOTE) return "inline";
     if (hostPreviewsInApp()) return "overlay";
     return "file";
@@ -14560,7 +14571,8 @@
     // so closest() would see nothing yet.
     const carrierCapable = el.classList.contains("tool-item-label")
       || el.classList.contains("tool-label");
-    if (readLinkMode() !== "file" && !carrierCapable) return;
+    if (!IS_REMOTE && readLinkMode() !== "file" && !carrierCapable) return;
+    if (IS_REMOTE && !carrierCapable && readLinkMode() !== "panel") return;
     el.textContent = full.slice(0, full.length - target.length);
     el.classList.add("tool-label-split");
     const link = document.createElement("button");
@@ -14575,6 +14587,7 @@
         vscode.postMessage({ type: "openFile", path: ref });
         return;
       }
+      if (mode === "panel" && openRemoteWorktreeFile(ref)) return;
       // Both remaining hosts act on the carrier: the text the agent read, parked
       // hidden in the row for exactly this (attachReadCarrier).
       const row = el.closest && el.closest(".tool-item, .tool-flat");
@@ -21073,7 +21086,13 @@ ${fullText}`
     // A chip can have been pasted before switching provider. Refuse while the
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
-    const away = IS_REMOTE && window.__grokHoldRemoteSend?.(text, visibleChipIds(explicitVisibleChips(state.chips)));
+    const where = desktopWorktreeOptions();
+    const startsWorktree = where?.canChoose && where.where === "worktree" && isCodingPurpose();
+    if (IS_REMOTE && startsWorktree && !hostWait.available()) {
+      vscode.postMessage({ type: "listSessions" });
+      return;
+    }
+    const away = IS_REMOTE && !startsWorktree && window.__grokHoldRemoteSend?.(text, visibleChipIds(explicitVisibleChips(state.chips)));
     if (away) {
       if (away === "held") {
         stopVoiceForManualSend();
@@ -21084,8 +21103,7 @@ ${fullText}`
     }
     stopVoiceForManualSend();
     if (!worktreeRecovery) clearWorktreeNotice();
-    const where = desktopWorktreeOptions();
-    if (where?.canChoose && where.where === "worktree" && isCodingPurpose()) {
+    if (startsWorktree) {
       worktreeRequest = { sessionId: where.sessionId };
       input.readOnly = true;
       renderWhereChip();
@@ -26215,8 +26233,26 @@ ${fullText}`
   }
 
   function currentRemoteFileScope() {
-    const cwd = remoteFilesRepoCwd();
+    const options = desktopWorktreeOptions();
+    const cwd = (worktreeRecovery || remoteFileScopePending) ? null
+      : options?.managed ? options.remoteFileCwd : remoteFilesRepoCwd();
     return cwd ? { id: cwd, label: cwdLeaf(cwd) || "Project", title: cwd } : null;
+  }
+
+  function refreshRemoteWorktreeFiles() {
+    document.body.classList.toggle("remote-worktree-scope-pending", remoteFileScopePending && !worktreeRecovery);
+    document.body.classList.toggle("remote-worktree-files", !!desktopWorktreeOptions()?.remoteFileCwd && !worktreeRecovery);
+    ensureRemoteFilesBrowser();
+  }
+
+  function openRemoteWorktreeFile(ref) {
+    const panel = state.filesBrowse.component;
+    const cwd = desktopWorktreeOptions()?.remoteFileCwd;
+    if (!panel || worktreeRecovery || !cwd) return false;
+    const relPath = workspaceRelPath(previewFileRef(ref).path);
+    if (!relPath) return false;
+    void panel.openPath(relPath, false, cwd);
+    return true;
   }
 
   function ensureSharedRemoteFilePanel() {
@@ -26230,7 +26266,6 @@ ${fullText}`
         ? new URL("file-icons/", componentScript.src).href
         : "";
       const access = {
-        currentScope: async () => currentRemoteFileScope(),
         list: (cwd, relPath, options) => postRemoteFileRequest("list", {
           type: "listProjectDir", cwd, relPath: relPath || "",
         }, relPath || "", options),
@@ -26351,7 +26386,9 @@ ${fullText}`
     }
     placeRemoteFilesButton(panel.toggleElement);
     panel.toggleElement.hidden = false;
-    void panel.setScope(currentRemoteFileScope());
+    void panel.setScope(currentRemoteFileScope(), {
+      clearMissing: !!(worktreeRecovery || desktopWorktreeOptions()?.managed),
+    });
     return true;
   }
   function remoteFilesButtonHost() {
@@ -26776,7 +26813,10 @@ ${fullText}`
         vscode.postMessage({ type: "openUrl", url: href });
       }
     } else if (/^[a-zA-Z]:[\\/]/.test(href) || href.startsWith("\\\\") || !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
-      vscode.postMessage({ type: "openFile", path: href });
+      if (IS_REMOTE && desktopWorktreeOptions()?.remoteFileCwd) openRemoteWorktreeFile(href);
+      else {
+        vscode.postMessage({ type: "openFile", path: href });
+      }
     }
   });
   document.addEventListener("keydown", (e) => {

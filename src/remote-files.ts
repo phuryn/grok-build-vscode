@@ -11,7 +11,8 @@
  * ## Fence composition (do not invent a second root)
  *
  * 1. **Which root** — {@link repoScopeFor}: for a remote origin, that tab's
- *    selected repo cwd. Remote file access inherits the same per-tab cross-repo
+ *    selected repo cwd or the registered AFK Pilot checkout of its bound chat.
+ *    Remote file access inherits the same per-tab cross-repo
  *    isolation as history / New session, instead of opening a second,
  *    differently-wrong boundary. A phone deliberately reaches *less* than the
  *    desktop panel (which roots at the whole workspace).
@@ -48,7 +49,15 @@ import {
   type TreeRoot,
   type WriteTreeFileResult,
 } from "./file-tree";
-import { repoScopeFor, type MsgOrigin } from "./remote-policy";
+import { repoScopeFor, sessionCwdBelongsToRepo, type MsgOrigin } from "./remote-policy";
+
+/** Host-owned binding and the result of validating its live Git registration. */
+export interface RemoteWorktreeFileBinding {
+  cwd: string;
+  managedId?: string;
+  checkout?: { id: string; cwd: string; sourceRepo: string };
+  selectedGitRoot?: string;
+}
 
 /** Cap constants re-exported so callers document the same ceiling. */
 export {
@@ -64,7 +73,9 @@ export type RemoteFileRootResult =
 /**
  * Resolve the filesystem root a remote (or local) message may browse.
  *
- * `claimedCwd` is the cwd the client put on the wire. It must:
+ * For a managed chat, the claim must match its host-owned binding, and the
+ * live registration must belong to the selected catalog project's Git root.
+ * For ordinary and legacy chats, `claimedCwd` must:
  * - be a catalog cwd the host already published (`isKnownCwd`) — otherwise
  *   `allowRemoteRepoTarget`'s default-true trap would let a remote name an
  *   arbitrary path that never appears in the switcher;
@@ -78,9 +89,22 @@ export function resolveRemoteFileRoot(opts: {
   workspaceRoot: string;
   isKnownCwd: (cwd: string) => boolean;
   sameCwd: (a: string, b: string) => boolean;
+  worktree?: RemoteWorktreeFileBinding;
 }): RemoteFileRootResult {
   if (typeof opts.claimedCwd !== "string" || !opts.claimedCwd) {
     return { ok: false, reason: "missing cwd" };
+  }
+  if (opts.origin === "remote" && opts.worktree?.managedId) {
+    const { cwd, managedId, checkout, selectedGitRoot } = opts.worktree;
+    if (!opts.selectedCwd || !opts.isKnownCwd(opts.selectedCwd) || !selectedGitRoot || !checkout
+      || checkout.id !== managedId || !opts.sameCwd(checkout.sourceRepo, selectedGitRoot)
+      || !sessionCwdBelongsToRepo(cwd, [checkout.cwd], opts.sameCwd)) {
+      return { ok: false, reason: "This conversation's worktree is unavailable." };
+    }
+    if (!opts.sameCwd(opts.claimedCwd, cwd)) {
+      return { ok: false, reason: "cwd is not this conversation's worktree" };
+    }
+    return { ok: true, root: checkout.cwd };
   }
   // Unknown cwd first: this is the allowRemoteRepoTarget trap. Everything not
   // listed there falls through to true; listing these message types is what

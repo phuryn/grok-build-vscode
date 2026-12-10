@@ -72,6 +72,43 @@ describe("resolveRemoteFileRoot (fence)", () => {
     expect(r).toEqual({ ok: true, root: PICKED });
   });
 
+  const checkout = { id: "registered", cwd: "/managed/registered/picked", sourceRepo: PICKED };
+  const managed = { cwd: checkout.cwd, managedId: checkout.id, checkout, selectedGitRoot: PICKED };
+  const fileRoot = (claimedCwd: string, worktree = managed, selectedCwd = PICKED) => resolveRemoteFileRoot({
+    origin: "remote", claimedCwd, selectedCwd, worktree, workspaceRoot: WS, isKnownCwd: isKnown, sameCwd,
+  });
+
+  it("uses the registered checkout bound to this tab instead of the selected project", () => {
+    expect(isKnown(checkout.cwd)).toBe(false);
+    expect(fileRoot(checkout.cwd)).toEqual({ ok: true, root: checkout.cwd });
+    expect(fileRoot(PICKED).ok).toBe(false);
+  });
+
+  it("refuses a forged cwd and any other checkout of the same or another project", () => {
+    for (const claim of ["/etc", "/managed/sibling/picked", "/managed/foreign/other", OTHER]) {
+      expect(fileRoot(claim).ok).toBe(false);
+    }
+    expect(fileRoot(checkout.cwd, { ...managed, selectedGitRoot: OTHER }, OTHER).ok).toBe(false);
+    expect(fileRoot(checkout.cwd, { ...managed, checkout: { ...checkout, sourceRepo: OTHER } }).ok).toBe(false);
+  });
+
+  it("refuses a stale or substituted registration even when the claim matches the bound cwd", () => {
+    expect(fileRoot(checkout.cwd, { ...managed, managedId: "another-id" }).ok).toBe(false);
+    expect(fileRoot(checkout.cwd, { ...managed, checkout: { ...checkout, cwd: "/substitute" } }).ok).toBe(false);
+    expect(resolveRemoteFileRoot({
+      origin: "remote", claimedCwd: PICKED, selectedCwd: PICKED, worktree: { ...managed, checkout: undefined },
+      workspaceRoot: WS, isKnownCwd: isKnown, sameCwd,
+    }).ok).toBe(false);
+  });
+
+  it("keeps legacy Grok worktree tabs on their project file root", () => {
+    const cwd = "/grok/worktrees/old";
+    const opts = { origin: "remote" as const, selectedCwd: PICKED, worktree: { cwd },
+      workspaceRoot: WS, isKnownCwd: isKnown, sameCwd };
+    expect(resolveRemoteFileRoot({ ...opts, claimedCwd: cwd }).ok).toBe(false);
+    expect(resolveRemoteFileRoot({ ...opts, claimedCwd: PICKED })).toEqual({ ok: true, root: PICKED });
+  });
+
   it("refuses an unknown cwd from a remote (allowRemoteRepoTarget trap)", () => {
     // Protocol gate — list, read, AND write (write is a mutation; without the
     // case the default branch returns true).

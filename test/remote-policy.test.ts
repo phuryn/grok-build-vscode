@@ -7,6 +7,7 @@ import {
   remoteRequiresBoundSession,
   allowFromRemote,
   allowRemoteRepoTarget,
+  allowRemoteWorktreeAction,
   bracketRemoteSnapshot,
   mayDeliverRemoteHostMsg,
   repoSessionsMessageForRemote,
@@ -26,20 +27,55 @@ import {
   capabilitiesForRemote,
   DESK_ONLY_CAPABILITIES,
 } from "../src/remote-policy";
-import { HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, type HostMsg } from "../src/protocol";
+import { HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, type HostMsg, type WebviewMsg } from "../src/protocol";
 import { connectorViews } from "../src/mcp-connectors";
 import { pathsEqual } from "../src/worktree";
 
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
-  it("keeps all desktop worktree actions and status off the relay", () => {
-    expect(allowFromRemote("desktopWorktree", "full")).toBe(false);
+  it("admits bound worktree composer actions at propose on desk hosts and keeps the command local", () => {
+    expect(allowFromRemote("desktopWorktree", "read-only")).toBe(false);
+    expect(allowFromRemote("desktopWorktree", "propose")).toBe(true);
+    expect(allowFromRemote("desktopWorktree", "full")).toBe(true);
     expect(allowFromRemote("desktopWorktree", "full", { isCloud: true })).toBe(false);
+    expect(remoteRequiresBoundSession("desktopWorktree")).toBe(true);
+    for (const type of ["newWorktreeSession", "applyWorktree", "removeWorktree"] as const) {
+      expect(allowFromRemote(type, "full")).toBe(false);
+    }
+    expect(allowFromRemote("resumeSession", "read-only")).toBe(true);
+  });
+
+  it.each([
+    [{ action: "send", text: "Start" }, true, false], [{ action: "where", where: "worktree" }, true, false],
+    [{ action: "cancel" }, true, false], [{ action: "preview" }, false, false],
+    [{ action: "continue", moveChanges: true }, false, false],
+    [{ action: "recreate" }, true, true], [{ action: "useProject" }, true, true],
+    [{ action: "send" }, false, false], [{ action: "where", where: "foreign" }, false, false],
+  ] as const)("authorizes the worktree action %j by host ability", (fields, desktop, vscode) => {
+    const msg = { type: "desktopWorktree", sessionId: "chat", ...fields } as Extract<WebviewMsg, { type: "desktopWorktree" }>;
+    expect(allowRemoteWorktreeAction(msg, true)).toBe(desktop);
+    expect(allowRemoteWorktreeAction(msg, false)).toBe(vscode);
+  });
+
+  it("shares only scoped remote worktree state and drops local previews and metadata", () => {
     const frame: HostMsg = { type: "desktopWorktreeState", sessionId: "chat", state: "files", files: ["example.txt"] };
+    expect(OUTBOUND_DISPOSITION[frame.type]).toBe("mirror");
+    expect(OUTBOUND_PROJECT_AUTH[frame.type]).toBe("scope");
     expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
     expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
-    expect(allowFromRemote("resumeSession", "view")).toBe(true);
+    const options = { type: "desktopWorktreeState", sessionId: "chat", state: "options", where: "project",
+      canChoose: false, canContinue: true, canEnable: true, managed: true,
+      worktree: { path: "/isolated", projectPath: "/project", project: "Project", branch: "Private branch" } } as const;
+    expect(mayDeliverRemoteHostMsg(options, ["/isolated"], "/isolated", pathsEqual)).toBe(false);
+    const remote = { ...options, remoteOptions: true, remoteFileCwd: "/isolated" } as const;
+    expect(mayDeliverRemoteHostMsg(remote, ["/isolated"], "/isolated", pathsEqual)).toBe(true);
+    expect(mayDeliverRemoteHostMsg(remote, ["/project"], "/project", pathsEqual)).toBe(false);
+    expect(mayDeliverRemoteHostMsg(remote, [], "/isolated", pathsEqual)).toBe(false);
+    expect(transformHostMsgForRemote(remote, {} as MediaInlineDeps)).toEqual({
+      type: "desktopWorktreeState", sessionId: "chat", state: "options", where: "project", managed: true,
+      canChoose: false, canContinue: false, remoteOptions: true, remoteFileCwd: "/isolated",
+    });
   });
   it("keeps all managed worktree settings requests and replies on the desk", () => {
     for (const type of ["listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust"] as const) {
