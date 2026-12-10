@@ -342,6 +342,10 @@ html, body {
 .rail-session-recent > .rail-twisty { margin-inline: 4px 8px; }
 .rail-recent-text { flex: 1 1 auto; min-width: 0; }
 .rail-recent-title { display: flex; align-items: center; gap: var(--rail-row-gap); }
+/* In Recent the chat is the row itself, so its title is the main label: full
+   foreground, with the project and time muted below. The current chat keeps
+   the selection colours. */
+.rail-session-recent:not(.active) .rail-recent-title { color: var(--vscode-foreground); }
 .rail-recent-meta {
   display: block;
   color: var(--vscode-descriptionForeground);
