@@ -1821,7 +1821,9 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 @container (max-width: 24rem) {
   .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-option-desc { display: none; }
 }
-@container (18rem < width <= 24rem) {
+/* Three across only where "Knowledge" still fits on one line; narrower cards
+   keep the options stacked, so no word breaks mid-letter. */
+@container (19.5rem < width <= 24rem) {
   .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-options {
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
@@ -1830,6 +1832,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
     flex-direction: column;
     gap: calc(var(--gap) / 2);
   }
+  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-option-label { font-size: 0.9em; }
 }
 .chat-setup .question-option {
   position: relative;

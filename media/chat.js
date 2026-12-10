@@ -11851,6 +11851,8 @@
     card.querySelector(".chat-setup-purpose").addEventListener("change", (event) => {
       card.querySelector(".chat-setup-detail").hidden = event.target.value === "knowledge";
       done.disabled = false;
+      // On a phone the opened detail pushes Done under the composer.
+      done.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     });
     done.onclick = () => finishChatSetup("done");
     welcome.insertBefore(card, $("welcome-e2e-notice"));
