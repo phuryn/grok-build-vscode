@@ -339,6 +339,35 @@ try {
   await assertNoBlankIcons("desk chat");
   await assertBarIcons("desk chat");
 
+  // ---- first-chat setup ----------------------------------------------------
+  // A fresh profile's first empty chat asks how AFK Pilot will be used, in the
+  // advice slot. Check the card fits the welcome column above the composer,
+  // then press Done, which keeps every setting as it is, and the advice below
+  // takes the slot back.
+  const setup = await page.evaluate(() => {
+    const el = document.getElementById("chat-setup");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const composer = document.querySelector("footer.composer");
+    const cr = composer ? composer.getBoundingClientRect() : null;
+    return {
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+      scrollW: el.scrollWidth,
+      clientW: el.clientWidth,
+      aboveComposer: !!(cr && r.bottom <= cr.top + 1),
+      purposes: el.querySelectorAll(".chat-setup-purpose input[type=radio]").length,
+    };
+  });
+  assert.ok(setup, "desk chat: a fresh profile's first empty chat must offer the setup card");
+  assert.equal(setup.purposes, 3, `desk chat: the setup card lost a purpose -- ${JSON.stringify(setup)}`);
+  assert.ok(setup.aboveComposer, `desk chat: the setup card paints under the composer -- ${JSON.stringify(setup)}`);
+  assert.ok(setup.scrollW <= setup.clientW + 1, `desk chat: the setup card overflows its own box -- ${JSON.stringify(setup)}`);
+  log(`desk setup card: ${setup.width}x${setup.height}, ${setup.purposes} purposes`);
+  await page.click("#chat-setup .chat-setup-done");
+  await page.waitForSelector("#welcome-tip", { timeout: 8000 });
+  assert.ok(!(await page.$("#chat-setup")), "desk chat: Done must put the setup card away");
+
   // ---- empty-state advice -------------------------------------------------
   // happy-dom proves the wiring; only a real engine can say whether the line
   // fits. Three ways this fails invisibly to a DOM suite: the row overflows the
