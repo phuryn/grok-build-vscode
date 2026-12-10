@@ -208,6 +208,7 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // cwd through the repo catalog it already published, so this reaches nothing
   // a read-only remote could not already see by selecting that repo.
   listRepoSessions: "view",
+  searchRecentSessions: "view",
   selectRepo: "view",
   toggleRepoPin: "full",
   toggleModelPin: "full",
@@ -601,6 +602,7 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   remotePreferences: false,
   listSessions: false,
   listRepoSessions: false,
+  searchRecentSessions: false,
   selectRepo: false,
   toggleRepoPin: false,
   toggleModelPin: false,
@@ -1204,6 +1206,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   repoSessions: "mirror",
   pinnedSessions: "mirror",
   recentSessions: "mirror",
+  recentSessionSearch: "mirror",
   repos: "mirror",
   sessionDot: "mirror",
   queuedSends: "mirror",
@@ -1325,6 +1328,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   sessions: "entries",
   pinnedSessions: "entries",
   recentSessions: "entries",
+  recentSessionSearch: "entries",
   sessionOpening: "none",
   // Names the conversation's own project folder; delivered through emit with
   // that conversation's scope.
@@ -1477,11 +1481,11 @@ export function mayDeliverRemoteHostMsg(
         );
       }
       const entries =
-        msg.type === "sessions" || msg.type === "pinnedSessions" || msg.type === "recentSessions"
+        msg.type === "sessions" || msg.type === "pinnedSessions" || msg.type === "recentSessions" || msg.type === "recentSessionSearch"
           ? msg.entries
           : [];
       return entries.every(
-        (e) => (!e.cwd || cwdIsAuthorized(e.cwd, authorizedCwds, sameCwd))
+        (e) => ((!e.cwd && msg.type !== "recentSessionSearch") || cwdIsAuthorized(e.cwd, authorizedCwds, sameCwd))
           && (!e.projectCwd || cwdIsAuthorized(e.projectCwd, authorizedCwds, sameCwd)),
       );
     }
@@ -1723,7 +1727,8 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
     return rest;
   }
   if (
-    (msg.type === "sessions" || msg.type === "repoSessions" || msg.type === "pinnedSessions" || msg.type === "recentSessions")
+    (msg.type === "sessions" || msg.type === "repoSessions" || msg.type === "pinnedSessions"
+      || msg.type === "recentSessions" || msg.type === "recentSessionSearch")
     && msg.entries?.some((entry) => entry.worktreeInfo !== undefined)
   ) {
     return {

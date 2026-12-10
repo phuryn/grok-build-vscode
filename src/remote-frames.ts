@@ -15,7 +15,7 @@ import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
 // speak HostMsg/WebviewMsg JSON or the E2E envelopes below. The extension<->relay
 // leg wraps them in frames so the relay can route per client.
 
-import { WEBVIEW_MESSAGE_TYPES, type HostMsg, type WebviewMsg } from "./protocol";
+import { WEBVIEW_MESSAGE_TYPES, parseRecentSessionSearch, type HostMsg, type WebviewMsg } from "./protocol";
 
 /** Bump when a frame shape changes incompatibly. The relay refuses a mismatched
  *  hello rather than mis-parsing — clients and extensions update independently. */
@@ -281,6 +281,8 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
   const value = msg as Record<string, unknown>;
   if (typeof value.type !== "string" || !WEBVIEW_TYPE_SET.has(value.type)) return null;
   switch (value.type) {
+    case "searchRecentSessions":
+      return parseRecentSessionSearch(value);
     case "setMode":
       return isModeId(value.modeId) ? { type: "setMode", modeId: value.modeId } : null;
     case "cloudHostUpdate":

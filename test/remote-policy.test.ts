@@ -34,6 +34,12 @@ import { pathsEqual } from "../src/worktree";
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
+  it("allows Recent search without a bound chat and scopes its targeted rows", () => {
+    expect(allowFromRemote("searchRecentSessions", "read-only")).toBe(true);
+    expect(remoteRequiresBoundSession("searchRecentSessions")).toBe(false);
+    expect(OUTBOUND_DISPOSITION.recentSessionSearch).toBe("mirror");
+    expect(OUTBOUND_PROJECT_AUTH.recentSessionSearch).toBe("entries");
+  });
   it("admits bound worktree composer actions at propose on desktop and cloud hosts and keeps the command local", () => {
     expect(allowFromRemote("desktopWorktree", "read-only")).toBe(false);
     expect(allowFromRemote("desktopWorktree", "propose")).toBe(true);
@@ -115,19 +121,21 @@ describe("remote-policy classification tables", () => {
     expect(transformHostMsgForRemote(full)).toEqual(frame);
   });
 
-  it.each(["recentSessions", "pinnedSessions"] as const)("authorizes the worktree and project in %s", (type) => {
+  it.each(["recentSessions", "pinnedSessions", "recentSessionSearch"] as const)("authorizes the worktree and project in %s", (type) => {
     const row = {
       id: "chat", cwd: "/isolated", projectCwd: "/project", displayName: "Fix tests",
       rawSummary: "", updatedAt: 1, createdAt: 1, numMessages: 1, recentEligible: true,
     };
-    const frame: HostMsg = { type, dots: {}, entries: [{
+    const request = type === "recentSessionSearch" ? { requestId: 1, done: true } : {};
+    const entries = [{
       ...row, worktreeInfo: { path: "/isolated", projectPath: "/project", project: "Project", branch: "Private branch", managed: true },
-    }] };
+    }];
+    const frame = { type, ...request, dots: {}, entries } as HostMsg;
     expect(mayDeliverRemoteHostMsg(frame, ["/isolated"], "/isolated", pathsEqual)).toBe(false);
     expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
     expect(mayDeliverRemoteHostMsg(frame, ["/project", "/isolated"], "/project", pathsEqual)).toBe(true);
     expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toEqual({
-      type, dots: {}, entries: [{ ...row, managedWorktree: true }],
+      type, ...request, dots: {}, entries: [{ ...row, managedWorktree: true }],
     });
   });
   it("lets full remotes toggle device-global model pins without a bound project or session", () => {

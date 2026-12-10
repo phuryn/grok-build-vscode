@@ -27,6 +27,7 @@ import { isPastedText, isPasteTextId } from "../chips";
  */
 import {
   WEBVIEW_MESSAGE_TYPES,
+  parseRecentSessionSearch,
   type WebviewMsg,
 } from "../protocol";
 import { MAX_CONNECTOR_KEY_CHARS } from "../mcp-connectors";
@@ -398,6 +399,8 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
         }
       }
       break;
+    case "searchRecentSessions":
+      return parseRecentSessionSearch(raw);
     case "listRepoSessions":
       if (!isString(raw.cwd)) return null;
       if (!opt(raw.limit, isNumber)) return null;

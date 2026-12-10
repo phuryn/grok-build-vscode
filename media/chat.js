@@ -7168,10 +7168,6 @@
     return railMount();
   }
 
-  /** Live filter over what the rail already holds: repo labels and the session
-   *  rows already fetched. Deliberately NOT a host search — the host searches one
-   *  repo at a time, so a cross-repo query would be one round-trip per project.
-   *  History remains the place that reaches everything. */
   function railFilterText() {
     const input = document.getElementById("rail-search");
     return input ? input.value.trim().toLowerCase() : "";
@@ -7185,13 +7181,110 @@
 
   function wireRailSearch() {
     const input = document.getElementById("rail-search");
-    if (!input || input.dataset.railWired) return;
+    const wrap = input?.closest(".rail-search-wrap");
+    const panelToggle = document.getElementById("rail-toggle") || document.getElementById("desk-rail-toggle");
+    if (!wrap || !panelToggle || input.dataset.railWired) return;
     input.dataset.railWired = "1";
-    input.oninput = () => renderRail();
+    wrap.id = "rail-search-controls";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.id = "rail-search-toggle";
+    toggle.className = "rail-icon-btn";
+    toggle.title = l10n("Search");
+    toggle.setAttribute("aria-label", toggle.title);
+    toggle.setAttribute("aria-controls", wrap.id);
+    const icon = wrap.querySelector(".rail-search-icon svg");
+    if (icon) {
+      const glyph = icon.cloneNode(true);
+      glyph.setAttribute("aria-hidden", "true");
+      toggle.appendChild(glyph);
+    }
+    panelToggle.before(toggle);
+    input.type = "search";
+    input.maxLength = 512;
+    input.placeholder = l10n("Search projects and sessions");
+    input.setAttribute("aria-label", input.placeholder);
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "rail-icon-btn rail-search-clear";
+    clear.title = l10n("Clear search");
+    clear.setAttribute("aria-label", clear.title);
+    clear.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+    wrap.appendChild(clear);
+    const setOpen = (open) => {
+      wrap.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+    };
+    const changed = () => {
+      clear.hidden = !input.value;
+      syncRecentRailSearch();
+      renderRail();
+    };
+    const closeEmpty = (restoreFocus = false) => {
+      if (railFilterText()) return;
+      input.value = "";
+      clear.hidden = true;
+      setOpen(false);
+      if (restoreFocus) toggle.focus();
+    };
+    setOpen(!!railFilterText());
+    clear.hidden = !input.value;
+    toggle.onclick = () => {
+      if (!wrap.hidden && !railFilterText()) closeEmpty(true);
+      else {
+        setOpen(true);
+        input.focus();
+      }
+    };
+    clear.onclick = () => {
+      input.value = "";
+      closeEmpty(true);
+      changed();
+    };
+    input.oninput = () => {
+      if (!input.value) closeEmpty(true);
+      changed();
+    };
     input.onkeydown = (e) => {
       e.stopPropagation();
-      if (e.key === "Escape" && input.value) { input.value = ""; renderRail(); }
+      if (e.key === "Escape" && !e.isComposing) {
+        e.preventDefault();
+        if (railFilterText()) toggle.focus();
+        else closeEmpty(true);
+      }
     };
+    const inside = (target) => target && (wrap.contains(target) || toggle.contains(target));
+    const dismissOutside = (event) => {
+      if (!wrap.hidden && !inside(event.target)) closeEmpty();
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
+  }
+
+  let recentRailSearch = null;
+  let recentRailSearchSequence = 0;
+  let recentRailSearchConnection;
+
+  function recentRailQuery() {
+    return railView === "recent" && state.recentSessions !== null
+      && state.hostCaps.recentSessionSearch === true ? railFilterText() : "";
+  }
+
+  function syncRecentRailSearch(refresh = false) {
+    const query = recentRailQuery();
+    if (!refresh && recentRailSearch?.query === query) return;
+    clearTimeout(recentRailSearch?.timer);
+    recentRailSearch = null;
+    if (!query) return;
+    const search = { query, entries: [], done: false, requestId: ++recentRailSearchSequence };
+    recentRailSearch = search;
+    // Link state is supplied by the relay shell. Never send a transient search
+    // into the transport while it is restoring the tab.
+    if (IS_REMOTE && !hostWait.available()) return;
+    search.timer = setTimeout(() => {
+      if (recentRailSearch !== search || (IS_REMOTE && !hostWait.available())) return;
+      vscode.postMessage({ type: "searchRecentSessions", requestId: search.requestId, query: search.query });
+    }, 180);
   }
 
   // ---------- rail overflow menus ----------
@@ -9048,6 +9141,7 @@
         railView = view;
         storeRemotePref(RAIL_VIEW_KEY, view);
         root.scrollTop = 0;
+        syncRecentRailSearch();
         renderRail();
       }, root === panel);
     }
@@ -9056,6 +9150,22 @@
     let shownAnything = false;
 
     const recentView = hasRecent && railView === "recent";
+    if (recentView && recentRailQuery()) {
+      const search = recentRailSearch;
+      const list = document.createElement("div");
+      list.className = "rail-list rail-recent";
+      for (const s of search?.entries ?? []) {
+        list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
+      }
+      root.appendChild(list);
+      if (!search?.done || !search.entries.length) {
+        const note = railNote(search?.done ? l10n("No matches.") : l10n("Loading…"));
+        note.setAttribute("role", "status");
+        root.appendChild(note);
+      }
+      finishRailRender(root, openMenuKey);
+      return;
+    }
     const pins = uniqueSessionRows(pinnedRows());
     const groups = recentView ? recentRailGroups(state.recentSessions, pins,
       (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s)))) : null;
@@ -11027,6 +11137,8 @@
 
   function selectRailRepo(repo) {
     state.repoSwitchPending = true;
+    syncRecentRailSearch(true);
+    if (recentRailSearch) renderRail();
     // What we are waiting for. The lock used to be released only by the frames a
     // session start produces — a replay, setBusy, or an error — which was fine
     // while every switch opened a conversation. Selecting a project no longer
@@ -23493,6 +23605,8 @@ ${fullText}`
         // any control is drawn — and a host that says nothing is a host that
         // cannot, which is the safe way round.
         state.hostCaps = (msg.capabilities && typeof msg.capabilities === "object") ? msg.capabilities : {};
+        syncRecentRailSearch(true);
+        if (railFilterText()) renderRail();
         renderStartupStatus();
         if (providerConfigPanel && !providerConfigFilesAvailable()) providerConfigPanel.setOpen(false);
         renderQueuedBlocks();
@@ -23581,6 +23695,8 @@ ${fullText}`
         // more detail and with the phase attached. Answering both would abandon
         // the in-flight reads twice for one reconnection.
         if (hostWait.snapshot()) break;
+        syncRecentRailSearch(true);
+        if (recentRailSearch) renderRail();
         forgetCloudHostUpdate();
         onRemoteHostReachable(null);
         break;
@@ -23591,6 +23707,12 @@ ${fullText}`
         // free to receive, so the strip can say what is happening without a
         // `git status` riding on every flap of a phone's radio.
         if (!msg.link) break;
+        const searchConnection = msg.link.reachable && msg.link.restored ? msg.link.connection : null;
+        if (recentRailSearchConnection !== searchConnection) {
+          recentRailSearchConnection = searchConnection;
+          syncRecentRailSearch(true);
+          if (recentRailSearch) renderRail();
+        }
         if (!msg.link.reachable || (cloudUpdateConnection !== null && cloudUpdateConnection !== msg.link.connection)) {
           forgetCloudHostUpdate();
         }
@@ -25751,6 +25873,7 @@ ${fullText}`
         pendingPins.delete(msg.id);
         state.pinnedSessions = state.pinnedSessions.filter((s) => s.id !== msg.id);
         if (Array.isArray(state.recentSessions)) state.recentSessions = state.recentSessions.filter((s) => s.id !== msg.id);
+        syncRecentRailSearch(true);
         for (const preview of Object.values(state.repoPreviews)) {
           const before = preview.entries.length;
           preview.entries = preview.entries.filter((s) => s.id !== msg.id);
@@ -25916,8 +26039,19 @@ ${fullText}`
         state.recentSessions = uniqueSessionRows(Array.isArray(msg.entries) ? msg.entries : []);
         settlePendingRename(state.recentSessions);
         state.dots = Object.assign({}, state.dots, msg.dots || {});
+        syncRecentRailSearch(true);
         renderRail();
         break;
+      case "recentSessionSearch": {
+        const search = recentRailSearch;
+        if (!search || search.done || msg.requestId !== search.requestId || search.query !== recentRailQuery()) break;
+        search.entries = uniqueSessionRows([...search.entries, ...(Array.isArray(msg.entries) ? msg.entries : [])]);
+        search.done = msg.done === true;
+        settlePendingRename(search.entries);
+        state.dots = Object.assign({}, state.dots, msg.dots || {});
+        renderRail();
+        break;
+      }
       case "pinnedSessions": {
         state.pinnedSessionsKnown = true;
         state.pinnedSessions = uniqueSessionRows(msg.entries);
@@ -26029,6 +26163,7 @@ ${fullText}`
           noteRailTransitionRepos(msg);
         }
         renderRepoChip();
+        syncRecentRailSearch(true);
         // The catalog is what decides whether the conversation's project label
         // is worth showing at all (one project — nothing to disambiguate) and
         // what it reads. It usually lands after the name.

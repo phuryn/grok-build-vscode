@@ -362,6 +362,7 @@ export type HostUiCapabilities = {
    * different words on screen.
    */
   turnDiffBaselines?: boolean;
+  recentSessionSearch?: true;
   /**
    * Open View-all text and proposed diffs in the shared in-app preview
    * overlay instead of a host editor or bare window. OPT-IN: absent/false
@@ -1149,6 +1150,7 @@ export type HostMsg =
    *  list as Recent instead of composing one from the project previews; an
    *  older host never sends it. */
   | { type: "recentSessions"; entries: SessionListEntry[]; dots: Record<string, Dot> }
+  | { type: "recentSessionSearch"; requestId: number; entries: SessionListEntry[]; dots: Record<string, Dot>; done: boolean }
   // `canAddProject` is how the VS Code projects rail learns it may offer "Add
   // project": that view is resolved on its own and gets no `initialState`, so it
   // has no `capabilities` to read. Optional and additive — a client that never
@@ -1500,6 +1502,7 @@ export type WebviewMsg =
   // against the repo catalog and dropped when it isn't a row, so this never
   // widens what a remote can read beyond the repos it is already shown.
   | { type: "listRepoSessions"; cwd: string; limit?: number }
+  | { type: "searchRecentSessions"; requestId: number; query: string }
   // `cwd` names the session's own checkout so the host can find it without
   // assuming it lives in the repo the tab happens to be in — pinning is offered
   // on every rail row, including other projects' conversations.
@@ -1744,7 +1747,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   xaiNotification: true, subagentUpdate: true, childStream: true, runProgress: true, commandOutput: true, expandCommandOutputs: true, steerByDefault: true, promptNav: true, autoCompactSettings: true, pinLiveWorkflows: true, expandDiffCard: true, showTurnDuration: true,
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,
   setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true,
-  sessions: true, sessionRemoved: true, sessionOpening: true, projectPrompt: true, repoSessions: true, pinnedSessions: true, recentSessions: true, repos: true, sessionDot: true, queuedSends: true, agentMessageInbox: true, submitQueuedSend: true,
+  sessions: true, sessionRemoved: true, sessionOpening: true, projectPrompt: true, repoSessions: true, pinnedSessions: true, recentSessions: true, recentSessionSearch: true, repos: true, sessionDot: true, queuedSends: true, agentMessageInbox: true, submitQueuedSend: true,
   steerUnavailable: true, feedbackAvailability: true, turnFeedbackAck: true, usage: true,
 };
 
@@ -1766,7 +1769,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   questionCancel: true, setModel: true, installCodex: true, cancelCodexInstall: true, installAgy: true, cancelAgyInstall: true, agySignIn: true, setExperimentalAntigravity: true, setExperimentalDeepSeek: true, installDeepSeek: true, cancelDeepSeekInstall: true, deepseekConnect: true, disconnectProvider: true, setDeepSeekHarness: true, runInstallCmd: true, runMuseInstallCmd: true, runGrokLogin: true,
   cancelDeviceLogin: true, submitDeviceLoginCode: true,
   logout: true, checkGrokUpdate: true, updateGrok: true, updateCodex: true, updateClaude: true, recheckConnection: true, refreshProviders: true, retryProviderSession: true,
-  listSessions: true, listRepoSessions: true, selectRepo: true, toggleRepoPin: true, toggleModelPin: true, toggleSessionPin: true,
+  listSessions: true, listRepoSessions: true, searchRecentSessions: true, selectRepo: true, toggleRepoPin: true, toggleModelPin: true, toggleSessionPin: true,
   setRepoArchived: true, setRepoColor: true, setRepoIcon: true,
   resumeSession: true, renameSession: true, deleteSession: true,
   clearAllSessions: true, pickFile: true, mentionQuery: true, addMentionFile: true,
@@ -1791,3 +1794,10 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
 
 export const HOST_MESSAGE_TYPES: readonly HostMsg["type"][] = Object.keys(HOST_MESSAGE_TYPE_MAP) as HostMsg["type"][];
 export const WEBVIEW_MESSAGE_TYPES: readonly WebviewMsg["type"][] = Object.keys(WEBVIEW_MESSAGE_TYPE_MAP) as WebviewMsg["type"][];
+
+export function parseRecentSessionSearch(value: Record<string, unknown>): Extract<WebviewMsg, { type: "searchRecentSessions" }> | null {
+  const { requestId, query } = value;
+  return typeof requestId === "number" && Number.isSafeInteger(requestId) && requestId > 0
+    && typeof query === "string" && query.length <= 512 && query.trim()
+    ? { type: "searchRecentSessions", requestId, query } : null;
+}

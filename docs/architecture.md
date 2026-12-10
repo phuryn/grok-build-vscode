@@ -1068,8 +1068,15 @@ which open the added project for the requesting tab. A later conversation or
 project selection supersedes that pending open. VS Code offers New in the
 chat header and on project rows. Projects shows Pinned, the project tree
 and the archive. Pins also remain reachable under their own project.
-Recent filters the host's ordered `recentSessions` rows, lifts eligible pins
-above them, and shows each id once. `buildRecentSessions` gathers chats from
+Recent displays the host's ordered `recentSessions` rows, lifts eligible pins
+above them, and shows each id once. On desktop and linked clients, the header
+Search button opens a shared field for both tabs. Projects filters its local
+tree. Recent searches the host's full in-horizon catalog by the displayed chat
+title or project label. The client debounces `searchRecentSessions` when the
+host advertises `capabilities.recentSessionSearch`. It accepts only the current
+request's `recentSessionSearch` batches and uses the ordinary Recent renderer
+in newest-first order. Older hosts filter the received rows locally.
+`buildRecentSessions` gathers chats from
 authorized folders via the Grok indexes and row cache shared with Projects,
 the adapter history caches and the live pool. The background scan reads catalog
 directories and activity timestamps asynchronously and yields while ranking
@@ -1083,7 +1090,10 @@ reuse the ranked rows and merge live sends immediately,
 including while an initial scan or a refresh is pending. It returns up to 50 chats within
 the 30-day history horizon, newest first. It excludes marked automated runs and
 routines before applying the cap. In-horizon human pins can appear above the
-feed even when they fall beyond its cap. A row's `cwd` targets its checkout, while an authorized
+feed even when they fall beyond its cap. Search uses the existing snapshot and
+live activity, yields between slices, and reads automation markers only for
+matching candidates. The background refresh retains Codex rollout paths to
+support those reads. A row's `cwd` targets its checkout, while an authorized
 `projectCwd` resolves the mark and label via `repos`. The remote transform
 strips the worktree tooltip metadata and preserves the branch marker and
 authorized project identity. Older frames work without the optional project

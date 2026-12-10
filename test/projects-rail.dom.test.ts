@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,8 @@ const withRail = (window: any) => {
   // reads it directly — so the mount is only faithful with it.
   const search = window.document.createElement("input");
   search.id = "rail-search";
-  el.appendChild(search);
+  el.innerHTML = '<div class="rail-top"><button id="rail-toggle"></button></div><div class="rail-search-wrap"><span class="rail-search-icon"><svg></svg></span></div>';
+  el.querySelector(".rail-search-wrap")!.appendChild(search);
   const scroll = window.document.createElement("div");
   scroll.id = "rail-scroll";
   el.appendChild(scroll);
@@ -1487,6 +1488,7 @@ describe("projects rail", () => {
     it("reaches into Project Archive when searching, and opens it", () => {
       const { doc, window } = bootArchive();
       const search = doc.getElementById("rail-search") as HTMLInputElement;
+      click(window, doc.getElementById("rail-search-toggle")!);
       search.value = "ancient";
       search.dispatchEvent(new (window as any).Event("input", { bubbles: true }));
 
@@ -3149,6 +3151,7 @@ describe("a click the host is opening", () => {
 
 // Recent uses the host?s authorized rows, including folders outside Projects.
 describe("Recent from the host", () => {
+  afterEach(() => { vi.useRealTimers(); });
   const openRecent = (doc: Document, window: Window) => {
     const btn = doc.querySelector("#rail-tab-recent") as HTMLElement;
     click(window, btn);
@@ -3171,7 +3174,7 @@ describe("Recent from the host", () => {
     const wide = bootWidth(1280);
     expect(phone.doc.querySelector("#rail-tab-recent")?.getAttribute("aria-selected")).toBe("true");
     expect(wide.doc.querySelector("#rail-tab-projects")?.getAttribute("aria-selected")).toBe("true");
-    expect(phone.doc.querySelector("#rail-search + .rail-new-session + [role=tablist]")).not.toBeNull();
+    expect(phone.doc.querySelector(".rail-new-session + [role=tablist]")).not.toBeNull();
     const tab = phone.doc.querySelector("#rail-tab-recent") as HTMLElement;
     tab.dispatchEvent(new phone.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     expect(phone.doc.activeElement?.id).toBe("rail-tab-projects");
@@ -3209,6 +3212,7 @@ describe("Recent from the host", () => {
     expect(active.querySelector(".rail-recent-meta")?.textContent).toBe("alpha · 2m");
     expect(active.querySelector(".provider-claude .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
     const search = doc.querySelector("#rail-search") as HTMLInputElement;
+    click(window, doc.getElementById("rail-search-toggle")!);
     search.value = "scheduler";
     search.dispatchEvent(new window.Event("input"));
     expect(recentNames(doc)).toEqual(["Fix the scheduler"]);
@@ -3221,7 +3225,7 @@ describe("Recent from the host", () => {
   });
 
   it("renders all ten rows from an older host and groups eligible old pins once", () => {
-    const { doc, window } = boot();
+    const { doc, window, posted } = boot();
     const entries = Array.from({ length: 10 }, (_, i) =>
       row(`old${i}`, "/work/alpha", `Chat ${i}`, Date.now() - i * 60_000));
     dispatch(window, { type: "pinnedSessions", entries: [{ ...entries[2], pinnedAt: Date.now() }], dots: {} });
@@ -3229,6 +3233,107 @@ describe("Recent from the host", () => {
     openRecent(doc, window);
     expect(doc.querySelector(".rail-recent-pinned .rail-session-name")?.textContent).toBe("Chat 2");
     expect(recentNames(doc)).toEqual(["Chat 0", "Chat 1", "Chat 3", "Chat 4", "Chat 5", "Chat 6", "Chat 7", "Chat 8", "Chat 9"]);
+    click(window, doc.getElementById("rail-search-toggle")!);
+    const input = doc.querySelector<HTMLInputElement>("#rail-search")!;
+    input.value = "chat 9";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    expect(recentNames(doc)).toEqual(["Chat 9"]);
+    expect(posted.some((msg) => msg.type === "searchRecentSessions")).toBe(false);
+  });
+
+  it("only focuses search on demand and dismisses an empty field or an explicit clear", () => {
+    const { doc, window } = boot();
+    const toggle = doc.getElementById("rail-search-toggle")!;
+    const input = doc.querySelector<HTMLInputElement>("#rail-search")!;
+    const wrap = input.closest<HTMLElement>(".rail-search-wrap")!;
+    const escape = () => input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(wrap.hidden).toBe(true);
+    expect(doc.activeElement).not.toBe(input);
+    click(window, toggle);
+    expect(wrap.hidden).toBe(false);
+    expect(doc.activeElement).toBe(input);
+    escape();
+    expect(wrap.hidden).toBe(true);
+    expect(doc.activeElement).toBe(toggle);
+    click(window, toggle);
+    doc.body.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true }));
+    expect(wrap.hidden).toBe(true);
+    click(window, toggle);
+    input.value = "alpha";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    escape();
+    doc.body.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true }));
+    expect(wrap.hidden).toBe(false);
+    expect(input.value).toBe("alpha");
+    click(window, doc.querySelector<HTMLElement>(".rail-search-clear")!);
+    expect(wrap.hidden).toBe(true);
+    expect(input.value).toBe("");
+  });
+
+  it("debounces Recent search and ignores replies after edits, tab changes and reconnect", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { doc, window, posted } = bootWebview({ remote: true, beforeScripts: (window) => {
+      withRail(window);
+      Object.assign(window, { setTimeout, clearTimeout });
+    } });
+    dispatch(window, { type: "repos", entries: repos, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
+    dispatch(window, { type: "initialState", capabilities: { recentSessionSearch: true } });
+    const entries = Array.from({ length: 50 }, (_, i) =>
+      row(`latest-${i}`, "/work/alpha", `Chat ${i}`, Date.now() - i * 60_000));
+    dispatch(window, { type: "recentSessions", entries, dots: {} });
+    dispatch(window, sessionsFrame([
+      row("project-hit", "/work/alpha", "Scheduler change"),
+      row("project-other", "/work/alpha", "Other chat"),
+    ]));
+    openRecent(doc, window);
+    click(window, doc.getElementById("rail-search-toggle")!);
+    const input = doc.querySelector<HTMLInputElement>("#rail-search")!;
+    const enter = (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    };
+    const requests = () => posted.filter((msg) => msg.type === "searchRecentSessions");
+    const reply = (requestId: number, title: string) => dispatch(window, {
+      type: "recentSessionSearch", requestId, done: true, dots: {},
+      entries: [{ ...row("older", "/work/beta", title, Date.now() - 70 * 60_000), provider: "claude" }],
+    });
+    enter("s");
+    vi.advanceTimersByTime(100);
+    enter("sch");
+    vi.advanceTimersByTime(100);
+    enter("scheduler");
+    expect(requests()).toHaveLength(0);
+    vi.advanceTimersByTime(200);
+    expect(requests()).toHaveLength(1);
+    const first = requests()[0].requestId;
+    expect(requests()[0].query).toBe("scheduler");
+    enter("schedule");
+    reply(first, "Stale chat");
+    expect(recentNames(doc)).toEqual([]);
+    vi.advanceTimersByTime(200);
+    expect(requests()).toHaveLength(2);
+    reply(requests()[1].requestId, "Scheduler from last week");
+    expect(recentNames(doc)).toEqual(["Scheduler from last week"]);
+    expect(doc.querySelector(".rail-recent .provider-claude")).not.toBeNull();
+    click(window, doc.querySelector<HTMLElement>("#rail-tab-projects")!);
+    expect(input.value).toBe("schedule");
+    expect(repoNames(doc)).toEqual(["alpha"]);
+    expect(sessionNames(doc, 0)).toEqual(["Scheduler change"]);
+    openRecent(doc, window);
+    vi.advanceTimersByTime(200);
+    expect(requests()).toHaveLength(3);
+    const beforeReconnect = requests()[2].requestId;
+    dispatch(window, { type: "initialState", capabilities: { recentSessionSearch: true } });
+    reply(beforeReconnect, "Stale connection");
+    expect(recentNames(doc)).toEqual([]);
+    vi.advanceTimersByTime(200);
+    expect(requests()).toHaveLength(4);
+    const beforeSwitch = requests()[3].requestId;
+    dispatch(window, { type: "repos", entries: repos, selectedCwd: "/work/beta", activeCwd: "/work/beta" });
+    reply(beforeSwitch, "Stale selection");
+    expect(recentNames(doc)).toEqual([]);
+    click(window, doc.querySelector<HTMLElement>(".rail-search-clear")!);
+    expect(recentNames(doc)).toHaveLength(50);
   });
 
   it("shows exactly the host's list, and drops a removed conversation from it", () => {

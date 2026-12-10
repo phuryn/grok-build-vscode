@@ -147,6 +147,78 @@ async function warmRecent(sidebar: any): Promise<{ entries: SessionListEntry[] }
 }
 
 describe("buildRecentSessions", () => {
+  it("searches past 50 by current title and project label, reading only matching automation markers", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "recent-search-"));
+    const cwd = path.join(root, "alpha");
+    const closed = path.join(root, "closed");
+    const timestamp = Date.now();
+    const newest = Array.from({ length: 50 }, (_, i) =>
+      row(`latest-${i}`, cwd, timestamp - i, { provider: "claude" }));
+    const tail = [
+      row("renamed", cwd, timestamp - 100, { provider: "claude", displayName: "Original title" }),
+      row("script", cwd, timestamp - 200, { provider: "claude", displayName: "Scheduler script" }),
+      row("codex-exec", cwd, timestamp - 300, { provider: "codex", displayName: "Scheduler command" }),
+      row("human", cwd, timestamp - 400, { provider: "codex", displayName: "Scheduler discussion" }),
+      row("old", cwd, timestamp - 31 * DAY, { provider: "claude", displayName: "Scheduler from before the horizon" }),
+    ];
+    const sidebar = makeSidebar({ renamed: { customName: "Scheduler repair" } }, {
+      [cwd]: [...newest, ...tail],
+      [closed]: [row("closed", closed, timestamp - 500, { provider: "claude", displayName: "Scheduler closed" })],
+    });
+    for (const id of ["script", "codex-exec", "human", "latest-49"]) sidebar.automatedSessionCache.delete(id);
+    sidebar.railCatalogRows = [{ cwd, label: "Alpha (Work)", available: true }];
+    sidebar.postLocal = vi.fn();
+    sidebar.sendRemoteClient = vi.fn();
+    const config = path.join(root, "claude");
+    const claudeDir = path.join(config, "projects", claudeProjectDirName(cwd));
+    const codex = path.join(root, "codex");
+    const today = new Date(timestamp);
+    const codexDay = path.join(codex, "sessions", String(today.getFullYear()),
+      String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0"));
+    vi.stubEnv("GROK_HOME", path.join(root, "grok"));
+    vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+    vi.stubEnv("CODEX_HOME", codex);
+    try {
+      fs.mkdirSync(claudeDir, { recursive: true });
+      fs.mkdirSync(codexDay, { recursive: true });
+      fs.writeFileSync(path.join(claudeDir, "script.jsonl"), JSON.stringify({ entrypoint: "sdk-cli" }));
+      for (const [id, originator] of [["codex-exec", "codex_exec"], ["human", "codex_cli_rs"]]) {
+        fs.writeFileSync(path.join(codexDay, `rollout-today-${id}.jsonl`),
+          JSON.stringify({ type: "session_meta", payload: { originator } }));
+      }
+      const recent = await warmRecent(sidebar);
+      expect(recent.entries).toHaveLength(50);
+      expect(recent.entries.some((entry) => entry.id === "renamed")).toBe(false);
+      sidebar.authorizedSessionCwds = () => [cwd]; // revocation after the snapshot
+      sidebar.remoteClients.ready("phone");
+      const open = vi.spyOn(fs.promises, "open");
+      try {
+        await sidebar.searchRecentSessions({ query: " sCHEDuler ", requestId: 1 }, "phone");
+        expect(sidebar.sendRemoteClient).toHaveBeenCalledTimes(1);
+        const [client, result] = sidebar.sendRemoteClient.mock.calls[0];
+        expect(client).toBe("phone");
+        expect(result).toMatchObject({ type: "recentSessionSearch", requestId: 1, done: true });
+        expect(result.entries.map((entry: SessionListEntry) => [entry.id, entry.displayName]))
+          .toEqual([["renamed", "Scheduler repair"], ["human", "Scheduler discussion"]]);
+        expect(open.mock.calls.map(([file]) => path.basename(String(file))))
+          .toEqual(["script.jsonl", "rollout-today-codex-exec.jsonl", "rollout-today-human.jsonl"]);
+      } finally {
+        open.mockRestore();
+      }
+      const stale = sidebar.searchRecentSessions({ query: "Original title", requestId: 2 });
+      await sidebar.searchRecentSessions({ query: "(work)", requestId: 3 });
+      await stale;
+      const frames = sidebar.postLocal.mock.calls.map(([frame]: any[]) => frame);
+      expect(frames.map((frame: any) => [frame.requestId, frame.done])).toEqual([[3, false], [3, true]]);
+      expect(frames.flatMap((frame: any) => frame.entries.map((entry: SessionListEntry) => entry.id)))
+        .toEqual([...newest.map(({ id }) => id), "renamed", "human"]);
+    } finally {
+      clearTimeout(sidebar.recentHistoryTimer);
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("delivers a new adapter chat and a changed title to desk and phone", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "recent-adapter-"));
     const cwd = path.join(root, "project");

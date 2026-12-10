@@ -58,6 +58,7 @@ import {
   claudeConfigDir,
   claudeEntrypoint,
   codexOriginator,
+  recentAutomationMarker,
   scanCodexRolloutPaths,
 } from "./automated-sessions";
 import { readCodexSubscriptionWindows } from "./codex-usage";
@@ -372,7 +373,7 @@ import {
 } from "./plan-review";
 import { isPrimerText } from "./grok-primer";
 import { AsyncSerialQueue } from "./async-serial";
-import { HOST_CAPABILITIES, HostMsg, INTERRUPTED_SEND_CODE, SESSION_SUPERSEDED_CODE, WebviewMsg, type GithubState, type ProjectSetupGithub } from "./protocol";
+import { HOST_CAPABILITIES, HostMsg, INTERRUPTED_SEND_CODE, SESSION_SUPERSEDED_CODE, WebviewMsg, parseRecentSessionSearch, type GithubState, type ProjectSetupGithub } from "./protocol";
 import { withoutArchiveFields } from "./project-discovery";
 import { RemoteUplink } from "./remote-uplink";
 import { RemoteClientState, serializesRemoteSessionTransition } from "./remote-client-state";
@@ -871,6 +872,8 @@ interface RecentCatalog {
   grokHome: string;
   at: number;
   rows: SessionListEntry[];
+  ordered: SessionListEntry[];
+  codexRollouts: Map<string, string | undefined>;
   byId: Map<string, SessionListEntry>;
   indexedIds: ReadonlySet<string>;
   agentHostCatalog: AgentHostCatalog;
@@ -9057,7 +9060,7 @@ Only continue if you trust this code.`,
     return discovered.filter((r) => !removed.has(normalizeRepoPath(r.cwd)));
   }
 
-  private desktopRailRows?: RepoListEntry[];
+  private railCatalogRows?: RepoListEntry[];
 
   /**
    * Project rows for the local rail (and, on desktop, for remotes attached to
@@ -9070,7 +9073,7 @@ Only continue if you trust this code.`,
     const reuseRailRows = this.host.canSwitchWorkspaceFolder && !!this.backgroundHistoryGitRoots;
     // Background previews reuse the rail's desktop catalog. The live
     // open-folder list decides which rows are available to the preview.
-    const full = reuseRailRows ? this.desktopRailRows ?? [] : this.repoCatalog();
+    const full = reuseRailRows ? this.railCatalogRows ?? [] : this.repoCatalog();
     let entries: RepoListEntry[];
     if (!this.host.canSwitchWorkspaceFolder) {
       // Hand-added rows are marked so the rail can offer to take them back out.
@@ -9124,7 +9127,7 @@ Only continue if you trust this code.`,
       }
     }
     const rows = this.applyArchiveCapability(entries);
-    if (this.host.canSwitchWorkspaceFolder && !reuseRailRows) this.desktopRailRows = rows;
+    if (!reuseRailRows) this.railCatalogRows = rows;
     return rows;
   }
 
@@ -9171,11 +9174,16 @@ Only continue if you trust this code.`,
       }));
       if (this.authEpoch !== epoch) return this.withBackgroundHistoryScope(run);
     }
+    return this.inBackgroundHistoryScope(roots, run);
+  }
+
+  private inBackgroundHistoryScope<T>(roots: ReadonlyMap<string, string>, run: () => T): T {
+    const previous = this.backgroundHistoryGitRoots;
     this.backgroundHistoryGitRoots = roots;
     try {
       return run();
     } finally {
-      this.backgroundHistoryGitRoots = undefined;
+      this.backgroundHistoryGitRoots = previous;
     }
   }
 
@@ -9254,9 +9262,9 @@ Only continue if you trust this code.`,
   }
 
   /** Snapshot of currently authorized session cwds (same set as isAuthorizedCwd). */
-  private authorizedSessionCwds(): string[] {
+  private authorizedSessionCwds(projectByCwd?: Map<string, string>): string[] {
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
-    return this.localTrustedSessionCwds(overrides);
+    return this.localTrustedSessionCwds(overrides, projectByCwd);
   }
 
   /** Retire choices superseded by transcript activity, including worktrees.
@@ -11292,6 +11300,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private recentHistoryRevision = 0;
   private recentRemovedIds?: Set<string>;
   private recentSends?: Map<string, SessionListEntry>;
+  private recentSearches?: Map<string | undefined, symbol>;
   private recentHistoryStopped = false;
   private static readonly RECENT_REFRESH_MS = 10_000;
   private static readonly RECENT_POLL_MS = 45_000;
@@ -11410,8 +11419,24 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const ordered = [...byId.values()]
       .filter((entry) => entry.kind !== "subagent" && withinHistoryHorizon(entry.updatedAt, now) && authorizedKeys.has(normalizeFsPath(entry.cwd)))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-    const rows = yield* this.scanHumanRecentRows(ordered, overrides, now, GrokSidebar.RECENT_LIMIT);
-    return { rows, byId, indexedIds, agentHostCatalog, legacyIndexes };
+    // Keep rollout paths in the snapshot so a search can check a matching
+    // Codex transcript directly, including rows below the first 50.
+    const previous = this.recentCatalog?.grokHome === grokHome ? this.recentCatalog.codexRollouts : undefined;
+    const codexRollouts = new Map<string, string | undefined>();
+    const missing = new Set<string>();
+    for (const entry of ordered) {
+      if (entry.provider !== "codex" || this.automatedSessionCache?.has(entry.id)) continue;
+      if (previous?.has(entry.id) && entry.updatedAt === this.recentCatalog?.byId.get(entry.id)?.updatedAt) {
+        codexRollouts.set(entry.id, previous.get(entry.id));
+      } else {
+        missing.add(entry.id);
+      }
+    }
+    const days = Math.ceil(HISTORY_HORIZON_MS / (24 * 60 * 60 * 1000));
+    const found = yield* scanCodexRolloutPaths(resolveCodexHome(process.env), missing, now, days);
+    for (const id of missing) codexRollouts.set(id, found.get(id));
+    const rows = yield* this.scanHumanRecentRows(ordered, overrides, now, GrokSidebar.RECENT_LIMIT, codexRollouts);
+    return { rows, ordered, codexRollouts, byId, indexedIds, agentHostCatalog, legacyIndexes };
   }
 
   /** A host send can promote a live row while the next disk scan is pending. */
@@ -11434,41 +11459,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         byId.set(entry.id, entry);
       }
     }
-    const newLiveRows: SessionListEntry[] = [];
-    for (const session of this.pool ?? []) {
-      const id = session.activeSessionId;
-      if (!id || session.deleted || this.recentRemovedIds?.has(id)) continue;
-      const cwd = this.sessionCwd(session);
-      if (!authorizedKeys.has(normalizeFsPath(cwd))) continue;
-      const unified = catalog?.agentHostCatalog.get(id);
-      if (unified === null || (unified && (unified.archived || !pathsEqual(unified.cwd, cwd)))) continue;
-      const meta = overrides[id];
-      const cached = catalog?.byId.get(id);
-      if (cached) {
-        const activity = meta?.activeAt ?? 0;
-        if (cached.kind !== "subagent" && activity > cached.updatedAt && pathsEqual(cached.cwd, cwd)) {
-          const entry = { ...cached, updatedAt: activity };
-          if (byId.has(id)) byId.set(id, entry);
-          else newLiveRows.push(entry);
-        }
-        continue;
-      }
-      if (catalog?.indexedIds.has(id) && meta?.sentAt === undefined) continue;
-      if (!(session.hasHistory || session.userMessageCount > 0 || meta?.sentAt !== undefined || meta?.promptHandoff)) continue;
-      if (session.provider === "deepseek" && !this.deepseekSessionHasPrompt(id, overrides)) continue;
-      const entry = this.liveSessionEntry(session, id, cwd, overrides);
-      newLiveRows.push({ ...entry, updatedAt: Math.max(entry.updatedAt, meta?.activeAt ?? 0) });
-    }
-    for (const entry of this.recentSends?.values() ?? []) {
-      const provider = entry.provider ?? "grok";
-      const unified = catalog?.agentHostCatalog.get(entry.id);
-      if (unified === null || (unified && (unified.archived || !pathsEqual(unified.cwd, entry.cwd)))) continue;
-      if (authorizedKeys.has(normalizeFsPath(entry.cwd)) && (provider === "grok" || providers.includes(provider))
-        && withinHistoryHorizon(entry.updatedAt, now) && entry.kind !== "subagent"
-        && entry.updatedAt > (catalog?.byId.get(entry.id)?.updatedAt ?? 0)) {
-        newLiveRows.push(entry);
-      }
-    }
+    const newLiveRows = this.recentLiveRows(authorizedKeys, providers, catalog, overrides, now, byId);
     for (const entry of this.humanRecentRows(newLiveRows, overrides, now, newLiveRows.length)) {
       if (entry.updatedAt > (byId.get(entry.id)?.updatedAt ?? -1)) byId.set(entry.id, entry);
     }
@@ -11476,15 +11467,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const ordered = [...byId.values()]
       .filter((entry) => withinHistoryHorizon(entry.updatedAt, now) && !isRoutineRun(overrides[entry.id]))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-    const entries = ordered.slice(0, GrokSidebar.RECENT_LIMIT).map((entry) => {
-      const meta = overrides[entry.id];
-      const customName = meta?.customName?.trim() || undefined;
-      const titled = this.withLiveSessionTitle(entry, overrides);
-      const displayName = customName ?? (entry.customName && titled.displayName === entry.displayName
-        ? fallbackName(entry.rawSummary || meta?.autoName || "", entry.updatedAt)
-        : titled.displayName);
-      return { ...titled, customName, displayName, pinnedAt: meta?.pinnedAt };
-    });
+    const entries = ordered.slice(0, GrokSidebar.RECENT_LIMIT).map((entry) => this.recentDisplayRow(entry, overrides));
     this.annotateWorktreeLabels(entries, overrides, "");
     this.annotateRailProjects(entries, overrides, authorized);
     // A conversation in a folder that is not a project offers to add it
@@ -11507,6 +11490,151 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const dots: Record<string, Dot> = {};
     for (const entry of entries) dots[entry.id] = this.dotForId(entry.id, overrides);
     return { entries, dots };
+  }
+
+  private recentLiveRows(
+    authorizedKeys: ReadonlySet<string>, providers: AcpProvider[], catalog: RecentCatalog | undefined,
+    overrides: SessionMetaOverrides, now: number, alreadyHuman?: Map<string, SessionListEntry>,
+  ): SessionListEntry[] {
+    const newLiveRows: SessionListEntry[] = [];
+    for (const session of this.pool ?? []) {
+      const id = session.activeSessionId;
+      if (!id || session.deleted || this.recentRemovedIds?.has(id)) continue;
+      const cwd = this.sessionCwd(session);
+      if (!authorizedKeys.has(normalizeFsPath(cwd))) continue;
+      const unified = catalog?.agentHostCatalog.get(id);
+      if (unified === null || (unified && (unified.archived || !pathsEqual(unified.cwd, cwd)))) continue;
+      const meta = overrides[id];
+      const cached = catalog?.byId.get(id);
+      if (cached) {
+        const activity = meta?.activeAt ?? 0;
+        if (cached.kind !== "subagent" && activity > cached.updatedAt && pathsEqual(cached.cwd, cwd)) {
+          const entry = { ...cached, updatedAt: activity };
+          if (alreadyHuman?.has(id)) alreadyHuman.set(id, entry);
+          else newLiveRows.push(entry);
+        }
+        continue;
+      }
+      if (catalog?.indexedIds.has(id) && meta?.sentAt === undefined) continue;
+      if (!(session.hasHistory || session.userMessageCount > 0 || meta?.sentAt !== undefined || meta?.promptHandoff)) continue;
+      if (session.provider === "deepseek" && !this.deepseekSessionHasPrompt(id, overrides)) continue;
+      const entry = this.liveSessionEntry(session, id, cwd, overrides);
+      newLiveRows.push({ ...entry, updatedAt: Math.max(entry.updatedAt, meta?.activeAt ?? 0) });
+    }
+    for (const entry of this.recentSends?.values() ?? []) {
+      const provider = entry.provider ?? "grok";
+      const unified = catalog?.agentHostCatalog.get(entry.id);
+      if (unified === null || (unified && (unified.archived || !pathsEqual(unified.cwd, entry.cwd)))) continue;
+      if (authorizedKeys.has(normalizeFsPath(entry.cwd)) && (provider === "grok" || providers.includes(provider))
+        && withinHistoryHorizon(entry.updatedAt, now) && entry.kind !== "subagent"
+        && entry.updatedAt > (catalog?.byId.get(entry.id)?.updatedAt ?? 0)) {
+        newLiveRows.push(entry);
+      }
+    }
+    return newLiveRows;
+  }
+
+  private recentDisplayRow(entry: SessionListEntry, overrides: SessionMetaOverrides): SessionListEntry {
+    const meta = overrides[entry.id];
+    const customName = meta?.customName?.trim() || undefined;
+    const titled = this.withLiveSessionTitle(entry, overrides);
+    const displayName = customName ?? (entry.customName && titled.displayName === entry.displayName
+      ? fallbackName(entry.rawSummary || meta?.autoName || "", entry.updatedAt)
+      : titled.displayName);
+    return { ...titled, customName, displayName, pinnedAt: meta?.pinnedAt };
+  }
+
+  private async searchRecentSessions(
+    request: Extract<WebviewMsg, { type: "searchRecentSessions" }>, clientId?: string,
+  ): Promise<void> {
+    const query = request.query.trim().toLowerCase();
+    const searches = this.recentSearches ??= new Map();
+    const token = Symbol();
+    searches.set(clientId, token);
+    const current = () => searches.get(clientId) === token && !this.recentHistoryStopped
+      && (clientId === undefined || (this.remoteClients.cwdIfPresent(clientId) !== undefined && this.remoteClients.isCurrent(clientId)));
+    try {
+      await yieldToHost();
+      if (!current()) return;
+      const { authorized, repoLabels, projectByCwd, roots, epoch } = await this.withBackgroundHistoryScope(() => {
+        const projectByCwd = new Map<string, string>();
+        const authorized = this.authorizedSessionCwds(projectByCwd);
+        const repoLabels = new Map<string, string>();
+        for (const repo of this.railCatalogRows ?? []) {
+          repoLabels.set(normalizeFsPath(repo.cwd), repo.label);
+        }
+        return { authorized, repoLabels, projectByCwd, roots: this.backgroundHistoryGitRoots!, epoch: this.authEpoch };
+      });
+      if (!current()) return;
+      const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+      const cache = this.automatedSessionCache ??= new Map<string, boolean>();
+      const catalog = this.recentCatalog?.grokHome === resolveGrokHome(process.env) ? this.recentCatalog : undefined;
+      const now = Date.now();
+      const authorizedKeys = new Set(authorized.map(normalizeFsPath));
+      const providers = this.recentHistoryProviders();
+      const liveRows = this.recentLiveRows(authorizedKeys, providers, catalog, overrides, now);
+      const promoted = new Map<string, SessionListEntry>();
+      for (const entry of liveRows) {
+        if (entry.updatedAt > (promoted.get(entry.id)?.updatedAt ?? -1)) promoted.set(entry.id, entry);
+      }
+      const matches: SessionListEntry[] = [];
+      let deadline = performance.now() + 2;
+      for (const rows of [catalog?.ordered ?? [], promoted.values()]) {
+        for (const candidate of rows) {
+          if (performance.now() >= deadline) {
+            await yieldToHost();
+            if (!current() || epoch !== this.authEpoch) return;
+            deadline = performance.now() + 2;
+          }
+          const { id } = candidate;
+          const entry = promoted.get(id) ?? candidate;
+          promoted.delete(id);
+          const cwdKey = normalizeFsPath(entry.cwd);
+          const provider = entry.provider ?? "grok";
+          if (!authorizedKeys.has(cwdKey) || (provider !== "grok" && !providers.includes(provider))
+            || entry.kind === "subagent" || !withinHistoryHorizon(entry.updatedAt, now)
+            || entry.automated || cache.get(id) === true || this.recentRemovedIds?.has(id)
+            || isRoutineRun(overrides[id])) continue;
+          const row = this.recentDisplayRow(entry, overrides);
+          const owner = projectByCwd.get(cwdKey) || entry.projectCwd;
+          const projectCwd = owner && authorizedKeys.has(normalizeFsPath(owner)) ? owner : undefined;
+          const project = projectCwd || entry.cwd;
+          const label = repoLabels.get(normalizeFsPath(project)) || project.split(/[\\/]+/).filter(Boolean).at(-1) || "Repository";
+          if ((row.displayName || "Untitled").toLowerCase().includes(query) || label.toLowerCase().includes(query)) {
+            row.projectCwd = projectCwd;
+            matches.push(row);
+          }
+        }
+      }
+      matches.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+      let entries: SessionListEntry[] = [];
+      const send = (done: boolean) => this.inBackgroundHistoryScope(roots, () => {
+        const dots = Object.fromEntries(entries.map((row) => [row.id, this.dotForId(row.id, overrides)]));
+        const result: HostMsg = { type: "recentSessionSearch", requestId: request.requestId, entries, dots, done };
+        if (clientId !== undefined) this.sendRemoteClient(clientId, result);
+        else this.postLocal(result);
+        entries = [];
+      });
+      for (const row of matches) {
+        if (performance.now() >= deadline) {
+          await yieldToHost();
+          deadline = performance.now() + 2;
+        }
+        if (!current() || epoch !== this.authEpoch) return;
+        if ((row.provider === "codex" || row.provider === "claude") && !cache.has(row.id)) {
+          const automated = await recentAutomationMarker(row.provider, row.cwd, row.id, catalog?.codexRollouts.get(row.id));
+          if (automated !== undefined) cache.set(row.id, automated);
+          if (!current() || epoch !== this.authEpoch) return;
+        }
+        if (cache.get(row.id) || this.recentRemovedIds?.has(row.id)) continue;
+        this.annotateWorktreeLabels([row], overrides, "");
+        entries.push(row);
+        if (entries.length === GrokSidebar.RECENT_LIMIT) send(false);
+      }
+      if (current() && epoch === this.authEpoch) send(true);
+    } finally {
+      if (searches.get(clientId) === token) searches.delete(clientId);
+    }
   }
 
   /** Rows Recent sends; the renderers show up to this many. */
@@ -11535,9 +11663,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private *scanHumanRecentRows(
     rows: SessionListEntry[], overrides: SessionMetaOverrides, now: number, limit: number,
+    rollouts?: ReadonlyMap<string, string | undefined>,
   ): Generator<void, SessionListEntry[]> {
     const cache = this.automatedSessionCache ??= new Map();
-    let rollouts: Map<string, string> | undefined;
     const entries: SessionListEntry[] = [];
     for (const entry of rows) {
       if (entries.length >= limit) break;
@@ -15280,6 +15408,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async onAdmittedMessage(msg: WebviewMsg, origin: MsgOrigin, clientId?: string, tab?: EditorChatTab): Promise<void> {
+    if (msg.type === "searchRecentSessions") {
+      const request = parseRecentSessionSearch(msg);
+      if (request && !tab && (origin === "remote" || this.host.canSwitchWorkspaceFolder)) {
+        await this.searchRecentSessions(request, clientId);
+      }
+      return;
+    }
     if (origin === "local" && !tab && serializesRemoteSessionTransition(msg.type)) this.projectAdds?.delete("desktop");
     if (msg.type === "addProjectFolder" || msg.type === "createProject" || msg.type === "cloneProject") {
       await this.handleProjectAdd(msg, origin, clientId, tab);
@@ -23660,6 +23795,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // turn baselines. It is a host-VERSION fact, and the only client that
         // can disagree with its host about it is a remote (see protocol.ts).
         turnDiffBaselines: true,
+        recentSessionSearch: true,
         // OPT-IN: desktop only. View all / proposed diffs open the in-app
         // overlay instead of a host editor or bare window. Remotes never
         // receive this (DESK_ONLY_CAPABILITIES).
@@ -24109,7 +24245,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   ): void {
     if (clientIds.length === 0) return;
     const authorized = this.authorizedSessionCwds();
-    const remoteMessage = this.messageForRemote(message);
+    const remoteMessage = this.messageForRemote(message, authorized);
     if (message.type === "repoSessions" && remoteMessage.type === "repoSessions"
       && remoteMessage.entries.length !== message.entries.length) {
       const removed = message.entries.length - remoteMessage.entries.length;
@@ -24136,11 +24272,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  list lives with the rest of the remote policy (DESK_ONLY_CAPABILITIES) so
    *  adding a capability has one obvious place to check, and so the stripping
    *  is testable without standing up a sidebar. */
-  private messageForRemote(message: HostMsg): HostMsg {
+  private messageForRemote(message: HostMsg, authorized?: string[]): HostMsg {
+    if (message.type === "recentSessionSearch") {
+      const cwds = authorized ?? this.authorizedSessionCwds();
+      const entries = filterEntriesByAuthorizedCwd(message.entries, cwds, pathsEqual)
+        .filter((entry) => !entry.projectCwd || cwdIsAuthorized(entry.projectCwd, cwds, pathsEqual));
+      const dots = Object.fromEntries(entries.map(({ id }) => [id, message.dots[id]]));
+      return { ...message, entries, dots };
+    }
     if (message.type === "repoSessions") {
       return repoSessionsMessageForRemote(
         message,
-        this.authorizedSessionCwds(),
+        authorized ?? this.authorizedSessionCwds(),
         pathsEqual,
       );
     }
@@ -26900,7 +27043,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * **VS Code**: the full historical catalog (history can span any discovered
    * checkout under grok home). That is the v3.1.0 behaviour and must not regress.
    */
-  private localTrustedSessionCwds(overrides: SessionMetaOverrides): string[] {
+  private localTrustedSessionCwds(overrides: SessionMetaOverrides, projectByCwd?: Map<string, string>): string[] {
     const out: string[] = [];
     const seen = new Set<string>();
     const add = (cwd: string | undefined) => {
@@ -26910,10 +27053,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       seen.add(key);
       out.push(cwd);
     };
-    if (this.host.canSwitchWorkspaceFolder) {
-      for (const repoCwd of this.openWorkspaceFolders()) {
-        for (const c of this.sessionCwdsForRepo(repoCwd, overrides)) add(c);
+    const addRepo = (repoCwd: string) => {
+      for (const cwd of this.sessionCwdsForRepo(repoCwd, overrides)) {
+        add(cwd);
+        if (projectByCwd && cwd !== repoCwd) {
+          const key = normalizeFsPath(cwd);
+          if (!projectByCwd.has(key)) projectByCwd.set(key, repoCwd);
+        }
       }
+    };
+    if (this.host.canSwitchWorkspaceFolder) {
+      for (const repoCwd of this.openWorkspaceFolders()) addRepo(repoCwd);
       // Active root as a backstop if the folders list is empty mid-init.
       add(this.workspaceRoot());
       return out;
@@ -26921,9 +27071,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // VS Code: full historical catalog.
     add(this.workspaceRoot());
     if (this.selectedRepoCwd) add(this.selectedRepoCwd);
-    for (const repo of this.repoCatalog()) {
-      for (const c of this.sessionCwdsForRepo(repo.cwd, overrides)) add(c);
-    }
+    for (const repo of this.repoCatalog()) addRepo(repo.cwd);
     return out;
   }
 
@@ -27471,7 +27619,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // An explicit, authorized destination can leave a stale binding. Messages
       // acting on the existing conversation (send/cancel/etc.) still require it.
       const resumesAuthorizedCwd = m.type === "resumeSession" && !!m.cwd;
-      if (m.type !== "selectRepo" && m.type !== "listRepoSessions" && m.type !== "toggleModelPin" && !resumesAuthorizedCwd) {
+      if (m.type !== "selectRepo" && m.type !== "listRepoSessions" && m.type !== "searchRecentSessions"
+        && m.type !== "toggleModelPin" && !resumesAuthorizedCwd) {
         const active = this.remoteClients.active(clientId);
         const boundCwd = active
           ? this.sessionCwd(active)

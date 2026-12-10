@@ -533,6 +533,11 @@ posted.
   rather than once per project, and is never offered controls it would drop: cross-project
   *Clear all history* and *Archive project* are both withheld until the host proves itself
 - A phone shows the Projects tree and New session until the host supplies `recentSessions`, even with Recent saved. An empty frame enables the switch.
+- Chat rail search covers focus and dismissal, the Projects tree, old-host
+  local filtering, debounce, and stale replies in `projects-rail.dom.test.ts`.
+  `recent-strict.test.ts` checks matches past 50, current names and project
+  labels, scope revocation, and lazy automation reads. `remote-frames.test.ts`
+  and `remote-policy.test.ts` exercise the request and remote row boundary.
 - **Ordering is by the newest conversation**, not the catalog's `updatedAt` — that is the
   session directory's mtime, which *clearing a project touches*, so the emptied project
   used to jump to the top. Ties break on the name for the same reason

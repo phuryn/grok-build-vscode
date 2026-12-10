@@ -121,6 +121,10 @@ export function* scanCodexRolloutPaths(
 export function codexOriginator(file: string, io: MarkerFs = defaultMarkerFs): string | undefined {
   let head: string;
   try { head = io.readHead(file, HEAD_BYTES); } catch { return undefined; }
+  return codexOriginatorFromHead(head);
+}
+
+function codexOriginatorFromHead(head: string): string | undefined {
   const meta = firstLines(head, 1)[0] as { type?: unknown; payload?: { originator?: unknown } } | undefined;
   const originator = meta?.type === "session_meta" ? meta.payload?.originator : undefined;
   return typeof originator === "string" ? originator : undefined;
@@ -142,13 +146,50 @@ export function claudeEntrypoint(
   io: MarkerFs = defaultMarkerFs,
 ): string | undefined {
   let head: string;
-  try { head = io.readHead(path.join(configDir, "projects", claudeProjectDirName(cwd), `${id}.jsonl`), HEAD_BYTES); }
+  try { head = io.readHead(claudeTranscriptPath(configDir, cwd, id), HEAD_BYTES); }
   catch { return undefined; }
+  return claudeEntrypointFromHead(head);
+}
+
+function claudeTranscriptPath(configDir: string, cwd: string, id: string): string {
+  return path.join(configDir, "projects", claudeProjectDirName(cwd), `${id}.jsonl`);
+}
+
+function claudeEntrypointFromHead(head: string): string | undefined {
   for (const record of firstLines(head, 20)) {
     const entrypoint = (record as { entrypoint?: unknown } | null)?.entrypoint;
     if (typeof entrypoint === "string") return entrypoint;
   }
   return undefined;
+}
+
+async function readMarkerHead(file: string): Promise<string | undefined> {
+  try {
+    const handle = await fs.promises.open(file, "r");
+    try {
+      const buffer = Buffer.alloc(HEAD_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, HEAD_BYTES, 0);
+      return buffer.toString("utf8", 0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/** Search asks only about matching candidates, and yields during transcript I/O. */
+export async function recentAutomationMarker(
+  provider: string | undefined, cwd: string, id: string, codexRollout: string | undefined,
+): Promise<boolean | undefined> {
+  const file = provider === "claude" ? claudeTranscriptPath(claudeConfigDir(), cwd, id)
+    : provider === "codex" ? codexRollout : undefined;
+  if (!file) return undefined;
+  const head = await readMarkerHead(file);
+  if (head === undefined) return undefined;
+  const marker = provider === "claude" ? claudeEntrypointFromHead(head) : codexOriginatorFromHead(head);
+  if (marker === undefined) return undefined;
+  return marker === (provider === "claude" ? AUTOMATED_CLAUDE_ENTRYPOINT : AUTOMATED_CODEX_ORIGINATOR);
 }
 
 export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {

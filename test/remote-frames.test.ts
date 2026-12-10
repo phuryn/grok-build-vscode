@@ -26,6 +26,16 @@ import {
 } from "../src/remote-frames";
 
 describe("uplink frame builders", () => {
+  it("only admits a bounded Recent search query and its correlation id", () => {
+    const wrap = (msg: unknown) => JSON.stringify({ t: "msg", clientId: "phone", msg });
+    const msg = { type: "searchRecentSessions", query: "scheduler", requestId: 1 };
+    expect(parseRelayFrame(wrap({ ...msg, cwd: "/foreign", limit: 5000 })))
+      .toEqual({ t: "msg", clientId: "phone", msg });
+    for (const fields of [{ requestId: -1 }, { requestId: 1.5 }, { requestId: "1" },
+      { query: "  " }, { query: false }, { query: "a".repeat(513) }]) {
+      expect(parseRelayFrame(wrap({ ...msg, ...fields }))).toBeNull();
+    }
+  });
   it("admits only correlated worktree requests and literal removal confirmation", () => {
     const wrap = (msg: unknown) => JSON.stringify({ t: "msg", clientId: "phone", msg });
     const list = { type: "listManagedWorktrees", requestId: 1 };
