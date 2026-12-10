@@ -11170,8 +11170,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const filtered = filterEntriesByAuthorizedCwd(entries, authorized, pathsEqual).map((entry) => ({ ...entry }));
     this.annotateWorktreeLabels(filtered, overrides, "");
     filtered.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
+    const now = Date.now();
+    const recentPins = filtered.filter((entry) => isRecentConversation(overrides[entry.id], now));
+    const humanPins = new Set(this.humanRecentRows(recentPins, now, recentPins.length).map((entry) => entry.id));
+    this.annotateRailProjects(filtered, overrides, authorized);
     const dots: Record<string, Dot> = {};
-    for (const e of filtered) dots[e.id] = this.dotForId(e.id);
+    for (const e of filtered) {
+      e.recentEligible = humanPins.has(e.id);
+      dots[e.id] = this.dotForId(e.id);
+    }
     return { entries: filtered, dots };
   }
 
@@ -11185,54 +11192,96 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * folder this host may list, including folders that are not projects -- minus
    * anything automation started, newest first, inside the history horizon.
    *
-   * Built from our own record (`grok.sessionMeta`), so a CLI history full of
-   * benchmark or `codex exec` runs adds nothing to it. Each candidate's folder
-   * is listed through `buildSessionsList`, so the rows are the same rows a
-   * project's list shows (titles, providers, live conversations, the horizon).
-   * Before `providerCwd` (stamped at every session start since 2026-08-13) a
-   * conversation names no folder; those predate the horizon anyway.
+   * Resolve the ids in our own record directly. Project pages also list
+   * terminal history, so a page can bury an eligible id behind unrelated rows.
    */
   private buildRecentSessions(): { entries: SessionListEntry[]; dots: Record<string, Dot> } {
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const now = Date.now();
     const authorized = this.authorizedSessionCwds();
-    const wanted = new Set<string>();
-    const folders = new Map<string, string>();
+    const byPath = new Map(authorized.map((cwd) => [normalizeFsPath(cwd), cwd]));
+    const live = new Map([...(this.pool ?? [])].filter((s) => s.activeSessionId).map((s) => [s.activeSessionId!, s]));
+    let providers: AcpProvider[] | undefined;
+    const groups = new Map<AcpProvider, Map<string, Set<string>>>();
+
     for (const [id, meta] of Object.entries(overrides)) {
       if (!isRecentConversation(meta, now)) continue;
-      // Our own last word on it must be inside the horizon too, before any
-      // folder is listed: this runs with every history refresh, and most
-      // conversations ever sent in are months old. (One with no time of ours
-      // predates these stamps, 2026-08, so it is older than the horizon.)
       const ours = Math.max(meta.sentAt ?? 0, meta.activeAt ?? 0, meta.openedAt ?? 0);
-      if (!(ours > 0) || ours < now - HISTORY_HORIZON_MS) continue;
-      const where = meta.providerCwd;
-      if (!where || !authorizedListCwd(where, authorized, pathsEqual)) continue;
-      wanted.add(id);
-      folders.set(normalizeFsPath(where), where);
+      if (!(ours > 0) || !withinHistoryHorizon(ours, now)) continue;
+      const session = live.get(id);
+      const cwd = byPath.get(normalizeFsPath((session && this.sessionCwd(session)) || meta.providerCwd || ""));
+      if (!cwd) continue;
+      const provider = session?.provider ?? meta.provider ?? "grok";
+      if (provider !== "grok" && !session) {
+        providers ??= this.connectedProviders();
+        if (!(providers.includes(provider) || (provider === "agy" && this.hasProviderConsent("agy")))) continue;
+      }
+      const folders = groups.get(provider) ?? new Map<string, Set<string>>();
+      const ids = folders.get(cwd) ?? new Set<string>();
+      ids.add(id);
+      folders.set(cwd, ids);
+      groups.set(provider, folders);
     }
-    for (const session of this.pool ?? []) {
-      const id = session.activeSessionId;
-      if (id && isRecentConversation(overrides[id], now)) {
-        const where = this.sessionCwd(session);
-        if (where && authorizedListCwd(where, authorized, pathsEqual)) {
-          wanted.add(id);
-          folders.set(normalizeFsPath(where), where);
+
+    const byId = new Map<string, SessionListEntry>();
+    const grokHome = resolveGrokHome(process.env);
+    const disk = { fs: defaultFs, grokHome, log: (m: string) => this.host.appendLine(m) };
+    const unified = new Map<string, Exclude<ReturnType<typeof readAgentHostSession>, undefined>>();
+    const mtimeById = new Map<string, number>();
+    const cwdById = new Map<string, string>();
+    for (const [provider, folders] of groups) {
+      const cache = provider === "grok" ? undefined : this.adapterHistory(provider)?.cache;
+      for (const [cwd, ids] of folders) {
+        if (provider === "grok") {
+          const legacy: string[] = [];
+          for (const id of ids) {
+            const info = readAgentHostSession(disk, id);
+            if (info === undefined) legacy.push(id);
+            else unified.set(id, info);
+            if (info && !info.archived && pathsEqual(info.cwd, cwd)) {
+              mtimeById.set(id, info.updatedAt);
+              cwdById.set(id, cwd);
+            }
+          }
+          for (const e of legacy.length ? indexLegacySessions({ ...disk, cwd }, legacy) : []) {
+            mtimeById.set(e.id, e.mtimeMs);
+            cwdById.set(e.id, cwd);
+          }
+        } else {
+          const rows = cache?.get(projectProviderKey(cwd));
+          if (!rows) this.scheduleAdapterHistoryRefresh(provider, cwd);
+          for (const entry of rows ?? []) {
+            if (ids.has(entry.id) && pathsEqual(entry.cwd, cwd)) {
+              byId.set(entry.id, this.withLiveSessionTitle(entry, overrides));
+            }
+          }
         }
       }
     }
-    const byId = new Map<string, SessionListEntry>();
-    for (const cwd of folders.values()) {
-      for (const entry of this.buildSessionsList(cwd, { offset: 0, limit: SESSION_PAGE_SIZE }, null).entries) {
-        if (wanted.has(entry.id) && !byId.has(entry.id)) byId.set(entry.id, entry);
+    const diskIds = [...cwdById.keys()].filter((id) => withinHistoryHorizon(mtimeById.get(id), now));
+    for (const entry of this.readEntriesCachedMulti(diskIds, mtimeById, cwdById, overrides, grokHome, disk.log, unified)) {
+      byId.set(entry.id, entry);
+    }
+    for (const [provider, folders] of groups) {
+      for (const [cwd, ids] of folders) {
+        for (const id of ids) {
+          if (byId.has(id) || unified.has(id) || cwdById.has(id)) continue;
+          const session = live.get(id);
+          const meta = overrides[id];
+          if (session && (provider !== "deepseek" || this.deepseekSessionHasPrompt(id, overrides))) {
+            byId.set(id, this.liveSessionEntry(session, id, cwd, overrides));
+          } else if (meta.promptHandoff && meta.sentAt === undefined) {
+            byId.set(id, adapterListEntry({ sessionId: id, cwd }, overrides, provider));
+          }
+        }
       }
     }
-    const ordered = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-    const entries: SessionListEntry[] = [];
-    for (const entry of ordered) {
-      if (entries.length >= GrokSidebar.RECENT_LIMIT) break;
-      if (!this.isAutomatedSession(entry, now)) entries.push(entry);
-    }
+
+    const ordered = [...byId.values()].filter((entry) => entry.kind !== "subagent" && withinHistoryHorizon(entry.updatedAt, now))
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    const entries = this.humanRecentRows(ordered, now, GrokSidebar.RECENT_LIMIT).map((entry) => ({ ...entry }));
+    this.annotateWorktreeLabels(entries, overrides, "");
+    this.annotateRailProjects(entries, overrides, authorized);
     // A conversation in a folder that is not a project offers to add it
     // (Recent's "Add to Projects"). VS Code only: elsewhere every folder a
     // conversation can run in is already one.
@@ -11242,9 +11291,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const rows = this.localRepoCatalogEntries();
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
-        const meta = overrides[entry.id];
-        const home = meta?.managedWorktreeProject
-          || (meta?.worktreePath && meta.sourceGitRoot ? meta.sourceGitRoot : entry.cwd);
+        const home = entry.projectCwd || entry.worktreeInfo?.projectPath || entry.cwd;
         const row = rows.find((r) => pathsEqual(r.cwd, home));
         if (!row || chosen.has(normalizeRepoPath(row.cwd))) continue;
         addable.add(normalizeRepoPath(row.cwd));
@@ -11258,23 +11305,42 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   /** Rows Recent sends; the renderers show up to this many. */
-  private static readonly RECENT_LIMIT = 10;
+  private static readonly RECENT_LIMIT = 50;
 
-  private isAutomatedSession(entry: SessionListEntry, now: number): boolean {
-    if (entry.automated) return true;
-    const cache = this.automatedSessionCache ??= new Map();
-    const known = cache.get(entry.id);
-    if (known !== undefined) return known;
-    let automated = false;
-    if (entry.provider === "codex") {
-      const days = Math.ceil(HISTORY_HORIZON_MS / (24 * 60 * 60 * 1000));
-      const originator = codexOriginators(resolveCodexHome(process.env), new Set([entry.id]), now, days).get(entry.id);
-      automated = originator === AUTOMATED_CODEX_ORIGINATOR;
-    } else if (entry.provider === "claude") {
-      automated = claudeEntrypoint(claudeConfigDir(process.env), entry.cwd, entry.id) === AUTOMATED_CLAUDE_ENTRYPOINT;
+  private annotateRailProjects(entries: SessionListEntry[], overrides: SessionMetaOverrides, authorized: string[]): void {
+    const owners = new Map<string, string | undefined>();
+    for (const entry of entries) {
+      const home = entry.worktreeInfo?.projectPath;
+      if (!home || pathsEqual(home, entry.cwd)) continue;
+      const key = normalizeFsPath(entry.cwd);
+      if (!owners.has(key)) {
+        const owner = authorizedListCwd(home, authorized, pathsEqual) ?? this.repoOwningSessionCwd(entry.cwd, overrides);
+        owners.set(key, owner && authorizedListCwd(owner, authorized, pathsEqual));
+      }
+      entry.projectCwd = owners.get(key);
     }
-    cache.set(entry.id, automated);
-    return automated;
+  }
+
+  private humanRecentRows(rows: SessionListEntry[], now: number, limit: number): SessionListEntry[] {
+    const cache = this.automatedSessionCache ??= new Map();
+    const codexIds = new Set(rows.filter((e) => e.provider === "codex" && !cache.has(e.id)).map((e) => e.id));
+    if (codexIds.size) {
+      const days = Math.ceil(HISTORY_HORIZON_MS / (24 * 60 * 60 * 1000));
+      const origins = codexOriginators(resolveCodexHome(process.env), codexIds, now, days);
+      for (const id of codexIds) cache.set(id, origins.get(id) === AUTOMATED_CODEX_ORIGINATOR);
+    }
+    const entries: SessionListEntry[] = [];
+    for (const entry of rows) {
+      if (entries.length >= limit) break;
+      if (entry.automated || cache.get(entry.id) === true) continue;
+      if (entry.provider === "claude" && !cache.has(entry.id)) {
+        const origin = claudeEntrypoint(claudeConfigDir(process.env), entry.cwd, entry.id);
+        cache.set(entry.id, origin === AUTOMATED_CLAUDE_ENTRYPOINT);
+        if (origin === AUTOMATED_CLAUDE_ENTRYPOINT) continue;
+      }
+      entries.push(entry);
+    }
+    return entries;
   }
 
   private postRecentSessions(): void {

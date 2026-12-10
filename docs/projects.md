@@ -160,14 +160,18 @@ point of it.
 
 ## Recent
 
-**Recent**, above the projects in the rail, is the short way back to what you
-were doing: the conversations you sent a message in through AFK Pilot (from VS
-Code, the desktop app or your phone), plus the ones you opened here in the last
-three days, newest first. It spans every folder, including a folder that is not
-one of your projects. A conversation that only exists in an agent's own history
-is not in it, and neither is one an automated run started: a headless Grok run,
-`codex exec`, a Claude Code SDK script, or a routine. The host builds the list
-(`buildRecentSessions`) from its own record of what you sent and opened.
+Use **Recent** for a flat list of chats across folders and **Projects** to
+browse the project tree, including archived projects and terminal history.
+Both tabs are below the search box. Phones start in Recent. Wide screens and
+VS Code start in Projects. Your last choice is remembered on the device.
+
+Recent shows up to 50 chats active in the last 30 days, newest first. It
+includes chats you sent a message in through AFK Pilot and chats you opened
+here in the last three days. Automation runs stay out of Recent. Eligible
+pinned chats stay at the top. Each row shows the project's icon and colour
+or a folder glyph, its name, the time since the chat's last activity, and
+the agent's status. Worktree chats show their parent project. The search box
+filters the visible tab.
 
 ## Removing a project
 

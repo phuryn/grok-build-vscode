@@ -1,6 +1,7 @@
 (function () {
   if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
-  const { l10n, l10nHostDialog, formatWorktreeTooltip } = globalThis.GrokWebviewHelpers;
+  const { l10n, l10nHostDialog, formatWorktreeTooltip, railProjectCwd, recentRailGroups,
+    paintRailTabs, appendRecentRailRow } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
   const editorChat = document.body.dataset.editorChat === "true";
   const canTrackLocalChatFocus = document.body.dataset.localChatFocus === "true";
@@ -878,8 +879,7 @@
     // pushes it; the client never has to ask, and an older host simply never
     // sends it, leaving the group absent rather than empty.
     pinnedSessions: [],
-    // The host's own Recent (`recentSessions`): null until a host that builds
-    // one says so, and then the rail shows exactly it. See railRecentRows.
+    // Recent comes from the host's own record.
     recentSessions: null,
     // Capability latch: the host announces per-session pinning by sending the
     // frame at all — even empty. Without this the pin renders against a host
@@ -924,8 +924,8 @@
     railLiveRepoKey: "",
     railExpanded: {},
     // Collapsible group headers (PINNED is never collapsible). Defaults:
-    // Recent + Projects open; Archived folded away. Persisted in saveRailShape.
-    railGroupCollapsed: { recent: true, projects: false, archived: true },
+    // Projects open, Archived folded away. Persisted in saveRailShape.
+    railGroupCollapsed: { projects: false, archived: true },
     // Compatibility alias for older railShape writes — mirrored from
     // railGroupCollapsed.archived on load/save.
     railArchiveOpen: false,
@@ -7016,9 +7016,12 @@
 
   const RAIL_PREVIEW = 3;      // rows per list before "Show more"
   const RAIL_EXPANDED = 20;    // rows after it — the rail is a jump list, not history
-  const RAIL_RECENT_EXPANDED = 10; // RECENT is a shorter cross-project shortcut list
-  // Synthetic expand key for the RECENT group.
-  const RAIL_RECENT_KEY = "__recent__";
+  const RAIL_VIEW_KEY = "grok.railView";
+  let railView = window.innerWidth < 900 ? "recent" : "projects";
+  try {
+    const saved = window.localStorage.getItem(RAIL_VIEW_KEY);
+    if (saved === "recent" || saved === "projects") railView = saved;
+  } catch (_) { /* storage unavailable */ }
 
   // A project nobody has touched in a month is not one you are choosing between
   // today, so it drops to Archived on its own — the list stays a list of what you
@@ -7578,7 +7581,7 @@
   }
 
   function defaultRailGroupCollapsed() {
-    return { recent: true, projects: false, archived: true };
+    return { projects: false, archived: true };
   }
 
   function loadRailShape() {
@@ -7628,7 +7631,7 @@
   function railGroupIsCollapsed(name) {
     const groups = state.railGroupCollapsed || defaultRailGroupCollapsed();
     if (typeof groups[name] === "boolean") return groups[name];
-    // Archived defaults folded; Recent / Projects default open.
+    // Archived defaults folded and Projects defaults open.
     return name === "archived";
   }
 
@@ -8904,59 +8907,61 @@
 
     root.innerHTML = "";
     syncGearPlacement();
+    paintRailTabs(root, railView, (view) => {
+      if (view === railView) return;
+      railView = view;
+      storeRemotePref(RAIL_VIEW_KEY, view);
+      root.scrollTop = 0;
+      renderRail();
+    }, root === panel);
     const q = railFilterText();
     let shownAnything = false;
 
-    // Four groups: PINNED (always open) → RECENT → PROJECTS → PROJECT ARCHIVE.
-    // Labels are title-case in the DOM; CSS text-transform: uppercase paints them.
-    // PINNED is not collapsible — that is what pinning means.
-    // PROJECT ARCHIVE only mounts when ≥1 project qualifies (put-away or age-quiet);
-    // an empty section is deliberately omitted rather than an always-on empty state.
-    const pinned = uniqueSessionRows(pinnedRows()).filter(
-      (s) => railMatches(s.displayName) || railMatches(railRepoLabelFor(s.cwd)),
-    );
+    const recentView = railView === "recent";
+    const pins = uniqueSessionRows(pinnedRows());
+    const groups = recentView ? recentRailGroups(state.recentSessions, pins,
+      (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s)))) : null;
+    const pinned = groups?.pinned ?? pins.filter(
+      (s) => railMatches(s.displayName) || railMatches(railRepoLabelFor(s.cwd)));
     if (pinned.length) {
       root.appendChild(railStaticGroupHead(l10n("Pinned")));
       const pinList = document.createElement("div");
-      pinList.className = "rail-list rail-pinned";
+      pinList.className = "rail-list rail-pinned" + (recentView ? " rail-recent-pinned" : "");
       for (const s of pinned) {
-        pinList.appendChild(renderRailSessionRow(s, { cwd: s.cwd, available: true }, { showRepo: true }));
+        const cwd = recentView ? recentProjectCwd(s) : s.cwd;
+        pinList.appendChild(renderRailSessionRow(s, { cwd, available: true }, { showRepo: true, recent: recentView }));
       }
       root.appendChild(pinList);
       shownAnything = true;
     }
 
-    // RECENT: most recent across every loaded project, including pinned rows.
-    // Duplication with PINNED / PROJECTS is intentional — a shortcut, not a
-    // partition. Dedupe is PER GROUP only (owner, 2026-08-13): a cross-group
-    // claim made a session vanish from under its project while Recent held it.
-    const recentAll = railRecentRows().filter(
-      (s) => railMatches(s.displayName) || railMatches(railRepoLabelFor(s.cwd)),
-    );
-    if (recentAll.length) {
-      const forcedOpen = !!q;
-      const open = forcedOpen || !railGroupIsCollapsed("recent");
-      root.appendChild(railCollapsibleGroupHead({
-        title: l10n("Recent"),
-        group: "recent",
-        open,
-        forcedOpenBySearch: forcedOpen,
-        openTitle: l10n("Hide recent conversations"),
-        closedTitle: l10n("Show recent conversations"),
-        searchTitle: l10n("Open while your search matches a conversation"),
-      }));
-      if (open) {
-        const list = document.createElement("div");
-        list.className = "rail-list rail-recent";
-        appendRailSessionSlice(list, recentAll, RAIL_RECENT_KEY, (s) =>
-          renderRailSessionRow(s, { cwd: s.cwd, available: true }, { showRepo: true }),
-          RAIL_RECENT_EXPANDED,
-        );
-        root.appendChild(list);
+    if (groups) {
+      const list = document.createElement("div");
+      list.className = "rail-list rail-recent";
+      for (const s of groups.recent) {
+        list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
       }
-      shownAnything = true;
+      root.appendChild(list);
+      if (!shownAnything && !groups.recent.length && q) root.appendChild(railNote(l10n("No matches.")));
+      const note = railNote(l10n("Chats started in a terminal are under Projects."));
+      note.classList.add("rail-recent-note");
+      root.appendChild(note);
+    } else {
+      renderProjectTree(root, q, shownAnything);
     }
 
+    finishRailRender(root, openMenuKey);
+  }
+
+  function recentProjectCwd(row) {
+    const cwd = railProjectCwd(row);
+    if (cwd !== row.cwd || (!row.managedWorktree && !row.worktreeLabel)) return cwd;
+    // Older remote hosts supplied the branch marker without the project path.
+    // A project preview can still tell us which project contains the row.
+    return state.repos.find((repo) => railKnownRows(repo)?.entries.some((entry) => entry.id === row.id))?.cwd || cwd;
+  }
+
+  function renderProjectTree(root, q, shownAnything) {
     // While filtering, a project earns its place either by its own name (then it
     // shows all its rows) or by holding a matching conversation (then it shows
     // only those). Projects that do neither are dropped rather than left as empty
@@ -8969,7 +8974,7 @@
     // a rail with nothing to press -- and `!shownAnything` could not rescue it,
     // because the archive section below had already set it.
     const emptyProjects = !repos.length && !q && archivedRepos.length > 0;
-    // No project at all yet while Recent or Pinned are showing: Projects still
+    // No project at all yet while Pinned is showing: Projects still
     // says where they come from. (With nothing showing, the note below does.)
     const noProjects = !repos.length && !archivedRepos.length && !q && state.reposKnown && shownAnything;
     if (repos.length || emptyProjects || noProjects) {
@@ -9042,6 +9047,9 @@
       }
     }
 
+  }
+
+  function finishRailRender(root, openMenuKey) {
     // Re-anchor AFTER renderSessionHead: the top-right ⋯ lives in
     // #session-head-actions (key "session-head"), which fillSessionHeadActions
     // rebuilds. Searching only `root` here used to miss that button and slam
@@ -9457,37 +9465,7 @@
   }
 
   /**
-   * Most-recent conversations across every project whose preview (or selected
-   * page) has loaded, plus pinned sessions that may not be in those previews.
-   * Newest first. The final rail render assigns every id to one visible group.
-   */
-  function railRecentRows() {
-    // A host that builds Recent itself (conversations you sent in or opened,
-    // across every folder, automation left out) is the whole answer: composing
-    // one from the loaded previews would add every listed conversation back.
-    if (Array.isArray(state.recentSessions)) return state.recentSessions.slice();
-    const byId = new Map();
-    for (const repo of state.repos || []) {
-      const known = railKnownRows(repo);
-      if (!known) continue;
-      for (const s of known.entries) {
-        if (s && s.id) byId.set(s.id, s);
-      }
-    }
-    for (const s of state.pinnedSessions || []) {
-      if (!s || !s.id) continue;
-      // Prefer the pinned record when both exist (carries pinnedAt).
-      const prev = byId.get(s.id);
-      byId.set(s.id, prev ? { ...prev, ...s } : s);
-    }
-    return [...byId.values()].sort(
-      (a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)
-        || String(b.id || "").localeCompare(String(a.id || "")),
-    );
-  }
-
-  /**
-   * Preview / Show more / Show less for a flat session list (RECENT or a repo).
+   * Preview / Show more / Show less for a project's session list.
    * Labels carry no digits — three disagreeing totals stranded rows behind a
    * lying count (see the scar comment on renderRailSessions).
    */
@@ -10436,31 +10414,45 @@
       row.click();
     };
 
-    if (showProviderGlyphs()) {
-      row.appendChild(makeProviderGlyph(s.provider, state.dots[s.id], s.id));
+    let agent;
+    if (opts?.recent || showProviderGlyphs()) {
+      agent = makeProviderGlyph(s.provider, state.dots[s.id], s.id);
     } else {
       const dot = document.createElement("span");
       // Same attribute the history popover uses, so `sessionDot` patches both
       // surfaces at once without the rail subscribing to anything of its own.
       dot.setAttribute("data-session-dot", s.id);
       applySessionDot(dot, state.dots[s.id]);
-      row.appendChild(dot);
+      agent = dot;
     }
 
     const label = document.createElement("span");
     label.className = "rail-session-name";
+    let branch;
     if (s.managedWorktree || (!IS_REMOTE && s.worktreeInfo) || s.worktreeLabel) {
-      const branch = document.createElement("span");
+      branch = document.createElement("span");
       branch.className = "rail-session-branch";
       branch.innerHTML = ICON.gitBranch;
       branch.setAttribute("aria-hidden", "true");
       branch.title = wtTooltip;
-      row.appendChild(branch);
     }
     let name = sessionRowName(s);
     if (s.worktreeLabel && name.startsWith("(WT)")) name = name.slice(4).trim() || l10n("Worktree");
     label.textContent = name;
-    row.appendChild(label);
+    if (opts?.recent) {
+      const home = state.repos.find((r) => sameCwd(r.cwd, repo.cwd));
+      const mark = document.createElement("span");
+      mark.className = "rail-twisty";
+      mark.setAttribute("aria-hidden", "true");
+      mark.innerHTML = repoMarkHTML(home);
+      const color = repoColorOf(home);
+      if (color) mark.dataset.repoColor = color;
+      appendRecentRailRow(row, { mark, label, branch, project: railRepoLabelFor(repo.cwd), time: s.updatedAt, agent });
+    } else {
+      row.appendChild(agent);
+      if (branch) row.appendChild(branch);
+      row.appendChild(label);
+    }
     // The click is waiting for a load another view started (sessionOpening).
     const opening = state.railTransition;
     if (mainActive && opening && opening.kind === "resume" && opening.queued && opening.sessionId === s.id) {
@@ -10474,7 +10466,7 @@
     // In the Pinned group a row has left its project behind, so it has to say
     // which one it came from — two conversations called "Untitled" are otherwise
     // indistinguishable, and opening the wrong one moves the whole tab.
-    if (opts && opts.showRepo) {
+    if (opts?.showRepo && !opts.recent) {
       const where = document.createElement("span");
       where.className = "rail-session-repo";
       // Prefer the catalog's label: the host disambiguates repos that share a
@@ -25701,6 +25693,7 @@ ${fullText}`
       }
       case "recentSessions":
         state.recentSessions = uniqueSessionRows(Array.isArray(msg.entries) ? msg.entries : []);
+        settlePendingRename(state.recentSessions);
         state.dots = Object.assign({}, state.dots, msg.dots || {});
         renderRail();
         break;

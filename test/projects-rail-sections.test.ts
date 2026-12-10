@@ -15,6 +15,7 @@ interface Posted {
 
 interface WebviewShape {
   railShape?: {
+    view?: string;
     collapsed?: Record<string, boolean>;
     expanded?: Record<string, boolean>;
     groupCollapsed?: Record<string, boolean>;
@@ -44,6 +45,7 @@ function bootRail(seed: WebviewShape = {}) {
       <div id="rail-scroll"></div>
     </aside>
   `;
+  window.eval(read("../media/webview-helpers.js"));
   window.eval(railSrc);
   return {
     window,
@@ -138,7 +140,7 @@ describe("VS Code projects rail section parity", () => {
     });
 
     const titles = [...h.doc.querySelectorAll(".rail-head-title")].map((el) => el.textContent);
-    expect(titles).toEqual(["Pinned", "Recent", "Projects", "Project Archive"]);
+    expect(titles).toEqual(["Pinned", "Projects", "Project Archive"]);
     expect(h.doc.querySelector(".rail-pinned")?.previousElementSibling?.querySelector("button"))
       .toBeNull();
     expect([...h.doc.querySelectorAll(".rail-projects .rail-repo-label")].map((el) => el.textContent))
@@ -168,25 +170,25 @@ describe("VS Code projects rail section parity", () => {
       .toHaveLength(3);
   });
 
-  it("persists group folds, repo folds, and expanded lists across a reload", () => {
+  it("persists the selected tab, repo folds, and expanded lists across a reload", () => {
     const first = bootRail();
     loadCatalog(first);
     loadSessions(first, 7);
     (first.doc.querySelector('.rail-repo[data-cwd="/work/zeta"] .rail-more') as HTMLElement).click();
     (first.doc.querySelector('.rail-repo[data-cwd="/work/alpha"] .rail-repo-head') as HTMLElement)
       .click();
-    groupButton(first.doc, "Recent").click();
+    (first.doc.querySelector("#rail-tab-recent") as HTMLButtonElement).click();
 
     const saved = first.getStored();
     expect(saved.railShape?.expanded?.["/work/zeta"]).toBe(true);
     expect(saved.railShape?.collapsed?.["/work/alpha"]).toBe(true);
-    expect(saved.railShape?.groupCollapsed?.recent).toBe(false);
+    expect(saved.railShape?.view).toBe("recent");
 
     const restored = bootRail(saved);
     loadCatalog(restored);
     loadSessions(restored, 7);
     expect(restored.doc.querySelector(".rail-recent")).not.toBeNull();
-    groupButton(restored.doc, "Recent").click();
+    (restored.doc.querySelector("#rail-tab-projects") as HTMLButtonElement).click();
     expect(restored.doc.querySelector(".rail-recent")).toBeNull();
     expect(restored.doc.querySelector('.rail-repo[data-cwd="/work/alpha"]')?.classList)
       .toContain("collapsed");
@@ -199,7 +201,7 @@ describe("VS Code projects rail section parity", () => {
   });
 
   it("forces matching collapsed groups open while search is active", () => {
-    const h = bootRail({ railShape: { groupCollapsed: { projects: true, recent: true } } });
+    const h = bootRail({ railShape: { groupCollapsed: { projects: true } } });
     loadCatalog(h);
     loadSessions(h);
     expect(h.doc.querySelector(".rail-projects")).toBeNull();

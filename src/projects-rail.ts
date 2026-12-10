@@ -70,56 +70,6 @@ export function partitionRailRepos<T extends RailRepoRow>(
 export const RAIL_PREVIEW = 3;
 export const RAIL_EXPANDED = 20;
 
-/**
- * Cap for the cross-project RECENT list. Deliberately lower than the per-project
- * preview depth (20) — Recent is a shortcut across every project, not a second
- * history page. Owner decision; do not reuse PREVIEW_LIMIT.
- */
-export const RAIL_RECENT_CAP = 10;
-
-/** Minimal session shape the rail needs to rank and open a conversation. */
-export interface RailSessionRow {
-  id: string;
-  cwd?: string;
-  displayName?: string;
-  updatedAt?: number;
-  pinnedAt?: number;
-}
-
-/**
- * Most-recent conversations across every loaded project list, plus pinned rows
- * that may not sit in those previews. Newest first; ids unique within the
- * result. Cap defaults to {@link RAIL_RECENT_CAP}.
- *
- * The renderer assigns each returned id to one visible group at a time; this
- * helper only decides which ids qualify for RECENT and in what order.
- */
-export function collectRecentSessions(
-  lists: readonly (readonly RailSessionRow[])[],
-  pinned: readonly RailSessionRow[] = [],
-  cap: number = RAIL_RECENT_CAP,
-): RailSessionRow[] {
-  const byId = new Map<string, RailSessionRow>();
-  for (const list of lists) {
-    for (const s of list) {
-      if (s && s.id) byId.set(s.id, s);
-    }
-  }
-  for (const s of pinned) {
-    if (!s || !s.id) continue;
-    // Prefer the pinned record when both exist (carries pinnedAt).
-    const prev = byId.get(s.id);
-    byId.set(s.id, prev ? { ...prev, ...s } : s);
-  }
-  const limit = Math.max(0, cap);
-  return [...byId.values()]
-    .sort(
-      (a, b) =>
-        (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0) ||
-        String(b.id || "").localeCompare(String(a.id || "")),
-    )
-    .slice(0, limit);
-}
 
 function leaf(cwd: string): string {
   const parts = cwd.replace(/\\/g, "/").split("/").filter(Boolean);

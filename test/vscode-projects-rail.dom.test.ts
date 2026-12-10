@@ -90,9 +90,7 @@ function railApi(window: any) {
   return window.__grokProjectsRail as {
     state: Record<string, unknown>;
     onMessage: (msg: unknown) => void;
-    recentRows: () => { id: string; displayName?: string }[];
     colorSupported: () => boolean;
-    RECENT_CAP: number;
   };
 }
 
@@ -354,6 +352,7 @@ it("removes abandoned sessions from selected rows, previews, pins and Recent wit
   loadSessions(api, [empty, kept], "kept");
   api.onMessage({ type: "repoSessions", cwd: empty.cwd, entries: [empty, kept], total: 2, dots: {} });
   api.onMessage({ type: "pinnedSessions", entries: [empty], dots: { empty: "idle" } });
+  api.onMessage({ type: "recentSessions", entries: [empty, kept], dots: {} });
   posted.length = 0;
   api.onMessage({ type: "sessionRemoved", id: "empty", cwd: empty.cwd });
   api.onMessage({ type: "sessionRemoved", id: "empty", cwd: empty.cwd });
@@ -362,11 +361,11 @@ it("removes abandoned sessions from selected rows, previews, pins and Recent wit
   expect(Object.values(api.state.previews as Record<string, unknown>)).toEqual([{ entries: [kept], total: 1 }]);
   expect(api.state.dots).toEqual({});
   expect(api.state.activeSessionId).toBe("kept");
-  expect(api.recentRows().map((s) => s.id)).toEqual(["kept"]);
+  expect(api.state.recentSessions).toEqual([kept]);
   expect(doc.querySelectorAll('[data-session-id="empty"]')).toHaveLength(0);
   expect(posted).toEqual([]);
   loadCatalog(api, "/work/beta");
-  expect(api.recentRows().map((s) => s.id)).toEqual(["kept"]);
+  expect(api.state.recentSessions).toEqual([kept]);
   window.close();
 });
 
@@ -491,8 +490,7 @@ describe("VS Code projects rail renderer", () => {
       total: 1,
     });
 
-    // RECENT appears once any sessions are known; projects stay below it.
-    expect(sectionTitles(doc)).toEqual(["Recent", "Projects"]);
+    expect(sectionTitles(doc)).toEqual(["Projects"]);
     const projects = doc.querySelector(".rail-projects");
     expect(
       [...(projects?.querySelectorAll(".rail-repo-label") || [])].map((e) => e.textContent),
@@ -713,7 +711,7 @@ describe("VS Code projects rail renderer", () => {
   });
 
   it("forgets a project that has left the catalog", () => {
-    const { window, posted } = h;
+    const { window, doc, posted } = h;
     const api = railApi(window);
     loadCatalog(api, "/work/alpha");
     api.onMessage({
@@ -722,14 +720,11 @@ describe("VS Code projects rail renderer", () => {
       entries: [row("g1", "/work/gamma", "gone with it", 99)],
       total: 1,
     });
-    expect(api.recentRows().some((s) => s.id === "g1")).toBe(true);
+    expect(doc.querySelector('[data-session-id="g1"]')).toBeTruthy();
 
     posted.length = 0;
     loadCatalog(api, "/work/alpha", repos.filter((r) => r.cwd !== "/work/gamma"));
-    expect(
-      api.recentRows().some((s) => s.id === "g1"),
-      "a removed project's rows must stop feeding Recent",
-    ).toBe(false);
+    expect(doc.querySelector('[data-session-id="g1"]')).toBeNull();
   });
 
   describe("Pinned", () => {
@@ -771,7 +766,7 @@ describe("VS Code projects rail renderer", () => {
       expect(doc.querySelector(".rail-pinned")).toBeNull();
     });
 
-    it("lifts pinned rows above Recent and labels each with its project", () => {
+    it("lifts pinned rows above Projects and labels each with its project", () => {
       const { window, doc } = h;
       const api = railApi(window);
       loadCatalog(api, "/work/alpha");
@@ -786,8 +781,7 @@ describe("VS Code projects rail renderer", () => {
       });
       const heads = sectionTitles(doc);
       expect(heads[0]).toBe("Pinned");
-      expect(heads).toContain("Recent");
-      expect(heads.indexOf("Pinned")).toBeLessThan(heads.indexOf("Recent"));
+      expect(heads).toEqual(["Pinned", "Projects"]);
       expect([...doc.querySelectorAll(".rail-pinned .rail-session-name")].map((e) => e.textContent))
         .toEqual(["beta thing", "alpha thing"]);
       expect([...doc.querySelectorAll(".rail-pinned .rail-session-repo")].map((e) => e.textContent))
@@ -796,87 +790,49 @@ describe("VS Code projects rail renderer", () => {
   });
 
   describe("Recent", () => {
-    it("does not reorder project or Recent rows when a conversation is only opened", () => {
+    it("renders a flat list of all 50 host rows with the project mark, branch, status and filter", () => {
       const { window, doc } = h;
       const api = railApi(window);
-      loadCatalog(api, "/work/alpha");
-      const entries = [
-        row("newer", "/work/alpha", "newer", 100),
-        row("older", "/work/alpha", "older", 10),
-      ];
-      loadSessions(api, entries, "newer");
-      const names = () => api.recentRows().map((entry) => entry.displayName);
-      expect(names()).toEqual(["newer", "older"]);
-
-      (doc.querySelector('[data-session-id="older"]') as HTMLElement).click();
-      loadSessions(api, entries, "older");
-      expect(names()).toEqual(["newer", "older"]);
-
-      loadSessions(api, [{ ...entries[1], updatedAt: 200 }, entries[0]], "older");
-      expect(names()).toEqual(["older", "newer"]);
-    });
-
-    it("merges sessions across projects, newest first, each labelled with its project", () => {
-      const { window, doc } = h;
-      const api = railApi(window);
-      loadCatalog(api, "/work/alpha");
-      loadSessions(api, [row("a1", "/work/alpha", "alpha old", 10)]);
-      api.onMessage({
-        type: "repoSessions",
-        cwd: "/work/beta",
-        entries: [row("b1", "/work/beta", "beta new", 50)],
-        dots: {},
-        total: 1,
-      });
-      api.onMessage({
-        type: "repoSessions",
-        cwd: "/work/gamma",
-        entries: [row("g1", "/work/gamma", "gamma mid", 30)],
-        dots: {},
-        total: 1,
-      });
-
-      ([...doc.querySelectorAll(".rail-head-btn")]
-        .find((button) => (button.textContent || "").includes("Recent")) as HTMLElement).click();
-
-      expect(sectionTitles(doc)[0]).toBe("Recent");
-      const names = [...doc.querySelectorAll(".rail-recent .rail-session-name")].map(
-        (e) => e.textContent,
-      );
-      expect(names).toEqual(["beta new", "gamma mid", "alpha old"]);
-      const where = [...doc.querySelectorAll(".rail-recent .rail-session-repo")].map(
-        (e) => e.textContent,
-      );
-      expect(where).toEqual(["beta", "gamma", "alpha"]);
-    });
-
-    it("caps Recent at 10 (not the per-project preview depth)", () => {
-      const { window, doc } = h;
-      const api = railApi(window);
-      expect(api.RECENT_CAP).toBe(10);
-      loadCatalog(api, "/work/alpha");
-      const many = Array.from({ length: 15 }, (_, i) =>
-        row(`s${i}`, "/work/alpha", `chat ${i}`, 100 - i),
-      );
-      loadSessions(api, many);
-      ([...doc.querySelectorAll(".rail-head-btn")]
-        .find((button) => (button.textContent || "").includes("Recent")) as HTMLElement).click();
-      const showMore = doc.querySelector(".rail-recent .rail-more") as HTMLElement;
-      expect(showMore.textContent).toBe("Show more");
-      showMore.click();
-      const recentNames = [...doc.querySelectorAll(".rail-recent .rail-session-name")].map(
-        (e) => e.textContent,
-      );
-      expect(recentNames).toHaveLength(10);
-      expect(recentNames[0]).toBe("chat 0");
-      expect(recentNames[9]).toBe("chat 9");
-      // Pure helper agrees with the renderer cap.
-      expect(api.recentRows()).toHaveLength(10);
+      loadCatalog(api, "/work/alpha", repos.map((repo) => repo.cwd === "/work/beta"
+        ? { ...repo, icon: "cloud", color: "blue" } : repo));
+      const treeMark = doc.querySelector('.rail-repo[data-cwd="/work/beta"] .rail-twisty')!;
+      const t = Date.now();
+      const checkout = "/worktrees/task";
+      const many = Array.from({ length: 49 }, (_, i) =>
+        row(`s${i}`, "/work/alpha", `chat ${i}`, t - (i + 2) * 60_000));
+      const worktree = { ...row("worktree", checkout, "Fix the scheduler", t - 60_000),
+        provider: "claude", managedWorktree: true, projectCwd: "/work/beta" };
+      loadSessions(api, [worktree], "worktree");
+      api.onMessage({ type: "recentSessions", entries: [...many, worktree], dots: { worktree: "working" } });
+      api.onMessage({ type: "pinnedSessions", entries: [
+        { ...row("pin", "/work/beta", "Pinned chat", t), pinnedAt: t, recentEligible: true },
+      ], dots: {} });
+      expect(doc.querySelector("#rail-tab-projects")?.getAttribute("aria-selected")).toBe("true");
+      (doc.querySelector("#rail-tab-recent") as HTMLElement).click();
+      expect(doc.querySelector(".rail-projects")).toBeNull();
+      expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(50);
+      expect(doc.querySelectorAll(".rail-recent .rail-more")).toHaveLength(0);
+      expect(doc.querySelector(".rail-recent-pinned")?.nextElementSibling?.classList).toContain("rail-recent");
+      const first = doc.querySelector<HTMLElement>(".rail-recent .rail-session")!;
+      expect(first.dataset.sessionId).toBe("worktree");
+      expect(first.getAttribute("aria-current")).toBe("true");
+      expect(first.querySelector(".rail-twisty")?.innerHTML).toBe(treeMark.innerHTML);
+      expect(first.querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBe("blue");
+      expect(first.querySelector(".rail-recent-title")?.firstElementChild?.className).toBe("rail-session-branch");
+      expect(first.querySelector(".rail-recent-meta")?.textContent).toBe("beta · 1m");
+      expect(first.querySelector(".provider-claude .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
+      const search = doc.querySelector("#rail-search") as HTMLInputElement;
+      expect(search.placeholder).toBe("Filter chats…");
+      search.value = "beta";
+      search.dispatchEvent(new window.Event("input"));
+      expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(1);
+      expect(doc.getElementById("rail-scroll")?.lastElementChild?.textContent)
+        .toBe("Chats started in a terminal are under Projects.");
     });
   });
 
   describe("section order", () => {
-    it("is Pinned → Recent → Projects → Project Archive", () => {
+    it("is Pinned → Projects → Project Archive", () => {
       const { window, doc } = h;
       const api = railApi(window);
       const catalog = [
@@ -908,7 +864,6 @@ describe("VS Code projects rail renderer", () => {
 
       expect(sectionTitles(doc)).toEqual([
         "Pinned",
-        "Recent",
         "Projects",
         "Project Archive",
       ]);
@@ -1400,16 +1355,24 @@ describe("a click the host is opening", () => {
   });
 });
 
-describe("Recent from the host in the Projects view", () => {
-  it("shows exactly the host's list when it sends one, the loaded union otherwise", () => {
-    const { api } = (() => { const b = bootRail(); return { ...b, api: railApi(b.window) }; })();
+describe("Recent from an older host in the Projects view", () => {
+  it("uses the supplied ten rows and never derives Recent from project history", () => {
+    const { window, doc } = bootRail();
+    const api = railApi(window);
     loadCatalog(api);
-    loadSessions(api, [row("a1", "/work/alpha", "listed only", 9), row("a2", "/work/alpha", "sent in", 8)]);
-    expect(api.recentRows().map((s) => s.id)).toEqual(["a1", "a2"]);
-    api.onMessage({ type: "recentSessions", dots: {}, entries: [row("x1", "/scratch/notes", "outside", 10), row("a2", "/work/alpha", "sent in", 8)] });
-    expect(api.recentRows().map((s) => s.id)).toEqual(["x1", "a2"]);
-    api.onMessage({ type: "sessionRemoved", id: "x1", cwd: "/scratch/notes" });
-    expect(api.recentRows().map((s) => s.id)).toEqual(["a2"]);
+    const entries = Array.from({ length: 10 }, (_, i) =>
+      row(`s${i}`, "/scratch/notes", `chat ${i}`, Date.now() - i * 86_400_000));
+    loadSessions(api, [row("cli", "/work/alpha", "listed only", 9)]);
+    (doc.querySelector("#rail-tab-recent") as HTMLElement).click();
+    expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(0);
+    api.onMessage({ type: "recentSessions", dots: {}, entries });
+    expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(10);
+    expect(doc.querySelector(".rail-recent .rail-twisty svg")).toBeTruthy();
+    expect(doc.querySelector(".rail-recent-meta")?.textContent).toBe("notes · Now");
+    api.onMessage({ type: "sessionRemoved", id: "s0", cwd: "/scratch/notes" });
+    expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(9);
+    expect(doc.querySelector('[data-session-id="s0"]')).toBeNull();
+    window.close();
   });
 });
 
@@ -1421,11 +1384,8 @@ describe("chosen projects in the Projects view", () => {
     api.onMessage({ type: "repos", entries: [], selectedCwd: "", activeCwd: "", canAddProject: true });
     expect(doc.getElementById("rail-scroll")!.textContent).toContain(LINE);
     api.onMessage({ type: "recentSessions", dots: {}, entries: [{ ...row("x1", "/scratch/notes", "outside", 9), addableCwd: "/scratch/notes" }] });
-    const text = doc.getElementById("rail-scroll")!.textContent || "";
-    expect(text).toContain("Recent");
-    expect(text).toContain(LINE);
-    // Recent starts folded.
-    ([...doc.querySelectorAll(".rail-head-btn")].find((b) => (b.textContent || "").includes("Recent")) as any).click();
+    expect(doc.getElementById("rail-scroll")!.textContent).toContain(LINE);
+    (doc.querySelector("#rail-tab-recent") as HTMLElement).click();
     const target = doc.querySelector('.rail-session[data-session-id="x1"]')!;
     (target.querySelector('[title="Session actions"]') as any).click();
     const add = [...doc.querySelectorAll("button")].find((el) => el.textContent === "Add to Projects") as any;

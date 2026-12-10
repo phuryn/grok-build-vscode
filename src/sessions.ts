@@ -60,6 +60,10 @@ export interface SessionListEntry {
   /** Started by automation, not a person (a headless Grok run; see
    *  automated-sessions.ts for the others). Recent leaves it out. */
   automated?: boolean;
+  /** The authorized parent project of a worktree row in a cross-project list. */
+  projectCwd?: string;
+  /** Whether a pin belongs in Recent, where only human activity in AFK Pilot counts. */
+  recentEligible?: boolean;
   /** On a Recent row whose folder is not a project: that folder, which the
    *  row's menu offers to add ("Add to Projects"). */
   addableCwd?: string;
@@ -1431,16 +1435,16 @@ export function withinHistoryHorizon(at: number | undefined, now: number = Date.
  *
  *  Scans **all case-aliases** of `cwd` ({@link sessionCatalogDirs}) so a Windows project split
  *  across `c:\…` and `C:\…` catalog leaves returns the union. Duplicate ids keep the higher mtime. */
-export function indexLegacySessions(deps: IndexDeps): SessionIndexEntry[] {
+export function indexLegacySessions(deps: IndexDeps, ids?: readonly string[]): SessionIndexEntry[] {
   const { fs, grokHome, cwd, log } = deps;
   const platform = deps.platform ?? process.platform;
   const catalogs = sessionCatalogDirs({ fs, grokHome, cwd, platform });
   if (!catalogs.length) return [];
   const byId = new Map<string, { mtimeMs: number; hasTranscript: boolean }>();
   for (const dir of catalogs) {
-    let names: string[];
+    let names: readonly string[];
     try {
-      names = fs.readdirSync(dir);
+      names = ids ?? fs.readdirSync(dir);
     } catch (e) {
       log?.(`[sessions] failed to read ${dir}: ${(e as Error).message}`);
       continue;

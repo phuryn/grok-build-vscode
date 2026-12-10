@@ -529,7 +529,8 @@ body.rail-resizing * {
   letter-spacing: .08em;
   text-transform: uppercase;
 }
-.rail-head-title {
+.rail-head-title,
+.rail-view-tab {
   flex: 0 0 auto;
   white-space: nowrap;
   font-size: 11px;
@@ -585,6 +586,66 @@ body.rail-resizing * {
 }
 /* Every box between the rail and a truncating label needs min-width:0. */
 .rail-list { display: flex; flex-direction: column; min-width: 0; gap: 4px; }
+
+.rail-view-tabs {
+  display: flex;
+  flex: none;
+  gap: var(--rail-indent);
+  padding-inline: var(--rail-indent);
+  border-bottom: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
+}
+.rail-view-tab {
+  min-height: 34px;
+  margin-bottom: -1px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  cursor: pointer;
+}
+.rail-view-tab[aria-selected="true"] {
+  color: var(--vscode-foreground);
+  border-bottom-color: var(--vscode-focusBorder);
+}
+.rail-view-tab:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .rail-view-tab { border-bottom-color: transparent; }
+  .rail-view-tab[aria-selected="true"] { border-bottom-color: Highlight; }
+}
+
+.rail-session.rail-session-recent {
+  min-height: 48px;
+  padding-block: 6px;
+}
+.rail-session-recent > .rail-twisty { margin-inline: 4px 8px; }
+.rail-recent-text { flex: 1 1 auto; min-width: 0; }
+.rail-recent-title { display: flex; align-items: center; gap: var(--rail-row-gap); }
+.rail-recent-meta {
+  display: block;
+  color: var(--vscode-descriptionForeground);
+  font-size: calc(var(--rail-row-font-size) - 2px);
+  line-height: var(--rail-row-line-height);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-session.active .rail-recent-meta { color: inherit; }
+.rail-recent-pinned {
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
+}
+.rail-note.rail-recent-note {
+  margin-top: 8px;
+  font-size: calc(var(--rail-row-font-size) - 2px);
+  font-style: normal;
+}
+@media (hover: hover) {
+  .rail-session-recent .rail-session-actions {
+    right: calc(4px + var(--rail-mark-size) + var(--rail-row-gap));
+  }
+}
+
 .rail-repo { min-width: 0; border-radius: 6px; }
 .rail-repo.unavailable { opacity: .62; }
 .rail-repo-head {
@@ -1106,6 +1167,8 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
     background: transparent;
     padding-left: 0;
   }
+  .rail-view-tab { min-height: 44px; }
+  .rail-session-recent .rail-session-actions { margin-inline: 4px; }
   /* 36px click area (the universal tap floor — the old 32px exception is dead),
      28px footprint: 4px hit-slop padding cancelled by negative margin. In a
      36px row the ring extends exactly to the row edge, so there is zero bleed

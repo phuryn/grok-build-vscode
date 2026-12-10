@@ -89,6 +89,22 @@ describe("remote-policy classification tables", () => {
     expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
     expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
   });
+
+  it.each(["recentSessions", "pinnedSessions"] as const)("authorizes the worktree and project in %s", (type) => {
+    const row = {
+      id: "chat", cwd: "/isolated", projectCwd: "/project", displayName: "Fix tests",
+      rawSummary: "", updatedAt: 1, createdAt: 1, numMessages: 1, recentEligible: true,
+    };
+    const frame: HostMsg = { type, dots: {}, entries: [{
+      ...row, worktreeInfo: { path: "/isolated", projectPath: "/project", project: "Project", branch: "Private branch", managed: true },
+    }] };
+    expect(mayDeliverRemoteHostMsg(frame, ["/isolated"], "/isolated", pathsEqual)).toBe(false);
+    expect(mayDeliverRemoteHostMsg(frame, ["/project"], "/project", pathsEqual)).toBe(false);
+    expect(mayDeliverRemoteHostMsg(frame, ["/project", "/isolated"], "/project", pathsEqual)).toBe(true);
+    expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toEqual({
+      type, dots: {}, entries: [{ ...row, managedWorktree: true }],
+    });
+  });
   it("lets full remotes toggle device-global model pins without a bound project or session", () => {
     const change = { type: "toggleModelPin", provider: "codex", modelId: "m", pinned: true } as const;
     const frame: HostMsg = { type: "modelPins", pins: [{ provider: "codex", modelId: "m", pinnedAt: 1 }] };

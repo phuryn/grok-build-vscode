@@ -503,6 +503,89 @@
     return new Date(ts).toLocaleDateString();
   }
 
+  function railProjectCwd(row) {
+    return row.projectCwd || row.worktreeInfo?.projectPath || row.addableCwd || row.cwd;
+  }
+
+  function recentRailGroups(entries, pins, matches) {
+    const byId = new Map((entries || []).map((row) => [row.id, row]));
+    const pinned = pins.filter((row) => row.recentEligible ?? byId.has(row.id));
+    for (const row of pinned) byId.delete(row.id);
+    return {
+      pinned: pinned.filter(matches),
+      recent: [...byId.values()].filter(matches).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)),
+    };
+  }
+
+  function recentRailSubtitle(project, timestamp, now) {
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return project;
+    const minutes = Math.max(0, Math.floor(((now ?? Date.now()) - timestamp) / 60000));
+    const time = minutes < 1 ? l10n("Now")
+      : minutes < 60 ? l10n("{0}m", minutes)
+      : minutes < 1440 ? l10n("{0}h", Math.floor(minutes / 60))
+      : l10n("{0}d", Math.floor(minutes / 1440));
+    return [project, time].filter(Boolean).join(" · ");
+  }
+
+  function paintRailTabs(panel, view, choose, inPanel = false) {
+    const old = inPanel ? panel.firstElementChild : panel.previousElementSibling;
+    let tabs = old?.classList.contains("rail-view-tabs") ? old : null;
+    if (!tabs) {
+      tabs = document.createElement("div");
+      tabs.className = "rail-view-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.setAttribute("aria-label", l10n("Chat history"));
+      for (const [id, label] of [["recent", l10n("Recent")], ["projects", l10n("Projects")]]) {
+        const tab = document.createElement("button");
+        tab.type = "button";
+        tab.id = "rail-tab-" + id;
+        tab.className = "rail-view-tab";
+        tab.dataset.view = id;
+        tab.setAttribute("role", "tab");
+        if (!inPanel) tab.setAttribute("aria-controls", panel.id);
+        tab.textContent = label;
+        tab.onclick = () => choose(id);
+        tab.onkeydown = (event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const target = event.key === "Home" ? tabs.firstElementChild
+            : event.key === "End" ? tabs.lastElementChild
+            : tab.nextElementSibling || tab.previousElementSibling;
+          target.click();
+          (document.getElementById(target.id) || target).focus();
+        };
+        tabs.appendChild(tab);
+      }
+      if (inPanel) panel.prepend(tabs);
+      else {
+        panel.before(tabs);
+        panel.setAttribute("role", "tabpanel");
+        panel.tabIndex = 0;
+      }
+    }
+    if (!inPanel) panel.setAttribute("aria-labelledby", "rail-tab-" + view);
+    for (const tab of tabs.children) {
+      const selected = tab.dataset.view === view;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    }
+  }
+
+  function appendRecentRailRow(row, { mark, label, branch, project, time, agent }) {
+    row.classList.add("rail-session-recent");
+    const text = document.createElement("span");
+    text.className = "rail-recent-text";
+    const title = document.createElement("span");
+    title.className = "rail-recent-title";
+    if (branch) title.appendChild(branch);
+    title.appendChild(label);
+    const subtitle = document.createElement("span");
+    subtitle.className = "rail-recent-meta";
+    subtitle.textContent = recentRailSubtitle(project, time);
+    text.append(title, subtitle);
+    row.append(mark, text, agent);
+  }
+
   // Prefer the description's versioned lead when the advertised name is only a
   // family label (Claude: "Sonnet" + "Sonnet 5 · …" → "Sonnet 5"). Grok and
   // Codex already bake the generation into `name`, so this is a no-op there.
@@ -3452,7 +3535,7 @@
 
   const api = { chatSetupPreselection, WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
 
-  Object.assign(api, { PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog });
+  Object.assign(api, { PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, railProjectCwd, recentRailGroups, paintRailTabs, appendRecentRailRow });
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

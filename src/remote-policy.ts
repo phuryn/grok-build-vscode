@@ -1479,7 +1479,8 @@ export function mayDeliverRemoteHostMsg(
           ? msg.entries
           : [];
       return entries.every(
-        (e) => !e.cwd || cwdIsAuthorized(e.cwd, authorizedCwds, sameCwd),
+        (e) => (!e.cwd || cwdIsAuthorized(e.cwd, authorizedCwds, sameCwd))
+          && (!e.projectCwd || cwdIsAuthorized(e.projectCwd, authorizedCwds, sameCwd)),
       );
     }
     case "repos-catalog": {
@@ -1718,6 +1719,8 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
       ...msg,
       entries: msg.entries.map((entry) => {
         if (entry.worktreeInfo === undefined) return entry;
+        // projectCwd is a separately authorized catalog identity. The local
+        // tooltip's paths and branch details still stay on the host.
         const { worktreeInfo: _wt, ...rest } = entry;
         return _wt.managed ? { ...rest, managedWorktree: true as const } : rest;
       }),

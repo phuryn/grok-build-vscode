@@ -17,7 +17,10 @@ const withRail = (window: any) => {
   // reads it directly — so the mount is only faithful with it.
   const search = window.document.createElement("input");
   search.id = "rail-search";
-  window.document.body.appendChild(search);
+  el.appendChild(search);
+  const scroll = window.document.createElement("div");
+  scroll.id = "rail-scroll";
+  el.appendChild(scroll);
 };
 
 // Two available repos besides the selected one, so a fan-out is actually
@@ -985,11 +988,7 @@ describe("projects rail", () => {
       const heads = [...doc.querySelectorAll(".rail-head-title")].map((e) => e.textContent);
       expect(heads[0]).toBe("Pinned");
       expect(heads).toContain("Projects");
-      // Pinned rows ALSO count as recent — Recent duplicates them on purpose
-      // (a shortcut, not a partition; dedupe is per group only).
-      expect(heads).toContain("Recent");
-      expect([...doc.querySelectorAll(".rail-pinned .rail-session-name")].map((e) => e.textContent))
-        .toEqual(["beta thing", "alpha thing"]);
+      expect(heads).not.toContain("Recent");
     });
 
     // Out of its project, a row has to say where it came from — two "Untitled"
@@ -1326,10 +1325,10 @@ describe("projects rail", () => {
 
     it("drops long-idle projects into a folded Project Archive section", () => {
       const { doc } = bootArchive();
-      // RECENT is present once sessions load; Project Archive is folded (no list).
+      // Project Archive starts folded.
       expect(heads(doc)).toContain("Projects");
       expect(heads(doc)).toContain("Project Archive");
-      expect(heads(doc)).toContain("Recent");
+      expect(heads(doc)).not.toContain("Recent");
       expect(sectionRepos(doc, "projects")).toEqual(["home", "one", "three", "two"]);
       expect(doc.querySelector(".rail-list.rail-archived")).toBe(null);
       // No count badge on the group header (styled like the others).
@@ -1491,7 +1490,7 @@ describe("projects rail", () => {
       search.value = "ancient";
       search.dispatchEvent(new (window as any).Event("input", { bubbles: true }));
 
-      expect(heads(doc)).toEqual(["Recent", "Project Archive"]);
+      expect(heads(doc)).toEqual(["Project Archive"]);
       expect(sectionRepos(doc, "archived")).toEqual(["ancient"]);
       // …and says why it cannot be folded while the search is holding it open,
       // rather than offering a button whose click the next render undoes.
@@ -1680,12 +1679,12 @@ describe("projects rail", () => {
   });
 
   // ---- Rail redesign: four groups, chevron-after, folder icons, collapse ----
-  describe("rail redesign (four groups)", () => {
+  describe("Projects groups", () => {
     const pinnedFrame = (entries: unknown[]) => ({ type: "pinnedSessions", entries, dots: {} });
     const pinned = (id: string, cwd: string, name: string, at: number, updatedAt = at) =>
       ({ ...row(id, cwd, name, updatedAt), pinnedAt: at });
 
-    it("renders PINNED, RECENT, PROJECTS, PROJECT ARCHIVE in that order when all apply", () => {
+    it("renders PINNED, PROJECTS, PROJECT ARCHIVE in that order when all apply", () => {
       // Explicit archive (not age): the always-visible floor keeps a lone
       // idle project in Projects, so age alone cannot produce archive here.
       const catalog = [
@@ -1705,7 +1704,7 @@ describe("projects rail", () => {
       dispatch(h.window, pinnedFrame([pinned("h1", "/work/home", "home one", 50, Date.now())]));
 
       const titles = [...h.doc.querySelectorAll(".rail-head-title")].map((e) => e.textContent);
-      expect(titles).toEqual(["Pinned", "Recent", "Projects", "Project Archive"]);
+      expect(titles).toEqual(["Pinned", "Projects", "Project Archive"]);
     });
 
     it("all group labels use .rail-head and share bold uppercase CSS treatment", async () => {
@@ -1726,7 +1725,7 @@ describe("projects rail", () => {
       dispatch(h.window, pinnedFrame([pinned("h1", "/work/home", "home one", 50, Date.now())]));
 
       const groupHeads = [...h.doc.querySelectorAll(".rail-head")] as HTMLElement[];
-      expect(groupHeads).toHaveLength(4);
+      expect(groupHeads).toHaveLength(3);
       for (const head of groupHeads) {
         // Static PINNED is .rail-head alone; the others are .rail-head.rail-head-fold.
         expect(head.classList.contains("rail-head")).toBe(true);
@@ -1741,8 +1740,8 @@ describe("projects rail", () => {
       const { readFileSync } = await import("node:fs");
       const { join } = await import("node:path");
       const css = readFileSync(join(__dirname, "..", "media", "chat.css"), "utf8");
-      expect(css).toMatch(/\.rail-head-title\s*\{[^}]*font-weight:\s*700/s);
-      expect(css).toMatch(/\.rail-head-title\s*\{[^}]*text-transform:\s*uppercase/s);
+      expect(css).toMatch(/\.rail-head-title,\s*\.rail-view-tab\s*\{[^}]*font-weight:\s*700/s);
+      expect(css).toMatch(/\.rail-head-title,\s*\.rail-view-tab\s*\{[^}]*text-transform:\s*uppercase/s);
       expect(css).toMatch(/\.rail-head-btn\s*\{[^}]*font-weight:\s*700/s);
       expect(css).toMatch(/\.rail-head-btn\s*\{[^}]*text-transform:\s*uppercase/s);
     });
@@ -1803,131 +1802,19 @@ describe("projects rail", () => {
       expect(doc.querySelector(".rail-list.rail-pinned")).toBeTruthy();
     });
 
-    it("group headers put the chevron after the label", () => {
+    it("keeps the Projects group chevron after the label and remembers its fold", () => {
       const { doc, window } = boot();
       dispatch(window, sessionsFrame([row("a1", "/work/alpha", "alpha one", 9)]));
-      const recentBtn = [...doc.querySelectorAll(".rail-head-btn")]
-        .find((b) => (b.textContent || "").includes("Recent")) as HTMLElement;
-      expect(recentBtn).toBeTruthy();
-      const kids = [...recentBtn.children].map((c) => c.className);
-      const titleIdx = kids.findIndex((c) => c.includes("rail-head-title"));
-      const twistyIdx = kids.findIndex((c) => c.includes("rail-head-twisty"));
-      expect(titleIdx).toBeGreaterThanOrEqual(0);
-      expect(twistyIdx).toBeGreaterThan(titleIdx);
-      const indicator = recentBtn.querySelector(".rail-head-twisty")!;
+      const button = doc.querySelector(".rail-head-btn") as HTMLElement;
+      expect(button.querySelector(".rail-head-title")?.textContent).toBe("Projects");
+      const indicator = button.querySelector(".rail-head-twisty")!;
+      expect(indicator.previousElementSibling?.className).toBe("rail-head-title");
       expect(indicator.querySelector("svg path")).not.toBeNull();
-      expect(indicator.textContent).toBe("");
       expect(indicator.getAttribute("aria-hidden")).toBe("true");
-    });
-
-    it("collapses and remembers RECENT / PROJECTS", () => {
-      const { doc, window } = boot();
-      dispatch(window, sessionsFrame([row("a1", "/work/alpha", "alpha one", 9)]));
-      expect(doc.querySelector(".rail-list.rail-recent")).toBe(null);
-      expect(doc.querySelector(".rail-list.rail-projects")).toBeTruthy();
-
-      let recentBtn = [...doc.querySelectorAll(".rail-head-btn")]
-        .find((b) => (b.textContent || "").includes("Recent")) as HTMLElement;
-      click(window, recentBtn);
-      expect(doc.querySelector(".rail-list.rail-recent")).toBeTruthy();
-      recentBtn = [...doc.querySelectorAll(".rail-head-btn")]
-        .find((b) => (b.textContent || "").includes("Recent")) as HTMLElement;
-      click(window, recentBtn);
-      expect(doc.querySelector(".rail-list.rail-recent")).toBe(null);
-
-      const projectsBtn = [...doc.querySelectorAll(".rail-head-btn")]
-        .find((b) => (b.textContent || "").includes("Projects")) as HTMLElement;
-      click(window, projectsBtn);
-      expect(doc.querySelector(".rail-list.rail-projects")).toBe(null);
-
-      const key = Object.keys(window.localStorage).find((k) => k.startsWith("grok.remote.railShape"));
-      const saved = JSON.parse(window.localStorage.getItem(key as string));
-      expect(saved.groupCollapsed.recent).toBe(true);
+      click(window, button);
+      expect(doc.querySelector(".rail-list.rail-projects")).toBeNull();
+      const saved = JSON.parse(window.localStorage.getItem("grok.remote.railShape:default")!);
       expect(saved.groupCollapsed.projects).toBe(true);
-    });
-
-    // Cross-group duplication is deliberate: RECENT is a shortcut, and a
-    // session must NEVER leave its project because another group shows it —
-    // that exact vanish shipped once (one-visual-home claiming) and the owner
-    // caught it in the field (2026-08-13). Dedupe is per group only.
-    it("RECENT duplicates pinned and project rows on purpose; a project never loses its session", () => {
-      const { doc, window } = boot();
-      dispatch(window, sessionsFrame([row("a1", "/work/alpha", "alpha recent", 100)]));
-      dispatch(window, {
-        type: "repoSessions",
-        cwd: "/work/beta",
-        entries: [row("b1", "/work/beta", "beta older", 50)],
-        dots: {},
-        total: 1,
-      });
-      dispatch(window, pinnedFrame([pinned("b1", "/work/beta", "beta older", 9, 50)]));
-
-      const recentBtn = [...doc.querySelectorAll(".rail-head-btn")]
-        .find((b) => (b.textContent || "").includes("Recent")) as HTMLElement;
-      click(window, recentBtn);
-
-      const recentNames = [...doc.querySelectorAll(".rail-list.rail-recent .rail-session-name")]
-        .map((e) => e.textContent);
-      expect(recentNames).toEqual(["alpha recent", "beta older"]);
-      expect([...doc.querySelectorAll(".rail-pinned .rail-session-name")].map((e) => e.textContent))
-        .toEqual(["beta older"]);
-      // The owner's regression: Recent holding a1 must not evict it from alpha.
-      expect(sessionNames(doc, repoNames(doc).indexOf("alpha"))).toContain("alpha recent");
-      // Within one group each id renders once; across groups it repeats.
-      expect(doc.querySelectorAll('.rail-list.rail-recent [data-session-id="a1"]')).toHaveLength(1);
-      expect(doc.querySelectorAll('[data-session-id="a1"]')).toHaveLength(2);
-      expect(doc.querySelectorAll('[data-session-id="b1"]')).toHaveLength(3);
-    });
-
-    it("keeps project and RECENT order on open-only, then accepts the optimistic send order", () => {
-      const { doc, window } = boot();
-      const newer = row("newer", "/work/alpha", "newer", 100);
-      const older = row("older", "/work/alpha", "older", 10);
-      dispatch(window, { ...sessionsFrame([newer, older]), activeId: "newer" });
-      const alphaIndex = repoNames(doc).indexOf("alpha");
-      expect(sessionNames(doc, alphaIndex)).toEqual(["newer", "older"]);
-
-      // Opening changes identity/highlight only. The host confirms the same
-      // persisted timestamps, so the project list must stay put.
-      const alpha = doc.querySelectorAll(".rail-repo")[alphaIndex];
-      click(window, alpha.querySelector('[data-session-id="older"]') as HTMLElement);
-      dispatch(window, { ...sessionsFrame([newer, older]), activeId: "older" });
-      expect(sessionNames(doc, alphaIndex)).toEqual(["newer", "older"]);
-
-      const recentBtn = [...doc.querySelectorAll(".rail-head-btn")]
-        .find((button) => (button.textContent || "").includes("Recent")) as HTMLElement;
-      click(window, recentBtn);
-      const recentNames = () => [...doc.querySelectorAll(".rail-list.rail-recent .rail-session-name")]
-        .map((entry) => entry.textContent);
-      expect(recentNames()).toEqual(["newer", "older"]);
-
-      // Send-time host activity is optimistic: the next frame promotes the
-      // target before the provider has persisted its final transcript stamp.
-      dispatch(window, {
-        ...sessionsFrame([{ ...older, updatedAt: 200 }, newer]),
-        activeId: "older",
-      });
-      expect(recentNames()).toEqual(["older", "newer"]);
-    });
-
-    it("RECENT stops at ten expanded rows and keeps its unnumbered affordance", () => {
-      const { doc, window } = boot();
-      const many = Array.from({ length: 12 }, (_, i) =>
-        row(`a${i}`, "/work/alpha", `s${i}`, 100 - i),
-      );
-      dispatch(window, sessionsFrame(many));
-      const recentBtn = [...doc.querySelectorAll(".rail-head-btn")]
-        .find((b) => (b.textContent || "").includes("Recent")) as HTMLElement;
-      click(window, recentBtn);
-      const more = doc.querySelector(".rail-list.rail-recent .rail-more") as HTMLElement;
-      expect(more.textContent).toBe("Show more");
-      expect(more.textContent).not.toMatch(/\d/);
-      expect(doc.querySelectorAll(".rail-list.rail-recent .rail-session-name")).toHaveLength(3);
-      click(window, more);
-      expect(doc.querySelectorAll(".rail-list.rail-recent .rail-session-name")).toHaveLength(10);
-      const less = doc.querySelector(".rail-list.rail-recent .rail-more") as HTMLElement;
-      expect(less.textContent).toBe("Show less");
-      expect(less.textContent).not.toMatch(/\d/);
     });
 
     /**
@@ -3265,11 +3152,86 @@ describe("a click the host is opening", () => {
 // project's preview merely lists.
 describe("Recent from the host", () => {
   const openRecent = (doc: Document, window: Window) => {
-    const btn = [...doc.querySelectorAll(".rail-head-btn")].find((b) => (b.textContent || "").includes("Recent")) as HTMLElement;
+    const btn = doc.querySelector("#rail-tab-recent") as HTMLElement;
     click(window, btn);
   };
   const recentNames = (doc: Document) =>
     [...doc.querySelectorAll(".rail-list.rail-recent .rail-session-name")].map((e) => e.textContent);
+
+  it("defaults to Recent on a phone and remembers a selection across widths", () => {
+    const bootWidth = (width: number, saved?: string) => {
+      const h = bootWebview({ remote: true, beforeScripts: (w) => {
+        Object.defineProperty(w, "innerWidth", { value: width });
+        if (saved) w.localStorage.setItem("grok.railView", saved);
+        withRail(w);
+      } });
+      dispatch(h.window, { type: "repos", entries: repos, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
+      return h;
+    };
+    const phone = bootWidth(390);
+    const wide = bootWidth(1280);
+    expect(phone.doc.querySelector("#rail-tab-recent")?.getAttribute("aria-selected")).toBe("true");
+    expect(wide.doc.querySelector("#rail-tab-projects")?.getAttribute("aria-selected")).toBe("true");
+    expect(phone.doc.querySelector("#rail-search")?.nextElementSibling?.getAttribute("role")).toBe("tablist");
+    const tab = phone.doc.querySelector("#rail-tab-recent") as HTMLElement;
+    tab.dispatchEvent(new phone.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(phone.doc.activeElement?.id).toBe("rail-tab-projects");
+    const saved = phone.window.localStorage.getItem("grok.railView")!;
+    expect(saved).toBe("projects");
+    expect(bootWidth(390, saved).doc.querySelector("#rail-tab-projects")?.getAttribute("aria-selected")).toBe("true");
+    openRecent(wide.doc, wide.window);
+    expect(bootWidth(1280, wide.window.localStorage.getItem("grok.railView")!)
+      .doc.querySelector("#rail-tab-recent")?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("shows a parent's mark and the agent status and keeps terminal-only pins in Projects", () => {
+    const { doc, window } = boot();
+    const t = Date.now();
+    const project = "/work/alpha";
+    const worktree = { ...row("wt", "/worktrees/task", "Fix the scheduler", t - 120_000),
+      projectCwd: project, managedWorktree: true, provider: "claude" };
+    const human = { ...row("human", "/work/beta", "Pinned chat", t - 86_400_000), pinnedAt: t, recentEligible: true };
+    const terminal = { ...row("cli", project, "Terminal only", t - 2), pinnedAt: t - 1, recentEligible: false };
+    dispatch(window, { type: "repos", entries: repos.map((repo) => repo.cwd === project
+      ? { ...repo, icon: "cloud", color: "blue" } : repo), selectedCwd: project, activeCwd: project });
+    const treeMark = doc.querySelector('.rail-repo-head[title="/work/alpha"] .rail-twisty')!;
+    dispatch(window, { ...sessionsFrame([worktree]), activeId: "wt" });
+    dispatch(window, { type: "pinnedSessions", entries: [human, terminal], dots: {} });
+    dispatch(window, { type: "recentSessions", entries: [human, worktree], dots: { wt: "working" } });
+    openRecent(doc, window);
+    expect(recentNames(doc)).toEqual(["Fix the scheduler"]);
+    expect(doc.querySelector(".rail-recent-pinned")?.textContent).toContain("Pinned chat");
+    expect(doc.querySelector('[data-session-id="cli"]')).toBeNull();
+    const active = doc.querySelector('.rail-recent [data-session-id="wt"]')!;
+    expect(active.classList.contains("active")).toBe(true);
+    expect(active.querySelector(".rail-twisty")?.innerHTML).toBe(treeMark.innerHTML);
+    expect(active.querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBe("blue");
+    expect(active.querySelector(".rail-recent-title")?.firstElementChild?.className).toBe("rail-session-branch");
+    expect(active.querySelector(".rail-recent-meta")?.textContent).toBe("alpha · 2m");
+    expect(active.querySelector(".provider-claude .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
+    const search = doc.querySelector("#rail-search") as HTMLInputElement;
+    search.value = "scheduler";
+    search.dispatchEvent(new window.Event("input"));
+    expect(recentNames(doc)).toEqual(["Fix the scheduler"]);
+    expect(doc.querySelector(".rail-recent-pinned")).toBeNull();
+    expect(doc.getElementById("rail-scroll")?.lastElementChild?.textContent)
+      .toBe("Chats started in a terminal are under Projects.");
+    search.value = "";
+    click(window, doc.querySelector("#rail-tab-projects") as HTMLElement);
+    expect(doc.querySelector('.rail-projects [data-session-id="wt"]')).toBeTruthy();
+    expect(doc.querySelector('.rail-pinned [data-session-id="cli"]')).toBeTruthy();
+  });
+
+  it("renders all ten rows from an older host and groups eligible old pins once", () => {
+    const { doc, window } = boot();
+    const entries = Array.from({ length: 10 }, (_, i) =>
+      row(`old${i}`, "/work/alpha", `Chat ${i}`, Date.now() - i * 60_000));
+    dispatch(window, { type: "pinnedSessions", entries: [{ ...entries[2], pinnedAt: Date.now() }], dots: {} });
+    dispatch(window, { type: "recentSessions", entries, dots: {} });
+    openRecent(doc, window);
+    expect(doc.querySelector(".rail-recent-pinned .rail-session-name")?.textContent).toBe("Chat 2");
+    expect(recentNames(doc)).toEqual(["Chat 0", "Chat 1", "Chat 3", "Chat 4", "Chat 5", "Chat 6", "Chat 7", "Chat 8", "Chat 9"]);
+  });
 
   it("shows exactly the host's list, and drops a removed conversation from it", () => {
     const { doc, window } = boot();
@@ -3281,16 +3243,16 @@ describe("Recent from the host", () => {
     openRecent(doc, window);
     expect(recentNames(doc)).toEqual(["outside any project", "sent in"]);
     // A folder that is not a project still says where the conversation lives.
-    expect(doc.querySelector(".rail-list.rail-recent .rail-session-repo")?.textContent).toBe("notes");
+    expect(doc.querySelector(".rail-list.rail-recent .rail-recent-meta")?.textContent).toMatch(/^notes · /);
     dispatch(window, { type: "sessionRemoved", id: "x1", cwd: "/scratch/notes" });
     expect(recentNames(doc)).toEqual(["sent in"]);
   });
 
-  it("without one (an older host) still composes Recent from what is loaded", () => {
+  it("leaves Recent empty until the host sends its own record", () => {
     const { doc, window } = boot();
     dispatch(window, sessionsFrame([row("a1", "/work/alpha", "listed only", 9), row("a2", "/work/alpha", "sent in", 8)]));
     openRecent(doc, window);
-    expect(recentNames(doc)).toEqual(["listed only", "sent in"]);
+    expect(recentNames(doc)).toEqual([]);
   });
 });
 

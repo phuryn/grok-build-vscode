@@ -66,7 +66,7 @@ function railBoot(entries: unknown[]) {
   return h;
 }
 const openRecent = (h: ReturnType<typeof bootWebview>) => {
-  const btn = [...h.doc.querySelectorAll(".rail-head-btn")].find((b) => (b.textContent || "").includes("Recent")) as HTMLElement;
+  const btn = h.doc.querySelector("#rail-tab-recent") as HTMLElement;
   click(h.window, btn);
 };
 
@@ -97,7 +97,7 @@ describe("Recent's Add to Projects", () => {
 
 describe("no projects yet", () => {
   const LINE = "Your projects appear here. Open a folder, create one, or add one from Recent.";
-  it("says where projects come from, also while Recent is showing", () => {
+  it("says where projects come from in Projects while Recent has its own rows", () => {
     const empty = bootWebview({
       beforeScripts: (w) => {
         w.document.body.classList.add("desk");
@@ -112,6 +112,8 @@ describe("no projects yet", () => {
     expect(text).toContain("Recent");
     expect(text).toContain("Projects");
     expect(text).toContain(LINE);
+    openRecent(empty);
+    expect(empty.doc.querySelector(".rail-recent .rail-session-name")?.textContent).toBe("outside");
   });
 
   it("keeps a phone's rail up for Recent when the host has no projects yet", () => {
@@ -119,6 +121,7 @@ describe("no projects yet", () => {
     expect(h.doc.getElementById("projects-rail")!.hidden).toBe(true);
     dispatch(h.window, { type: "recentSessions", dots: {}, entries: [row("x1", "/scratch/notes", "outside", 9)] });
     expect(h.doc.getElementById("projects-rail")!.hidden).toBe(false);
-    expect(h.doc.getElementById("projects-rail")!.textContent).toContain(LINE);
+    openRecent(h);
+    expect(h.doc.querySelector(".rail-recent .rail-session-name")?.textContent).toBe("outside");
   });
 });
