@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { GrokSidebar } from "../src/sidebar";
+import { AcpClient } from "../src/acp";
+import { CodexBackend } from "../src/codex-backend";
 import { Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import {
@@ -62,6 +64,27 @@ describe("automation markers", () => {
     expect(codexOriginator(found.get("ours-1")!, io)).toBe("@agentclientprotocol/codex-acp");
   });
 
+  it("matches the first candidate in set order, even when ids overlap", () => {
+    const names = ["rollout-new-long-short.jsonl", "rollout-old-short.jsonl", "rollout-older-long-short.jsonl",
+      "rollout-unrelatedshort.jsonl", "not-a-rollout-long-short.jsonl", "rollout-.jsonl"];
+    const today = new Date(now);
+    const dir = path.join("/codex", "sessions", String(today.getFullYear()),
+      String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0"));
+    const io: MarkerFs = {
+      readdirSync: (target) => target === dir ? names : [],
+      readHead: () => { throw new Error("lookup must not read the file"); },
+    };
+    for (const ordered of [["short", "long-short", ""], ["long-short", "short", ""], ["", "short", "long-short"]]) {
+      const expected = new Map<string, string>();
+      for (const name of names) {
+        if (!name.startsWith("rollout-") || !name.endsWith(".jsonl")) continue;
+        const id = ordered.find((candidate) => name.endsWith(`-${candidate}.jsonl`));
+        if (id && !expected.has(id)) expected.set(id, path.join(dir, name));
+      }
+      expect([...codexRolloutPaths("/codex", new Set(ordered), now, 30, io)]).toEqual([...expected]);
+    }
+  });
+
   it("reads Claude's entrypoint from the transcript's first records, past the queue lines", () => {
     const cwd = "C:\\GitHub\\bench";
     const file = path.join("/claude", "projects", claudeProjectDirName(cwd), "abc.jsonl");
@@ -90,6 +113,7 @@ function makeSidebar(overrides: SessionMetaOverrides, rowsByFolder: Record<strin
   sidebar.pool = new Set<Session>();
   sidebar.liveSessionById = (id: string) => [...sidebar.pool].find((s: Session) => s.activeSessionId === id);
   sidebar.remoteClients = new RemoteClientState<Session>("/a");
+  sidebar.openWorkspaceFolders = () => Object.keys(rowsByFolder);
   sidebar.authorizedSessionCwds = vi.fn(() => Object.keys(rowsByFolder));
   sidebar.sessionCwd = vi.fn((session: Session) => session.cwd);
   sidebar.dotForId = vi.fn(() => "none");
@@ -123,6 +147,74 @@ async function warmRecent(sidebar: any): Promise<{ entries: SessionListEntry[] }
 }
 
 describe("buildRecentSessions", () => {
+  it("delivers a new adapter chat and a changed title to desk and phone", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "recent-adapter-"));
+    const cwd = path.join(root, "project");
+    const sidebar = makeSidebar({}, { [cwd]: [] });
+    const proto = GrokSidebar.prototype as any;
+    const posted = vi.fn();
+    const id = "terminal-chat";
+    let rows: { sessionId: string; cwd: string; title: string; updatedAt: number }[] = [];
+    const client = new AcpClient({ cliPath: "unused", cwd, backend: new CodexBackend(), log: () => {} });
+    (client as any).request = async () => ({ sessions: rows });
+    Object.assign(sidebar, {
+      adapterHistory: proto.adapterHistory,
+      codexSessionCache: new Map(),
+      adapterHistoryClient: async () => client,
+      connectedProviders: () => ["codex"],
+      locateProvider: () => "unused",
+      providerRunSignal: () => new AbortController().signal,
+      workspaceRoot: () => cwd,
+      focused: new Session(),
+      postSessionsList: proto.postSessionsList,
+      postRecentSessions: proto.postRecentSessions,
+      sendLocalRepoSessionsPreview: proto.sendLocalRepoSessionsPreview,
+      scheduleAdapterHistoryRefresh: proto.scheduleAdapterHistoryRefresh,
+      postTap: posted,
+    });
+    sidebar.remoteClients.ready("phone");
+    sidebar.remoteClients.select("phone", cwd);
+    sidebar.automatedSessionCache.set(id, false);
+    vi.stubEnv("GROK_HOME", root);
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+    const refresh = async () => {
+      await sidebar.refreshAdapterHistory("codex", cwd, true);
+      for (let i = 0; i < 6; i++) await tick();
+      await sidebar.recentHistoryRefresh;
+    };
+    try {
+      await refresh();
+      expect(posted).toHaveBeenCalledWith("local", expect.objectContaining({ type: "sessions", entries: [] }));
+      const assertTitle = (displayName: string) => {
+        const entries = [expect.objectContaining({ id, displayName })];
+        for (const type of ["sessions", "recentSessions"]) {
+          expect(posted).toHaveBeenCalledWith("local", expect.objectContaining({ type, entries }));
+          expect(posted).toHaveBeenCalledWith("remote", expect.objectContaining({ type, entries }), ["phone"]);
+        }
+        expect(posted).toHaveBeenCalledWith("local", expect.objectContaining({ type: "repoSessions", cwd, entries }));
+      };
+
+      posted.mockClear();
+      rows = [{ sessionId: id, cwd, title: "First title", updatedAt: Date.now() }];
+      await refresh();
+      assertTitle("First title");
+
+      posted.mockClear();
+      rows = [{ ...rows[0], title: "New title" }];
+      await refresh();
+      assertTitle("New title");
+
+      posted.mockClear();
+      await refresh();
+      expect(posted).not.toHaveBeenCalled();
+    } finally {
+      sidebar.recentHistoryStopped = true;
+      clearTimeout(sidebar.recentHistoryTimer);
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps sending in an older chat immediate without rescanning disk on a refresh", async () => {
     const grokHome = fs.mkdtempSync(path.join(os.tmpdir(), "recent-hot-"));
     const cwd = path.join(grokHome, "project");
@@ -190,7 +282,7 @@ describe("buildRecentSessions", () => {
       const dir = path.join(sessionsDirFor(grokHome, cwd), id);
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ session_summary: "Terminal chat" }));
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(45_000);
       await sidebar.recentHistoryRefresh;
       expect(sidebar.postLocal).toHaveBeenLastCalledWith(expect.objectContaining({
         type: "recentSessions", entries: [expect.objectContaining({ id, displayName: "Terminal chat" })],

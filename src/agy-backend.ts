@@ -675,6 +675,16 @@ export function listAgyCatalog(
   platform: NodeJS.Platform = process.platform,
   options: AgyCatalogOptions = {},
 ): BackendSessionListEntry[] {
+  const scan = scanAgyCatalog(platform, options);
+  let step = scan.next();
+  while (!step.done) step = scan.next();
+  return step.value;
+}
+
+export function* scanAgyCatalog(
+  platform: NodeJS.Platform,
+  options: AgyCatalogOptions,
+): Generator<void, BackendSessionListEntry[]> {
   const io = options.fs ?? realHistoryFs;
   const dir = path.join(agyProfileDir("server", options.env, options.home), "conversations");
   const meterDir = path.join(path.dirname(dir), "afk-pilot-meter");
@@ -685,6 +695,7 @@ export function listAgyCatalog(
   const sessions: BackendSessionListEntry[] = [];
   for (const name of names) {
     if (!name.endsWith(".db")) continue;
+    yield;
     const sessionId = name.slice(0, -3);
     if (sessionId === meterId) continue;
     const updatedAt = io.modifiedAt(path.join(dir, name));

@@ -62,18 +62,54 @@ export function codexRolloutPaths(
   days: number,
   io: MarkerFs = defaultMarkerFs,
 ): Map<string, string> {
+  const scan = scanCodexRolloutPaths(codexHome, ids, now, days, io);
+  let step = scan.next();
+  while (!step.done) step = scan.next();
+  return step.value;
+}
+
+export function* scanCodexRolloutPaths(
+  codexHome: string,
+  ids: ReadonlySet<string>,
+  now: number,
+  days: number,
+  io: MarkerFs = defaultMarkerFs,
+): Generator<void, Map<string, string>> {
   const found = new Map<string, string>();
   if (!ids.size) return found;
+  const rank = new Map<string, number>();
+  const lengths = new Set<number>();
+  for (const id of ids) {
+    rank.set(id, rank.size);
+    lengths.add(id.length);
+  }
   const pad = (n: number) => String(n).padStart(2, "0");
   // One day of slack each way: the folder is the rollout's local date.
   for (let back = -1; back <= days + 1 && found.size < ids.size; back++) {
+    yield;
     const d = new Date(now - back * 24 * 60 * 60 * 1000);
     const dir = path.join(codexHome, "sessions", String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate()));
     let names: string[];
     try { names = io.readdirSync(dir); } catch { continue; }
-    for (const name of names) {
+    for (let i = 0; i < names.length; i++) {
+      if (i > 0 && i % 128 === 0) yield;
+      const name = names[i];
       if (!name.startsWith("rollout-") || !name.endsWith(".jsonl")) continue;
-      const id = [...ids].find((candidate) => name.endsWith(`-${candidate}.jsonl`));
+      const end = name.length - ".jsonl".length;
+      let id: string | undefined;
+      let firstRank = Infinity;
+      // Several ids can match the same filename. Keep the first in set order,
+      // even if it already has a file or is a suffix of a longer matching id.
+      for (const length of lengths) {
+        const start = end - length;
+        if (start <= 0 || name[start - 1] !== "-") continue;
+        const candidate = name.slice(start, end);
+        const order = rank.get(candidate);
+        if (order !== undefined && order < firstRank) {
+          id = candidate;
+          firstRank = order;
+        }
+      }
       if (!id || found.has(id)) continue;
       found.set(id, path.join(dir, name));
     }

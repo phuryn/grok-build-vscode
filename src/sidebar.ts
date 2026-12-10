@@ -11,7 +11,7 @@ import { CloudHostUpdate, cloudHostBusyReason, cloudHostBootSupportsUpdate, clou
 import { MuseBackend, withMuseCredentialBackend } from "./muse-backend";
 import { locateMuseCli, parseMuseVersionOutput } from "./muse-cli-locator";
 import { museInstallCommand } from "./muse-install";
-import { AgyBackend, agyAcpCommand, agyProfile, agyProfileDir, agySessionsFor, listAgyCatalog, locateAgyCli, removeAgyConversation, type AgyProfile } from "./agy-backend";
+import { AgyBackend, agyAcpCommand, agyProfile, agyProfileDir, agySessionsFor, locateAgyCli, removeAgyConversation, scanAgyCatalog, type AgyProfile } from "./agy-backend";
 import { FIRST_PROMPT_EDIT } from "./fork-points";
 import { buildAgyForkHandoff } from "./agy-fork";
 import { AGY_HANDOFF_MARKER } from "./agy-handoff";
@@ -58,7 +58,7 @@ import {
   claudeConfigDir,
   claudeEntrypoint,
   codexOriginator,
-  codexRolloutPaths,
+  scanCodexRolloutPaths,
 } from "./automated-sessions";
 import { readCodexSubscriptionWindows } from "./codex-usage";
 import {
@@ -466,8 +466,8 @@ import {
   contextUsageFromLog,
   readContextUsage,
   readAgentHostCatalog,
-  scanAgentHostCatalog,
-  scanLegacySessionIndex,
+  readRecentAgentHostCatalog,
+  indexRecentLegacySessions,
   readAgentHostSession,
   relativePathWithin,
   readSessionEntries,
@@ -475,6 +475,7 @@ import {
   newestTranscriptMtime,
   resolveGrokHome,
   sessionCatalogDirs,
+  recentSessionCatalogDirs,
   sessionDirFor,
   type AgentHostCatalog,
   type SessionIndexEntry,
@@ -502,6 +503,7 @@ import {
   CLONE_WORKTREE_SOURCE_MARKER,
   cloneWorktreeSourceMatches,
   gitRootForPath,
+  gitRootForPathAsync,
   matchWorktreeForCwd,
   mergeSessionIndexes,
   mergeWorktreeRefresh,
@@ -872,6 +874,7 @@ interface RecentCatalog {
   byId: Map<string, SessionListEntry>;
   indexedIds: ReadonlySet<string>;
   agentHostCatalog: AgentHostCatalog;
+  legacyIndexes: Map<string, SessionIndexEntry[]>;
 }
 
 
@@ -1013,7 +1016,7 @@ export class GrokSidebar {
    * repo, which is what the projects rail used to cost. `adapterHistoryClient`
    * carries the measurement that makes a single process sufficient.
    */
-  private adapterHistoryClients = new Map<AcpProvider, { cliPath: string; client: AcpClient }>();
+  private adapterHistoryClients = new Map<AcpProvider, { cliPath: string; client: AcpClient; recentOnly: boolean }>();
   /** The folders a provider's history is listed for: every one asked about. */
   private adapterHistoryFolders?: Map<AcpProvider, Map<string, string>>;
   /** When a provider's history was last listed, or refused on credentials. */
@@ -1061,6 +1064,7 @@ export class GrokSidebar {
   private readonly lastSweepAt = new Map<string, number>();
   /** A whole-list refresh is already queued for this tick. See postSessionsList. */
   private sessionsListScheduled = false;
+  private sessionsListFromRecent = false;
   /** Providers whose device-login preflight advice has been shown this
    *  activation. Advice, not a gate - see startDeviceLogin. */
   private readonly deviceLoginPreflightShown = new Set<AcpProvider>();
@@ -9053,6 +9057,8 @@ Only continue if you trust this code.`,
     return discovered.filter((r) => !removed.has(normalizeRepoPath(r.cwd)));
   }
 
+  private desktopRailRows?: RepoListEntry[];
+
   /**
    * Project rows for the local rail (and, on desktop, for remotes attached to
    * this host). Desktop multi-folder: only open project folders. VS Code: the
@@ -9061,7 +9067,10 @@ Only continue if you trust this code.`,
    * Archive without an `IS_DESKTOP` flag.
    */
   private localRepoCatalogEntries(): RepoListEntry[] {
-    const full = this.repoCatalog();
+    const reuseRailRows = this.host.canSwitchWorkspaceFolder && !!this.backgroundHistoryGitRoots;
+    // Background previews reuse the rail's desktop catalog. The live
+    // open-folder list decides which rows are available to the preview.
+    const full = reuseRailRows ? this.desktopRailRows ?? [] : this.repoCatalog();
     let entries: RepoListEntry[];
     if (!this.host.canSwitchWorkspaceFolder) {
       // Hand-added rows are marked so the rail can offer to take them back out.
@@ -9114,7 +9123,9 @@ Only continue if you trust this code.`,
         }
       }
     }
-    return this.applyArchiveCapability(entries);
+    const rows = this.applyArchiveCapability(entries);
+    if (this.host.canSwitchWorkspaceFolder && !reuseRailRows) this.desktopRailRows = rows;
+    return rows;
   }
 
   /** Drop archive fields when the host does not support archiving. */
@@ -9141,6 +9152,32 @@ Only continue if you trust this code.`,
    * the state layer hands out a new object whenever the metadata changes.
    */
   private metaWorktreeRefCache?: WeakMap<SessionMetaOverrides, WorktreeParentRef[]>;
+  private backgroundHistoryGitRoots?: ReadonlyMap<string, string>;
+
+  /** Resolve desktop checkout roots before a background list or publish. The
+   *  roots are shared only within one synchronous operation, including the
+   *  uplink's authorization check. Each check still reads the live open folders
+   *  and worktree metadata. */
+  private async withBackgroundHistoryScope<T>(run: () => T): Promise<T> {
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const roots = new Map<string, string>();
+    if (this.host?.canSwitchWorkspaceFolder && (
+      this.metaWorktreeRefs(overrides).length || this.worktreeCache?.length
+      || this.host.openWorktreeWindow || [...this.pool ?? []].some((s) => s.worktree)
+    )) {
+      const epoch = this.authEpoch;
+      await Promise.all(this.openWorkspaceFolders().map(async (cwd) => {
+        roots.set(normalizeFsPath(cwd), await gitRootForPathAsync(cwd, fs.promises.access) ?? cwd);
+      }));
+      if (this.authEpoch !== epoch) return this.withBackgroundHistoryScope(run);
+    }
+    this.backgroundHistoryGitRoots = roots;
+    try {
+      return run();
+    } finally {
+      this.backgroundHistoryGitRoots = undefined;
+    }
+  }
 
   private metaWorktreeRefs(overrides: SessionMetaOverrides): WorktreeParentRef[] {
     const cache = this.metaWorktreeRefCache ??= new WeakMap();
@@ -9185,7 +9222,8 @@ Only continue if you trust this code.`,
     if (!known.length) return cwds;
     for (const p of worktreeCwdsForRepo({
       repoCwd,
-      repoGitRoot: gitRootForPath(repoCwd, defaultFs) ?? repoCwd,
+      repoGitRoot: this.backgroundHistoryGitRoots?.get(normalizeFsPath(repoCwd))
+        ?? gitRootForPath(repoCwd, defaultFs) ?? repoCwd,
       worktrees: known,
     })) {
       add(p);
@@ -10921,11 +10959,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private sessionMetaWrites: Promise<void> = Promise.resolve();
   private updateSessionMeta(
     mutate: (current: SessionMetaOverrides) => SessionMetaOverrides | null,
+    background = false,
   ): Promise<void> {
     const run = this.sessionMetaWrites.then(async () => {
+      if (background) await yieldToHost();
       const current = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
-      const next = mutate(current);
-      if (next) await this.state.update(SESSION_META_KEY, capSessionMetaAutoNames(next).value);
+      let next = mutate(current);
+      if (background && next) {
+        await yieldToHost();
+        const latest = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+        if (latest !== current) next = mutate(latest);
+      }
+      if (next) await this.state.update(SESSION_META_KEY, capSessionMetaAutoNames(next).value, background);
     });
     // Keep the chain alive even if one link throws, or every later write dies.
     this.sessionMetaWrites = run.catch(() => {});
@@ -11230,7 +11275,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const dots: Record<string, Dot> = {};
     for (const e of filtered) {
       e.recentEligible = humanPins.has(e.id);
-      dots[e.id] = this.dotForId(e.id);
+      dots[e.id] = this.dotForId(e.id, overrides);
     }
     return { entries: filtered, dots };
   }
@@ -11249,24 +11294,35 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private recentSends?: Map<string, SessionListEntry>;
   private recentHistoryStopped = false;
   private static readonly RECENT_REFRESH_MS = 10_000;
+  private static readonly RECENT_POLL_MS = 45_000;
+
+  private recentHistoryProviders(): AcpProvider[] {
+    const connected = this.connectedProviders();
+    return INTERNAL_PROVIDERS.filter(usesAdapterHistory)
+      .filter((provider) => provider === "agy" ? this.hasProviderConsent("agy") : connected.includes(provider));
+  }
+
+  private logRecentHistoryError(error: unknown): void {
+    this.host.appendLine(`[sessions] Recent refresh failed: ${errorDetail(error)}`);
+  }
 
   private requestRecentHistory(authorized: string[], providers: AcpProvider[], grokHome: string, now: number): void {
     if (this.recentHistoryRefresh || this.recentHistoryStopped) return;
     const scope = JSON.stringify([grokHome, authorized.map(normalizeFsPath).sort(), providers]);
     const current = this.recentCatalog;
     if (current?.scope === scope && now - current.at < GrokSidebar.RECENT_REFRESH_MS) return;
-    clearTimeout(this.recentHistoryTimer);
-    this.recentHistoryTimer = undefined;
     const revision = this.recentHistoryRevision;
-    const scan = this.scanRecentHistory(authorized, providers, grokHome, now);
     this.recentHistoryRefresh = (async () => {
+      const catalogs = await recentSessionCatalogDirs(grokHome, authorized);
+      const scan = this.scanRecentHistory(authorized, providers, grokHome, now, catalogs);
       while (!this.recentHistoryStopped && revision === this.recentHistoryRevision) {
         await yieldToHost();
         if (this.recentHistoryStopped || revision !== this.recentHistoryRevision) return;
         // Yield inside a folder, including a single folder with thousands of chats.
-        const deadline = performance.now() + 6;
+        const deadline = performance.now() + 2;
         do {
-          const step = scan.next();
+          const step = await scan.next();
+          if (this.recentHistoryStopped || revision !== this.recentHistoryRevision) return;
           if (step.done) {
             this.recentCatalog = { ...step.value, scope, grokHome, at: Date.now() };
             this.recentRemovedIds?.clear();
@@ -11278,28 +11334,34 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           }
         } while (performance.now() < deadline);
       }
-    })().catch((error) => {
-      this.host.appendLine(`[sessions] Recent refresh failed: ${errorDetail(error)}`);
-    }).finally(() => {
+    })().finally(async () => {
       this.recentHistoryRefresh = undefined;
       if (this.recentHistoryStopped) return;
-      this.recentHistoryTimer = setTimeout(() => {
+      this.recentHistoryTimer ??= setTimeout(() => {
         this.recentHistoryTimer = undefined;
-        this.postRecentSessions(true);
-      }, GrokSidebar.RECENT_REFRESH_MS);
+        void this.withBackgroundHistoryScope(() => {
+          if (!this.recentHistoryStopped) this.postRecentSessions(true);
+        }).catch((error) => this.logRecentHistoryError(error));
+      }, GrokSidebar.RECENT_POLL_MS);
       this.recentHistoryTimer.unref?.();
-      if (this.recentCatalog !== current || revision !== this.recentHistoryRevision) this.postRecentSessions();
-    });
+      if (this.recentCatalog !== current || revision !== this.recentHistoryRevision) {
+        await this.withBackgroundHistoryScope(() => {
+          if (!this.recentHistoryStopped) this.postRecentSessions();
+        });
+      }
+    }).catch((error) => this.logRecentHistoryError(error));
   }
 
-  private *scanRecentHistory(
+  private async *scanRecentHistory(
     authorized: string[], providers: AcpProvider[], grokHome: string, now: number,
-  ): Generator<void, Omit<RecentCatalog, "scope" | "grokHome" | "at">> {
+    catalogs: Map<string, string[]>,
+  ): AsyncGenerator<void, Omit<RecentCatalog, "scope" | "grokHome" | "at">> {
     const log = (msg: string) => this.host.appendLine(msg);
     const disk = { fs: defaultFs, grokHome, log };
-    const agentHostCatalog = yield* scanAgentHostCatalog(disk);
+    const agentHostCatalog = await readRecentAgentHostCatalog(grokHome, log);
     const authorizedKeys = new Set(authorized.map(normalizeFsPath));
     const indexes = this.grokHistoryIndexes ??= new Map();
+    const legacyIndexes = new Map<string, SessionIndexEntry[]>();
     const perFolder = [];
     for (const cwd of authorized) {
       yield;
@@ -11307,7 +11369,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const cached = indexes.get(key);
       const legacy = cached && now - cached.at < 2_000
         ? cached.entries
-        : yield* scanLegacySessionIndex({ ...disk, cwd });
+        : await indexRecentLegacySessions(catalogs.get(cwd) ?? [], log);
+      legacyIndexes.set(key, legacy);
       perFolder.push({ cwd, entries: indexSessions({ ...disk, cwd, agentHostCatalog }, legacy) });
     }
     const index = mergeSessionIndexes(perFolder);
@@ -11317,10 +11380,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cwdById = new Map(inHorizon.map((entry) => [entry.id, entry.cwd]));
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const byId = new Map<string, SessionListEntry>();
-    for (let offset = 0; offset < inHorizon.length; offset += 8) {
+    for (let offset = 0; offset < inHorizon.length; offset += 2) {
       yield;
-      const ids = inHorizon.slice(offset, offset + 8).map((entry) => entry.id);
-      for (const entry of this.readEntriesCachedMulti(ids, mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog)) {
+      const ids = inHorizon.slice(offset, offset + 2).map((entry) => entry.id);
+      for (const entry of this.readEntriesCachedMulti(ids, mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog, catalogs)) {
         byId.set(entry.id, entry);
       }
     }
@@ -11329,7 +11392,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       for (const cwd of authorized) {
         yield;
         const rows = history?.get(projectProviderKey(cwd));
-        if (!rows) this.scheduleAdapterHistoryRefresh(provider, cwd, authorized);
+        if (!rows) this.scheduleAdapterHistoryRefresh(provider, cwd, authorized, true);
         const key = normalizeFsPath(cwd);
         for (const entry of rows ?? []) {
           if (normalizeFsPath(entry.cwd) === key) byId.set(entry.id, entry);
@@ -11348,7 +11411,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       .filter((entry) => entry.kind !== "subagent" && withinHistoryHorizon(entry.updatedAt, now) && authorizedKeys.has(normalizeFsPath(entry.cwd)))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
     const rows = yield* this.scanHumanRecentRows(ordered, overrides, now, GrokSidebar.RECENT_LIMIT);
-    return { rows, byId, indexedIds, agentHostCatalog };
+    return { rows, byId, indexedIds, agentHostCatalog, legacyIndexes };
   }
 
   /** A host send can promote a live row while the next disk scan is pending. */
@@ -11360,9 +11423,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const now = Date.now();
     const authorizedKeys = new Set(authorized.map(normalizeFsPath));
-    const connected = this.connectedProviders();
-    const providers = INTERNAL_PROVIDERS.filter(usesAdapterHistory)
-      .filter((provider) => provider === "agy" ? this.hasProviderConsent("agy") : connected.includes(provider));
+    const providers = this.recentHistoryProviders();
     const grokHome = resolveGrokHome(process.env);
     this.requestRecentHistory(authorized, providers, grokHome, now);
     const catalog = this.recentCatalog?.grokHome === grokHome ? this.recentCatalog : undefined;
@@ -11444,7 +11505,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     this.recentAddable = addable;
     const dots: Record<string, Dot> = {};
-    for (const entry of entries) dots[entry.id] = this.dotForId(entry.id);
+    for (const entry of entries) dots[entry.id] = this.dotForId(entry.id, overrides);
     return { entries, dots };
   }
 
@@ -11487,7 +11548,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (!rollouts) {
             const ids = new Set(rows.filter((e) => e.provider === "codex" && !cache.has(e.id)).map((e) => e.id));
             const days = Math.ceil(HISTORY_HORIZON_MS / (24 * 60 * 60 * 1000));
-            rollouts = codexRolloutPaths(resolveCodexHome(process.env), ids, now, days);
+            rollouts = yield* scanCodexRolloutPaths(resolveCodexHome(process.env), ids, now, days);
           }
           const file = rollouts.get(entry.id);
           const origin = file ? codexOriginator(file) : undefined;
@@ -11507,15 +11568,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const hasLocalRail = this.host.canSwitchWorkspaceFolder || !!this.projectsRail;
     if (!hasRemote && !hasLocalRail) return;
     const authorized = this.authorizedSessionCwds();
-    if (refreshAdapters) {
+    if (refreshAdapters && authorized.length) {
       if (this.recentCatalog) this.recentCatalog.at = 0;
+      const providers = this.recentHistoryProviders();
       const cwd = authorized[0];
       // One request per provider refreshes all the folders already registered by Projects.
-      if (cwd) {
-        for (const provider of INTERNAL_PROVIDERS.filter(usesAdapterHistory)) {
-          this.scheduleAdapterHistoryRefresh(provider, cwd, authorized);
-        }
+      for (const provider of providers) {
+        this.scheduleAdapterHistoryRefresh(provider, cwd, authorized, true);
       }
+      this.requestRecentHistory(authorized, providers, resolveGrokHome(process.env), Date.now());
+      return;
     }
     const message: HostMsg = { type: "recentSessions", ...this.buildRecentSessions(authorized) };
     if (hasLocalRail) this.postLocal(message);
@@ -18101,20 +18163,40 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * specific slice and is waiting for it: merging that into a later
    * whole-list refresh would answer a scroll with the wrong page, or not at all.
    */
-  private postSessionsList(opts?: SessionsListOptions): void {
+  private postSessionsList(opts?: SessionsListOptions, fromRecent = false): void {
     if (opts) {
       this.postSessionsListNow(opts);
       return;
     }
-    if (this.sessionsListScheduled) return;
+    if (this.sessionsListScheduled) {
+      if (!fromRecent) this.sessionsListFromRecent = false;
+      return;
+    }
     this.sessionsListScheduled = true;
+    this.sessionsListFromRecent = fromRecent;
     setImmediate(() => {
       this.sessionsListScheduled = false;
-      this.postSessionsListNow();
+      this.postSessionsListNow(undefined, this.sessionsListFromRecent);
     });
   }
 
-  private postSessionsListNow(opts?: SessionsListOptions): void {
+  private postSessionsListNow(opts?: SessionsListOptions, fromRecent = false): void {
+    const publish = this.publishSessionsList(opts);
+    if (!fromRecent) {
+      while (!publish.next().done) { /* serve the request in this turn */ }
+      return;
+    }
+    // One background listing can affect the desk, pins and several tabs.
+    // Let the host handle input between those list builds.
+    const advance = () => {
+      void this.withBackgroundHistoryScope(() => !this.recentHistoryStopped && !publish.next().done)
+        .then((more) => { if (more) setImmediate(advance); })
+        .catch((error) => this.logRecentHistoryError(error));
+    };
+    advance();
+  }
+
+  private *publishSessionsList(opts?: SessionsListOptions): Generator<void> {
     // History lists the project: in a VS Code worktree window the selection is
     // the window's checkout, and the project's other chats belong in it too.
     const localCwd = this.windowProjectFor(this.historyCwdFor("local"));
@@ -18123,6 +18205,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.postSessionName(this.focused);
     if (opts) return;
     this.rememberLocalConversation();
+    yield;
     // Pins ride along with every catalog mutation rather than being refreshed at
     // each site that can invalidate one. Deleting a session, clearing a repo and
     // removing a worktree all land here; hanging the pinned refresh off the same
@@ -18130,9 +18213,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // think of. Cheap when nothing is pinned — the scan is over an in-memory map
     // and reads no disk until a pin actually exists.
     this.postPinnedSessions();
+    yield;
     // Recent spans every folder, so it rides the same funnel as the pins.
     this.postRecentSessions();
     for (const clientId of this.remoteClients.clients()) {
+      yield;
       // Per-tab cwd may still name a closed project after revoke leaves it for
       // selectRepo — buildSessionsList enforces the live authorized set.
       // Same landmine as the voice-config refresh: a mid-handshake tab is in
@@ -18184,7 +18269,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // listing is disk/buffer-truth and must not wait for a located grok binary.
     // Antigravity can also list saved history while its CLI is missing.
     if (!adapterProviders.length) {
-      return this.buildGrokSessionsList(cwd, opts, activeId);
+      return this.buildGrokSessionsList(cwd, opts, activeId, authorized);
     }
 
     const query = opts?.query ?? "";
@@ -18192,7 +18277,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const providerCursor = opts?.providerCursor ?? { grokOffset: offset };
     const grok = this.buildGrokSessionsList(cwd, query
           ? { offset: 0, limit: Number.MAX_SAFE_INTEGER, query }
-          : { offset: providerCursor.grokOffset, limit, query }, activeId);
+          : { offset: providerCursor.grokOffset, limit, query }, activeId, authorized);
     const cached: SessionListEntry[] = [];
     const seenIds = new Set<string>();
     const take = (cache: Map<string, SessionListEntry[]> | undefined) => {
@@ -18247,7 +18332,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     ).map((entry) => ({ ...entry }));
     this.annotateWorktreeLabels(entries, overrides, cwd);
     const dots: Record<string, Dot> = {};
-    for (const entry of entries) dots[entry.id] = this.dotForId(entry.id);
+    for (const entry of entries) dots[entry.id] = this.dotForId(entry.id, overrides);
     const nextOffset = query
       ? offset + entries.length
       : Math.max(offset + entries.length, combinedPage?.providerCursor.grokOffset ?? 0);
@@ -18284,7 +18369,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * conversations. A folder that arrives while a listing runs is in it when
    * the listing reads, or is listed straight after if it came too late.
    */
-  private scheduleAdapterHistoryRefresh(provider: AcpProvider, cwd: string, authorized?: readonly string[]): void {
+  private scheduleAdapterHistoryRefresh(
+    provider: AcpProvider, cwd: string, authorized?: readonly string[], recentOnly = !!this.backgroundHistoryGitRoots,
+  ): void {
+    if (recentOnly && this.recentHistoryStopped) return;
     if (this.providerCliUpdate?.provider === provider) return;
     if (!usesAdapterHistory(provider) || !(provider === "agy" ? this.hasProviderConsent("agy") : this.connectedProviders().includes(provider))) return;
     const history = this.adapterHistory(provider);
@@ -18294,15 +18382,20 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const running = this.adapterHistoryRuns?.get(provider);
     if (running) {
       if (!history.cache.has(key)) {
-        void running.then(() => { if (!history.cache.has(key)) this.scheduleAdapterHistoryRefresh(provider, cwd); });
+        void running.then(() => {
+          if (history.cache.has(key)) return;
+          const retry = () => this.scheduleAdapterHistoryRefresh(provider, cwd, undefined, recentOnly);
+          if (recentOnly) return this.withBackgroundHistoryScope(retry);
+          retry();
+        }).catch((error) => this.logRecentHistoryError(error));
       }
       return;
     }
     const stamp = this.adapterHistoryStamps?.get(provider);
     if (stamp && Date.now() - stamp.at < 10_000 && (stamp.refused || history.cache.has(key))) return;
     this.trackAdapterHistoryRun(provider, (provider === "codex"
-      ? this.refreshCodexHistory(cwd)
-      : this.refreshAdapterHistory(provider, cwd))
+      ? this.refreshCodexHistory(cwd, recentOnly)
+      : this.refreshAdapterHistory(provider, cwd, recentOnly))
       .catch((error) => {
         this.host.appendLine(`[${provider}] session listing failed: ${(error as Error).message}`);
         const credential = this.createProviderBackend(provider)?.isCredentialError(error);
@@ -18326,8 +18419,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return folders;
   }
 
-  private async refreshCodexHistory(cwd: string): Promise<void> {
-    return this.refreshAdapterHistory("codex", cwd);
+  private async refreshCodexHistory(cwd: string, recentOnly = false): Promise<void> {
+    return this.refreshAdapterHistory("codex", cwd, recentOnly);
   }
 
   /**
@@ -18362,7 +18455,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * catalog across nine checkouts and claude returned the 69 sessions of a
    * repo the process had never been in.
    */
-  private async adapterHistoryClient(provider: AcpProvider, cliPath: string): Promise<AcpClient | undefined> {
+  private async adapterHistoryClient(provider: AcpProvider, cliPath: string, recentOnly = false): Promise<AcpClient | undefined> {
     if (!this.hasProviderConsent(provider)) return undefined;
     const signal = this.providerRunSignal(provider);
     if (provider === "muse" && this.museCliChange) {
@@ -18373,13 +18466,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (provider === "muse" && this.museHistoryStart) {
       await this.museHistoryStart;
-      return this.adapterHistoryClient(provider, cliPath);
+      return this.adapterHistoryClient(provider, cliPath, recentOnly);
     }
     const generation = this.museHistoryGeneration ?? 0;
     const start = async () => {
       if (signal.aborted) return undefined;
       const existing = this.adapterHistoryClients.get(provider);
-      if (existing && existing.cliPath === cliPath) return existing.client;
+      if (existing && existing.cliPath === cliPath) {
+        if (!recentOnly) existing.recentOnly = false;
+        return existing.client;
+      }
       // A relocated or upgraded CLI is a different program. Never keep talking to
       // the old one just because it is still answering.
       if (existing) {
@@ -18415,7 +18511,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await client.dispose();
         throw new Error("Provider history connection was closed during startup");
       }
-      this.adapterHistoryClients.set(provider, { cliPath, client });
+      this.adapterHistoryClients.set(provider, { cliPath, client, recentOnly });
       return client;
     };
     if (provider !== "muse") return start();
@@ -18451,7 +18547,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * own request (clearing a project) queues behind a running one rather than
    * reading its answer. A previous listing's failure belongs to its own caller.
    */
-  private async refreshAdapterHistory(provider: AcpProvider, cwd: string): Promise<void> {
+  private async refreshAdapterHistory(provider: AcpProvider, cwd: string, recentOnly = false): Promise<void> {
     if (this.providerCliUpdate?.provider === provider) return;
     if (!usesAdapterHistory(provider)) return;
     if (!this.adapterHistory(provider)) return;
@@ -18459,7 +18555,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.adapterHistoryFolderMap(provider).set(projectProviderKey(cwd), cwd);
     const signal = this.providerRunSignal(provider);
     const run = (this.adapterHistoryRuns?.get(provider) ?? Promise.resolve())
-      .then(() => { if (!signal.aborted) return this.listAdapterHistory(provider); });
+      .then(() => { if (!signal.aborted) return this.listAdapterHistory(provider, recentOnly); });
     this.trackAdapterHistoryRun(provider, run.catch(() => { /* handled by whoever awaited it */ }));
     return run;
   }
@@ -18490,7 +18586,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * see. Both answer in milliseconds, so the per-folder calls cost little; what
    * mattered is that they end in one update below rather than one per folder.
    */
-  private async listAdapterHistory(provider: AcpProvider): Promise<void> {
+  private async listAdapterHistory(provider: AcpProvider, recentOnly = false): Promise<void> {
     const history = this.adapterHistory(provider);
     // Re-checked here, not only at queue time: a provider can be disconnected
     // or its CLI replaced while this call was waiting its turn.
@@ -18499,7 +18595,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (this.providerCliUpdate?.provider === provider) return;
     const signal = this.providerRunSignal(provider);
     const folders = this.adapterHistoryFolderMap(provider);
-    const authorized = this.authorizedSessionCwds();
+    const authorized = recentOnly
+      ? await this.withBackgroundHistoryScope(() => this.authorizedSessionCwds())
+      : this.authorizedSessionCwds();
+    if (signal.aborted) return;
     // Live: a folder asked about while this listing runs is read by it too.
     const listable = function* () {
       for (const [key, cwd] of folders) {
@@ -18511,12 +18610,25 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (provider === "agy") {
       const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
       const pinned = new Set(Object.entries(overrides).filter(([, meta]) => typeof meta?.pinnedAt === "number").map(([id]) => id));
-      const catalog = listAgyCatalog(process.platform, { since: Date.now() - HISTORY_HORIZON_MS, keepIds: pinned });
+      const scan = scanAgyCatalog(process.platform, { since: Date.now() - HISTORY_HORIZON_MS, keepIds: pinned });
+      let step = scan.next();
+      let deadline = performance.now() + 3;
+      while (!step.done) {
+        if (recentOnly && performance.now() >= deadline) {
+          await yieldToHost();
+          if (signal.aborted) return;
+          deadline = performance.now() + 3;
+        }
+        step = scan.next();
+      }
+      const catalog = step.value;
       const rows = new Map<string, BackendSessionListEntry>(catalog.map(entry => [entry.sessionId, { ...entry, agyProgram: "server" }]));
       for (const [sessionId, meta] of Object.entries(overrides)) {
         const profile = meta.agyProgram;
-        if (!rows.has(sessionId) && profile && meta.providerCwd && /^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)
-          && fs.existsSync(path.join(agyProfileDir(profile), "conversations", sessionId + ".db"))) {
+        if (rows.has(sessionId) || !profile || !meta.providerCwd || !/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)) continue;
+        const file = path.join(agyProfileDir(profile), "conversations", sessionId + ".db");
+        const exists = recentOnly ? await fs.promises.access(file).then(() => true, () => false) : fs.existsSync(file);
+        if (exists) {
           rows.set(sessionId, { sessionId, cwd: meta.providerCwd, agyProgram: profile, updatedAt: meta.activeAt });
         }
       }
@@ -18560,15 +18672,26 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (signal.aborted) return;
       }
     } else if (cliPath) {
-      const client = await this.adapterHistoryClient(provider, cliPath);
-      if (!client || signal.aborted) return;
-      const catalog = await client.listSessionCatalog(process.platform);
-      if (catalog) {
-        for (const [key, cwd] of listable()) listed.set(key, catalog.sessionsFor(cwd));
-      } else {
-        for (const [key, cwd] of listable()) {
-          listed.set(key, (await client.listSessions(cwd, process.platform)).sessions);
-          if (signal.aborted) return;
+      const client = await this.adapterHistoryClient(provider, cliPath, recentOnly);
+      if (!client) return;
+      try {
+        if (signal.aborted) return;
+        const catalog = await client.listSessionCatalog(process.platform);
+        if (catalog) {
+          for (const [key, cwd] of listable()) listed.set(key, catalog.sessionsFor(cwd));
+        } else {
+          for (const [key, cwd] of listable()) {
+            listed.set(key, (await client.listSessions(cwd, process.platform)).sessions);
+            if (signal.aborted) return;
+          }
+        }
+      } finally {
+        const historyClient = this.adapterHistoryClients?.get(provider);
+        // A Recent-only listing may borrow the shared process. If it had to
+        // start one of its own, drain it at the end of the listing.
+        if (historyClient?.client === client && historyClient.recentOnly) {
+          this.adapterHistoryClients.delete(provider);
+          await client.disposeForUpdate();
         }
       }
     }
@@ -18579,8 +18702,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         listed.set(key, sessions.filter((entry) => this.deepseekSessionHasPrompt(entry.sessionId, overrides)));
       }
     }
-    const result = { sessions: [...listed.values()].flat() };
-    const stableOverrides: SessionMetaOverrides = { ...overrides };
     // First-seen adapter listing time is a baseline only. Claude restamps
     // `updatedAt` on `session/load` (measured). Codex does not restamp, but
     // pinning is still what we want: an open must not promote the row.
@@ -18589,17 +18710,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // A row older than the history horizon is listed nowhere, so it gets no
     // metadata of its own from being listed (one it already has is kept).
     const listedAt = Date.now();
-    const stampable = (entry: BackendSessionListEntry) => !!overrides[entry.sessionId]
-      || withinHistoryHorizon(adapterListEntry(entry, {}, provider, listedAt).updatedAt, listedAt);
-    for (const entry of result.sessions) {
-      if (provider === "deepseek") continue; // No timestamp in dsh's list; never invent one.
-      const previous = stableOverrides[entry.sessionId] ?? {};
-      if (typeof previous.activeAt === "number" || !stampable(entry)) continue;
-      stableOverrides[entry.sessionId] = {
-        ...previous,
-        activeAt: adapterListEntry(entry, {}, provider, Date.now()).updatedAt,
-      };
-    }
+    let metadataChanged = false;
     // Same reasoning as startSession's: listing sessions reads this machine's
     // own files and succeeds with any token at all. On the owner's host a
     // phone reconnect swept four project folders at 10:05:40, spawning an
@@ -18609,49 +18720,64 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // evidence -- but a listing that succeeds is evidence of nothing.
     // (Kept on the grok/probe paths, which make a call the account must
     // authorize; this one does not.)
-    const moved: string[] = [];
-    for (const [key, sessions] of listed) {
-      const rows = sessions.map((entry) => adapterListEntry(entry, stableOverrides, provider));
-      const before = history.cache.get(key);
-      if (!before || JSON.stringify(before) !== JSON.stringify(rows)) moved.push(key);
-      history.cache.set(key, rows);
-    }
-    (this.adapterHistoryStamps ??= new Map()).set(provider, { at: Date.now() });
     await this.updateSessionMeta((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const entry of result.sessions) {
-        if (!next[entry.sessionId] && !stampable(entry)) continue;
-        const previous = next[entry.sessionId] ?? {};
-        const title = typeof entry.title === "string" ? entry.title.trim() : "";
-        const autoName = capAutoName(title);
-        const updated = {
-          ...previous,
-          provider,
-          providerCwd: entry.cwd,
-          ...(entry.agyProgram ? { agyProgram: entry.agyProgram } : {}),
-          ...(entry.deepseekHarness ? { deepseekHarness: entry.deepseekHarness } : {}),
-          activeAt: typeof previous.activeAt === "number"
-            ? previous.activeAt
-            : stableOverrides[entry.sessionId]?.activeAt,
-          ...(!previous.customName && autoName ? { autoName } : {}),
-        };
-        if (JSON.stringify(updated) !== JSON.stringify(previous)) {
-          next[entry.sessionId] = updated;
-          changed = true;
+      if (signal.aborted) return null;
+      let next: SessionMetaOverrides | undefined;
+      for (const sessions of listed.values()) {
+        for (const entry of sessions) {
+          const id = entry.sessionId;
+          const previous = (next ?? current)[id];
+          // dsh returns no activity timestamp. Only send can supply one.
+          const activeAt = typeof previous?.activeAt === "number" ? previous.activeAt : (provider === "deepseek"
+            ? undefined
+            : adapterListEntry(entry, {}, provider, listedAt).updatedAt);
+          if (!previous && (activeAt === undefined || !withinHistoryHorizon(activeAt, listedAt))) continue;
+          const title = typeof entry.title === "string" ? entry.title.trim() : "";
+          const autoName = (!previous?.customName && capAutoName(title)) || previous?.autoName;
+          const agyProgram = entry.agyProgram ?? previous?.agyProgram;
+          const deepseekHarness = entry.deepseekHarness ?? previous?.deepseekHarness;
+          if (previous?.provider === provider && previous.providerCwd === entry.cwd && previous.activeAt === activeAt
+            && previous.autoName === autoName && previous.agyProgram === agyProgram && previous.deepseekHarness === deepseekHarness) continue;
+          (next ??= { ...current })[id] = {
+            ...previous, provider, providerCwd: entry.cwd, activeAt, autoName, agyProgram, deepseekHarness,
+          };
         }
       }
-      return changed ? next : null;
-    });
-    // Once per listing, whatever it covered: each of these rebuilds Recent,
-    // which asks for its folders again -- an ask this listing has just
-    // answered, so it ends here instead of re-arming another. A project's own
-    // rail preview is re-sent only where its rows moved.
-    if (moved.length && this.recentCatalog) this.recentCatalog.at = 0;
-    this.postSessionsList();
+      metadataChanged = !!next;
+      return next ?? null;
+    }, recentOnly);
+    if (recentOnly && metadataChanged) await yieldToHost();
+    if (signal.aborted) return;
+    const updatedOverrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const moved: string[] = [];
+    for (const [key, sessions] of listed) {
+      // An omitted provider timestamp uses the stored first-seen time. Using
+      // the poll time here would make the same row look newer on every poll.
+      const rows = sessions.map((entry) =>
+        adapterListEntry(entry, updatedOverrides, provider, updatedOverrides[entry.sessionId]?.activeAt ?? listedAt));
+      const before = history.cache.get(key);
+      if (before && JSON.stringify(before) === JSON.stringify(rows)) continue;
+      history.cache.set(key, rows);
+      moved.push(key);
+    }
+    (this.adapterHistoryStamps ??= new Map()).set(provider, { at: Date.now() });
+    if (!moved.length && !metadataChanged) return;
+    // A cold empty result counts as a change: the folder's first listing has
+    // arrived. If a Recent scan is reading the old rows, restart it.
+    if (this.recentCatalog) this.recentCatalog.at = 0;
+    this.recentHistoryRevision = (this.recentHistoryRevision ?? 0) + 1;
+    this.postSessionsList(undefined, recentOnly);
     for (const key of moved) {
+      await yieldToHost();
       const cwd = folders.get(key);
-      if (cwd) this.sendLocalRepoSessionsPreview(cwd);
+      if (!cwd || signal.aborted) continue;
+      if (recentOnly) {
+        await this.withBackgroundHistoryScope(() => {
+          if (!signal.aborted) this.sendLocalRepoSessionsPreview(cwd);
+        });
+      } else {
+        this.sendLocalRepoSessionsPreview(cwd);
+      }
     }
   }
 
@@ -18659,12 +18785,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     cwd: string,
     opts?: GrokSessionsListOptions,
     activeId: string | null | undefined = this.focused.activeSessionId,
+    authorized = this.authorizedSessionCwds(),
   ): GrokSessionsListMessage {
     const offset = Math.max(0, opts?.offset ?? 0);
     const limit = opts?.limit ?? SESSION_PAGE_SIZE;
     const query = (opts?.query ?? "").trim().toLowerCase();
     // Stale per-tab / selected cwds must not scan a closed project's catalog.
-    const authorized = this.authorizedSessionCwds();
     const listCwd = authorizedListCwd(cwd, authorized, pathsEqual);
     if (!listCwd) {
       return {
@@ -18683,7 +18809,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const grokHome = resolveGrokHome(process.env);
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const log = (m: string) => this.host.appendLine(m);
-    const agentHostCatalog = readAgentHostCatalog({ fs: defaultFs, grokHome, log });
+    const recent = this.backgroundHistoryGitRoots && !this.recentRemovedIds?.size
+      && this.recentCatalog?.grokHome === grokHome ? this.recentCatalog : undefined;
+    const agentHostCatalog = recent?.agentHostCatalog ?? readAgentHostCatalog({ fs: defaultFs, grokHome, log });
 
     // Best-effort refresh so worktree sessions appear without a create this window.
     // Fire-and-forget: a late refresh just needs another list open to show up.
@@ -18700,8 +18828,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const indexes = this.grokHistoryIndexes ??= new Map();
     const index = mergeSessionIndexes(repoCwds.map((c) => {
       const deps = { fs: defaultFs, grokHome, cwd: c, log, agentHostCatalog };
-      const entries = indexLegacySessions(deps);
-      indexes.set(path.join(grokHome, normalizeFsPath(c)), { at: now, entries });
+      const key = path.join(grokHome, normalizeFsPath(c));
+      const cached = recent?.legacyIndexes?.get(key);
+      const entries = cached ?? indexLegacySessions(deps);
+      if (!cached) indexes.set(key, { at: now, entries });
       return { cwd: c, entries: indexSessions(deps, entries) };
     })).filter((e) => withinHistoryHorizon(e.mtimeMs, now));
     const mtimeById = new Map(index.map((e) => [e.id, e.mtimeMs]));
@@ -18808,10 +18938,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Dashboard dot per grok-session-id (live status + persisted unread badge) for the rows we send,
     // plus any live pool member not yet written to disk (a brand-new session has no summary.json).
     const dots: Record<string, Dot> = {};
-    for (const e of pageEntries) dots[e.id] = this.dotForId(e.id);
+    for (const e of pageEntries) dots[e.id] = this.dotForId(e.id, overrides);
     for (const s of this.pool) {
       if (s.activeSessionId && !(s.activeSessionId in dots)) {
-        dots[s.activeSessionId] = this.dotForId(s.activeSessionId);
+        dots[s.activeSessionId] = this.dotForId(s.activeSessionId, overrides);
       }
     }
     return {
@@ -18985,6 +19115,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     grokHome: string,
     log: (m: string) => void,
     agentHostCatalog: AgentHostCatalog,
+    legacyCatalogs?: ReadonlyMap<string, string[]>,
   ): SessionListEntry[] {
     const staleByCwd = new Map<string, string[]>();
     for (const id of ids) {
@@ -18997,7 +19128,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       staleByCwd.set(c, list);
     }
     for (const [c, stale] of staleByCwd) {
-      const fresh = readSessionEntries({ fs: defaultFs, grokHome, cwd: c, ids: stale, overrides, log, agentHostCatalog });
+      const fresh = readSessionEntries({ fs: defaultFs, grokHome, cwd: c, ids: stale, overrides, log, agentHostCatalog,
+        legacyCatalogs: legacyCatalogs?.get(c) });
       for (const e of fresh) {
         this.sessionCache.set(e.id, { mtimeMs: mtimeById.get(e.id) ?? 0, entry: e, agentHost: agentHostCatalog.has(e.id) });
       }
@@ -25682,9 +25814,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   /** The dashboard dot for a grok-session id, from live status (if it's a live pool
    *  member) plus the persisted unread badge (which outlives the live process). */
-  private dotForId(id: string): Dot {
+  private dotForId(id: string, overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})): Dot {
     const live = [...this.pool].find((s) => s.activeSessionId === id);
-    const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
+    const meta = overrides[id];
     return computeDot({ liveStatus: live?.status, unread: meta?.unread, unreadError: meta?.unreadError });
   }
 

@@ -34,6 +34,7 @@
 // changed; capping an already-capped string is a no-op, so it converges after
 // one load. `customName` is never touched.
 
+import { setImmediate as yieldToHost } from "node:timers/promises";
 import { capSessionMetaAutoNames, capSessionMetaUsageLogs } from "./sessions";
 import { MODEL_PINS_KEY } from "./model-pins";
 
@@ -141,6 +142,7 @@ export class PersistedState {
   /** Writes serialise through one chain. Volume is a handful per interaction,
    *  so per-key queues would be complexity without a payoff. */
   private queue: Promise<void> = Promise.resolve();
+  private readonly pendingWrites = new Map<string, symbol>();
 
   constructor(
     private readonly memento: MementoLike,
@@ -322,7 +324,7 @@ export class PersistedState {
     }
   }
 
-  update(key: string, value: unknown): PromiseLike<void> {
+  update(key: string, value: unknown, background = false): PromiseLike<void> {
     if (!(key in DISK_KEYS)) return this.memento.update(key, value);
     const ingested = this.ingest(key, value);
     const previous = this.cache.get(key);
@@ -330,11 +332,17 @@ export class PersistedState {
     // Shadow first and unawaited: it is the fallback, so it must not be gated
     // on the disk write it exists to survive.
     void this.memento.update(key, ingested.value);
-    return this.enqueueWrite(key, ingested.value, previous);
+    return this.enqueueWrite(key, ingested.value, previous, background);
   }
 
-  private enqueueWrite(key: string, value: unknown, previous?: unknown): Promise<void> {
-    this.queue = this.queue.then(() => {
+  private enqueueWrite(key: string, value: unknown, previous?: unknown, background = false): Promise<void> {
+    // A background write yields between the two stores. A newer write can
+    // publish its optimistic value during either gap.
+    const write = Symbol();
+    this.pendingWrites.set(key, write);
+    const latest = () => this.pendingWrites.get(key) === write;
+    this.queue = this.queue.then(async () => {
+      if (background) await yieldToHost();
       try {
         this.fs.mkdirSync(this.dir, { recursive: true });
         if (key === "grok.installId") {
@@ -355,15 +363,18 @@ export class PersistedState {
         const tmp = `${this.filePath(key)}.tmp`;
         this.fs.writeFileSync(tmp, JSON.stringify(next), { encoding: "utf8" });
         this.fs.renameSync(tmp, this.filePath(key));
-        this.cache.set(key, next);
+        if (latest()) this.cache.set(key, next);
         this.diskStamps.set(key, this.diskStamp(key));
-        void this.memento.update(key, next);
         this.degraded.delete(key);
+        if (background) await yieldToHost();
+        if (latest()) void this.memento.update(key, next);
       } catch (e) {
         if (!this.degraded.has(key)) {
           this.log(`[state] ${key}: cannot persist to ${this.dir} (${String(e)}); using globalState`);
         }
         this.degraded.add(key);
+      } finally {
+        if (latest()) this.pendingWrites.delete(key);
       }
     });
     return this.queue;

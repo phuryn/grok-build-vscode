@@ -20,6 +20,7 @@ import {
   pathIsInside,
   isGitRepo,
   gitRootForPath,
+  gitRootForPathAsync,
   normalizeFsPath,
 } from "../src/worktree";
 
@@ -330,6 +331,21 @@ describe("gitRootForPath", () => {
 
     expect(gitRootForPath(path.join(parent, "packages", "editor"), fs)).toBe(parent);
     expect(gitRootForPath(path.join(nested, "src"), fs)).toBe(nested);
+  });
+
+  it("uses the same nearest root for background reads, including after a marker disappears", async () => {
+    const path = require("node:path") as typeof import("node:path");
+    const parent = path.resolve("parent-repo");
+    const nested = path.join(parent, "nested-repo");
+    const child = path.join(nested, "src");
+    const existing = new Set([path.join(parent, ".git"), path.join(nested, ".git")]);
+    const fs = { existsSync: (p: string) => existing.has(p) };
+    const access = async (p: string) => { if (!existing.has(p)) throw new Error("ENOENT"); };
+    for (const root of [nested, parent, undefined]) {
+      expect(await gitRootForPathAsync(child, access)).toBe(root);
+      expect(gitRootForPath(child, fs)).toBe(root);
+      if (root) existing.delete(path.join(root, ".git"));
+    }
   });
 });
 

@@ -696,6 +696,29 @@ export function sessionCatalogDirs(deps: {
   return out;
 }
 
+/** Read the shared root once for all folders in a background history pass. */
+export async function recentSessionCatalogDirs(grokHome: string, cwds: readonly string[]): Promise<Map<string, string[]>> {
+  const root = path.join(grokHome, "sessions");
+  const aliases = new Map<string, string[]>();
+  const names = await nodeFs.promises.readdir(root).catch(() => []);
+  const keys = new Set(cwds.map((cwd) => normalizeRepoPath(cwd)));
+  for (const name of names) {
+    let key: string;
+    try { key = normalizeRepoPath(decodeURIComponent(name).trim()); } catch { continue; }
+    if (!keys.has(key)) continue;
+    const dirs = aliases.get(key) ?? [];
+    dirs.push(path.join(root, name));
+    aliases.set(key, dirs);
+  }
+  const entries = await Promise.all(cwds.map(async (cwd) => {
+    const dirs = aliases.get(normalizeRepoPath(cwd)) ?? [];
+    const exact = path.normalize(sessionsDirFor(grokHome, cwd));
+    const exists = await nodeFs.promises.access(exact).then(() => true, () => false);
+    return [cwd, exists ? [exact, ...dirs.filter((dir) => dir !== exact)] : dirs] as const;
+  }));
+  return new Map(entries);
+}
+
 export interface SessionDirOpts {
   /** When set, prefer an existing id under any case-alias of `cwd`. */
   fs?: Pick<FsLike, "existsSync" | "readdirSync">;
@@ -779,25 +802,9 @@ export function readAgentHostSession(
   if (!isValidSessionId(id)) return undefined;
   const dir = path.join(agentHostSessionsRoot(deps.grokHome), id);
   const platform = deps.platform ?? process.platform;
-  const paths = platform === "win32" ? path.win32 : path.posix;
   try {
-    const meta = JSON.parse(deps.fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
-    const cwd: unknown = Array.isArray(meta?.workspacePaths) ? meta.workspacePaths[0] : undefined;
-    const timestamp = (at: unknown): at is number =>
-      typeof at === "number" && Number.isFinite(at) && at >= 0 && at <= 8.64e15;
-    if (
-      meta?.sessionId === id && typeof cwd === "string" && cwd === cwd.trim() && !cwd.includes("\0")
-      && paths.isAbsolute(cwd) && (platform !== "win32" || paths.parse(cwd).root.length > 1)
-      && timestamp(meta.createdAtMs) && timestamp(meta.updatedAtMs)
-    ) {
-      return {
-        cwd,
-        createdAt: meta.createdAtMs,
-        updatedAt: meta.updatedAtMs,
-        title: typeof meta.title === "string" ? meta.title : "",
-        archived: meta.isArchived === true,
-      };
-    }
+    const meta = parseAgentHostSession(deps.fs.readFileSync(path.join(dir, "meta.json"), "utf8"), id, platform);
+    if (meta) return meta;
   } catch {
     // Missing or briefly unreadable metadata can be picked up on the next scan.
   }
@@ -806,11 +813,59 @@ export function readAgentHostSession(
   } catch {
     return undefined;
   }
-  if (deps.log && !loggedAgentHostFolders.has(dir)) {
-    loggedAgentHostFolders.add(dir);
-    deps.log(`[sessions] skipped agent-host session ${id}: missing or invalid meta.json in ${dir}`);
-  }
+  logBadAgentHostFolder(dir, id, deps.log);
   return null;
+}
+
+function logBadAgentHostFolder(dir: string, id: string, log?: (message: string) => void): void {
+  if (log && !loggedAgentHostFolders.has(dir)) {
+    loggedAgentHostFolders.add(dir);
+    log(`[sessions] skipped agent-host session ${id}: missing or invalid meta.json in ${dir}`);
+  }
+}
+
+function parseAgentHostSession(raw: string, id: string, platform: NodeJS.Platform): AgentHostSession | undefined {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const meta = JSON.parse(raw);
+  const cwd: unknown = Array.isArray(meta?.workspacePaths) ? meta.workspacePaths[0] : undefined;
+  const timestamp = (at: unknown): at is number =>
+    typeof at === "number" && Number.isFinite(at) && at >= 0 && at <= 8.64e15;
+  if (
+    meta?.sessionId === id && typeof cwd === "string" && cwd === cwd.trim() && !cwd.includes("\0")
+    && paths.isAbsolute(cwd) && (platform !== "win32" || paths.parse(cwd).root.length > 1)
+    && timestamp(meta.createdAtMs) && timestamp(meta.updatedAtMs)
+  ) {
+    return {
+      cwd,
+      createdAt: meta.createdAtMs,
+      updatedAt: meta.updatedAtMs,
+      title: typeof meta.title === "string" ? meta.title : "",
+      archived: meta.isArchived === true,
+    };
+  }
+  return undefined;
+}
+
+export async function readRecentAgentHostCatalog(grokHome: string, log: (message: string) => void): Promise<AgentHostCatalog> {
+  const root = agentHostSessionsRoot(grokHome);
+  const catalog = new Map<string, AgentHostSession | null>();
+  for (const id of await nodeFs.promises.readdir(root).catch(() => [])) {
+    if (!isValidSessionId(id)) continue;
+    const dir = path.join(root, id);
+    try {
+      const meta = parseAgentHostSession(await nodeFs.promises.readFile(path.join(dir, "meta.json"), "utf8"), id, process.platform);
+      if (meta) {
+        catalog.set(id, meta);
+        continue;
+      }
+    } catch { /* unreadable or malformed */ }
+    const stat = await nodeFs.promises.stat(dir).catch(() => undefined);
+    if (stat?.isDirectory()) {
+      logBadAgentHostFolder(dir, id, log);
+      catalog.set(id, null);
+    }
+  }
+  return catalog;
 }
 
 /** Read the unified catalog once for an operation spanning several folders. */
@@ -1448,14 +1503,24 @@ export function* scanLegacySessionIndex(deps: IndexDeps, ids?: readonly string[]
       if (!isSessionDirChild(dir, resolvedSessionDir, platform)) continue;
       const clock = statSessionActivity(fs, resolvedSessionDir);
       if (!clock) continue;
-      const prev = byId.get(name);
-      if (!prev || clock.mtimeMs > prev.mtimeMs) {
-        byId.set(name, { mtimeMs: clock.mtimeMs, hasTranscript: clock.hasTranscript });
-      } else if (clock.hasTranscript) {
-        prev.hasTranscript = true;
-      }
+      addLegacyIndexClock(byId, name, clock);
     }
   }
+  return sortedLegacyIndex(byId);
+}
+
+type LegacyClock = NonNullable<ReturnType<typeof statSessionActivity>>;
+
+function addLegacyIndexClock(byId: Map<string, LegacyClock>, id: string, clock: LegacyClock): void {
+  const prev = byId.get(id);
+  if (!prev || clock.mtimeMs > prev.mtimeMs) {
+    byId.set(id, clock);
+  } else if (clock.hasTranscript) {
+    prev.hasTranscript = true;
+  }
+}
+
+function sortedLegacyIndex(byId: Map<string, LegacyClock>): SessionIndexEntry[] {
   const out: SessionIndexEntry[] = [...byId.entries()].map(([id, rec]) => ({
     id,
     mtimeMs: rec.mtimeMs,
@@ -1463,6 +1528,33 @@ export function* scanLegacySessionIndex(deps: IndexDeps, ids?: readonly string[]
   }));
   out.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return out;
+}
+
+/** The Recent poll uses async directory and mtime reads, even for one large project. */
+export async function indexRecentLegacySessions(
+  catalogs: readonly string[], log: (msg: string) => void,
+): Promise<SessionIndexEntry[]> {
+  const byId = new Map<string, LegacyClock>();
+  const mtime = (dir: string, name: string) =>
+    nodeFs.promises.stat(path.join(dir, name)).then((stat) => stat.mtimeMs, () => undefined);
+  for (const dir of catalogs) {
+    let names: string[];
+    try { names = await nodeFs.promises.readdir(dir); } catch (error) {
+      log(`[sessions] failed to read ${dir}: ${(error as Error).message}`);
+      continue;
+    }
+    for (const name of names) {
+      if (!isValidSessionId(name)) continue;
+      const sessionDir = path.join(dir, name);
+      if (!isSessionDirChild(dir, sessionDir, process.platform)) continue;
+      const events = await mtime(sessionDir, SESSION_EVENTS);
+      const updated = events === undefined
+        ? await mtime(sessionDir, SESSION_SUMMARY)
+        : await mtime(sessionDir, SESSION_UPDATES) ?? events;
+      if (updated !== undefined) addLegacyIndexClock(byId, name, { mtimeMs: updated, hasTranscript: events !== undefined });
+    }
+  }
+  return sortedLegacyIndex(byId);
 }
 
 function mergeAgentHostIndex(
@@ -1592,6 +1684,7 @@ export interface ReadEntriesDeps {
   ids: string[];
   overrides: SessionMetaOverrides;
   agentHostCatalog?: AgentHostCatalog;
+  legacyCatalogs?: readonly string[];
   platform?: NodeJS.Platform;
   now?: () => number;
   log?: (msg: string) => void;
@@ -1604,7 +1697,7 @@ export function readSessionEntries(deps: ReadEntriesDeps): SessionListEntry[] {
   const now = deps.now ? deps.now() : Date.now();
   const out: SessionListEntry[] = [];
   const key = normalizeRepoPath(cwd, platform);
-  let catalogs: string[] | undefined;
+  let catalogs = deps.legacyCatalogs;
   let useUnifiedLookup = false;
   if (!deps.agentHostCatalog) {
     try { useUnifiedLookup = fs.existsSync(agentHostSessionsRoot(grokHome)); } catch { /* best effort */ }

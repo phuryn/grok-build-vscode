@@ -80,6 +80,21 @@ const make = (seed?: (fs: FakeFs, m: FakeMemento) => void) => {
 };
 
 describe("PersistedState", () => {
+  it("keeps a newer optimistic value visible while a background write finishes", async () => {
+    const { state, fs, memento } = make();
+    const key = "grok.sessionMeta";
+    const discovered = { chat: { autoName: "Provider title" } };
+    const renamed = { chat: { ...discovered.chat, customName: "My title" } };
+    const first = state.update(key, discovered, true);
+    const second = state.update(key, renamed, true);
+
+    await first;
+    expect(state.get(key)).toEqual(renamed);
+    expect(memento.get(key)).toEqual(renamed);
+    await second;
+    expect(JSON.parse(fs.readFileSync(metaFile))).toEqual(renamed);
+  });
+
   it("shares the worktree preferences across hosts and rejects a malformed stored switch", async () => {
     const { state, fs } = make();
     const key = "grok.managedWorktrees";

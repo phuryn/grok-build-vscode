@@ -160,15 +160,32 @@ export function gitRootForPath(
   cwd: string,
   fs: { existsSync(p: string): boolean },
 ): string | undefined {
+  for (const dir of gitRootCandidates(cwd)) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+  }
+  return undefined;
+}
+
+/** The same nearest-root check for background history work. */
+export async function gitRootForPathAsync(
+  cwd: string,
+  access: (file: string) => Promise<void>,
+): Promise<string | undefined> {
+  for (const dir of gitRootCandidates(cwd)) {
+    try { await access(path.join(dir, ".git")); } catch { continue; }
+    return dir;
+  }
+  return undefined;
+}
+
+function* gitRootCandidates(cwd: string): Generator<string> {
   let dir = path.resolve(cwd);
   for (let i = 0; i < 64; i++) {
-    const git = path.join(dir, ".git");
-    if (fs.existsSync(git)) return dir;
+    yield dir;
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
-  return undefined;
 }
 
 /** Parse one raw list/show row (snake_case from the CLI) into a WorktreeRecord. */

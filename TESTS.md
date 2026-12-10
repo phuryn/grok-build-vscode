@@ -370,7 +370,7 @@ Plan mode hides persistent-grant options on `execute` cards, and the host valida
 
 ### `test/persisted-state.test.ts` — durable client state
 
-`PersistedState` keeps session names, project and model pins, archives and the install id in `~/.grok/client-state/*.json` instead of VS Code `globalState`, so another client on the same machine reads the same state. Covered: keys it does not own delegate straight to `globalState`; the first-run migration seeds each file from `globalState` **and preserves the existing install id** (a fresh one would read as a new machine at the relay and mint a second device row against the one-device cap); disk beats a stale shadow, and a disk value hydrates the shadow so downgrade still finds it; a synchronous read refreshes when another client changed the file; a write **rebases on the current disk snapshot** — another client's entries survive, and *the writer's own deletions still delete* rather than being resurrected; the install id is created atomically, so of two racing instances one wins and the other adopts it; write-then-rename; corrupt JSON and wrong-shaped JSON (`null`, arrays, unrelated objects) both fall back to the shadow rather than crashing activation on `Object.values`; an unwritable directory degrades to `globalState`; writes stay ordered.
+`PersistedState` keeps session names, project and model pins, archives and the install id in `~/.grok/client-state/*.json` instead of VS Code `globalState`, so another client on the same machine reads the same state. Covered: keys it does not own delegate straight to `globalState`; the first-run migration seeds each file from `globalState` **and preserves the existing install id** (a fresh one would read as a new machine at the relay and mint a second device row against the one-device cap); disk beats a stale shadow, and a disk value hydrates the shadow so downgrade still finds it; a synchronous read refreshes when another client changed the file; a write **rebases on the current disk snapshot** — another client's entries survive, and *the writer's own deletions still delete* rather than being resurrected; the install id is created atomically, so of two racing instances one wins and the other adopts it; write-then-rename; corrupt JSON and wrong-shaped JSON (`null`, arrays, unrelated objects) both fall back to the shadow rather than crashing activation on `Object.values`; an unwritable directory degrades to `globalState`; writes stay ordered. A pending background write preserves a newer title in memory and in the shadow copy.
 
 Load-time `autoName` sweep: a fat prompt is capped on the first read (never empty, never gated on the write), a short name stays byte-identical, `customName` is never touched, the file is written only when something changed, a second load is a no-op, and an entry another client added between load and that write survives the rebase.
 
@@ -580,8 +580,10 @@ posted.
 - **Projects are chosen and history has a horizon** —
   `projects-chosen.test.ts` / `projects-chosen.dom.test.ts` (the one-time pass, the
   "Add … to Projects?" strip, Rebuild), `recent-strict.test.ts` (terminal history,
-  authorized folders, shared caches and automation markers), `history-horizon.test.ts` (30 days, cut before anything is
-  read), `adapter-history-catalog.test.ts` (one listing per provider for every project)
+  authorized folders, shared caches, automation markers and new adapter titles on both rails),
+  `history-horizon.test.ts` (30 days, cut before anything is read),
+  `adapter-history-catalog.test.ts` (one listing per provider, no rebuild for identical results,
+  first empty results and the lifetime of Recent-only processes)
   and `session-open-click-wins.test.ts` (a click waits behind another view's load
   instead of being refused).
 - **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,

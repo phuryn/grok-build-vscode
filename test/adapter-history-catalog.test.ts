@@ -89,6 +89,28 @@ async function settle(): Promise<void> {
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+it.each(["codex", "claude"] as const)("keeps %s's first-seen activity after a provider restamp", async (provider) => {
+  const cwd = FOLDERS[0];
+  let timestamp = NOW - day;
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
+  const backend = provider === "codex" ? new CodexBackend() : new ClaudeBackend();
+  const history = client(backend, async () => ({ sessions: [
+    { sessionId: "recent", cwd, title: "Chat", updatedAt: new Date(timestamp).toISOString() },
+    { sessionId: "older", cwd, title: "Older chat", updatedAt: new Date(NOW - 90 * day).toISOString() },
+  ] }));
+  const sidebar = makeSidebar(provider, history, [cwd]);
+  await sidebar.refreshAdapterHistory(provider, cwd);
+  expect(sidebar._memento[SESSION_META_KEY].recent.activeAt).toBe(NOW - day);
+  expect(sidebar._memento[SESSION_META_KEY].older).toBeUndefined();
+
+  timestamp = NOW;
+  await sidebar.refreshAdapterHistory(provider, cwd);
+  const cache = provider === "codex" ? sidebar.codexSessionCache : sidebar.claudeSessionCache;
+  expect(cache.get(projectProviderKey(cwd))[0].updatedAt).toBe(NOW - day);
+  expect(sidebar._memento[SESSION_META_KEY].recent.activeAt).toBe(NOW - day);
+  expect(sidebar.postSessionsList).toHaveBeenCalledTimes(1);
+});
+
 describe("codex: one catalog read serves every project", () => {
   it("gives every project exactly the rows its own listing gave, from one read", async () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
@@ -121,7 +143,7 @@ describe("codex: one catalog read serves every project", () => {
     expect(meta.a1).toMatchObject({ provider: "codex", providerCwd: "/work/alpha" });
   });
 
-  it("the Recent rebuild a listing causes does not arm another listing", async () => {
+  it("a listing rebuilds only on change and does not arm another listing", async () => {
     let now = NOW;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const calls = { pages: 0 };
@@ -143,12 +165,13 @@ describe("codex: one catalog read serves every project", () => {
     await settle();
     expect(calls.pages).toBe(PAGES.length);
 
-    // After it, one more listing for all of them, and still only one rebuild each.
+    // After it, one more listing for all of them, with identical rows.
     now += 10_000;
     for (const cwd of FOLDERS) sidebar.scheduleAdapterHistoryRefresh("codex", cwd);
     await settle();
     expect(calls.pages).toBe(2 * PAGES.length);
-    expect(sidebar.postSessionsList).toHaveBeenCalledTimes(2);
+    expect(sidebar.postSessionsList).toHaveBeenCalledTimes(1);
+    expect(sidebar.sendLocalRepoSessionsPreview).toHaveBeenCalledTimes(FOLDERS.length);
   });
 
   it("lists a project opened inside the throttle window at once, and one asked for mid-listing in that listing", async () => {
@@ -170,6 +193,8 @@ describe("codex: one catalog read serves every project", () => {
     await settle();
     expect(calls.pages).toBe(2 * PAGES.length);
     expect(sidebar.codexSessionCache.get(projectProviderKey("/work/gamma"))).toEqual([]);
+    expect(sidebar.postSessionsList).toHaveBeenCalledTimes(2);
+    expect(sidebar.sendLocalRepoSessionsPreview).toHaveBeenLastCalledWith("/work/gamma");
   });
 
   it("backs off for the provider after a credential refusal", async () => {
@@ -188,6 +213,29 @@ describe("codex: one catalog read serves every project", () => {
     for (const cwd of FOLDERS) sidebar.scheduleAdapterHistoryRefresh("codex", cwd);
     await settle();
     expect(reads).toBe(1);
+  });
+
+  it("drains a history process started for Recent and reuses a Projects process", async () => {
+    const sidebar = makeSidebar("codex", client(new CodexBackend(), codexRequest({ pages: 0 })));
+    sidebar.adapterHistoryClient = (GrokSidebar.prototype as any).adapterHistoryClient;
+    sidebar.adapterHistoryClients = new Map();
+    sidebar.hasProviderConsent = () => true;
+    sidebar.projectHomeDir = () => "/home";
+    const start = vi.spyOn(AcpClient.prototype, "start").mockResolvedValue(undefined);
+    const dispose = vi.spyOn(AcpClient.prototype, "disposeForUpdate").mockResolvedValue(undefined);
+    vi.spyOn(AcpClient.prototype, "listSessionCatalog").mockResolvedValue({ sessionsFor: () => [] });
+
+    await sidebar.refreshAdapterHistory("codex", FOLDERS[0], true);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(sidebar.adapterHistoryClients.size).toBe(0);
+
+    await sidebar.refreshAdapterHistory("codex", FOLDERS[0]);
+    const resident = sidebar.adapterHistoryClients.get("codex").client;
+    await sidebar.refreshAdapterHistory("codex", FOLDERS[0], true);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(sidebar.adapterHistoryClients.get("codex").client).toBe(resident);
   });
 });
 

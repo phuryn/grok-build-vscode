@@ -234,21 +234,6 @@ describe("multi-provider review regressions", () => {
     expect(body).not.toContain("entry.hasTranscript !== false");
   });
 
-  it("freezes adapter listing time on first discovery for Codex and Claude", () => {
-    // The listing moved out of `refreshAdapterHistory` when history stopped
-    // spawning a process per repo: that method now only queues, and this is
-    // the half that reads the catalog. The assertions are unchanged — no
-    // provider carve-out on the pin — only the method that must satisfy them.
-    const body = methodBody("private async listAdapterHistory(");
-    // Rows older than the history horizon are not stamped at all (and are
-    // listed nowhere); a stamp, once there, is never moved.
-    expect(body).toContain("if (typeof previous.activeAt === \"number\" || !stampable(entry)) continue");
-    expect(body).toContain("activeAt: adapterListEntry(entry, {}, provider, Date.now()).updatedAt");
-    // No provider carve-out — Claude restamps on load, same pin Codex already had.
-    expect(body).not.toContain('if (provider === "codex")');
-    expect(body).not.toContain("...(provider === \"codex\"");
-  });
-
   it("starts the shared history process in the home directory, never in a project", () => {
     // The spawn cwd carries no meaning — codex sends no cwd on the wire and
     // claude takes it per call — so a process born in whichever project
