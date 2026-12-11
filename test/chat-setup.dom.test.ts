@@ -3,15 +3,20 @@ import { bootWebview, click, dispatch, type Harness, type Posted } from "./webvi
 
 const offer = { worktreesEnabled: false, worktreesAvailable: true };
 const requiredOffer = { ...offer, required: true, reportActivity: true };
+const reassurance = "Not sure? Don't worry, you can change this anytime in Settings.";
 const remotePrefs = { capabilities: { remoteChatDetailSettings: true }, worktreesEnabled: false };
 const initial = {
   type: "initialState", appPurpose: "coding", chatSetup: offer, capabilities: {},
   showThinking: false, expandCommandOutputs: false, expandDiffCard: false,
 };
 const card = (h: Harness) => h.doc.getElementById("chat-setup");
+const purpose = (h: Harness) => card(h)!.querySelector<HTMLFieldSetElement>(".chat-setup-purpose")!;
 const detail = (h: Harness) => card(h)!.querySelector<HTMLFieldSetElement>(".chat-setup-detail")!;
+const reassuranceLine = (h: Harness) => card(h)!.querySelector<HTMLElement>(".chat-setup-footer .question-option-desc")!;
 const radio = (h: Harness, value: string) => card(h)!.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
-const submit = (h: Harness) => click(h.window, card(h)!.querySelector("button")!);
+const action = (h: Harness) => card(h)!.querySelector<HTMLButtonElement>(".chat-setup-action")!;
+const submit = (h: Harness) => action(h).click();
+const back = (h: Harness) => card(h)!.querySelector<HTMLButtonElement>(".chat-setup-back")!.click();
 const answer = (h: Harness) => h.posted.find((m) => m.type === "completeChatSetup");
 const activity = (h: Harness) => h.posted.filter((m) => m.type === "chatSetupActivity").map((m) => m.activity);
 const prompts = (h: Harness) => h.posted.filter((m) => ["send", "completeChatSetup", "desktopWorktree", "queueSend"].includes(m.type));
@@ -32,14 +37,21 @@ describe("first-chat setup", () => {
     connected(h, { showThinking: true });
     expect(card(h)!.querySelector('input[name="chat-setup-purpose"]:checked')).toBeNull();
     expect(detail(h).hidden).toBe(true);
-    expect(card(h)!.querySelector("button")!.disabled).toBe(true);
-    expect(card(h)!.querySelector(".chat-setup-footer span")!.textContent).toBe("Change your preferences anytime in Settings.");
+    expect(action(h).disabled).toBe(true);
+    expect(action(h).textContent).toBe("Next");
+    expect(reassuranceLine(h).textContent).toBe(reassurance);
+    expect(reassuranceLine(h).closest("[hidden]")).toBeNull();
     submit(h);
     expect(answer(h)).toBeUndefined();
     radio(h, "coding").click();
-    expect(card(h)!.querySelector("button")!.disabled).toBe(false);
+    expect(action(h).disabled).toBe(false);
+    expect(detail(h).hidden).toBe(true);
+    submit(h);
     expect(radio(h, "summary").checked).toBe(true);
     expect(detail(h).hidden).toBe(false);
+    expect(action(h).textContent).toBe("Done");
+    expect(reassuranceLine(h).textContent).toBe(reassurance);
+    expect(reassuranceLine(h).closest("[hidden]")).toBeNull();
     expect(card(h)!.querySelectorAll(".chat-setup-preview")).toHaveLength(2);
     expect(card(h)!.querySelectorAll(".chat-setup-preview .tool-diff-region")).toHaveLength(1);
     expect(h.doc.getElementById("welcome-tip")).toBeNull();
@@ -50,6 +62,7 @@ describe("first-chat setup", () => {
     });
     expect(card(h)).toBeNull();
     expect(h.doc.getElementById("welcome-tip")).toBeTruthy();
+    expect(h.doc.activeElement).toBe(h.doc.getElementById("input"));
   });
 
   it("starts unselected for a Knowledge work user and hides detail when they choose Knowledge work", () => {
@@ -58,20 +71,90 @@ describe("first-chat setup", () => {
     expect(radio(h, "knowledge").checked).toBe(false);
     expect(detail(h).hidden).toBe(true);
     radio(h, "coding").click();
+    submit(h);
     expect(detail(h).hidden).toBe(false);
     expect(radio(h, "everything").checked).toBe(true);
     radio(h, "summary").click();
+    back(h);
     radio(h, "knowledge").click();
     expect(detail(h).hidden).toBe(true);
+    expect(purpose(h).hidden).toBe(false);
+    expect(purpose(h).querySelector("legend")!.textContent).toBe("Step 1 of 1: How will you use AFK Pilot?");
+    expect(action(h).textContent).toBe("Done");
     submit(h);
     expect(answer(h)).toMatchObject({
       reason: "done", purpose: "knowledge", detail: undefined, purposeChanged: false, detailChanged: false,
     });
   });
 
-  it("dismisses setup on an unchosen send with a backwards-compatible, unchanged answer", () => {
+  it("shows one step at a time and restores the selected purpose and detail across Back and Next", () => {
     const h = bootWebview({ remote: true });
-    connected(h, { showThinking: true });
+    connected(h, { ...remotePrefs, chatSetup: requiredOffer });
+    const purposeTitle = purpose(h).querySelector("legend")!;
+    const detailTitle = detail(h).querySelector("legend")!;
+    expect(purposeTitle.textContent).toBe("Step 1 of 2: How will you use AFK Pilot?");
+    expect(purpose(h).hidden).toBe(false);
+    expect(detail(h).hidden).toBe(true);
+    expect([...purpose(h).querySelectorAll(".question-option input")].map((input) => (input as HTMLInputElement).value))
+      .toEqual(["knowledge", "coding", "worktrees"]);
+    expect(purpose(h).querySelector("#chat-setup-required")?.textContent).toBe("Choose a purpose before sending.");
+
+    radio(h, "coding").focus();
+    radio(h, "coding").click();
+    expect(purposeTitle.textContent).toBe("Step 1 of 2: How will you use AFK Pilot?");
+    submit(h);
+    expect(purpose(h).hidden).toBe(true);
+    expect(detail(h).hidden).toBe(false);
+    expect(detailTitle.textContent).toBe("Step 2 of 2: How much detail?");
+    expect(h.doc.activeElement).toBe(detailTitle);
+    expect(radio(h, "summary").checked).toBe(true);
+    radio(h, "everything").click();
+    back(h);
+    expect(radio(h, "coding").checked).toBe(true);
+    expect(h.doc.activeElement).toBe(radio(h, "coding"));
+    expect(purpose(h).hidden).toBe(false);
+    expect(detail(h).hidden).toBe(true);
+    expect(purposeTitle.textContent).toBe("Step 1 of 2: How will you use AFK Pilot?");
+    submit(h);
+    expect(radio(h, "everything").checked).toBe(true);
+    expect(activity(h)).toEqual(["shown"]);
+    expect(prompts(h)).toEqual([]);
+    submit(h);
+    expect(answer(h)).toMatchObject({ reason: "done", purpose: "coding", detail: "everything" });
+    expect(h.doc.activeElement).not.toBe(h.doc.getElementById("input"));
+  });
+
+  it("keeps arrow-driven radio selection on step 1 even when it produces a click and change", () => {
+    const h = bootWebview();
+    connected(h, { chatSetup: requiredOffer });
+    const title = purpose(h).querySelector("legend")!;
+    radio(h, "knowledge").focus();
+    radio(h, "knowledge").click();
+    expect(title.textContent).toBe("Step 1 of 1: How will you use AFK Pilot?");
+    expect(h.doc.activeElement).toBe(radio(h, "knowledge"));
+    for (const [from, to] of [["knowledge", "coding"], ["coding", "worktrees"], ["worktrees", "knowledge"]]) {
+      radio(h, from).focus();
+      radio(h, from).dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      // Happy DOM does not implement native arrow navigation. Replay the radio activation it causes.
+      radio(h, to).focus();
+      radio(h, to).click();
+      expect(radio(h, to).checked).toBe(true);
+      expect(h.doc.activeElement).toBe(radio(h, to));
+      expect(purpose(h).hidden).toBe(false);
+      expect(detail(h).hidden).toBe(true);
+      expect(purpose(h).getAttribute("aria-label")).toBe("How will you use AFK Pilot?");
+      expect(card(h)!.getAttribute("aria-label")).toBe("How will you use AFK Pilot?");
+      expect(title.textContent).toBe(`Step 1 of ${to === "knowledge" ? 1 : 2}: How will you use AFK Pilot?`);
+      expect(action(h).textContent).toBe(to === "knowledge" ? "Done" : "Next");
+    }
+    expect(activity(h)).toEqual(["shown"]);
+    expect(prompts(h)).toEqual([]);
+  });
+
+  it("dismisses setup on an unchosen send to a 4.17.33 host with a backwards-compatible, unchanged answer", () => {
+    const h = bootWebview({ remote: true });
+    connected(h, { extVersion: "4.17.33", showThinking: true });
+    expect(purpose(h).querySelector("#chat-setup-required")).toBeNull();
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
     input.value = "Hello";
     click(h.window, h.doc.getElementById("send-btn")!);
@@ -80,6 +163,7 @@ describe("first-chat setup", () => {
       expect.objectContaining({ type: "send", text: "Hello" }),
     ]);
     expect(card(h)).toBeNull();
+    expect(activity(h)).toEqual([]);
   });
 
   it.each(["Send", "Enter", "voiceSubmit", "voiceTranscript"] as const)("holds %s with the draft intact until a purpose is picked", (way) => {
@@ -110,6 +194,8 @@ describe("first-chat setup", () => {
     expect(activity(h)).toEqual(["shown", "send_held"]);
 
     radio(h, "coding").click();
+    submit(h);
+    expect(detail(h).hidden).toBe(false);
     expect(prompts(h)).toEqual([]);
     click(h.window, send);
     expect(prompts(h)).toEqual([
@@ -176,8 +262,11 @@ describe("first-chat setup", () => {
 
   it("saves changed purpose and detail on send before posting the prompt", () => {
     const h = bootWebview();
-    connected(h);
+    connected(h, { chatSetup: requiredOffer });
     radio(h, "worktrees").click();
+    submit(h);
+    expect(purpose(h).hidden).toBe(true);
+    expect(detail(h).hidden).toBe(false);
     radio(h, "everything").click();
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
     input.value = "Write a test.";
@@ -190,6 +279,19 @@ describe("first-chat setup", () => {
     expect(card(h)).toBeNull();
     connected(h);
     expect(card(h)).toBeNull();
+  });
+
+  it("saves Knowledge work and sends from step 1 on a required offer", () => {
+    const h = bootWebview();
+    connected(h, { chatSetup: requiredOffer });
+    radio(h, "knowledge").click();
+    expect(detail(h).hidden).toBe(true);
+    (h.doc.getElementById("input") as HTMLTextAreaElement).value = "Summarize these notes.";
+    click(h.window, h.doc.getElementById("send-btn")!);
+    expect(prompts(h)).toEqual([
+      { type: "completeChatSetup", reason: "sent", purpose: "knowledge", detail: undefined, purposeChanged: true, detailChanged: false },
+      { type: "send", text: "Summarize these notes." },
+    ]);
   });
 
   it("dismisses a second open surface on host completion", () => {
@@ -218,6 +320,7 @@ describe("first-chat setup", () => {
     expect(radio(h, "summary").checked).toBe(true);
     expect(radio(h, "worktrees").disabled).toBe(false);
     radio(h, "worktrees").click();
+    submit(h);
     expect(detail(h).hidden).toBe(false);
     radio(h, "everything").click();
     submit(h);
@@ -237,19 +340,23 @@ describe("first-chat setup", () => {
     expect(radio(h, "worktrees")).toBeNull();
     expect(card(h)!.querySelector(".chat-setup-remote-note")).toBeNull();
     radio(h, "coding").click();
+    submit(h);
     radio(h, "everything").click();
     submit(h);
     expect(answer(h)).toMatchObject({ purpose: "coding", detail: "everything", detailChanged: true });
   });
 
-  it("keeps already-enabled worktrees selectable on an older host", () => {
+  it("opens step 2 for already-enabled worktrees on a 4.17.33 host", () => {
     const h = bootWebview({ remote: true });
-    connected(h, { chatSetup: { worktreesAvailable: true, worktreesEnabled: true } });
+    connected(h, { extVersion: "4.17.33", chatSetup: { worktreesAvailable: true, worktreesEnabled: true } });
     radio(h, "worktrees").click();
+    submit(h);
+    expect(detail(h).hidden).toBe(false);
     expect(detail(h).textContent).toContain("Show the list of changed files.");
     submit(h);
     expect(answer(h)).toMatchObject({ purpose: "worktrees", purposeChanged: false });
     expect(answer(h)).not.toHaveProperty("applyHostPreferences");
+    expect(activity(h)).toEqual([]);
   });
 
   it("compares a worktree choice with the live switch value", () => {
@@ -257,6 +364,7 @@ describe("first-chat setup", () => {
     connected(h, { ...remotePrefs, worktreesEnabled: true, chatSetup: { ...offer, worktreesEnabled: true } });
     dispatch(h.window, { type: "worktreesEnabled", value: false });
     radio(h, "worktrees").click();
+    submit(h);
     submit(h);
     expect(answer(h)).toMatchObject({ purpose: "worktrees", purposeChanged: true });
   });

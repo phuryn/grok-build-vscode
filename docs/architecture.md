@@ -386,9 +386,15 @@ gap the untyped `any` direction used to leave open around restore, pagination, a
 `initialState.chatSetup` advertises the card while the computer has no
 `grok.chatSetup` completion in shared client state. The card mounts in the empty
 welcome after a session connects and takes the tip's place until completion.
-Purpose starts unselected. Coding and Summary are marked Recommended. Done
-waits for a purpose, and detail appears for the two coding purposes. Current
-display preferences seed the detail choice.
+The first step shows purposes as full-width rows and starts unselected with
+Step 1 of 2. Selecting Knowledge work changes it to Step 1 of 1 with Done.
+For either coding purpose, Next opens Step 2 of 2 with two full-width detail
+options and their previews. The purpose group's accessible name stays fixed as
+the visible count changes. The reassurance about changing the choice in
+Settings appears beside the actions on both steps. Current display preferences
+seed the detail choice. Coding and Summary are marked Recommended. Next focuses
+the detail legend and Back focuses the selected purpose. Both sets of radios
+stay mounted so Back keeps both choices and a send from either step can read them.
 `chatSetup.worktreesAvailable` gates the worktrees option, including on cloud hosts.
 
 Done, typed sends and dictated sends use `completeChatSetup`. The host claims the
@@ -409,8 +415,9 @@ snapshots omit the offer.
 
 `chatSetup.reportActivity` enables `chatSetupActivity` from the renderer.
 It reports the card once per chat in that page and reports the first held
-send for that showing. The host gives the first measured showing on the
-installation its own flag and reports skips separately from saved choices.
+send for that showing. Next and Back change only the visible step. The host
+gives the first measured showing on the installation its own flag and reports
+skips separately from saved choices.
 
 Remote completion requires the `propose` tier and a bound empty session.
 `remoteChatDetailSettings` advertises host-backed thinking and tool detail

@@ -1803,13 +1803,13 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
    clearWelcome()'s `hidden` attribute needs this companion rule ÔÇö without it
    the logo/byline block never actually disappears once chat content lands. */
 .welcome[hidden] { display: none; }
+.welcome:has(.chat-setup-purpose[hidden]) > :is(.welcome-mark, h2) { display: none; }
 @media (max-width: 600px) {
   .welcome:has(> .chat-setup) { padding-block-start: var(--pad); }
   .welcome:has(> .chat-setup) .welcome-byline { display: none; }
   .welcome:has(> .chat-setup) #welcome-version { margin-block: 0; }
 }
 .card.chat-setup {
-  container-type: inline-size;
   width: min(100%, 720px);
   box-sizing: border-box;
   border-left: 1px solid var(--vscode-editorWidget-border);
@@ -1825,37 +1825,11 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   margin: 0;
   padding: 0;
 }
-.chat-setup fieldset[hidden] { display: none; }
 .chat-setup legend { padding: 0 0 var(--gap); }
 #chat-setup-required { margin: 0 0 var(--gap); }
-.card.chat-setup .question-options { display: grid; gap: var(--gap); }
-.chat-setup-detail .question-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.chat-setup .chat-setup-purpose .question-option-label { font-weight: inherit; }
-@container (min-width: 40rem) {
-  .chat-setup-purpose .question-options { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-}
-@container (max-width: 24rem) {
-  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-option-desc { display: none; }
-}
-/* Three across only where "Knowledge" still fits on one line; narrower cards
-   keep the options stacked, so no word breaks mid-letter. */
-@container (19.5rem < width <= 24rem) {
-  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-options {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-  }
-  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose label {
-    flex-direction: column;
-    gap: calc(var(--gap) / 2);
-  }
-  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-option-label { font-size: 0.9em; }
-  /* Three across appears only once a coding purpose is picked; the
-     recommendation has done its job and would not fit the tile. */
-  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .chat-setup-recommended { display: none; }
-  /* The detail labels follow the purpose labels' compact size, so a bold
-     "Summary (Recommended)" fits a 320 px phone's tile. */
-  .chat-setup-detail .question-option-label { font-size: 0.9em; }
-}
+.card.chat-setup .question-options { gap: var(--gap); }
+/* One weight for every option label in both steps; selection is shown by the row. */
+.card.chat-setup .question-option-label { font-weight: inherit; }
 .chat-setup-recommended { white-space: nowrap; }
 .chat-setup .question-option {
   position: relative;
@@ -1877,7 +1851,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   background: var(--vscode-list-hoverBackground);
 }
 .chat-setup .question-option:has(input:focus-visible),
-.chat-setup-done:focus-visible {
+.chat-setup-footer button:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
@@ -1887,13 +1861,6 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   gap: var(--gap);
   cursor: pointer;
 }
-.chat-setup-detail label {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  row-gap: 2px;
-}
-.chat-setup-detail label > span { display: contents; }
-.chat-setup-detail label .question-option-desc { grid-column: 1 / -1; }
 .chat-setup label::after { content: ""; position: absolute; inset: 0; }
 .chat-setup input[type="radio"] {
   flex: 0 0 auto;
@@ -1905,21 +1872,18 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   font-size: 0.95em;
   line-height: 1.35;
 }
+.card.chat-setup [hidden] { display: none; }
 .chat-setup-preview {
   pointer-events: none;
   flex: 0 1 auto;
-  overflow: hidden;
   padding: var(--gap);
   border: 1px solid var(--vscode-editorWidget-border);
   border-radius: var(--radius);
   background: var(--vscode-sideBar-background);
   color: var(--vscode-foreground);
-  font-size: 0.73em;
   line-height: 1.35;
 }
-@container (max-width: 24rem) {
-  .chat-setup-sample { zoom: 0.78; }
-}
+.chat-setup-sample { zoom: 0.92; }
 .chat-setup-preview :is(.thinking-header, .tool-group, .turn-diff-summary, .tdl, .cmd-io pre) {
   font-size: inherit;
 }
@@ -1939,12 +1903,23 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 .chat-setup-preview :is(.turn-diff-file, .turn-diff-summary-header) { min-height: 0; }
 .chat-setup-preview-reply { margin-top: var(--gap); }
 body.hide-turn-diff-summary .chat-setup-preview .turn-diff-summary { display: block; }
-.chat-setup-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--pad); }
-.chat-setup-footer .chat-setup-done { flex: 0 0 auto; padding-inline: calc(var(--pad) * 1.5); }
-.chat-setup .chat-setup-done:disabled { opacity: .6; cursor: default; background: var(--vscode-button-background); }
+.chat-setup-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pad);
+  background: var(--vscode-editorWidget-background);
+}
+.chat-setup-actions { display: flex; flex: 0 0 auto; gap: var(--gap); }
+.chat-setup-footer button { flex: 0 0 auto; padding-inline: calc(var(--pad) * 1.5); }
+.chat-setup .chat-setup-action:disabled { opacity: .6; cursor: default; background: var(--vscode-button-background); }
+/* In the empty chat the floating scroll button can cover the sticky setup actions. */
+body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
 @media (hover: none), (pointer: coarse) {
   .chat-setup .question-option { box-sizing: border-box; min-height: 44px; }
-  .chat-setup-footer .chat-setup-done { min-height: 44px; }
+  .chat-setup-footer button { min-height: 44px; }
 }
 .welcome-mark {
   width: 56px; height: 56px; opacity: 0.9;

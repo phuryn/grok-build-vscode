@@ -11976,15 +11976,16 @@
       && (!IS_REMOTE || !!state.managedWorktreeSettings || chatSetupOffer.worktreesEnabled);
     const canSetHostDetail = !IS_REMOTE || state.hostCaps.remoteChatDetailSettings === true;
     const detail = canSetHostDetail ? hostDetail : state.expandDiffCard ? "everything" : "summary";
+    const purposeQuestion = l10n("How will you use AFK Pilot?");
+    const purposeHeading = (total) => l10n("Step {0} of {1}: How will you use AFK Pilot?", 1, total);
     const card = document.createElement("section");
     card.id = "chat-setup";
     card.className = "card chat-setup";
-    card.setAttribute("aria-labelledby", "chat-setup-title");
+    card.setAttribute("aria-label", purposeQuestion);
     card.dataset.detail = detail;
 
     function option(group, value, title, description, selected = false, recommended = false) {
-      // The recommendation is its own span so it wraps as one unit (never
-      // mid-word) and can drop out where three options share a narrow row.
+      // The recommendation wraps as one unit with the same weight as the label.
       let label = escapeHtml(title);
       if (recommended) {
         const [before, after = ""] = l10n("{0} (Recommended)", "\u0001").split("\u0001");
@@ -11999,8 +12000,8 @@
     }
 
     card.innerHTML = `
-      <fieldset class="chat-setup-purpose question-block">
-        <legend class="question-text" id="chat-setup-title">${escapeHtml(l10n("How will you use AFK Pilot?"))}</legend>
+      <fieldset class="chat-setup-purpose question-block" aria-label="${escapeHtml(purposeQuestion)}">
+        <legend class="question-text">${escapeHtml(purposeHeading(2))}</legend>
         ${chatSetupOffer.required === true
           ? `<p class="question-option-desc" id="chat-setup-required">${escapeHtml(l10n("Choose a purpose before sending."))}</p>` : ""}
         <div class="question-options">
@@ -12010,7 +12011,7 @@
         </div>
       </fieldset>
       <fieldset class="chat-setup-detail question-block" hidden>
-        <legend class="question-text">${escapeHtml(l10n("How much detail?"))}</legend>
+        <legend class="question-text" id="chat-setup-detail-title" tabindex="-1">${escapeHtml(l10n("Step {0} of {1}: How much detail?", 2, 2))}</legend>
         <div class="question-options">
           ${option("detail", "summary", l10n("Summary"), canSetHostDetail ? l10n("One line per step.") : l10n("Keep changed files collapsed."), detail === "summary", true)}
           ${option("detail", "everything", canSetHostDetail ? l10n("Everything") : l10n("Changed files"),
@@ -12018,8 +12019,11 @@
         </div>
       </fieldset>
       <div class="chat-setup-footer">
-        <span class="question-option-desc">${escapeHtml(l10n("Change your preferences anytime in Settings."))}</span>
-        <button class="onb-action chat-setup-done" type="button" disabled>${escapeHtml(l10n("Done"))}</button>
+        <span class="question-option-desc">${escapeHtml(l10n("Not sure? Don't worry, you can change this anytime in Settings."))}</span>
+        <div class="chat-setup-actions">
+          <button class="onb-action onb-secondary chat-setup-back" type="button" hidden>${escapeHtml(l10n("Back"))}</button>
+          <button class="onb-action chat-setup-action" type="button" disabled>${escapeHtml(l10n("Next"))}</button>
+        </div>
       </div>`;
     const detailOptions = card.querySelectorAll(".chat-setup-detail .question-option");
     for (const [index, expanded] of [false, true].entries()) {
@@ -12029,17 +12033,38 @@
         files: expanded,
       }));
     }
-    const done = card.querySelector(".chat-setup-done");
+    const action = card.querySelector(".chat-setup-action");
+    const back = card.querySelector(".chat-setup-back");
     const purposeGroup = card.querySelector(".chat-setup-purpose");
+    const purposeTitle = purposeGroup.querySelector("legend");
+    const detailGroup = card.querySelector(".chat-setup-detail");
+    const detailTitle = detailGroup.querySelector("legend");
+    const pickedPurpose = () => purposeGroup.querySelector("input:checked");
     const requiredNote = card.querySelector("#chat-setup-required");
     if (requiredNote) purposeGroup.setAttribute("aria-describedby", requiredNote.id);
     purposeGroup.addEventListener("change", (event) => {
-      card.querySelector(".chat-setup-detail").hidden = event.target.value === "knowledge";
-      done.disabled = false;
-      // On a phone the opened detail pushes Done under the composer.
-      done.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      const knowledge = event.target.value === "knowledge";
+      const heading = purposeHeading(knowledge ? 1 : 2);
+      if (purposeTitle.textContent !== heading) purposeTitle.textContent = heading;
+      action.disabled = false;
+      action.textContent = knowledge ? l10n("Done") : l10n("Next");
     });
-    done.onclick = () => finishChatSetup("done");
+    function showDetailStep(show) {
+      purposeGroup.hidden = show;
+      detailGroup.hidden = !show;
+      back.hidden = !show;
+      action.textContent = show ? l10n("Done") : l10n("Next");
+      card.setAttribute("aria-label", show ? detailTitle.textContent : purposeQuestion);
+      card.scrollIntoView?.({ block: "nearest" });
+      (show ? detailTitle : pickedPurpose()).focus();
+    }
+    action.onclick = () => {
+      const purpose = pickedPurpose()?.value;
+      if (!purpose) return;
+      if (!detailGroup.hidden || purpose === "knowledge") finishChatSetup("done");
+      else showDetailStep(true);
+    };
+    back.onclick = () => showDetailStep(false);
     welcome.insertBefore(card, $("welcome-e2e-notice"));
     chatSetupCard = card;
     if (chatSetupOffer.reportActivity === true && !chatSetupReported.has(chatSetupSessionId)) {

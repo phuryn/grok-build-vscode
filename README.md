@@ -83,7 +83,7 @@ Details, build-from-source, and signing notes: **[docs/desktop.md](docs/desktop.
 
 Open **Settings** from **+** in VS Code, or the rail gear in Desktop and on your phone.
 
-In an empty chat with a connected agent, AFK Pilot asks how you want to use it. Pick **Knowledge work**, **Coding**, or, where available, **Coding with worktrees**. The detail choices appear after you choose a coding purpose. AFK Pilot recommends **Coding** with **Summary** detail. Press **Done** or send a message to save your choices. New installs ask for a purpose before sending the first message and keep offering setup in new chats until you choose. On existing installs, sending without a choice dismisses setup and keeps your preferences.
+In an empty chat with a connected agent, AFK Pilot asks how you want to use it. Pick **Knowledge work**, **Coding**, or, where available, **Coding with worktrees**. Knowledge work finishes on the first step. For either coding purpose, press **Next** to see previews of the detail choices. AFK Pilot recommends **Coding** with **Summary** detail. Press **Done** or send a message to save your choices. New installs ask for a purpose before sending the first message and keep offering setup in new chats until you choose. On existing installs, sending without a choice dismisses setup and keeps your preferences.
 
 On a phone or in a browser connected to a supported host, you can change the worktrees switch, thinking traces and tool details in **Settings**. The changed-files preference applies in that browser. Cloud machines offer all three purposes during setup.
 

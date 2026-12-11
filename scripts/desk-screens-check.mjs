@@ -341,7 +341,9 @@ try {
 
   // ---- first-chat setup ----------------------------------------------------
   // A fresh profile's first empty chat asks how AFK Pilot will be used, in the
-  // advice slot. Check both card states above the composer, then choose Done.
+  // advice slot. Check both steps, then choose Done.
+  const setupCard = page.locator("#chat-setup");
+  const next = setupCard.getByRole("button", { name: "Next" });
   const setup = await page.evaluate(() => {
     const el = document.getElementById("chat-setup");
     if (!el) return null;
@@ -357,21 +359,22 @@ try {
       purposes: el.querySelectorAll(".chat-setup-purpose input[type=radio]").length,
       picked: el.querySelector(".chat-setup-purpose input:checked")?.value,
       detailHidden: el.querySelector(".chat-setup-detail").hidden,
-      doneDisabled: el.querySelector(".chat-setup-done").disabled,
     };
   });
   assert.ok(setup, "desk chat: a fresh profile's first empty chat must offer the setup card");
   assert.equal(setup.purposes, 3, `desk chat: the setup card lost a purpose -- ${JSON.stringify(setup)}`);
   assert.equal(setup.picked, undefined, "desk chat: setup must start without a purpose");
-  assert.ok(setup.detailHidden && setup.doneDisabled, "desk chat: detail and Done must wait for a purpose");
+  assert.ok(setup.detailHidden && await next.isDisabled(), "desk chat: detail and Next must wait for a purpose");
   assert.ok(setup.aboveComposer, `desk chat: the setup card paints under the composer -- ${JSON.stringify(setup)}`);
   assert.ok(setup.scrollW <= setup.clientW + 1, `desk chat: the setup card overflows its own box -- ${JSON.stringify(setup)}`);
   log(`desk setup card: ${setup.width}x${setup.height}, ${setup.purposes} purposes`);
-  await page.locator('#chat-setup label:has(input[value="coding"])').click();
-  await page.waitForSelector("#chat-setup .chat-setup-detail", { state: "visible" });
-  assert.ok(await page.locator("#chat-setup .chat-setup-done").isEnabled());
+  await setupCard.locator('label:has(input[value="coding"])').click();
+  await next.click();
+  await setupCard.locator(".chat-setup-detail").waitFor({ state: "visible" });
+  const done = setupCard.getByRole("button", { name: "Done" });
+  assert.ok(await done.isEnabled());
   await shot("desk-1-setup-coding");
-  await page.click("#chat-setup .chat-setup-done");
+  await done.click();
   await page.waitForSelector("#welcome-tip", { timeout: 8000 });
   assert.ok(!(await page.$("#chat-setup")), "desk chat: Done must put the setup card away");
 

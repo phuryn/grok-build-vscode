@@ -1,4 +1,4 @@
-// Render the shipped card at desk and phone widths with no host or network.
+// Render both steps at desktop, VS Code sidebar and phone widths with no host or network.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-const body = read("test/webview-harness.ts").match(/export const BODY = `([\s\S]*?)`;/)[1];
+const messagesMarkup = /<main id="messages" class="messages">[\s\S]*?<\/main>/;
+const welcomeMark = Buffer.from(read("resources/grok-icon.svg")).toString("base64");
+const messages = read("src/sidebar.ts").match(messagesMarkup)[0]
+  .replace('${resourceUri("grok-icon.svg")}', `data:image/svg+xml;base64,${welcomeMark}`)
+  .replace('${isCloudEnvironment() ? "AFK Pilot Cloud" : "AFK Pilot"}', "AFK Pilot");
+const body = read("test/webview-harness.ts").match(/export const BODY = `([\s\S]*?)`;/)[1]
+  .replace(messagesMarkup, () => messages);
 // The desktop palette is shared with the phone shell. Keep the fixture on the
 // product's tokens and use real touch emulation with the mobile viewport.
 const themeCss = read("src/desktop/electron-webview.ts").match(/export const DESKTOP_THEME_CSS = `([\s\S]*?)`;/)[1];
@@ -15,15 +21,16 @@ const css = read("media/chat.css").replace(/^\uFEFF/, "");
 const js = ["webview-helpers", "settings", "syntax-highlight", "file-panel", "chat"]
   .map((name) => read(`media/${name}.js`));
 const out = mkdtempSync(join(tmpdir(), "gbv-chat-setup-screens-"));
+const reassurance = "Not sure? Don't worry, you can change this anytime in Settings.";
 console.log(`First-chat setup captures: ${out}`);
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
   for (const theme of ["light", "dark"]) {
-    for (const width of [1280, 390, 360, 320]) {
-      const phone = width < 900;
+    for (const [width, surface] of [[1280, "desktop"], [300, "sidebar"], [390, "phone"], [360, "phone"], [320, "phone"]]) {
+      const phone = surface === "phone";
       const context = await browser.newContext({
-        viewport: { width, height: 800 }, isMobile: phone, hasTouch: phone, colorScheme: theme,
+        viewport: { width, height: 800 }, isMobile: phone, hasTouch: phone, colorScheme: theme, offline: true,
       });
       try {
         await context.route("**/*", (route) => route.abort());
@@ -31,13 +38,13 @@ try {
         await page.setContent(`<!doctype html><html data-theme="${theme}"><head>
           <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
           <style>${css}\n${themeCss}</style></head>
-          <body class="${phone ? "" : "desk"} ${theme === "light" ? "vscode-light" : ""}">${body}</body></html>`);
-        await page.evaluate((remote) => {
-          window.grokRemoteClient = remote;
-          window.grokDesktopShell = !remote;
+          <body class="${surface === "desktop" ? "desk" : ""} vscode-${theme}">${body}</body></html>`);
+        await page.evaluate((surface) => {
+          window.grokRemoteClient = surface === "phone";
+          window.grokDesktopShell = surface === "desktop";
           window.posted = [];
           window.acquireVsCodeApi = () => ({ getState() {}, setState() {}, postMessage: (msg) => window.posted.push(msg) });
-        }, phone);
+        }, surface);
         for (const content of js) await page.addScriptTag({ content });
         await page.evaluate(() => {
           for (const data of [
@@ -52,10 +59,85 @@ try {
         });
 
         const card = page.locator("#chat-setup");
+        const purpose = card.locator(".chat-setup-purpose");
+        const detail = card.locator(".chat-setup-detail");
         const note = card.locator("#chat-setup-required");
         const draft = page.locator("#input");
         const send = page.locator("#send-btn");
+        const action = card.locator(".chat-setup-action");
+        const back = card.getByRole("button", { name: "Back" });
+        const footerNote = card.locator(".chat-setup-footer .question-option-desc");
+        const activate = (locator) => phone ? locator.tap() : locator.click();
+        const label = (value) => card.locator(`label:has(input[value="${value}"])`);
+        const focusId = () => page.evaluate(() => document.activeElement.id);
+        const checkPurposeStep = async (total) => {
+          assert.equal(await purpose.locator("legend").innerText(), `Step 1 of ${total}: How will you use AFK Pilot?`);
+          assert.equal(await detail.isVisible(), false);
+          assert.ok(await card.getByRole("group", { name: "How will you use AFK Pilot?", exact: true }).isVisible());
+          assert.equal(await action.innerText(), total === 1 ? "Done" : "Next");
+        };
+        const checkLayout = async (step) => {
+          const scene = `${width} ${theme} step ${step}`;
+          assert.equal(await footerNote.innerText(), reassurance, `${scene}: reassurance copy`);
+          const box = await card.evaluate((card) => {
+            const step = card.querySelector("fieldset:not([hidden])");
+            const options = step.querySelector(".question-options");
+            const rows = [...options.children];
+            const column = options.getBoundingClientRect();
+            const rects = rows.map((row) => row.getBoundingClientRect());
+            const fits = (el) => el.scrollWidth <= el.clientWidth + 1;
+            const textRects = (el) => {
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              return [...range.getClientRects()];
+            };
+            const recommended = step.querySelector(".chat-setup-recommended");
+            const recommendation = textRects(recommended);
+            const label = textRects(recommended.parentElement.firstChild);
+            const previewNodes = [...step.querySelectorAll(".chat-setup-sample *")]
+              .filter((el) => el instanceof HTMLElement && el.clientWidth && getComputedStyle(el).display !== "inline");
+            const viewport = document.getElementById("messages").getBoundingClientRect();
+            const controls = [...card.querySelectorAll(".chat-setup-footer button:not([hidden])")];
+            const note = card.querySelector(".chat-setup-footer .question-option-desc");
+            const noteBox = note.getBoundingClientRect();
+            const noteLines = textRects(note);
+            return {
+              fits: fits(card) && fits(options) && rows.every(fits)
+                && document.documentElement.scrollWidth === document.documentElement.clientWidth,
+              stacked: rects.every((rect, i) => Math.abs(rect.left - column.left) < 1
+                && Math.abs(rect.right - column.right) < 1 && (!i || rect.top >= rects[i - 1].bottom)),
+              rows: rows.length,
+              previews: step.querySelectorAll(".chat-setup-sample").length,
+              clippedPreview: previewNodes.find((el) => !fits(el))?.className,
+              recommendationOnOneLine: recommendation.length === 1 && label.length === 1
+                && recommendation[0].top === label[0].top,
+              recommendationWeight: getComputedStyle(recommended).fontWeight === getComputedStyle(recommended.parentElement).fontWeight,
+              targets: [...rects, ...controls.map((button) => button.getBoundingClientRect())].map((rect) => rect.height),
+              titleVisible: step.querySelector("legend").getBoundingClientRect().top >= viewport.top,
+              reassuranceFits: noteLines.length > 0 && noteBox.right <= controls[0].getBoundingClientRect().left
+                && noteLines.every((rect) => rect.left >= noteBox.left && rect.right <= noteBox.right + 1
+                  && rect.top >= viewport.top && rect.bottom <= viewport.bottom),
+              controlsVisible: controls.every((button) => {
+                const rect = button.getBoundingClientRect();
+                return rect.width > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom
+                  && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+              }),
+            };
+          });
+          assert.ok(box.fits && box.stacked, `${scene}: options overflow or do not fill a single column`);
+          assert.equal(box.rows, step === 1 ? 3 : 2, `${scene}: option count`);
+          assert.equal(box.previews, step === 1 ? 0 : 2, `${scene}: preview count`);
+          assert.equal(box.clippedPreview, undefined, `${scene}: preview content overflows`);
+          assert.ok(box.recommendationWeight && box.recommendationOnOneLine,
+            `${scene}: Recommended must fit and match the label weight`);
+          assert.ok(box.reassuranceFits, `${scene}: the reassurance line is clipped or overlaps an action`);
+          assert.ok(box.controlsVisible, `${scene}: an action is out of view or covered`);
+          if (step === 2) assert.ok(box.titleVisible, `${scene}: the focused detail heading is out of view`);
+          if (phone) assert.ok(box.targets.every((height) => height >= 44), `${scene}: a touch target is shorter than 44 px`);
+        };
+
         await note.waitFor({ state: "visible" });
+        await checkPurposeStep(2);
         assert.equal(await note.innerText(), "Choose a purpose before sending.");
         assert.equal(await note.evaluate((note) => {
           const text = document.createRange();
@@ -64,33 +146,69 @@ try {
         }), 1, `${width} ${theme}: the required line wraps`);
         assert.equal(await card.locator('input[name="chat-setup-purpose"]:checked').count(), 0);
         assert.equal(await card.locator("#chat-setup-coding").innerText(), "Coding (Recommended)");
+        assert.ok(await action.isDisabled());
+        await checkLayout(1);
+        await page.screenshot({ path: join(out, `${width}-${theme}-step-1.png`) });
+
         await draft.fill("Write a test for this project.");
-        await send.click();
+        await activate(send);
         assert.equal(await draft.inputValue(), "Write a test for this project.");
         assert.equal(await page.evaluate(() => window.posted.filter(({ type }) => type === "send").length), 0);
-        const layout = () => card.evaluate((card) => ({
-          cardFits: card.scrollWidth <= card.clientWidth + 1,
-          pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-          targets: [...card.querySelectorAll(".question-option")]
-            .filter((option) => option.getClientRects().length).map((option) => option.getBoundingClientRect().height),
-        }));
-        const checkLayout = async () => {
-          const box = await layout();
-          assert.ok(box.cardFits && box.pageFits, `${width} ${theme}: the setup card overflows horizontally`);
-          if (phone) assert.ok(box.targets.every((height) => height >= 44), `${width} ${theme}: a choice is shorter than 44 px`);
-        };
-        await checkLayout();
-        await page.screenshot({ path: join(out, `${width}-${theme}-required.png`) });
+        const knowledge = card.getByRole("radio", { name: "Knowledge work" });
+        if (surface === "sidebar") await knowledge.press("Space");
+        else await activate(label("knowledge"));
+        await checkPurposeStep(1);
+        await checkLayout(1);
+        if (width === 320) await page.screenshot({ path: join(out, `${width}-${theme}-knowledge.png`) });
 
-        await card.locator('label:has(input[value="coding"])').click();
+        if (surface === "sidebar") {
+          for (const value of ["coding", "worktrees", "knowledge", "coding"]) {
+            await page.keyboard.press("ArrowDown");
+            const picked = purpose.locator(`input[value="${value}"]`);
+            assert.ok(await picked.isChecked());
+            assert.ok(await picked.evaluate((el) => document.activeElement === el));
+            await checkPurposeStep(value === "knowledge" ? 1 : 2);
+          }
+          await page.keyboard.press("Tab");
+          assert.ok(await action.evaluate((el) => document.activeElement === el));
+          await page.keyboard.press("Enter");
+        } else {
+          await activate(label("coding"));
+          await checkPurposeStep(2);
+          await activate(action);
+        }
+
+        assert.equal(await purpose.isVisible(), false);
+        assert.equal(await detail.locator("legend").innerText(), "Step 2 of 2: How much detail?");
+        assert.equal(await focusId(), "chat-setup-detail-title");
+        assert.equal(await action.innerText(), "Done");
         assert.equal(await card.locator("#chat-setup-summary").innerText(), "Summary (Recommended)");
         assert.equal(await card.locator('input[value="summary"]').isChecked(), true);
-        await checkLayout();
-        await page.screenshot({ path: join(out, `${width}-${theme}-coding.png`) });
-        await send.click();
-        assert.deepEqual(await page.evaluate(() => window.posted.filter(({ type }) =>
-          ["chatSetupActivity", "completeChatSetup", "send"].includes(type)).map(({ type, activity }) => activity ?? type)),
-        ["shown", "send_held", "completeChatSetup", "send"]);
+        await checkLayout(2);
+        await page.screenshot({ path: join(out, `${width}-${theme}-step-2.png`) });
+        if (width === 320) {
+          await page.setViewportSize({ width, height: 568 });
+          await checkLayout(2);
+        }
+
+        await activate(label("everything"));
+        await activate(back);
+        const coding = purpose.locator('input[value="coding"]');
+        assert.ok(await coding.isChecked());
+        assert.ok(await coding.evaluate((el) => document.activeElement === el));
+        if (width === 320) await checkLayout(1);
+        await activate(action);
+        assert.ok(await detail.locator('input[value="everything"]').isChecked());
+        if (width === 320) await checkLayout(2);
+        await activate(send);
+        const messages = await page.evaluate(() => window.posted.filter(({ type }) =>
+          ["chatSetupActivity", "completeChatSetup", "send"].includes(type)));
+        assert.deepEqual(messages.map(({ type, activity }) => activity ?? type), ["shown", "send_held", "completeChatSetup", "send"]);
+        assert.deepEqual(messages[2], {
+          type: "completeChatSetup", reason: "sent", purpose: "coding", detail: "everything",
+          purposeChanged: false, detailChanged: true, ...(phone ? { applyHostPreferences: true } : {}),
+        });
+        assert.equal(messages[3].text, "Write a test for this project.");
         console.log(`${width} ${theme}: setup layout and send passed`);
       } finally {
         await context.close();
