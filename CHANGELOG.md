@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **No false effort notice after a reload.** A phone or browser that reconnected to a chat could say "uses Low effort" while the chat ran at the level you chose. A reconnect now carries the running level, and the notice appears only when you switch to another model.
+- **No false effort notice after a reload.** A phone or browser that reconnected to a chat could say "uses Low effort" while the chat ran at the level you chose. A reconnect now carries the running level, and the notice appears only when you switch models yourself.
 - **Antigravity's Claude & GPT limits show before you use them.** With a Google sign-in, a Claude or GPT chat in Antigravity showed no plan meter until that quota had been touched.
 
 ## 4.17.34 — 2026-12-11

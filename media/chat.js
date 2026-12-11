@@ -6021,6 +6021,11 @@
   let effortBaseline = null;  // what the host had when this opening began
   let modelPending = null;    // {modelId, provider} the list is showing, once it has moved
   let modelBaseline = null;   // what the host had when this opening began
+  // The model this view asked for and the host has not yet confirmed. Only its
+  // confirmation may announce an effort change: replayed history and reconnect
+  // snapshots also arrive as modelChanged, and announcing those told a reloaded
+  // phone "uses Low effort" for a chat at another level (Pawel, 2026-12-11).
+  let modelAwaitingConfirm = null;
 
   /** Commit what the picker is showing, as ONE message. Two posts would race:
    *  the host does not serialize its async message handlers, so a `setEffort`
@@ -6041,6 +6046,7 @@
       // providerState still receive their original model-id-only request.
       if (state.providersKnown && model.declared) message.provider = model.declared;
       if (effortMoved) message.effort = level;
+      modelAwaitingConfirm = model.modelId;
       vscode.postMessage(message);
       return;
     }
@@ -24684,7 +24690,8 @@ ${fullText}`
       }
       case "modelChanged": {
         const previousEffort = effectiveEffort();
-        const previousModelId = state.currentModelId;
+        const confirmsOwnSwitch = modelAwaitingConfirm !== null && modelAwaitingConfirm === msg.modelId;
+        modelAwaitingConfirm = null;
         state.currentModelId = msg.modelId;
         if (!contextPopover.hidden) renderContextPopover();
         // The host reports the level the agent now runs at, and "" when it runs
@@ -24697,11 +24704,7 @@ ${fullText}`
           state.effort = currentModel()?.reasoningEffort || "";
         }
         refreshModelControls();
-        // Only a switch to ANOTHER model announces: a reconnect replays the
-        // model it already had, and its frames can pass through the model's
-        // default level on the way (Pawel's phone said "uses Low effort" on a
-        // reload, 2026-12-11, while the chat ran at his own level).
-        if (previousModelId && previousModelId !== msg.modelId
+        if (confirmsOwnSwitch && !state.replaying
           && previousEffort && previousEffort !== effectiveEffort() && modelOffersEffort(currentModel())) announceEffortChange();
         // The context window is model-specific (grok-build 512K vs Composer 200K).
         // The initial `session` event carries grok's *default* model, so when we

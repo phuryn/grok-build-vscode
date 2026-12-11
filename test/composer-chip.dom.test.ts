@@ -208,7 +208,8 @@ describe("composer chip", () => {
     dispatch(h.window, { type: "modelChanged", modelId: "grok-fast" });
     expect(h.doc.querySelector(".model-chip-name")?.textContent).toBe("Grok Fast");
     expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("Low");
-    expect(h.doc.querySelector('.composer-effort-notice[role="status"]')?.textContent).toBe("Grok Fast uses Low effort.");
+    // A switch this view did not ask for is not announced (see the next test).
+    expect(h.doc.querySelector(".composer-effort-notice")?.textContent ?? "").toBe("");
     // Older hosts can echo the saved preference after a model has narrowed
     // its ladder. It must not replace valid model metadata with an off-menu word.
     dispatch(h.window, { type: "initialState", effort: "high" });
@@ -217,16 +218,22 @@ describe("composer chip", () => {
     expect([...h.doc.querySelectorAll(".effort-strip-stop")].map((el) => el.getAttribute("data-effort"))).toEqual(["low", "medium"]);
   });
 
-  it("announces a level only for a switch to another model, never for the same model replayed on reconnect", () => {
+  it("announces a level only when the host confirms a switch this view asked for, never on replay or reconnect", () => {
     const h = boot("phone");
     const notice = () => h.doc.querySelector('.composer-effort-notice[role="status"]')?.textContent ?? "";
-    // A reconnect replays the model the chat already runs, and can pass through another level on the way.
+    // A reload replays the chat's earlier switches and then the model it runs now, each with a level.
+    dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "low" });
     dispatch(h.window, { type: "modelChanged", modelId: "grok-build", effort: "low" });
     dispatch(h.window, { type: "modelChanged", modelId: "grok-build", effort: "high" });
     expect(notice()).toBe("");
     expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("High");
-    dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "low" });
-    expect(notice()).toBe("Grok Fast uses Low effort.");
+    // The picker writes its choice before the host confirms it; the confirmation still announces.
+    open(h);
+    click(h.window, [...h.doc.querySelectorAll<HTMLElement>(".model-picker-list .model-picker-row")].find((row) => row.textContent?.startsWith("Grok Fast"))!);
+    open(h);
+    expect(h.posted.filter((m) => m.type === "setModel").map((m) => m.modelId)).toEqual(["grok-fast"]);
+    dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "medium" });
+    expect(notice()).toBe("Grok Fast uses Medium effort.");
   });
 
   it("shows the level the host reports after a switch, and keeps the old rule only without the field", () => {
