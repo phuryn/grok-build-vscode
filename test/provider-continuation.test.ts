@@ -145,7 +145,9 @@ describe("provider picker host continuation", () => {
     meta = { "source-id": { customName: "Fix login" } };
     host = Object.create(GrokSidebar.prototype);
     Object.assign(host, {
-      state: { get: (_key: string) => meta, update: async (_key: string, value: SessionMetaOverrides) => { meta = value; } },
+      defaultModeCohort: "new",
+      state: { get: (key: string, fallback: unknown) => key === "grok.sessionMeta" ? meta : fallback,
+        update: async (_key: string, value: SessionMetaOverrides) => { meta = value; } },
       sessionMetaWrites: Promise.resolve(),
       context: { globalStorageUri: { fsPath: dir } },
       host: { appendLine: vi.fn(), showErrorMessage: vi.fn() },

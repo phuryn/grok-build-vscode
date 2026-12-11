@@ -187,6 +187,8 @@
   ];
   const WEBVIEW_MESSAGE_TYPES = [
     "completeChatSetup",
+    "chatSetupActivity",
+    "railInteraction",
     "listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust",
     "desktopWorktree",
     "setMuseSetting", "setDefaultMuseMode",

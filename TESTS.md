@@ -137,14 +137,23 @@ The goal of layers (1)+(2) is to make the protocol surface and UI logic regressi
 
 ### First-chat setup
 
-`test/chat-setup.test.ts` covers the disk claim, unchanged preferences on an
-unchosen send, and the host's setup and Settings dispatch with in-memory
-configuration. `test/chat-setup.dom.test.ts` drives the shipped renderer
-through purpose and detail selection, including the cloud and older-host paths.
+`test/chat-setup.test.ts` covers the disk claim, old-page skips, cohort-specific
+outcomes and first-show telemetry. It also connects the shipped renderer to
+desktop validation and host admission with an in-memory configuration and an
+agent double. `test/chat-setup.dom.test.ts` exercises the four composer send
+paths, draft retention, repeated offers in the same page, and older hosts.
 `test/settings-surface.dom.test.ts` exercises the Settings overlays and the
 separate IDE Settings surface. `test/remote-policy.test.ts` covers the remote
-tiers and the worktree data that stays on the host. The desktop screen harness
-checks the unselected and selected card in Electron.
+tiers and the worktree data that stays on the host. Run
+`node scripts/chat-setup-screens.mjs` to capture both setup card states at desk
+and phone widths in light and dark. It uses Chromium, inert host frames and the
+shipped renderer and styles. It checks draft retention and layout geometry,
+and writes the captures to a temporary directory.
+
+`test/telemetry.test.ts` covers the rail and setup telemetry allowlists,
+desktop and remote frame validation, host routing and opt-out.
+`test/new-session-picker.dom.test.ts` and `test/vscode-projects-rail.dom.test.ts`
+exercise the rail click signals against the shipped renderers on desk and phone.
 
 ### `test/acp-dispatch.test.ts` — protocol primitives (86 tests)
 

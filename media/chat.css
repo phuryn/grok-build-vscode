@@ -1827,6 +1827,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 }
 .chat-setup fieldset[hidden] { display: none; }
 .chat-setup legend { padding: 0 0 var(--gap); }
+#chat-setup-required { margin: 0 0 var(--gap); }
 .card.chat-setup .question-options { display: grid; gap: var(--gap); }
 .chat-setup-detail .question-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .chat-setup .chat-setup-purpose .question-option-label { font-weight: inherit; }
@@ -1848,7 +1849,14 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
     gap: calc(var(--gap) / 2);
   }
   .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .question-option-label { font-size: 0.9em; }
+  /* Three across appears only once a coding purpose is picked; the
+     recommendation has done its job and would not fit the tile. */
+  .chat-setup:has(.chat-setup-detail:not([hidden])) .chat-setup-purpose .chat-setup-recommended { display: none; }
+  /* The detail labels follow the purpose labels' compact size, so a bold
+     "Summary (Recommended)" fits a 320 px phone's tile. */
+  .chat-setup-detail .question-option-label { font-size: 0.9em; }
 }
+.chat-setup-recommended { white-space: nowrap; }
 .chat-setup .question-option {
   position: relative;
   min-width: 0;

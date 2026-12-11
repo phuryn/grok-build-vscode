@@ -928,6 +928,13 @@
   document.documentElement.addEventListener("pointerleave", () => { railPointer = null; dropHoverHold(); });
   document.addEventListener("pointercancel", () => { railPointer = null; dropHoverHold(); }, true);
 
+  function reportRailInteraction(action) {
+    try {
+      vscode.postMessage({ type: "railInteraction", action, view: state.view,
+        ...(state.view === "recent" ? { recentFiltered: !!state.filter.trim() } : {}) });
+    } catch { /* Analytics must not interrupt the action. */ }
+  }
+
   function render() {
     const root = document.getElementById("rail-scroll");
     if (!root) return;
@@ -1550,7 +1557,10 @@
     // the host starts in the project named on the row and moves the selection
     // with it — one message, no reliance on a selectRepo arriving first and
     // being processed before this one.
-    const newBeside = () => vscode.postMessage({ type: "newConversationBeside", cwd: repo.cwd });
+    const newBeside = () => {
+      reportRailInteraction("new");
+      vscode.postMessage({ type: "newConversationBeside", cwd: repo.cwd });
+    };
     if (repo.available !== false) {
       const add = document.createElement("button");
       add.type = "button";
@@ -1566,6 +1576,7 @@
         }
         // Whatever resume was still in flight is no longer what the user wants.
         cancelPendingResume();
+        reportRailInteraction("new");
         vscode.postMessage({ type: "newSession", cwd: repo.cwd });
       };
       add.addEventListener("auxclick", (e) => {
@@ -1945,7 +1956,10 @@
     menuBtn.innerHTML = ICON.ellipsis;
     menuBtn.title = l10n("Session actions");
     menuBtn.setAttribute("aria-label", menuBtn.title);
-    const openBeside = () => vscode.postMessage({ type: "openConversationBeside", id: s.id, cwd: s.cwd || repo.cwd });
+    const openBeside = () => {
+      reportRailInteraction("open");
+      vscode.postMessage({ type: "openConversationBeside", id: s.id, cwd: s.cwd || repo.cwd });
+    };
     menuBtn.onclick = (e) => {
       e.stopPropagation();
       const cwd = s.cwd || repo.cwd;
@@ -2021,6 +2035,7 @@
       }
       if (active && !state.editorTarget && !state.revealActive) return;
       if (!active && !state.editorTarget) markResuming(s.id);
+      reportRailInteraction("open");
       vscode.postMessage({
         type: "resumeSession",
         id: s.id,

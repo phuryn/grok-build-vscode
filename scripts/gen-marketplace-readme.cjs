@@ -62,7 +62,7 @@ AFK Pilot defaults to the **Secondary Side Bar** (right side, next to other AI t
 
 ## Quick start
 
-On the first empty chat with a connected agent, choose **Knowledge work**, **Coding**, or, where available, **Coding with worktrees**. The detail choices appear after you choose a coding purpose. Press **Done** or send a message to save your choices. Sending a message without choosing a purpose skips setup and keeps your preferences. You can change them later in Settings.
+In an empty chat with a connected agent, choose **Knowledge work**, **Coding**, or, where available, **Coding with worktrees**. AFK Pilot recommends **Coding** with **Summary** detail. Press **Done** or send a message to save your choices. New installs ask for a purpose before sending the first message and keep offering setup in new chats until you choose. On existing installs, sending without a choice dismisses setup and keeps your preferences. You can change them later in Settings.
 
 1. **Open** the AFK Pilot view (\`Ctrl/Cmd+;\`, or **AFK Pilot: Open** from the command palette) — it lives in the Secondary Side Bar by default.
 2. **Type a prompt** and press **Enter**; the agent's answer streams in. Want its reasoning inline? Turn on **Show thinking traces** in Settings.

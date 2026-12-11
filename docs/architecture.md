@@ -386,8 +386,9 @@ gap the untyped `any` direction used to leave open around restore, pagination, a
 `initialState.chatSetup` advertises the card while the computer has no
 `grok.chatSetup` completion in shared client state. The card mounts in the empty
 welcome after a session connects and takes the tip's place until completion.
-Purpose starts unselected, Done waits for a purpose, and detail appears for
-the two coding purposes. Current display preferences seed the detail choice.
+Purpose starts unselected. Coding and Summary are marked Recommended. Done
+waits for a purpose, and detail appears for the two coding purposes. Current
+display preferences seed the detail choice.
 `chatSetup.worktreesAvailable` gates the worktrees option, including on cloud hosts.
 
 Done, typed sends and dictated sends use `completeChatSetup`. The host claims the
@@ -395,10 +396,21 @@ completion in `client-state/chat-setup.json` before applying the changed
 choices through the Settings setters. A send arriving behind this completion
 waits for its preference writes before creating a worktree or prompting the
 agent. An unchanged detail choice preserves its underlying settings, including
-a mix of detail switches. Sending without a purpose completes setup without
-writing preferences. Its legacy answer fields describe an unchanged choice so
-older hosts can accept the completion. `chatSetupComplete` dismisses the card
-across open views, and later snapshots omit the offer.
+a mix of detail switches. The saved `defaultModeCohort` controls
+`chatSetup.required`. On new installations the card holds Send, Enter and
+dictated sends until a purpose is chosen, keeping the draft in the composer.
+Handoffs, agent messages and waiting or queued sends use their own paths.
+On existing installations a skip claims setup without writing preferences.
+The same unchanged answer fields let older hosts accept a skip. On a new
+installation an old page can still send a skip and the host leaves the offer
+open. The offer stays live in the renderer across new chats. A choice claims
+it, `chatSetupComplete` dismisses the card across open views, and later
+snapshots omit the offer.
+
+`chatSetup.reportActivity` enables `chatSetupActivity` from the renderer.
+It reports the card once per chat in that page and reports the first held
+send for that showing. The host gives the first measured showing on the
+installation its own flag and reports skips separately from saved choices.
 
 Remote completion requires the `propose` tier and a bound empty session.
 `remoteChatDetailSettings` advertises host-backed thinking and tool detail
@@ -954,7 +966,7 @@ The full pedagogical write-up lives in
 | [src/muse-voice.ts](../src/muse-voice.ts) | Buffers PCM up to the recording cap, writes a temporary WAV on Stop, and invokes the cached Muse CLI with the chat credential environment. Its deadline is clip duration plus 60 seconds. Cancellation kills the process group on POSIX or uses `taskkill /T /F` on Windows. The WAV is removed on completion, error, timeout, or cancellation. |
 | [src/voice-recorder.ts](../src/voice-recorder.ts) | Batch capture (`ffmpeg` → WAV), then a REST upload for xAI or OpenAI or PCM streaming of the clip for Google |
 | [src/voice-streamer.ts](../src/voice-streamer.ts) | `PcmSttStream` accepts raw PCM16/16 kHz/mono. `createPcmVoiceStreamer` selects xAI, OpenAI, Google, or Muse for phone PCM and local ffmpeg capture. `pickSttBackend` gives the conversation’s vendor first preference in Auto and puts Muse last in the fallback list. Recording contexts pin the backend. Results insert at the captured selection; when the draft was edited during Muse's wait, the composer re-anchors at the caret. Live backends can submit a finalized send phrase and keep listening. Muse posts `voiceState` with `backend: "muse"` so the composer shows a cancellable transcription wait. Its send phrase is checked against the final result and submits once. Manual Send/Queue discards capture and invalidates late callbacks |
-| [src/telemetry.ts](../src/telemetry.ts) | Anonymous Aptabase telemetry — pure payload builders, per-event allowlists, and one-hour activity sessions; `session_start`, `remote_portal_opened`, `remote_handoff_shown`, `remote_link_started`, `remote_link_completed`, `remote_link_ended`, `remote_link_feedback`, `session_remote_started`, `activation_panel_opened`, `activation_agent_connected`, and `activation_first_message_sent`, and `app_purpose_changed` (opt-out via `grok.telemetry.enabled`; see [privacy.md](privacy.md)) |
+| [src/telemetry.ts](../src/telemetry.ts) | Anonymous Aptabase telemetry with pure payload builders, per-event allowlists, and one-hour activity sessions. The event and field list is in [privacy.md](privacy.md). |
 | [src/remote-policy.ts](../src/remote-policy.ts) / [src/remote-frames.ts](../src/remote-frames.ts) / [src/remote-uplink.ts](../src/remote-uplink.ts) / [src/remote-client-state.ts](../src/remote-client-state.ts) | AFK Pilot client — exhaustive protocol policy (with `CLOUD_DISPOSITION`, a small override table applied only when the host IS a cloud environment: `logout`, `githubSignOut`, `refreshProviders`, `setTelemetryEnabled`, `setThumbsFeedback` — each host-local at a desk because the desk owner has another surface, and each meaningless to withhold where the browser is the only one), relay frames/transport, and host-owned `clientId → {cwd, active Session, browser preferences}` tab state. `bracketRemoteSnapshot` caps reconnect and cold-load history at the last ten user messages, re-bases counter-positioned cards, and sends the transcript in one additive `historyBatch` frame inside replay brackets; cold `session/load` events remain live only on the desk until the complete remote snapshot replaces them. Chat/session UI/voice traffic uses targeted `host-to` frames; this includes speech summaries, whose inbound request fields and logical-tab TTS preferences are validated before the host spends the extra xAI call, with the result returned only to the requester. The browser speaks its retained original after a bounded wait if no result returns and ignores a late result. `client-left` removes ephemeral ownership while the live pool member remains reclaimable; only device-global state uses relay broadcast |
 | [src/remote-voice.ts](../src/remote-voice.ts) / [media/pcm-worklet.js](../media/pcm-worklet.js) | Remote microphone boundary — one independent producer/stream per browser client, strict PCM chunk/duration/cumulative-byte caps, bounded buffering while that client's hands-free STT reconnects, targeted partial/state messages, and browser AudioWorklet downsampling to signed PCM16 LE / 16 kHz / mono. Send-phrase completion returns `voiceSubmit` to the owning browser, which submits through the ordinary relay-metered `send` or busy-turn queue path; STT never prompts ACP directly |
 | [src/keep-awake.ts](../src/keep-awake.ts) | OS wake lock held while the uplink is linked or a local agent turn is in flight, so an AFK machine can't idle-suspend mid-turn — except on a hosted cloud environment, where `shouldKeepAwake`'s `cloudHost` returns false: an OS lock cannot stop a hypervisor pausing the VM (the uplink's `working` heartbeat is what holds it there) and `systemd-inhibit` only fails noisily on every wake. Pure plan builders per platform (`buildKeepAwakePlan`) + the `KeepAwake` runner; `grok.remote.keepAwake` is the opt-out. See [research/keep-awake.md](../research/keep-awake.md) |
@@ -1076,6 +1088,13 @@ host advertises `capabilities.recentSessionSearch`. It accepts only the current
 request's `recentSessionSearch` reply, which carries every match in one message
 because each remote message is authorized as it leaves the host, and uses the ordinary Recent renderer
 in newest-first order. Older hosts filter the received rows locally.
+The rail sends `railInteraction` for conversation opening and New actions,
+including New picker selections and split destinations. The separate signal
+records the click even when the browser shell handles the project switch or
+opens a pane. The chat rails wait for `railInteractionTelemetry`; the VS Code
+Projects webview ships with its host. The host derives the rail surface and
+device at ingress and forwards only the view, action and Recent filter bit
+alongside the install and device metadata.
 `buildRecentSessions` gathers chats from
 authorized folders via the Grok indexes and row cache shared with Projects,
 the adapter history caches and the live pool. The background scan reads catalog

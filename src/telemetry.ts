@@ -1,5 +1,6 @@
-import type { RemoteHandoffSource } from "./protocol";
+import type { RailAction, RailInteraction, RemoteHandoffSource } from "./protocol";
 import type { ChatSetupAnswer } from "./chat-setup";
+import type { DefaultModeCohort } from "./default-mode-cohort";
 import { INTERNAL_PROVIDERS } from "./acp-backend";
 import type { AcpProvider } from "./acp-backend";
 // Privacy-first, cookieless usage telemetry via Aptabase. `session_start` fires
@@ -50,6 +51,8 @@ export type TelemetryMode = "agent" | "plan" | "yolo";
 export type TelemetryEffort = "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export type TelemetrySessionOrigin = "local" | "remote";
 export type TelemetryClientDevice = "desktop" | "mobile";
+export type InteractionDevice = "desk" | "desktop_browser" | "mobile";
+export type RailSurface = "vscode" | "chat";
 export type TelemetryProvider = AcpProvider;
 
 export interface SessionStartProps {
@@ -492,12 +495,65 @@ export function buildAppPurposeChangedEvent(
 const CHAT_SETUP_REASONS = new Set(["done", "sent"]);
 const CHAT_SETUP_PURPOSES = new Set(["knowledge", "coding", "worktrees"]);
 const CHAT_SETUP_DETAILS = new Set(["summary", "everything"]);
+const INSTALL_COHORTS = new Set(["new", "existing"]);
+const INTERACTION_DEVICES = new Set(["desk", "desktop_browser", "mobile"]);
+const RAIL_VIEWS = new Set(["recent", "projects"]);
+const RAIL_SURFACES = new Set(["vscode", "chat"]);
+const RAIL_ACTIONS = new Set(["open", "new"]);
+const CHAT_SETUP_DEFERRED_OUTCOMES = new Set(["skipped", "held"]);
 
-export function buildChatSetupCompletedEvent(
-  props: InstallEventProps & ChatSetupAnswer,
+type ChatSetupEventProps = InstallEventProps & { installCohort?: DefaultModeCohort; clientDevice?: InteractionDevice };
+
+function chatSetupEventProps(props: ChatSetupEventProps): AptabaseEvent["props"] {
+  const picked = sanitizeTelemetryProps(props, ["installId", "hostKind"]);
+  const installCohort = pickEnum(props.installCohort, INSTALL_COHORTS);
+  const clientDevice = pickEnum(props.clientDevice, INTERACTION_DEVICES);
+  if (installCohort !== undefined) picked.installCohort = installCohort;
+  if (clientDevice !== undefined) picked.clientDevice = clientDevice;
+  return picked;
+}
+
+export function buildRailInteractionEvent(
+  props: InstallEventProps & RailInteraction & { railSurface: RailSurface; action: RailAction; clientDevice: InteractionDevice },
   sys: SystemProps, sessionId: string, timestamp: string,
 ): AptabaseEvent {
   const picked = sanitizeTelemetryProps(props, ["installId", "hostKind"]);
+  const clientDevice = pickEnum(props.clientDevice, INTERACTION_DEVICES);
+  const railSurface = pickEnum(props.railSurface, RAIL_SURFACES);
+  const view = pickEnum(props.view, RAIL_VIEWS);
+  const action = pickEnum(props.action, RAIL_ACTIONS);
+  if (clientDevice !== undefined) picked.clientDevice = clientDevice;
+  if (railSurface !== undefined) picked.railSurface = railSurface;
+  if (view !== undefined) picked.view = view;
+  if (action !== undefined) picked.action = action;
+  if (props.view === "recent" && typeof props.recentFiltered === "boolean") picked.recentFiltered = props.recentFiltered;
+  return buildEvent("rail_interaction", picked, sys, sessionId, timestamp);
+}
+
+export function buildChatSetupShownEvent(
+  props: ChatSetupEventProps & { firstShowing: boolean },
+  sys: SystemProps, sessionId: string, timestamp: string,
+): AptabaseEvent {
+  const picked = chatSetupEventProps(props);
+  if (typeof props.firstShowing === "boolean") picked.firstShowing = props.firstShowing;
+  return buildEvent("chat_setup_shown", picked, sys, sessionId, timestamp);
+}
+
+export function buildChatSetupDeferredEvent(
+  props: ChatSetupEventProps & { outcome: "skipped" | "held" },
+  sys: SystemProps, sessionId: string, timestamp: string,
+): AptabaseEvent {
+  const picked = chatSetupEventProps(props);
+  const outcome = pickEnum(props.outcome, CHAT_SETUP_DEFERRED_OUTCOMES);
+  if (outcome !== undefined) picked.outcome = outcome;
+  return buildEvent("chat_setup_deferred", picked, sys, sessionId, timestamp);
+}
+
+export function buildChatSetupCompletedEvent(
+  props: ChatSetupEventProps & ChatSetupAnswer,
+  sys: SystemProps, sessionId: string, timestamp: string,
+): AptabaseEvent {
+  const picked = chatSetupEventProps(props);
   const reason = pickEnum(props.reason, CHAT_SETUP_REASONS);
   const purpose = pickEnum(props.purpose, CHAT_SETUP_PURPOSES);
   const detail = pickEnum(props.detail, CHAT_SETUP_DETAILS);

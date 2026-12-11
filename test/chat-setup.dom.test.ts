@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
 
 const offer = { worktreesEnabled: false, worktreesAvailable: true };
+const requiredOffer = { ...offer, required: true, reportActivity: true };
 const remotePrefs = { capabilities: { remoteChatDetailSettings: true }, worktreesEnabled: false };
 const initial = {
   type: "initialState", appPurpose: "coding", chatSetup: offer, capabilities: {},
@@ -12,6 +13,8 @@ const detail = (h: Harness) => card(h)!.querySelector<HTMLFieldSetElement>(".cha
 const radio = (h: Harness, value: string) => card(h)!.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
 const submit = (h: Harness) => click(h.window, card(h)!.querySelector("button")!);
 const answer = (h: Harness) => h.posted.find((m) => m.type === "completeChatSetup");
+const activity = (h: Harness) => h.posted.filter((m) => m.type === "chatSetupActivity").map((m) => m.activity);
+const prompts = (h: Harness) => h.posted.filter((m) => ["send", "completeChatSetup", "desktopWorktree", "queueSend"].includes(m.type));
 
 function connected(h: Harness, seed: Partial<Posted> = {}) {
   dispatch(h.window, { ...initial, ...seed });
@@ -77,6 +80,98 @@ describe("first-chat setup", () => {
       expect.objectContaining({ type: "send", text: "Hello" }),
     ]);
     expect(card(h)).toBeNull();
+  });
+
+  it.each(["Send", "Enter", "voiceSubmit", "voiceTranscript"] as const)("holds %s with the draft intact until a purpose is picked", (way) => {
+    const h = bootWebview({ remote: way === "voiceTranscript" });
+    connected(h, { ...remotePrefs, chatSetup: requiredOffer });
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    const send = h.doc.getElementById("send-btn")!;
+    const text = "Keep this draft.";
+    const trySend = () => {
+      if (way === "voiceSubmit" || way === "voiceTranscript") dispatch(h.window, { type: way, text, send: true });
+      else {
+        input.value = text;
+        input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+        if (way === "Send") click(h.window, send);
+        else input.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      }
+    };
+    expect(card(h)!.querySelector("#chat-setup-required")?.textContent).toBe("Choose a purpose before sending.");
+    expect(radio(h, "coding").checked).toBe(false);
+    expect(radio(h, "summary").checked).toBe(true);
+    expect(card(h)!.querySelector("#chat-setup-coding")?.textContent).toBe("Coding (Recommended)");
+    expect(card(h)!.querySelector("#chat-setup-summary")?.textContent).toBe("Summary (Recommended)");
+    trySend();
+    expect(input.value).toBe(text);
+    click(h.window, send);
+    expect(input.value).toBe(text);
+    expect(prompts(h)).toEqual([]);
+    expect(activity(h)).toEqual(["shown", "send_held"]);
+
+    radio(h, "coding").click();
+    expect(prompts(h)).toEqual([]);
+    click(h.window, send);
+    expect(prompts(h)).toEqual([
+      { type: "completeChatSetup", reason: "sent", purpose: "coding", detail: "summary",
+        purposeChanged: false, detailChanged: false, ...(way === "voiceTranscript" ? { applyHostPreferences: true } : {}) },
+      expect.objectContaining({ type: "send", text }),
+    ]);
+    expect(input.value).toBe("");
+  });
+
+  it("reports a repeat only for a different empty chat and re-arms without fresh capabilities", () => {
+    const h = bootWebview();
+    connected(h, { chatSetup: requiredOffer });
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    const attempt = () => {
+      input.value = "Keep this";
+      click(h.window, h.doc.getElementById("send-btn")!);
+    };
+    attempt();
+    dispatch(h.window, { type: "historyReplay", active: true });
+    dispatch(h.window, { type: "historyReplay", active: false });
+    expect(card(h)).toBeTruthy();
+    attempt();
+    expect(activity(h)).toEqual(["shown", "send_held"]);
+    click(h.window, h.doc.getElementById("new-btn")!);
+    dispatch(h.window, { type: "session", sessionId: "next", provider: "grok", models: [] });
+    dispatch(h.window, { type: "setBusy", value: false });
+    expect(card(h)).toBeTruthy();
+    attempt();
+    expect(activity(h)).toEqual(["shown", "send_held", "shown", "send_held"]);
+    radio(h, "knowledge").click();
+    submit(h);
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "session", sessionId: "third", provider: "grok", models: [] });
+    expect(card(h)).toBeNull();
+    expect(activity(h)).toHaveLength(4);
+  });
+
+  it("keeps an existing installation skippable when the host can report card activity", () => {
+    const h = bootWebview();
+    connected(h, { chatSetup: { ...offer, reportActivity: true } });
+    expect(card(h)!.querySelector("#chat-setup-required")).toBeNull();
+    (h.doc.getElementById("input") as HTMLTextAreaElement).value = "Hello";
+    click(h.window, h.doc.getElementById("send-btn")!);
+    expect(prompts(h)).toEqual([
+      expect.objectContaining({ type: "completeChatSetup", skipped: true }),
+      expect.objectContaining({ type: "send", text: "Hello" }),
+    ]);
+    expect(activity(h)).toEqual(["shown"]);
+  });
+
+  it("leaves a waiting remote send and the host's queue dispatch alone", () => {
+    const h = bootWebview({ remote: true });
+    connected(h, { ...remotePrefs, chatSetup: requiredOffer });
+    dispatch(h.window, { type: "submitQueuedSend", id: "queued", text: "Queued earlier" });
+    expect((h.window as any).__grokSendWaitingMessage("Sent while away", true, [])).toBe(true);
+    expect(prompts(h)).toEqual([
+      { type: "send", text: "Queued earlier", queuedSendId: "queued" },
+      expect.objectContaining({ type: "send", text: "Sent while away" }),
+    ]);
+    expect(activity(h)).toEqual(["shown"]);
+    expect(answer(h)).toBeUndefined();
   });
 
   it("saves changed purpose and detail on send before posting the prompt", () => {

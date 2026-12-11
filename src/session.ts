@@ -206,6 +206,7 @@ export class Session {
 
   /** This session has conversational history (vs. a fresh, empty one). */
   hasHistory = false;
+  chatSetupSkipReported = false;
 
   /** True for the session-start window (spawn → newSession/load). Model/effort
    * changes that would race startup are ignored; the webview also locks busy. */

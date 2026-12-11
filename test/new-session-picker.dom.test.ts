@@ -61,6 +61,42 @@ function press(h: Harness, key: string) {
 }
 
 describe("New session in the rail", () => {
+  it.each(["desktop", "phone", "browser"] as const)("signals row opens and New picker selections in both views on %s", (surface) => {
+    for (const view of ["projects", "recent"] as const) {
+      const h = boot({ surface, caps: { ...capabilities, railInteractionTelemetry: true, recentSessionSearch: true } });
+      const entry = { id: "history", cwd: beta.cwd, displayName: "Matching conversation", updatedAt: Date.now() };
+      dispatch(h.window, { type: "sessions", entries: [entry], dots: {} });
+      dispatch(h.window, { type: "recentSessions", entries: [entry], dots: {} });
+      click(h.window, h.doc.getElementById(`rail-tab-${view}`)!);
+      const reports = () => h.posted.filter(({ type }) => type === "railInteraction");
+      expect(reports()).toEqual([]);
+      click(h.window, h.doc.querySelector(".rail-session[data-session-id='history']")!);
+      const context = view === "recent" ? { view, recentFiltered: false } : { view };
+      expect(reports()).toEqual([{ type: "railInteraction", action: "open", ...context }]);
+      expect(h.posted.some((m) => m.type === "resumeSession" && m.id === entry.id)).toBe(true);
+
+      const search = h.doc.getElementById("rail-search") as HTMLInputElement;
+      search.value = "private search";
+      search.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+      click(h.window, trigger(h.doc));
+      expect(reports()).toHaveLength(1);
+      click(h.window, items(h.doc).find((item) => item.querySelector(".rail-menu-label")?.textContent === "Alpha")!);
+      expect(controls(h).some((m) => m.type === "selectRepo" && m.cwd === alpha.cwd)).toBe(true);
+      h.catalog(alpha.cwd);
+      expect(reports()).toEqual([
+        { type: "railInteraction", action: "open", ...context },
+        { type: "railInteraction", action: "new", ...(view === "recent" ? { view, recentFiltered: true } : { view }) },
+      ]);
+    }
+  });
+
+  it("uses the same New pickup with an older host and never sends it an unknown analytics frame", () => {
+    const h = boot({ surface: "phone", entries: [beta] });
+    click(h.window, trigger(h.doc));
+    expect(controls(h)).toEqual([expect.objectContaining({ type: "newSession" })]);
+    expect(h.posted.some(({ type }) => type === "railInteraction")).toBe(false);
+  });
+
   it("keeps the active project first, then orders by chat activity and starts in the first match", () => {
     const gamma = { cwd: "/work/gamma", label: "Gamma", available: true };
     const h = boot({ surface: "desktop", entries: [alpha, beta, gamma] });

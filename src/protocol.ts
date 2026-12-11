@@ -216,6 +216,8 @@ export type HostUiCapabilities = {
   remoteVoice: boolean;
   /** Remote Settings can write the host's thinking and tool detail preferences. */
   remoteChatDetailSettings?: true;
+  /** The chat rail may send a separate, telemetry-only click signal. */
+  railInteractionTelemetry?: true;
   /** Linked Settings can list and remove worktrees in the selected project. */
   remoteWorktreeManagement?: true;
   deleteActiveSession?: boolean;
@@ -428,7 +430,7 @@ export type HostMsg =
       & ({ ok: true; stamp: { mtimeMs: number; size: number } } | { ok: false; reason: string }))
   | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Absent on older hosts means pinned. */ pinLiveWorkflows?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
       /** Present while this computer still offers first-chat setup. */
-      chatSetup?: { worktreesEnabled: boolean; worktreesAvailable: boolean };
+      chatSetup?: { worktreesEnabled: boolean; worktreesAvailable: boolean; required?: true; reportActivity?: true };
       /** Present on hosts that accept the remote worktree switch. */
       worktreesEnabled?: boolean;
       /** VS Code language id for command View all, from the host shell dialect.
@@ -1217,6 +1219,10 @@ export type HostMsg =
   | { type: "usage"; turn?: PromptUsage; session?: PromptUsage; afterUserMessage?: number; afterHistoryEvent?: number };
 
 /** webview -> host */
+export type RailInteraction = { view: "projects" } | { view: "recent"; recentFiltered: boolean };
+export type RailAction = "open" | "new";
+export type ChatSetupActivity = "shown" | "send_held";
+
 export type WebviewMsg =
   | { type: "setContextWindow"; sessionId: string; modelId: string; generation: number; size: number }
   | { type: "cloudHostUpdate" }
@@ -1374,6 +1380,8 @@ export type WebviewMsg =
   /** Persist the global "Use this app for" preference (Knowledge work / Coding). */
   | { type: "setAppPurpose"; value: "knowledge" | "coding" }
   | ({ type: "completeChatSetup" } & ChatSetupAnswer)
+  | { type: "chatSetupActivity"; activity: ChatSetupActivity }
+  | ({ type: "railInteraction"; action: RailAction } & RailInteraction)
   | { type: "listManagedWorktrees"; requestId?: number }
   | { type: "setManagedWorktrees"; key: "enabled"; value: boolean }
   | { type: "setManagedWorktrees"; key: "branchPrefix"; value: string }
@@ -1768,6 +1776,8 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   listRoutines: true, saveRoutine: true, deleteRoutine: true, setRoutinePaused: true, runRoutineNow: true, showLogs: true, toggleDevTools: true, openSettings: true, openSettingsSurface: true, closeSettingsSurface: true, dismissWelcomeTip: true, welcomeTipShown: true, moveView: true,
   setShowThinking: true, setAppPurpose: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setPinLiveWorkflows: true, setExpandDiffCard: true, setShowTurnDuration: true,
   completeChatSetup: true,
+  chatSetupActivity: true,
+  railInteraction: true,
   setSoundNotifications: true, setProcessingSound: true, setInputNeededSound: true, setDeskAlerts: true, setReadRepliesAloud: true, setSummarizeRepliesAloud: true, setVoiceSendPhrase: true, setVoiceKeyterms: true, setTelemetryEnabled: true, setThumbsFeedback: true, setDesktopTray: true, summarizeSpeech: true, requestImageFull: true, requestImageOriginal: true, composerFocus: true,
   dropFile: true, permissionAnswer: true, exitPlanAnswer: true, questionAnswer: true,
   runAgentMessage: true, dismissAgentMessage: true,
@@ -1799,6 +1809,21 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
 
 export const HOST_MESSAGE_TYPES: readonly HostMsg["type"][] = Object.keys(HOST_MESSAGE_TYPE_MAP) as HostMsg["type"][];
 export const WEBVIEW_MESSAGE_TYPES: readonly WebviewMsg["type"][] = Object.keys(WEBVIEW_MESSAGE_TYPE_MAP) as WebviewMsg["type"][];
+
+export function parseRailInteraction(value: Record<string, unknown>): Extract<WebviewMsg, { type: "railInteraction" }> | null {
+  const { action, view, recentFiltered } = value;
+  if (action !== "open" && action !== "new") return null;
+  if (view === "projects") return { type: "railInteraction", action, view };
+  if (view === "recent" && typeof recentFiltered === "boolean") {
+    return { type: "railInteraction", action, view, recentFiltered };
+  }
+  return null;
+}
+
+export function parseChatSetupActivity(value: Record<string, unknown>): Extract<WebviewMsg, { type: "chatSetupActivity" }> | null {
+  const { activity } = value;
+  return activity === "shown" || activity === "send_held" ? { type: "chatSetupActivity", activity } : null;
+}
 
 export function parseRecentSessionSearch(value: Record<string, unknown>): Extract<WebviewMsg, { type: "searchRecentSessions" }> | null {
   const { requestId, query } = value;

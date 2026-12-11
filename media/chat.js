@@ -68,6 +68,7 @@
   let chatSetupSessionId = null;
   let chatSetupCard = null;
   let chatSetupFinished = false;
+  const chatSetupReported = new Map(); // session id → whether a send was held in this renderer
   let sendWait = null;
   const queuedWaits = new Set();
   let agentErrorHandBack = null;
@@ -195,6 +196,7 @@
   const browserChat = IS_REMOTE ? window.grokBrowserChat : undefined;
   const browserPane = IS_REMOTE ? window.grokBrowserPane : undefined;
   function openDesktopRailChat(id, cwd, beside) {
+    reportRailInteraction("open");
     window.__grokCloseCompactProjects?.();
     if (beside) desktopConversations.openBeside(id, cwd);
     else desktopConversations.open(id, cwd);
@@ -7298,6 +7300,18 @@
       && state.hostCaps.recentSessionSearch === true ? railFilterText() : "";
   }
 
+  function reportRailInteraction(action) {
+    if (state.hostCaps.railInteractionTelemetry !== true) return;
+    const view = railView === "recent" && state.recentSessions !== null ? "recent" : "projects";
+    postUsageSignal({ type: "railInteraction", action, view,
+      ...(view === "recent" ? { recentFiltered: !!recentRailQuery() } : {}) });
+  }
+
+  function postUsageSignal(message) {
+    if (IS_REMOTE && (!hostWait.available() || identityRestoring())) return;
+    try { vscode.postMessage(message); } catch { /* Analytics must not interrupt the action. */ }
+  }
+
   function syncRecentRailSearch(refresh = false) {
     const query = recentRailQuery();
     if (!refresh && recentRailSearch?.query === query) return;
@@ -9614,6 +9628,7 @@
       icon: ADD_PROJECT_ICON[item.id] || "",
       onSelect: () => {
         if (item.id === "import") {
+          if (fromNew) reportRailInteraction("new");
           vscode.postMessage({ type: "addProjectFolder", ...(fromNew ? { openSession: true } : {}) });
         } else openAddProjectForm(item.id, fromNew);
       },
@@ -9684,6 +9699,7 @@
       canUseToken: githubToken,
       onSubmit: (value, extra) => {
         addProjectSubmittedFromNew = fromNew;
+        if (fromNew) reportRailInteraction("new");
         const message = kind === "clone"
           ? { type: "cloneProject", url: value, ...(extra && extra.name ? { name: extra.name } : {}) }
           : { type: "createProject", name: value };
@@ -11070,6 +11086,7 @@
         const modified = (event?.ctrlKey || event?.metaKey) && !event.target?.closest?.("button");
         if (((beside || modified) && browserChat.openBeside?.(target)) ||
             browserChat.focusOpen(target) || browserChat.openInLastUsed?.(target)) {
+          reportRailInteraction("open");
           event?.preventDefault();
           return;
         }
@@ -11093,6 +11110,7 @@
       // to serialise. Locking here is what made a second click during load feel
       // dropped.
       if (active) return;
+      reportRailInteraction("open");
       prepareRailSessionResume(s, repo);
       // `cwd` rides along so a session in another repo reopens in ITS checkout —
       // the host resolves sessions by cwd, and omitting it would look the id up
@@ -11154,6 +11172,7 @@
   function startRailSessionInProject(repo, closeDrawer = false) {
     const current = state.repos.find((entry) => sameCwd(entry.cwd, repo.cwd));
     if (!current?.available) return;
+    reportRailInteraction("new");
     if (closeDrawer) closeProjectsDrawer();
     if (sameCwd(current.cwd, state.selectedRepoCwd)) {
       beginNewSession();
@@ -11907,7 +11926,7 @@
   function finishChatSetup(reason) {
     if (!chatSetupCard || !chatSetupCard.isConnected) return;
     const picked = chatSetupCard.querySelector('input[name="chat-setup-purpose"]:checked')?.value;
-    if (!picked && reason === "done") return;
+    if (!picked && (reason === "done" || chatSetupOffer.required === true)) return;
     // Older hosts can still record an unchosen send as an unchanged answer.
     const currentPurpose = currentChatSetupChoices().purpose;
     const purpose = picked ?? currentPurpose;
@@ -11923,8 +11942,20 @@
     chatSetupFinished = true;
     chatSetupOffer = null;
     renderWelcomeTip();
+    chatSetupReported.clear();
     if (reason === "done" && !IS_REMOTE) input.focus();
     return picked;
+  }
+
+  function holdComposerForChatSetup() {
+    if (chatSetupOffer?.required !== true || !chatSetupCard?.isConnected
+      || chatSetupCard.querySelector('input[name="chat-setup-purpose"]:checked')) return false;
+    if (chatSetupOffer.reportActivity === true && !chatSetupReported.get(chatSetupSessionId)) {
+      chatSetupReported.set(chatSetupSessionId, true);
+      postUsageSignal({ type: "chatSetupActivity", activity: "send_held" });
+    }
+    chatSetupCard.querySelector("#chat-setup-required")?.scrollIntoView?.({ block: "nearest" });
+    return true;
   }
 
   function renderChatSetupCard() {
@@ -11951,11 +11982,18 @@
     card.setAttribute("aria-labelledby", "chat-setup-title");
     card.dataset.detail = detail;
 
-    function option(group, value, title, description, selected = false) {
+    function option(group, value, title, description, selected = false, recommended = false) {
+      // The recommendation is its own span so it wraps as one unit (never
+      // mid-word) and can drop out where three options share a narrow row.
+      let label = escapeHtml(title);
+      if (recommended) {
+        const [before, after = ""] = l10n("{0} (Recommended)", "\u0001").split("\u0001");
+        label = `${escapeHtml(before)}${label}${/^\s/.test(after) ? " " : ""}<span class="chat-setup-recommended">${escapeHtml(after.trim())}</span>`;
+      }
       return `<div class="question-option">
         <label><input type="radio" name="chat-setup-${group}" value="${value}" ${selected ? "checked" : ""}
           aria-labelledby="chat-setup-${value}" aria-describedby="chat-setup-${value}-desc">
-          <span><span class="question-option-label" id="chat-setup-${value}">${escapeHtml(title)}</span>
+          <span><span class="question-option-label" id="chat-setup-${value}">${label}</span>
             <span class="question-option-desc" id="chat-setup-${value}-desc">${escapeHtml(description)}</span></span>
         </label></div>`;
     }
@@ -11963,16 +12001,18 @@
     card.innerHTML = `
       <fieldset class="chat-setup-purpose question-block">
         <legend class="question-text" id="chat-setup-title">${escapeHtml(l10n("How will you use AFK Pilot?"))}</legend>
+        ${chatSetupOffer.required === true
+          ? `<p class="question-option-desc" id="chat-setup-required">${escapeHtml(l10n("Choose a purpose before sending."))}</p>` : ""}
         <div class="question-options">
           ${option("purpose", "knowledge", l10n("Knowledge work"), l10n("Writing, research and documents. Plain answers."))}
-          ${option("purpose", "coding", l10n("Coding"), l10n("The agent edits files and runs commands in this project."))}
+          ${option("purpose", "coding", l10n("Coding"), l10n("The agent edits files and runs commands in this project."), false, true)}
           ${worktreesAvailable ? option("purpose", "worktrees", l10n("Coding with worktrees"), l10n("Each chat can get its own copy of the project.")) : ""}
         </div>
       </fieldset>
       <fieldset class="chat-setup-detail question-block" hidden>
         <legend class="question-text">${escapeHtml(l10n("How much detail?"))}</legend>
         <div class="question-options">
-          ${option("detail", "summary", l10n("Summary"), canSetHostDetail ? l10n("One line per step.") : l10n("Keep changed files collapsed."), detail === "summary")}
+          ${option("detail", "summary", l10n("Summary"), canSetHostDetail ? l10n("One line per step.") : l10n("Keep changed files collapsed."), detail === "summary", true)}
           ${option("detail", "everything", canSetHostDetail ? l10n("Everything") : l10n("Changed files"),
             canSetHostDetail ? l10n("Thinking, tool output, changed files.") : l10n("Show the list of changed files."), detail === "everything")}
         </div>
@@ -11990,7 +12030,10 @@
       }));
     }
     const done = card.querySelector(".chat-setup-done");
-    card.querySelector(".chat-setup-purpose").addEventListener("change", (event) => {
+    const purposeGroup = card.querySelector(".chat-setup-purpose");
+    const requiredNote = card.querySelector("#chat-setup-required");
+    if (requiredNote) purposeGroup.setAttribute("aria-describedby", requiredNote.id);
+    purposeGroup.addEventListener("change", (event) => {
       card.querySelector(".chat-setup-detail").hidden = event.target.value === "knowledge";
       done.disabled = false;
       // On a phone the opened detail pushes Done under the composer.
@@ -11999,6 +12042,10 @@
     done.onclick = () => finishChatSetup("done");
     welcome.insertBefore(card, $("welcome-e2e-notice"));
     chatSetupCard = card;
+    if (chatSetupOffer.reportActivity === true && !chatSetupReported.has(chatSetupSessionId)) {
+      chatSetupReported.set(chatSetupSessionId, false);
+      postUsageSignal({ type: "chatSetupActivity", activity: "shown" });
+    }
     return true;
   }
 
@@ -21536,6 +21583,7 @@ ${fullText}`
     // the CLI kept the old one. Committed first, the size meets the host's
     // `pickerChange` and is refused with its visible wait message.
     flushPicker();
+    if ((input.value.trim() || state.chips.some((chip) => !chip.hidden)) && holdComposerForChatSetup()) return;
     if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(input.value.trim())) {
       sendContextWindowCommand(input.value.trim());
       // A bare command opens the context popup; the Send click that did it
@@ -21619,7 +21667,6 @@ ${fullText}`
   }
 
   function sendComposerText(text, visibleChips, requestedChips) {
-    finishChatSetup("sent");
     agentErrorHandBack = null;
     state.busy = true;
     updateSendButton();
@@ -21773,7 +21820,10 @@ ${fullText}`
       // The phone came back while this conversation's turn still runs: the
       // follow-up joins the host's queue, as if typed while connected.
       if (state.busy) queueOutgoing(text, chips);
-      else sendComposerText(text, chips, chips);
+      else {
+        if (chatSetupOffer?.required !== true) finishChatSetup("sent");
+        sendComposerText(text, chips, chips);
+      }
       if (chipIds.length) {
         setComposerRestoredChips(composerRestoredChips.filter(chip => !chipIds.includes(String(chip.id))));
       }
@@ -23706,6 +23756,7 @@ ${fullText}`
       case "chatSetupComplete":
         chatSetupFinished = true;
         chatSetupOffer = null;
+        chatSetupReported.clear();
         if (IS_REMOTE && typeof msg.expandDiffCard === "boolean" && msg.expandDiffCard !== state.expandDiffCard) {
           applySettingsChange("expandDiffCard", msg.expandDiffCard);
           refreshSettingsOverlay();
@@ -24738,6 +24789,11 @@ ${fullText}`
           // not. Opening the picker mid-dictation and saying the phrase is the
           // way in. The typed and pressed doors flush in `sendOrStop`.
           flushPicker();
+          if (holdComposerForChatSetup()) {
+            input.setSelectionRange(composed.length, composed.length);
+            clearVoiceInsertion();
+            break;
+          }
           if (state.busy) {
             const away = IS_REMOTE && window.__grokHoldRemoteSend?.(t, visibleChipIds(explicitVisibleChips(state.chips)));
             if (away === "keep") {

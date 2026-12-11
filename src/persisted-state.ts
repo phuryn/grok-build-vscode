@@ -87,6 +87,7 @@ export const INSTALL_MILESTONE_KEYS = {
   activation_panel_opened: "grok.activationPanelOpened",
   activation_agent_connected: "grok.activationAgentConnected",
   activation_first_message_sent: "grok.activationFirstMessageSent",
+  chat_setup_shown: "grok.chatSetupShown",
   remote_link_feedback: "grok.remoteLinkQuestionShown",
 } as const;
 
@@ -111,6 +112,7 @@ export const DISK_KEYS: Readonly<Record<string, string>> = {
   [INSTALL_MILESTONE_KEYS.activation_panel_opened]: "activation-panel-opened.json",
   [INSTALL_MILESTONE_KEYS.activation_agent_connected]: "activation-agent-connected.json",
   [INSTALL_MILESTONE_KEYS.activation_first_message_sent]: "activation-first-message-sent.json",
+  [INSTALL_MILESTONE_KEYS.chat_setup_shown]: "chat-setup-shown.json",
   [INSTALL_MILESTONE_KEYS.remote_link_feedback]: "remote-link-question-shown.json",
   // Connected Tier-1 MCP apps (ids + endpoints + optional readOnly — never
   // tokens or PATs; those live in HostSecrets). Shared with the desktop host

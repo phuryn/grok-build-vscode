@@ -209,6 +209,8 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // a read-only remote could not already see by selecting that repo.
   listRepoSessions: "view",
   searchRecentSessions: "view",
+  // Rail clicks only describe UI intent, with no access to a project or chat.
+  railInteraction: "view",
   selectRepo: "view",
   toggleRepoPin: "full",
   toggleModelPin: "full",
@@ -561,6 +563,8 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // client inherits and may set it (host-owned store, not VS Code settings).
   setAppPurpose: "propose",
   completeChatSetup: "propose",
+  // The card reports display and send friction without sending a prompt or settings.
+  chatSetupActivity: "view",
   // A remote may spend one extra xAI call to shorten text it is about to speak.
   // The host independently requires that tab's reported TTS + summary prefs.
   summarizeSpeech: "propose",
@@ -604,6 +608,7 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   listSessions: false,
   listRepoSessions: false,
   searchRecentSessions: false,
+  railInteraction: false,
   selectRepo: false,
   toggleRepoPin: false,
   toggleModelPin: false,
@@ -766,6 +771,7 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   setDesktopTray: false,
   setAppPurpose: false,
   completeChatSetup: true,
+  chatSetupActivity: true,
   summarizeSpeech: true,
   requestImageFull: true,
   requestImageOriginal: true,

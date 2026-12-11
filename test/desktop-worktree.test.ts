@@ -448,6 +448,7 @@ describe("desktop managed worktree routing", () => {
 
   it("uses the existing transcript handoff for a provider without native forks", async () => {
     const { sidebar, source, project, cwd } = await desktop();
+    sidebar.defaultModeCohort = "new";
     source.provider = "deepseek";
     source.hasHistory = true;
     source.buffer.push({ type: "userMessage", text: "The earlier request" }, { type: "messageChunk", text: "The earlier reply" });
@@ -610,6 +611,7 @@ describe("VS Code managed worktree routing", () => {
 
   it("binds the destination session to the checkout before admitting the first prompt", async () => {
     const { sidebar, project, cwd, worktree } = await desktop();
+    sidebar.defaultModeCohort = "new";
     sidebar.displayMode = (target: Session) => target.planActive ? "plan" : "agent";
     sidebar.setMode = vi.fn(async (_mode, target: Session) => { target.planActive = true; });
     sidebar.handleSend.mockImplementation(async (...args) => { args[6](); });

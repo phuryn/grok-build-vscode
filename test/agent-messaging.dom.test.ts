@@ -315,6 +315,7 @@ describe("phone handoff through the host", () => {
     target.client = { sessionId: "client", prompt } as unknown as Session["client"];
     const h = Object.create(GrokSidebar.prototype);
     Object.assign(h, {
+      defaultModeCohort: "new",
       focused: source, pool: new Set([source, target]), agentSessionDirectory: new AgentSessionDirectory<Session>(),
       host: { appendLine: vi.fn() }, state: { get: (_key: string, fallback: unknown) => fallback },
       sessionCwd: () => root, workspaceRoot: () => root, authorizedSessionCwds: () => [root],

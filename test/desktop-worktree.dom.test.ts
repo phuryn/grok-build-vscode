@@ -38,6 +38,27 @@ it.each([[false, false], [false, true], [true, false], [true, true]])(
   expect(input.readOnly).toBe(false);
 });
 
+it.each([false, true])("holds a dictated first prompt before it creates a worktree (remote: %s)", (remote) => {
+  const h = openDesktop(remote);
+  dispatch(h.window, { type: "initialState", appPurpose: "coding", capabilities: { remoteChatDetailSettings: true },
+    worktreesEnabled: true, chatSetup: { worktreesEnabled: true, worktreesAvailable: true, required: true, reportActivity: true } });
+  dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }] });
+  dispatch(h.window, { type: "initialized", info: { provider: "grok" } });
+  dispatch(h.window, { type: "session", sessionId: "chat", provider: "grok", models: [] });
+  dispatch(h.window, { type: "setBusy", value: false });
+  dispatch(h.window, { ...options, remoteOptions: remote, where: "worktree" });
+  dispatch(h.window, { type: "voiceSubmit", text: "Review the checkout" });
+  expect(h.posted.filter(({ type }) => ["send", "completeChatSetup", "desktopWorktree"].includes(type))).toEqual([]);
+  expect(h.posted).toContainEqual({ type: "chatSetupActivity", activity: "send_held" });
+  expect(h.doc.querySelector<HTMLTextAreaElement>("#input")!.value).toBe("Review the checkout");
+  h.doc.querySelector<HTMLInputElement>('#chat-setup input[value="worktrees"]')!.click();
+  click(h.window, h.doc.getElementById("send-btn")!);
+  expect(h.posted.filter(({ type }) => ["send", "completeChatSetup", "desktopWorktree"].includes(type))).toEqual([
+    expect.objectContaining({ type: "completeChatSetup", purpose: "worktrees" }),
+    { type: "desktopWorktree", action: "send", sessionId: "chat", text: "Review the checkout" },
+  ]);
+});
+
 it("chooses Where using a composer chip and preserves a cancelled first message", () => {
   const h = openDesktop();
   const chip = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;

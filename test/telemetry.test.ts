@@ -29,7 +29,9 @@ import { GrokSidebar } from "../src/sidebar";
 import { beginTurn, Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import { normalizeRepoPath } from "../src/sessions";
-import { CLOUD_ENVIRONMENT_ENV, parseLinkPollProgress } from "../src/remote-frames";
+import { CLOUD_ENVIRONMENT_ENV, parseLinkPollProgress, parseRemoteWebviewMsg } from "../src/remote-frames";
+import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
+import { allowFromRemote, remoteRequiresBoundSession } from "../src/remote-policy";
 import { INSTALL_MILESTONE_KEYS } from "../src/persisted-state";
 
 beforeEach(() => {
@@ -774,6 +776,111 @@ describe("activation and link payloads", () => {
     expect(sanitizeSessionStartProps({ workspaceTurnInFlight: true })).toEqual({ workspaceTurnInFlight: true });
     expect(sanitizeSessionStartProps({ workspaceTurnInFlight: false })).toEqual({ workspaceTurnInFlight: false });
     expect(sanitizeSessionStartProps({ workspaceTurnInFlight: "true", cwd: "/tmp" })).toEqual({});
+  });
+});
+
+describe("rail and setup measurement", () => {
+  const sys = { appVersion: "1", osName: "Windows", osVersion: "1", locale: "en", isDebug: true };
+  const base = { installId: "test-install", hostKind: "desktop", clientDevice: "desk" } as const;
+  const setup = { ...base, installCohort: "new" } as const;
+  const extras = { id: "private-chat", query: "private search", rows: 5, purpose: "coding" };
+
+  it("only lets the rail builder send enumerated click dimensions", () => {
+    const recent = { ...base, railSurface: "chat", view: "recent", action: "open", recentFiltered: false } as const;
+    expect(telemetry.buildRailInteractionEvent({ ...extras, ...recent }, sys, "s", "t"))
+      .toMatchObject({ eventName: "rail_interaction" });
+    expect(telemetry.buildRailInteractionEvent({ ...extras, ...recent }, sys, "s", "t").props).toEqual(recent);
+    const projects = { ...base, railSurface: "vscode", view: "projects", action: "new" } as const;
+    expect(telemetry.buildRailInteractionEvent({ ...projects, recentFiltered: true } as any, sys, "s", "t").props).toEqual(projects);
+    expect(telemetry.buildRailInteractionEvent({
+      ...extras, view: "/private", action: "search", recentFiltered: "true",
+      railSurface: "other", installId: "/tmp/id", hostKind: "bad", clientDevice: "laptop",
+    } as any, sys, "s", "t").props).toEqual({});
+    expect(telemetry.buildRailInteractionEvent({ ...recent, recentFiltered: "true" } as any, sys, "s", "t").props)
+      .not.toHaveProperty("recentFiltered");
+  });
+
+  it("only lets the shown builder send install and showing metadata", () => {
+    const event = telemetry.buildChatSetupShownEvent({ ...extras, ...setup, firstShowing: false }, sys, "s", "t");
+    expect(event.eventName).toBe("chat_setup_shown");
+    expect(event.props).toEqual({ ...setup, firstShowing: false });
+    expect(telemetry.buildChatSetupShownEvent({
+      ...extras, installCohort: "upgrade", firstShowing: 2, clientDevice: "tablet", installId: "/tmp/id", hostKind: "bad",
+    } as any, sys, "s", "t").props).toEqual({});
+  });
+
+  it("only lets the deferred builder send install metadata and the held or skipped outcome", () => {
+    for (const outcome of ["skipped", "held"] as const) {
+      const event = telemetry.buildChatSetupDeferredEvent({ ...extras, ...setup, outcome }, sys, "s", "t");
+      expect(event.eventName).toBe("chat_setup_deferred");
+      expect(event.props).toEqual({ ...setup, outcome });
+    }
+    expect(telemetry.buildChatSetupDeferredEvent({
+      ...extras, installCohort: "upgrade", outcome: "arbitrary feedback", clientDevice: "tablet",
+      installId: "/tmp/id", hostKind: "bad",
+    } as any, sys, "s", "t").props).toEqual({});
+  });
+
+  it.each([parseWebviewMsg, parseRemoteWebviewMsg])("rebuilds the analytics frames from their closed wire schema (%s)", (parse) => {
+    const rail = { type: "railInteraction", view: "recent", action: "open", recentFiltered: true };
+    const setup = { type: "chatSetupActivity", activity: "shown" };
+    expect(parse({ ...rail, ...extras })).toEqual(rail);
+    expect(parse({ ...rail, view: "projects" })).toEqual({ type: "railInteraction", view: "projects", action: "open" });
+    expect(parse({ ...rail, recentFiltered: "true" })).toBeNull();
+    expect(parse({ ...rail, view: "other" })).toBeNull();
+    expect(parse({ ...rail, action: "other" })).toBeNull();
+    expect(parse({ ...setup, ...extras })).toEqual(setup);
+    expect(parse({ ...setup, activity: "send_held" })).toEqual({ ...setup, activity: "send_held" });
+    expect(parse({ ...setup, activity: "skip" })).toBeNull();
+    expect(allowFromRemote("railInteraction", "read-only")).toBe(true);
+    expect(allowFromRemote("chatSetupActivity", "read-only")).toBe(true);
+    expect(remoteRequiresBoundSession("railInteraction")).toBe(false);
+    expect(remoteRequiresBoundSession("chatSetupActivity")).toBe(true);
+  });
+
+  it("reports the two rails and browser devices once per admitted click signal, leaving other navigation silent", async () => {
+    const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
+    const ide = makeTelemetrySidebar();
+    const desk = makeTelemetrySidebar();
+    desk.host.canSwitchWorkspaceFolder = true;
+    desk.workspaceRoot = () => "/repo";
+    desk.openSession = vi.fn();
+    desk.newFocusedSession = vi.fn();
+    await desk.onAdmittedMessage({ type: "resumeSession", id: "from-history", claim: true }, "local");
+    await desk.onAdmittedMessage({ type: "newSession" }, "local");
+    expect(desk.openSession).toHaveBeenCalledOnce();
+    expect(desk.newFocusedSession).toHaveBeenCalledOnce();
+    vi.runAllTimers();
+    expect(post).not.toHaveBeenCalled();
+
+    await ide.onProjectsRailMessage({ type: "railInteraction", view: "projects", action: "new" });
+    await desk.onAdmittedMessage(parseWebviewMsg({ type: "railInteraction", view: "recent", action: "open", recentFiltered: true }), "local");
+    for (const [clientId, usesTouch] of [["phone", true], ["browser", false]] as const) {
+      ide.remoteClients.ready(clientId);
+      ide.remoteClients.setMetadata(clientId, { usesTouch });
+      ide.handleRemoteMessage(clientId, parseRemoteWebviewMsg({ type: "railInteraction", view: "recent", action: "new", recentFiltered: false }));
+    }
+    vi.runAllTimers();
+    const common = { installId: "install-wired" };
+    expect(post.mock.calls.map(([, event]) => [event.eventName, event.props])).toEqual([
+      ["rail_interaction", { ...common, hostKind: "vscode", clientDevice: "desk", railSurface: "vscode", view: "projects", action: "new" }],
+      ["rail_interaction", { ...common, hostKind: "desktop", clientDevice: "desk", railSurface: "chat", view: "recent", action: "open", recentFiltered: true }],
+      ["rail_interaction", { ...common, hostKind: "vscode", clientDevice: "mobile", railSurface: "chat", view: "recent", action: "new", recentFiltered: false }],
+      ["rail_interaction", { ...common, hostKind: "vscode", clientDevice: "desktop_browser", railSurface: "chat", view: "recent", action: "new", recentFiltered: false }],
+    ]);
+  });
+
+  it("keeps all new events behind the existing telemetry gate", async () => {
+    const post = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
+    const sidebar = makeSendingTelemetrySidebar();
+    sidebar.defaultModeCohort = "new";
+    sidebar.host.isTelemetryEnabled = false;
+    await sidebar.onProjectsRailMessage({ type: "railInteraction", view: "projects", action: "open" });
+    await sidebar.onAdmittedMessage({ type: "chatSetupActivity", activity: "shown" }, "local");
+    await sidebar.onAdmittedMessage({ type: "chatSetupActivity", activity: "send_held" }, "local");
+    vi.runAllTimers();
+    expect(post).not.toHaveBeenCalled();
+    expect(sidebar.state.get(INSTALL_MILESTONE_KEYS.chat_setup_shown)).toBeUndefined();
   });
 });
 

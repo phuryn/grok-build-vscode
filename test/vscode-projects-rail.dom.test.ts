@@ -499,7 +499,7 @@ describe("VS Code projects rail renderer", () => {
     expect(repoLabels(doc)).toEqual(["beta", "alpha", "gamma"]);
   });
 
-  it("clicking a conversation in another project posts plain resumeSession only", () => {
+  it("clicking a conversation in another project posts resumeSession directly and reports the Projects click", () => {
     const { window, doc, posted } = h;
     const api = railApi(window);
     loadCatalog(api, "/work/alpha");
@@ -522,6 +522,7 @@ describe("VS Code projects rail renderer", () => {
     rowEl.click();
 
     expect(posted).toEqual([
+      { type: "railInteraction", action: "open", view: "projects" },
       { type: "resumeSession", id: "g1", cwd: "/work/gamma", claim: true },
     ]);
     expect(posted.some((p) => p.type === "selectRepo")).toBe(false);
@@ -541,6 +542,7 @@ describe("VS Code projects rail renderer", () => {
     posted.length = 0;
     projectRows[1].click();
     expect(posted).toEqual([
+      { type: "railInteraction", action: "open", view: "projects" },
       { type: "resumeSession", id: "live-b", cwd: "/work/alpha", claim: true },
     ]);
   });
@@ -790,6 +792,27 @@ describe("VS Code projects rail renderer", () => {
   });
 
   describe("Recent", () => {
+    it("labels Projects opens and starts, then labels a filtered Recent open without sending the search", () => {
+      const { window, doc, posted } = h;
+      const api = railApi(window);
+      loadCatalog(api, "/work/alpha", repos);
+      const entry = row("used", "/work/alpha", "Matching chat", Date.now());
+      loadSessions(api, [entry], "");
+      api.onMessage({ type: "recentSessions", entries: [row("recent-only", "/work/beta", "Matching recent chat", Date.now())], dots: {} });
+      (doc.querySelector(".rail-session[data-session-id='used']") as HTMLElement).click();
+      (doc.querySelector('.rail-repo[data-cwd="/work/alpha"] button[title="New session"]') as HTMLElement).click();
+      (doc.getElementById("rail-tab-recent") as HTMLElement).click();
+      const search = doc.getElementById("rail-search") as HTMLInputElement;
+      search.value = "Matching";
+      search.dispatchEvent(new window.Event("input"));
+      (doc.querySelector(".rail-recent .rail-session") as HTMLElement).click();
+      expect(posted.filter(({ type }) => type === "railInteraction")).toEqual([
+        { type: "railInteraction", action: "open", view: "projects" },
+        { type: "railInteraction", action: "new", view: "projects" },
+        { type: "railInteraction", action: "open", view: "recent", recentFiltered: true },
+      ]);
+    });
+
     it("renders a flat list of all 50 host rows with the project mark, branch, status and filter", () => {
       const { window, doc } = h;
       const api = railApi(window);
@@ -1167,7 +1190,10 @@ describe("VS Code projects rail renderer", () => {
 
       posted.length = 0;
       (plus[1] as HTMLButtonElement).click();
-      expect(posted).toEqual([{ type: "newSession", cwd: "/work/beta" }]);
+      expect(posted).toEqual([
+        { type: "railInteraction", action: "new", view: "projects" },
+        { type: "newSession", cwd: "/work/beta" },
+      ]);
     });
 
     it("still folds on a head click rather than switching, same as desktop", () => {

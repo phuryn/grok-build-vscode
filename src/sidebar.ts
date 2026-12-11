@@ -249,6 +249,9 @@ import {
   buildActivationEvent,
   buildAppPurposeChangedEvent,
   buildChatSetupCompletedEvent,
+  buildChatSetupDeferredEvent,
+  buildChatSetupShownEvent,
+  buildRailInteractionEvent,
   buildRemoteLinkEndedEvent,
   buildRemoteLinkFeedbackEvent,
   nextTelemetrySession,
@@ -260,6 +263,8 @@ import {
   OFFICIAL_EXTENSION_ID,
   type AptabaseEvent,
   type ActivationEventName,
+  type InteractionDevice,
+  type RailSurface,
   type RemoteLinkEnd,
   type RemoteLinkFeedbackReason,
   type SystemProps,
@@ -376,7 +381,7 @@ import {
 } from "./plan-review";
 import { isPrimerText } from "./grok-primer";
 import { AsyncSerialQueue } from "./async-serial";
-import { HOST_CAPABILITIES, HostMsg, INTERRUPTED_SEND_CODE, SESSION_SUPERSEDED_CODE, WebviewMsg, parseRecentSessionSearch, type GithubState, type ProjectSetupGithub } from "./protocol";
+import { HOST_CAPABILITIES, HostMsg, INTERRUPTED_SEND_CODE, SESSION_SUPERSEDED_CODE, WebviewMsg, parseChatSetupActivity, parseRailInteraction, parseRecentSessionSearch, type GithubState, type ProjectSetupGithub } from "./protocol";
 import { withoutArchiveFields } from "./project-discovery";
 import { RemoteUplink } from "./remote-uplink";
 import { RemoteClientState, serializesRemoteSessionTransition } from "./remote-client-state";
@@ -4237,6 +4242,10 @@ export class GrokSidebar {
    * one host path for resume/pin/rename/delete.
    */
   private async onProjectsRailMessage(msg: ProjectsRailMessage): Promise<void> {
+    if (msg.type === "railInteraction") {
+      this.reportRailInteraction(msg, "vscode");
+      return;
+    }
     if (msg.type === "ready") {
       this.pushProjectsRailCatalog();
       return;
@@ -4981,6 +4990,7 @@ export class GrokSidebar {
   }
 
   private static readonly EDITOR_CHAT_TYPES = new Set<WebviewMsg["type"]>([
+    "completeChatSetup", "chatSetupActivity",
     "desktopWorktree",
     "resumeSession", "newSession", "newWorktreeSession", "applyWorktree", "removeWorktree",
     "send", "queueSend", "dequeueSend", "clearQueuedSends", "steerSend", "cancel",
@@ -15478,6 +15488,27 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async onAdmittedMessage(msg: WebviewMsg, origin: MsgOrigin, clientId?: string, tab?: EditorChatTab): Promise<void> {
+    if (msg.type === "railInteraction") {
+      if (!tab && (origin === "remote" || this.host.canSwitchWorkspaceFolder)) {
+        this.reportRailInteraction(msg, "chat", clientId);
+      }
+      return;
+    }
+    if (msg.type === "chatSetupActivity") {
+      const session = origin === "remote" && clientId ? this.remoteClients.active(clientId) : tab?.session ?? this.focused;
+      const activity = parseChatSetupActivity(msg)?.activity;
+      if (!activity || !session || session.hasHistory || !sessionReadyForPrompt(session)
+        || this.state.get(CHAT_SETUP_KEY) !== undefined) return;
+      if (activity === "shown") {
+        this.reportTelemetry((sys, id, timestamp) => buildChatSetupShownEvent({
+          ...this.chatSetupTelemetryProps(clientId),
+          firstShowing: this.claimInstallMilestone("chat_setup_shown"),
+        }, sys, id, timestamp));
+      } else if (this.defaultModeCohort === "new") {
+        this.reportChatSetupDeferred("held", clientId);
+      }
+      return;
+    }
     if (msg.type === "searchRecentSessions") {
       const request = parseRecentSessionSearch(msg);
       if (request && !tab && (origin === "remote" || this.host.canSwitchWorkspaceFolder)) {
@@ -15850,9 +15881,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "completeChatSetup":
-        if (isChatSetupAnswer(msg) && (origin === "local" || (remoteBound && requester))
-          && sessionReadyForPrompt(session) && !session.hasHistory && claimChatSetup(this.state)) {
-          this.chatSetupInFlight = this.applyChatSetup(msg, origin, requester)
+        if (!isChatSetupAnswer(msg) || (origin === "remote" && (!remoteBound || !requester))
+          || !sessionReadyForPrompt(session) || session.hasHistory) break;
+        if (msg.skipped) {
+          // A legacy page can still skip. Only the existing cohort retires the offer.
+          if (this.defaultModeCohort === "new"
+            ? this.state.get(CHAT_SETUP_KEY) === undefined && !session.chatSetupSkipReported
+            : claimChatSetup(this.state)) {
+            session.chatSetupSkipReported = true;
+            this.reportChatSetupDeferred("skipped", clientId);
+            if (this.defaultModeCohort !== "new") this.post({ type: "chatSetupComplete" });
+          }
+        } else if (claimChatSetup(this.state)) {
+          this.chatSetupInFlight = this.applyChatSetup(msg, origin, requester, clientId)
             .catch(error => this.host.appendLine(`[chat setup] ${errorDetail(error)}`))
             .finally(() => {
               this.chatSetupInFlight = undefined;
@@ -20514,6 +20555,33 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     };
   }
 
+  private interactionDevice(clientId?: string): InteractionDevice {
+    if (clientId === undefined) return "desk";
+    return this.remoteClients.metadata(clientId)?.usesTouch ? "mobile" : "desktop_browser";
+  }
+
+  private chatSetupTelemetryProps(clientId?: string) {
+    return {
+      ...this.telemetryInstallProps(),
+      installCohort: this.defaultModeCohort,
+      clientDevice: this.interactionDevice(clientId),
+    };
+  }
+
+  private reportRailInteraction(msg: Extract<WebviewMsg, { type: "railInteraction" }>, railSurface: RailSurface, clientId?: string): void {
+    const interaction = parseRailInteraction(msg);
+    if (!interaction) return;
+    this.reportTelemetry((sys, id, timestamp) => buildRailInteractionEvent({
+      ...this.telemetryInstallProps(), ...interaction, railSurface, clientDevice: this.interactionDevice(clientId),
+    }, sys, id, timestamp));
+  }
+
+  private reportChatSetupDeferred(outcome: "held" | "skipped", clientId?: string): void {
+    this.reportTelemetry((sys, id, timestamp) => buildChatSetupDeferredEvent({
+      ...this.chatSetupTelemetryProps(clientId), outcome,
+    }, sys, id, timestamp));
+  }
+
   private telemetryAllowed(): boolean {
     return shouldSendTelemetry(
       this.host.isTelemetryEnabled,
@@ -23037,8 +23105,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return parseAppPurpose(this.state.get<string>(APP_PURPOSE_KEY));
   }
 
-  private async applyChatSetup(answer: ChatSetupAnswer, origin: MsgOrigin, requester?: RemoteRequester): Promise<void> {
-    if (answer.skipped) return;
+  private async applyChatSetup(answer: ChatSetupAnswer, origin: MsgOrigin, requester?: RemoteRequester, clientId?: string): Promise<void> {
     const cfg = this.host.getConfiguration("grok");
     const changes = chatSetupChanges(answer, {
       appPurpose: this.appPurpose(),
@@ -23052,7 +23119,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.sendRemoteRequester(requester, { type: "chatSetupComplete", expandDiffCard: answer.detail === "everything" });
     }
     this.reportTelemetry((sys, sessionId, timestamp) => buildChatSetupCompletedEvent({
-      ...this.telemetryInstallProps(), ...answer,
+      ...this.chatSetupTelemetryProps(clientId), ...answer,
     }, sys, sessionId, timestamp));
   }
 
@@ -23895,7 +23962,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       desktopTray: cfg.get("desktop.tray", true),
       thumbsFeedback: cfg.get("thumbsFeedback", false),
       appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
-      ...(this.state.get(CHAT_SETUP_KEY) === undefined ? { chatSetup: { worktreesEnabled, worktreesAvailable } } : {}),
+      ...(this.state.get(CHAT_SETUP_KEY) === undefined ? { chatSetup: {
+        worktreesEnabled, worktreesAvailable, reportActivity: true,
+        ...(this.defaultModeCohort === "new" ? { required: true } : {}),
+      } } : {}),
       ...(worktreesAvailable ? { worktreesEnabled } : {}),
       ...(commandLanguage ? { commandLanguage } : {}),
       // For a remote's About page. A phone is looking at neither GUI,
@@ -23910,6 +23980,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       capabilities: {
         ...HOST_CAPABILITIES,
         remoteChatDetailSettings: true,
+        railInteractionTelemetry: true,
         ...(this.canCreateRemoteWorktree() ? { remoteWorktreeManagement: true } : {}),
         relocateView: this.host.canRelocateView,
         // Cursor refuses extension containers in the secondary side bar, so the
@@ -27745,6 +27816,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       if (!allowFromRemote(m.type, GrokSidebar.REMOTE_TIER, { isCloud: isCloudEnvironment() })) {
         this.host.appendLine(`[remote] dropped ${m.type} (not allowed from a remote client)`);
+        return;
+      }
+      // Analytics frames have no conversation action or reply. A stale
+      // binding or a refused sample must not surface a navigation error.
+      if (m.type === "railInteraction" || m.type === "chatSetupActivity") {
+        if (this.remoteClients.isCurrent(clientId)) void this.onAdmittedMessage(m, "remote", clientId).catch(() => {});
         return;
       }
       if (m.type === "cloudHostUpdate") {

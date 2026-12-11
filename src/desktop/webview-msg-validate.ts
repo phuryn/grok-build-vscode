@@ -27,6 +27,8 @@ import { isPastedText, isPasteTextId } from "../chips";
  */
 import {
   WEBVIEW_MESSAGE_TYPES,
+  parseChatSetupActivity,
+  parseRailInteraction,
   parseRecentSessionSearch,
   type WebviewMsg,
 } from "../protocol";
@@ -84,6 +86,10 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
   if (!isString(type) || !TYPE_SET.has(type)) return null;
 
   switch (type as WebviewMsg["type"]) {
+    case "railInteraction":
+      return parseRailInteraction(raw);
+    case "chatSetupActivity":
+      return parseChatSetupActivity(raw);
     case "setVoiceBackend":
       if (raw.value !== "auto" && raw.value !== "xai" && raw.value !== "openai" && raw.value !== "google" && raw.value !== "muse") return null;
       break;
