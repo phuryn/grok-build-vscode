@@ -352,7 +352,7 @@
         },
         "grok.museTrustWorkspaces": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "%configuration.grok.museTrustWorkspaces.description%"
         },
         "grok.claudeCliPath": {

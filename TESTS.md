@@ -25,7 +25,7 @@ Three core test layers, plus specialized checks:
    |---|---|---|
    | Codex | `npm run smoke:acp -- --provider=codex` | Common ACP checks below; steering during a live text chunk returns `injected`; AIR native child events normalize into a subagent card that completes with non-empty output on its correlated child session. Workflows are **N/A**, with a reason. |
    | Claude | `npm run smoke:acp -- --provider=claude` | Common ACP checks; the Claude subagent card receives child text live and after a fresh `session/load`; the desktop render shows each card's live child activity, and its text when the child sent text. A child that answers only through its hand-off sends no text, which makes the live-text check **INCONCLUSIVE**. Foreground cards complete with a non-empty hand-back or child text. Background receipts can settle as **in background**; Workflow/AIR updates pass `parseRunProgressUpdate`, show at least two steps and reach successful `done`. Every step must be present in the first workflow update, seeded from `rawInput.script` metadata by the real normalizer, with no steps discovered later. Steering during a live text chunk returns `injected`, as for Codex. |
-   | Muse | `npm run smoke:acp -- --provider=muse` | Checks the initial skill listing, live steering, terminal compaction, and whole and reply-point forks opened in fresh adapters. The fork checks also run via `--scenario=fork`. Workflow snapshots pass the Muse normalizer and `parseRunProgressUpdate`, show at least two agents and reach successful `done`. An overlapping delivery prompt must reach `end_turn` with a reply. The subagent prompt must produce a subagent card that completes with a result; this smoke's workspace is untrusted, so Muse usually runs a one-agent workflow and the card is that agent's. Empty skills, compact noop, an unobserved delivery window and a model that does not delegate are **INCONCLUSIVE**. |
+   | Muse | `npm run smoke:acp -- --provider=muse` | Checks the initial skill listing, live steering, terminal compaction, and whole and reply-point forks opened in fresh adapters. The fork checks also run via `--scenario=fork`. Workflow snapshots pass the Muse normalizer and `parseRunProgressUpdate`, show at least two agents and reach successful `done`. An overlapping delivery prompt must reach `end_turn` with a reply. The subagent prompt must produce a subagent card that completes with a result; the card may be a native subagent or a workflow agent. Empty skills, compact noop, an unobserved delivery window and a model that does not delegate are **INCONCLUSIVE**. |
    | Antigravity | `npm run smoke:acp -- --provider=agy` | Uses the default Google sign-in with CLI updates disabled. Checks the scratch skill menu, named `read_file` calls and normalized paths, one-time approval for a fixed command, and a separate scratch write with a normalized diff. Desktop covers plain reply and the subagent card, including the child's command approval and tool routing. Checks native steering and `/compact` when supported. Workflow and native ACP fork are **N/A**. |
    | Grok | `npm run test:live -- --only=subagent,subagent-composer,workflow` | Existing subagent and Composer lanes remain; new workflow lane uses the shared real ACP peer, the shipped Grok backend and `parseRunProgressUpdate` on `workflow_updated` notifications, requires at least two steps and successful `done`. Also included in full `test:live`; excluded by `--quick` and `--smoke`. |
 
@@ -643,7 +643,7 @@ posted.
 
 `test/claude-task-preload.test.ts` compiles the host into a scratch directory and uses the shipped spawn arguments with the bundled Electron running as Node. The adapter's own AIR module must claim and settle the attributed background task. Missing files, a renamed export and an unsupported version still let the entry run. This suite uses no provider CLI or sign-in.
 
-The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<stop-workflow|stop-subagent>` for each pair: both for Claude and for Muse. Muse's `stop-subagent` needs a native subagent, which Muse spawns only in a trusted workspace, so that scenario starts Muse in Allow all (which starts it trusted); a workflow agent's card has no Stop of its own, so a run in which Muse delegates only through a workflow times out and fails. The desktop lane presses the real card button, checks the matching card settles stopped, then checks normal prompt completion and that the typed draft survives. For Claude it presses while the original prompt is pending and also checks the parent's reply; a Muse parent often ends its turn at launch, so there the press can come after. A model that finishes the prompt without launching the requested kind leaves the scenario inconclusive.
+The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<stop-workflow|stop-subagent>` for each pair: both for Claude and for Muse. Muse's `stop-subagent` needs a native subagent, which Muse spawns only in a trusted workspace, so that scenario starts Muse in Allow all with workspace trust on; a workflow agent's card has no Stop of its own, so a run in which Muse delegates only through a workflow times out and fails. The desktop lane presses the real card button, checks the matching card settles stopped, then checks normal prompt completion and that the typed draft survives. For Claude it presses while the original prompt is pending and also checks the parent's reply; a Muse parent often ends its turn at launch, so there the press can come after. A model that finishes the prompt without launching the requested kind leaves the scenario inconclusive.
 
 ### `test/media-subagent.dom.test.ts` — generated media + subagent card in a real DOM (10 tests)
 
@@ -761,11 +761,15 @@ read/write failures, activation ordering, and a decision that never flips as
 later first-run signals appear. `test/mode-prefs.test.ts` covers cohort ? provider
 ? remembered choice ? resume and executes Grok plan approval with the resolved
 pre-Plan default. `test/session-start-retry.test.ts` checks first mode frames,
-Muse's own preference, Windows conversation/catalog launches and saved repaired
-resume posture. `test/muse-session.test.ts` checks Windows launch flags, trust,
+Muse's own preference, Windows conversation/catalog launches, current host trust
+on launch and reopen, and saved repaired resume posture.
+`test/desktop-config-session.test.ts` checks the desktop trust default and opt-out
+across a restart. `test/muse-session.test.ts` checks Windows launch flags, trust,
 omitted modes, refused direct On request, durable repair on resume/buffered/live
 notifications, the once-only explanation and failed repair admission. Platform
 choices are mocked. `test/muse-mode.test.ts` checks host refusal and reconnect
-menus; `test/settings-surface.dom.test.ts` checks hidden sandbox/network rows and
-retained trust in both host Settings surfaces. Existing cloud refusal and
+menus; `test/settings-surface.dom.test.ts` checks hidden sandbox/network rows,
+the trust switch in both host Settings surfaces, and host-gated connector copy.
+Windows and cloud Auto-review tests confirm the native reviewer before publishing
+the mode and check that the unsandboxed UI omits the network claim. Existing cloud refusal and
 macOS/Linux sandbox tests run alongside these, without real provider CLIs.

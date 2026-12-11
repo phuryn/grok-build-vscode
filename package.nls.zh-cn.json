@@ -36,7 +36,7 @@
   "configuration.grok.museCliPath.description": "macOS 或 Linux 上已安装的 Muse Code CLI 路径。留空则在 PATH 上发现 muse。",
   "configuration.grok.museShellSandbox.description": "在 Prompt unmatched 下为新对话使用 Muse Code 的 shell 沙箱。On request 始终使用；Allow all 则禁用。运行中的进程没有沙箱时，On request 不可用。",
   "configuration.grok.museSandboxNetwork.description": "Prompt unmatched 或 On request 下新对话的 Muse Code 沙箱网络访问。",
-  "configuration.grok.museTrustWorkspaces.description": "在 Prompt unmatched 或 On request 下为新 Muse Code 对话信任工作区。Allow all 始终信任工作区。受信任的工作区还会运行仓库的 hooks。",
+  "configuration.grok.museTrustWorkspaces.description": "开启信任后，Muse 会加载项目的指令、技能和钩子，并可使用你的连接器。钩子可以运行命令。在 Muse 对话启动或重新打开时生效。",
   "configuration.grok.claudeCliPath.description": "Anthropic Claude Code CLI（`claude`）的路径。留空 = 先在 PATH 上自动发现，再查找常见的用户 bin 位置。身份验证仍保留在 Anthropic 自己的 CLI 中。",
   "configuration.grok.askToAddProjects.description": "第一次在某个不属于你项目的文件夹的对话中发消息时，询问是否将其加入“项目”。关闭后不再询问；“此文件夹不再询问”只对该文件夹生效。",
   "configuration.grok.defaultModel.description": "新会话使用的模型 ID。留空 = CLI 默认。如果会话的 agent 没有该模型，会被替换为 CLI 回退到的模型（不弹提示）。",

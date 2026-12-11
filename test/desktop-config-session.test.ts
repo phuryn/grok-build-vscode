@@ -34,6 +34,16 @@ describe("session config overrides (--config-json)", () => {
     expect(store.getConfiguration("grok").get("cliPath")).toBe("/tmp/stub-grok");
   });
 
+  it("defaults Muse workspace trust on and keeps an explicit opt-out after restart", async () => {
+    const manifest = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    expect(manifest.contributes.configuration.properties["grok.museTrustWorkspaces"].default).toBe(true);
+    const store = new ConfigStore(file);
+    const config = store.getConfiguration("grok");
+    expect(config.get("museTrustWorkspaces")).toBe(true);
+    await config.update("museTrustWorkspaces", false);
+    expect(new ConfigStore(file).getConfiguration("grok").get("museTrustWorkspaces")).toBe(false);
+  });
+
   it("does NOT survive a restart — the whole point", () => {
     const store = new ConfigStore(file);
     store.applySessionOverrides({ "grok.cliPath": "/tmp/stub-grok" });

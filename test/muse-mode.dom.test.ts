@@ -60,14 +60,13 @@ describe("Muse Auto-review picker", () => {
     const h = bootWebview({ remote: true });
     connect(h);
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
-    const modeNote = "Muse's automated reviewer does not run on Windows yet.";
-    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"], modeNote });
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"] });
     openModes(h);
     expect(labelsOf(h.doc)).toEqual(["Allow all", "Prompt unmatched"]);
-    expect(h.doc.querySelector(".popover-fineprint")?.textContent).toBe(modeNote);
+    expect(h.doc.querySelector(".popover-fineprint")).toBeNull();
   });
-  it("describes unsandboxed cloud Auto-review without a network claim", () => {
-    const h = bootWebview({ remote: true });
+  it.each([{ remote: true }, {}])("describes unsandboxed Auto-review without a network claim on %j", (surface) => {
+    const h = bootWebview(surface);
     connect(h);
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
     dispatch(h.window, { type: "sessionName", sessionId: "m", name: "New chat", cwd: "/repo" });
@@ -75,6 +74,7 @@ describe("Muse Auto-review picker", () => {
     openModes(h);
     expect(labelsOf(h.doc)).toEqual(["Allow all", "Prompt unmatched", "Auto-review"]);
     expect(descsOf(h.doc).at(-1)).toBe("Muse reviews eligible actions and asks about the rest.");
+    expect(h.doc.querySelector(".popover-fineprint")).toBeNull();
     click(h.window, h.doc.querySelectorAll(".mode-popover-item")[2]);
     expect(h.posted.some(msg => msg.type === "setMode" && msg.modeId === "autoReview")).toBe(true);
   });

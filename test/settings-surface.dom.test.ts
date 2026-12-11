@@ -98,8 +98,7 @@ describe("Muse default approval mode", () => {
   it.each([
     [{ mode: "autoReview", modes: ["yolo", "agent", "autoReview"], autoReviewUnsandboxed: true },
       "Muse reviews eligible actions and asks about the rest."],
-    [{ mode: "agent", modes: ["yolo", "agent"], unavailable: "Muse's automated reviewer does not run on Windows yet." },
-      "Muse's automated reviewer does not run on Windows yet."],
+    [{ mode: "agent", modes: ["yolo", "agent"] }, "Applies to new Muse Code chats."],
   ])("renders the host's default mode and its explanation for %j", (museApproval, explanation) => {
     const h = bootWebview({ remote: true });
     seedChat(h);
@@ -1530,7 +1529,8 @@ describe("settings overlay (chat.js)", () => {
     expect(copy()).toContain("Grok, Codex, Claude, and Antigravity");
     expect(copy()).not.toContain("Muse Code");
     dispatch(h.window, { type: "providerState", providers: providers.map(p => p.id === "agy" || p.id === "muse" ? { ...p, clientMcp: true } : p) });
-    expect(copy()).toContain("Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces)");
+    expect(copy()).toContain("Grok, Codex, Claude, Antigravity, and Muse Code");
+    expect(copy()).toContain("Muse Code requires workspace trust, which is on by default.");
     dispatch(h.window, { type: "providerState", providers });
     expect(copy()).toBe(legacy);
   });
@@ -2615,7 +2615,7 @@ function mountAt(category: string, opts: {
 }
 
 describe("Muse settings parity", () => {
-  const museDefaults = { shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces: false };
+  const museDefaults = { shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces: true };
   it("carries the host's Windows restriction through the chat Settings snapshot", () => {
     const h = bootWebview();
     seedChat(h);
@@ -2638,8 +2638,8 @@ describe("Muse settings parity", () => {
   it.each([true, false])("posts all three Muse settings from a host-backed surface (desktop=%s)", isDesktop => {
     const h = mountAt("providers", { env: { isDesktop }, snapshot: { providers: [{ id: "muse", connected: true }], museSettings: museDefaults } });
     expect(h.root.querySelector('[data-id="museShellSandbox"] [role="switch"]')!.getAttribute("aria-checked")).toBe("true");
-    expect(h.root.querySelector('[data-id="museTrustWorkspaces"] [role="switch"]')!.getAttribute("aria-checked")).toBe("false");
-    expect(h.root.querySelector('[data-id="museTrustWorkspaces"]')!.textContent).toContain("repository's hooks");
+    expect(h.root.querySelector('[data-id="museTrustWorkspaces"] [role="switch"]')!.getAttribute("aria-checked")).toBe("true");
+    expect(h.root.querySelector('[data-id="museTrustWorkspaces"]')!.textContent).toContain("project's instructions, skills, and hooks and can use your connectors");
     const sandboxCopy = h.root.querySelector('[data-id="museShellSandbox"]')!.textContent;
     expect(sandboxCopy).toContain("Prompt unmatched");
     expect(sandboxCopy).toContain("On request always uses the sandbox");
@@ -2655,7 +2655,7 @@ describe("Muse settings parity", () => {
     network.dispatchEvent(new h.window.Event("change") as unknown as Event);
     for (const message of [
       { type: "setMuseSetting", key: "museShellSandbox", value: false },
-      { type: "setMuseSetting", key: "museTrustWorkspaces", value: true },
+      { type: "setMuseSetting", key: "museTrustWorkspaces", value: false },
       { type: "setMuseSetting", key: "museSandboxNetwork", value: "restricted" },
     ]) {
       expect(h.posted).toContainEqual(message);
@@ -2691,10 +2691,10 @@ describe("Muse settings parity", () => {
     const group = museGroup(h.root)!;
     group.open = true;
     group.dispatchEvent(new h.window.Event("toggle") as unknown as Event);
-    h.surface.update({ museSettings: { ...museDefaults, trustWorkspaces: true } });
+    h.surface.update({ museSettings: { ...museDefaults, trustWorkspaces: false } });
     const repainted = museGroup(h.root)!;
     expect(repainted.open).toBe(true);
-    expect(repainted.querySelector('[data-id="museTrustWorkspaces"] [role="switch"]')!.getAttribute("aria-checked")).toBe("true");
+    expect(repainted.querySelector('[data-id="museTrustWorkspaces"] [role="switch"]')!.getAttribute("aria-checked")).toBe("false");
     (repainted.querySelector('[data-id="museShellSandbox"] [role="switch"]') as HTMLElement).click();
     expect(h.posted).toContainEqual({ type: "setMuseSetting", key: "museShellSandbox", value: false });
     repainted.open = false;
@@ -2753,7 +2753,7 @@ describe("Muse settings parity", () => {
     (window as any).acquireVsCodeApi = () => ({ postMessage: (m: unknown) => posted.push(m) });
     window.eval(readFileSync(new URL("../media/webview-helpers.js", import.meta.url), "utf8"));
     window.eval(settingsSrc);
-    (window as any).__grokSettingsBoot = { snapshot: { providers: [{ id: "muse", connected: true }], museSettings: museDefaults },
+    (window as any).__grokSettingsBoot = { snapshot: { providers: [{ id: "muse", connected: true }], museSettings: { ...museDefaults, trustWorkspaces: false } },
       env: { isRemote: false, providersKnown: true }, category: "providers" };
     const hostSource = readFileSync(new URL("../src/sidebar.ts", import.meta.url), "utf8");
     const start = hostSource.indexOf('      var vscode = acquireVsCodeApi();', hostSource.indexOf('private getSettingsHtml'));
@@ -3637,7 +3637,8 @@ describe("the connectors header speaks to the surface it is standing on", () => 
   it("shows the supported agents on the desk and phone", () => {
     const providers = [{ id: "agy", clientMcp: true }, { id: "muse", clientMcp: true }];
     for (const blurb of [header({}, { providers }).blurb, header({ isRemote: true }, { providers, mcpRemoteConnect: true }).blurb]) {
-      expect(blurb).toContain("Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces)");
+      expect(blurb).toContain("Grok, Codex, Claude, Antigravity, and Muse Code");
+      expect(blurb).toContain("Muse Code requires workspace trust, which is on by default.");
       expect(blurb).not.toContain("DeepSeek");
     }
   });

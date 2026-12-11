@@ -116,7 +116,7 @@
   const CONNECTOR_BLURB_HERE =
     l10n("These apps are available to Grok, Codex, and Claude. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.");
   const CONNECTOR_BLURB_HERE_EXTENDED =
-    l10n("These apps are available to Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces). Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.");
+    l10n("These apps are available to Grok, Codex, Claude, Antigravity, and Muse Code. Muse Code requires workspace trust, which is on by default. Most apps open a browser to sign in. GitHub takes a token you paste here. Credentials stay on this machine.");
   // Remote, and allowed to connect. The old copy put three referents in
   // two sentences — "the machine running this workspace", "this device",
   // "here" — so "approve access on this device" read as the host when it
@@ -126,7 +126,7 @@
   const CONNECTOR_BLURB_HERE_REMOTE_CONNECT =
     l10n("These apps are available to Grok, Codex, and Claude on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.");
   const CONNECTOR_BLURB_HERE_REMOTE_CONNECT_EXTENDED =
-    l10n("These apps are available to Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces) on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.");
+    l10n("These apps are available to Grok, Codex, Claude, Antigravity, and Muse Code on the machine running this workspace. Muse Code requires workspace trust, which is on by default. Sign-in opens in this browser. GitHub takes a token you paste here. Credentials stay on the workspace machine.");
   const CONNECTOR_BLURB_HERE_REMOTE =
     l10n("These apps are connected on the machine running this workspace. Connecting and disconnecting are done there, not from this page.");
 
@@ -139,7 +139,7 @@
     if (!agy && !muse) return remote ? CONNECTOR_BLURB_HERE_REMOTE_CONNECT : CONNECTOR_BLURB_HERE;
     if (agy && muse) return remote ? CONNECTOR_BLURB_HERE_REMOTE_CONNECT_EXTENDED : CONNECTOR_BLURB_HERE_EXTENDED;
     const agents = agy ? l10n("Grok, Codex, Claude, and Antigravity")
-      : l10n("Grok, Codex, Claude, and Muse Code (in trusted workspaces)");
+      : l10n("Grok, Codex, Claude, and Muse Code (with workspace trust, on by default)");
     return remote
       ? l10n("These apps are available to {0} on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.", agents)
       : l10n("These apps are available to {0}. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.", agents);
@@ -1280,7 +1280,6 @@
       kind: "select", visible: (s) => !!providerOf(s, "muse")?.museApproval,
       describe: (s) => {
         const approval = providerOf(s, "muse").museApproval;
-        if (approval.unavailable) return approval.unavailable;
         return approval.mode === "autoReview"
           ? approval.autoReviewUnsandboxed === true
             ? l10n("Muse reviews eligible actions and asks about the rest.")
@@ -1312,10 +1311,10 @@
     },
     {
       id: "museTrustWorkspaces", category: "providers", group: "museSettings", title: l10n("Trust workspaces"),
-      description: l10n("For new Muse Code conversations in Prompt unmatched or On request. Allow all always trusts the workspace. A trusted workspace also runs the repository's hooks."),
+      description: l10n("With trust on, Muse loads the project's instructions, skills, and hooks and can use your connectors. Hooks can run commands. Applies when a Muse chat starts or reopens."),
       kind: "toggle", hostLocal: true,
       visible: (s) => !!s.museSettings && (s.providers || []).some(p => p.id === "muse"),
-      defaultValue: false, get: (s) => s.museSettings.trustWorkspaces,
+      defaultValue: true, get: (s) => s.museSettings.trustWorkspaces,
       message: (value) => ({ type: "setMuseSetting", key: "museTrustWorkspaces", value }),
     },
     {

@@ -104,8 +104,7 @@ describe("Muse mode switch", () => {
     expect(sidebar.state.update).not.toHaveBeenCalled();
     expect(sidebar.host.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("unavailable on Windows"));
     expect(sessionUiSnapshot(session, "agent").find(message => message.type === "modeChanged"))
-      .toEqual({ type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"],
-        modeNote: "Muse's automated reviewer does not run on Windows yet." });
+      .toEqual({ type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"] });
   });
   it("ignores a stale Deny unmatched pick without changing the conversation or default", async () => {
     const { sidebar, session, setMode, configUpdate } = harness();
@@ -353,7 +352,7 @@ describe("Muse Auto-review selection and preferences", () => {
     expect(INBOUND_DISPOSITION.setMode).toBe("propose");
     expect(INBOUND_DISPOSITION.setDefaultMuseMode).toBe("full");
   });
-  it("uses the cloud reviewer capability and the Windows restriction in provider Settings", async () => {
+  it("uses the reviewer capability on cloud and Windows in provider Settings", async () => {
     const { sidebar, session } = harness();
     sidebar.museCliPath = "/muse";
     vi.stubEnv("GROK_CLOUD_ENVIRONMENT", "1");
@@ -367,10 +366,13 @@ describe("Muse Auto-review selection and preferences", () => {
     Object.defineProperty(process, "platform", { value: "win32" });
     session.museSandboxUnavailable = "windows";
     session.museAutoReviewAvailable = true;
-    expect(sidebar.museApprovalSettings()).toEqual({ mode: "agent", modes: ["yolo", "agent"],
-      unavailable: "Muse's automated reviewer does not run on Windows yet." });
-    await sidebar.setMode("autoReview", session);
-    expect(sidebar.host.showWarningMessage).toHaveBeenCalledWith("Muse's automated reviewer does not run on Windows yet.");
+    expect(sidebar.museApprovalSettings()).toEqual({ mode: "autoReview", modes: ["yolo", "agent", "autoReview"],
+      autoReviewUnsandboxed: true });
+    sidebar.startSession = vi.fn(async () => undefined);
+    await sidebar.setMode("autoReview", session, undefined, { sessionId: session.client!.sessionId! });
+    expect(sidebar.startSession).toHaveBeenCalledWith(undefined, session, "replace", undefined,
+      expect.objectContaining({ museMode: "autoReview" }));
+    expect(sidebar.host.showWarningMessage).not.toHaveBeenCalled();
   });
 });
 

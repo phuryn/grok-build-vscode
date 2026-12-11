@@ -31,7 +31,6 @@ export function resolvedDefaultMode(provider: string, remembered: string | undef
 export const MUSE_ON_REQUEST_UNAVAILABLE = "On request requires the shell sandbox. Switch to Prompt unmatched, enable Shell sandbox in Settings → Providers → Muse Code, then start a new conversation.";
 export const MUSE_AUTO_REVIEW_LOCKED = "Start a new chat to change approval mode.";
 export const MUSE_AUTO_REVIEW_NEW_CHAT = "Choose Auto-review before sending the first message in a new chat.";
-export const MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE = "Muse's automated reviewer does not run on Windows yet.";
 
 export function isMuseModeId(value: unknown): value is MuseModeId {
   return value === "agent" || value === "yolo" || value === "onRequest" || value === "denyUnmatched" || value === "autoReview";
@@ -71,7 +70,7 @@ export interface MuseSettings {
   trustWorkspaces: boolean;
 }
 
-/** Process preferences stay fixed for a conversation; only its selected mode changes. */
+/** A conversation's current mode and process preferences. Trust is refreshed at each launch. */
 export interface MusePosture extends MuseSettings {
   mode: MuseModeId;
   /** Explicit Auto-review selection. Muse can also use this profile under a legacy mode. */
@@ -85,12 +84,14 @@ export function museShellSandboxEnabled(posture: MusePosture, sandboxUnavailable
 
 export function musePosture(defaultMode: string | undefined, isResume: boolean,
   saved: MusePosture | undefined, settings: MuseSettings, sandboxUnavailable?: MuseSandboxUnavailable): MusePosture {
-  // Unknown/terminal-created histories start conservatively until Muse replays.
-  if (isResume) return saved ? { ...saved, mode: saved.autoReview ? "autoReview" : saved.mode === "denyUnmatched" ? "agent" : saved.mode }
-    : { mode: "agent", shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces: false };
+  // Trust follows the current host setting. Unknown histories use conservative
+  // sandbox defaults until Muse replays.
+  const { trustWorkspaces } = settings;
+  if (isResume) return saved
+    ? { ...saved, trustWorkspaces, mode: saved.autoReview ? "autoReview" : saved.mode === "denyUnmatched" ? "agent" : saved.mode }
+    : { mode: "agent", shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces };
   return { ...settings, mode: isMuseDefaultMode(defaultMode)
-    && !(sandboxUnavailable && defaultMode === "onRequest")
-    && !(sandboxUnavailable === "windows" && defaultMode === "autoReview") ? defaultMode : "agent" };
+    && !(sandboxUnavailable && defaultMode === "onRequest") ? defaultMode : "agent" };
 }
 
 export function museDefaultModes(sandboxUnavailable: boolean, autoReview: boolean): MuseDefaultMode[] {

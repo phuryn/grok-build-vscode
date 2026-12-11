@@ -585,7 +585,7 @@ export type HostMsg =
       /** AFK-managed connectors for providers that did not have them on older hosts. */
       clientMcp?: true;
       /** Muse's new-chat default and the choices this host currently offers. */
-      museApproval?: { mode: MuseDefaultMode; modes: MuseDefaultMode[]; unavailable?: string; autoReviewUnsandboxed?: true } }[]; checking?: boolean; providerContinuation?: true }
+      museApproval?: { mode: MuseDefaultMode; modes: MuseDefaultMode[]; autoReviewUnsandboxed?: true } }[]; checking?: boolean; providerContinuation?: true }
   /** Grok's grok.com + user-level MCP inventory (`_x.ai/mcp/list`; project-file
    *  servers omitted). The desk keeps launch recipes and `configFile`; remotes
    *  receive `projectMcpServerForRemote` (page fields only — no `tag`).
@@ -729,7 +729,7 @@ export type HostMsg =
   // keeps its previous rule (Muse's button hidden, Codex without Plan).
   // Muse's native-id advertisement (three on cloud, four on desk) gates its names and new setMode values;
   // disabledModes adds launch restrictions without removing the choices.
-  | { type: "modeChanged"; deepseekHarness?: "default" | "minimal"; deepseekShellUnsandboxed?: boolean; deepseekHarnessLocked?: boolean; deepseekHarnessContext?: { sessionId: string; modelId?: string; generation: number }; modeId: string; modes?: ModeId[]; disabledModes?: Partial<Record<ModeId, string>>; modeNote?: string; autoReviewUnsandboxed?: true }
+  | { type: "modeChanged"; deepseekHarness?: "default" | "minimal"; deepseekShellUnsandboxed?: boolean; deepseekHarnessLocked?: boolean; deepseekHarnessContext?: { sessionId: string; modelId?: string; generation: number }; modeId: string; modes?: ModeId[]; disabledModes?: Partial<Record<ModeId, string>>; autoReviewUnsandboxed?: true }
   | { type: "openModePopover" }
   | { type: "voiceState"; status: "listening" | "transcribing" | "idle"; backend?: "muse" }
   | { type: "voiceConfigured"; value: boolean; sendPhrase?: string; keyterms?: string[]; backendState?: VoiceBackendState }

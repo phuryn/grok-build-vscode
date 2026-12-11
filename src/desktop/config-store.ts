@@ -26,7 +26,7 @@ export const CONFIG_DEFAULTS: Readonly<Record<string, unknown>> = {
   "grok.claudeCliPath": "",
   "grok.museShellSandbox": true,
   "grok.museSandboxNetwork": "proxy-only",
-  "grok.museTrustWorkspaces": false,
+  "grok.museTrustWorkspaces": true,
   "grok.defaultModel": "",
   "grok.defaultMode": "",
   "grok.openConversationIn": "lastUsed",

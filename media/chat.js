@@ -705,7 +705,6 @@
     // Muse's button hidden, Codex without Plan.
     offeredModes: null,
     disabledModes: {},
-    modeNote: "",
     autoReviewUnsandboxed: false,
     museAgentMessaging: false,
     effort: "",
@@ -6055,7 +6054,7 @@
     const provider = m.provider || state.activeProvider;
     if (!modelBaseline) modelBaseline = {
       modelId: state.currentModelId, provider: state.activeProvider,
-      modeId: state.currentModeId, modes: state.offeredModes, disabledModes: state.disabledModes, modeNote: state.modeNote,
+      modeId: state.currentModeId, modes: state.offeredModes, disabledModes: state.disabledModes,
       autoReviewUnsandboxed: state.autoReviewUnsandboxed,
     };
     state.currentModelId = m.modelId;
@@ -6074,7 +6073,6 @@
       const waiting = l10n("Available once {0} has started", providerDisplayName(provider));
       state.disabledModes = original ? modelBaseline.disabledModes
         : Object.fromEntries(offeredModeIds().map((id) => [id, waiting]));
-      state.modeNote = original ? modelBaseline.modeNote : "";
       state.autoReviewUnsandboxed = original && modelBaseline.autoReviewUnsandboxed;
     }
     state.activeProvider = provider;
@@ -6231,12 +6229,6 @@
         closePopovers();
       };
       modePopover.appendChild(el);
-    }
-    if (state.modeNote) {
-      const note = document.createElement("div");
-      note.className = "popover-fineprint";
-      note.textContent = state.modeNote;
-      modePopover.appendChild(note);
     }
     positionPopover(modePopover, modeBtn);
     modePopover.hidden = false;
@@ -24648,7 +24640,6 @@ ${fullText}`
           ? msg.modes.filter((id) => Object.hasOwn(MODE_META, id) || Object.hasOwn(MUSE_MODE_META, id))
           : null;
         state.disabledModes = msg.disabledModes && typeof msg.disabledModes === "object" ? msg.disabledModes : {};
-        state.modeNote = typeof msg.modeNote === "string" ? msg.modeNote : "";
         state.autoReviewUnsandboxed = msg.autoReviewUnsandboxed === true;
         updateModeBtn(msg.modeId);
         if (!modePopover.hidden) { modePopover.hidden = true; openModePopover(); }

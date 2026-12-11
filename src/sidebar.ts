@@ -170,7 +170,7 @@ import { MediaRef, adapterCompactSignal, adapterContextOccupancy, agentTimestamp
 import { createMcpPrepareState, prepareMcpToolCall } from "./mcp-tool";
 import { CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
 import { supportsApprovalModeSwitching } from "./acp-backend";
-import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, isMuseDefaultMode, MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE,
+import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, isMuseDefaultMode,
   museDefaultModes, type MuseDefaultMode } from "./mode-prefs";
 import { beginAuthRecovery, oauthShadowsXaiApiKey } from "./auth-recovery";
 import {
@@ -2327,7 +2327,7 @@ export class GrokSidebar {
     return {
       shellSandbox: cfg.get<boolean>("museShellSandbox", true),
       sandboxNetwork: network === "restricted" || network === "enabled" ? network : "proxy-only",
-      trustWorkspaces: cfg.get<boolean>("museTrustWorkspaces", false),
+      trustWorkspaces: cfg.get<boolean>("museTrustWorkspaces", true),
     };
   }
 
@@ -2343,7 +2343,10 @@ export class GrokSidebar {
   private createProviderBackend(provider: AcpProvider, harness?: DeepSeekHarness): CodexBackend | ClaudeBackend | MuseBackend | AgyBackend | DeepSeekBackend | undefined {
     if (provider === "codex") return new CodexBackend();
     if (provider === "claude") return new ClaudeBackend();
-    if (provider === "muse") return new MuseBackend(undefined, museSandboxUnavailable(isCloudEnvironment()));
+    if (provider === "muse") return new MuseBackend({
+      mode: "agent", shellSandbox: true, sandboxNetwork: "proxy-only",
+      trustWorkspaces: this.museSettings().trustWorkspaces,
+    }, museSandboxUnavailable(isCloudEnvironment()));
     if (provider === "agy") return new AgyBackend();
     if (provider === "deepseek") return new DeepSeekBackend({ storageRoot: this.context.globalStorageUri.fsPath, harness });
     return undefined;
@@ -5547,13 +5550,11 @@ See design doc for the full state machine diagram.`;
 
   private museApprovalSettings() {
     const sandbox = museSandboxUnavailable(isCloudEnvironment());
-    const modes = museDefaultModes(!!sandbox, sandbox !== "windows"
-      && !!this.museAutoReviewCli && this.museAutoReviewCli === this.museCliPath);
+    const modes = museDefaultModes(!!sandbox, !!this.museAutoReviewCli && this.museAutoReviewCli === this.museCliPath);
     const preferred = this.defaultModeForProvider("muse");
     const mode = isMuseDefaultMode(preferred) && modes.includes(preferred) ? preferred : "agent";
     return { mode, modes,
-      ...(sandbox === "windows" ? { unavailable: MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE } : {}),
-      ...(sandbox === "cloud" && modes.includes("autoReview") ? { autoReviewUnsandboxed: true as const } : {}),
+      ...(sandbox && modes.includes("autoReview") ? { autoReviewUnsandboxed: true as const } : {}),
     };
   }
 
@@ -5908,10 +5909,6 @@ Only continue if you trust this code.`,
     }
     if (modeId === "autoReview") {
       if (session.provider !== "muse") return;
-      if (session.museSandboxUnavailable === "windows") {
-        this.reportRequester(requester, "warning", MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE);
-        return;
-      }
       const current = session.client;
       const canReplace = () => session.client === current && current.sessionId === selection?.sessionId
         && !session.priming && canChooseMuseAutoReview(session) && !this.pickerFor(session);

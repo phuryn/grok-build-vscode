@@ -247,7 +247,7 @@ export class MuseSession {
       && (posture.sandboxNetwork === "restricted" || posture.sandboxNetwork === "enabled")) {
       args.push("--sandbox-network", posture.sandboxNetwork);
     }
-    this.trustWorkspace = posture.mode === "yolo" || posture.trustWorkspaces === true;
+    this.trustWorkspace = posture.trustWorkspaces !== false;
     if (this.trustWorkspace) args.push("--trust-workspace");
     const methods = this.probeMethods(executable).catch(error => {
       this.log(`Muse schema export unavailable: ${String(error)}`);
@@ -287,7 +287,7 @@ export class MuseSession {
         if (!this.closing) this.fail(new Error("Muse transport closed"));
       });
       this.methods = await methods;
-      if (this.sandboxUnavailable !== "windows" && await experimental) {
+      if (await experimental) {
         try {
           const { profiles } = await this.connection().request("permissionProfile/list", {});
           this.autoReviewAvailable = Array.isArray(profiles) && profiles.some(
@@ -318,7 +318,7 @@ export class MuseSession {
   }
 
   private sessionMcpConfig(servers: McpServer[]): { config?: SessionConfig } {
-    if (!this.sessionMcpGranted) return {};
+    if (!this.trustWorkspace || !this.sessionMcpGranted) return {};
     const stdio = servers.filter(server => "command" in server);
     if (!stdio.length) return {};
     return { config: { mcpServers: Object.fromEntries(stdio.map(server => [server.name, {
@@ -346,7 +346,7 @@ export class MuseSession {
         ...(autoReview ? { permissionProfile: AUTO_REVIEW_PROFILE } : { approvalMode: this.approvalMode }),
       }).catch(error => {
         if (autoReview && error instanceof MspError && error.data?.reason === "permission_profile_reviewer_unavailable") {
-          throw new RequestError(-32602, "Muse's automated reviewer is unavailable. Choose a different default approval mode in Settings and start a new chat.");
+          throw new RequestError(-32602, "Muse's automated reviewer is unavailable. Try again or choose another approval mode.");
         }
         throw error;
       });
@@ -471,7 +471,8 @@ export class MuseSession {
   }
 
   private needsModeRepair(mode: unknown): boolean {
-    return mode === "denyUnmatched" || (mode === "onRequest" && this.sandboxUnavailable === "windows");
+    // The verified Auto-review profile reports On request as its legacy mode.
+    return !this.autoReview && (mode === "denyUnmatched" || (mode === "onRequest" && this.sandboxUnavailable === "windows"));
   }
 
   private publishMode(mode: unknown): Promise<void> {

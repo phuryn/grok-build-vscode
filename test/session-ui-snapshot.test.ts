@@ -47,7 +47,10 @@ describe("sessionUiSnapshot", () => {
     session.provider = "muse";
     expect(sessionUiSnapshot(session, "yolo")).toContainEqual({
       type: "modeChanged", modeId: "yolo", modes: ["yolo", "agent"],
-      modeNote: "Muse's automated reviewer does not run on Windows yet.",
+    });
+    session.museAutoReviewAvailable = true;
+    expect(sessionUiSnapshot(session, "agent")).toContainEqual({
+      type: "modeChanged", modeId: "agent", modes: ["yolo", "agent", "autoReview"], autoReviewUnsandboxed: true,
     });
   });
   it.each(INTERNAL_PROVIDERS)("advertises %s modes on every modeChanged", (provider) => {

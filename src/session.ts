@@ -8,7 +8,7 @@ import { permissionOptionsForPlan } from "./plan-gate";
 import type { AcpProvider } from "./acp-backend";
 import { deepseekShellUnsandboxed } from "./deepseek-backend";
 import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, MUSE_ON_REQUEST_UNAVAILABLE,
-  MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE, museDefaultModes, museSandboxUnavailable, sessionModes } from "./mode-prefs";
+  museDefaultModes, museSandboxUnavailable, sessionModes } from "./mode-prefs";
 import { isCloudEnvironment } from "./remote-frames";
 import type { SubscriptionUsageBinding } from "./subscription-usage";
 import type { TelemetrySessionOrigin } from "./telemetry";
@@ -747,14 +747,13 @@ export function sessionPickerModes(session: Session) {
   if (session.provider === "deepseek" && session.deepseekHarness === "minimal") return [];
   if (session.provider === "muse") {
     if (session.client?.currentModeId === "autoReview") return ["autoReview" as const];
-    return museDefaultModes(!!session.museSandboxUnavailable,
-      session.museAutoReviewAvailable && session.museSandboxUnavailable !== "windows");
+    return museDefaultModes(!!session.museSandboxUnavailable, session.museAutoReviewAvailable);
   }
   return sessionModes(session.provider, !!session.museSandboxUnavailable);
 }
 
 export function canChooseMuseAutoReview(session: Session): boolean {
-  return session.provider === "muse" && session.museAutoReviewAvailable && session.museSandboxUnavailable !== "windows"
+  return session.provider === "muse" && session.museAutoReviewAvailable
     && !session.hasHistory && !session.userMessageCount && !turnIsInFlight(session) && !session.queuedSends.length;
 }
 
@@ -771,9 +770,7 @@ export function sessionModeMessage(session: Session, modeId: string): Extract<Ho
     ...(session.provider === "deepseek" ? { deepseekHarness: session.deepseekHarness ?? "default", deepseekShellUnsandboxed: deepseekShellUnsandboxed(session.deepseekHarness), deepseekHarnessLocked: session.hasHistory || session.userMessageCount > 0,
       ...(session.client?.sessionId ? { deepseekHarnessContext: { sessionId: session.client.sessionId, modelId: session.client.currentModelId, generation: session.gen } } : {}) } : {}),
     ...(Object.keys(disabledModes).length ? { disabledModes } : {}),
-    ...(session.provider === "muse" && session.museSandboxUnavailable === "windows"
-      ? { modeNote: MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE } : {}),
-    ...(session.museSandboxUnavailable === "cloud" && (autoReview || modes.includes("autoReview"))
+    ...(session.museSandboxUnavailable && (autoReview || modes.includes("autoReview"))
       ? { autoReviewUnsandboxed: true } : {}),
   };
 }

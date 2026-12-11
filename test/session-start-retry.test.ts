@@ -465,7 +465,7 @@ describe("startSession bounded spawn retry", () => {
     expect(startControl.musePostures.at(-1)).toMatchObject({ mode: "onRequest", sandboxUnavailable: "windows", shellSandbox: false });
     expect(sidebar.displayMode(session)).toBe("agent");
     expect(sidebar.state.get("grok.sessionMeta").history.musePosture).toEqual({
-      mode: "agent", shellSandbox: true, sandboxNetwork: "restricted", trustWorkspaces: false,
+      mode: "agent", shellSandbox: true, sandboxNetwork: "restricted", trustWorkspaces: true,
     });
     expect(startErrors(sidebar)).toEqual([]);
   });
@@ -717,6 +717,21 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.displayMode(session)).toBe(mode);
   });
 
+  it.each([undefined, false, true])("passes the current workspace trust setting (%s) to a new Muse process", async trustWorkspaces => {
+    const sidebar = makeSidebar("/repo");
+    const session = sidebar.focused;
+    session.provider = "muse";
+    sidebar.connectedProviders = sidebar.usableProviders = () => ["muse"];
+    sidebar.providerConnectionState = { muse: true };
+    sidebar.host.getConfiguration.mockReturnValue({
+      get: (key: string, fallback: unknown) => key === "museTrustWorkspaces" ? trustWorkspaces ?? fallback : fallback,
+    });
+    expect(await sidebar.startSession(undefined, session)).toBeDefined();
+    expect(startControl.musePostures.at(-1)).toEqual({
+      mode: "agent", shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces: trustWorkspaces ?? true,
+    });
+  });
+
   it("starts remembered Muse full access, persists live switches, and follows replay on reopen", async () => {
     const sidebar = makeSidebar("/repo");
     const session = sidebar.focused;
@@ -734,7 +749,7 @@ describe("startSession bounded spawn retry", () => {
     const client = await sidebar.startSession(undefined, session);
     expect(client).toBeDefined();
     await sidebar.sessionMetaWrites;
-    const original = { mode: "yolo", shellSandbox: true, sandboxNetwork: "restricted", trustWorkspaces: false };
+    const original = { mode: "yolo", shellSandbox: true, sandboxNetwork: "restricted", trustWorkspaces: true };
     expect(startControl.musePostures.at(-1)).toEqual(original);
     expect(sidebar.displayMode(session)).toBe("yolo");
     expect(sidebar.state.get("grok.sessionMeta", {})["new-session"].musePosture).toEqual(original);
@@ -743,18 +758,18 @@ describe("startSession bounded spawn retry", () => {
     await sidebar.setMode("agent", session);
     expect(startControl.starts).toBe(starts);
     expect(sidebar.state.get("grok.sessionMeta", {})["new-session"].musePosture).toEqual({ ...original, mode: "agent" });
-    // Settings changed in another conversation do not alter this one's process.
-    config.museTrustWorkspaces = true;
+    // On reopen, only trust follows the latest host setting.
+    config.museTrustWorkspaces = false;
     config.museSandboxNetwork = "enabled";
     startControl.museMode = "yolo"; // Muse replay is authority even when it differs.
     await sidebar.startSession("new-session", session);
     await sidebar.sessionMetaWrites;
-    expect(startControl.musePostures.at(-1)).toEqual({ ...original, mode: "agent" });
+    expect(startControl.musePostures.at(-1)).toEqual({ ...original, mode: "agent", trustWorkspaces: false });
     expect(sidebar.displayMode(session)).toBe("yolo");
     expect(session.planModeAvailable).toBe(false);
     expect(config.defaultMode).toBe("agent"); // replay never overwrites shared preference
     await sidebar.startSession("new-session", session);
-    expect(startControl.musePostures.at(-1)).toEqual(original);
+    expect(startControl.musePostures.at(-1)).toEqual({ ...original, trustWorkspaces: false });
   });
   it("keeps Muse's kept mode for the next start when it refuses full access", async () => {
     const sidebar = makeSidebar("/repo");

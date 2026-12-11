@@ -9,8 +9,9 @@ has no better per-mode descriptions. Native permission profiles have a
 separate MSP catalog. Muse has no Plan.
 
 The SDK dictionary is retained below, but Deny unmatched is temporarily not
-offered. macOS/Linux desktops offer Allow all, Prompt unmatched and On request; Windows
-and cloud offer Allow all and Prompt unmatched.
+offered. macOS/Linux desktops offer Allow all, Prompt unmatched and On request.
+Windows and cloud offer Allow all and Prompt unmatched. Each host offers
+Auto-review when the CLI advertises it.
 
 | Wire id | Muse approvalMode | Label | Description |
 |---|---|---|---|
@@ -38,8 +39,8 @@ Choose Auto-review in an empty chat or set it as the default in Settings →
 Providers → Muse Code. The empty-chat choice replaces the blank Muse session
 and carries its draft. The mode stays with that chat. AFK keeps the confirmed
 selection in the conversation's posture and verifies the native profile on
-resume. Cloud launches with `--disable-sandbox`. Its picker and Settings
-describe the reviewer without promising a shell network restriction.
+resume. Cloud and Windows launch with `--disable-sandbox`. Their picker and
+Settings describe the reviewer without promising a shell network restriction.
 `session/read` gives only the legacy On request mode for an unloaded
 Auto-review chat. AFK uses the saved Auto-review choice to allow the resume
 attempt and verifies the attached reviewer before processing replayed approvals.
@@ -49,13 +50,12 @@ profile. The live catalog offered Read only, Ask me, Auto-review, and
 Unrestricted. None could restore a launch override with sandboxed filesystem and
 enabled network. Selecting Auto-review turned that network setting off.
 `session/setApprovalMode` left the profile in place. A legacy-only resume read
-On request while the native profile remained Auto-review. A real-provider start
-on Windows refused the profile with `permission_profile_reviewer_unavailable`
-with or without `--disable-sandbox`, even though the catalog advertised it.
-AFK hides the mode and explains that Muse's reviewer does not run on Windows
-yet. The same account on macOS ran a harmless command and escalated a riskier
-one for human review with either launch flag. A Linux cloud probe confirmed
-that the reviewer attached with `--disable-sandbox`.
+On request while the native profile remained Auto-review. The compiled adapter
+confirmed the attached reviewer with the real provider on Windows and
+`--disable-sandbox`. A Linux cloud probe also confirmed reviewer attachment.
+The catalog can advertise the profile before a start succeeds. Muse can refuse
+it with `permission_profile_reviewer_unavailable` when the provider falls back
+to logged-out mode. AFK reports the refusal on every host.
 
 ## Deny unmatched hold — 2026-09-28
 
@@ -96,12 +96,15 @@ unless the owner selects another mode; there is no migration to reverse.
 The sandbox rules below apply to macOS/Linux desktops; Windows uses the host
 restriction described below.
 
-- Allow all starts serve with --disable-sandbox --trust-workspace.
-- Prompt unmatched uses the conversation's shell sandbox,
-  sandbox network and workspace trust preferences.
+- Allow all starts serve with --disable-sandbox.
+- Prompt unmatched uses the conversation's shell sandbox and sandbox network
+  preferences.
 - On request always starts with the shell sandbox enabled, even when the
-  host's Shell sandbox setting is off. Network and trust remain configured
-  preferences; this mode does not implicitly grant workspace trust.
+  host's Shell sandbox setting is off. Network remains a configured preference.
+- Workspace trust follows the current host setting on
+  every start and reopen. It defaults to on. With trust enabled Muse loads
+  the project's instructions, skills and hooks, and AFK passes its session
+  MCP servers if the CLI grants the capability. Hooks can run commands.
 - Sandbox and trust are launch flags. Live approval changes do not restart
   Muse or alter those flags. Session.museShellSandbox records the launch
   fact separately from the mutable SessionMetaOverride.musePosture.mode.
@@ -150,11 +153,10 @@ catalog MuseBackend instances pass `sandboxUnavailable: "cloud"` in GROK_MUSE_PO
 it is never inferred by the renderer or saved in the conversation's posture.
 The isolated cloud VM supplies the boundary. Every cloud Muse process uses
 --disable-sandbox and omits --sandbox-network. Prompt unmatched keeps its
-native prompts. Workspace trust is unchanged:
-Allow all forces it; the other modes use the saved preference.
+native prompts. Workspace trust uses the current host setting, which defaults to on.
 
-The cloud host advertises only Allow all and Prompt unmatched,
-with no disabled On request row. Direct requests for On request are also
+The cloud host advertises Allow all, Prompt unmatched and Auto-review when
+the CLI offers it. Direct requests for On request are
 refused. Session.museSandboxUnavailable and sessionModeMessage carry the same restriction
 through live messages and reconnect snapshots. macOS/Linux desktop mode advertisement,
 launch rules and sandbox guards retain their configured behavior.
@@ -189,9 +191,9 @@ cannot execute commands in that environment.
 undefined. That single host launch fact feeds `Session.museSandboxUnavailable`,
 `sessionModeMessage`, and conversation/catalog `MuseBackend` instances. Both
 restricted hosts launch with `--disable-sandbox` and without `--sandbox-network`,
-offer only Allow all and Prompt unmatched, and seed a remembered On request
-default as Prompt unmatched. Direct On request requests receive a host-specific
-reason. Allow all forces workspace trust; Prompt unmatched uses the saved setting.
+offer Allow all, Prompt unmatched and Auto-review when the CLI offers it, and
+seed a remembered On request default as Prompt unmatched. Direct On request
+requests receive a host-specific reason. Workspace trust uses the current setting.
 The host hides Shell sandbox and Sandbox network in both Windows Settings
 surfaces; Trust workspaces remains. The host restriction is never stored in the conversation's posture.
 
@@ -218,8 +220,8 @@ system. New values on setMode/modeChanged are **not inherently additive**.
   current modeId remains a string to tolerate a future host. Optional
   disabledModes carries per-process reasons.
 - chat.js offers only the ids advertised in modes. Muse names activate when
-  the native menu starts with yolo, agent: three choices on macOS/Linux desktops and
-  two on Windows/cloud. This existing order distinguishes the native menu from old
+  the native menu starts with yolo, agent, with On request on macOS/Linux desktops
+  and Auto-review wherever advertised. This order distinguishes the native menu from old
   hosts advertising agent/yolo, which retain Agent mode / Auto accept and their existing descriptions,
   including the museNativeModes capability's earlier wording. No modes frame
   retains the old hidden Muse button. Unknown current ids show Unknown mode;

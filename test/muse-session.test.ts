@@ -75,7 +75,7 @@ describe("Muse Auto-review profile", () => {
   function autoReview(sandboxUnavailable?: "windows" | "cloud") {
     vi.stubEnv("GROK_MUSE_POSTURE", JSON.stringify({ mode: "autoReview", shellSandbox: false, sandboxNetwork: "enabled", sandboxUnavailable }));
     const s = setup(["permissionProfile/list"]);
-    if (sandboxUnavailable !== "windows") s.connection.request.mockResolvedValueOnce({ profiles: [
+    s.connection.request.mockResolvedValueOnce({ profiles: [
       { profileId: ":auto-review", available: true, reviewerAuthority: "autoReview" },
     ] } as any);
     return s;
@@ -84,7 +84,7 @@ describe("Muse Auto-review profile", () => {
     const s = autoReview();
     await s.session.initialize();
     expect(s.session.capabilities().autoReview).toBe(true);
-    expect(s.spawn.mock.calls[0][0].args).toEqual(["serve"]);
+    expect(s.spawn.mock.calls[0][0].args).toEqual(["serve", "--trust-workspace"]);
     s.command.mockResolvedValueOnce({ session: { sessionId: "session", ...nativeProfile } });
     const result = await s.session.newSession("/workspace", []);
     expect(s.command).toHaveBeenCalledWith("session/start", { workspaceRoot: "/workspace", permissionProfile: ":auto-review" });
@@ -109,36 +109,24 @@ describe("Muse Auto-review profile", () => {
     await expect(changed.session.loadSession("session", "/workspace", [])).rejects.toThrow("did not restore");
     expect(changed.fatal).toHaveBeenCalled();
   });
-  it("uses Prompt unmatched for a new Windows chat and refuses an Auto-review resume before attaching", async () => {
-    const fresh = autoReview("windows");
-    await fresh.session.initialize();
-    expect(fresh.session.capabilities().autoReview).toBe(false);
-    expect(fresh.connection.request).not.toHaveBeenCalledWith("permissionProfile/list", {});
-    expect(fresh.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox"]);
-    await expect(fresh.session.newSession("/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "agent" } });
-    expect(fresh.command).toHaveBeenCalledWith("session/start", { workspaceRoot: "/workspace", approvalMode: "promptUnmatched" });
-    const loaded = autoReview("windows");
-    await loaded.session.initialize();
-    await expect(loaded.session.loadSession("session", "/workspace", [])).rejects.toThrow("cannot reopen");
-    expect(loaded.command).not.toHaveBeenCalled();
-  });
-  const cloudProfile = {
+  const unsandboxedProfile = {
     ...nativeProfile,
     permissionState: { ...nativeProfile.permissionState, axes: { filesystem: "unrestricted", network: "enabled" } },
   };
-  it("starts and restores locked Auto-review on cloud with the sandbox disabled", async () => {
-    const fresh = autoReview("cloud");
+  it.each(["cloud", "windows"] as const)("starts and restores locked Auto-review on %s with the sandbox disabled", async host => {
+    const fresh = autoReview(host);
     await fresh.session.initialize();
     expect(fresh.session.capabilities().autoReview).toBe(true);
-    expect(fresh.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox"]);
-    fresh.command.mockResolvedValueOnce({ session: { sessionId: "session", ...cloudProfile } });
+    expect(fresh.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox", "--trust-workspace"]);
+    expect(fresh.connection.request).toHaveBeenCalledWith("permissionProfile/list", {});
+    fresh.command.mockResolvedValueOnce({ session: { sessionId: "session", ...unsandboxedProfile } });
     await expect(fresh.session.newSession("/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "autoReview" } });
     expect(fresh.command).toHaveBeenCalledWith("session/start", { workspaceRoot: "/workspace", permissionProfile: ":auto-review" });
     await expect(fresh.session.setMode("session", "agent")).rejects.toThrow("Start a new chat");
 
-    const reopened = autoReview("cloud");
+    const reopened = autoReview(host);
     await reopened.session.initialize();
-    reopened.command.mockResolvedValueOnce({ session: { sessionId: "session", workspaceRoot: "/workspace", ...cloudProfile },
+    reopened.command.mockResolvedValueOnce({ session: { sessionId: "session", workspaceRoot: "/workspace", ...unsandboxedProfile },
       history: { mode: "inline", items: [] } });
     await expect(reopened.session.loadSession("session", "/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "autoReview" } });
     expect(reopened.connection.request).not.toHaveBeenCalledWith("session/read", { sessionId: "session" });
@@ -147,8 +135,8 @@ describe("Muse Auto-review profile", () => {
   it("still requires a confirmed profile and attached reviewer on cloud", async () => {
     const fresh = autoReview("cloud");
     await fresh.session.initialize();
-    fresh.command.mockResolvedValueOnce({ session: { sessionId: "session", ...cloudProfile,
-      permissionState: { ...cloudProfile.permissionState, reviewerAttached: false } } });
+    fresh.command.mockResolvedValueOnce({ session: { sessionId: "session", ...unsandboxedProfile,
+      permissionState: { ...unsandboxedProfile.permissionState, reviewerAttached: false } } });
     await expect(fresh.session.newSession("/workspace", [])).rejects.toThrow("did not confirm");
     expect(fresh.fatal).toHaveBeenCalled();
 
@@ -169,8 +157,8 @@ describe("Muse Auto-review profile", () => {
     await expect(s.session.setMode("session", "autoReview")).rejects.toThrow("Start a new chat");
     expect(s.command).toHaveBeenCalledTimes(1);
   });
-  it("reports a refused reviewer without publishing an Auto-review session", async () => {
-    const s = autoReview();
+  it.each([undefined, "windows", "cloud"] as const)("reports a refused reviewer without publishing a session on %s", async host => {
+    const s = autoReview(host);
     await s.session.initialize();
     s.command.mockRejectedValueOnce(new MspError({ code: -32030, message: "reviewer unavailable",
       data: { kind: "commandRejected", reason: "permission_profile_reviewer_unavailable" } }));
@@ -197,16 +185,19 @@ describe("Muse session connectors", () => {
     afkpilot: { transport: "stdio", mode: "optional", command: "node", args: ["agent-mcp.js"], env: { AFKPILOT_MCP_TOKEN_FILE: "/test/token" } },
   } };
 
-  it.each([true, false])("only sends MCP config when granted, including on reopen (%s)", async granted => {
+  it.each([[undefined, true], [true, true], [true, false], [false, true], [false, false]] as const)(
+    "starts and reopens with trust=%s and the sessionMcp grant=%s", async (trusted, granted) => {
+    vi.stubEnv("GROK_MUSE_POSTURE", JSON.stringify({ mode: "agent", trustWorkspaces: trusted }));
     const make = () => setup([], granted ? ["sessionMcp"] : []);
     const fresh = make();
     await fresh.session.initialize();
+    expect(fresh.spawn.mock.calls[0][0].args).toEqual(trusted !== false ? ["serve", "--trust-workspace"] : ["serve"]);
     expect(fresh.handshake.initialize).toHaveBeenCalledWith(expect.objectContaining({
       capabilities: { requestedCapabilities: ["sessionMcp"], experimentalApi: false, userInputDialogs: false },
     }));
     await expect(fresh.session.newSession("/workspace", servers)).resolves.toMatchObject({ sessionId: "session" });
     expect(fresh.command).toHaveBeenCalledWith("session/start", {
-      workspaceRoot: "/workspace", approvalMode: "promptUnmatched", ...(granted ? { config } : {}),
+      workspaceRoot: "/workspace", approvalMode: "promptUnmatched", ...(trusted !== false && granted ? { config } : {}),
     });
 
     const reopened = make();
@@ -215,7 +206,7 @@ describe("Muse session connectors", () => {
       approvalMode: { mode: "promptUnmatched" } }, history: { mode: "inline", items: [] } });
     await reopened.session.loadSession("session", "/workspace", servers);
     expect(reopened.command).toHaveBeenCalledWith("session/resume", {
-      sessionId: "session", history: "inline", ...(granted ? { config } : {}),
+      sessionId: "session", history: "inline", ...(trusted !== false && granted ? { config } : {}),
     });
   });
 
@@ -730,7 +721,7 @@ describe("Muse native modes", () => {
       vi.stubEnv("GROK_MUSE_POSTURE", spec.env.GROK_MUSE_POSTURE!);
       await s.session.initialize();
       expect(s.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox",
-        ...(mode === "yolo" || trustWorkspaces ? ["--trust-workspace"] : [])]);
+        ...(trustWorkspaces ? ["--trust-workspace"] : [])]);
       const result = await s.session.newSession("/workspace", []);
       expect(result.modes?.currentModeId).toBe(mode === "yolo" ? "yolo" : "agent");
       expect(result.modes?.availableModes.map(m => m.id)).toEqual(["yolo", "agent"]);
@@ -809,7 +800,7 @@ describe("Muse native modes", () => {
     expect(JSON.parse(spec.env.GROK_MUSE_POSTURE!)).toMatchObject({ mode, shellSandbox: false, sandboxUnavailable: "cloud" });
     vi.stubEnv("GROK_MUSE_POSTURE", spec.env.GROK_MUSE_POSTURE!);
     await s.session.initialize();
-    expect(s.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox", ...(mode === "yolo" ? ["--trust-workspace"] : [])]);
+    expect(s.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox"]);
     const result = await s.session.newSession("/workspace", []);
     expect(s.command).toHaveBeenCalledWith("session/start", { workspaceRoot: "/workspace", approvalMode });
     expect(result.modes?.currentModeId).toBe(mode === "denyUnmatched" ? "agent" : mode);
@@ -922,16 +913,17 @@ describe("Muse native modes", () => {
   });
 
   it.each([
-    [{ mode: "agent" }, ["serve"], "promptUnmatched"],
-    [{ mode: "agent", shellSandbox: false }, ["serve", "--disable-sandbox"], "promptUnmatched"],
+    [{ mode: "agent" }, ["serve", "--trust-workspace"], "promptUnmatched"],
+    [{ mode: "agent", shellSandbox: false }, ["serve", "--disable-sandbox", "--trust-workspace"], "promptUnmatched"],
     [{ mode: "agent", sandboxNetwork: "restricted", trustWorkspaces: true }, ["serve", "--sandbox-network", "restricted", "--trust-workspace"], "promptUnmatched"],
-    [{ mode: "agent", sandboxNetwork: "enabled" }, ["serve", "--sandbox-network", "enabled"], "promptUnmatched"],
+    [{ mode: "agent", sandboxNetwork: "enabled" }, ["serve", "--sandbox-network", "enabled", "--trust-workspace"], "promptUnmatched"],
     [{ mode: "agent", sandboxNetwork: "proxy-only", trustWorkspaces: false }, ["serve"], "promptUnmatched"],
-    [{ mode: "yolo", shellSandbox: true, trustWorkspaces: false }, ["serve", "--disable-sandbox", "--trust-workspace"], "allowAll"],
-    [{ mode: "onRequest", shellSandbox: false }, ["serve"], "onRequest"],
-    [{ mode: "onRequest", shellSandbox: true, sandboxNetwork: "restricted" }, ["serve", "--sandbox-network", "restricted"], "onRequest"],
-    [{ mode: "denyUnmatched", shellSandbox: true }, ["serve"], "promptUnmatched"],
-    [{ mode: "denyUnmatched", shellSandbox: false }, ["serve", "--disable-sandbox"], "promptUnmatched"],
+    [{ mode: "yolo", shellSandbox: true, trustWorkspaces: false }, ["serve", "--disable-sandbox"], "allowAll"],
+    [{ mode: "yolo", shellSandbox: true }, ["serve", "--disable-sandbox", "--trust-workspace"], "allowAll"],
+    [{ mode: "onRequest", shellSandbox: false }, ["serve", "--trust-workspace"], "onRequest"],
+    [{ mode: "onRequest", shellSandbox: true, sandboxNetwork: "restricted" }, ["serve", "--sandbox-network", "restricted", "--trust-workspace"], "onRequest"],
+    [{ mode: "denyUnmatched", shellSandbox: true }, ["serve", "--trust-workspace"], "promptUnmatched"],
+    [{ mode: "denyUnmatched", shellSandbox: false }, ["serve", "--disable-sandbox", "--trust-workspace"], "promptUnmatched"],
   ])("spawns %j and starts in %s", async (posture, args, approvalMode) => {
     for (const platform of ["win32", "linux"] as const) {
       const s = setup();
@@ -1329,7 +1321,7 @@ describe("Muse CLI spawn", () => {
     expect(s.spawn).toHaveBeenCalledOnce();
     const { command, args } = s.spawn.mock.calls[0][0];
     expect({ command, args }).toEqual({
-      command: comspec, args: ["/d", "/c", executable, "serve"],
+      command: comspec, args: ["/d", "/c", executable, "serve", "--trust-workspace"],
     });
   });
 
@@ -1344,7 +1336,7 @@ describe("Muse CLI spawn", () => {
     expect(s.spawn).toHaveBeenCalledOnce();
     const { command, args } = s.spawn.mock.calls[0][0];
     expect({ command, args }).toEqual({
-      command: "cmd.exe", args: ["/d", "/c", executable, "serve"],
+      command: "cmd.exe", args: ["/d", "/c", executable, "serve", "--trust-workspace"],
     });
   });
 
@@ -1361,7 +1353,7 @@ describe("Muse CLI spawn", () => {
     expect(s.spawn).toHaveBeenCalledOnce();
     const { command, args } = s.spawn.mock.calls[0][0];
     expect({ command, args }).toEqual({
-      command: executable, args: ["serve"],
+      command: executable, args: ["serve", "--trust-workspace"],
     });
   });
 });

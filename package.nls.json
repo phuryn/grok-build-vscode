@@ -36,7 +36,7 @@
   "configuration.grok.museCliPath.description": "Path to the installed Muse Code CLI on macOS or Linux. Leave empty to discover muse on PATH.",
   "configuration.grok.museShellSandbox.description": "Use Muse Code's shell sandbox for new conversations in Prompt unmatched. On request always uses it; Allow all disables it. On request is unavailable in a running process without the sandbox.",
   "configuration.grok.museSandboxNetwork.description": "Muse Code sandbox network access for new conversations in Prompt unmatched or On request.",
-  "configuration.grok.museTrustWorkspaces.description": "Trust workspaces for new Muse Code conversations in Prompt unmatched or On request. Allow all always trusts the workspace. A trusted workspace also runs the repository's hooks.",
+  "configuration.grok.museTrustWorkspaces.description": "With trust on, Muse loads the project's instructions, skills, and hooks and can use your connectors. Hooks can run commands. Applies when a Muse chat starts or reopens.",
   "configuration.grok.claudeCliPath.description": "Path to the Anthropic Claude Code CLI (`claude`). Empty = auto-discover on PATH, then well-known user-bin locations. Authentication stays in Anthropic's own CLI.",
   "configuration.grok.askToAddProjects.description": "The first time you send a message in a conversation whose folder is not one of your projects, offer to add it to Projects. Turn off to stop asking; \"Never for this folder\" stops it for one folder.",
   "configuration.grok.defaultModel.description": "Model ID to use on new sessions. Empty = CLI default. If a non-empty value isn't available for the session's agent, it's replaced with the model the CLI falls back to (no prompt).",

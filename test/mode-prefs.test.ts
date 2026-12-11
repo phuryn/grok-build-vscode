@@ -4,7 +4,7 @@ import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 
 describe("remembered mode preference (#25)", () => {
-  const defaults = { shellSandbox: true, sandboxNetwork: "proxy-only" as const, trustWorkspaces: false };
+  const defaults = { shellSandbox: true, sandboxNetwork: "proxy-only" as const, trustWorkspaces: true };
   for (const cohort of ["new", "existing"] as const) {
     for (const provider of ["grok", "codex", "claude", "muse", "agy"]) {
       it.each([undefined, "", "agent", "yolo", "auto"])(`${cohort} ${provider} resolves remembered %s for new sessions and resumes`, remembered => {
@@ -77,24 +77,23 @@ describe("remembered mode preference (#25)", () => {
     const saved = { ...defaults, mode: "onRequest" as const };
     expect(musePosture("agent", true, saved, defaults, "cloud")).toEqual(saved);
   });
-  it("uses the remembered Auto-review default on cloud and falls back on Windows", () => {
-    const cloud = musePosture("autoReview", false, undefined, defaults, "cloud");
-    expect(cloud.mode).toBe("autoReview");
-    expect(museShellSandboxEnabled(cloud, true)).toBe(false);
-    expect(musePosture("agent", true, cloud, defaults, "cloud")).toEqual(cloud);
-    expect(musePosture("autoReview", false, undefined, defaults, "windows").mode).toBe("agent");
+  it.each(["cloud", "windows"] as const)("uses the remembered Auto-review default on %s", host => {
+    const posture = musePosture("autoReview", false, undefined, defaults, host);
+    expect(posture.mode).toBe("autoReview");
+    expect(museShellSandboxEnabled(posture, true)).toBe(false);
+    expect(musePosture("agent", true, posture, defaults, host)).toEqual(posture);
   });
   it("seeds new Muse sessions from the shared mode and Agent settings", () => {
     expect(musePosture("yolo", false, undefined, defaults)).toEqual({ ...defaults, mode: "yolo" });
-    const configured = { ...defaults, shellSandbox: false, trustWorkspaces: true };
+    const configured = { ...defaults, shellSandbox: false, trustWorkspaces: false };
     expect(musePosture("agent", false, undefined, configured)).toEqual({ ...configured, mode: "agent" });
   });
 
-  it("reopens with the conversation's posture, unaffected by defaults changed elsewhere", () => {
-    const saved = { ...defaults, mode: "yolo" as const };
-    expect(musePosture("agent", true, saved, { ...defaults, trustWorkspaces: true })).toEqual(saved);
-    expect(musePosture("yolo", true, { ...saved, mode: "agent" }, defaults).mode).toBe("agent");
-    expect(musePosture("yolo", true, undefined, { ...defaults, trustWorkspaces: true })).toEqual({ ...defaults, mode: "agent" });
+  it.each([true, false])("refreshes trust on reopen (%s) and keeps the conversation's saved mode and sandbox", trustWorkspaces => {
+    const saved = { shellSandbox: false, sandboxNetwork: "restricted" as const, mode: "agent" as const, trustWorkspaces: !trustWorkspaces };
+    const settings = { ...defaults, trustWorkspaces };
+    expect(musePosture("yolo", true, saved, settings)).toEqual({ ...saved, trustWorkspaces });
+    expect(musePosture("yolo", true, undefined, settings)).toEqual({ ...settings, mode: "agent" });
   });
 
   it("leaves all Muse approvals to its native mode, including before replay", () => {
