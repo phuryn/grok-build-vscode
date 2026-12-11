@@ -157,7 +157,7 @@ Each spoken reply costs an extra billed SpaceXAI API call and adds network delay
 
 ## MCP connector credentials
 
-Settings → Connectors on this computer. OAuth apps open a browser; those tokens stay in `~/.mcp-auth` (`mcp-remote`), never in this extension's store. GitHub uses a personal access token you paste here. That token is stored in the platform secret store (VS Code Secret Storage; on the desktop app, OS-encrypted `HostSecrets`) and is passed to `mcp-remote` through an environment variable, not the process command line. It is not written to `~/.grok/client-state/`, not shadowed into VS Code `globalState`, and never sent to AFK Pilot or a phone. A remote client can see that GitHub is connected and cannot set, read, or clear the token.
+Settings → Connectors on this computer. OAuth apps open a browser; those tokens stay in `~/.mcp-auth` (`mcp-remote`), never in this extension's store. GitHub uses a personal access token you paste here. That token is stored in the platform secret store (VS Code Secret Storage; on the desktop app, OS-encrypted `HostSecrets`) and reaches `mcp-remote` without appearing on the process command line: through an environment variable, or for Antigravity and Muse Code through a private temporary file that the proxy's preload reads. It is not written to `~/.grok/client-state/`, not shadowed into VS Code `globalState`, and never sent to AFK Pilot or a phone. A remote client can see that GitHub is connected and cannot set, read, or clear the token.
 
 ## Remote Control (AFK Pilot)
 

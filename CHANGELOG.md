@@ -9,13 +9,13 @@
 
 ### Changed
 
-- **Muse Code trusts the workspace by default**, so it loads the project's instructions, skills and hooks and can use your connectors. Turn it off under **Settings → Providers → Muse Code (Meta) settings**.
+- **Muse Code trusts the workspace by default**, so it loads the project's instructions, skills and hooks and can use your connectors. Turn it off under **Settings → Providers → Muse Code (Meta) settings** on the computer that runs Muse.
 - **First-chat setup recommends Coding with Summary detail.** On a new install, pick a purpose before your first message. Your text stays in the composer until you do, and new chats keep asking until you choose. Existing installs can still skip it.
 - **Anonymous usage events for the chat rail and first-chat setup**: opening or starting a chat from the rail, by view, and whether setup was shown, chosen or skipped, with the choice. No chat titles, paths or search text. The full list is in [docs/privacy.md](docs/privacy.md), and **Settings** turns telemetry off.
 
 ### Fixed
 
-- **Deleting a Grok Build 2.x chat while it was replying** left a blank chat holding the deleted chat's text under a "session restarted" banner. AFK Pilot now stops the reply first, and the desk and every linked phone or browser on that chat move to a fresh empty one. If the delete fails, the chat stays listed and stopped, with one plain error.
+- **Deleting a Grok Build 2.x chat while it was replying** left a blank chat holding the deleted chat's text under a "session restarted" banner. AFK Pilot now stops the reply first. The main chat and every linked phone or browser showing it move to a fresh empty chat, and an editor tab or split pane showing it closes. If the delete fails, the chat stays listed and stopped, with one plain error.
 
 ## 4.17.33 — 2026-12-10
 

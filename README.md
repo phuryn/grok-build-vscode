@@ -160,14 +160,14 @@ _Click an agent to expand._
   - **macOS / Linux:** `curl -fsSL https://dev.meta.ai/install.sh | bash` installs to `~/.local/bin/muse`.
 - **Meta's approval modes.** **Allow all** (no prompts), **Prompt unmatched** (asks when no rule matches) and **On request** (sandboxed tools; asks only for explicit permission requests; macOS and Linux desktops only). A new install starts in Allow all, and Muse remembers its own last mode.
   - **Auto-review** uses Muse to review eligible actions and asks you about the rest. Choose it before the first message when Muse offers it. Shell network access is off when Muse's shell sandbox is enabled.
-  - Allow all starts with the shell sandbox off. On macOS and Linux desktops the other modes use the sandbox and network settings under **Settings → Providers → Muse Code (Meta) settings**, and On request always starts the sandbox. In a process already running without a sandbox, On request is disabled with an explanation.
+  - Allow all starts with the shell sandbox off. On macOS and Linux desktops Prompt unmatched and On request use the sandbox and network settings under **Settings → Providers → Muse Code (Meta) settings**, and On request always starts the sandbox. In a process already running without a sandbox, On request is disabled with an explanation.
   - **Windows** runs Muse with its shell sandbox off in every mode. On request is hidden, and an On request conversation reopens in Prompt unmatched with an explanation.
   - **Cloud machines** use the isolated machine as the sandbox: Muse's shell sandbox is off in every mode, Prompt unmatched keeps its approval rules, and On request is not offered. An On request conversation cannot open there.
   - Auto-review stays with its chat. Set the default for new chats in Settings → Providers → Muse Code. Other approval switches apply from the next action. Sandbox and trust are set when a Muse process starts. Deny unmatched is hidden for now because it delays every turn. Conversations and defaults saved in it use Prompt unmatched.
 - **Workflows.** A running workflow shows a card with a dot per agent and **Stop**, which ends that workflow and lets the main turn carry on. Muse delegates through workflows or its own subagents; each subagent gets a card (see Subagents below).
 - **Usage meter** after each turn, and compaction at your token limit.
 - **Steer, `/compact`, your skills in the slash menu, forks and editing an earlier prompt** need a Muse Code CLI that offers them.
-- **Trust workspaces** is on by default, so Muse loads the project's instructions, skills and hooks (which can run commands) and can use your connectors. Turn it off under **Settings → Providers → Muse Code (Meta) settings**.
+- **Trust workspaces** is on by default, so Muse loads the project's instructions, skills and hooks (which can run commands) and can use your connectors. Turn it off under **Settings → Providers → Muse Code (Meta) settings** on the computer that runs Muse; a linked phone or browser does not show this switch.
 - **Connectors and agent messaging.** Both require workspace trust and session MCP support in Muse Code 1.4.25 or later.
 
 </details>

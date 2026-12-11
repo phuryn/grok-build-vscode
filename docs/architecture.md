@@ -1189,12 +1189,13 @@ block that can be edited or removed.
 If the owning grok process exits, the host clears its pending queue and dispatch state;
 queued text is not restored to the composer.
 
-Destructive history actions follow the same ownership boundary. The desk or a
-linked tab can delete the conversation it is showing, including a conversation
+Destructive history actions follow the same ownership boundary. For Grok, Codex
+and Claude, the desk or a full-control linked tab can delete the conversation it is showing, including a conversation
 shared by the two. A conversation held only by another view is protected, and
 Clear all preserves all held conversations. When a unified Grok conversation
-is replying, Delete stops its writer and clears the viewing chats into fresh
-sessions before the CLI delete finishes. A failed delete leaves the stopped
+is replying, Delete stops its writer, closes an editor chat or desktop split pane
+showing it, and moves the main view and linked tabs showing it to fresh sessions
+before the CLI delete finishes. A failed delete leaves the stopped
 conversation in history and reports the failure once to the requester.
 Cold `session/load` also reserves its Grok session id synchronously, before ACP can clear
 and later repopulate `Session.activeSessionId`; local/remote resume, delete, and Clear all
