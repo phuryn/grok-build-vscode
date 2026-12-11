@@ -75,7 +75,7 @@ describe("Muse Auto-review profile", () => {
   function autoReview(sandboxUnavailable?: "windows" | "cloud") {
     vi.stubEnv("GROK_MUSE_POSTURE", JSON.stringify({ mode: "autoReview", shellSandbox: false, sandboxNetwork: "enabled", sandboxUnavailable }));
     const s = setup(["permissionProfile/list"]);
-    s.connection.request.mockResolvedValueOnce({ profiles: [
+    if (sandboxUnavailable !== "windows") s.connection.request.mockResolvedValueOnce({ profiles: [
       { profileId: ":auto-review", available: true, reviewerAuthority: "autoReview" },
     ] } as any);
     return s;
@@ -109,16 +109,56 @@ describe("Muse Auto-review profile", () => {
     await expect(changed.session.loadSession("session", "/workspace", [])).rejects.toThrow("did not restore");
     expect(changed.fatal).toHaveBeenCalled();
   });
-  it.each(["windows", "cloud"] as const)("uses Prompt unmatched for a new %s chat and refuses an Auto-review resume before attaching", async platform => {
-    const fresh = autoReview(platform);
+  it("uses Prompt unmatched for a new Windows chat and refuses an Auto-review resume before attaching", async () => {
+    const fresh = autoReview("windows");
     await fresh.session.initialize();
+    expect(fresh.session.capabilities().autoReview).toBe(false);
+    expect(fresh.connection.request).not.toHaveBeenCalledWith("permissionProfile/list", {});
     expect(fresh.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox"]);
     await expect(fresh.session.newSession("/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "agent" } });
     expect(fresh.command).toHaveBeenCalledWith("session/start", { workspaceRoot: "/workspace", approvalMode: "promptUnmatched" });
-    const loaded = autoReview(platform);
+    const loaded = autoReview("windows");
     await loaded.session.initialize();
     await expect(loaded.session.loadSession("session", "/workspace", [])).rejects.toThrow("cannot reopen");
     expect(loaded.command).not.toHaveBeenCalled();
+  });
+  const cloudProfile = {
+    ...nativeProfile,
+    permissionState: { ...nativeProfile.permissionState, axes: { filesystem: "unrestricted", network: "enabled" } },
+  };
+  it("starts and restores locked Auto-review on cloud with the sandbox disabled", async () => {
+    const fresh = autoReview("cloud");
+    await fresh.session.initialize();
+    expect(fresh.session.capabilities().autoReview).toBe(true);
+    expect(fresh.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox"]);
+    fresh.command.mockResolvedValueOnce({ session: { sessionId: "session", ...cloudProfile } });
+    await expect(fresh.session.newSession("/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "autoReview" } });
+    expect(fresh.command).toHaveBeenCalledWith("session/start", { workspaceRoot: "/workspace", permissionProfile: ":auto-review" });
+    await expect(fresh.session.setMode("session", "agent")).rejects.toThrow("Start a new chat");
+
+    const reopened = autoReview("cloud");
+    await reopened.session.initialize();
+    reopened.command.mockResolvedValueOnce({ session: { sessionId: "session", workspaceRoot: "/workspace", ...cloudProfile },
+      history: { mode: "inline", items: [] } });
+    await expect(reopened.session.loadSession("session", "/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "autoReview" } });
+    expect(reopened.connection.request).not.toHaveBeenCalledWith("session/read", { sessionId: "session" });
+    expect(reopened.command).toHaveBeenCalledWith("session/resume", { sessionId: "session", history: "inline" });
+  });
+  it("still requires a confirmed profile and attached reviewer on cloud", async () => {
+    const fresh = autoReview("cloud");
+    await fresh.session.initialize();
+    fresh.command.mockResolvedValueOnce({ session: { sessionId: "session", ...cloudProfile,
+      permissionState: { ...cloudProfile.permissionState, reviewerAttached: false } } });
+    await expect(fresh.session.newSession("/workspace", [])).rejects.toThrow("did not confirm");
+    expect(fresh.fatal).toHaveBeenCalled();
+
+    const changed = autoReview("cloud");
+    await changed.session.initialize();
+    changed.command.mockResolvedValueOnce({ session: { sessionId: "session", workspaceRoot: "/workspace",
+      approvalMode: { mode: "onRequest" } }, pendingRequests: [{ kind: "approval" }] });
+    await expect(changed.session.loadSession("session", "/workspace", [])).rejects.toThrow("did not restore");
+    expect(changed.connection.request).not.toHaveBeenCalledWith("approval/listPending", { sessionId: "session" });
+    expect(changed.client.notify).not.toHaveBeenCalled();
   });
   it("falls back to the legacy start when the profile API is absent and refuses a live selection", async () => {
     vi.stubEnv("GROK_MUSE_POSTURE", JSON.stringify({ mode: "autoReview" }));
@@ -177,6 +217,26 @@ describe("Muse session connectors", () => {
     expect(reopened.command).toHaveBeenCalledWith("session/resume", {
       sessionId: "session", history: "inline", ...(granted ? { config } : {}),
     });
+  });
+
+  it.each([
+    [true, true, true, true],
+    [true, true, false, false],
+    [true, false, true, false],
+    [false, true, true, false],
+  ])("advertises messaging only with trust=%s, session MCP=%s and the AFK server=%s", async (trusted, granted, afkServer, expected) => {
+    vi.stubEnv("GROK_MUSE_POSTURE", JSON.stringify({ mode: "agent", trustWorkspaces: trusted }));
+    const selected = afkServer ? servers : [servers[0]];
+    const metadata = (result: { _meta?: { museAgentMessaging?: true } }) => result._meta?.museAgentMessaging;
+    const fresh = setup([], granted ? ["sessionMcp"] : []);
+    await fresh.session.initialize();
+    expect(metadata(await fresh.session.newSession("/workspace", selected))).toBe(expected ? true : undefined);
+
+    const reopened = setup([], granted ? ["sessionMcp"] : []);
+    await reopened.session.initialize();
+    reopened.command.mockResolvedValueOnce({ session: { sessionId: "session", workspaceRoot: "/workspace",
+      approvalMode: { mode: "promptUnmatched" } }, history: { mode: "inline", items: [] } });
+    expect(metadata(await reopened.session.loadSession("session", "/workspace", selected))).toBe(expected ? true : undefined);
   });
 });
 

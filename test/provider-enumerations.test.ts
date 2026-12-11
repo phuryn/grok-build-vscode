@@ -51,6 +51,7 @@ describe("provider registration across surfaces", () => {
     expect(host.locatedProviders().deepseek).toBe(true);
     expect(host.providerStateMessage().providers.map((p: any) => p.id)).toContain("deepseek");
     experimental = true;
+    const advertised = host.providerStateMessage().providers;
     for (const id of INTERNAL_PROVIDERS) {
       expect(isInternalProvider(id)).toBe(true);
       expect(sanitizeSessionStartProps({ provider: id }).provider).toBe(id);
@@ -61,8 +62,10 @@ describe("provider registration across surfaces", () => {
       } else {
         expect(providerSupports(id, "compact")).toBe(supportsCompaction(id));
       }
-      expect(providerSupports(id, "clientMcp")).toBe(supportsClientMcpServers(id));
-      expect(providerSupports(id, "agentMessaging")).toBe(supportsAgentMessagingMcp(id));
+      expect(providerSupports(id, "clientMcp", advertised.find((p: any) => p.id === id))).toBe(supportsClientMcpServers(id));
+      expect(providerSupports(id, "agentMessaging", { museAgentMessaging: true })).toBe(supportsAgentMessagingMcp(id));
+      if (id === "agy" || id === "muse") expect(providerSupports(id, "clientMcp")).toBe(false);
+      if (id === "muse") expect(providerSupports(id, "agentMessaging")).toBe(false);
       expect(providerSupports(id, "deleteHistory")).toBe(supportsHistoryDeletion(id));
       expect(!!host.createProviderBackend(id)).toBe(usesAdapterHistory(id));
       expect(!!host.adapterHistory(id)).toBe(usesAdapterHistory(id));

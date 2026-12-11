@@ -31,12 +31,7 @@ export function resolvedDefaultMode(provider: string, remembered: string | undef
 export const MUSE_ON_REQUEST_UNAVAILABLE = "On request requires the shell sandbox. Switch to Prompt unmatched, enable Shell sandbox in Settings → Providers → Muse Code, then start a new conversation.";
 export const MUSE_AUTO_REVIEW_LOCKED = "Start a new chat to change approval mode.";
 export const MUSE_AUTO_REVIEW_NEW_CHAT = "Choose Auto-review before sending the first message in a new chat.";
-
-export function museAutoReviewUnavailable(reason: Exclude<MuseSandboxUnavailable, undefined>): string {
-  return reason === "cloud"
-    ? "Muse Auto-review needs the shell sandbox, which is unavailable on cloud machines."
-    : "Muse Auto-review needs the shell sandbox, which is unavailable on Windows.";
-}
+export const MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE = "Muse's automated reviewer does not run on Windows yet.";
 
 export function isMuseModeId(value: unknown): value is MuseModeId {
   return value === "agent" || value === "yolo" || value === "onRequest" || value === "denyUnmatched" || value === "autoReview";
@@ -89,16 +84,19 @@ export function museShellSandboxEnabled(posture: MusePosture, sandboxUnavailable
 }
 
 export function musePosture(defaultMode: string | undefined, isResume: boolean,
-  saved: MusePosture | undefined, settings: MuseSettings, sandboxUnavailable = false): MusePosture {
+  saved: MusePosture | undefined, settings: MuseSettings, sandboxUnavailable?: MuseSandboxUnavailable): MusePosture {
   // Unknown/terminal-created histories start conservatively until Muse replays.
   if (isResume) return saved ? { ...saved, mode: saved.autoReview ? "autoReview" : saved.mode === "denyUnmatched" ? "agent" : saved.mode }
     : { mode: "agent", shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces: false };
   return { ...settings, mode: isMuseDefaultMode(defaultMode)
-    && !(sandboxUnavailable && (defaultMode === "onRequest" || defaultMode === "autoReview")) ? defaultMode : "agent" };
+    && !(sandboxUnavailable && defaultMode === "onRequest")
+    && !(sandboxUnavailable === "windows" && defaultMode === "autoReview") ? defaultMode : "agent" };
 }
 
 export function museDefaultModes(sandboxUnavailable: boolean, autoReview: boolean): MuseDefaultMode[] {
-  return sandboxUnavailable ? ["yolo", "agent"] : ["yolo", "agent", "onRequest", ...(autoReview ? ["autoReview" as const] : [])];
+  const modes: MuseDefaultMode[] = sandboxUnavailable ? ["yolo", "agent"] : ["yolo", "agent", "onRequest"];
+  if (autoReview) modes.push("autoReview");
+  return modes;
 }
 
 export function usesClientAutoAccept(provider: string): boolean {

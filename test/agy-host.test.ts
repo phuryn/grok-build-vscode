@@ -168,7 +168,7 @@ describe("Antigravity in providerState", () => {
     const sidebar = host({ connected: true });
     sidebar.agyCliVersion = { binary: FAKE, version: "1.5.8" };
     sidebar.providerNeedsLogin = { agy: true };
-    expect(row(sidebar)).toEqual({ id: "agy", connected: true, keepsCliSignIn: true, cliVersion: "1.5.8", needsLogin: true, signInMethod: "google", remoteSetup: true, googleSignIn: true, agyCli: { installed: true, version: "1.5.8" } });
+    expect(row(sidebar)).toEqual({ id: "agy", connected: true, keepsCliSignIn: true, clientMcp: true, cliVersion: "1.5.8", needsLogin: true, signInMethod: "google", remoteSetup: true, googleSignIn: true, agyCli: { installed: true, version: "1.5.8" } });
   });
 
   it("names the way it is signed in and what is stored, never the key", async () => {

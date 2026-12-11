@@ -706,6 +706,8 @@
     offeredModes: null,
     disabledModes: {},
     modeNote: "",
+    autoReviewUnsandboxed: false,
+    museAgentMessaging: false,
     effort: "",
     cwd: "",
     contextWindow: 200000,
@@ -1622,6 +1624,7 @@
   }
 
   function modeDescription(id) {
+    if (id === "autoReview" && state.autoReviewUnsandboxed) return l10n("Muse reviews eligible actions and asks about the rest.");
     if (offersMuseModes() && Object.hasOwn(MUSE_MODE_META, id)) return MUSE_MODE_META[id].description;
     const name = providerDisplayName(state.activeProvider);
     if (id === "acceptEdits") return l10n("{0} edits files without asking; other actions follow its approval rules", name);
@@ -6053,6 +6056,7 @@
     if (!modelBaseline) modelBaseline = {
       modelId: state.currentModelId, provider: state.activeProvider,
       modeId: state.currentModeId, modes: state.offeredModes, disabledModes: state.disabledModes, modeNote: state.modeNote,
+      autoReviewUnsandboxed: state.autoReviewUnsandboxed,
     };
     state.currentModelId = m.modelId;
     if (provider !== state.activeProvider) {
@@ -6071,6 +6075,7 @@
       state.disabledModes = original ? modelBaseline.disabledModes
         : Object.fromEntries(offeredModeIds().map((id) => [id, waiting]));
       state.modeNote = original ? modelBaseline.modeNote : "";
+      state.autoReviewUnsandboxed = original && modelBaseline.autoReviewUnsandboxed;
     }
     state.activeProvider = provider;
     updateModeBtn(state.currentModeId);
@@ -11400,12 +11405,6 @@
         })
       : [];
     const worktreeOpts = desktopWorktreeOptions();
-    const museVersion = /^(\d+)\.(\d+)\.(\d+)/.exec(byId.get("muse")?.cliVersion || "");
-    // The adapter negotiates sessionMcp. Keep the welcome suggestion off when
-    // the reported CLI predates support or Muse is opening without trust.
-    const museMessaging = museVersion && (+museVersion[1] > 1 || (+museVersion[1] === 1
-      && (+museVersion[2] > 4 || (+museVersion[2] === 4 && +museVersion[3] >= 25))))
-      && (state.currentModeId === "yolo" || state.museSettings?.trustWorkspaces === true);
     return {
       appPurpose: state.appPurpose === "coding" ? "coding" : "knowledge",
       isRemote: IS_REMOTE,
@@ -11433,8 +11432,7 @@
       unconnectedProviders,
       connectedProviderCount: connectedProviders.length,
       providerContinuation: state.providerContinuation === true,
-      agentMessagingSupported: helpers.providerSupports(state.activeProvider, "agentMessaging")
-        && (state.activeProvider !== "muse" || !!museMessaging),
+      agentMessagingSupported: helpers.providerSupports(state.activeProvider, "agentMessaging", state),
       remoteCanConnectAgents: !!(state.hostCaps && state.hostCaps.remoteAgentSignIn),
       routineCount: host.routineCount,
       // A phone's read-aloud is its own client-side preference, not the desk's.
@@ -24493,6 +24491,7 @@ ${fullText}`
         state.subscriptionWindows = [];
         state.currentModelId = msg.currentModelId;
         state.activeProvider = shownProvider(msg.provider);
+        state.museAgentMessaging = msg.museAgentMessaging === true;
         state.activeProviderNamed = typeof msg.provider === "string" && !!msg.provider;
         if (IS_REMOTE && state.activeProviderNamed) storeRemotePref(REMOTE_AGENT_KEY, state.activeProvider);
         // modeChanged is posted before session, so the button was painted for
@@ -24550,6 +24549,7 @@ ${fullText}`
           state.effort = "";
         }
         state.activeProvider = provider;
+        state.museAgentMessaging = false;
         state.activeProviderNamed = true;
         updateModeBtn(state.currentModeId);
         renderQueuedBlocks();
@@ -24649,6 +24649,7 @@ ${fullText}`
           : null;
         state.disabledModes = msg.disabledModes && typeof msg.disabledModes === "object" ? msg.disabledModes : {};
         state.modeNote = typeof msg.modeNote === "string" ? msg.modeNote : "";
+        state.autoReviewUnsandboxed = msg.autoReviewUnsandboxed === true;
         updateModeBtn(msg.modeId);
         if (!modePopover.hidden) { modePopover.hidden = true; openModePopover(); }
         break;

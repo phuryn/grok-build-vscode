@@ -114,6 +114,8 @@
   const CONNECTOR_SECTION_GROK = l10n("Grok.com connectors");
   const CONNECTOR_SECTION_LOCAL = l10n("Local Grok connectors");
   const CONNECTOR_BLURB_HERE =
+    l10n("These apps are available to Grok, Codex, and Claude. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.");
+  const CONNECTOR_BLURB_HERE_EXTENDED =
     l10n("These apps are available to Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces). Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.");
   // Remote, and allowed to connect. The old copy put three referents in
   // two sentences — "the machine running this workspace", "this device",
@@ -122,9 +124,26 @@
   // holding (openConnectorConsent calls window.open here); only the
   // credential travels.
   const CONNECTOR_BLURB_HERE_REMOTE_CONNECT =
+    l10n("These apps are available to Grok, Codex, and Claude on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.");
+  const CONNECTOR_BLURB_HERE_REMOTE_CONNECT_EXTENDED =
     l10n("These apps are available to Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces) on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.");
   const CONNECTOR_BLURB_HERE_REMOTE =
     l10n("These apps are connected on the machine running this workspace. Connecting and disconnecting are done there, not from this page.");
+
+  function connectorBlurb(snapshot, env) {
+    const remote = !!env?.isRemote;
+    if (remote && !canManageConnectors(snapshot, env)) return CONNECTOR_BLURB_HERE_REMOTE;
+    const supports = globalThis.GrokWebviewHelpers?.providerSupports;
+    const agy = supports?.("agy", "clientMcp", providerOf(snapshot, "agy"));
+    const muse = supports?.("muse", "clientMcp", providerOf(snapshot, "muse"));
+    if (!agy && !muse) return remote ? CONNECTOR_BLURB_HERE_REMOTE_CONNECT : CONNECTOR_BLURB_HERE;
+    if (agy && muse) return remote ? CONNECTOR_BLURB_HERE_REMOTE_CONNECT_EXTENDED : CONNECTOR_BLURB_HERE_EXTENDED;
+    const agents = agy ? l10n("Grok, Codex, Claude, and Antigravity")
+      : l10n("Grok, Codex, Claude, and Muse Code (in trusted workspaces)");
+    return remote
+      ? l10n("These apps are available to {0} on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one.", agents)
+      : l10n("These apps are available to {0}. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.", agents);
+  }
   const CONNECTOR_DISCONNECT_COPY =
     l10n("Disconnect affects future conversations and reopened ones. Tools in already running sessions remain available. It does not revoke access at the vendor or clear saved OAuth sign-ins.");
   const CONNECTOR_BLURB_GROK =
@@ -1263,7 +1282,9 @@
         const approval = providerOf(s, "muse").museApproval;
         if (approval.unavailable) return approval.unavailable;
         return approval.mode === "autoReview"
-          ? l10n("Muse reviews eligible actions and asks about the rest. Shell network access is off.")
+          ? approval.autoReviewUnsandboxed === true
+            ? l10n("Muse reviews eligible actions and asks about the rest.")
+            : l10n("Muse reviews eligible actions and asks about the rest. Shell network access is off.")
           : l10n("Applies to new Muse Code chats.");
       },
       get: (s) => providerOf(s, "muse")?.museApproval?.mode,
@@ -1507,7 +1528,7 @@
       id: "connectorsCatalog",
       category: "connectors",
       title: l10n("Connectors"),
-      description: CONNECTOR_BLURB_HERE,
+      describe: (s) => connectorBlurb(s),
       kind: "connectors",
       visible: (s, env) => mcpSettingsEnabled(env),
     },
@@ -2577,9 +2598,7 @@
     const warning = document.createElement("div");
     warning.className = "settings-mcp-warning";
     const canManage = canManageConnectors(snapshot, env);
-    warning.textContent = env && env.isRemote
-      ? (canManage ? CONNECTOR_BLURB_HERE_REMOTE_CONNECT : CONNECTOR_BLURB_HERE_REMOTE)
-      : CONNECTOR_BLURB_HERE;
+    warning.textContent = connectorBlurb(snapshot, env);
     el.appendChild(warning);
     const connectors = sortConnectorsForDisplay(
       Array.isArray(snapshot.mcpConnectors) ? snapshot.mcpConnectors : [],

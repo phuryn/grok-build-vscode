@@ -60,11 +60,23 @@ describe("Muse Auto-review picker", () => {
     const h = bootWebview({ remote: true });
     connect(h);
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
-    const modeNote = "Muse Auto-review needs the shell sandbox, which is unavailable on Windows.";
+    const modeNote = "Muse's automated reviewer does not run on Windows yet.";
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"], modeNote });
     openModes(h);
     expect(labelsOf(h.doc)).toEqual(["Allow all", "Prompt unmatched"]);
     expect(h.doc.querySelector(".popover-fineprint")?.textContent).toBe(modeNote);
+  });
+  it("describes unsandboxed cloud Auto-review without a network claim", () => {
+    const h = bootWebview({ remote: true });
+    connect(h);
+    dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "m", name: "New chat", cwd: "/repo" });
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["yolo", "agent", "autoReview"], autoReviewUnsandboxed: true });
+    openModes(h);
+    expect(labelsOf(h.doc)).toEqual(["Allow all", "Prompt unmatched", "Auto-review"]);
+    expect(descsOf(h.doc).at(-1)).toBe("Muse reviews eligible actions and asks about the rest.");
+    click(h.window, h.doc.querySelectorAll(".mode-popover-item")[2]);
+    expect(h.posted.some(msg => msg.type === "setMode" && msg.modeId === "autoReview")).toBe(true);
   });
 });
 
@@ -77,7 +89,7 @@ describe("Muse Agent / Auto accept", () => {
     expect(button.hidden).toBe(false);
     expect(button.textContent).toContain("Auto accept");
   });
-  it.each([{ vscode: true }, {}, { remote: true }])("uses Muse labels for the cloud host's two advertised choices on %j", surface => {
+  it.each([{ vscode: true }, {}, { remote: true }])("uses Muse labels for a host's two advertised choices on %j", surface => {
     const h = bootWebview(surface);
     connect(h);
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });

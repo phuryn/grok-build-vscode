@@ -170,7 +170,7 @@ import { MediaRef, adapterCompactSignal, adapterContextOccupancy, agentTimestamp
 import { createMcpPrepareState, prepareMcpToolCall } from "./mcp-tool";
 import { CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
 import { supportsApprovalModeSwitching } from "./acp-backend";
-import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, isMuseDefaultMode, museAutoReviewUnavailable,
+import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, isMuseDefaultMode, MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE,
   museDefaultModes, type MuseDefaultMode } from "./mode-prefs";
 import { beginAuthRecovery, oauthShadowsXaiApiKey } from "./auth-recovery";
 import {
@@ -3575,11 +3575,11 @@ export class GrokSidebar {
       providers: [
         { id: "deepseek", connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true,
           keySource: this.deepseekKeySource, ...(needsLogin.deepseek ? { needsLogin: true } : {}), ...(located.deepseek ? { cliVersion: DEEPSEEK_VERSION } : {}) },
-        { id: "muse", connected: museConnected, ...button,
+        { id: "muse", connected: museConnected, ...button, clientMcp: true,
           ...(museConnected ? { museApproval: this.museApprovalSettings() } : {}),
           ...(museConnected && versions.muse ? { cliVersion: versions.muse } : {}),
           ...(needsLogin.muse ? { needsLogin: true } : {}) },
-        { id: "agy", connected: agyConnected, ...button, remoteSetup: true, googleSignIn: !isCloudEnvironment(),
+        { id: "agy", connected: agyConnected, ...button, clientMcp: true, remoteSetup: true, googleSignIn: !isCloudEnvironment(),
           agyCli: { installed: !!agyCli,
             ...(agyVersion ? { version: agyVersion } : {}),
             ...(this.agyCliInstall ? { installing: true } : {}),
@@ -3887,6 +3887,7 @@ export class GrokSidebar {
       currentModelId: client.currentModelId,
       worktree: !!session.worktree,
       provider: session.provider,
+      ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
     };
   }
 
@@ -3904,6 +3905,7 @@ export class GrokSidebar {
       currentModelId: client.currentModelId,
       worktree: !!session.worktree,
       provider: session.provider,
+      ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
     });
   }
 
@@ -5545,10 +5547,14 @@ See design doc for the full state machine diagram.`;
 
   private museApprovalSettings() {
     const sandbox = museSandboxUnavailable(isCloudEnvironment());
-    const modes = museDefaultModes(!!sandbox, !!this.museAutoReviewCli && this.museAutoReviewCli === this.museCliPath);
+    const modes = museDefaultModes(!!sandbox, sandbox !== "windows"
+      && !!this.museAutoReviewCli && this.museAutoReviewCli === this.museCliPath);
     const preferred = this.defaultModeForProvider("muse");
     const mode = isMuseDefaultMode(preferred) && modes.includes(preferred) ? preferred : "agent";
-    return { mode, modes, ...(sandbox ? { unavailable: museAutoReviewUnavailable(sandbox) } : {}) };
+    return { mode, modes,
+      ...(sandbox === "windows" ? { unavailable: MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE } : {}),
+      ...(sandbox === "cloud" && modes.includes("autoReview") ? { autoReviewUnsandboxed: true as const } : {}),
+    };
   }
 
   private async setDefaultMuseMode(mode: MuseDefaultMode): Promise<void> {
@@ -5902,8 +5908,8 @@ Only continue if you trust this code.`,
     }
     if (modeId === "autoReview") {
       if (session.provider !== "muse") return;
-      if (session.museSandboxUnavailable) {
-        this.reportRequester(requester, "warning", museAutoReviewUnavailable(session.museSandboxUnavailable));
+      if (session.museSandboxUnavailable === "windows") {
+        this.reportRequester(requester, "warning", MUSE_WINDOWS_AUTO_REVIEW_UNAVAILABLE);
         return;
       }
       const current = session.client;
@@ -14026,11 +14032,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.nativeAutoFellBack = false;
     session.museSandboxUnavailable = session.provider === "muse" ? museSandboxUnavailable(isCloudEnvironment()) : undefined;
     session.museAutoReviewAvailable = false;
+    session.museAgentMessaging = false;
     session.musePosture = session.provider === "muse" ? musePosture(
       opts.museMode ?? this.defaultModeForProvider("muse"), !!resumeId,
       resumeId ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.musePosture : undefined,
       this.museSettings(),
-      !!session.museSandboxUnavailable,
+      session.museSandboxUnavailable,
     ) : undefined;
     session.museShellSandbox = session.musePosture ? museShellSandboxEnabled(session.musePosture, !!session.museSandboxUnavailable) : undefined;
     // A new Antigravity chat says from the start the mode it switches to after
@@ -14364,6 +14371,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     client.on("session", (res) => {
       if (gen !== session.gen) return;
       const posture = session.musePosture;
+      session.museAgentMessaging = session.provider === "muse" && res?._meta?.museAgentMessaging === true;
       if (res?.sessionId) session.activeSessionId = res.sessionId;
       this.cacheProviderModels(session.provider, client.availableModels, client.currentModelId);
       if (res?.sessionId) {
@@ -14387,6 +14395,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         currentModelId: client.currentModelId,
         worktree: !!session.worktree,
         provider: session.provider,
+        ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
       });
       postSessionGoal();
       if (compactAt !== undefined && client.autoCompactThreshold?.() !== undefined) this.emit(session, { type: "contextUsage" });
@@ -22634,6 +22643,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           currentModelId: session.client.currentModelId,
           worktree: !!session.worktree,
           provider: session.provider,
+          ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
         });
       }
       // Image-only first message: leave the title source empty so grok's own
@@ -22649,7 +22659,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.reportRemoteMessage(session, origin);
     const sentChips = chips.filter((c) => !c.hidden);
     session.userMessageCount += 1;
-    if (isFirstSend && session.provider === "muse" && session.museAutoReviewAvailable && !session.museSandboxUnavailable
+    if (isFirstSend && session.provider === "muse" && session.museAutoReviewAvailable && session.museSandboxUnavailable !== "windows"
       && session.client?.currentModeId !== "autoReview") {
       this.emit(session, sessionModeMessage(session, this.displayMode(session)));
     }

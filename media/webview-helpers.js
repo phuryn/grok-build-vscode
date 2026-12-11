@@ -49,11 +49,13 @@
     grok: { label: "Grok", deleteHistory: true, compact: true, clientMcp: true, fork: true, agentMessaging: true },
     codex: { label: "Codex", deleteHistory: true, compact: true, clientMcp: true, fork: false, agentMessaging: true },
     claude: { label: "Claude", deleteHistory: true, compact: true, clientMcp: true, fork: false, agentMessaging: true },
-    muse: { label: "Muse Code", deleteHistory: false, compact: false, clientMcp: true, fork: false, agentMessaging: true },
-    agy: { label: "Antigravity", deleteHistory: false, compact: false, clientMcp: true, fork: false, agentMessaging: true },
+    muse: { label: "Muse Code", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: false },
+    agy: { label: "Antigravity", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
     deepseek: { label: "DeepSeek", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
   };
-  function providerSupports(provider, action) {
+  function providerSupports(provider, action, advertised) {
+    if (action === "clientMcp" && (provider === "agy" || provider === "muse")) return advertised?.clientMcp === true;
+    if (action === "agentMessaging" && provider === "muse") return advertised?.museAgentMessaging === true;
     return Object.hasOwn(PROVIDER_ACTIONS, provider || "grok")
       && PROVIDER_ACTIONS[provider || "grok"][action] === true;
   }
@@ -2282,7 +2284,7 @@
         : undefined),
       target: null,
       requiresLocalSurface: false,
-      // Muse Code can receive messages but cannot send them (src/agent-tools.ts).
+      // Muse needs a session capability before this tip is eligible.
       eligible: (f) => f.agentMessagingSupported,
     },
     {

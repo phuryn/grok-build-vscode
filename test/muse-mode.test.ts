@@ -16,7 +16,10 @@ import {
 
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
 beforeEach(() => Object.defineProperty(process, "platform", { value: "linux" }));
-afterEach(() => Object.defineProperty(process, "platform", platformDescriptor));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  Object.defineProperty(process, "platform", platformDescriptor);
+});
 
 const once = { choiceId: "minted_once", label: "Allow", scope: "once", decision: "approved" };
 const sessionChoice = { choiceId: "minted_session", label: "Allow this session", scope: "session", decision: "approvedForSession" };
@@ -102,7 +105,7 @@ describe("Muse mode switch", () => {
     expect(sidebar.host.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("unavailable on Windows"));
     expect(sessionUiSnapshot(session, "agent").find(message => message.type === "modeChanged"))
       .toEqual({ type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"],
-        modeNote: "Muse Auto-review needs the shell sandbox, which is unavailable on Windows." });
+        modeNote: "Muse's automated reviewer does not run on Windows yet." });
   });
   it("ignores a stale Deny unmatched pick without changing the conversation or default", async () => {
     const { sidebar, session, setMode, configUpdate } = harness();
@@ -308,8 +311,10 @@ describe("Muse mode switch", () => {
 });
 
 describe("Muse Auto-review selection and preferences", () => {
-  it("keeps the mode on the wire and in the Muse default and saved posture", async () => {
+  it.each([undefined, "cloud"] as const)("keeps the mode on the wire and in the Muse default and saved posture (%s)", async sandboxUnavailable => {
     const { sidebar, session, setMode } = harness("yolo");
+    session.museSandboxUnavailable = sandboxUnavailable;
+    session.museShellSandbox = !sandboxUnavailable;
     sidebar.museCliPath = sidebar.museAutoReviewCli = "/muse";
     session.museAutoReviewAvailable = true;
     const started = { currentModeId: "autoReview", sessionId: "replacement" };
@@ -321,10 +326,10 @@ describe("Muse Auto-review selection and preferences", () => {
     expect(sidebar.state.get("grok.defaultModeByProvider")).toEqual({ muse: "autoReview" });
     expect(sidebar.newSessionMode("muse")).toBe("autoReview");
     const posture = musePosture(sidebar.newSessionMode("muse"), false, undefined,
-      { shellSandbox: false, sandboxNetwork: "enabled", trustWorkspaces: false });
+      { shellSandbox: false, sandboxNetwork: "enabled", trustWorkspaces: false }, sandboxUnavailable);
     expect(musePosture("yolo", true, JSON.parse(JSON.stringify(posture)), posture)).toEqual(posture);
     expect(musePosture("yolo", true, { ...posture, mode: "onRequest", autoReview: true }, posture).mode).toBe("autoReview");
-    expect(museShellSandboxEnabled(posture)).toBe(true);
+    expect(museShellSandboxEnabled(posture, !!sandboxUnavailable)).toBe(!sandboxUnavailable);
     expect(new MuseBackend().setMode("s1", "autoReview")).toEqual({ method: "session/set_mode", params: { sessionId: "s1", modeId: "autoReview" } });
     expect(sessionUiSnapshot(session, "autoReview").find(message => message.type === "modeChanged"))
       .toMatchObject({ modeId: "autoReview", modes: ["autoReview"], disabledModes: { autoReview: "Start a new chat to change approval mode." } });
@@ -347,6 +352,25 @@ describe("Muse Auto-review selection and preferences", () => {
     expect(parseRelayFrame(JSON.stringify({ t: "msg", clientId: "phone", msg: { type: "setMode", modeId: "autoReview" } }))).toBeNull();
     expect(INBOUND_DISPOSITION.setMode).toBe("propose");
     expect(INBOUND_DISPOSITION.setDefaultMuseMode).toBe("full");
+  });
+  it("uses the cloud reviewer capability and the Windows restriction in provider Settings", async () => {
+    const { sidebar, session } = harness();
+    sidebar.museCliPath = "/muse";
+    vi.stubEnv("GROK_CLOUD_ENVIRONMENT", "1");
+    expect(sidebar.museApprovalSettings()).toEqual({ mode: "agent", modes: ["yolo", "agent"] });
+    sidebar.museAutoReviewCli = "/muse";
+    await sidebar.setDefaultMuseMode("autoReview");
+    expect(sidebar.museApprovalSettings()).toEqual({ mode: "autoReview", modes: ["yolo", "agent", "autoReview"],
+      autoReviewUnsandboxed: true });
+
+    vi.stubEnv("GROK_CLOUD_ENVIRONMENT", "0");
+    Object.defineProperty(process, "platform", { value: "win32" });
+    session.museSandboxUnavailable = "windows";
+    session.museAutoReviewAvailable = true;
+    expect(sidebar.museApprovalSettings()).toEqual({ mode: "agent", modes: ["yolo", "agent"],
+      unavailable: "Muse's automated reviewer does not run on Windows yet." });
+    await sidebar.setMode("autoReview", session);
+    expect(sidebar.host.showWarningMessage).toHaveBeenCalledWith("Muse's automated reviewer does not run on Windows yet.");
   });
 });
 
@@ -373,14 +397,17 @@ describe("remembered Auto accept on session start", () => {
 });
 
 describe("modeChanged.modes on the relay", () => {
-  it("omits On request and its disabled row from cloud reconnect snapshots", () => {
+  it("offers cloud Auto-review only with the host capability and describes its launch", () => {
     const { session } = harness();
     session.museSandboxUnavailable = "cloud";
     session.museShellSandbox = false;
     const message = sessionUiSnapshot(session, "agent").find(msg => msg.type === "modeChanged");
-    expect(message).toEqual({ type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"],
-      modeNote: "Muse Auto-review needs the shell sandbox, which is unavailable on cloud machines." });
-    expect(transformHostMsgForRemote(message!, {} as never)).toEqual(message);
+    expect(message).toEqual({ type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"] });
+    session.museAutoReviewAvailable = true;
+    const advertised = sessionUiSnapshot(session, "agent").find(msg => msg.type === "modeChanged");
+    expect(advertised).toEqual({ type: "modeChanged", modeId: "agent", modes: ["yolo", "agent", "autoReview"],
+      autoReviewUnsandboxed: true });
+    expect(transformHostMsgForRemote(advertised!, {} as never)).toEqual(advertised);
   });
   it.each([false, true])("reconnect snapshots carry the running sandbox availability (%s)", sandbox => {
     const { session } = harness();

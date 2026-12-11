@@ -60,10 +60,10 @@ describe("remembered mode preference (#25)", () => {
     sidebar.handleExitPlan(1, "approved", undefined, session);
     expect(session.client!.respondExitPlan).toHaveBeenCalledWith(1, "approved");
   });
-  it.each([false, true])("replaces saved and default Deny unmatched with Prompt unmatched (cloud=%s)", cloud => {
-    expect(musePosture("denyUnmatched", false, undefined, defaults, cloud)).toEqual({ ...defaults, mode: "agent" });
+  it.each([undefined, "cloud", "windows"] as const)("replaces saved and default Deny unmatched with Prompt unmatched (%s)", host => {
+    expect(musePosture("denyUnmatched", false, undefined, defaults, host)).toEqual({ ...defaults, mode: "agent" });
     const saved = { ...defaults, mode: "denyUnmatched" as const, trustWorkspaces: true };
-    expect(musePosture("yolo", true, saved, defaults, cloud)).toEqual({ ...saved, mode: "agent" });
+    expect(musePosture("yolo", true, saved, defaults, host)).toEqual({ ...saved, mode: "agent" });
     expect(saved.mode).toBe("denyUnmatched");
   });
   it.each(["agent", "yolo", "onRequest", "denyUnmatched"] as const)("uses the VM rather than the Muse sandbox for cloud %s", mode => {
@@ -72,10 +72,17 @@ describe("remembered mode preference (#25)", () => {
   });
 
   it("uses Prompt unmatched for a remembered cloud On request default, preserving existing histories for explicit refusal", () => {
-    expect(musePosture("onRequest", false, undefined, defaults, true).mode).toBe("agent");
+    expect(musePosture("onRequest", false, undefined, defaults, "cloud").mode).toBe("agent");
     expect(musePosture("onRequest", false, undefined, defaults).mode).toBe("onRequest");
     const saved = { ...defaults, mode: "onRequest" as const };
-    expect(musePosture("agent", true, saved, defaults, true)).toEqual(saved);
+    expect(musePosture("agent", true, saved, defaults, "cloud")).toEqual(saved);
+  });
+  it("uses the remembered Auto-review default on cloud and falls back on Windows", () => {
+    const cloud = musePosture("autoReview", false, undefined, defaults, "cloud");
+    expect(cloud.mode).toBe("autoReview");
+    expect(museShellSandboxEnabled(cloud, true)).toBe(false);
+    expect(musePosture("agent", true, cloud, defaults, "cloud")).toEqual(cloud);
+    expect(musePosture("autoReview", false, undefined, defaults, "windows").mode).toBe("agent");
   });
   it("seeds new Muse sessions from the shared mode and Agent settings", () => {
     expect(musePosture("yolo", false, undefined, defaults)).toEqual({ ...defaults, mode: "yolo" });

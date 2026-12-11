@@ -100,6 +100,29 @@ describe("empty-state advice", () => {
     expect(offeredTips(h).includes("agentMessaging")).toBe(provider !== "muse");
   });
 
+  it("uses the current Muse session capability on a phone, including when linked to 4.17.33", () => {
+    const h = bootWebview({ remote: true, ready: false });
+    const providers = [{ id: "muse", connected: true, cliVersion: "1.4.28-R10562.1" }];
+    dispatch(h.window, { ...INITIAL_STATE, extVersion: "4.17.33", museSettings: { trustWorkspaces: true } });
+    dispatch(h.window, { type: "providerState", providers });
+    dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["yolo", "agent", "onRequest"] });
+    const session = { type: "session", sessionId: "m", provider: "muse", models: [] };
+    dispatch(h.window, session);
+    settle(h, {
+      providers, linked: true,
+      dismissed: ["providers", "continueWithAgent", "routines", "remote", "readAloud", "voice", "mentions", "dragShift", "pasteScreenshot"],
+    });
+    expect(tipId(h)).not.toBe("agentMessaging");
+    // Connector integration alone cannot prove this session received messaging.
+    dispatch(h.window, { type: "providerState", providers: [{ id: "muse", connected: true, clientMcp: true }] });
+    expect(tipId(h)).not.toBe("agentMessaging");
+    dispatch(h.window, { ...session, museAgentMessaging: true });
+    expect(tipId(h)).toBe("agentMessaging");
+    expect(tipText(h)).toContain("across agents and machines");
+    dispatch(h.window, { ...session, sessionId: "old-desk" });
+    expect(tipId(h)).not.toBe("agentMessaging");
+  });
+
   it("updates agentMessaging copy when Remote Control links", () => {
     const h = bootWebview({ ready: false });
     settle(h, { dismissed: ["providers"] });

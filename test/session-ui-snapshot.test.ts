@@ -47,7 +47,7 @@ describe("sessionUiSnapshot", () => {
     session.provider = "muse";
     expect(sessionUiSnapshot(session, "yolo")).toContainEqual({
       type: "modeChanged", modeId: "yolo", modes: ["yolo", "agent"],
-      modeNote: "Muse Auto-review needs the shell sandbox, which is unavailable on Windows.",
+      modeNote: "Muse's automated reviewer does not run on Windows yet.",
     });
   });
   it.each(INTERNAL_PROVIDERS)("advertises %s modes on every modeChanged", (provider) => {

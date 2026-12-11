@@ -28,17 +28,21 @@ replays on resume; it does not resolve an already pending approval.
 ## Auto-review
 
 The adapter checks the binary's experimental schema and requests Muse's
-`permissionProfile/list`. An available `:auto-review` entry supplies the
-capability. AFK passes that profile to `session/start` for Auto-review and
-verifies Muse's acknowledgement before showing the mode or admitting a turn.
-The profile keeps the shell sandbox enabled and turns shell network access off.
+`permissionProfile/list`. On supported hosts, an available `:auto-review`
+entry lets AFK offer the mode. AFK passes the profile to `session/start` and
+requires Muse to confirm the attached reviewer before showing the current
+mode or admitting a turn. On sandboxed desktops AFK also checks that the
+profile keeps the shell sandbox enabled and turns shell network access off.
 
 Choose Auto-review in an empty chat or set it as the default in Settings →
 Providers → Muse Code. The empty-chat choice replaces the blank Muse session
 and carries its draft. The mode stays with that chat. AFK keeps the confirmed
 selection in the conversation's posture and verifies the native profile on
-resume. The profile is offered on sandbox-capable desktops. Windows and cloud
-show a short explanation in the picker and Settings.
+resume. Cloud launches with `--disable-sandbox`. Its picker and Settings
+describe the reviewer without promising a shell network restriction.
+`session/read` gives only the legacy On request mode for an unloaded
+Auto-review chat. AFK uses the saved Auto-review choice to allow the resume
+attempt and verifies the attached reviewer before processing replayed approvals.
 
 Muse 1.4.28-R10562.1 exposes a separate legacy approval mode and permission
 profile. The live catalog offered Read only, Ask me, Auto-review, and
@@ -46,8 +50,12 @@ Unrestricted. None could restore a launch override with sandboxed filesystem and
 enabled network. Selecting Auto-review turned that network setting off.
 `session/setApprovalMode` left the profile in place. A legacy-only resume read
 On request while the native profile remained Auto-review. A real-provider start
-on this Windows machine refused the profile with
-`permission_profile_reviewer_unavailable`, including with `--disable-sandbox`.
+on Windows refused the profile with `permission_profile_reviewer_unavailable`
+with or without `--disable-sandbox`, even though the catalog advertised it.
+AFK hides the mode and explains that Muse's reviewer does not run on Windows
+yet. The same account on macOS ran a harmless command and escalated a riskier
+one for human review with either launch flag. A Linux cloud probe confirmed
+that the reviewer attached with `--disable-sandbox`.
 
 ## Deny unmatched hold — 2026-09-28
 

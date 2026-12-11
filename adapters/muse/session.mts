@@ -23,11 +23,11 @@ type PermissionState = {
   axes?: { filesystem?: string; network?: string };
 };
 type SessionApprovalState = { approvalMode?: { mode: ApprovalMode }; permissionState?: PermissionState };
-function isAutoReview(state: SessionApprovalState): boolean {
+function isAutoReview(state: SessionApprovalState, shellSandbox: boolean): boolean {
   const profile = state.permissionState;
   return state.approvalMode?.mode === "onRequest" && profile?.profileId === AUTO_REVIEW_PROFILE
     && profile.reviewerAuthority === "autoReview" && profile.reviewerAttached === true
-    && profile.axes?.filesystem === "sandboxed" && profile.axes.network === "off";
+    && (!shellSandbox || (profile.axes?.filesystem === "sandboxed" && profile.axes.network === "off"));
 }
 function approvalModeFor(id: string): ApprovalMode | undefined {
   return Object.hasOwn(APPROVAL_MODES, id) ? APPROVAL_MODES[id as keyof typeof APPROVAL_MODES] : undefined;
@@ -166,6 +166,7 @@ export class MuseSession {
   private autoReviewRequested = false;
   private autoReview = false;
   private autoReviewAvailable = false;
+  private trustWorkspace = false;
   private shellSandbox = true;
   private sandboxUnavailable?: "cloud" | "windows";
   private explainedWindowsModeRepair = false;
@@ -246,7 +247,8 @@ export class MuseSession {
       && (posture.sandboxNetwork === "restricted" || posture.sandboxNetwork === "enabled")) {
       args.push("--sandbox-network", posture.sandboxNetwork);
     }
-    if (posture.mode === "yolo" || posture.trustWorkspaces === true) args.push("--trust-workspace");
+    this.trustWorkspace = posture.mode === "yolo" || posture.trustWorkspaces === true;
+    if (this.trustWorkspace) args.push("--trust-workspace");
     const methods = this.probeMethods(executable).catch(error => {
       this.log(`Muse schema export unavailable: ${String(error)}`);
       return new Set<string>();
@@ -285,7 +287,7 @@ export class MuseSession {
         if (!this.closing) this.fail(new Error("Muse transport closed"));
       });
       this.methods = await methods;
-      if (await experimental) {
+      if (this.sandboxUnavailable !== "windows" && await experimental) {
         try {
           const { profiles } = await this.connection().request("permissionProfile/list", {});
           this.autoReviewAvailable = Array.isArray(profiles) && profiles.some(
@@ -311,8 +313,12 @@ export class MuseSession {
     return this.msp.connection;
   }
 
+  private get sessionMcpGranted(): boolean {
+    return this.msp?.initializeResult.grantedCapabilities?.includes("sessionMcp") === true;
+  }
+
   private sessionMcpConfig(servers: McpServer[]): { config?: SessionConfig } {
-    if (!this.msp?.initializeResult.grantedCapabilities?.includes("sessionMcp")) return {};
+    if (!this.sessionMcpGranted) return {};
     const stdio = servers.filter(server => "command" in server);
     if (!stdio.length) return {};
     return { config: { mcpServers: Object.fromEntries(stdio.map(server => [server.name, {
@@ -324,11 +330,17 @@ export class MuseSession {
     } satisfies SessionMcpServerConfig])) } };
   }
 
+  private agentMessagingMeta(servers: McpServer[]): { museAgentMessaging: true } | undefined {
+    return this.trustWorkspace && this.sessionMcpGranted
+      && servers.some(server => server.name === "afkpilot" && "command" in server)
+      ? { museAgentMessaging: true } : undefined;
+  }
+
   async newSession(workspaceRoot: string, mcpServers: McpServer[]) {
     if (this.sessionId || this.creating) throw new Error("Muse adapter already owns a session");
     this.creating = true;
     try {
-      const autoReview = this.autoReviewRequested && this.autoReviewAvailable && this.shellSandbox;
+      const autoReview = this.autoReviewRequested && this.autoReviewAvailable;
       const result = await this.connection().command("session/start", {
         workspaceRoot, ...this.sessionMcpConfig(mcpServers),
         ...(autoReview ? { permissionProfile: AUTO_REVIEW_PROFILE } : { approvalMode: this.approvalMode }),
@@ -340,8 +352,8 @@ export class MuseSession {
       });
       const session = result.session as (SessionApprovalState & { sessionId?: string; modelId?: string }) | undefined;
       if (!session?.sessionId) throw new Error("Muse session/start returned no sessionId");
-      if (autoReview && !isAutoReview(session)) {
-        const error = new Error("Muse did not confirm the sandboxed Auto-review profile.");
+      if (autoReview && !isAutoReview(session, this.shellSandbox)) {
+        const error = new Error("Muse did not confirm the Auto-review profile.");
         this.fail(error);
         throw error;
       }
@@ -351,7 +363,8 @@ export class MuseSession {
       this.approvalMode = session.approvalMode?.mode ?? this.approvalMode;
       this.assertSandbox(this.approvalMode);
       await this.refreshSkills();
-      return { sessionId: session.sessionId, models: await this.models(session.modelId), ...this.modes(session.approvalMode?.mode) };
+      return { sessionId: session.sessionId, models: await this.models(session.modelId),
+        _meta: this.agentMessagingMeta(mcpServers), ...this.modes(session.approvalMode?.mode) };
     } finally { this.creating = false; }
   }
 
@@ -444,6 +457,9 @@ export class MuseSession {
   }
 
   private assertSandbox(mode: unknown): void {
+    // Auto-review also reports onRequest as its legacy mode. Its attached
+    // reviewer was verified separately before this session became available.
+    if (this.autoReview) return;
     if (mode === "onRequest" && this.sandboxUnavailable) {
       throw new RequestError(-32602, this.sandboxUnavailable === "cloud"
         ? "Muse On request is unavailable on cloud machines. Open this conversation on a desktop to change its mode, or start a new cloud conversation in Prompt unmatched."
@@ -540,22 +556,22 @@ export class MuseSession {
     this.sessionId = sessionId;
     this.replayBuffer = [];
     try {
-      if (this.autoReviewRequested && (!this.autoReviewAvailable || !this.shellSandbox)) {
+      if (this.autoReviewRequested && !this.autoReviewAvailable) {
         throw new RequestError(-32602, "Muse cannot reopen this Auto-review chat on this machine.");
       }
-      if (this.sandboxUnavailable === "cloud") {
-        // Read the durable mode without attaching: a refused On request history
-        // must not acquire a writer or resume its work in an unsandboxed VM.
+      if (this.sandboxUnavailable === "cloud" && !this.autoReviewRequested) {
+        // session/read exposes only the legacy mode, which is also onRequest
+        // for Auto-review. Only saved Auto-review chats may try attaching;
+        // verify their profile before processing any replayed approvals.
         const stored = await this.connection().request("session/read", { sessionId });
-        const storedSession = stored.session as { approvalMode?: { mode: ApprovalMode } } | undefined;
-        this.assertSandbox(storedSession?.approvalMode?.mode);
+        this.assertSandbox((stored.session as SessionApprovalState | undefined)?.approvalMode?.mode);
       }
       const result = await this.resumeSession(sessionId, mcpServers);
       const resumed = result.session as any;
       if (resumed?.sessionId !== sessionId || resumed.workspaceRoot !== cwd) throw new Error("Muse resume workspace/session mismatch");
       this.workspaceRoot = cwd;
-      if (this.autoReviewRequested && !isAutoReview(resumed)) {
-        throw new RequestError(-32602, "Muse did not restore the sandboxed Auto-review profile.");
+      if (this.autoReviewRequested && !isAutoReview(resumed, this.shellSandbox)) {
+        throw new RequestError(-32602, "Muse did not restore the Auto-review profile.");
       }
       this.autoReview = this.autoReviewRequested;
       // Native mode must reach the host before Muse reissues pending approvals.
@@ -613,7 +629,8 @@ export class MuseSession {
       }
       await this.updates;
       await this.refreshSkills();
-      return { _meta: { models: await this.models(resumed.modelId) }, ...this.modes(this.approvalMode) };
+      return { _meta: { models: await this.models(resumed.modelId), ...this.agentMessagingMeta(mcpServers) },
+        ...this.modes(this.approvalMode) };
     } catch (error) {
       this.sessionId = undefined;
       this.projection.clear();

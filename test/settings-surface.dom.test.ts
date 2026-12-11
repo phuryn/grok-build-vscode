@@ -13,6 +13,7 @@ const settingsSrc = readFileSync(
   fileURLToPath(new URL("../media/settings.js", import.meta.url)),
   "utf8",
 );
+const helperSrc = readFileSync(new URL("../media/webview-helpers.js", import.meta.url), "utf8");
 
 function loadSettings() {
   const window = new Window({ url: "https://localhost/" });
@@ -93,6 +94,24 @@ describe("Muse default approval mode", () => {
     const api = loadSettings();
     const rows = api.visibleRows(api.defaultSnapshot({ providers: [{ id: "muse", connected: true }] }), fullEnv());
     expect(rows.some(row => row.id === "defaultMuseMode")).toBe(false);
+  });
+  it.each([
+    [{ mode: "autoReview", modes: ["yolo", "agent", "autoReview"], autoReviewUnsandboxed: true },
+      "Muse reviews eligible actions and asks about the rest."],
+    [{ mode: "agent", modes: ["yolo", "agent"], unavailable: "Muse's automated reviewer does not run on Windows yet." },
+      "Muse's automated reviewer does not run on Windows yet."],
+  ])("renders the host's default mode and its explanation for %j", (museApproval, explanation) => {
+    const h = bootWebview({ remote: true });
+    seedChat(h);
+    dispatch(h.window, { type: "providerState", providers: [{ id: "muse", connected: true, museApproval }] });
+    openSettings(h);
+    clickSettingsNav(h, "Providers");
+    const row = h.doc.querySelector('#settings-overlay [data-id="defaultMuseMode"]')!;
+    const select = row.querySelector("select") as HTMLSelectElement;
+    expect([...select.options].map(option => option.value)).toEqual(museApproval.modes);
+    expect(select.value).toBe(museApproval.mode);
+    expect(row.textContent).toContain(explanation);
+    expect(row.textContent).not.toContain("Shell network access is off.");
   });
 });
 
@@ -372,7 +391,7 @@ describe("settings catalog", () => {
     expect(api.CONNECTOR_SECTION_HERE_REMOTE).toBe("On the workspace machine");
     expect(api.CONNECTOR_SECTION_GROK).toBe("Grok.com connectors");
     expect(api.CONNECTOR_SECTION_LOCAL).toBe("Local Grok connectors");
-    expect(api.CONNECTOR_BLURB_HERE).toContain("Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces)");
+    expect(api.CONNECTOR_BLURB_HERE).toContain("Grok, Codex, and Claude.");
     expect(api.CONNECTOR_BLURB_GROK).toMatch(/follow your Grok account/);
     expect(api.CONNECTOR_BLURB_LOCAL).toMatch(/Grok config files/);
     expect(api.CONNECTOR_BLURB_GROK).not.toMatch(/Codex|Claude|Antigravity|Muse Code|DeepSeek/);
@@ -1489,6 +1508,33 @@ describe("settings overlay (chat.js)", () => {
     expect(h.posted).not.toContainEqual(expect.objectContaining({ type: "disconnectMcpConnector" }));
   });
 
+  it.each([false, true])("uses 4.17.33 connector copy and keeps its controls (remote=%s)", remote => {
+    const h = bootWebview({ remote });
+    seedChat(h, { extVersion: "4.17.33", capabilities: { mcpSettings: true } });
+    const providers = ["grok", "codex", "claude", "agy", "muse"].map(id => ({ id, connected: true }));
+    dispatch(h.window, { type: "providerState", providers });
+    dispatch(h.window, { type: "mcpConnectors", remoteConnect: true, connectors: [
+      { id: "linear", name: "Linear", description: "Issues.", auth: "oauth", connected: false, status: "idle" },
+    ] });
+    openSettings(h);
+    clickSettingsNav(h, "Connectors");
+    const catalog = () => h.doc.querySelector('#settings-overlay [data-id="connectorsCatalog"]')!;
+    const copy = () => catalog().querySelector(".settings-mcp-warning")?.textContent;
+    const legacy = remote
+      ? "These apps are available to Grok, Codex, and Claude on the machine running this workspace. Sign-in opens in this browser; GitHub takes a token you paste here. The credentials are saved on that machine, not on this one."
+      : "These apps are available to Grok, Codex, and Claude. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.";
+    expect(copy()).toBe(legacy);
+    click(h.window, catalog().querySelector(".settings-connector-action")!);
+    expect(h.posted).toContainEqual({ type: "connectMcpConnector", id: "linear" });
+    dispatch(h.window, { type: "providerState", providers: providers.map(p => p.id === "agy" ? { ...p, clientMcp: true } : p) });
+    expect(copy()).toContain("Grok, Codex, Claude, and Antigravity");
+    expect(copy()).not.toContain("Muse Code");
+    dispatch(h.window, { type: "providerState", providers: providers.map(p => p.id === "agy" || p.id === "muse" ? { ...p, clientMcp: true } : p) });
+    expect(copy()).toContain("Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces)");
+    dispatch(h.window, { type: "providerState", providers });
+    expect(copy()).toBe(legacy);
+  });
+
   it.each([false, true])("an unavailable key connector can retry with an empty token field (remote=%s)", (remote) => {
     const h = bootWebview({ remote });
     seedChat(h, { capabilities: { mcpSettings: true } });
@@ -2550,6 +2596,7 @@ function mountAt(category: string, opts: {
   snapshot?: Record<string, unknown>;
 } = {}) {
   const window = new Window({ url: "https://localhost/" });
+  (window as unknown as { eval: (src: string) => void }).eval(helperSrc);
   (window as unknown as { eval: (src: string) => void }).eval(settingsSrc);
   const api = (window as unknown as { GrokSettings: ReturnType<typeof loadSettings> }).GrokSettings;
   const doc = window.document as unknown as Document;
@@ -3588,7 +3635,8 @@ describe("the connectors header speaks to the surface it is standing on", () => 
   });
 
   it("shows the supported agents on the desk and phone", () => {
-    for (const blurb of [header({}).blurb, header({ isRemote: true }, { mcpRemoteConnect: true }).blurb]) {
+    const providers = [{ id: "agy", clientMcp: true }, { id: "muse", clientMcp: true }];
+    for (const blurb of [header({}, { providers }).blurb, header({ isRemote: true }, { providers, mcpRemoteConnect: true }).blurb]) {
       expect(blurb).toContain("Grok, Codex, Claude, Antigravity, and Muse Code (in trusted workspaces)");
       expect(blurb).not.toContain("DeepSeek");
     }
