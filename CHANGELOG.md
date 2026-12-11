@@ -10,7 +10,7 @@
 ### Changed
 
 - **Muse Code trusts the workspace by default**, so it loads the project's instructions, skills and hooks and can use your connectors. Turn it off under **Settings → Providers → Muse Code (Meta) settings** on the computer that runs Muse.
-- **First-chat setup recommends Coding with Summary detail.** On a new install, pick a purpose before your first message. Your text stays in the composer until you do, and new chats keep asking until you choose. Existing installs can still skip it.
+- **First-chat setup in two short steps, readable on a phone.** Step 1 asks how you'll use AFK Pilot; for coding, step 2 shows the two levels of detail with previews. Coding and Summary are marked Recommended, and you can change either later in **Settings**. On a new install, pick a purpose before your first message. Your text stays in the composer until you do, and new chats keep asking until you choose. Existing installs can still skip it.
 - **Anonymous usage events for the chat rail and first-chat setup**: opening or starting a chat from the rail, by view, and whether setup was shown, chosen or skipped, with the choice. No chat titles, paths or search text. The full list is in [docs/privacy.md](docs/privacy.md), and **Settings** turns telemetry off.
 
 ### Fixed
