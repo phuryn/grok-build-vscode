@@ -4,7 +4,8 @@
 import type { ConfigTarget } from "./host";
 import type { DefaultModeCohort } from "./default-mode-cohort";
 
-export type MuseModeId = "agent" | "yolo" | "onRequest" | "denyUnmatched";
+export type MuseModeId = "agent" | "yolo" | "onRequest" | "denyUnmatched" | "autoReview";
+export type MuseDefaultMode = Exclude<MuseModeId, "denyUnmatched">;
 /** `auto` is a provider's own Auto mode, offered only where one exists. */
 export type ModeId = MuseModeId | "plan" | "auto" | "askApproval" | "acceptEdits";
 export const MUSE_MODE_PREF_KEY = "grok.defaultMuseMode";
@@ -28,9 +29,21 @@ export function resolvedDefaultMode(provider: string, remembered: string | undef
   return cohort === "new" && ["grok", "agy", "muse"].includes(provider) ? "yolo" : "agent";
 }
 export const MUSE_ON_REQUEST_UNAVAILABLE = "On request requires the shell sandbox. Switch to Prompt unmatched, enable Shell sandbox in Settings → Providers → Muse Code, then start a new conversation.";
+export const MUSE_AUTO_REVIEW_LOCKED = "Start a new chat to change approval mode.";
+export const MUSE_AUTO_REVIEW_NEW_CHAT = "Choose Auto-review before sending the first message in a new chat.";
+
+export function museAutoReviewUnavailable(reason: Exclude<MuseSandboxUnavailable, undefined>): string {
+  return reason === "cloud"
+    ? "Muse Auto-review needs the shell sandbox, which is unavailable on cloud machines."
+    : "Muse Auto-review needs the shell sandbox, which is unavailable on Windows.";
+}
 
 export function isMuseModeId(value: unknown): value is MuseModeId {
-  return value === "agent" || value === "yolo" || value === "onRequest" || value === "denyUnmatched";
+  return value === "agent" || value === "yolo" || value === "onRequest" || value === "denyUnmatched" || value === "autoReview";
+}
+
+export function isMuseDefaultMode(value: unknown): value is MuseDefaultMode {
+  return isMuseModeId(value) && value !== "denyUnmatched";
 }
 
 export function isModeId(value: unknown): value is ModeId {
@@ -42,7 +55,7 @@ export function isModeId(value: unknown): value is ModeId {
  * actions are safe and asks about the rest. Claude Code's `auto` ("Claude
  * handles permission decisions") is the only unambiguous one: Codex's choices
  * are its auto-review mode (already its default, `agent`) and the classic Auto
- * preset; Grok and Muse have none.
+ * preset. Muse's Auto-review is a separate permission profile.
  */
 export function hasNativeAutoMode(provider: string): boolean {
   return provider === "claude";
@@ -66,17 +79,26 @@ export interface MuseSettings {
 /** Process preferences stay fixed for a conversation; only its selected mode changes. */
 export interface MusePosture extends MuseSettings {
   mode: MuseModeId;
+  /** Explicit Auto-review selection. Muse can also use this profile under a legacy mode. */
+  autoReview?: true;
 }
 
 export function museShellSandboxEnabled(posture: MusePosture, sandboxUnavailable = false): boolean {
-  return !sandboxUnavailable && (posture.mode === "onRequest" || (posture.mode !== "yolo" && posture.shellSandbox));
+  return !sandboxUnavailable && (posture.mode === "onRequest" || posture.mode === "autoReview"
+    || (posture.mode !== "yolo" && posture.shellSandbox));
 }
 
 export function musePosture(defaultMode: string | undefined, isResume: boolean,
   saved: MusePosture | undefined, settings: MuseSettings, sandboxUnavailable = false): MusePosture {
   // Unknown/terminal-created histories start conservatively until Muse replays.
-  if (isResume) return saved ? { ...saved, mode: saved.mode === "denyUnmatched" ? "agent" : saved.mode } : { mode: "agent", shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces: false };
-  return { ...settings, mode: isMuseModeId(defaultMode) && defaultMode !== "denyUnmatched" && !(sandboxUnavailable && defaultMode === "onRequest") ? defaultMode : "agent" };
+  if (isResume) return saved ? { ...saved, mode: saved.autoReview ? "autoReview" : saved.mode === "denyUnmatched" ? "agent" : saved.mode }
+    : { mode: "agent", shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces: false };
+  return { ...settings, mode: isMuseDefaultMode(defaultMode)
+    && !(sandboxUnavailable && (defaultMode === "onRequest" || defaultMode === "autoReview")) ? defaultMode : "agent" };
+}
+
+export function museDefaultModes(sandboxUnavailable: boolean, autoReview: boolean): MuseDefaultMode[] {
+  return sandboxUnavailable ? ["yolo", "agent"] : ["yolo", "agent", "onRequest", ...(autoReview ? ["autoReview" as const] : [])];
 }
 
 export function usesClientAutoAccept(provider: string): boolean {
@@ -122,7 +144,7 @@ export function startsInYolo(defaultMode: string | undefined, isResume: boolean)
 /** Modes this session's picker offers. */
 export function sessionModes(provider: string, sandboxUnavailable = false): ModeId[] {
   // Deny unmatched stalls Muse's end-of-turn reminder agent; see research/muse-modes.md.
-  if (provider === "muse") return sandboxUnavailable ? ["yolo", "agent"] : ["yolo", "agent", "onRequest"];
+  if (provider === "muse") return museDefaultModes(sandboxUnavailable, false);
   if (hasNativeAutoMode(provider)) return ["agent", "auto", "plan", "yolo"];
   if (provider === "codex") return ["agent", "askApproval", "plan", "yolo"];
   return provider === "agy" || provider === "deepseek"

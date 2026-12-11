@@ -187,7 +187,7 @@
     "completeChatSetup",
     "listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust",
     "desktopWorktree",
-    "setMuseSetting",
+    "setMuseSetting", "setDefaultMuseMode",
     "addToProjects", "answerProjectPrompt",
     "cloudHostUpdate",
     "readProviderConfig", "writeProviderConfig", "restartProviderSession", "openProviderConfig",

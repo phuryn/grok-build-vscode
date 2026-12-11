@@ -37,6 +37,7 @@ describe("provider registration across surfaces", () => {
     const host: any = Object.create(GrokSidebar.prototype);
     host.providerConnectionState = all;
     host.context = { globalStorageUri: { fsPath: "/storage" } };
+    host.state = { get: (_key: string, fallback: unknown) => fallback };
     host.codexSessionCache = new Map(); host.claudeSessionCache = new Map();
     host.locateProvider = vi.fn(() => "/cli");
     // Retired experimental settings cannot hide a provider.

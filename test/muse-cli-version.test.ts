@@ -13,7 +13,8 @@ function harness() {
     providerConnections: () => ({ muse: true }),
     locatedProviders: () => ({ muse: true }),
     locateProvider: vi.fn(() => "/installed/muse"),
-    host: { appendLine: vi.fn() },
+    state: { get: (_key: string, fallback: unknown) => fallback },
+    host: { appendLine: vi.fn(), getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
     post: vi.fn(),
     settingsEditor: { webview: { postMessage: vi.fn() } },
   });

@@ -33,7 +33,7 @@ import { MAX_PASTED_TEXT_BYTES, type FileChip } from "./chips";
 import type { SttPreference, VoiceBackendState } from "./voice";
 import type { RepoListEntry, SessionListEntry, WorktreeDisplayInfo } from "./sessions";
 import type { Dot } from "./session-pool";
-import type { ModeId, MuseSettings } from "./mode-prefs";
+import type { ModeId, MuseDefaultMode, MuseSettings } from "./mode-prefs";
 import type { RunProgressUpdate } from "./run-progress";
 import type { McpServerView } from "./mcp";
 import type { ConnectorView } from "./mcp-connectors";
@@ -581,7 +581,9 @@ export type HostMsg =
       /** Antigravity CLI availability, version and install progress. Absent on older hosts. */
       agyCli?: { installed: boolean; version?: string; installing?: boolean; reason?: string };
       /** Cloud Antigravity: Google sign-in from a phone through paste-code login (`agy acp --login`). */
-      googleSignInPaste?: boolean }[]; checking?: boolean; providerContinuation?: true }
+      googleSignInPaste?: boolean;
+      /** Muse's new-chat default and the choices this host currently offers. */
+      museApproval?: { mode: MuseDefaultMode; modes: MuseDefaultMode[]; unavailable?: string } }[]; checking?: boolean; providerContinuation?: true }
   /** Grok's grok.com + user-level MCP inventory (`_x.ai/mcp/list`; project-file
    *  servers omitted). The desk keeps launch recipes and `configFile`; remotes
    *  receive `projectMcpServerForRemote` (page fields only — no `tag`).
@@ -725,7 +727,7 @@ export type HostMsg =
   // keeps its previous rule (Muse's button hidden, Codex without Plan).
   // Muse's native-id advertisement (three on cloud, four on desk) gates its names and new setMode values;
   // disabledModes adds launch restrictions without removing the choices.
-  | { type: "modeChanged"; deepseekHarness?: "default" | "minimal"; deepseekShellUnsandboxed?: boolean; deepseekHarnessLocked?: boolean; deepseekHarnessContext?: { sessionId: string; modelId?: string; generation: number }; modeId: string; modes?: ModeId[]; disabledModes?: Partial<Record<ModeId, string>> }
+  | { type: "modeChanged"; deepseekHarness?: "default" | "minimal"; deepseekShellUnsandboxed?: boolean; deepseekHarnessLocked?: boolean; deepseekHarnessContext?: { sessionId: string; modelId?: string; generation: number }; modeId: string; modes?: ModeId[]; disabledModes?: Partial<Record<ModeId, string>>; modeNote?: string }
   | { type: "openModePopover" }
   | { type: "voiceState"; status: "listening" | "transcribing" | "idle"; backend?: "muse" }
   | { type: "voiceConfigured"; value: boolean; sendPhrase?: string; keyterms?: string[]; backendState?: VoiceBackendState }
@@ -1228,7 +1230,7 @@ export type WebviewMsg =
   | { type: "newSession"; cwd?: string; draftId?: string }
   | { type: "cancel" }
   | { type: "pickModel" }
-  | { type: "setMode"; modeId: ModeId }
+  | { type: "setMode"; modeId: ModeId; sessionId?: string; draftId?: string }
   | { type: "removeChip"; id: string }
   | { type: "toggleChip"; id: string }
   | { type: "openFile"; path: string }
@@ -1404,6 +1406,7 @@ export type WebviewMsg =
   | { type: "setAutoCompact"; key: "tokens"; value: number }
   | { type: "setMuseSetting"; key: "museShellSandbox" | "museTrustWorkspaces"; value: boolean }
   | { type: "setMuseSetting"; key: "museSandboxNetwork"; value: MuseSettings["sandboxNetwork"] }
+  | { type: "setDefaultMuseMode"; modeId: MuseDefaultMode }
   | { type: "setPinLiveWorkflows"; value: boolean }
   | { type: "setExpandDiffCard"; value: boolean }
   | { type: "setShowTurnDuration"; value: boolean }
@@ -1752,7 +1755,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
 };
 
 const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
-  setMuseSetting: true,
+  setMuseSetting: true, setDefaultMuseMode: true,
   setAutoCompact: true,
   setContextWindow: true, ready: true, remotePreferences: true, send: true, newSession: true, cancel: true, pickModel: true,
   setMode: true, removeChip: true, toggleChip: true, openFile: true, showInFolder: true, openUrl: true,

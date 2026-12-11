@@ -5249,6 +5249,8 @@ textarea#input {
 .mode-item-desc { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: normal; line-height: 1.3; }
 .mode-popover-item.disabled { opacity: 0.45; cursor: not-allowed; }
 .mode-popover-item.disabled:hover { background: transparent; }
+.mode-popover-item.current-only { cursor: default; }
+.mode-popover-item.current-only .mode-item-disabled-note { opacity: 1; }
 .mode-item-disabled-note { display: block; font-size: 10px; color: var(--vscode-descriptionForeground); opacity: 0.85; margin-top: 3px; line-height: 1.3; white-space: normal; }
 
 /* ---- chips (inline in toolbar-left) ---- */

@@ -705,6 +705,7 @@
     // Muse's button hidden, Codex without Plan.
     offeredModes: null,
     disabledModes: {},
+    modeNote: "",
     effort: "",
     cwd: "",
     contextWindow: 200000,
@@ -1310,6 +1311,7 @@
     yolo: { icon: ICON.zap, label: l10n("Allow all"), description: l10n("No prompts; everything runs.") },
     agent: { icon: ICON.shieldQuestion, label: l10n("Prompt unmatched"), description: l10n("Prompt for anything no rule matches (the interactive default).") },
     onRequest: { icon: ICON.box, label: l10n("On request"), description: l10n("Tools run sandboxed; prompt only on explicit permission requests.") },
+    autoReview: { icon: ICON.shield, label: l10n("Auto-review"), description: l10n("Muse reviews eligible actions and asks about the rest. Shell network access is off.") },
     denyUnmatched: { icon: ICON.construction, label: l10n("Deny unmatched"), description: l10n("Anything no rule matches is denied.") },
   };
 
@@ -1610,7 +1612,7 @@
     // Native Muse menus put Allow all first; legacy hosts send agent, yolo.
     // Keep that signal when cloud offers only these two native choices.
     return state.activeProvider === "muse" && Array.isArray(state.offeredModes)
-      && ["yolo", "agent"].every((id, index) => state.offeredModes[index] === id);
+      && (state.offeredModes.includes("autoReview") || ["yolo", "agent"].every((id, index) => state.offeredModes[index] === id));
   }
 
   function modeMeta(id) {
@@ -6050,7 +6052,7 @@
     const provider = m.provider || state.activeProvider;
     if (!modelBaseline) modelBaseline = {
       modelId: state.currentModelId, provider: state.activeProvider,
-      modeId: state.currentModeId, modes: state.offeredModes, disabledModes: state.disabledModes,
+      modeId: state.currentModeId, modes: state.offeredModes, disabledModes: state.disabledModes, modeNote: state.modeNote,
     };
     state.currentModelId = m.modelId;
     if (provider !== state.activeProvider) {
@@ -6068,6 +6070,7 @@
       const waiting = l10n("Available once {0} has started", providerDisplayName(provider));
       state.disabledModes = original ? modelBaseline.disabledModes
         : Object.fromEntries(offeredModeIds().map((id) => [id, waiting]));
+      state.modeNote = original ? modelBaseline.modeNote : "";
     }
     state.activeProvider = provider;
     updateModeBtn(state.currentModeId);
@@ -6189,9 +6192,10 @@
       const hostReason = Object.hasOwn(state.disabledModes, id) ? state.disabledModes[id] : "";
       const disabled = !!hostReason || !!meta.disabled || (planUnavailable && !planRecheckable);
       const disabledNote = hostReason || (planUnavailable ? state.planModeUnavailableReason : meta.disabledNote);
+      const currentOnly = active && id === "autoReview" && disabled;
       el.className = "toolbar-popover-item mode-popover-item" +
         (active ? " active" : "") +
-        (disabled ? " disabled" : "");
+        (currentOnly ? " current-only" : disabled ? " disabled" : "");
       el.setAttribute("aria-disabled", String(disabled));
       el.innerHTML =
         `<span class="mode-item-icon">${meta.icon}</span>` +
@@ -6204,10 +6208,30 @@
       el.onclick = (e) => {
         e.stopPropagation();
         if (disabled) return;
-        vscode.postMessage({ type: "setMode", modeId: id });
+        if (id === "autoReview") {
+          if (!state.activeSessionId || state.busy || state.busyLocked || state.startingPhase || visibleUserBubbleCount() > 0) return;
+          let draftId;
+          if (!editorChat) {
+            draftId = newRemoteTabToken();
+            pendingComposerDrafts.add(draftId);
+            composerSessionId = draftId;
+            composerLoadDraft = null;
+            composerExpectedSessionId = null;
+            syncFocusedRemoteHandoff();
+          }
+          vscode.postMessage({ type: "setMode", modeId: id, sessionId: state.activeSessionId, ...(draftId ? { draftId } : {}) });
+        } else {
+          vscode.postMessage({ type: "setMode", modeId: id });
+        }
         closePopovers();
       };
       modePopover.appendChild(el);
+    }
+    if (state.modeNote) {
+      const note = document.createElement("div");
+      note.className = "popover-fineprint";
+      note.textContent = state.modeNote;
+      modePopover.appendChild(note);
     }
     positionPopover(modePopover, modeBtn);
     modePopover.hidden = false;
@@ -24624,6 +24648,7 @@ ${fullText}`
           ? msg.modes.filter((id) => Object.hasOwn(MODE_META, id) || Object.hasOwn(MUSE_MODE_META, id))
           : null;
         state.disabledModes = msg.disabledModes && typeof msg.disabledModes === "object" ? msg.disabledModes : {};
+        state.modeNote = typeof msg.modeNote === "string" ? msg.modeNote : "";
         updateModeBtn(msg.modeId);
         if (!modePopover.hidden) { modePopover.hidden = true; openModePopover(); }
         break;

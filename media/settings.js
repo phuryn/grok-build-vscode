@@ -1257,6 +1257,24 @@
       message: (s) => ({ type: providerConnectedNow(s, "muse") ? "logout" : "runGrokLogin", provider: "muse" }),
     },
     {
+      id: "defaultMuseMode", category: "providers", group: "museSettings", title: l10n("Default approval mode"),
+      kind: "select", visible: (s) => !!providerOf(s, "muse")?.museApproval,
+      describe: (s) => {
+        const approval = providerOf(s, "muse").museApproval;
+        if (approval.unavailable) return approval.unavailable;
+        return approval.mode === "autoReview"
+          ? l10n("Muse reviews eligible actions and asks about the rest. Shell network access is off.")
+          : l10n("Applies to new Muse Code chats.");
+      },
+      get: (s) => providerOf(s, "muse")?.museApproval?.mode,
+      optionsFor: (s) => {
+        const labels = { yolo: l10n("Allow all"), agent: l10n("Prompt unmatched"), onRequest: l10n("On request"), autoReview: l10n("Auto-review") };
+        return (providerOf(s, "muse")?.museApproval?.modes || [])
+          .filter((mode) => Object.hasOwn(labels, mode)).map((mode) => ({ value: mode, label: labels[mode] }));
+      },
+      message: (modeId) => ({ type: "setDefaultMuseMode", modeId }),
+    },
+    {
       id: "museShellSandbox", category: "providers", group: "museSettings", title: l10n("Shell sandbox"),
       description: l10n("For new Muse Code conversations in Prompt unmatched. On request always uses the sandbox; Allow all disables it. On request is unavailable in a running process without the sandbox."), kind: "toggle", hostLocal: true,
       visible: (s) => !s.museSandboxUnavailable && !!s.museSettings && (s.providers || []).some(p => p.id === "muse"),

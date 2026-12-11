@@ -64,6 +64,82 @@ function setup(methods: string[] = [], grantedCapabilities: string[] = []) {
   return { session, spawn, handshake, client, logs, fatal, event, raw, admission, exited, closed, command, connection, description, protocolError: (e: Error) => protocolError(e) };
 }
 
+describe("Muse Auto-review profile", () => {
+  const nativeProfile = {
+    approvalMode: { mode: "onRequest" },
+    permissionState: {
+      profileId: ":auto-review", reviewerAuthority: "autoReview", reviewerAttached: true,
+      axes: { filesystem: "sandboxed", network: "off" },
+    },
+  };
+  function autoReview(sandboxUnavailable?: "windows" | "cloud") {
+    vi.stubEnv("GROK_MUSE_POSTURE", JSON.stringify({ mode: "autoReview", shellSandbox: false, sandboxNetwork: "enabled", sandboxUnavailable }));
+    const s = setup(["permissionProfile/list"]);
+    s.connection.request.mockResolvedValueOnce({ profiles: [
+      { profileId: ":auto-review", available: true, reviewerAuthority: "autoReview" },
+    ] } as any);
+    return s;
+  }
+  it("chooses the native profile at session/start and locks the acknowledged mode", async () => {
+    const s = autoReview();
+    await s.session.initialize();
+    expect(s.session.capabilities().autoReview).toBe(true);
+    expect(s.spawn.mock.calls[0][0].args).toEqual(["serve"]);
+    s.command.mockResolvedValueOnce({ session: { sessionId: "session", ...nativeProfile } });
+    const result = await s.session.newSession("/workspace", []);
+    expect(s.command).toHaveBeenCalledWith("session/start", { workspaceRoot: "/workspace", permissionProfile: ":auto-review" });
+    expect(result.modes).toEqual({ currentModeId: "autoReview", availableModes: [{ id: "autoReview", name: "Auto-review" }] });
+    await expect(s.session.setMode("session", "autoReview")).resolves.toMatchObject({ _meta: { modes: result.modes } });
+    for (const mode of ["agent", "onRequest", "yolo", "denyUnmatched"]) {
+      await expect(s.session.setMode("session", mode)).rejects.toThrow("Start a new chat");
+    }
+    expect(s.command).toHaveBeenCalledTimes(1);
+  });
+  it("restores Auto-review only when the saved choice and live native state agree", async () => {
+    const s = autoReview();
+    await s.session.initialize();
+    s.command.mockResolvedValueOnce({ session: { sessionId: "session", workspaceRoot: "/workspace", ...nativeProfile },
+      history: { mode: "inline", items: [] } });
+    await expect(s.session.loadSession("session", "/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "autoReview" } });
+    expect(s.command).toHaveBeenCalledWith("session/resume", { sessionId: "session", history: "inline" });
+
+    const changed = autoReview();
+    await changed.session.initialize();
+    changed.command.mockResolvedValueOnce({ session: { sessionId: "session", workspaceRoot: "/workspace", approvalMode: { mode: "onRequest" } } });
+    await expect(changed.session.loadSession("session", "/workspace", [])).rejects.toThrow("did not restore");
+    expect(changed.fatal).toHaveBeenCalled();
+  });
+  it.each(["windows", "cloud"] as const)("uses Prompt unmatched for a new %s chat and refuses an Auto-review resume before attaching", async platform => {
+    const fresh = autoReview(platform);
+    await fresh.session.initialize();
+    expect(fresh.spawn.mock.calls[0][0].args).toEqual(["serve", "--disable-sandbox"]);
+    await expect(fresh.session.newSession("/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "agent" } });
+    expect(fresh.command).toHaveBeenCalledWith("session/start", { workspaceRoot: "/workspace", approvalMode: "promptUnmatched" });
+    const loaded = autoReview(platform);
+    await loaded.session.initialize();
+    await expect(loaded.session.loadSession("session", "/workspace", [])).rejects.toThrow("cannot reopen");
+    expect(loaded.command).not.toHaveBeenCalled();
+  });
+  it("falls back to the legacy start when the profile API is absent and refuses a live selection", async () => {
+    vi.stubEnv("GROK_MUSE_POSTURE", JSON.stringify({ mode: "autoReview" }));
+    const s = setup();
+    await s.session.initialize();
+    expect(s.session.capabilities().autoReview).toBe(false);
+    await expect(s.session.newSession("/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: "agent" } });
+    await expect(s.session.setMode("session", "autoReview")).rejects.toThrow("Start a new chat");
+    expect(s.command).toHaveBeenCalledTimes(1);
+  });
+  it("reports a refused reviewer without publishing an Auto-review session", async () => {
+    const s = autoReview();
+    await s.session.initialize();
+    s.command.mockRejectedValueOnce(new MspError({ code: -32030, message: "reviewer unavailable",
+      data: { kind: "commandRejected", reason: "permission_profile_reviewer_unavailable" } }));
+    await expect(s.session.newSession("/workspace", [])).rejects.toThrow("Muse's automated reviewer is unavailable");
+    expect(s.client.notify).not.toHaveBeenCalled();
+    expect(s.command).toHaveBeenCalledTimes(1);
+  });
+});
+
 async function ready(methods: string[] = []) {
   const s = setup(methods);
   await s.session.initialize();
@@ -455,7 +531,7 @@ describe("Muse native steering, compaction, skills and forks", () => {
 
   it("keeps capabilities independent and uses no unavailable method", async () => {
     const s = await ready(["skill/list", "session/fork"]);
-    expect(s.session.capabilities()).toEqual({ steer: false, compact: false, skills: true, fork: false });
+    expect(s.session.capabilities()).toEqual({ steer: false, compact: false, skills: true, fork: false, autoReview: false });
     await expect(s.session.steer("session", compactPrompt)).rejects.toMatchObject({ code: -32601 });
     await expect(s.session.prompt("session", compactPrompt)).rejects.toMatchObject({ code: -32601 });
     await expect(s.session.fork("session", "/workspace")).rejects.toMatchObject({ code: -32601 });

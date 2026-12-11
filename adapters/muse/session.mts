@@ -17,6 +17,18 @@ export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "x
 // This adapter has its own NodeNext rootDir; the host keeps the wire ids in mode-prefs.ts.
 const APPROVAL_MODES = { yolo: "allowAll", agent: "promptUnmatched", onRequest: "onRequest", denyUnmatched: "denyUnmatched" } as const satisfies Record<string, ApprovalMode>;
 const MODE_NAMES = { yolo: "Allow all", agent: "Prompt unmatched", onRequest: "On request", denyUnmatched: "Deny unmatched" };
+const AUTO_REVIEW_PROFILE = ":auto-review";
+type PermissionState = {
+  profileId?: string; reviewerAuthority?: string; reviewerAttached?: boolean;
+  axes?: { filesystem?: string; network?: string };
+};
+type SessionApprovalState = { approvalMode?: { mode: ApprovalMode }; permissionState?: PermissionState };
+function isAutoReview(state: SessionApprovalState): boolean {
+  const profile = state.permissionState;
+  return state.approvalMode?.mode === "onRequest" && profile?.profileId === AUTO_REVIEW_PROFILE
+    && profile.reviewerAuthority === "autoReview" && profile.reviewerAttached === true
+    && profile.axes?.filesystem === "sandboxed" && profile.axes.network === "off";
+}
 function approvalModeFor(id: string): ApprovalMode | undefined {
   return Object.hasOwn(APPROVAL_MODES, id) ? APPROVAL_MODES[id as keyof typeof APPROVAL_MODES] : undefined;
 }
@@ -151,6 +163,9 @@ export class MuseSession {
   private modelEfforts = new Map<string, ModelEfforts>();
   private currentModelId?: string;
   private approvalMode: ApprovalMode = "promptUnmatched";
+  private autoReviewRequested = false;
+  private autoReview = false;
+  private autoReviewAvailable = false;
   private shellSandbox = true;
   private sandboxUnavailable?: "cloud" | "windows";
   private explainedWindowsModeRepair = false;
@@ -197,6 +212,7 @@ export class MuseSession {
       compact: this.methods.has("session/compact"),
       fork: this.methods.has("session/fork") && this.methods.has("session/leave"),
       skills: this.methods.has("skill/list"),
+      autoReview: this.autoReviewAvailable,
     };
   }
 
@@ -211,12 +227,14 @@ export class MuseSession {
     const posture = JSON.parse(process.env.GROK_MUSE_POSTURE || "{}");
     this.sandboxUnavailable = posture.sandboxUnavailable === "cloud" || posture.sandboxUnavailable === "windows"
       ? posture.sandboxUnavailable : undefined;
+    this.autoReviewRequested = posture.mode === "autoReview";
     this.approvalMode = approvalModeFor(posture.mode) ?? "promptUnmatched";
     if (this.approvalMode === "denyUnmatched") this.approvalMode = "promptUnmatched";
     // Cloud checks saved On request before attaching; Windows repairs it on
     // replay. Both hosts seed new conversations with the safe default.
     if (this.sandboxUnavailable && this.approvalMode === "onRequest") this.approvalMode = "promptUnmatched";
-    this.shellSandbox = !this.sandboxUnavailable && (posture.mode === "onRequest" || (posture.mode !== "yolo" && posture.shellSandbox !== false));
+    this.shellSandbox = !this.sandboxUnavailable && (posture.mode === "onRequest" || this.autoReviewRequested
+      || (posture.mode !== "yolo" && posture.shellSandbox !== false));
     this.assertSandbox(this.approvalMode);
     const args = ["serve"];
     if (posture.compact) {
@@ -224,7 +242,8 @@ export class MuseSession {
         "-c", `context_compaction.hard_threshold=${posture.compact.hard}`);
     }
     if (!this.shellSandbox) args.push("--disable-sandbox");
-    if (!this.sandboxUnavailable && (posture.sandboxNetwork === "restricted" || posture.sandboxNetwork === "enabled")) {
+    if (!this.sandboxUnavailable && !this.autoReviewRequested
+      && (posture.sandboxNetwork === "restricted" || posture.sandboxNetwork === "enabled")) {
       args.push("--sandbox-network", posture.sandboxNetwork);
     }
     if (posture.mode === "yolo" || posture.trustWorkspaces === true) args.push("--trust-workspace");
@@ -232,6 +251,7 @@ export class MuseSession {
       this.log(`Muse schema export unavailable: ${String(error)}`);
       return new Set<string>();
     });
+    const experimental = this.probeMethods(executable, true).then(index => index.has("permissionProfile/list"), () => false);
     const handshake = this.handshake = this.spawn({
       ...museCliInvocation(executable, args),
       cwd: process.cwd(), env: process.env,
@@ -258,13 +278,23 @@ export class MuseSession {
     const timeout = setTimeout(() => this.fail(new Error("Muse initialize timed out")), 20_000);
     try {
       this.msp = await handshake.initialize({ clientInfo: { name: "grok_build_muse_adapter", version: "1" },
-        capabilities: { requestedCapabilities: ["sessionMcp"], experimentalApi: false, userInputDialogs: false } });
+        capabilities: { requestedCapabilities: ["sessionMcp"], experimentalApi: await experimental, userInputDialogs: false } });
       this.log(`Muse initialized: ${JSON.stringify(this.msp.initializeResult.serverInfo)}`);
       if (this.msp.fingerprintWarning) this.log(`Muse schema warning: ${JSON.stringify(this.msp.fingerprintWarning)}`);
       void this.msp.connection.closed.then(() => {
         if (!this.closing) this.fail(new Error("Muse transport closed"));
       });
       this.methods = await methods;
+      if (await experimental) {
+        try {
+          const { profiles } = await this.connection().request("permissionProfile/list", {});
+          this.autoReviewAvailable = Array.isArray(profiles) && profiles.some(
+            profile => profile?.profileId === AUTO_REVIEW_PROFILE && profile.available === true
+              && profile.reviewerAuthority === "autoReview");
+        } catch (error) {
+          this.log(`Muse permission profile catalog unavailable: ${String(error)}`);
+        }
+      }
       this.projection.forkIds = this.capabilities().fork;
       this.projection.stopWorkflows = this.methods.has("workflow/cancel");
       this.projection.stopSubagents = this.methods.has("subagent/stop");
@@ -298,13 +328,26 @@ export class MuseSession {
     if (this.sessionId || this.creating) throw new Error("Muse adapter already owns a session");
     this.creating = true;
     try {
+      const autoReview = this.autoReviewRequested && this.autoReviewAvailable && this.shellSandbox;
       const result = await this.connection().command("session/start", {
-        workspaceRoot, approvalMode: this.approvalMode, ...this.sessionMcpConfig(mcpServers),
+        workspaceRoot, ...this.sessionMcpConfig(mcpServers),
+        ...(autoReview ? { permissionProfile: AUTO_REVIEW_PROFILE } : { approvalMode: this.approvalMode }),
+      }).catch(error => {
+        if (autoReview && error instanceof MspError && error.data?.reason === "permission_profile_reviewer_unavailable") {
+          throw new RequestError(-32602, "Muse's automated reviewer is unavailable. Choose a different default approval mode in Settings and start a new chat.");
+        }
+        throw error;
       });
-      const session = result.session as { sessionId?: string; modelId?: string; approvalMode?: { mode: ApprovalMode } } | undefined;
+      const session = result.session as (SessionApprovalState & { sessionId?: string; modelId?: string }) | undefined;
       if (!session?.sessionId) throw new Error("Muse session/start returned no sessionId");
+      if (autoReview && !isAutoReview(session)) {
+        const error = new Error("Muse did not confirm the sandboxed Auto-review profile.");
+        this.fail(error);
+        throw error;
+      }
       this.sessionId = session.sessionId;
       this.workspaceRoot = workspaceRoot;
+      this.autoReview = autoReview;
       this.approvalMode = session.approvalMode?.mode ?? this.approvalMode;
       this.assertSandbox(this.approvalMode);
       await this.refreshSkills();
@@ -393,6 +436,7 @@ export class MuseSession {
   }
 
   private modes(mode: unknown) {
+    if (this.autoReview) return { modes: { currentModeId: "autoReview", availableModes: [{ id: "autoReview", name: "Auto-review" }] } };
     const currentModeId = Object.keys(APPROVAL_MODES).find(id => approvalModeFor(id) === mode);
     if (!currentModeId) return {};
     return { modes: { currentModeId, availableModes: Object.entries(MODE_NAMES)
@@ -440,6 +484,10 @@ export class MuseSession {
 
   async setMode(sessionId: string, modeId: string) {
     this.assertSession(sessionId);
+    if (this.autoReview || modeId === "autoReview") {
+      if (this.autoReview && modeId === "autoReview") return { _meta: this.modes(this.approvalMode) };
+      throw new RequestError(-32602, "Start a new chat to change approval mode.");
+    }
     if (modeId === "denyUnmatched") throw new Error("Muse Deny unmatched is temporarily unavailable; use Prompt unmatched.");
     const mode = approvalModeFor(modeId);
     if (!mode) throw new Error("Muse does not offer Plan mode or unknown approval modes");
@@ -492,6 +540,9 @@ export class MuseSession {
     this.sessionId = sessionId;
     this.replayBuffer = [];
     try {
+      if (this.autoReviewRequested && (!this.autoReviewAvailable || !this.shellSandbox)) {
+        throw new RequestError(-32602, "Muse cannot reopen this Auto-review chat on this machine.");
+      }
       if (this.sandboxUnavailable === "cloud") {
         // Read the durable mode without attaching: a refused On request history
         // must not acquire a writer or resume its work in an unsandboxed VM.
@@ -503,6 +554,10 @@ export class MuseSession {
       const resumed = result.session as any;
       if (resumed?.sessionId !== sessionId || resumed.workspaceRoot !== cwd) throw new Error("Muse resume workspace/session mismatch");
       this.workspaceRoot = cwd;
+      if (this.autoReviewRequested && !isAutoReview(resumed)) {
+        throw new RequestError(-32602, "Muse did not restore the sandboxed Auto-review profile.");
+      }
+      this.autoReview = this.autoReviewRequested;
       // Native mode must reach the host before Muse reissues pending approvals.
       await this.publishMode(resumed.approvalMode?.mode);
       // Preserve the replayed fact for the host's next start, but never admit
@@ -796,6 +851,11 @@ export class MuseSession {
       return;
     }
     if (this.replayBuffer) { this.replayBuffer.push({ method, params }); return; }
+    if (this.autoReview && ((method === "session/approvalModeChanged" && params.mode !== "onRequest")
+      || (method === "session/permissionProfileChanged" && params.profileId !== AUTO_REVIEW_PROFILE))) {
+      this.fail(new Error("Muse changed the approval posture of this Auto-review chat."));
+      return;
+    }
     if (method === "session/approvalModeChanged") {
       void this.publishMode(params.mode).then(() => this.assertSandbox(
         this.needsModeRepair(params.mode) ? "promptUnmatched" : params.mode,

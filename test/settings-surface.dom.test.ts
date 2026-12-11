@@ -68,6 +68,34 @@ function fullEnv(overrides: Record<string, unknown> = {}) {
   };
 }
 
+describe("Muse default approval mode", () => {
+  it.each([false, true])("uses only the host's default and advertised modes (remote %s)", (isRemote) => {
+    const h = bootWebview({ remote: isRemote });
+    const api = (h.window as any).GrokSettings;
+    const dom = h.doc.createElement("div");
+    h.doc.body.appendChild(dom);
+    const messages: unknown[] = [];
+    const approval = { mode: "autoReview", modes: ["yolo", "agent", "onRequest", "autoReview"] };
+    api.mount(dom, {
+      snapshot: api.defaultSnapshot({ providers: [{ id: "muse", connected: true, museApproval: approval }] }),
+      env: fullEnv({ isRemote }), category: "providers", post: (message: unknown) => messages.push(message),
+    });
+    const row = dom.querySelector('[data-id="defaultMuseMode"]')!;
+    const select = row.querySelector('select[aria-label="Default approval mode"]') as HTMLSelectElement;
+    expect([...select.options].map(option => option.value)).toEqual(approval.modes);
+    expect(select.value).toBe("autoReview");
+    expect(row.textContent).toContain("Shell network access is off.");
+    select.value = "agent";
+    select.dispatchEvent(new h.window.Event("change", { bubbles: true }) as any);
+    expect(messages).toContainEqual({ type: "setDefaultMuseMode", modeId: "agent" });
+  });
+  it("keeps the row absent on a legacy host", () => {
+    const api = loadSettings();
+    const rows = api.visibleRows(api.defaultSnapshot({ providers: [{ id: "muse", connected: true }] }), fullEnv());
+    expect(rows.some(row => row.id === "defaultMuseMode")).toBe(false);
+  });
+});
+
 function withMcpSettings(overrides: Record<string, unknown> = {}) {
   const base = fullEnv(overrides);
   const hostCaps = { ...(base.hostCaps as object), mcpSettings: true };

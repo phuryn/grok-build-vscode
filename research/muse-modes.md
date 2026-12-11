@@ -5,8 +5,8 @@
 Muse's installed SDK defines a closed four-value ApprovalMode union in
 node_modules/@muse-code/sdk/dist/src/msp.d.ts. The menu uses the owner's
 selected Muse names and the CLI descriptions supplied in the brief; the SDK
-has no better per-mode descriptions. Terminal permission profiles are outside
-serve's selectable dictionary. Muse has no Plan.
+has no better per-mode descriptions. Native permission profiles have a
+separate MSP catalog. Muse has no Plan.
 
 The SDK dictionary is retained below, but Deny unmatched is temporarily not
 offered. macOS/Linux desktops offer Allow all, Prompt unmatched and On request; Windows
@@ -24,6 +24,30 @@ shared settings, telemetry, and other providers. session/start.approvalMode
 selects the initial mode; session/setApprovalMode changes it live. Muse's
 SDK documents that a switch applies from the next action, is durable and
 replays on resume; it does not resolve an already pending approval.
+
+## Auto-review
+
+The adapter checks the binary's experimental schema and requests Muse's
+`permissionProfile/list`. An available `:auto-review` entry supplies the
+capability. AFK passes that profile to `session/start` for Auto-review and
+verifies Muse's acknowledgement before showing the mode or admitting a turn.
+The profile keeps the shell sandbox enabled and turns shell network access off.
+
+Choose Auto-review in an empty chat or set it as the default in Settings →
+Providers → Muse Code. The empty-chat choice replaces the blank Muse session
+and carries its draft. The mode stays with that chat. AFK keeps the confirmed
+selection in the conversation's posture and verifies the native profile on
+resume. The profile is offered on sandbox-capable desktops. Windows and cloud
+show a short explanation in the picker and Settings.
+
+Muse 1.4.28-R10562.1 exposes a separate legacy approval mode and permission
+profile. The live catalog offered Read only, Ask me, Auto-review, and
+Unrestricted. None could restore a launch override with sandboxed filesystem and
+enabled network. Selecting Auto-review turned that network setting off.
+`session/setApprovalMode` left the profile in place. A legacy-only resume read
+On request while the native profile remained Auto-review. A real-provider start
+on this Windows machine refused the profile with
+`permission_profile_reviewer_unavailable`, including with `--disable-sandbox`.
 
 ## Deny unmatched hold — 2026-09-28
 

@@ -1,7 +1,7 @@
 import { isInternalProvider } from "./acp-backend";
 import { isAgentMessageId } from "./agent-tools";
 import { isModelPinId } from "./model-pins";
-import { isModeId } from "./mode-prefs";
+import { isModeId, isMuseDefaultMode } from "./mode-prefs";
 import { isManagedWorktreeId } from "./managed-worktrees";
 import { isPastedText, isPasteTextId } from "./chips";
 import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
@@ -284,7 +284,13 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
     case "searchRecentSessions":
       return parseRecentSessionSearch(value);
     case "setMode":
-      return isModeId(value.modeId) ? { type: "setMode", modeId: value.modeId } : null;
+      if (!isModeId(value.modeId)) return null;
+      if (value.modeId !== "autoReview") return { type: "setMode", modeId: value.modeId };
+      return typeof value.sessionId === "string" && value.sessionId
+        && (value.draftId === undefined || (typeof value.draftId === "string" && REMOTE_TAB_TOKEN_RE.test(value.draftId)))
+        ? { type: "setMode", modeId: value.modeId, sessionId: value.sessionId, ...(value.draftId ? { draftId: value.draftId } : {}) } : null;
+    case "setDefaultMuseMode":
+      return isMuseDefaultMode(value.modeId) ? { type: "setDefaultMuseMode", modeId: value.modeId } : null;
     case "cloudHostUpdate":
       return Object.keys(value).length === 1 ? { type: "cloudHostUpdate" } : null;
     case "listManagedWorktrees":

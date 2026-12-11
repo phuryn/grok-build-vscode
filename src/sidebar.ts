@@ -142,6 +142,7 @@ import {
   sessionUiSnapshot,
   sessionGoalMessage,
   sessionPickerModes,
+  canChooseMuseAutoReview,
   subscriptionUsageMessage,
   museCommandSnapshot,
   startupStatusMessage,
@@ -169,6 +170,8 @@ import { MediaRef, adapterCompactSignal, adapterContextOccupancy, agentTimestamp
 import { createMcpPrepareState, prepareMcpToolCall } from "./mcp-tool";
 import { CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
 import { supportsApprovalModeSwitching } from "./acp-backend";
+import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, isMuseDefaultMode, museAutoReviewUnavailable,
+  museDefaultModes, type MuseDefaultMode } from "./mode-prefs";
 import { beginAuthRecovery, oauthShadowsXaiApiKey } from "./auth-recovery";
 import {
   WELCOME_TIPS_KEY,
@@ -974,6 +977,7 @@ type NewChatSpawn = {
 };
 type StartSessionOptions = {
   silent?: boolean; canReplace?: () => boolean; modelId?: string; deepseekHarness?: DeepSeekHarness;
+  museMode?: MuseDefaultMode;
   agyRemoteClientId?: string; remoteStart?: boolean; continuation?: ProviderContinuation;
   pinProvider?: boolean;
 };
@@ -1234,6 +1238,7 @@ export class GrokSidebar {
   private codexManagedLatest?: CodexManagedRelease;
   private claudeCliPath?: string;
   private museCliPath?: string;
+  private museAutoReviewCli?: string;
   private lastVoiceMuseAvailable = false;
   private museCliChange?: Promise<void>;
   private museHistoryStart?: Promise<AcpClient | undefined>;
@@ -1320,7 +1325,7 @@ export class GrokSidebar {
     "setSteerByDefault",
     "setPromptNav",
     "setAutoCompact",
-    "setMuseSetting",
+    "setMuseSetting", "setDefaultMuseMode",
     "setPinLiveWorkflows",
     "setExpandDiffCard",
     "setShowTurnDuration",
@@ -2694,9 +2699,15 @@ export class GrokSidebar {
   }
 
   /** Muse names its models in `initialize`; no session is opened for them. */
-  private cacheMuseCatalog(init: any, signal: AbortSignal): PromiseLike<void> | undefined {
+  private cacheMuseCatalog(init: any, signal: AbortSignal, cliPath: string): PromiseLike<void> | undefined {
     const catalog = init?._meta?.models;
-    if (signal.aborted || !Array.isArray(catalog?.availableModels)) return undefined;
+    if (signal.aborted) return undefined;
+    const supported = init?._meta?.museAutoReview === true ? cliPath : undefined;
+    if (supported !== this.museAutoReviewCli && cliPath === this.museCliPath) {
+      this.museAutoReviewCli = supported;
+      this.postProviderState();
+    }
+    if (!Array.isArray(catalog?.availableModels)) return undefined;
     return this.cacheProviderModels("muse", advertisedModels(catalog.availableModels, "muse"), catalog.currentModelId, true);
   }
 
@@ -2708,7 +2719,7 @@ export class GrokSidebar {
     const client = new AcpClient({ signal, cliPath, cwd: this.projectHomeDir(), env: { ...process.env },
       backend: this.createProviderBackend("muse"), refuseServerRequests: true, log: () => {} });
     let stored: PromiseLike<void> | undefined;
-    client.on("initialized", (init) => { stored = this.cacheMuseCatalog(init, signal); });
+    client.on("initialized", (init) => { stored = this.cacheMuseCatalog(init, signal, cliPath); });
     try {
       await client.start();
       await stored;
@@ -3565,6 +3576,7 @@ export class GrokSidebar {
         { id: "deepseek", connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true,
           keySource: this.deepseekKeySource, ...(needsLogin.deepseek ? { needsLogin: true } : {}), ...(located.deepseek ? { cliVersion: DEEPSEEK_VERSION } : {}) },
         { id: "muse", connected: museConnected, ...button,
+          ...(museConnected ? { museApproval: this.museApprovalSettings() } : {}),
           ...(museConnected && versions.muse ? { cliVersion: versions.muse } : {}),
           ...(needsLogin.muse ? { needsLogin: true } : {}) },
         { id: "agy", connected: agyConnected, ...button, remoteSetup: true, googleSignIn: !isCloudEnvironment(),
@@ -5525,10 +5537,24 @@ See design doc for the full state machine diagram.`;
 
   private newSessionMode(provider: string): string {
     const mode = this.defaultModeForProvider(provider);
-    if (provider === "muse") return musePosture(mode, false, undefined, this.museSettings(), !!museSandboxUnavailable(isCloudEnvironment())).mode;
+    if (provider === "muse") return this.museApprovalSettings().mode;
     if (provider === "codex" && mode === "askApproval") return mode;
     if (provider === "agy") return this.agyStartMode();
     return startsInYolo(mode, false) ? "yolo" : startsInNativeAuto(provider, mode, false) ? "auto" : "agent";
+  }
+
+  private museApprovalSettings() {
+    const sandbox = museSandboxUnavailable(isCloudEnvironment());
+    const modes = museDefaultModes(!!sandbox, !!this.museAutoReviewCli && this.museAutoReviewCli === this.museCliPath);
+    const preferred = this.defaultModeForProvider("muse");
+    const mode = isMuseDefaultMode(preferred) && modes.includes(preferred) ? preferred : "agent";
+    return { mode, modes, ...(sandbox ? { unavailable: museAutoReviewUnavailable(sandbox) } : {}) };
+  }
+
+  private async setDefaultMuseMode(mode: MuseDefaultMode): Promise<void> {
+    await this.state.update(MUSE_MODE_PREF_KEY, mode);
+    await this.state.update(MODE_PREFS_KEY, withRememberedMode(this.state.get<ModePrefs>(MODE_PREFS_KEY), "muse", mode));
+    this.postProviderState();
   }
 
   /**
@@ -5552,7 +5578,8 @@ See design doc for the full state machine diagram.`;
     if (!session.client && !session.priming && !session.activeSessionId && !session.hasHistory
       && !session.planActive && !session.autoApprove && !session.nativeAuto) return this.newSessionMode(session.provider);
     if (session.priming && session.startMode) return session.startMode;
-    if (session.provider === "muse") return session.client?.currentModeId ?? session.musePosture?.mode ?? "agent";
+    if (session.provider === "muse") return session.client?.currentModeId
+      ?? (session.musePosture?.mode === "autoReview" ? "agent" : session.musePosture?.mode ?? "agent");
     if (session.provider === "agy" && session.client?.pickerModes && session.autoApprove && !session.planActive) return "yolo";
     if (session.client?.nativeApprovalModes && session.client.currentModeId) return session.client.currentModeId;
     if (session.planActive) return "plan";
@@ -5862,12 +5889,36 @@ Only continue if you trust this code.`,
     modeId: ModeId,
     session: Session = this.focused,
     requester?: RemoteRequester,
+    selection?: { sessionId?: string },
   ): Promise<void> {
     // Ignore mode changes until the session exists: before session/new the CLI
     // setMode throws "no session" (and for Plan that error is surfaced to the user).
     // The picker is locked during startup.
     if (!session.client || !session.client.sessionId || session.priming) return;
     if (session.provider === "deepseek" && session.deepseekHarness === "minimal") return;
+    if (session.provider === "muse" && session.client.currentModeId === "autoReview") {
+      if (modeId !== "autoReview") this.reportRequester(requester, "warning", MUSE_AUTO_REVIEW_LOCKED);
+      return;
+    }
+    if (modeId === "autoReview") {
+      if (session.provider !== "muse") return;
+      if (session.museSandboxUnavailable) {
+        this.reportRequester(requester, "warning", museAutoReviewUnavailable(session.museSandboxUnavailable));
+        return;
+      }
+      const current = session.client;
+      const canReplace = () => session.client === current && current.sessionId === selection?.sessionId
+        && !session.priming && canChooseMuseAutoReview(session) && !this.pickerFor(session);
+      if (!canReplace()) {
+        this.reportRequester(requester, "warning", MUSE_AUTO_REVIEW_NEW_CHAT);
+        return;
+      }
+      const started = await this.startSession(undefined, session, "replace", undefined, {
+        museMode: "autoReview", modelId: current.currentModelId, canReplace,
+      });
+      if (started?.currentModeId === "autoReview" && session.client === started) await this.setDefaultMuseMode("autoReview");
+      return;
+    }
     if (session.provider === "muse" && session.museSandboxUnavailable && modeId === "onRequest") {
       this.reportRequester(requester, "warning", museOnRequestUnavailable(session.museSandboxUnavailable));
       return;
@@ -5927,6 +5978,7 @@ Only continue if you trust this code.`,
         await this.rememberMusePosture(session);
       }
       this.setPlanActive(session, false);
+      if (session.provider === "muse") this.postProviderState();
       if (session.autoApprove) this.autoApprovePendingPermissions(session);
       return;
     }
@@ -13973,8 +14025,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.nativeAuto = nativeAutoStart;
     session.nativeAutoFellBack = false;
     session.museSandboxUnavailable = session.provider === "muse" ? museSandboxUnavailable(isCloudEnvironment()) : undefined;
+    session.museAutoReviewAvailable = false;
     session.musePosture = session.provider === "muse" ? musePosture(
-      this.defaultModeForProvider("muse"), !!resumeId,
+      opts.museMode ?? this.defaultModeForProvider("muse"), !!resumeId,
       resumeId ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.musePosture : undefined,
       this.museSettings(),
       !!session.museSandboxUnavailable,
@@ -14042,7 +14095,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, { type: "sessionTarget", provider: session.provider,
         ...(modelId ? { modelId, effort: this.defaultEffortForProvider(session.provider, modelId) } : {}) });
     }
-    this.emit(session, sessionModeMessage(session, session.musePosture?.mode ?? agyFirstMode
+    const museStartMode = session.musePosture?.mode === "autoReview" ? "agent" : session.musePosture?.mode;
+    this.emit(session, sessionModeMessage(session, museStartMode ?? agyFirstMode
       ?? (session.autoApprove ? "yolo" : session.nativeAuto ? "auto" : "agent")));
     if (configAutoApprove) this.noticeAlwaysApproveOnce(this.sessionCwd(session));
     if (resumeId && !warmDeepSeekResume) this.emit(session, { type: "clearMessages" });
@@ -14302,6 +14356,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (goal) this.emit(session, goal);
     };
     client.on("sessionGoal", postSessionGoal);
+    if (session.provider === "muse") client.on("initialized", (init) => {
+      if (gen !== session.gen) return;
+      session.museAutoReviewAvailable = init?._meta?.museAutoReview === true;
+      void this.cacheMuseCatalog(init, this.providerRunSignal("muse"), cliPath);
+    });
     client.on("session", (res) => {
       if (gen !== session.gen) return;
       const posture = session.musePosture;
@@ -14388,7 +14447,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       if (session.provider === "muse" && isMuseModeId(id)) {
         session.autoApprove = id === "yolo";
-        if (session.musePosture) session.musePosture = { ...session.musePosture, mode: id };
+        if (session.musePosture) session.musePosture = { ...session.musePosture, mode: id, ...(id === "autoReview" ? { autoReview: true } : {}) };
         void this.rememberMusePosture(session, resumeId);
         this.setPlanActive(session, false);
         return;
@@ -15924,9 +15983,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "pickModel":
         await this.pickModel(session);
         break;
-      case "setMode":
-        await this.setMode(msg.modeId, session, requester);
+      case "setMode": {
+        const reply = msg.modeId === "autoReview" && !tab ? this.composerDraftReply(msg.draftId, requester) : undefined;
+        try { await this.setMode(msg.modeId, session, requester, msg); }
+        finally {
+          if (msg.sessionId) reply?.(session.client?.sessionId ?? session.activeSessionId ?? msg.sessionId);
+        }
         break;
+      }
       case "removeChip": {
         // A removed image chip's staged file has no other reference — reclaim
         // it now instead of leaving multi-MB orphans until the weekly sweep.
@@ -16401,6 +16465,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await cfg.update(msg.key, msg.value, configWriteTarget(cfg.inspect(msg.key)));
         break;
       }
+      case "setDefaultMuseMode":
+        if (this.hasProviderConsent("muse") && this.museApprovalSettings().modes.includes(msg.modeId)) {
+          await this.setDefaultMuseMode(msg.modeId);
+        }
+        break;
       case "setPromptNav":
         await this.host.getConfiguration("grok")
           .update("promptNav", !!msg.value, "global");
@@ -18658,7 +18727,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         backend,
         log: (message) => this.host.appendLine(message),
       });
-      if (provider === "muse") client.on("initialized", (init) => { void this.cacheMuseCatalog(init, signal); });
+      if (provider === "muse") client.on("initialized", (init) => { void this.cacheMuseCatalog(init, signal, cliPath); });
       let exited = false;
       client.on("exit", () => {
         exited = true;
@@ -22580,6 +22649,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.reportRemoteMessage(session, origin);
     const sentChips = chips.filter((c) => !c.hidden);
     session.userMessageCount += 1;
+    if (isFirstSend && session.provider === "muse" && session.museAutoReviewAvailable && !session.museSandboxUnavailable
+      && session.client?.currentModeId !== "autoReview") {
+      this.emit(session, sessionModeMessage(session, this.displayMode(session)));
+    }
     session.inUserMessage = false; // live send isn't part of the streamed-chunk count path
     const forkBefore = (session.provider === "agy" ? this.agyEditPoint(session) : session.forkPoints.startPrompt())
       ?? (isFirstSend && this.firstPromptEditable(session) ? FIRST_PROMPT_EDIT : undefined);
@@ -27744,13 +27817,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           await this.newRemoteSession(currentClientId, true, this.composerDraftReply(m.draftId, requester));
         } else if (m.type === "resumeSession") {
           await this.openRemoteSession(currentClientId, m.id, m.cwd, true, m.claim === true);
-        } else if (m.type === "setDeepSeekHarness") {
+        } else if (m.type === "setDeepSeekHarness" || (m.type === "setMode" && m.modeId === "autoReview")) {
           await this.onMessage(m, "remote", currentClientId);
         } else if (m.type === "selectRepo") {
           await this.selectRemoteRepo(currentClientId, m.cwd);
         }
       };
-      const operation = serializesRemoteSessionTransition(m.type)
+      const operation = (serializesRemoteSessionTransition(m.type) || (m.type === "setMode" && m.modeId === "autoReview"))
         ? this.remoteClients.runSessionTransition(
             clientId,
             m.type === "resumeSession" ? m.id : undefined,

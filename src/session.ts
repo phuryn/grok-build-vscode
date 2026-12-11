@@ -7,7 +7,8 @@ import { ForkPoints } from "./fork-points";
 import { permissionOptionsForPlan } from "./plan-gate";
 import type { AcpProvider } from "./acp-backend";
 import { deepseekShellUnsandboxed } from "./deepseek-backend";
-import { MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, sessionModes } from "./mode-prefs";
+import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, MUSE_ON_REQUEST_UNAVAILABLE,
+  museAutoReviewUnavailable, museDefaultModes, museSandboxUnavailable, sessionModes } from "./mode-prefs";
 import { isCloudEnvironment } from "./remote-frames";
 import type { SubscriptionUsageBinding } from "./subscription-usage";
 import type { TelemetrySessionOrigin } from "./telemetry";
@@ -162,6 +163,7 @@ export class Session {
   startMode?: string;
   deepseekHarness?: "default" | "minimal";
   musePosture?: import("./mode-prefs").MusePosture;
+  museAutoReviewAvailable = false;
   /** Launch fact, never changed by a live approval-mode switch. */
   museShellSandbox?: boolean;
   museSandboxUnavailable = museSandboxUnavailable(isCloudEnvironment());
@@ -742,15 +744,33 @@ export function finishQueuedSendCommit(
 export function sessionPickerModes(session: Session) {
   if (session.client?.pickerModes) return [...session.client.pickerModes];
   if (session.provider === "deepseek" && session.deepseekHarness === "minimal") return [];
+  if (session.provider === "muse") {
+    if (session.client?.currentModeId === "autoReview") return ["autoReview" as const];
+    return museDefaultModes(!!session.museSandboxUnavailable, session.museAutoReviewAvailable);
+  }
   return sessionModes(session.provider, !!session.museSandboxUnavailable);
 }
 
+export function canChooseMuseAutoReview(session: Session): boolean {
+  return session.provider === "muse" && session.museAutoReviewAvailable && !session.museSandboxUnavailable
+    && !session.hasHistory && !session.userMessageCount && !turnIsInFlight(session) && !session.queuedSends.length;
+}
+
 export function sessionModeMessage(session: Session, modeId: string): Extract<HostMsg, { type: "modeChanged" }> {
-  return { type: "modeChanged", modeId, modes: sessionPickerModes(session),
+  const modes = sessionPickerModes(session);
+  const autoReview = modeId === "autoReview";
+  const disabledModes = {
+    ...(session.provider === "muse" && !autoReview && !session.museSandboxUnavailable && session.museShellSandbox !== true
+      ? { onRequest: MUSE_ON_REQUEST_UNAVAILABLE } : {}),
+    ...(autoReview ? { autoReview: MUSE_AUTO_REVIEW_LOCKED }
+      : modes.includes("autoReview") && !canChooseMuseAutoReview(session) ? { autoReview: MUSE_AUTO_REVIEW_NEW_CHAT } : {}),
+  };
+  return { type: "modeChanged", modeId, modes: autoReview ? ["autoReview"] : modes,
     ...(session.provider === "deepseek" ? { deepseekHarness: session.deepseekHarness ?? "default", deepseekShellUnsandboxed: deepseekShellUnsandboxed(session.deepseekHarness), deepseekHarnessLocked: session.hasHistory || session.userMessageCount > 0,
       ...(session.client?.sessionId ? { deepseekHarnessContext: { sessionId: session.client.sessionId, modelId: session.client.currentModelId, generation: session.gen } } : {}) } : {}),
-    ...(session.provider === "muse" && !session.museSandboxUnavailable && session.museShellSandbox !== true
-      ? { disabledModes: { onRequest: MUSE_ON_REQUEST_UNAVAILABLE } } : {}),
+    ...(Object.keys(disabledModes).length ? { disabledModes } : {}),
+    ...(session.provider === "muse" && session.museSandboxUnavailable
+      ? { modeNote: museAutoReviewUnavailable(session.museSandboxUnavailable) } : {}),
   };
 }
 

@@ -21,13 +21,13 @@ export function museSchemaMethods(schema: unknown): Set<string> {
 
 /** MSP initialize gives a fingerprint, not a method list. Read the binary's
  * stable export offline, with no login, session, or version inference. */
-export async function readMuseMethods(executable: string): Promise<Set<string>> {
+export async function readMuseMethods(executable: string, experimental = false): Promise<Set<string>> {
   const dir = await mkdtemp(join(tmpdir(), "afk-muse-schema-"));
   try {
     // `--out .` from inside the folder: cmd strips the outer quotes of a line
     // holding two quoted paths, so a shim path and a temp folder that both
     // contain a space (a Windows user name with a space) broke the call.
-    const { command, args } = museCliInvocation(executable, ["schema", "generate-json-schema", "--out", "."]);
+    const { command, args } = museCliInvocation(executable, ["schema", "generate-json-schema", "--out", ".", ...(experimental ? ["--experimental"] : [])]);
     await run(command, args, { cwd: dir, timeout: 5_000, windowsHide: true });
     return museSchemaMethods(JSON.parse(await readFile(join(dir, "msp.schema.json"), "utf8")));
   } finally {

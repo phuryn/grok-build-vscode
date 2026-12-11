@@ -1,4 +1,4 @@
-import { isModeId } from "../mode-prefs";
+import { isModeId, isMuseDefaultMode } from "../mode-prefs";
 import { isChatSetupAnswer } from "../chat-setup";
 import { isAgentMessageId } from "../agent-tools";
 import { isAutoCompactPreset } from "../auto-compact";
@@ -222,6 +222,10 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isModeId(raw.modeId)) {
         return null;
       }
+      if (raw.modeId === "autoReview" && (!isString(raw.sessionId) || !raw.sessionId || !opt(raw.draftId, isString))) return null;
+      break;
+    case "setDefaultMuseMode":
+      if (!isMuseDefaultMode(raw.modeId)) return null;
       break;
     case "removeChip":
     case "toggleChip":

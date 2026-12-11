@@ -20,8 +20,8 @@ const app = agent()
     let models;
     try { await session.initialize(); models = await session.models(); }
     catch (error) { void stop(error); throw error; }
-    const { steer, fork } = session.capabilities();
-    return { _meta: { models, ...(steer ? { steering: { supported: true } } : {}) },
+    const { steer, fork, autoReview } = session.capabilities();
+    return { _meta: { models, ...(steer ? { steering: { supported: true } } : {}), ...(autoReview ? { museAutoReview: true } : {}) },
       protocolVersion: 1, agentInfo: { name: "muse_adapter", version: "1" },
       agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, ...(fork ? { fork: {} } : {}) },
         promptCapabilities: { image: true, embeddedContext: false } } };

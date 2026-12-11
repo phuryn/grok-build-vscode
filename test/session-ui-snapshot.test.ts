@@ -41,12 +41,13 @@ describe("sessionUiSnapshot", () => {
     expect(sessionUiSnapshot(session, "agent").some((m) => m.type === "commandsUpdate")).toBe(false);
   });
 
-  it("omits On request on Windows even before the Muse process starts", () => {
+  it("omits sandbox-dependent modes on Windows even before the Muse process starts", () => {
     Object.defineProperty(process, "platform", { value: "win32" });
     const session = new Session();
     session.provider = "muse";
     expect(sessionUiSnapshot(session, "yolo")).toContainEqual({
       type: "modeChanged", modeId: "yolo", modes: ["yolo", "agent"],
+      modeNote: "Muse Auto-review needs the shell sandbox, which is unavailable on Windows.",
     });
   });
   it.each(INTERNAL_PROVIDERS)("advertises %s modes on every modeChanged", (provider) => {

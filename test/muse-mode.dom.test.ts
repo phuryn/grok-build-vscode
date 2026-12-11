@@ -33,6 +33,41 @@ function openModes(h: ReturnType<typeof bootWebview>) {
   return pop;
 }
 
+describe("Muse Auto-review picker", () => {
+  it.each([{}, { remote: true }])("uses the host's offer and sends a session-bound new-chat choice on %j", (surface) => {
+    const h = bootWebview(surface);
+    connect(h);
+    dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "m", name: "New chat", cwd: "/repo" });
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: MUSE_MODES });
+    openModes(h);
+    expect(labelsOf(h.doc)).toEqual(MUSE_LABELS);
+    click(h.window, h.doc.getElementById("mode-btn")!);
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: [...MUSE_MODES, "autoReview"] });
+    openModes(h);
+    expect(labelsOf(h.doc)).toEqual([...MUSE_LABELS, "Auto-review"]);
+    click(h.window, h.doc.querySelectorAll(".mode-popover-item")[3]);
+    expect(h.posted.at(-1)).toMatchObject({ type: "setMode", modeId: "autoReview", sessionId: "m" });
+    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Prompt unmatched");
+    dispatch(h.window, { type: "modeChanged", modeId: "autoReview", modes: ["autoReview"],
+      disabledModes: { autoReview: "Start a new chat to change approval mode." } });
+    openModes(h);
+    expect(labelsOf(h.doc)).toEqual(["Auto-review"]);
+    expect(h.doc.querySelector(".mode-item-disabled-note")?.textContent).toBe("Start a new chat to change approval mode.");
+    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Auto-review");
+  });
+  it("explains an unavailable Auto-review without offering it", () => {
+    const h = bootWebview({ remote: true });
+    connect(h);
+    dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
+    const modeNote = "Muse Auto-review needs the shell sandbox, which is unavailable on Windows.";
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["yolo", "agent"], modeNote });
+    openModes(h);
+    expect(labelsOf(h.doc)).toEqual(["Allow all", "Prompt unmatched"]);
+    expect(h.doc.querySelector(".popover-fineprint")?.textContent).toBe(modeNote);
+  });
+});
+
 describe("Muse Agent / Auto accept", () => {
   it("waits for the host's first mode instead of painting Agent on a fresh install", () => {
     const h = bootWebview();
