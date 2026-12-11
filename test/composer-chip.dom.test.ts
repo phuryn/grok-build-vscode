@@ -217,6 +217,18 @@ describe("composer chip", () => {
     expect([...h.doc.querySelectorAll(".effort-strip-stop")].map((el) => el.getAttribute("data-effort"))).toEqual(["low", "medium"]);
   });
 
+  it("announces a level only for a switch to another model, never for the same model replayed on reconnect", () => {
+    const h = boot("phone");
+    const notice = () => h.doc.querySelector('.composer-effort-notice[role="status"]')?.textContent ?? "";
+    // A reconnect replays the model the chat already runs, and can pass through another level on the way.
+    dispatch(h.window, { type: "modelChanged", modelId: "grok-build", effort: "low" });
+    dispatch(h.window, { type: "modelChanged", modelId: "grok-build", effort: "high" });
+    expect(notice()).toBe("");
+    expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("High");
+    dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "low" });
+    expect(notice()).toBe("Grok Fast uses Low effort.");
+  });
+
   it("shows the level the host reports after a switch, and keeps the old rule only without the field", () => {
     const h = boot();
     dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "medium" });

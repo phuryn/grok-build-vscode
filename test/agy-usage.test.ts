@@ -40,6 +40,23 @@ describe("Antigravity CLI quota", () => {
     expect(agySubscriptionWindows(rows.replace("100%", "75.5%"), time)[0].usedPercent).toBe(24.5);
   });
 
+  it("keeps an untouched window that has no reset time yet (1.5.29, 2026-12-11)", () => {
+    const measured = [
+      "Gemini Models\tWeekly Limit Remaining\t60%\t2026-12-13T08:05:34Z",
+      "Gemini Models\tFive Hour Limit Remaining\t89%\t2026-12-11T14:39:47Z",
+      "Claude and GPT models\tWeekly Limit Remaining\t100%\t",
+      "Claude and GPT models\tFive Hour Limit Remaining\t100%",
+    ].join("\n");
+    const windows = agySubscriptionWindows(measured, time);
+    expect(windows.map(({ periodType, usedPercent, periodEnd }) => [periodType, usedPercent, periodEnd])).toEqual([
+      ["gemini_weekly", 40, "2026-12-13T08:05:34.000Z"],
+      ["gemini_5h", 11, "2026-12-11T14:39:47.000Z"],
+      ["claude-gpt_weekly", 0, undefined],
+      ["claude-gpt_5h", 0, undefined],
+    ]);
+    expect(agyWindowsForModel(windows, "claude-opus-5-5").map(window => window.periodType)).toEqual(["claude-gpt_weekly", "claude-gpt_5h"]);
+  });
+
   it.each([0, 2])("runs one bounded print command, giving exit %s its proper meaning", async code => {
     vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
       const callback = args[3] as (error: Error | null, output: string) => void;

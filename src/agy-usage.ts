@@ -12,16 +12,18 @@ export function agySubscriptionWindows(text: string, now = Date.now()): Subscrip
   const result = new Map<string, SubscriptionWindow>();
   const observedAt = new Date(now).toISOString();
   for (const line of text.split(/\r?\n/)) {
-    const match = /^([^\t]+)\t(Weekly|Five Hour) Limit Remaining\t(\d+(?:\.\d+)?)%\t(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/.exec(line);
+    // An untouched window has no reset yet: 1.5.29 printed "Claude and GPT models\tWeekly Limit Remaining\t100%\t"
+    // on 2026-12-11, and requiring the time dropped those rows, so a Claude or GPT chat showed no meter at all.
+    const match = /^([^\t]+)\t(Weekly|Five Hour) Limit Remaining\t(\d+(?:\.\d+)?)%(?:\t(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)?)?$/.exec(line);
     if (!match || !Object.hasOwn(QUOTA_GROUPS, match[1]) || +match[3] > 100) continue;
     const [, group, window, remaining, reset] = match;
-    const end = new Date(reset);
-    if (!Number.isFinite(+end) || end.toISOString() !== reset.replace("Z", ".000Z")) continue;
+    const end = reset ? new Date(reset) : undefined;
+    if (end && (!Number.isFinite(+end) || end.toISOString() !== reset.replace("Z", ".000Z"))) continue;
     const family = QUOTA_GROUPS[group];
     const weekly = window === "Weekly";
     const periodType = `${family === "Gemini" ? "gemini" : "claude-gpt"}_${weekly ? "weekly" : "5h"}`;
     result.set(periodType, { periodType, label: `${family} · ${weekly ? "Weekly" : "5-hour"}`,
-      usedPercent: 100 - +remaining, periodEnd: end.toISOString(), observedAt });
+      usedPercent: 100 - +remaining, ...(end ? { periodEnd: end.toISOString() } : {}), observedAt });
   }
   return [...result.values()];
 }

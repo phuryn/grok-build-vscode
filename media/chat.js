@@ -24684,6 +24684,7 @@ ${fullText}`
       }
       case "modelChanged": {
         const previousEffort = effectiveEffort();
+        const previousModelId = state.currentModelId;
         state.currentModelId = msg.modelId;
         if (!contextPopover.hidden) renderContextPopover();
         // The host reports the level the agent now runs at, and "" when it runs
@@ -24696,7 +24697,12 @@ ${fullText}`
           state.effort = currentModel()?.reasoningEffort || "";
         }
         refreshModelControls();
-        if (previousEffort && previousEffort !== effectiveEffort() && modelOffersEffort(currentModel())) announceEffortChange();
+        // Only a switch to ANOTHER model announces: a reconnect replays the
+        // model it already had, and its frames can pass through the model's
+        // default level on the way (Pawel's phone said "uses Low effort" on a
+        // reload, 2026-12-11, while the chat ran at his own level).
+        if (previousModelId && previousModelId !== msg.modelId
+          && previousEffort && previousEffort !== effectiveEffort() && modelOffersEffort(currentModel())) announceEffortChange();
         // The context window is model-specific (grok-build 512K vs Composer 200K).
         // The initial `session` event carries grok's *default* model, so when we
         // switch (e.g. to the configured default) recompute the max — otherwise the

@@ -102,6 +102,13 @@ describe("context selection host routing", () => {
     const h = harness();
     expect(sessionUiSnapshot(h.session, "agent")).toContainEqual({ type: "contextWindowSelection", selection });
   });
+  it("replays the running level with the model, and the agent default as an empty level", () => {
+    const h = harness();
+    (h.session.client as any).currentReasoningEffort = "xhigh";
+    expect(sessionUiSnapshot(h.session, "agent")).toContainEqual({ type: "modelChanged", modelId: "m", effort: "xhigh" });
+    (h.session.client as any).currentReasoningEffort = undefined;
+    expect(sessionUiSnapshot(h.session, "agent")).toContainEqual({ type: "modelChanged", modelId: "m", effort: "" });
+  });
 });
 
 describe("context selection transport", () => {

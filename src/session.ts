@@ -818,7 +818,9 @@ export function sessionUiSnapshot(
   const goal = sessionGoalMessage(session);
   if (goal) messages.push(goal);
   if (session.client?.currentModelId) {
-    messages.push({ type: "modelChanged", modelId: session.client.currentModelId });
+    // The level rides with the model, as on the live frame; without it the view
+    // fell back to the model's default level until a later frame corrected it.
+    messages.push({ type: "modelChanged", modelId: session.client.currentModelId, effort: session.client.currentReasoningEffort ?? "" });
   }
   if (session.client?.provider === "grok") messages.push({ type: "contextWindowSelection", selection: session.client.contextWindowSelection });
   messages.push(sessionModeMessage(session, modeId));
