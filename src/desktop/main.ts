@@ -54,7 +54,7 @@ import {
   TRAY_NOTICE_CONFIG_KEY,
 } from "./tray";
 import { createAppResourceHandler } from "./app-resource-handler";
-import { DESKTOP_CONVERSATIONS_ARG, DESKTOP_GRID_SIZES_KEY } from "./conversation-layout";
+import { DesktopConversationArg, DESKTOP_GRID_SIZES_KEY } from "./conversation-layout";
 import { DesktopConversationPanes, isDesktopChatDraftSnapshot, parsePaneCloseSnapshot } from "./conversation-panes";
 import type { DesktopOpenFileContext } from "./desktop-policy";
 import { createElectronHost, ensureWorkspaceRoot, type ElectronRemoteActions } from "./electron-host";
@@ -118,9 +118,8 @@ import {
   type DesktopAppMenuActions,
 } from "./app-menu";
 
-// Electron dies with launch-failed if sandbox is left at the platform default
-// in some setups; we set it explicitly on the BrowserWindow. Also strip the
-// env that makes `electron` run as plain Node (breaks BrowserWindow entirely).
+// Launchers clear this flag for the desktop app. The host sets it explicitly
+// for child processes that use Electron's bundled Node runtime.
 delete process.env.ELECTRON_RUN_AS_NODE;
 
 protocol.registerSchemesAsPrivileged([
@@ -285,7 +284,8 @@ function pinAppDocumentZoom(win: BrowserWindow | null): void {
   const url = win.webContents.getURL();
   if (url && url !== "about:blank" && !isAppDocumentUrl(url)) return;
   try {
-    void win.webContents.setVisualZoomLevelLimits(1, 1);
+    // The initial frame can be replaced while Electron applies the limits.
+    void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
   } catch {
     /* older Electron */
   }
@@ -659,6 +659,7 @@ async function createApp(): Promise<void> {
   const updateActions: { install?: () => void } = {};
   const host = createElectronHost({
     config,
+    globalState: hostContext.globalState,
     getWindow: () => mainWindow,
     showWindow: showMainWindow,
     getLogFile: () => desktopLogFile,
@@ -819,12 +820,10 @@ async function createApp(): Promise<void> {
     icon: iconOpt,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
-      additionalArguments: conversationPanes ? [DESKTOP_CONVERSATIONS_ARG] : [],
+      additionalArguments: conversationPanes ? [DesktopConversationArg.Enabled] : [],
       contextIsolation: true,
       nodeIntegration: false,
-      // Required: without an explicit false, some Electron builds fail with
-      // launch-failed before any page code runs (spike-confirmed).
-      sandbox: false,
+      sandbox: true,
       spellcheck: false,
       devTools: allowDevTools,
     },
@@ -1150,10 +1149,9 @@ async function createApp(): Promise<void> {
     }, 500);
   });
 
-  mainWindow.webContents.on("console-message", (_e, level, message, line, sourceId) => {
-    if (level >= 2) {
-      // 0=debug,1=info,2=warning,3=error
-      log(`[renderer${level >= 3 ? " error" : " warn"}] ${message} (${sourceId}:${line})`);
+  mainWindow.webContents.on("console-message", ({ level, message, lineNumber, sourceId }) => {
+    if (level === "warning" || level === "error") {
+      log(`[renderer ${level === "error" ? "error" : "warn"}] ${message} (${sourceId}:${lineNumber})`);
     }
   });
 

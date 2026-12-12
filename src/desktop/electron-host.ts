@@ -58,6 +58,7 @@ import {
   saveFiltersForFilename,
 } from "./suggested-save";
 import type { PanelPosition } from "../view-move";
+import type { MementoLike } from "../persisted-state";
 import {
   canonicalizeSeedProjectPath,
   selectProjectsToSeed,
@@ -201,6 +202,7 @@ export interface ElectronRemoteActions {
 
 export interface ElectronHostOptions {
   config: ConfigStore;
+  globalState: MementoLike;
   getWindow: () => BrowserWindow | null;
   showWindow?: () => void;
   log: (line: string) => void;
@@ -346,7 +348,7 @@ function showHtmlDialog(
         preload: dialogPreload,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true,
         devTools: !app.isPackaged,
       },
     });
@@ -588,6 +590,7 @@ export function createBoundFileSystemWatcher(
 export function createElectronHost(opts: ElectronHostOptions): Host {
   const {
     config,
+    globalState,
     getLogFile,
     getWindow,
     log,
@@ -603,6 +606,13 @@ export function createElectronHost(opts: ElectronHostOptions): Host {
   let activeEditor: HostTextEditor | undefined;
   // Electron needs a live JS object to deliver clicks after the banner hides.
   const deskNotifications = new Set<Notification>();
+  const rememberDialogDirectory = async (key: string, directory: string) => {
+    try {
+      await globalState.update(key, directory);
+    } catch (error) {
+      log(`[desktop] could not remember file dialog directory: ${error}`);
+    }
+  };
 
   const notifyFolders = (prevActive: string | undefined) => {
     const roots = config.getWorkspaceRoots();
@@ -623,6 +633,30 @@ export function createElectronHost(opts: ElectronHostOptions): Host {
   const editorListeners = new Set<() => void>();
   const selectionListeners = new Set<() => void>();
   const contentProviders = new Map<string, HostTextDocumentContentProvider>();
+
+  async function showSaveDialog(options?: HostSaveDialogOptions): Promise<string | undefined> {
+    const directoryKey = "grok.desktop.lastSaveFolder";
+    const directory = globalState.get<string>(directoryKey);
+    const defaultPath = options?.defaultPath;
+    const dialogOptions: SaveDialogOptions = {
+      defaultPath: directory && defaultPath && !path.isAbsolute(defaultPath)
+        ? path.join(directory, defaultPath)
+        : defaultPath || directory,
+      buttonLabel: options?.saveLabel,
+      title: options?.title,
+      filters: options?.filters
+        ? Object.entries(options.filters).map(([name, exts]) => ({
+            name,
+            extensions: exts.map((e) => e.replace(/^\./, "")),
+          }))
+        : undefined,
+    };
+    const win = parentWindow(getWindow);
+    const result = await (win ? dialog.showSaveDialog(win, dialogOptions) : dialog.showSaveDialog(dialogOptions));
+    if (result.canceled || !result.filePath) return undefined;
+    await rememberDialogDirectory(directoryKey, path.dirname(result.filePath));
+    return result.filePath;
+  }
 
   const notYet = (feature: string) => {
     log(`[desktop] ${feature}: not available yet`);
@@ -854,48 +888,24 @@ export function createElectronHost(opts: ElectronHostOptions): Host {
           }))
         : undefined;
 
+      // Electron uses Downloads for an unset defaultPath. Remember the last
+      // successful selection for each picker so a later dialog opens there.
+      const directoryKey = wantFolders && !wantFiles ? "grok.desktop.lastOpenFolder" : "grok.desktop.lastOpenFileFolder";
+      const dialogOptions: OpenDialogOptions = {
+        properties: props,
+        defaultPath: options?.defaultPath ?? globalState.get<string>(directoryKey),
+        buttonLabel: options?.openLabel,
+        filters,
+      };
       const win = parentWindow(getWindow);
-      const result = win
-        ? await dialog.showOpenDialog(win, {
-            properties: props,
-            defaultPath: options?.defaultPath,
-            buttonLabel: options?.openLabel,
-            filters,
-          })
-        : await dialog.showOpenDialog({
-            properties: props,
-            defaultPath: options?.defaultPath,
-            buttonLabel: options?.openLabel,
-            filters,
-          });
+      const result = await (win ? dialog.showOpenDialog(win, dialogOptions) : dialog.showOpenDialog(dialogOptions));
       if (result.canceled || !result.filePaths.length) return undefined;
+      const selectedPath = result.filePaths[0];
+      await rememberDialogDirectory(directoryKey, wantFolders && !wantFiles ? selectedPath : path.dirname(selectedPath));
       return result.filePaths;
     },
 
-    async showSaveDialog(options?: HostSaveDialogOptions): Promise<string | undefined> {
-      const filters = options?.filters
-        ? Object.entries(options.filters).map(([name, exts]) => ({
-            name,
-            extensions: exts.map((e) => e.replace(/^\./, "")),
-          }))
-        : undefined;
-      const win = parentWindow(getWindow);
-      const result = win
-        ? await dialog.showSaveDialog(win, {
-            defaultPath: options?.defaultPath,
-            buttonLabel: options?.saveLabel,
-            title: options?.title,
-            filters,
-          })
-        : await dialog.showSaveDialog({
-            defaultPath: options?.defaultPath,
-            buttonLabel: options?.saveLabel,
-            title: options?.title,
-            filters,
-          });
-      if (result.canceled || !result.filePath) return undefined;
-      return result.filePath;
-    },
+    showSaveDialog,
 
     getConfiguration(section?: string, resourcePath?: string) {
       return config.getConfiguration(section, resourcePath);
@@ -1210,30 +1220,7 @@ export function createElectronHost(opts: ElectronHostOptions): Host {
           content,
           filters: suggestedFilename ? saveFiltersForFilename(suggestedFilename) : undefined,
           title: suggestedFilename ? saveDialogTitleForFilename(suggestedFilename) : undefined,
-          showSaveDialog: async (options) => {
-            const filters = options.filters
-              ? Object.entries(options.filters).map(([name, exts]) => ({
-                  name,
-                  extensions: exts.map((e) => e.replace(/^\./, "")),
-                }))
-              : undefined;
-            const win = parentWindow(getWindow);
-            const result = win
-              ? await dialog.showSaveDialog(win, {
-                  defaultPath: options.defaultPath,
-                  buttonLabel: options.saveLabel,
-                  title: options.title,
-                  filters,
-                })
-              : await dialog.showSaveDialog({
-                  defaultPath: options.defaultPath,
-                  buttonLabel: options.saveLabel,
-                  title: options.title,
-                  filters,
-                });
-            if (result.canceled || !result.filePath) return undefined;
-            return result.filePath;
-          },
+          showSaveDialog,
           writeFile: (filePath, data) => {
             fs.writeFileSync(filePath, data, "utf8");
           },

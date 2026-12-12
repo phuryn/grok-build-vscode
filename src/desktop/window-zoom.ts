@@ -5,7 +5,7 @@ export function installDesktopZoomHandlers(
   contents: Pick<WebContents, "on" | "setZoomFactor">,
   applyCssZoom: (kind: "in" | "out" | "reset") => void,
 ): void {
-  // Electron 33 reports native wheel zoom requests here, not before-input-event.
+  // Electron reports native wheel zoom requests through zoom-changed.
   // Keep Chromium at 100%; the renderer owns the explicit CSS zoom controls.
   contents.on("zoom-changed", () => contents.setZoomFactor(1));
 

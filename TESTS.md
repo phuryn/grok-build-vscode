@@ -1,5 +1,10 @@
 # Test Design
 
+Run `npm run test:desktop` on an interactive desktop for the Electron suite.
+The split-view test opens fixture conversations in the main window and a
+native pane, checks both renderer sandbox preferences, and captures the
+composited window with the pane's reply.
+
 Three core test layers, plus specialized checks:
 
 1. **Grok-free automated tests** (Vitest) — pure-logic unit tests plus happy-dom DOM tests that drive the real `media/chat.js`, plus a fast TerminalManager suite that spawns real shell children. **10,327 tests collected across 417 files.** The per-file list below is **non-exhaustive** and its counts predate several feature releases (voice, ask-question, plan-mode, v1.4.0 media/subagent/logout, v1.4.19 card-collapse/background-task, the Agent Dashboard/session-pool, telemetry, vision input, and the typed host↔webview message contract) — it's indicative, not exact. `npm test` is the source of truth. One suite is worth naming because it replaces clicking: `test/device-login-cloud-fixes.test.ts` enumerates every provider-row configuration a remote can be in — fresh, starting, waiting, verifying, done-with-a-stale-snapshot, connected, lapsed, failed, plus the desk-remote controls — and asserts one row per provider with an unchanging heading. A Playwright twin renders the same cases to a single screenshot when a person wants to look at them. **None of them spawn the `grok` binary**, so the whole suite runs in CI on clean boxes (`.github/workflows/ci.yml`'s `test` job runs `npm ci && npm run compile && npm test` and never installs grok; the VSIX is built once, on Ubuntu). **CI's `test` job runs this exact suite — `npm test` locally ≡ that job, verbatim.** It is a **two-OS matrix (`ubuntu-latest`, `macos-latest`), `fail-fast: false`** — added after six tests sat red on macOS for at least ten days with nothing in the pipeline able to see them.

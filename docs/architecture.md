@@ -695,9 +695,11 @@ but a conversation already open in a chat is focused there first, whatever the
 setting; VS Code's `sidebar` route can open it in the sidebar beside its tab. Its row menu, Ctrl/Cmd-click, and middle-click open beside, and
 plain clicks or keyboard activation reuse the preferred chat or reveal an
 already-open conversation. The embedded rail leaves chat focus tracking to
-the chats themselves. Each added pane hosts the conversation-only renderer
-in a `WebContentsView` and uses the same bindings as an editor tab. The window
-renderer measures the space after Projects. `planResizableConversationGrid` assigns cells
+the chats themselves. The main window and each conversation `WebContentsView`
+run in sandboxed, context-isolated renderers. They use the same self-contained
+`preload.js` for their IPC bridges. Each added pane uses the same bindings
+as an editor tab. The window renderer measures the space after Projects.
+`planResizableConversationGrid` assigns cells
 in chat order with up to three rows per column and the main chat at the top left.
 Chat count, available space and zoom determine the rows and columns. Open Files
 docks affect column width when every column's minimum fits. The dividers

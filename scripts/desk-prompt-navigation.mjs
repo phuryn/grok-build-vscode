@@ -146,9 +146,20 @@ export async function assertPromptNavigation(page, shot) {
 /** Exercises paste → staged host attachment → opaque handle → original bytes →
  *  renderer ClipboardItem → Electron's actual clipboard. Preserve its contents. */
 export async function assertOriginalImageCopy(app, page, shot) {
-  const saved = await app.evaluate(({ clipboard }) => clipboard.availableFormats().map((format) => ({
-    format, bytes: [...clipboard.readBuffer(format)],
-  })));
+  const saved = await app.evaluateHandle(async ({ clipboard, ClipboardItem }) => {
+    const items = (await clipboard.read()).filter((item) => item.types.length);
+    return Promise.all(items.map(async (item) => {
+      const entries = await Promise.all(item.types.map(async (type) => [type, await item.getType(type)]));
+      return new ClipboardItem(Object.fromEntries(entries));
+    }));
+  });
+  const readPng = () => app.evaluate(async ({ clipboard, nativeImage }) => {
+    const item = (await clipboard.read()).find((entry) => entry.types.includes("image/png"));
+    if (!item) return { size: { width: 0, height: 0 }, first: [] };
+    const png = await item.getType("image/png");
+    const image = nativeImage.createFromBuffer(Buffer.from(await png.arrayBuffer()));
+    return { size: image.getSize(), first: [...image.toBitmap().subarray(0, 4)] };
+  });
   try {
     // Windows gives each window station its own clipboard, and an agent-run or
     // service session has none: OpenClipboard fails, every write "succeeds"
@@ -157,12 +168,11 @@ export async function assertOriginalImageCopy(app, page, shot) {
     // apart. The paste, the preview, the Copy click and the "Image copied"
     // status are asserted either way; only the bytes on the clipboard need a
     // clipboard to read them from.
-    const canary = await app.evaluate(({ clipboard, nativeImage }) => {
-      clipboard.writeImage(nativeImage.createFromDataURL(
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
-      ));
-      return clipboard.readImage().getSize();
+    await app.evaluate(async ({ clipboard, ClipboardItem }) => {
+      const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
+      await clipboard.write([new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) })]);
     });
+    const { size: canary } = await readPng();
     const clipboardReadable = canary.width === 1 && canary.height === 1;
     await page.evaluate(() => {
       const canvas = document.createElement("canvas");
@@ -187,10 +197,7 @@ export async function assertOriginalImageCopy(app, page, shot) {
       throw new Error(`Image copy: ${await page.locator(".image-preview-status").textContent()}`, { cause: error });
     }
     if (clipboardReadable) {
-      const pixels = await app.evaluate(({ clipboard }) => {
-        const img = clipboard.readImage();
-        return { size: img.getSize(), first: [...img.toBitmap().subarray(0, 4)] };
-      });
+      const pixels = await readPng();
       assert.deepEqual(pixels.size, { width: 3200, height: 64 });
       assert.deepEqual(pixels.first, [0, 0, 255, 255]);
     } else {
@@ -205,9 +212,10 @@ export async function assertOriginalImageCopy(app, page, shot) {
     await shot("desk-image-copy");
     await page.click(".image-preview-close");
   } finally {
-    await app.evaluate(({ clipboard }, formats) => {
-      clipboard.clear();
-      for (const { format, bytes } of formats) clipboard.writeBuffer(format, Buffer.from(bytes));
-    }, saved);
+    try {
+      await app.evaluate(({ clipboard }, items) => items.length ? clipboard.write(items) : clipboard.clear(), saved);
+    } finally {
+      await saved.dispose();
+    }
   }
 }

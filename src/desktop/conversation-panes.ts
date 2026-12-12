@@ -4,7 +4,7 @@ import { app, shell, WebContentsView } from "electron";
 import type { BrowserWindow, IpcMainInvokeEvent, Rectangle } from "electron";
 import type { Host, HostEditorWebview } from "../host";
 import {
-  DESKTOP_CONVERSATION_PANE_ARG, type DesktopChatDraftSnapshot, type DesktopPaneCloseSnapshot,
+  DesktopConversationArg, type DesktopChatDraftSnapshot, type DesktopPaneCloseSnapshot,
   planResizableConversationGrid, resizeConversationGrid,
 } from "./conversation-layout";
 import type { DesktopOpenFileContext } from "./desktop-policy";
@@ -49,10 +49,10 @@ export class DesktopConversationPanes {
     const view = new WebContentsView({
       webPreferences: {
         preload: path.join(__dirname, "preload.js"),
-        additionalArguments: [DESKTOP_CONVERSATION_PANE_ARG],
+        additionalArguments: [DesktopConversationArg.Pane],
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true,
         spellcheck: false,
         devTools: !app.isPackaged,
       },

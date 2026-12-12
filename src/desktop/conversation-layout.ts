@@ -1,5 +1,8 @@
-export const DESKTOP_CONVERSATIONS_ARG = "--grok-desktop-conversations";
-export const DESKTOP_CONVERSATION_PANE_ARG = "--grok-desktop-conversation-pane";
+// tsc inlines these arguments so the sandboxed preload can share them with the main process.
+export const enum DesktopConversationArg {
+  Enabled = "--grok-desktop-conversations",
+  Pane = "--grok-desktop-conversation-pane",
+}
 
 export const CHAT_MIN_WIDTH = 360;
 export const FILES_MIN_WIDTH = 200;

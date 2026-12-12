@@ -386,7 +386,11 @@ describe("native desktop delivery", () => {
     let host: Host;
     try {
       Object.defineProperty(process, "platform", { value: platform });
-      host = createElectronHost({ config: {} as any, getWindow: () => window as any, showWindow, log() {} });
+      host = createElectronHost({
+        config: {} as any,
+        globalState: { get: vi.fn(), update: vi.fn() },
+        getWindow: () => window as any, showWindow, log() {},
+      });
     } finally {
       Object.defineProperty(process, "platform", originalPlatform);
     }

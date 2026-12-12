@@ -709,7 +709,7 @@
     "@vscode/test-cli": "^0.0.10",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "3.9.2",
-    "electron": "^33.2.1",
+    "electron": "^45.7.0",
     "electron-builder": "^25.1.8",
     "happy-dom": "^20.9.0",
     "mcp-remote": "0.1.37",

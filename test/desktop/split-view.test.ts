@@ -289,6 +289,18 @@ it("routes desktop chats and keeps them usable through Files, overlays, and resi
       expect(await paneEval(app!, 'document.querySelector("#input")?.disabled')).toBe(false);
       expect(await paneEval(app!, 'document.querySelector("#messages .msg.user")?.textContent')).toContain(paneSession.title);
     }, { timeout: 30_000 });
+    const renderers = await app.evaluate(({ app, BrowserWindow, WebContentsView }) => {
+      if (app.commandLine.hasSwitch("no-sandbox")) throw new Error("Renderer sandbox is disabled on the command line");
+      const win = BrowserWindow.getAllWindows()[0];
+      const pane = win.contentView.children.find((view): view is Electron.WebContentsView =>
+        view instanceof WebContentsView && view.webContents.getURL().includes("/__app__/conversation-"));
+      if (!pane) throw new Error("Conversation WebContentsView missing");
+      return [win.webContents, pane.webContents].map(contents =>
+        (contents as Electron.WebContents & { getLastWebPreferences(): Electron.WebPreferences }).getLastWebPreferences());
+    });
+    for (const preferences of renderers) {
+      expect(preferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false });
+    }
     expect(await page.locator("#session-name-label").innerText()).toContain(mainSession.title);
     expect(await paneEval(app, 'document.querySelectorAll("#projects-rail").length')).toBe(0);
     await vi.waitFor(async () => expect(await paneEval(app!, 'document.querySelectorAll("#desk-ft-panel").length')).toBe(1));

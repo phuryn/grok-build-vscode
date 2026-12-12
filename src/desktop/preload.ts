@@ -1,6 +1,6 @@
 /**
  * Preload: expose an `acquireVsCodeApi()`-compatible surface so unmodified
- * `media/chat.js` boots under Electron (contextIsolation, no nodeIntegration).
+ * `media/chat.js` boots in an isolated, sandboxed Electron renderer.
  *
  * Host → webview messages are re-dispatched as `window` MessageEvents so
  * chat.js's existing `window.addEventListener("message", …)` keeps working.
@@ -15,7 +15,7 @@
  */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
-  DESKTOP_CONVERSATIONS_ARG, DESKTOP_CONVERSATION_PANE_ARG,
+  DesktopConversationArg,
   type DesktopMainCloseSnapshot, type DesktopPaneCloseSnapshot,
 } from "./conversation-layout";
 
@@ -65,13 +65,13 @@ contextBridge.exposeInMainWorld("acquireVsCodeApi", () => api);
  */
 contextBridge.exposeInMainWorld("grokDesktopShell", true);
 
-const isConversationPane = process.argv.includes(DESKTOP_CONVERSATION_PANE_ARG);
+const isConversationPane = process.argv.includes(DesktopConversationArg.Pane);
 if (isConversationPane) {
   contextBridge.exposeInMainWorld("grokDesktopConversations", {
     close: (draft: DesktopPaneCloseSnapshot) => ipcRenderer.invoke("desk-conversations:close", draft),
     filePanelChanged: (open: boolean) => ipcRenderer.send("desk-conversations:files-open", open),
   });
-} else if (process.argv.includes(DESKTOP_CONVERSATIONS_ARG)) {
+} else if (process.argv.includes(DesktopConversationArg.Enabled)) {
   contextBridge.exposeInMainWorld("grokDesktopConversations", {
     openBeside: (id: string, cwd?: string) => ipcRenderer.send("desk-conversations:open", id, cwd, true),
     open: (id: string, cwd?: string) => ipcRenderer.send("desk-conversations:open", id, cwd, false),

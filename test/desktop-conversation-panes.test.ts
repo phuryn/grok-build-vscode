@@ -7,17 +7,19 @@ import { Window } from "happy-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserWindow, IpcMainEvent } from "electron";
 
-const { makeContents, showItemInFolder, openPath, loadDocument, showMessageBox } = vi.hoisted(() => ({
+const { makeContents, showItemInFolder, openPath, loadDocument, showMessageBox, showOpenDialog, showSaveDialog } = vi.hoisted(() => ({
   makeContents: vi.fn(),
   showItemInFolder: vi.fn(),
   openPath: vi.fn(async () => ""),
   loadDocument: vi.fn(),
   showMessageBox: vi.fn(async () => ({ response: 0 })),
+  showOpenDialog: vi.fn(),
+  showSaveDialog: vi.fn(),
 }));
 vi.mock("electron", () => ({
   app: { isPackaged: false },
   shell: { openExternal: vi.fn(), showItemInFolder, openPath },
-  dialog: { showMessageBox },
+  dialog: { showMessageBox, showOpenDialog, showSaveDialog },
   BrowserWindow: class extends EventEmitter {
     loadURL = loadDocument;
     webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() });
@@ -73,8 +75,13 @@ function fixture(getAuthContext?: ElectronHostOptions["getAuthContext"], selecte
   const getWindow = () => window;
   const applyCssZoom = vi.fn();
   const panes = new DesktopConversationPanes(getWindow, vi.fn(), () => ({}), applyCssZoom);
+  const saved = new Map<string, unknown>();
   const host = createElectronHost({
     config: { getValue: () => undefined, getWorkspaceRoot: () => selectedRoot } as unknown as ConfigStore,
+    globalState: {
+      get: <T>(key: string) => saved.get(key) as T | undefined,
+      update: async (key, value) => { saved.set(key, value); },
+    },
     getWindow,
     log: vi.fn(),
     conversationPanes: panes,
@@ -86,6 +93,31 @@ function fixture(getAuthContext?: ElectronHostOptions["getAuthContext"], selecte
   const event = () => ({ sender: contents, senderFrame: contents.mainFrame } as unknown as IpcMainEvent);
   return { contents, window, panes, host, open, event, applyCssZoom };
 }
+
+it("remembers native file dialog directories independently", async () => {
+  const { host, window } = fixture();
+  const project = path.resolve("project");
+  const files = path.resolve("files");
+  const exports = path.resolve("exports");
+  showOpenDialog.mockResolvedValueOnce({ filePaths: [project] })
+    .mockResolvedValueOnce({ filePaths: [path.join(files, "image.png")] })
+    .mockResolvedValue({ canceled: true, filePaths: [] });
+  showSaveDialog.mockResolvedValueOnce({ filePath: path.join(exports, "transcript.md") })
+    .mockResolvedValue({ canceled: true });
+
+  await host.showOpenDialog({ canSelectFolders: true });
+  await host.showOpenDialog();
+  await host.showOpenDialog({ canSelectFolders: true });
+  await host.showOpenDialog();
+  expect(showOpenDialog).toHaveBeenNthCalledWith(3, window, expect.objectContaining({ defaultPath: project }));
+  expect(showOpenDialog).toHaveBeenNthCalledWith(4, window, expect.objectContaining({ defaultPath: files }));
+
+  await host.showSaveDialog({ defaultPath: path.join(project, "transcript.md") });
+  await host.showSaveDialog({ defaultPath: "transcript.md" });
+  await host.showSaveDialog({ defaultPath: path.join(project, "notes.md") });
+  expect(showSaveDialog).toHaveBeenNthCalledWith(2, window, expect.objectContaining({ defaultPath: path.join(exports, "transcript.md") }));
+  expect(showSaveDialog).toHaveBeenNthCalledWith(3, window, expect.objectContaining({ defaultPath: path.join(project, "notes.md") }));
+});
 
 describe("desktop conversation pane host", () => {
   beforeEach(() => {

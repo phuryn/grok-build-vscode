@@ -1,6 +1,8 @@
 # AFK Pilot desktop app
 
 Standalone Electron host for the same agent UI that the VS Code extension uses.
+It runs on Electron 45. The main chat, conversation panes, dialogs and
+standalone file previews use sandboxed renderers with context isolation.
 
 In the first empty chat with a connected agent, choose an app purpose and, for
 Coding, a detail level. Sending a message or clicking **Done** saves the
@@ -33,6 +35,8 @@ Asset names are stable so a landing page can link them by version:
 | Windows | x64 | `Grok-Build-Desktop-<version>-win-x64.exe` |
 | Linux | x86_64 (AppImage) | `Grok-Build-Desktop-<version>-linux-x86_64.AppImage` |
 | Linux | amd64 (Debian package) | `Grok-Build-Desktop-<version>-linux-amd64.deb` |
+
+The macOS builds require macOS 13 Ventura or later.
 
 Example for version `3.1.0`:
 
@@ -134,7 +138,8 @@ Run `npm run test:desktop -- test/desktop/split-view.test.ts` on an interactive
 desktop to exercise chat panes with the fake ACP CLI. The driver writes light
 and dark PNGs under `.screens/desktop-split/` and checks that each window
 capture contains the native pane's reply. Its settings captures hide the pane
-on purpose.
+on purpose. The test checks the sandbox preferences for both chat renderers
+and verifies that the app started without a sandbox override.
 
 ## Build commands
 
@@ -211,7 +216,10 @@ privilege so the normal download path works.
 targets **require a Mac** (Apple tooling / dmg). This repo's documented path is:
 build Windows installers on Windows, macOS installers on macOS.
 
-Dev run without packaging: `npm run desktop` (compile tree + local Electron).
+Run `npm run desktop` to compile and launch from source. Use Node 22.12 or
+later for Electron's development launcher, which downloads the desktop binary
+on first use after installing dependencies. electron-builder downloads the
+target runtime separately when packaging.
 
 ## Install warnings — what users see
 
@@ -349,6 +357,15 @@ node_modules/<hoisted adapter transitives>    # zod, vscode-jsonrpc, open's help
                                               # kept OUT by explicit excludes in
                                               # electron-builder.yml (load-bearing)
 ```
+
+The main and pane preload share command-line arguments with the host at
+compile time. The compiled preload and dialog preload each load only the
+Electron renderer API. File drops still use `webUtils.getPathForFile` in the
+preload, with file registration in the host.
+
+The connector bridge runs in a child process using Electron's bundled Node.
+It loads from `out/mcp-remote-runtime` in development and from
+`resources/mcp-remote-runtime` beside the packaged archive.
 
 `resolveExtensionRoot()` / `resolveExtensionRootFrom()` look for
 `media/chat.js` at:
