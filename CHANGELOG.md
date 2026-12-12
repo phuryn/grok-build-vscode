@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.17.38 — 2026-12-12
+
+### Changed
+
+- **A device link belongs to the machine that started it.** Linking from VS Code or the desktop app now also sends a secret that only that machine holds, and the relay hands the new device key only to a request carrying it; the link code alone is no longer enough. The approval page shows when the request was made and from which app and platform, asks you to approve only a request you just started, and enables **Approve device** a moment after it appears.
+- **The desktop app runs on Electron 45**, with its chats, conversation panes, dialogs and file previews in sandboxed windows. Save and open dialogs start in the folder you used last.
+- **The macOS desktop app needs macOS 13 Ventura or later.** Macs on older versions stay on 4.17.37, the last release that runs there, and are not offered an update they could not open.
+- **For contributors:** `npm install` and `npm ci` download the Electron binary, as Electron's own package used to; set `ELECTRON_SKIP_BINARY_DOWNLOAD=1` to skip it. An install without dev dependencies, or on a Node version Electron's downloader can't run on, finishes with a warning instead.
+
 ## 4.17.37 — 2026-12-12
 
 ### Changed
