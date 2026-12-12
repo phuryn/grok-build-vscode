@@ -120,7 +120,16 @@ function sessionHandle(sessionId) {
           reasoningEffort: process.env.FAKE_CONFIG_EFFORT || "high",
           reasoningEfforts: [{ value: "high" }, { value: "medium" }, { value: "low" }],
         },
-      }],
+      }, ...(process.env.FAKE_SECOND_MODEL ? [{
+        // A custom model with a level the default lacks (#243).
+        modelId: "fake-wide",
+        name: "Fake Wide",
+        _meta: {
+          supportsReasoningEffort: true,
+          reasoningEffort: "high",
+          reasoningEfforts: [{ value: "high" }, { value: "medium" }, { value: "low" }, { value: "xhigh" }],
+        },
+      }] : [])],
     },
     modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Agent" }, { id: "plan", name: "Plan" }] },
   };
@@ -275,6 +284,14 @@ rl.on("line", async (line) => {
       // BEFORE the response — the authoritative signal the client's effort state
       // syncs from (acp.ts session_notification handler).
       const eff = params._meta && params._meta.reasoningEffort;
+      // Real grok refuses a level the target model does not offer:
+      // -32602 "model 'x' has no xhigh effort" (#243).
+      if (process.env.FAKE_SECOND_MODEL && eff) {
+        const target = sessionHandle(sessions.id).models.availableModels.find((m) => m.modelId === params.modelId);
+        if (!target?._meta.reasoningEfforts.some((e) => e.value === eff)) {
+          return send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params", data: `model '${params.modelId}' has no ${eff} effort` } });
+        }
+      }
       if (eff) {
         notify("_x.ai/session_notification", {
           sessionId: sessions.id,

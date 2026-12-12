@@ -401,6 +401,39 @@ describe("ACP integration (real subprocess, fake CLI)", () => {
     }
   });
 
+  it("startup: the requested effort reaches the chosen model, not the default that lacks it (#243)", async () => {
+    const logs: string[] = [];
+    const effortClient = new AcpClient({
+      cliPath: fixtureCli(),
+      cwd: workspace,
+      env: {
+        ...process.env,
+        GROK_HOME: path.join(planHome, ".grok"),
+        FAKE_WORKSPACE_ROOT: workspace,
+        FAKE_PLAN_PATH: path.join(planHome, ".grok", "sessions", "cwd-x", "sess-effort", "plan.md"),
+        FAKE_SECOND_MODEL: "1",
+      },
+      effort: "xhigh",
+      log: (msg) => logs.push(msg),
+    });
+
+    try {
+      await effortClient.start();
+      await effortClient.newSession("fake-wide");
+      await waitForStderr(logs, /SET_MODEL:/);
+      const sets = logs.filter((line) => line.includes("SET_MODEL:"));
+      // One switch that carries the level; nothing set on fake-model, which has no xhigh.
+      expect(sets).toHaveLength(1);
+      expect(sets[0]).toContain('"modelId":"fake-wide"');
+      expect(sets[0]).toContain('"reasoningEffort":"xhigh"');
+      expect(logs.join("\n")).not.toContain("Failed to set reasoning effort");
+      expect(effortClient.currentModelId).toBe("fake-wide");
+      expect(effortClient.currentReasoningEffort).toBe("xhigh");
+    } finally {
+      effortClient.dispose();
+    }
+  });
+
   it("plan-snoop: grok's plan.md write is allowed AND emits planFileContent with the text", async () => {
     client.planActive = true; // gate is up, but plan.md (outside workspace) must still be allowed
     const planFireP = waitFor<string>(client, "planFileContent");

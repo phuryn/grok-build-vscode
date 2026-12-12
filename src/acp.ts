@@ -738,8 +738,13 @@ export class AcpClient extends EventEmitter {
     }
     // Grok's TOML default can override the spawn flag in session/new's
     // effective state. Apply the preference to the session itself before its
-    // catalog reaches the picker (#162, #164).
-    if (requestedEffort && this.provider === "grok" && this.currentModelSupportsEffort()) {
+    // catalog reaches the picker (#162, #164) -- but only on the model the
+    // session keeps. When a switch follows, the switch carries the level: set
+    // here first, it lands on the default model, which may not offer it, and
+    // the switch then carries the default's level instead (#243).
+    const wantedModel = modelId;
+    const switching = !!wantedModel && wantedModel !== this.currentModelId;
+    if (requestedEffort && this.provider === "grok" && !switching && this.currentModelSupportsEffort()) {
       try {
         await this.setReasoningEffort(requestedEffort);
       } catch (err) {
@@ -754,10 +759,9 @@ export class AcpClient extends EventEmitter {
     this.readNativeApprovalMode(res);
     this.emit("session", res);
 
-    const wantedModel = modelId;
-    if (wantedModel && wantedModel !== this.currentModelId) {
+    if (wantedModel && switching) {
       try {
-        await this.setModel(wantedModel);
+        await this.setModel(wantedModel, this.provider === "grok" ? requestedEffort : undefined);
       } catch (err) {
         this.opts.log(`[acp] Failed to set model to ${wantedModel}: ${(err as Error).message}. Falling back to default model ${this.currentModelId}.`);
       }
