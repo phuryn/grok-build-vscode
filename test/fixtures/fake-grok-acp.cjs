@@ -286,9 +286,10 @@ rl.on("line", async (line) => {
       const eff = params._meta && params._meta.reasoningEffort;
       // Real grok refuses a level the target model does not offer:
       // -32602 "model 'x' has no xhigh effort" (#243).
-      if (process.env.FAKE_SECOND_MODEL && eff) {
+      if (process.env.FAKE_SECOND_MODEL) {
         const target = sessionHandle(sessions.id).models.availableModels.find((m) => m.modelId === params.modelId);
-        if (!target?._meta.reasoningEfforts.some((e) => e.value === eff)) {
+        if (!target) return send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params", data: `unknown model '${params.modelId}'` } });
+        if (eff && !target._meta.reasoningEfforts.some((e) => e.value === eff)) {
           return send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid params", data: `model '${params.modelId}' has no ${eff} effort` } });
         }
       }

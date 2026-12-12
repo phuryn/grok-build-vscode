@@ -434,6 +434,36 @@ describe("ACP integration (real subprocess, fake CLI)", () => {
     }
   });
 
+  it("startup: a remembered model the CLI no longer lists leaves the requested effort on the default model", async () => {
+    const logs: string[] = [];
+    const effortClient = new AcpClient({
+      cliPath: fixtureCli(),
+      cwd: workspace,
+      env: {
+        ...process.env,
+        GROK_HOME: path.join(planHome, ".grok"),
+        FAKE_WORKSPACE_ROOT: workspace,
+        FAKE_PLAN_PATH: path.join(planHome, ".grok", "sessions", "cwd-x", "sess-effort", "plan.md"),
+        FAKE_SECOND_MODEL: "1",
+      },
+      effort: "medium",
+      log: (msg) => logs.push(msg),
+    });
+
+    try {
+      await effortClient.start();
+      await effortClient.newSession("removed-model");
+      await waitForStderr(logs, /Failed to set model to removed-model/);
+      const sets = logs.filter((line) => line.includes("SET_MODEL:"));
+      expect(sets[0]).toContain('"modelId":"fake-model"');
+      expect(sets[0]).toContain('"reasoningEffort":"medium"');
+      expect(effortClient.currentModelId).toBe("fake-model");
+      expect(effortClient.currentReasoningEffort).toBe("medium");
+    } finally {
+      effortClient.dispose();
+    }
+  });
+
   it("plan-snoop: grok's plan.md write is allowed AND emits planFileContent with the text", async () => {
     client.planActive = true; // gate is up, but plan.md (outside workspace) must still be allowed
     const planFireP = waitFor<string>(client, "planFileContent");
