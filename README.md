@@ -49,7 +49,7 @@ AFK Pilot defaults to the **Secondary Side Bar** (right side, next to other AI t
 
 ### Desktop app
 
-The desktop app is called **AFK Pilot**. Until November 2026 it was Grok Build Desktop, and the installer files and the macOS app bundle keep that name so updates find them. A standalone app for **macOS** (Apple Silicon + Intel), **Windows** (x64) and **Linux** (x86_64 AppImage, or a Debian package). Same agent UI as the extension; no VS Code required.
+The desktop app is called **AFK Pilot**. Until November 2026 it was Grok Build Desktop, and the installer files and the macOS app bundle keep that name so updates find them. A standalone app for **macOS** (Apple Silicon + Intel), **Windows** (x64) and **Linux** (x86_64 AppImage, or a Debian package). Same agent UI as the extension; no VS Code required. The macOS app needs macOS 13 Ventura or later; Macs on older versions stay on 4.17.37, the last release that runs there.
 
 **1. Download** the installer from **[afkpilot.com/desktop](https://afkpilot.com/desktop)** — it detects your platform and offers the right build. Asset names:
 
