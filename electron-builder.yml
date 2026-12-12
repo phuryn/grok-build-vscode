@@ -139,6 +139,9 @@ publish:
 mac:
   icon: resources/grok-icon-round-512.png
   category: public.app-category.developer-tools
+  # Electron 44 and later need macOS 13 Ventura. The release workflow names the
+  # same minimum in latest-mac.yml so older Macs skip the update.
+  minimumSystemVersion: "13.0"
   # Mandatory for notarisation, and the reason entitlements exist: hardened
   # runtime disables the JIT and the dyld env vars Electron needs.
   hardenedRuntime: true

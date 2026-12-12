@@ -227,6 +227,12 @@ describe("VSIX excludes desktop app", () => {
     expect(workflow).toMatch(/dist-desktop\/latest-mac\.yml/);
     expect(workflow).toMatch(/mac-arm64\.zip/);
     expect(workflow).toMatch(/mac-x64\.zip/);
+    // Electron 44+ needs macOS 13. The mac feed names it as a Darwin version,
+    // which electron-updater compares with os.release(), so older Macs skip
+    // the update instead of installing an app that will not open.
+    expect(builder).toMatch(/minimumSystemVersion:\s*"13\.0"/);
+    expect(workflow).toMatch(/printf '\\nminimumSystemVersion: 22\.0\.0\\n' >> "\$f"/);
+    expect(workflow).toMatch(/grep -Eq '\^minimumSystemVersion: 22\\\.0\\\.0/);
     // Line-end so a yml that only lists the .exe.blockmap fails the gate.
     expect(workflow).toMatch(/grep -Eq 'win-x64\\.exe\\r\?\$'/);
     // One mac invocation, both arches — splitting jobs races latest-mac.yml.

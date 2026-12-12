@@ -178,6 +178,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Electron 44 and later need macOS 13. electron-updater compares this field
+      # with os.release(), which on a Mac is the Darwin version (macOS 13 is
+      # Darwin 22), and skips the update on older Macs: they keep the version
+      # that runs instead of installing one that will not open.
+      - name: Name the minimum macOS in the update feed
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=dist-desktop/latest-mac.yml
+          grep -q '^minimumSystemVersion:' "$f" || printf '\nminimumSystemVersion: 22.0.0\n' >> "$f"
+
       # Installers plus the updater channel files (latest.yml / latest-mac.yml).
       # dist-desktop/ also holds unpacked app trees and electron-builder's
       # other metadata, which nobody downloads.
@@ -206,6 +218,7 @@ jobs:
             test -f "$f" || { echo "missing $f" >&2; exit 1; }
             grep -Eq 'mac-arm64\.zip\r?$' "$f" || { echo "$f missing mac-arm64.zip" >&2; exit 1; }
             grep -Eq 'mac-x64\.zip\r?$' "$f" || { echo "$f missing mac-x64.zip" >&2; exit 1; }
+            grep -Eq '^minimumSystemVersion: 22\.0\.0\r?$' "$f" || { echo "$f missing minimumSystemVersion" >&2; exit 1; }
           elif [ "${{ runner.os }}" = "Linux" ]; then
             # Named explicitly rather than left to the else. That else branch
             # used to BE "not macOS", so a third platform falling into it would
