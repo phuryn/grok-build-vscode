@@ -219,9 +219,11 @@ build Windows installers on Windows, macOS installers on macOS.
 Run `npm run desktop` to compile and launch from source. `npm install` and
 `npm ci` download the Electron binary into `node_modules/electron/dist`, as
 older Electron packages did themselves; set `ELECTRON_SKIP_BINARY_DOWNLOAD=1`
-to skip it. Electron asks for Node 22.12 or later and warns on Node 20, which
-still installs and runs it. electron-builder downloads the target runtime
-separately when packaging.
+to skip it. Electron asks for Node 22.12 or later and warns on Node 20.19,
+which still installs and runs it. On older Node, or without dev dependencies,
+the install finishes with a warning and no binary: the extension does not need
+it, but the desktop app and its tests do. electron-builder downloads the target
+runtime separately when packaging.
 
 ## Install warnings — what users see
 

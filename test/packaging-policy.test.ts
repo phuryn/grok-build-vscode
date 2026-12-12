@@ -4,7 +4,9 @@
  * scripts or ignore rules drift, so they are pinned here.
  */
 import { describe, it, expect } from "vitest";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -247,6 +249,23 @@ describe("VSIX excludes desktop app", () => {
     const full = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
     expect(full.scripts.postinstall).toMatch(/require\('electron'\)/);
     expect(full.scripts.postinstall).toMatch(/ELECTRON_SKIP_BINARY_DOWNLOAD/);
+  });
+
+  it("never fails an install when Electron cannot be loaded", () => {
+    // Installs without dev dependencies, or on a Node Electron's downloader
+    // cannot run on, must still finish: the extension never needs the binary.
+    const full = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), "postinstall-"));
+    try {
+      const result = spawnSync(full.scripts.postinstall, {
+        cwd: empty, shell: true, encoding: "utf8",
+        env: { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: "", NODE_PATH: "" },
+      });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toMatch(/Electron binary was not downloaded/);
+    } finally {
+      fs.rmSync(empty, { recursive: true, force: true });
+    }
   });
 
   it("does not pack Claude Agent SDK type declarations", () => {
