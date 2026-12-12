@@ -1009,6 +1009,64 @@ describe("device-link telemetry at the host", () => {
   });
 
   it.each([
+    { relay: "current", pollSecret: "private-poll-value" },
+    { relay: "older", pollSecret: undefined },
+  ])("completes linking against a $relay relay", async ({ pollSecret }) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "setImmediate"] });
+    const sidebar = makeLinkSidebar();
+    sidebar.host.openExternal = vi.fn();
+    const telemetryPost = vi.spyOn(telemetry, "postEvent").mockImplementation(() => {});
+    const code = "ABCDEFGH";
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ code, pollSecret }))
+      .mockResolvedValueOnce(Response.json({ status: "pending", stage: "opened" }))
+      .mockResolvedValueOnce(Response.json({ status: "approved", token: "device-key", deviceId: "device-id" }));
+
+    const finished = sidebar.linkRemoteDevice();
+    await vi.runAllTimersAsync();
+    await finished;
+
+    const calls = fetch.mock.calls.map(([url, init]) => [String(url), JSON.parse(String(init?.body))]);
+    expect(calls).toEqual([
+      [expect.stringMatching(/\/api\/link\/start$/), expect.objectContaining({ requirePollSecret: true })],
+      [expect.stringMatching(/\/api\/link\/poll$/), pollSecret ? { code, pollSecret } : { code }],
+      [expect.stringMatching(/\/api\/link\/poll$/), pollSecret ? { code, pollSecret } : { code }],
+    ]);
+    expect(sidebar.host.openExternal.mock.calls).toEqual([[expect.stringMatching(/\/link\?code=ABCDEFGH$/)]]);
+    expect(sidebar.context.secrets.store.mock.calls).toEqual([["grok.remoteControl.deviceToken", "device-key"]]);
+    expect(sidebar.rememberRemoteDeviceId).toHaveBeenCalledWith("device-id");
+    expect(sidebar.publishRemoteStatus.mock.calls).toEqual([[true]]);
+    expect(sidebar.host.appendLine).not.toHaveBeenCalled();
+    expect(sidebar.host.showErrorMessage).not.toHaveBeenCalled();
+    if (pollSecret) {
+      expect(JSON.stringify([
+        telemetryPost.mock.calls, sidebar.emit.mock.calls, sidebar.host.showInformationMessage.mock.calls,
+      ])).not.toContain(pollSecret);
+    }
+  });
+
+  it.each(["start response", "poll response", "poll request"])("keeps the poll secret out of the %s error", async (failure) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "setImmediate"] });
+    const sidebar = makeLinkSidebar();
+    const pollSecret = "private-poll-value";
+    const fetch = vi.spyOn(globalThis, "fetch");
+    fetch.mockResolvedValueOnce(failure === "start response" ? new Response(pollSecret) : Response.json({ code: "ABCDEFGH", pollSecret }));
+    if (failure === "poll request") fetch.mockRejectedValueOnce(new Error(pollSecret));
+    if (failure === "poll response") fetch.mockResolvedValueOnce(new Response(pollSecret));
+
+    const finished = sidebar.linkRemoteDevice();
+    await vi.runAllTimersAsync();
+    await finished;
+
+    const message = failure === "start response" ? "Invalid link/start response" : "link/poll request failed";
+    expect(sidebar.host.appendLine.mock.calls).toEqual([[`[remote] Remote link failed: ${message}`]]);
+    expect(sidebar.host.showErrorMessage.mock.calls).toEqual([[`Remote link failed: ${message}`]]);
+    expect(sidebar.context.secrets.store).not.toHaveBeenCalled();
+  });
+
+  it.each([
     { replies: [{ status: "approved", token: "secret" }], outcome: "completed", stage: "unknown" },
     { replies: [{ status: "pending", stage: "opened" }, { status: "expired" }], outcome: "expired", stage: "opened" },
     { replies: [], outcome: "cancelled", stage: "unknown" },

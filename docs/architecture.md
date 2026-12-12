@@ -239,6 +239,12 @@ before linking, then the conversation QR, Copy link and Open in browser (Your
 account stays in Settings → Remote control). A link started there reopens it on completion. Unlink remains a confirmed
 desktop Settings action or the existing VS Code command.
 
+`linkRemoteDevice` asks the relay for a poll secret when it starts a link.
+The browser opens with the link code, and the host keeps the poll secret in
+memory for the polling loop. When an older relay returns only a code, the
+host sends code-only polls. After approval, the host saves the device token
+in secret storage and opens the uplink.
+
 `RemoteUplink` accepts additive `{ t: "self", deviceId }` and retains the public id
 only in memory. `{ t: "clients", count }` still drives reconnect rosters and also
 sets viewer presence; disconnect clears identity and presence. Host-local

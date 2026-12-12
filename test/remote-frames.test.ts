@@ -597,6 +597,7 @@ describe("richer device-row link/start fields", () => {
     })).toEqual({
       name: "Dell (Windows 11)",
       installId: "abc",
+      requirePollSecret: true,
       clientLabel: "VS Code extension",
       platform: "win",
       osLabel: "Windows 11",
@@ -611,6 +612,7 @@ describe("richer device-row link/start fields", () => {
     })).toEqual({
       name: "Mac (macOS)",
       installId: "abc:desktop",
+      requirePollSecret: true,
       clientLabel: "Desktop app",
       platform: "mac",
       osLabel: "macOS",

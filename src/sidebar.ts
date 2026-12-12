@@ -399,6 +399,7 @@ import { GitRunGate, captureGitTurnBaseline, readGitFileDiff, readGitTurnFileBef
 import { describeGitFailure, isKnownChangedPath, planGitOp } from "./git-status";
 import {
   isCloudEnvironment,
+  type LinkPollBody, type LinkPollResponse, type LinkStartResponse,
   CLOUD_ENVIRONMENT_ENV, buildLinkStartBody, deviceDisplayName, httpBaseFromRelayUrl, parseLinkPollProgress, parseRelayFrame, RELAY_DEVICE_TOKEN_SECRET, resolveRelayUrl } from "./remote-frames";
 import { KeepAwake, shouldKeepAwake } from "./keep-awake";
 
@@ -28242,7 +28243,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   /** "AFK Pilot: Link this device" — the device-code flow against the relay's REST
-   *  edge: start a link, open the browser for the (mock for now) approval, poll
+   *  edge: start a link, open the browser for approval, poll
    *  until the relay hands back a long-lived device token, store it in secrets,
    *  connect. Mirrors how a CLI links to a web account. */
   async linkRemoteDevice(source: RemoteHandoffSource = "palette"): Promise<void> {
@@ -28275,12 +28276,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         body: JSON.stringify(startBody),
       });
       if (!startRes.ok) throw new Error(`link/start ${startRes.status}`);
-      const { code } = (await startRes.json()) as { code: string };
+      const start = await startRes.json().catch(() => {
+        throw new Error("Invalid link/start response");
+      }) as LinkStartResponse | null;
+      if (typeof start?.code !== "string" || !start.code ||
+          (start.pollSecret !== undefined && (typeof start.pollSecret !== "string" || !start.pollSecret))) {
+        throw new Error("Invalid link/start response");
+      }
+      const { code, pollSecret } = start;
       void this.host.openExternal(`${base}/link?code=${encodeURIComponent(code)}`);
       end.stage = "unknown";
       const approved = await this.host.withProgress(
         { title: `Approve this device in the browser (code ${code})…`, cancellable: true },
-        (cancel) => this.pollLinkApproval(base, code, cancel, end),
+        (cancel) => this.pollLinkApproval(base, { code, pollSecret }, cancel, end),
       );
       if (!approved) return;
       await this.context.secrets.store(GrokSidebar.DEVICE_TOKEN_SECRET, approved.token);
@@ -28309,28 +28317,34 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async pollLinkApproval(
-    base: string, code: string, cancel: HostCancellationToken, end: RemoteLinkEnd,
+    base: string, request: LinkPollBody, cancel: HostCancellationToken, end: RemoteLinkEnd,
   ): Promise<{ token: string; deviceId?: string } | undefined> {
     const deadline = Date.now() + 5 * 60_000;
     while (Date.now() < deadline && !cancel.isCancellationRequested) {
       await new Promise((r) => setTimeout(r, 1000));
-      const res = await fetch(`${base}/api/link/poll`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code }),
-      });
-      if (!res.ok) continue;
-      const body = (await res.json()) as { status: string; token?: string; deviceId?: unknown };
+      let body: LinkPollResponse;
+      try {
+        const res = await fetch(`${base}/api/link/poll`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(request),
+        });
+        if (!res.ok) continue;
+        body = await res.json() as LinkPollResponse;
+      } catch {
+        // Request and response errors can contain credential text.
+        throw new Error("link/poll request failed");
+      }
       const progress = parseLinkPollProgress(body);
       if (progress.stage === "signed_in" || (progress.stage === "opened" && end.stage !== "signed_in")) {
         end.stage = progress.stage;
       }
       end.refusal ??= progress.refusal;
-      if (body.status === "approved" && body.token) {
+      if (body?.status === "approved" && body.token) {
         end.refusal = undefined;
         return { token: body.token, deviceId: typeof body.deviceId === "string" && body.deviceId ? body.deviceId : undefined };
       }
-      if (body.status === "expired" || body.status === "unknown") {
+      if (body?.status === "expired" || body?.status === "unknown") {
         void this.host.showErrorMessage("Remote link code expired — run the link command again.");
         end.outcome = "expired";
         return undefined;

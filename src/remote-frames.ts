@@ -839,7 +839,16 @@ export function sanitizeRelayDeviceField(value: string): string {
 export type LinkStartBody = {
   name: string;
   installId: string;
+  requirePollSecret: true;
 } & RelayClientMeta;
+
+/** Older relays return only the code. */
+export type LinkStartResponse = { code: string; pollSecret?: string };
+export type LinkPollBody = { code: string; pollSecret?: string };
+export type LinkPollResponse =
+  | { status: "pending"; stage?: "opened" | "signed_in"; refused?: string }
+  | { status: "approved"; token: string; deviceId?: string }
+  | { status: "expired" | "unknown" };
 
 /** Same mapped `clientLabel` / `platform` / `osLabel` as link/start — omit empty. */
 export function relayClientMeta(input: RelayClientSource): RelayClientMeta {
@@ -877,8 +886,8 @@ export function parseLinkPollProgress(raw: unknown): {
   return { stage, refusal };
 }
 
-/** POST `/api/link/start` body. `name` stays the legacy "HOST (Windows 11)"
- *  form so older relays keep working; the three extra fields are optional. */
+/** POST `/api/link/start` body. Older relays ignore the poll-secret opt-in
+ *  and can still use the legacy "HOST (Windows 11)" name. */
 export function buildLinkStartBody(input: {
   hostname: string;
   platform: string;
@@ -891,6 +900,7 @@ export function buildLinkStartBody(input: {
   return {
     name: deviceDisplayName(input.hostname, input.platform, input.release),
     installId: input.installId,
+    requirePollSecret: true,
     ...relayClientMeta(input),
   };
 }
