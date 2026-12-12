@@ -167,8 +167,8 @@ Any check or download failure (not just 404) falls back to the phase-1
 notice. The rewritten `files[].url` values 302 to
 `objects.githubusercontent.com`; electron-updater follows those redirects.
 
-With Windows signature verification off, the relay feed and the GitHub
-release account are the trust boundary for what gets installed on quit.
+With Windows signature verification off, the GitHub release repository is
+the trust boundary for where the desktop client starts downloads.
 
 ### What this repo emits
 
@@ -196,10 +196,13 @@ drop the first arch (electron-builder issue #5592).
 
 ### Client behaviour
 
-1. Packaged Windows/macOS/AppImage: configure the generic feed, `autoDownload = true`,
+1. Packaged Windows/macOS/AppImage: configure the generic feed, `autoDownload = false`,
    `autoInstallOnAppQuit = true`. Check after first paint and every 12 h.
-2. Update found: download in the background. **No dialog. No button yet.**
-   The agent may be mid-turn.
+2. Update found: require absolute GitHub release asset URLs under
+   `https://github.com/phuryn/grok-build-vscode/releases/download/` for each
+   `files[].url`, the legacy `path` when present, and any Windows companion
+   package paths. Skip and log entries outside that directory. Approved
+   updates download in the background. The rail stays quiet at this step.
 3. Download finished: post host-local `updateReady { version }`. The rail
    button the notice taught users now says **Restart to update**. Click
    posts host-local `restartToUpdate`; the host calls `quitAndInstall`.

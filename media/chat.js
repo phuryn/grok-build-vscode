@@ -1,7 +1,7 @@
 (function () {
   if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
   const { l10n, l10nHostDialog, formatWorktreeTooltip, railProjectCwd, recentRailGroups,
-    paintRailTabs, appendRecentRailRow } = globalThis.GrokWebviewHelpers;
+    paintRailTabs, appendRecentRailRow, isPageHostMessage } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
   const editorChat = document.body.dataset.editorChat === "true";
   const canTrackLocalChatFocus = document.body.dataset.localChatFocus === "true";
@@ -26380,7 +26380,10 @@ ${fullText}`
     }
   }
 
-  window.addEventListener("message", (e) => handleHostMessage(e.data));
+  window.addEventListener("message", (event) => {
+    if (IS_REMOTE && !isPageHostMessage(event)) return;
+    handleHostMessage(event.data);
+  });
   if (editorChat || canTrackLocalChatFocus) {
     const desktopMain = !!desktopConversations?.open;
     const tellHostFocused = (event) => {

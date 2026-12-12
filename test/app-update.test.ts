@@ -384,8 +384,15 @@ describe("update state machine", () => {
   });
 });
 
+const releaseAssetBase = "https://github.com/phuryn/grok-build-vscode/releases/download/";
+const windowsReleaseUrl = `${releaseAssetBase}v4.17.36/Grok-Build-Desktop-4.17.36-win-x64.exe`;
+const macReleaseUrl = `${releaseAssetBase}v4.17.36/Grok-Build-Desktop-4.17.36-mac-arm64.zip`;
+const linuxReleaseUrl = `${releaseAssetBase}v4.17.36/Grok-Build-Desktop-4.17.36-linux-x86_64.AppImage`;
+
 function fakeUpdater(script?: {
   check?: () => Promise<unknown>;
+  update?: { version: string } & Record<string, unknown>;
+  download?: () => Promise<void>;
   /**
    * Model `checkForUpdates()` resolving null -- electron-updater's documented
    * "the updater is disabled" answer, returned WITHOUT throwing. On Linux that
@@ -399,6 +406,7 @@ function fakeUpdater(script?: {
 }): DesktopAutoUpdater & {
   feed: { provider: "generic"; url: string } | null;
   setFeedCalls: number;
+  downloadCalls: number;
   quitCalls: { isSilent?: boolean; isForceRunAfter?: boolean }[];
   listeners: Record<string, ((...args: unknown[]) => void)[]>;
   emit(event: string, ...args: unknown[]): void;
@@ -411,6 +419,7 @@ function fakeUpdater(script?: {
     logger: null,
     feed: null,
     setFeedCalls: 0,
+    downloadCalls: 0,
     quitCalls: [],
     listeners,
     setFeedURL(opts) {
@@ -425,9 +434,21 @@ function fakeUpdater(script?: {
     },
     async checkForUpdates() {
       if (script?.check) return script.check();
+      if (script?.update) {
+        this.emit("checking-for-update");
+        this.emit("update-available", script.update);
+        const downloadPromise = this.autoDownload ? this.downloadUpdate() : null;
+        return { updateInfo: script.update, isUpdateAvailable: true, downloadPromise };
+      }
       // An ACTIVE updater answers with a result object. Returning undefined
       // here would be the "disabled" answer, which is a different branch.
       return script?.declines ? null : { updateInfo: { version: "9.9.9" } };
+    },
+    async downloadUpdate() {
+      this.downloadCalls += 1;
+      if (script?.download) await script.download();
+      else this.emit("update-downloaded", script?.update);
+      return [];
     },
     quitAndInstall(isSilent, isForceRunAfter) {
       this.quitCalls.push({ isSilent, isForceRunAfter });
@@ -437,6 +458,52 @@ function fakeUpdater(script?: {
 }
 
 describe("attachDesktopAutoUpdate", () => {
+  it.each([
+    ["win32", "file from another host", {
+      path: windowsReleaseUrl, files: [{ url: "https://example.test/installer.exe" }],
+    }],
+    ["win32", "relative file", {
+      path: windowsReleaseUrl, files: [{ url: "Grok-Build-Desktop-4.17.36-win-x64.exe" }],
+    }],
+    ["win32", "package from another host", {
+      path: windowsReleaseUrl, files: [{ url: windowsReleaseUrl }],
+      packages: { x64: { path: "https://example.test/package.7z" } },
+    }],
+    ["darwin", "one zip outside the release directory", {
+      path: macReleaseUrl,
+      files: [{ url: macReleaseUrl }, { url: "https://github.com/phuryn/grok-build-vscode/releases/tag/v4.17.36" }],
+    }],
+    ["linux", "legacy path outside the repository", {
+      path: "https://github.com/other/project/releases/download/v4.17.36/installer.AppImage",
+      files: [{ url: linuxReleaseUrl }],
+    }],
+    ["linux", "file that resolves outside the release directory", {
+      path: linuxReleaseUrl, files: [{ url: `${releaseAssetBase}%2e%2e/tag/v4.17.36` }],
+    }],
+  ] as const)("logs and skips a %s update containing %s", async (platform, _reason, entries) => {
+    const updater = fakeUpdater({ update: { ...entries, version: "4.17.36", releaseNotes: windowsReleaseUrl } });
+    const ready: string[] = [];
+    const notices: string[] = [];
+    const logs: string[] = [];
+    const session = attachDesktopAutoUpdate({
+      updater, platform, currentVersion: "4.17.35", packaged: true,
+      ui: {
+        postNotice: (version) => notices.push(version),
+        postReady: (version) => ready.push(version),
+        log: (line) => logs.push(line),
+        fetchNotice: async () => ({ version: "4.17.36", url: "https://example.test/notice" }),
+      },
+    });
+
+    await session.check();
+    session.install();
+    expect(updater.downloadCalls).toBe(0);
+    expect(updater.quitCalls).toEqual([]);
+    expect(ready).toEqual([]);
+    expect(notices).toEqual([]);
+    expect(logs).toContain("[update] Skipping update with unsupported download URLs");
+  });
+
   it("keeps prerelease deb filenames intact and constructs the official download URL", () => {
     expect(noticeIfUpdateAvailable("4.7.0", [{
       tag_name: "v4.8.0-rc.1", prerelease: true, html_url: "https://untrusted.test/",
@@ -599,37 +666,40 @@ describe("attachDesktopAutoUpdate", () => {
     expect(built).toBe(1);
   });
 
-  it("configures the Windows generic feed and posts ready after download", async () => {
-    const updater = fakeUpdater({
-      async check() {
-        updater.emit("checking-for-update");
-        updater.emit("update-available", { version: "3.8.0" });
-        updater.emit("update-downloaded", { version: "3.8.0" });
-      },
-    });
-    const notices: string[] = [];
-    const ready: string[] = [];
-    const session = attachDesktopAutoUpdate({
-      updater,
-      platform: "win32",
-      currentVersion: "3.7.0",
-      packaged: true,
-      ui: {
-        postNotice: (v) => notices.push(v),
-        postReady: (v) => ready.push(v),
-        log: () => {},
-        fetchNotice: async () => ({ version: "9.9.9", url: "https://x" }),
-      },
-    });
-    await session.check();
-    expect(updater.feed).toEqual({ provider: "generic", url: "https://afkpilot.com/update/win/" });
-    expect(updater.setFeedCalls).toBe(1);
-    expect(updater.autoDownload).toBe(true);
-    expect(updater.autoInstallOnAppQuit).toBe(true);
-    expect(updater.forceDevUpdateConfig).toBeUndefined();
-    expect(ready).toEqual(["3.8.0"]);
-    expect(notices).toEqual([]);
-    expect(session.getState().phase).toBe("ready");
+  it("downloads official release assets in the background and posts ready", async () => {
+    const feeds = [
+      { platform: "win32", channel: "win", path: windowsReleaseUrl, files: [windowsReleaseUrl] },
+      { platform: "darwin", channel: "mac", files: [macReleaseUrl, macReleaseUrl.replace("arm64", "x64")] },
+      { platform: "linux", channel: "linux", path: linuxReleaseUrl,
+        files: [linuxReleaseUrl, linuxReleaseUrl.replace("x86_64.AppImage", "amd64.deb")] },
+      { platform: "linux", channel: "linux", path: linuxReleaseUrl },
+    ];
+    for (const { platform, channel, path, files } of feeds) {
+      const updater = fakeUpdater({
+        update: { version: "4.17.36", path, files: files?.map(url => ({ url })) },
+      });
+      const notices: string[] = [];
+      const ready: string[] = [];
+      const session = attachDesktopAutoUpdate({
+        updater, platform, currentVersion: "4.17.35", packaged: true,
+        ui: {
+          postNotice: (v) => notices.push(v),
+          postReady: (v) => ready.push(v),
+          log: () => {},
+          fetchNotice: async () => ({ version: "9.9.9", url: "https://x" }),
+        },
+      });
+      await session.check();
+      expect(updater.feed).toEqual({ provider: "generic", url: `https://afkpilot.com/update/${channel}/` });
+      expect(updater.setFeedCalls).toBe(1);
+      expect(updater.autoDownload).toBe(false);
+      expect(updater.downloadCalls).toBe(1);
+      expect(updater.autoInstallOnAppQuit).toBe(true);
+      expect(updater.forceDevUpdateConfig).toBeUndefined();
+      expect(ready).toEqual(["4.17.36"]);
+      expect(notices).toEqual([]);
+      expect(session.getState().phase).toBe("ready");
+    }
   });
 
   it("falls back to the GitHub notice when check throws", async () => {
@@ -660,13 +730,12 @@ describe("attachDesktopAutoUpdate", () => {
   });
 
   it("falls back to the notice when the updater emits error mid-download", async () => {
+    const error = new Error("hash");
     const updater = fakeUpdater({
-      async check() {
-        updater.emit("update-available", { version: "3.8.0" });
-        updater.emit("error", new Error("hash"));
-        // An ACTIVE updater answers with a result even when the download it
-        // started then failed; undefined here would mean "disabled" instead.
-        return {};
+      update: { version: "4.17.36", files: [{ url: windowsReleaseUrl }] },
+      async download() {
+        updater.emit("error", error);
+        throw error;
       },
     });
     const notices: string[] = [];
@@ -686,6 +755,7 @@ describe("attachDesktopAutoUpdate", () => {
     // error handler kicks fallbackNotice without awaiting it.
     await Promise.resolve();
     await Promise.resolve();
+    expect(updater.downloadCalls).toBe(1);
     expect(notices).toEqual(["3.8.0"]);
     expect(session.getState().phase).toBe("failed");
   });
@@ -710,11 +780,9 @@ describe("attachDesktopAutoUpdate", () => {
     expect(notices).toEqual(["3.8.0"]);
   });
 
-  it("does not call setFeedURL in unpackaged forceDev so electron-updater reads dev-app-update.yml", async () => {
+  it("preserves local feed downloads from dev-app-update.yml in unpackaged forceDev", async () => {
     const updater = fakeUpdater({
-      async check() {
-        updater.emit("update-not-available");
-      },
+      update: { version: "99.0.0", files: [{ url: "Grok-Build-Desktop-win-x64.exe" }] },
     });
     const session = attachDesktopAutoUpdate({
       updater,
@@ -733,6 +801,8 @@ describe("attachDesktopAutoUpdate", () => {
     expect(updater.setFeedCalls).toBe(0);
     expect(updater.feed).toBeNull();
     expect(updater.forceDevUpdateConfig).toBe(true);
+    expect(updater.downloadCalls).toBe(1);
+    expect(session.getState().phase).toBe("ready");
   });
 
   it("calls setFeedURL when packaged, even if forceDev is set", async () => {

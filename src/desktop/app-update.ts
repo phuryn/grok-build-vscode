@@ -9,6 +9,8 @@
  */
 import type { LinuxPackageType } from "./package-meta";
 
+const DESKTOP_RELEASE_ASSET_BASE = "https://github.com/phuryn/grok-build-vscode/releases/download/";
+
 /**
  * Anchored installer asset suffixes. `.exe.blockmap` / `.zip.blockmap` must
  * never match.
@@ -120,7 +122,7 @@ export function pickLatestDesktopRelease(
     // into downloading the AppImage that cannot launch on their Ubuntu desk.
     if (packageType === "deb" && !assets.some((a: { name?: string }) => a?.name === debName)) continue;
     const url = packageType === "deb"
-      ? `https://github.com/phuryn/grok-build-vscode/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(debName)}`
+      ? `${DESKTOP_RELEASE_ASSET_BASE}${encodeURIComponent(tag)}/${encodeURIComponent(debName)}`
       : (typeof r.html_url === "string" && r.html_url) ||
         `https://github.com/phuryn/grok-build-vscode/releases/tag/${encodeURIComponent(tag)}`;
     if (!best || compareSemver(semver, best.semver) > 0) {
@@ -331,6 +333,7 @@ export interface DesktopAutoUpdater {
   logger: unknown;
   setFeedURL(opts: { provider: "generic"; url: string }): void;
   checkForUpdates(): Promise<unknown>;
+  downloadUpdate(): Promise<string[]>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
   on(event: string, listener: (...args: unknown[]) => void): void;
 }
@@ -346,6 +349,27 @@ export interface DesktopUpdateSession {
   check(): Promise<void>;
   install(): void;
   getState(): AppUpdateState;
+}
+
+function isReleaseAssetUrl(value: unknown): boolean {
+  if (typeof value !== "string" || !value.startsWith(DESKTOP_RELEASE_ASSET_BASE)) return false;
+  const url = new URL(value);
+  return url.href.startsWith(DESKTOP_RELEASE_ASSET_BASE) && !/%(?:2f|5c)/i.test(url.pathname);
+}
+
+function hasReleaseAssetUrls(info: unknown): boolean {
+  if (!info || typeof info !== "object") return false;
+  const { files, path, packages } = info as {
+    files?: { url?: unknown }[] | null;
+    path?: unknown;
+    packages?: Record<string, { path?: unknown } | null> | null;
+  };
+  if (path !== undefined && !isReleaseAssetUrl(path)) return false;
+  if (files != null && (!Array.isArray(files) || !files.every(file => isReleaseAssetUrl(file?.url)))) return false;
+  // Windows web installers can name a companion package in the same metadata.
+  if (packages != null && (typeof packages !== "object" ||
+    !Object.values(packages).every(pkg => isReleaseAssetUrl(pkg?.path)))) return false;
+  return path !== undefined || !!files?.length;
 }
 
 function versionFromUpdaterInfo(info: unknown): string {
@@ -439,7 +463,7 @@ export function attachDesktopAutoUpdate(opts: {
     if (configured) return true;
     const feed = desktopUpdateFeedConfig(opts.platform);
     if (!feed) return false;
-    updater().autoDownload = true;
+    updater().autoDownload = false;
     updater().autoInstallOnAppQuit = true;
     updater().allowPrerelease = false;
     // Unpackaged forceDev: leave the production URL unset so electron-updater
@@ -459,8 +483,16 @@ export function attachDesktopAutoUpdate(opts: {
       apply({ type: "check-started" });
     });
     updater().on("update-available", (info: unknown) => {
+      if (!forceDevUnpackaged && !hasReleaseAssetUrls(info)) {
+        opts.ui.log("[update] Skipping update with unsupported download URLs");
+        apply({ type: "update-not-available" });
+        return;
+      }
       apply({ type: "update-available", version: versionFromUpdaterInfo(info) });
       apply({ type: "download-started" });
+      void updater().downloadUpdate().catch(() => {
+        // electron-updater emits the error handled below before rejecting.
+      });
     });
     updater().on("update-not-available", () => {
       apply({ type: "update-not-available" });
