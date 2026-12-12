@@ -243,6 +243,17 @@ describe("VSIX excludes desktop app", () => {
     expect(full.scripts["dist:mac"]).not.toMatch(/--x64/);
   });
 
+  it("never prunes 4.17.37's Mac installers, the last build for macOS 12 and older", () => {
+    const workflow = read(".github/workflows/desktop-release.yml");
+    expect(workflow).toMatch(/KEEP_MAC_TAG: "v4\.17\.37"/);
+    // The skip sits before the delete, inside the per-asset loop.
+    const skip = workflow.indexOf('if [ "$tag" = "$KEEP_MAC_TAG" ] && [[ "$a" == *-mac-* ]]; then');
+    const del = workflow.indexOf('gh release delete-asset "$tag" "$a"');
+    expect(skip).toBeGreaterThan(0);
+    expect(del).toBeGreaterThan(skip);
+    expect(workflow.slice(skip, del)).toMatch(/continue/);
+  });
+
   it("downloads the Electron binary on install, as Electron's own package used to", () => {
     // Electron 44+ dropped its install script; tests and scripts expect
     // node_modules/electron/dist right after npm ci.

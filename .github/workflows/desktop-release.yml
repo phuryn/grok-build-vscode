@@ -283,6 +283,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           KEEP: "3"
+          # 4.17.37 is the last release that runs on macOS 12 and older: from
+          # 4.17.38 the app needs macOS 13. Its Mac installers stay so those Macs
+          # can still reinstall it.
+          KEEP_MAC_TAG: "v4.17.37"
         run: |
           set -euo pipefail
           # Releases that carry installers, newest first. A release with none is
@@ -307,6 +311,10 @@ jobs:
             )
             for a in "${assets[@]:-}"; do
               [ -n "$a" ] || continue
+              if [ "$tag" = "$KEEP_MAC_TAG" ] && [[ "$a" == *-mac-* ]]; then
+                echo "  = $a (kept: last release for macOS 12 and older)"
+                continue
+              fi
               echo "  - $a"
               gh release delete-asset "$tag" "$a" --yes --repo "$REPO"
             done
