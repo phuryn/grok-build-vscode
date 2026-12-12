@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.17.36 — 2026-12-12
+
+### Changed
+
+- **New chats start in the agent's own reviewer where it has one.** On Windows and on cloud machines, a new Muse Code chat starts in Auto-review when your Muse Code offers it. Antigravity signed in with Google starts in its own Auto mode. A mode you pick is still remembered for later chats, and on macOS and Linux desktops Muse Code keeps its current default. **Settings → Providers** shows Antigravity's default once its CLI has reported its modes.
+
+### Fixed
+
+- **Grok keeps the effort you pick for a custom model (#243).** With several custom models, choosing an effort level that the CLI's default model lacks snapped back to another level. The level now goes to the model you chose. Thanks to pdobrokhotov for the diagnosis.
+
 ## 4.17.35 — 2026-12-11
 
 ### Fixed
