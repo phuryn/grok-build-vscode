@@ -216,10 +216,12 @@ privilege so the normal download path works.
 targets **require a Mac** (Apple tooling / dmg). This repo's documented path is:
 build Windows installers on Windows, macOS installers on macOS.
 
-Run `npm run desktop` to compile and launch from source. Use Node 22.12 or
-later for Electron's development launcher, which downloads the desktop binary
-on first use after installing dependencies. electron-builder downloads the
-target runtime separately when packaging.
+Run `npm run desktop` to compile and launch from source. `npm install` and
+`npm ci` download the Electron binary into `node_modules/electron/dist`, as
+older Electron packages did themselves; set `ELECTRON_SKIP_BINARY_DOWNLOAD=1`
+to skip it. Electron asks for Node 22.12 or later and warns on Node 20, which
+still installs and runs it. electron-builder downloads the target runtime
+separately when packaging.
 
 ## Install warnings — what users see
 

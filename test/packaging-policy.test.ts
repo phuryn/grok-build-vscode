@@ -241,6 +241,14 @@ describe("VSIX excludes desktop app", () => {
     expect(full.scripts["dist:mac"]).not.toMatch(/--x64/);
   });
 
+  it("downloads the Electron binary on install, as Electron's own package used to", () => {
+    // Electron 44+ dropped its install script; tests and scripts expect
+    // node_modules/electron/dist right after npm ci.
+    const full = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
+    expect(full.scripts.postinstall).toMatch(/require\('electron'\)/);
+    expect(full.scripts.postinstall).toMatch(/ELECTRON_SKIP_BINARY_DOWNLOAD/);
+  });
+
   it("does not pack Claude Agent SDK type declarations", () => {
     const vscodeignore = read(".vscodeignore");
     const builder = read("electron-builder.yml");

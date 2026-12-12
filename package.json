@@ -670,6 +670,7 @@
     "compile:integration": "node -e \"require('fs').rmSync('out-integration',{recursive:true,force:true})\" && tsc -p integration/tsconfig.json",
     "test:integration": "npm run compile && npm run compile:integration && vscode-test",
     "test:live": "tsc -p . && node scripts/live-tests.cjs",
+    "postinstall": "node -e \"process.env.ELECTRON_SKIP_BINARY_DOWNLOAD || require('electron')\"",
     "desktop": "npm run compile && node scripts/run-desktop.cjs",
     "desktop-dev": "npm run compile && node scripts/run-desktop.cjs --relay-dev --open-devtools --remote-debugging-port=9333",
     "test:desktop": "npm run compile && vitest run --config vitest.desktop.config.ts",
