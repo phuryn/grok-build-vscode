@@ -106,9 +106,13 @@ The relay (separate repo) must serve the three GETs above as
 `electron-builder` `latest.yml` / `latest-mac.yml` of the **newest GitHub
 Release that has desktop installer assets**, rewritten as follows.
 
-Keep every field `electron-builder` emitted except URL rewriting:
+Keep every field of the attached yml except URL rewriting, including fields
+the release workflow adds after `electron-builder`:
 
 - `version` — `X.Y.Z`, no `v` prefix.
+- `minimumSystemVersion` (macOS only) — unchanged. The release workflow
+  appends `22.0.0` (Darwin 22 = macOS 13) so Macs on older versions skip the
+  update; dropping it offers them a build they cannot open.
 - `releaseDate` — ISO timestamp, unchanged.
 - `files[]` — one entry per updater artifact. **Preserve `sha512` and
   `size` byte-for-byte.** Rewrite `files[].url` from the builder's
@@ -285,12 +289,12 @@ electron-updater is not unit-testable. To exercise a real download:
 
 3. Launch unpackaged (`npm run desktop`) with `GROK_DESKTOP_UPDATE_DEV=1`.
    Set the feed's `version` above **Electron's own version** (unpackaged
-   `app.getVersion()` is Electron's, e.g. `33.2.1` — not `package.json`'s;
+   `app.getVersion()` is Electron's, e.g. `45.7.0` — not `package.json`'s;
    use e.g. `99.0.0`). Confirm: log line on check, silent download, rail
    **Restart to update**, click restarts into the new build. Then kill the
    server and confirm a later check stays silent. Do NOT expect the GitHub
    notice unpackaged: it compares against the same Electron `currentVersion`,
-   and no `3.x` release is newer than `33.2.1` — the notice fallback is only
+   and no `4.x` release is newer than `45.7.0` — the notice fallback is only
    observable in a packaged build.
 
 Do not enable `forceDevUpdateConfig` in a packaged build.
