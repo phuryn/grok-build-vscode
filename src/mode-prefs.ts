@@ -21,10 +21,11 @@ export function museOnRequestUnavailable(reason: Exclude<MuseSandboxUnavailable,
   return reason === "cloud" ? MUSE_CLOUD_ON_REQUEST_UNAVAILABLE : MUSE_WINDOWS_ON_REQUEST_UNAVAILABLE;
 }
 
-/** A remembered choice wins; only fresh Grok, Antigravity and Muse defaults change. */
+/** A remembered choice wins, followed by an available reviewer and the install cohort. */
 export function resolvedDefaultMode(provider: string, remembered: string | undefined,
-  cohort: DefaultModeCohort = "existing"): string {
+  cohort: DefaultModeCohort = "existing", reviewer?: "auto" | "autoReview"): string {
   if (remembered) return remembered;
+  if (reviewer) return reviewer;
   if (provider === "claude") return "auto";
   return cohort === "new" && ["grok", "agy", "muse"].includes(provider) ? "yolo" : "agent";
 }
@@ -98,6 +99,23 @@ export function museDefaultModes(sandboxUnavailable: boolean, autoReview: boolea
   const modes: MuseDefaultMode[] = sandboxUnavailable ? ["yolo", "agent"] : ["yolo", "agent", "onRequest"];
   if (autoReview) modes.push("autoReview");
   return modes;
+}
+
+export function resolvedMuseDefaultMode(remembered: string | undefined, cohort: DefaultModeCohort,
+  sandboxUnavailable: MuseSandboxUnavailable, autoReview: boolean): MuseDefaultMode {
+  if (remembered === "autoReview" && !autoReview) return "agent";
+  const mode = resolvedDefaultMode("muse", remembered, cohort, sandboxUnavailable && autoReview ? "autoReview" : undefined);
+  return isMuseDefaultMode(mode) && !(sandboxUnavailable && mode === "onRequest") ? mode : "agent";
+}
+
+export function resolvedAgyDefaultMode(remembered: string | undefined, own: ModeId | undefined,
+  cohort: DefaultModeCohort, google: boolean, offered?: readonly string[]): "agent" | "auto" | "acceptEdits" | "yolo" {
+  const hasAuto = google && (!offered || offered.includes("auto"));
+  const mode = resolvedDefaultMode("agy", remembered, cohort, hasAuto ? "auto" : undefined);
+  if (mode === "auto") return hasAuto ? "auto" : "agent";
+  // Keep the shared Auto accept preference's existing mapping to native Auto.
+  if (mode === "yolo" && hasAuto && own !== "yolo") return "auto";
+  return (mode === "yolo" || mode === "acceptEdits") && (!offered || offered.includes(mode)) ? mode : "agent";
 }
 
 export function usesClientAutoAccept(provider: string): boolean {

@@ -56,8 +56,11 @@ it("applies remembered Auto accept only after creating a new Codex chat", () => 
   const between = src.slice(newSession, call).split("\n").slice(1, -1).map(line => line.trim());
   expect(between).toEqual([
     "if (agyMethod && gen === session.gen) {",
-    "const mode = this.agyStartMode(client.pickerModes);",
-    "if (mode !== \"agent\" && isModeId(mode)) await this.setAgyCliMode(session, client, mode, undefined, false);",
+    "const offered = client.pickerModes ?? [];",
+    "this.noteAgyModes(cliPath, agyMethod, offered);",
+    "const mode = this.agyStartMode(offered, agyMethod);",
+    "if (mode !== \"yolo\") session.autoApprove = false;",
+    "await this.setAgyCliMode(session, client, mode, undefined, false);",
     "if (gen === session.gen && session.startMode) {",
     "session.startMode = undefined;",
     "this.postMode(session);",

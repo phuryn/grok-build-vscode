@@ -25,6 +25,7 @@ const startControl = {
   exitDuringNewSessionRemaining: 0,
   efforts: [] as Array<string | undefined>,
   museMode: undefined as string | undefined,
+  museAutoReviewOffered: false,
   musePostures: [] as any[],
   museRefusesFullAccess: false,
   museFailsAfterReplay: false,
@@ -80,7 +81,8 @@ vi.mock("../src/acp", async (importOriginal) => {
         startControl.failuresRemaining -= 1;
         throw new Error(startControl.failWith);
       }
-      this.emit("initialized", { protocolVersion: 1, serverInfo: { version: "0.2.117" } });
+      this.emit("initialized", { protocolVersion: 1, serverInfo: { version: "0.2.117" },
+        ...(this.provider === "muse" && startControl.museAutoReviewOffered ? { _meta: { museAutoReview: true } } : {}) });
     }
     async authenticate(method: string) {
       startControl.explicitAuth.push(method);
@@ -103,7 +105,9 @@ vi.mock("../src/acp", async (importOriginal) => {
       }
       this.sessionId = "new-session";
       if (this.provider === "muse") {
-        this.currentModeId = startControl.museMode ?? startControl.musePostures.at(-1).mode;
+        const posture = startControl.musePostures.at(-1);
+        this.currentModeId = startControl.museMode ?? (posture.mode === "autoReview" && !startControl.museAutoReviewOffered
+          ? posture.autoReviewFallback : posture.mode);
         this.emit("modeChanged", this.currentModeId);
       }
       this.emit("session", { sessionId: this.sessionId });
@@ -388,6 +392,66 @@ describe("startSession bounded spawn retry", () => {
     await sidebar.state.update("grok.defaultMuseMode", mode);
     await sidebar.startSession(undefined, session);
     expect(startControl.musePostures.at(-1).mode).toBe(mode);
+  });
+  it.each([
+    ["win32", false, "existing", true, "autoReview"],
+    ["win32", false, "new", false, "yolo"],
+    ["linux", true, "new", true, "autoReview"],
+    ["linux", true, "existing", false, "agent"],
+    ["darwin", false, "new", true, "yolo"],
+    ["linux", false, "existing", true, "agent"],
+  ] as const)("launches Muse on %s (cloud %s, cohort %s, offered %s) in %s", async (platform, cloud, cohort, offered, mode) => {
+    Object.defineProperty(process, "platform", { value: platform });
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud ? "1" : "");
+    startControl.museAutoReviewOffered = offered;
+    const sidebar = makeSidebar("/repo");
+    sidebar.defaultModeCohort = cohort;
+    sidebar.focused.provider = "muse";
+    sidebar.connectedProviders = sidebar.usableProviders = () => ["muse"];
+    sidebar.providerConnectionState = { muse: true };
+    sidebar.locateProvider = (_provider: string) => sidebar.museCliPath = "/fake/muse";
+    sidebar.locatedProviders = () => ({ muse: true });
+    const client = await sidebar.startSession();
+    expect(client.currentModeId).toBe(mode);
+    expect(sidebar.providerStateMessage().providers.find((provider: any) => provider.id === "muse").museApproval.mode).toBe(mode);
+    expect(sidebar.state.get("grok.defaultModeByProvider")).toBeUndefined();
+    expect(startControl.musePostures).toHaveLength(1);
+    expect(startControl.setModes).not.toContain("muse:autoReview");
+    if (!offered) {
+      expect(sidebar.posted.filter((m: HostMsg) => m.type === "modeChanged").every((m: any) =>
+        m.modeId !== "autoReview" && !m.modes?.includes("autoReview"))).toBe(true);
+    }
+  });
+
+  it("leaves a resumed Windows Muse chat in its saved mode with Auto-review offered", async () => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    startControl.museAutoReviewOffered = true;
+    startControl.museMode = "yolo";
+    const sidebar = makeSidebar("/repo");
+    sidebar.focused.provider = "muse";
+    sidebar.connectedProviders = sidebar.usableProviders = () => ["muse"];
+    sidebar.providerConnectionState = { muse: true };
+    await sidebar.state.update("grok.sessionMeta", { history: { musePosture: { mode: "yolo", shellSandbox: false } } });
+    const client = await sidebar.startSession("history");
+    expect(client.currentModeId).toBe("yolo");
+    expect(startControl.musePostures).toEqual([expect.objectContaining({ mode: "yolo", sandboxUnavailable: "windows" })]);
+    expect(sidebar.state.get("grok.sessionMeta").history.musePosture.mode).toBe("yolo");
+  });
+
+  it("restarts the macOS Muse process with Prompt unmatched flags when remembered Auto-review is unavailable", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    const sidebar = makeSidebar("/repo");
+    sidebar.defaultModeCohort = "new";
+    sidebar.focused.provider = "muse";
+    sidebar.connectedProviders = sidebar.usableProviders = () => ["muse"];
+    sidebar.providerConnectionState = { muse: true };
+    sidebar.museSettings = () => ({ shellSandbox: false, sandboxNetwork: "enabled", trustWorkspaces: true });
+    await sidebar.state.update("grok.defaultMuseMode", "autoReview");
+    const client = await sidebar.startSession();
+    expect(startControl.musePostures.map(posture => posture.mode)).toEqual(["autoReview", "agent"]);
+    expect(client.currentModeId).toBe("agent");
+    expect(sidebar.focused.museShellSandbox).toBe(false);
+    expect(sidebar.state.get("grok.defaultMuseMode")).toBe("autoReview");
   });
   it.each(["grok", "codex", "claude", "muse"] as const)("paints and starts fresh-cohort %s with the resolved default", async provider => {
     const sidebar = makeSidebar("/repo");
@@ -888,6 +952,7 @@ describe("startSession bounded spawn retry", () => {
     startControl.catalogs = {};
     startControl.startWait = undefined;
     startControl.museMode = undefined;
+    startControl.museAutoReviewOffered = false;
     startControl.musePostures = [];
     startControl.museRefusesFullAccess = false;
     startControl.museFailsAfterReplay = false;
@@ -1214,7 +1279,7 @@ describe("startSession bounded spawn retry", () => {
 
   // Pawel, 2026-11-30: "make sure we don't present our custom auto mode when
   // providers auto mode is available". Antigravity's Auto replaces Auto accept.
-  it.each(["remembered", "new install"])("starts a chat set to %s Auto accept in Antigravity's own Auto", async source => {
+  it.each(["remembered", "new install", "existing install"])("starts a Google chat in Antigravity's own Auto for %s", async source => {
     const sidebar = googleAgySidebar();
     sidebar.installedAgyCli.mockReturnValue("fake agy");
     sidebar.defaultModeCohort = source === "new install" ? "new" : "existing";
@@ -1245,6 +1310,23 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
     expect(sidebar.focused.autoApprove).toBe(false);
     // The start is not a pick: an older CLI without Auto still starts in Auto accept.
+    expect(sidebar.state.get("grok.defaultModeByProvider")).toBeUndefined();
+  });
+
+  it.each([
+    ["google", "existing", false, "agent"], ["google", "new", false, "yolo"],
+    ["api-key", "existing", false, "agent"], ["api-key", "new", false, "yolo"],
+  ] as const)("shows and starts %s %s with Auto offered=%s in %s", async (method, cohort, auto, expected) => {
+    const sidebar = googleAgySidebar();
+    sidebar.installedAgyCli.mockReturnValue("fake agy");
+    sidebar.agySavedKey = vi.fn(async () => "fake-key");
+    sidebar.defaultModeCohort = cohort;
+    await sidebar.state.update("grok.agySignInMethod", method);
+    startControl.agyCliModes = ["default", "accept-edits", "plan", ...(auto ? ["auto"] : [])];
+    await sidebar.startSession();
+    expect(sidebar.displayMode(sidebar.focused)).toBe(expected);
+    const providers = sidebar.providerStateMessage().providers;
+    expect(providers.find((provider: any) => provider.id === "agy").agyDefaultMode).toBe(expected);
     expect(sidebar.state.get("grok.defaultModeByProvider")).toBeUndefined();
   });
 

@@ -157,6 +157,15 @@ describe("Muse Auto-review profile", () => {
     await expect(s.session.setMode("session", "autoReview")).rejects.toThrow("Start a new chat");
     expect(s.command).toHaveBeenCalledTimes(1);
   });
+  it.each([["windows", "yolo", "allowAll"], ["cloud", "agent", "promptUnmatched"]] as const)(
+    "starts the %s fallback when the profile API is absent", async (sandboxUnavailable, autoReviewFallback, approvalMode) => {
+      vi.stubEnv("GROK_MUSE_POSTURE", JSON.stringify({ mode: "autoReview", sandboxUnavailable, autoReviewFallback }));
+      const s = setup();
+      await s.session.initialize();
+      expect(s.session.capabilities().autoReview).toBe(false);
+      await expect(s.session.newSession("/workspace", [])).resolves.toMatchObject({ modes: { currentModeId: autoReviewFallback } });
+      expect(s.command.mock.calls).toEqual([["session/start", { workspaceRoot: "/workspace", approvalMode }]]);
+    });
   it.each([undefined, "windows", "cloud"] as const)("reports a refused reviewer without publishing a session on %s", async host => {
     const s = autoReview(host);
     await s.session.initialize();

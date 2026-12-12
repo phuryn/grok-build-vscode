@@ -582,6 +582,8 @@ export type HostMsg =
       googleSignIn?: boolean;
       /** Antigravity CLI availability, version and install progress. Absent on older hosts. */
       agyCli?: { installed: boolean; version?: string; installing?: boolean; reason?: string };
+      /** Resolved new-chat mode from this host's Antigravity catalog. */
+      agyDefaultMode?: "agent" | "auto" | "acceptEdits" | "yolo";
       /** Cloud Antigravity: Google sign-in from a phone through paste-code login (`agy acp --login`). */
       googleSignInPaste?: boolean;
       /** AFK-managed connectors for providers that did not have them on older hosts. */

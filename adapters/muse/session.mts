@@ -229,7 +229,10 @@ export class MuseSession {
     this.sandboxUnavailable = posture.sandboxUnavailable === "cloud" || posture.sandboxUnavailable === "windows"
       ? posture.sandboxUnavailable : undefined;
     this.autoReviewRequested = posture.mode === "autoReview";
-    this.approvalMode = approvalModeFor(posture.mode) ?? "promptUnmatched";
+    // On Windows and cloud the shell flags are the same in either mode, so
+    // session/start can use the fallback if this CLI has no reviewer profile.
+    const approvalMode = this.autoReviewRequested && this.sandboxUnavailable ? posture.autoReviewFallback : posture.mode;
+    this.approvalMode = approvalModeFor(approvalMode) ?? "promptUnmatched";
     if (this.approvalMode === "denyUnmatched") this.approvalMode = "promptUnmatched";
     // Cloud checks saved On request before attaching; Windows repairs it on
     // replay. Both hosts seed new conversations with the safe default.

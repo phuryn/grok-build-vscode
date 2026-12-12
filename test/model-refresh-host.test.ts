@@ -319,6 +319,21 @@ describe("what a read leaves behind", () => {
     await s.rereadProviderModels("agy");
     expect(agent.calls).toEqual([]);
   });
+
+  it("discards Antigravity's pending catalog read when the provider disconnects and reconnects", async () => {
+    const { s } = makeHost(["agy"]);
+    let finishCredentialCheck!: (available: boolean) => void;
+    const availability = new Promise<boolean>(resolve => { finishCredentialCheck = resolve; });
+    s.agyGoogleAvailable = vi.fn(() => availability);
+    s.probeProviderVersion = vi.fn(async () => "");
+    const reading = s.rereadProviderModels("agy");
+    await vi.waitFor(() => expect(s.agyGoogleAvailable).toHaveBeenCalledOnce());
+    s.setProviderConnectedInMemory("agy", false);
+    s.setProviderConnectedInMemory("agy", true);
+    finishCredentialCheck(true);
+    await reading;
+    expect(agent.options.length).toBe(0);
+  });
 });
 
 describe("the pickers on screen", () => {

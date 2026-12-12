@@ -49,6 +49,7 @@
   "Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.": "Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.",
   "Answers every approval {0} raises. This may look the same as Agent, because {0} asks rarely by default": "Answers every approval {0} raises. This may look the same as Agent, because {0} asks rarely by default",
   "Antigravity CLI v{0}. {1}": "Antigravity CLI v{0}. {1}",
+  "Antigravity default approval mode": "Antigravity default approval mode",
   "Antigravity is connected.": "Antigravity is connected.",
   "Anything no rule matches is denied.": "Anything no rule matches is denied.",
   "Applies to new Muse Code chats.": "Applies to new Muse Code chats.",

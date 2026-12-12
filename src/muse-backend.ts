@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { AcpBackend, BackendConfigState, BackendSpawnOptions, DelegatedWorkKind } from "./acp-backend";
 import { acpForkRequest } from "./acp-backend";
 import type { PromptContentBlock } from "./acp";
-import type { MusePosture, MuseSandboxUnavailable } from "./mode-prefs";
+import type { MuseDefaultMode, MusePosture, MuseSandboxUnavailable } from "./mode-prefs";
 import { isMuseModeId } from "./mode-prefs";
 import type { RunAutoCompact } from "./auto-compact";
 
@@ -32,7 +32,8 @@ export class MuseBackend implements AcpBackend<"muse"> {
   readonly processName = "Muse ACP adapter";
   readonly usesClientPlanGate = false;
 
-  constructor(private readonly posture?: MusePosture, private readonly sandboxUnavailable?: MuseSandboxUnavailable) {}
+  constructor(private readonly posture?: MusePosture, private readonly sandboxUnavailable?: MuseSandboxUnavailable,
+    private readonly autoReviewFallback?: MuseDefaultMode) {}
 
   spawn(options: BackendSpawnOptions) {
     const window = options.modelWindow ?? MUSE_DEFAULT_CONTEXT_WINDOW;
@@ -49,6 +50,7 @@ export class MuseBackend implements AcpBackend<"muse"> {
       env: { ...withMuseCredentialBackend(options.env), ELECTRON_RUN_AS_NODE: "1", MUSE_CODE_EXECUTABLE: options.cliPath,
         GROK_MUSE_POSTURE: JSON.stringify({ ...this.posture, sandboxUnavailable: this.sandboxUnavailable,
           ...(this.sandboxUnavailable ? { shellSandbox: false } : {}),
+          autoReviewFallback: this.autoReviewFallback,
           ...(compact ? { compact } : {}) }) },
       shell: false,
       autoCompact,

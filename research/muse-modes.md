@@ -57,6 +57,10 @@ The catalog can advertise the profile before a start succeeds. Muse can refuse
 it with `permission_profile_reviewer_unavailable` when the provider falls back
 to logged-out mode. AFK reports the refusal on every host.
 
+On 2026-12-11, the compiled Windows host also started a new chat in Auto-review
+with an attached reviewer on the installed 1.4.25-R9361.1 binary. Availability
+comes from the live profile catalog.
+
 ## Deny unmatched hold — 2026-09-28
 
 Reported upstream as [meta-models/muse-code-sdk#63](https://github.com/meta-models/muse-code-sdk/issues/63);
@@ -118,8 +122,9 @@ restriction described below.
   under grok.defaultMuseMode, independently of grok.defaultMode. This lets
   a new Muse conversation start in On request without leaking it into
   another provider's defaults. Until Muse has its own preference, the shared
-  default remains the fallback. On a new AFK Pilot install with no remembered
-  choice, Muse starts in Allow all; existing installs retain Prompt unmatched.
+  default remains the fallback. With no remembered choice, Windows and cloud start Muse in Auto-review when the
+  catalog offers it. macOS and Linux desktops, and CLIs without Auto-review,
+  start in Allow all on a new install or Prompt unmatched on an existing install.
   `decideDefaultModeCohort` records that distinction once in client-state before
   any first-run writes; `resolvedDefaultMode` resolves the shared fallback. Choosing agent/yolo still writes those values
   to grok.defaultMode; onRequest never does. A stored denyUnmatched defaults to agent.
@@ -172,8 +177,8 @@ A remembered On request default seeds a **new** cloud conversation as Prompt
 unmatched; that safe startup default never overrides an existing history.
 On request is never run without Muse's sandbox.
 
-The three Muse Settings rows are host-local, and host-local rows never render on
-a remote. A cloud machine is only ever seen from a remote, so no cloud-specific
+The three Muse policy rows are host-local. The default-mode row is separate and
+uses the host's resolved default on desk and remotes. A cloud machine is only ever seen from a remote, so no cloud-specific
 visibility rule is needed: the rows cannot appear there. On cloud the launch
 rule above decides sandbox and network, whatever the stored settings say.
 

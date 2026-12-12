@@ -49,6 +49,7 @@
   "Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.": "仅发送匿名使用统计：仅统计应用事件（例如会话开始）的次数，附带匿名安装 ID，绝不包含提示、代码、文件路径或文件名，也不含身份信息。IP 地址会被丢弃，绝不存储。",
   "Answers every approval {0} raises. This may look the same as Agent, because {0} asks rarely by default": "自动批准 {0} 提出的每个批准请求。看起来可能与 Agent 模式相同，因为 {0} 默认很少请求批准",
   "Antigravity CLI v{0}. {1}": "Antigravity CLI v{0}。{1}",
+  "Antigravity default approval mode": "Antigravity 默认审批模式",
   "Antigravity is connected.": "Antigravity 已连接。",
   "Anything no rule matches is denied.": "没有规则匹配的操作一律拒绝。",
   "Applies to new Muse Code chats.": "适用于新的 Muse Code 对话。",

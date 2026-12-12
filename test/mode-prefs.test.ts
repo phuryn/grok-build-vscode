@@ -1,12 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { hasNativeAutoMode, isModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, resolvedDefaultMode, museSandboxUnavailable } from "../src/mode-prefs";
+import { hasNativeAutoMode, isModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, resolvedDefaultMode, museSandboxUnavailable, resolvedMuseDefaultMode, resolvedAgyDefaultMode, type ModeId } from "../src/mode-prefs";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 
 describe("remembered mode preference (#25)", () => {
   const defaults = { shellSandbox: true, sandboxNetwork: "proxy-only" as const, trustWorkspaces: true };
   for (const cohort of ["new", "existing"] as const) {
-    for (const provider of ["grok", "codex", "claude", "muse", "agy"]) {
+    for (const provider of ["grok", "codex", "claude", "muse", "agy", "deepseek"]) {
       it.each([undefined, "", "agent", "yolo", "auto"])(`${cohort} ${provider} resolves remembered %s for new sessions and resumes`, remembered => {
         const mode = resolvedDefaultMode(provider, remembered, cohort);
         const expected = remembered || (provider === "claude" ? "auto"
@@ -22,6 +22,38 @@ describe("remembered mode preference (#25)", () => {
         }
       });
     }
+  }
+
+  for (const cohort of ["new", "existing"] as const) {
+    const fallback = cohort === "new" ? "yolo" : "agent";
+    for (const [platform, cloud] of [["win32", false], ["linux", true], ["darwin", false], ["linux", false]] as const) {
+      const sandbox = museSandboxUnavailable(cloud, platform);
+      it.each([true, false])(`resolves Muse defaults on ${platform} (cloud ${cloud}, ${cohort}, offered %s)`, offered => {
+        const cases = [
+          [undefined, sandbox && offered ? "autoReview" : fallback],
+          ["agent", "agent"], ["yolo", "yolo"],
+          ["onRequest", sandbox ? "agent" : "onRequest"],
+          ["autoReview", offered ? "autoReview" : "agent"],
+        ] as const;
+        for (const [remembered, expected] of cases) {
+          const mode = resolvedMuseDefaultMode(remembered, cohort, sandbox, offered);
+          expect(mode).toBe(expected);
+          const saved = { ...defaults, mode: "agent" as const };
+          expect(musePosture(mode, true, saved, defaults, sandbox)).toEqual(saved);
+        }
+      });
+    }
+    it.each(["google with Auto", "google without Auto", "api-key"])(`resolves Antigravity defaults for %s (${cohort})`, signIn => {
+      const auto = signIn === "google with Auto";
+      const offered = ["agent", "acceptEdits", "plan", "yolo", ...(auto ? ["auto"] : [])];
+      const cases: [ModeId | undefined, string][] = [
+        [undefined, auto ? "auto" : fallback], ["agent", "agent"], ["yolo", "yolo"],
+        ["acceptEdits", "acceptEdits"], ["auto", auto ? "auto" : "agent"],
+      ];
+      for (const [remembered, expected] of cases) {
+        expect(resolvedAgyDefaultMode(remembered, remembered, cohort, signIn !== "api-key", offered)).toBe(expected);
+      }
+    });
   }
 
   it("keeps one mode per agent and never keeps Plan", () => {

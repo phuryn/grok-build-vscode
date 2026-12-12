@@ -189,11 +189,24 @@ describe("Antigravity in providerState", () => {
 
   it("notes the CLI's version from its handshake", () => {
     const sidebar = host({ connected: true });
-    sidebar.noteAgyVersion({ agentInfo: { name: "Antigravity ACP Server", version: "1.5.8" } }, FAKE);
+    sidebar.noteAgyVersion("1.5.8", FAKE);
     expect(row(sidebar).agyCli.version).toBe("1.5.8");
     expect(sidebar.postProviderState).toHaveBeenCalledTimes(1);
-    sidebar.noteAgyVersion({ agentInfo: { version: "1.5.8" } }, FAKE);
+    sidebar.noteAgyVersion("1.5.8", FAKE);
     expect(sidebar.postProviderState).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports only the current sign-in's catalog and drops it when the CLI changes", () => {
+    const sidebar = host({ connected: true });
+    sidebar.noteAgyVersion("1.5.29", FAKE);
+    sidebar.noteAgyModes(FAKE, "google", ["agent", "auto", "yolo"]);
+    expect(row(sidebar).agyDefaultMode).toBe("auto");
+    sidebar.memento["grok.agySignInMethod"] = "api-key";
+    expect(row(sidebar).agyDefaultMode).toBeUndefined();
+    sidebar.noteAgyModes(FAKE, "api-key", ["agent", "yolo"]);
+    expect(row(sidebar).agyDefaultMode).toBe("agent");
+    sidebar.noteAgyVersion("1.5.30", FAKE);
+    expect(row(sidebar).agyDefaultMode).toBeUndefined();
   });
 
   it("an Antigravity conversation that cannot start gets a card a renderer will draw", () => {

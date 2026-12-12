@@ -170,8 +170,8 @@ import { MediaRef, adapterCompactSignal, adapterContextOccupancy, agentTimestamp
 import { createMcpPrepareState, prepareMcpToolCall } from "./mcp-tool";
 import { CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
 import { supportsApprovalModeSwitching } from "./acp-backend";
-import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, isMuseDefaultMode,
-  museDefaultModes, type MuseDefaultMode } from "./mode-prefs";
+import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT,
+  museDefaultModes, resolvedMuseDefaultMode, resolvedAgyDefaultMode, type MuseDefaultMode } from "./mode-prefs";
 import { beginAuthRecovery, oauthShadowsXaiApiKey } from "./auth-recovery";
 import {
   WELCOME_TIPS_KEY,
@@ -1244,6 +1244,7 @@ export class GrokSidebar {
   private claudeCliPath?: string;
   private museCliPath?: string;
   private museAutoReviewCli?: string;
+  private agyModeCatalog?: Partial<Record<AgySignInMethod, { cliPath: string; modes: readonly string[] }>>;
   private lastVoiceMuseAvailable = false;
   private museCliChange?: Promise<void>;
   private museHistoryStart?: Promise<AcpClient | undefined>;
@@ -2154,7 +2155,7 @@ export class GrokSidebar {
     const binary = this.installedAgyCli();
     if (!binary) return;
     await this.prepareAgyCli(binary);
-    try { this.agyCliVersion = { binary, version: await readAgyCliVersion(binary) }; }
+    try { this.noteAgyVersion(await readAgyCliVersion(binary), binary); }
     catch (error) { this.host.appendLine(`[agy] Version check failed: ${errorDetail(error)}`); }
   }
 
@@ -2720,10 +2721,11 @@ export class GrokSidebar {
   }
 
   private async readMuseModels(): Promise<void> {
+    const signal = this.providerRunSignal("muse");
     await this.museCliChange;
+    if (signal.aborted) return;
     const cliPath = this.locateProvider("muse");
     if (!cliPath) return;
-    const signal = this.providerRunSignal("muse");
     const client = new AcpClient({ signal, cliPath, cwd: this.projectHomeDir(), env: { ...process.env },
       backend: this.createProviderBackend("muse"), refuseServerRequests: true, log: () => {} });
     let stored: PromiseLike<void> | undefined;
@@ -2737,15 +2739,17 @@ export class GrokSidebar {
   /** Antigravity names its models only in `session/new`, and has no
    *  session/delete: the conversation this opens is removed afterwards. */
   private async readAgyModels(): Promise<void> {
-    if (this.agyCliInstall) return;
+    const signal = this.providerRunSignal("agy");
+    if (signal.aborted || this.agyCliInstall) return;
     await this.agyCliUpdate;
+    if (signal.aborted) return;
     const cliPath = this.installedAgyCli();
     if (!cliPath) return;
     const method = this.agyMethod();
     const profile = this.agyProfileForChat(undefined, method);
     const key = method === "api-key" ? await this.agySavedKey() : undefined;
-    if (method === "api-key" ? !key : !await this.agyGoogleAvailable(profile)) return;
-    const signal = this.providerRunSignal("agy");
+    const hasCredential = method === "api-key" ? !!key : await this.agyGoogleAvailable(profile);
+    if (!hasCredential || signal.aborted) return;
     const env = agyCredentialEnv(process.env, key);
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "agy-models-"));
     const client = new AcpClient({
@@ -2757,11 +2761,15 @@ export class GrokSidebar {
       // Credential details can appear on stderr.
       log: () => {},
     });
+    client.on("initialized", init => { if (!signal.aborted) this.noteAgyVersion(init?.agentInfo?.version, cliPath); });
     try {
       if (key) await client.start();
       else await startAgyGoogleChat(client);
       await client.newSession();
-      if (!signal.aborted) await this.cacheProviderModels("agy", client.availableModels, client.currentModelId, true);
+      if (!signal.aborted) {
+        this.noteAgyModes(cliPath, method, client.pickerModes);
+        await this.cacheProviderModels("agy", client.availableModels, client.currentModelId, true);
+      }
     } finally {
       const id = client.sessionId;
       await client.dispose();
@@ -2826,6 +2834,10 @@ export class GrokSidebar {
       this.modelRefreshTimer = timer;
     };
     schedule(MODEL_REFRESH_FIRST_DELAY_MS);
+    // Defaults need this process's catalog even if the saved model list is
+    // fresh. Reuse the connected providers' existing background catalog reads.
+    void this.rereadProviderModels("muse");
+    void this.rereadProviderModels("agy");
   }
 
   /**
@@ -3312,12 +3324,25 @@ export class GrokSidebar {
     void attempt(0);
   }
 
-  /** The server names its version in `initialize`; there is no other probe. */
-  private noteAgyVersion(init: any, cli: string): void {
-    const version = init?.agentInfo?.version;
+  /** A different CLI can advertise a different menu for the same sign-in. */
+  private noteAgyVersion(version: unknown, cli: string): void {
     if (typeof version !== "string" || !version.trim()) return;
     if (this.agyCliVersion?.binary === cli && this.agyCliVersion?.version === version.trim()) return;
+    this.agyModeCatalog = undefined;
     this.agyCliVersion = { binary: cli, version: version.trim() };
+    this.postProviderState();
+  }
+
+  private agyOfferedModes(method: AgySignInMethod, cliPath = this.installedAgyCli()): readonly string[] | undefined {
+    const catalog = this.agyModeCatalog?.[method];
+    return catalog && catalog.cliPath === cliPath ? catalog.modes : undefined;
+  }
+
+  private noteAgyModes(cliPath: string, method: AgySignInMethod, modes: readonly string[] = []): void {
+    if (cliPath !== this.installedAgyCli() || method !== this.agyMethod()) return;
+    const previous = this.agyOfferedModes(method, cliPath);
+    if (previous?.length === modes.length && previous.every((mode, i) => mode === modes[i])) return;
+    (this.agyModeCatalog ??= {})[method] = { cliPath, modes };
     this.postProviderState();
   }
 
@@ -3572,6 +3597,8 @@ export class GrokSidebar {
     const museConnected = connected.muse === true && located.muse === true;
     const agyConnected = connected.agy === true && located.agy === true;
     const agyCli = this.installedAgyCli();
+    const agyMethod = this.agyMethod();
+    const agyModes = agyConnected ? this.agyOfferedModes(agyMethod, agyCli) : undefined;
     const agyVersion = this.agyCliVersion?.binary === agyCli ? this.agyCliVersion?.version : undefined;
     this.lastProviderConnected = { grok: grokConnected, codex: codexConnected, claude: claudeConnected };
     // What the account button does on THIS host, so no page labels it
@@ -3588,6 +3615,7 @@ export class GrokSidebar {
           ...(museConnected && versions.muse ? { cliVersion: versions.muse } : {}),
           ...(needsLogin.muse ? { needsLogin: true } : {}) },
         { id: "agy", connected: agyConnected, ...button, clientMcp: true, remoteSetup: true, googleSignIn: !isCloudEnvironment(),
+          ...(agyModes ? { agyDefaultMode: this.agyStartMode(agyModes, agyMethod) } : {}),
           agyCli: { installed: !!agyCli,
             ...(agyVersion ? { version: agyVersion } : {}),
             ...(this.agyCliInstall ? { installing: true } : {}),
@@ -4030,6 +4058,7 @@ export class GrokSidebar {
         this.museCliChange = (this.museCliChange ?? Promise.resolve()).then(() => this.invalidateMuseCli());
         void this.museCliChange.catch(error => this.host.appendLine(`[muse] CLI change: ${errorDetail(error)}`));
       }
+      if (e.affectsConfiguration("grok.defaultMode")) this.postProviderState();
       if (e.affectsConfiguration("grok.claudeCliPath")) {
         this.claudeCliPath = undefined;
         this.postProviderState();
@@ -5536,7 +5565,7 @@ See design doc for the full state machine diagram.`;
     }
   }
 
-  private defaultModeForProvider(provider: string): string {
+  private rememberedModeForProvider(provider: string): string | undefined {
     const own = rememberedMode(this.state.get<ModePrefs>(MODE_PREFS_KEY), provider);
     if (own) return own;
     if (provider === "codex" && this.state.get<boolean>(CODEX_ASK_APPROVAL_PREF_KEY)) return "askApproval";
@@ -5546,23 +5575,26 @@ See design doc for the full state machine diagram.`;
     // shared Auto accept never starts Claude in Bypass permissions: only a pick in Claude does.
     const shared = setting === "auto" && !hasNativeAutoMode(provider) ? "agent"
       : setting === "yolo" && hasNativeAutoMode(provider) ? "" : setting;
-    const remembered = provider === "muse" ? this.state.get<string>(MUSE_MODE_PREF_KEY) ?? shared : shared;
-    return resolvedDefaultMode(provider, remembered, this.defaultModeCohort);
+    return provider === "muse" ? this.state.get<string>(MUSE_MODE_PREF_KEY) ?? shared : shared;
+  }
+
+  private defaultModeForProvider(provider: string): string {
+    return resolvedDefaultMode(provider, this.rememberedModeForProvider(provider), this.defaultModeCohort);
   }
 
   private newSessionMode(provider: string): string {
-    const mode = this.defaultModeForProvider(provider);
     if (provider === "muse") return this.museApprovalSettings().mode;
+    if (provider === "agy") return this.agyStartMode(this.agyOfferedModes(this.agyMethod()));
+    const mode = this.defaultModeForProvider(provider);
     if (provider === "codex" && mode === "askApproval") return mode;
-    if (provider === "agy") return this.agyStartMode();
     return startsInYolo(mode, false) ? "yolo" : startsInNativeAuto(provider, mode, false) ? "auto" : "agent";
   }
 
   private museApprovalSettings() {
     const sandbox = museSandboxUnavailable(isCloudEnvironment());
-    const modes = museDefaultModes(!!sandbox, !!this.museAutoReviewCli && this.museAutoReviewCli === this.museCliPath);
-    const preferred = this.defaultModeForProvider("muse");
-    const mode = isMuseDefaultMode(preferred) && modes.includes(preferred) ? preferred : "agent";
+    const autoReview = !!this.museAutoReviewCli && this.museAutoReviewCli === this.museCliPath;
+    const modes = museDefaultModes(!!sandbox, autoReview);
+    const mode = resolvedMuseDefaultMode(this.rememberedModeForProvider("muse"), this.defaultModeCohort, sandbox, autoReview);
     return { mode, modes,
       ...(sandbox && modes.includes("autoReview") ? { autoReviewUnsandboxed: true as const } : {}),
     };
@@ -5574,20 +5606,10 @@ See design doc for the full state machine diagram.`;
     this.postProviderState();
   }
 
-  /**
-   * A new Antigravity chat's first mode, switched to right after session/new.
-   * `offered` is what its CLI reported; before that, a Google sign-in stands in
-   * for having Antigravity's own Auto. Where Auto exists a chat starts in it,
-   * and in Bypass permissions only when that was picked in Antigravity itself;
-   * a key brings no Auto, so an Auto picked under Google starts it in Agent.
-   */
-  private agyStartMode(offered?: readonly string[]): string {
-    const hasAuto = offered ? offered.includes("auto") : this.agyMethod() === "google";
+  /** The session's own catalog takes precedence over the startup preview. */
+  private agyStartMode(offered?: readonly string[], method = this.agyMethod()) {
     const own = rememberedMode(this.state.get<ModePrefs>(MODE_PREFS_KEY), "agy");
-    const mode = this.defaultModeForProvider("agy");
-    if (mode === "auto") return hasAuto ? "auto" : "agent";
-    if (mode === "yolo") return hasAuto && own !== "yolo" ? "auto" : "yolo";
-    return mode === "acceptEdits" ? mode : "agent";
+    return resolvedAgyDefaultMode(this.rememberedModeForProvider("agy"), own, this.defaultModeCohort, method === "google", offered);
   }
 
   /** Muse reports its mode; other providers combine CLI state with host flags. */
@@ -5841,11 +5863,15 @@ Only continue if you trust this code.`,
    */
   private rememberMode(provider: string, modeId: ModeId): void {
     if (modeId === "plan") return;
-    void this.state.update(MODE_PREFS_KEY, withRememberedMode(this.state.get<ModePrefs>(MODE_PREFS_KEY), provider, modeId));
+    const saved = this.state.update(MODE_PREFS_KEY, withRememberedMode(this.state.get<ModePrefs>(MODE_PREFS_KEY), provider, modeId));
     // The shared Auto is Claude Code's. Antigravity's own Auto stays in its own slot,
     // as in 4.17.10, so it never starts a Claude chat in Auto or moves the others' start.
     const shared = modeId === "auto" && !hasNativeAutoMode(provider) ? null : modeToRemember(modeId);
-    if (shared) void this.rememberGrokConfig("defaultMode", shared);
+    const configSaved = shared ? this.rememberGrokConfig("defaultMode", shared) : undefined;
+    if ((provider === "agy" || provider === "muse" || shared)
+      && (this.hasProviderConsent("muse") || this.hasProviderConsent("agy"))) {
+      void Promise.all([saved, configSaved]).then(() => this.postProviderState());
+    }
   }
 
   private async setAgyCliMode(session: Session, client: AcpClient, modeId: ModeId, requester?: RemoteRequester, remember = true): Promise<void> {
@@ -14040,17 +14066,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.museSandboxUnavailable = session.provider === "muse" ? museSandboxUnavailable(isCloudEnvironment()) : undefined;
     session.museAutoReviewAvailable = false;
     session.museAgentMessaging = false;
+    const museRemembered = session.provider === "muse" ? opts.museMode ?? this.rememberedModeForProvider("muse") : undefined;
+    const museFallback = resolvedMuseDefaultMode(museRemembered, this.defaultModeCohort, session.museSandboxUnavailable, false);
     session.musePosture = session.provider === "muse" ? musePosture(
-      opts.museMode ?? this.defaultModeForProvider("muse"), !!resumeId,
+      resolvedMuseDefaultMode(museRemembered, this.defaultModeCohort, session.museSandboxUnavailable, true), !!resumeId,
       resumeId ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.musePosture : undefined,
       this.museSettings(),
       session.museSandboxUnavailable,
     ) : undefined;
     session.museShellSandbox = session.musePosture ? museShellSandboxEnabled(session.musePosture, !!session.museSandboxUnavailable) : undefined;
-    // A new Antigravity chat says from the start the mode it switches to after
-    // session/new. Starting toward its own Auto, the host answers nothing itself
-    // meanwhile; a CLI that turns out to have no Auto gets Auto accept then.
-    const agyFirstMode = session.provider === "agy" && !resumeId ? this.agyStartMode() : undefined;
+    // Preview the expected mode during startup. The new session's catalog
+    // resolves it again before the host unlocks the composer.
+    const agyMethod = session.provider === "agy" ? this.agyMethod() : undefined;
+    const agyFirstMode = agyMethod && !resumeId ? this.agyStartMode(this.agyOfferedModes(agyMethod), agyMethod) : undefined;
     session.startMode = agyFirstMode;
     session.autoApprove = session.musePosture ? session.musePosture.mode === "yolo"
       : agyFirstMode ? agyFirstMode === "yolo" : rememberedYolo || configAutoApprove;
@@ -14109,7 +14137,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, { type: "sessionTarget", provider: session.provider,
         ...(modelId ? { modelId, effort: this.defaultEffortForProvider(session.provider, modelId) } : {}) });
     }
-    const museStartMode = session.musePosture?.mode === "autoReview" ? "agent" : session.musePosture?.mode;
+    const museStartMode = session.musePosture?.mode === "autoReview" ? resumeId ? "agent" : museFallback : session.musePosture?.mode;
     this.emit(session, sessionModeMessage(session, museStartMode ?? agyFirstMode
       ?? (session.autoApprove ? "yolo" : session.nativeAuto ? "auto" : "agent")));
     if (configAutoApprove) this.noticeAlwaysApproveOnce(this.sessionCwd(session));
@@ -14121,7 +14149,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.emit(session, { type: "setBusy", value: true, locked: true });
 
     let cliPath = this.locateProvider(session.provider);
-    const agyMethod = session.provider === "agy" ? this.agyMethod() : undefined;
     const agyHistory = agyMethod ? this.agyProfileForChat(resumeId, agyMethod) : undefined;
     const agyRequester = agyMethod ? this.agyChatRequester(session, opts.agyRemoteClientId) : undefined;
     const agyRemote = !!(agyRequester || opts.remoteStart);
@@ -14303,7 +14330,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...(agyKey ? { startupAuth: { methodId: AGY_KEY_METHOD } } : {}),
       ...(session.provider === "grok"
         ? { grokVersion: grokHandshakeVersion, grokVersionVerified }
-        : { backend: session.provider === "muse" ? new MuseBackend(session.musePosture, session.museSandboxUnavailable)
+        : { backend: session.provider === "muse" ? new MuseBackend(session.musePosture, session.museSandboxUnavailable,
+          !resumeId && session.museSandboxUnavailable && session.musePosture?.mode === "autoReview" ? museFallback : undefined)
           : agyMethod ? new AgyBackend({ profile: agyHistory, usageMeter: meterEligible ? this.agyMeter?.meter : undefined })
           : this.createProviderBackend(session.provider, session.deepseekHarness) }),
     });
@@ -14350,7 +14378,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.providerCliVersions.grok = handshakeVersion.trim().replace(/^v/i, "");
         this.postProviderState();
       }
-      if (session.provider === "agy") this.noteAgyVersion(init, cliPath);
+      if (session.provider === "agy") this.noteAgyVersion(init?.agentInfo?.version, cliPath);
       this.emit(session, {
         type: "initialized",
         info: {
@@ -15034,6 +15062,20 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       } else await client.start();
       clock.record("spawn+init", clock.elapsed(spawnAt));
       if (gen !== session.gen) { client.dispose(); return undefined; }
+      if (!resumeId && session.musePosture?.mode === "autoReview" && !session.museAutoReviewAvailable) {
+        session.musePosture = { ...session.musePosture, mode: museFallback };
+        session.museShellSandbox = museShellSandboxEnabled(session.musePosture, !!session.museSandboxUnavailable);
+        session.autoApprove = museFallback === "yolo";
+        // On macOS/Linux the fallback can require different shell flags. No
+        // conversation has been created yet. Windows and cloud share the flags.
+        if (!session.museSandboxUnavailable) {
+          client.removeAllListeners("exit");
+          await client.dispose();
+          if (gen !== session.gen) return undefined;
+          attempt -= 1;
+          continue;
+        }
+      }
       if (resumeId) {
         replayBegan = true;
         // Queue any saved plans BEFORE replay starts so the webview can interleave
@@ -15181,8 +15223,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const newAt = clock.now();
         await client.newSession(defaultModel || undefined);
         if (agyMethod && gen === session.gen) {
-          const mode = this.agyStartMode(client.pickerModes);
-          if (mode !== "agent" && isModeId(mode)) await this.setAgyCliMode(session, client, mode, undefined, false);
+          const offered = client.pickerModes ?? [];
+          this.noteAgyModes(cliPath, agyMethod, offered);
+          const mode = this.agyStartMode(offered, agyMethod);
+          if (mode !== "yolo") session.autoApprove = false;
+          await this.setAgyCliMode(session, client, mode, undefined, false);
           if (gen === session.gen && session.startMode) {
             session.startMode = undefined;
             this.postMode(session);

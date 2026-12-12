@@ -70,22 +70,28 @@ function fullEnv(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Muse default approval mode", () => {
-  it.each([false, true])("uses only the host's default and advertised modes (remote %s)", (isRemote) => {
+  it.each([
+    ["VS Code", false, false, false], ["desktop", false, true, false],
+    ["linked phone", true, false, false], ["cloud", true, false, true],
+  ] as const)("uses the host's default and advertised modes on %s", (_surface, isRemote, isDesktop, cloud) => {
     const h = bootWebview({ remote: isRemote });
     const api = (h.window as any).GrokSettings;
     const dom = h.doc.createElement("div");
     h.doc.body.appendChild(dom);
     const messages: unknown[] = [];
-    const approval = { mode: "autoReview", modes: ["yolo", "agent", "onRequest", "autoReview"] };
+    const approval = cloud
+      ? { mode: "autoReview", modes: ["yolo", "agent", "autoReview"], autoReviewUnsandboxed: true }
+      : { mode: "autoReview", modes: ["yolo", "agent", "onRequest", "autoReview"] };
     api.mount(dom, {
       snapshot: api.defaultSnapshot({ providers: [{ id: "muse", connected: true, museApproval: approval }] }),
-      env: fullEnv({ isRemote }), category: "providers", post: (message: unknown) => messages.push(message),
+      env: fullEnv({ isRemote, isDesktop, hostCaps: { remoteAgentSignOut: cloud } }),
+      category: "providers", post: (message: unknown) => messages.push(message),
     });
     const row = dom.querySelector('[data-id="defaultMuseMode"]')!;
     const select = row.querySelector('select[aria-label="Default approval mode"]') as HTMLSelectElement;
     expect([...select.options].map(option => option.value)).toEqual(approval.modes);
     expect(select.value).toBe("autoReview");
-    expect(row.textContent).toContain("Shell network access is off.");
+    expect(row.textContent?.includes("Shell network access is off.")).toBe(!cloud);
     select.value = "agent";
     select.dispatchEvent(new h.window.Event("change", { bubbles: true }) as any);
     expect(messages).toContainEqual({ type: "setDefaultMuseMode", modeId: "agent" });
@@ -111,6 +117,36 @@ describe("Muse default approval mode", () => {
     expect(select.value).toBe(museApproval.mode);
     expect(row.textContent).toContain(explanation);
     expect(row.textContent).not.toContain("Shell network access is off.");
+  });
+});
+
+describe("host-resolved Antigravity default approval mode", () => {
+  it.each([
+    ["VS Code", false, false, false, "auto", "Auto mode"],
+    ["desktop", false, true, false, "acceptEdits", "Accept edits"],
+    ["linked phone", true, false, false, "agent", "Agent mode"],
+    ["cloud", true, false, true, "yolo", "Bypass permissions"],
+  ] as const)("renders the reported default in %s Settings and waits for an advertisement", (_surface, isRemote, isDesktop, cloud, mode, label) => {
+    const h = bootWebview({ remote: isRemote });
+    const api = (h.window as any).GrokSettings;
+    const dom = h.doc.createElement("div");
+    h.doc.body.appendChild(dom);
+    const messages: unknown[] = [];
+    const provider = { id: "agy", connected: true, remoteSetup: true };
+    const surface = api.mount(dom, {
+      snapshot: api.defaultSnapshot({ providers: [provider] }),
+      env: fullEnv({ isRemote, isDesktop, hostCaps: { remoteAgentSignOut: cloud } }), category: "providers",
+      post: (message: unknown) => messages.push(message),
+    });
+    const selector = '[data-id="defaultAgyMode"]';
+    expect(dom.querySelector(selector)).toBeNull();
+    surface.update({ providers: [{ ...provider, agyDefaultMode: mode }] });
+    const row = dom.querySelector(selector)!;
+    expect(row.querySelector(".settings-value")?.textContent).toBe(label);
+    expect(row.querySelector("button, select, input")).toBeNull();
+    expect(messages.every((message: any) => message.type !== "setMode" && message.type !== "setDefaultMuseMode")).toBe(true);
+    surface.update({ providers: [provider] });
+    expect(dom.querySelector(selector)).toBeNull();
   });
 });
 

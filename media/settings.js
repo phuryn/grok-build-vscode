@@ -1343,6 +1343,12 @@
         : l10n("Connect Antigravity on the computer running this workspace."),
     },
     {
+      id: "defaultAgyMode", category: "providers", title: l10n("Antigravity default approval mode"), kind: "value",
+      visible: (s) => ["agent", "auto", "acceptEdits", "yolo"].includes(providerOf(s, "agy").agyDefaultMode),
+      get: (s) => ({ agent: l10n("Agent mode"), auto: l10n("Auto mode"), acceptEdits: l10n("Accept edits"),
+        yolo: l10n("Bypass permissions") })[providerOf(s, "agy").agyDefaultMode],
+    },
+    {
       id: "providerDeepseek", category: "providers", logo: "deepseek", provider: "deepseek",
       title: "DeepSeek", vendor: "DeepSeek", description: "", kind: "action", keepOpen: true,
       visible: (s, env) => !!(env && (!env.isRemote || providerOf(s, "deepseek").remoteSetup === true) && env.providersKnown && deepseekAdvertised(s)),

@@ -37,6 +37,8 @@ A Gemini API key is stored in HostSecrets and supplied to the chat's CLI as `GEM
 
 The picker follows the CLI's native model catalog and `thought_level` option. In the 1.5.8 key probe, agy exposed 21 variants across Gemini 4 Carbon, Hydrogen and Argon, Gemini 3.8, 3.7 and 3.6 Flash, and Gemini 3.1 Pro. Hydrogen also offered `xhigh`. The default was `gemini-3.1-pro-low`, and setting `gemini-4-argon-high` yielded a successful prompt. The key probe advertised `default`, `accept-edits` and `plan`. The picker exposes native modes by advertisement and Auto accept uses the CLI's default mode with eligible `allow_once` approvals. The CLI owns the steering queue, and AFK waits for the last steering response before releasing the next send.
 
+On 2026-12-11, agy 1.5.29 on Windows offered `default`, `accept-edits`, `auto`, and `plan` with an existing Google sign-in. The compiled host selected `auto` (Auto mode in the picker) for a blank chat with no remembered mode. Selecting the API-key method with a synthetic key in an isolated profile offered `default`, `accept-edits`, and `plan`. That probe stopped at `session/new`, so it establishes the mode catalog without exercising inference or validating the key. Setting a key in the process environment alone still returned the Google catalog on this machine.
+
 The 1.5.8 command list included `goal`, `compact`, `schedule`, `browser`, `plan`, `grill-me`, `teamwork`, `learn`, `boost`, `agy-customizations`, `antigravity-guide`, `run-workflow` and `swarm`. ACP treats `/usage` as prompt text.
 
 ## Usage meter
