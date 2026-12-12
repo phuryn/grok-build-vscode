@@ -201,7 +201,9 @@ drop the first arch (electron-builder issue #5592).
 2. Update found: require absolute GitHub release asset URLs under
    `https://github.com/phuryn/grok-build-vscode/releases/download/` for each
    `files[].url`, the legacy `path` when present, and any Windows companion
-   package paths. Skip and log entries outside that directory. Approved
+   package paths. If any of them is outside that directory, or the feed names
+   neither `path` nor any `files`, log it and skip the whole update (no update
+   notice either). Approved
    updates download in the background. The rail stays quiet at this step.
 3. Download finished: post host-local `updateReady { version }`. The rail
    button the notice taught users now says **Restart to update**. Click

@@ -332,7 +332,7 @@ electron-builder packs (into `app.asar` by default):
 
 ```
 package.json          # main → out/desktop/main.js; grokExtensionName (extraMetadata)
-out/**                # including out/desktop/*
+out/**                # including out/desktop/*; out/mcp-remote-runtime/** ships beside app.asar (extraResources)
 media/**              # chat.js, CSS, MathJax, Mermaid, …
 resources/**          # icon
 LICENSE

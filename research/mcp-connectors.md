@@ -75,8 +75,8 @@ against `https://access.stripe.com/mcp`, not inferred from
 `scopes_supported` (Notion advertises only `default` and Atlassian
 advertises none; both accept the defaults). Connect and `session/new` pass
 `--static-oauth-client-metadata @<file>` with `{"scope":"mcp"}`. Inline JSON
-is not used: Windows Connect spawns with `shell: true`, which mangles
-`{...}`. A DCR client-metadata rejection classifies as `oauth-incompatible`
+is not used, so an agent CLI that starts MCP servers through a shell cannot
+mangle `{...}`; Connect itself spawns with `shell: false` on every platform. A DCR client-metadata rejection classifies as `oauth-incompatible`
 (`summarizeConnectOutput` never surfaces `at …` frames or `file:///` paths).
 
 See `research/mcp-orphan-probe.cjs`.
@@ -140,8 +140,8 @@ on Connect and every session spawn. The file is 0600 inside a private temp
 directory, never inline JSON/argv. Connect disposes it after its probe; ACP keeps
 session files until the owning CLI exits because adapters can initialize or
 restart proxies after session/new returns. It also disposes files created during
-an overlapping shutdown. Legacy connectors receive their original argv until
-reconnected. mcp-remote owns refresh: no host refresh loop and no OAuth access
+an overlapping shutdown. Legacy connectors run the bundled mcp-remote with their
+existing proxy options (no `--static-oauth-client-info`) until reconnected. mcp-remote owns refresh: no host refresh loop and no OAuth access
 token injected as a fixed header. Both measured version constants stay pinned.
 
 Registration and tokens now share a directory, a hash and a lifetime, so every

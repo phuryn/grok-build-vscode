@@ -5,7 +5,7 @@
 ### Changed
 
 - **Connectors start without npx.** AFK Pilot now ships the bridge its connectors use (mcp-remote 0.1.37) and runs it with its own runtime, so connected apps no longer need Node.js on your PATH or a package download from npm when a chat starts. Existing connections and sign-ins carry over.
-- **A project's `.env` supplies API keys only.** Grok and voice still read `XAI_API_KEY`, `GROK_CODE_XAI_API_KEY`, `GROK_VOICE_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` and `GOOGLE_API_KEY` from it. Other variables there, `GROK_HOME` included, no longer reach the agent; set Grok's home with `grok.homeDirectory` or in your environment.
+- **A project's `.env` supplies API keys only.** Grok and voice still read `XAI_API_KEY`, `GROK_CODE_XAI_API_KEY`, `GROK_VOICE_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` and `GOOGLE_API_KEY` from it. Other variables there, `GROK_HOME` included, no longer reach the agent; set Grok's home in your environment, or in VS Code with the `grok.homeDirectory` setting.
 - **Desktop updates come only from AFK Pilot's GitHub releases.** The desktop app checks where an update's files are hosted before it downloads them.
 
 ## 4.17.36 — 2026-12-12

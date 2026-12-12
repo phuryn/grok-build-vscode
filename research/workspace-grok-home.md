@@ -10,8 +10,8 @@ On Windows, drive-relative and current-drive-rooted paths are rejected.
 Setting `process.env.GROK_HOME` once keeps the existing history, config, usage,
 credential watchers and child processes on the same home. Account terminals need
 an explicit `TerminalOptions.env` too: VS Code creates them outside the extension
-host. The latched setting also wins over a `GROK_HOME` in the project's `.env`
-when `buildEnv` prepares a session. Changes offer Reload Window and leave both
+host. A `GROK_HOME` in the project's `.env` is ignored (`readDotEnv` keeps only
+credential keys), so `buildEnv` takes it from the host environment and this setting. Changes offer Reload Window and leave both
 the environment and launch policy latched until reload. This setting is not read by desktop/cloud hosts or
 exposed in the AFK Pilot Settings panel. The manifest keeps its existing absence
 of `capabilities.untrustedWorkspaces`, so the extension is disabled in Restricted
