@@ -6,11 +6,14 @@ OAuth tokens stay in the mcp-remote token store. Key-auth tokens (GitHub PAT)
 live in `HostSecrets` and reach the proxy as `AUTH_HEADER`. The host store
 records ids, endpoints, and optional `readOnly`.
 
+The app ships the pinned mcp-remote package and runs it by absolute path with
+the host's Node runtime for connection checks and chat sessions. The proxy uses
+the host's OAuth store.
+
 The Antigravity and Muse recipes pass a private preload path. The proxy reads
 the Authorization header from an owner-only file beside the preload, and the
 host removes both when the CLI exits. The preload also prevents a proxy that
-needs authorization from opening a browser during chat startup. Muse needs
-an explicit `npx.cmd` path on Windows and uses the host's OAuth store path.
+needs authorization from opening a browser during chat startup.
 The host retries an explicit connector rejection once with AFK messaging
 alone. Muse marks each injected MCP server optional, so a failed proxy can
 leave the other tools available.

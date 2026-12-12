@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { configureWorkspaceGrokHome, resolveWorkspaceGrokHome, workspaceGrokHome } from "../src/workspace-grok-home";
 import { buildGrokAgentArgs, grokBackend } from "../src/grok-backend";
 import { resolveGrokHome } from "../src/sessions";
@@ -54,13 +56,27 @@ describe("workspace Grok home paths", () => {
 describe("application and reload", () => {
   it.each(["/accounts/chosen", ""])("keeps workspace account selection authoritative over .env (%s)", (setting) => {
     fixture(setting);
+    vi.stubEnv("GROK_HOME", "/inherited");
+    vi.stubEnv("GROK_CODE_XAI_API_KEY", "");
     vi.stubEnv("GROK_SHELL", "powershell");
     const sidebar = Object.create(GrokSidebar.prototype) as any;
-    sidebar.readDotEnv = () => ({ GROK_HOME: "/from-dotenv", OTHER: "retained" });
     sidebar.host = { appendLine: vi.fn() };
-    const env = sidebar.buildEnv("/repo");
-    expect(env.GROK_HOME).toBe(setting || "/from-dotenv");
-    expect(env.OTHER).toBe("retained");
+    const cwd = mkdtempSync(join(tmpdir(), "grok-workspace-env-"));
+    try {
+      const credentialKeys = ["XAI_API_KEY", "GROK_VOICE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
+      const hostKeys = ["PATH", "NODE_OPTIONS", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "HTTPS_PROXY",
+        "NODE_EXTRA_CA_CERTS", "HOME", "USERPROFILE", "ComSpec", "GROK_HOME", "GROK_SHELL"];
+      writeFileSync(join(cwd, ".env"), [
+        ...hostKeys.map(key => `${key}=workspace-value`),
+        ...credentialKeys.map(key => `${key}=fixture-key`),
+      ].join("\n"));
+      const env: NodeJS.ProcessEnv = sidebar.buildEnv(cwd);
+      expect(hostKeys.filter(key => env[key] !== (key === "GROK_HOME" && setting ? setting : process.env[key]))).toEqual([]);
+      expect(credentialKeys.filter(key => env[key] !== "fixture-key")).toEqual([]);
+      expect(env.GROK_CODE_XAI_API_KEY === "fixture-key").toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
   it("sets the shared environment before existing home and config readers run", () => {
     const { env } = fixture("~/account", { GROK_HOME: "/inherited" });

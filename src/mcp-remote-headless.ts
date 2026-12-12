@@ -1,8 +1,6 @@
 /** NODE_OPTIONS guard for launches using host-owned connector credentials.
- * The pinned package bundles `open` and has no headless flag. Its only spawn
- * is the browser launcher. Leave npx (which inherits this preload) untouched.
- * Seeded tokens should make browser launch unreachable. Keep this guard so an
- * unexpected auth failure cannot open a loopback flow behind the user's back.
+ * The bridge uses `open` for browser launch. This preload keeps authorization
+ * on the device where the person requested it.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

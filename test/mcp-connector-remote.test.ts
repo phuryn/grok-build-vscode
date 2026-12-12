@@ -11,9 +11,6 @@ import { CONNECTOR_UNAVAILABLE_MESSAGE, MCP_CONNECTORS_KEY, MCP_REMOTE_STORE_VER
 vi.mock("../src/mcp-connector-auth", async (original) => ({
   ...await original<typeof import("../src/mcp-connector-auth")>(),
   authorizeMcpRemote: vi.fn(),
-  npxSpawnPlan: (_platform: NodeJS.Platform, options?: { absolute?: boolean }) => ({
-    command: options?.absolute ? join(tmpdir(), "npx") : "npx", env: {}, shell: false,
-  }),
 }));
 
 vi.mock("../src/mcp-connector-oauth", async (original) => ({

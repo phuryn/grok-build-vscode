@@ -80,6 +80,8 @@ node_modules/**
 !out/*.js
 !out/claude-async-task-bridge.mjs
 !out/muse-adapter/*.mjs
+!out/mcp-remote-runtime/**
+scripts/stage-mcp-remote.cjs
 # Desktop Electron app — never ship in the VS Code extension vsix.
 out/desktop/**
 # …except the modules the EXTENSION itself requires at runtime. Not a

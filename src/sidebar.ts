@@ -577,6 +577,7 @@ import {
   MCP_REMOTE_AUTH_HEADER_ENV,
   TIER1_CONNECTORS,
   bearerAuthorizationHeader,
+  bundledMcpRemoteArgs,
   collectMcpNameFiles,
   collectMcpNameLayers,
   collectReservedMcpIdentity,
@@ -606,7 +607,6 @@ import {
   connectorsLackingOAuthToken,
   connectorsWithUnavailableServer,
   mcpAuthRoot,
-  npxSpawnPlan,
   persistConnectorOAuthClientMetadata,
   recordMcpRemoteOutcome,
   writeOAuthClientMetadataFile,
@@ -747,6 +747,10 @@ let telemetrySession: TelemetrySession | undefined;
 const IMPLICIT_CHIP_HIDDEN_KEY = "grok.implicitChipHidden";
 /** One helpful warning per install, even though every pooled process initializes. */
 const OAUTH_SHADOW_WARNING_KEY = "grok.oauthShadowWarningShown";
+const WORKSPACE_ENV_KEYS = new Set([
+  "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_VOICE_API_KEY",
+  "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+]);
 
 interface RemoteVoiceEntry {
   credentialCwd: string;
@@ -2667,7 +2671,7 @@ export class GrokSidebar {
     // project; still delete the dir after the process exits.
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "grok-cred-probe-"));
     const env = this.buildEnv(this.workspaceRoot() || scratch);
-    // Where this process writes: a workspace `.env` can name another home.
+    // Use the effective host account when cleaning up the scratch session.
     const grokHome = resolveGrokHome(env);
     const client = new AcpClient({
       signal: this.providerRunSignal("grok"),
@@ -18025,24 +18029,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       connectorsWithUnavailableServer({ store }),
     );
     const files: { dispose: () => void }[] = [];
-    const npx = session.provider === "muse" ? npxSpawnPlan(process.platform, { absolute: true }) : undefined;
-    if (npx && !path.isAbsolute(npx.command)) return [];
     try {
       for (const server of servers) {
-        if (npx) {
-          // Muse on Windows requires the explicit npx.cmd path.
-          server.command = npx.command;
-          const childPath = npx.env.PATH ?? npx.env.Path;
-          if (childPath) server.env.push({ name: "PATH", value: childPath });
-          // Muse clears most inherited environment variables for MCP children.
-          server.env.push({ name: "MCP_REMOTE_CONFIG_DIR", value: mcpAuthRoot(process.env, os.homedir()) });
-          if (process.platform === "win32") {
-            for (const name of ["APPDATA", "LOCALAPPDATA", "USERPROFILE"]) {
-              const value = npx.env[name];
-              if (value) server.env.push({ name, value });
-            }
-          }
-        }
+        server.command = process.execPath;
+        server.args = bundledMcpRemoteArgs(server.args);
+        server.env.push(
+          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+          { name: "NODE_PATH", value: "" },
+          { name: "MCP_REMOTE_CONFIG_DIR", value: mcpAuthRoot(process.env, os.homedir()) },
+        );
+        let nodeOptions = "";
         if (session.provider === "agy" || session.provider === "muse") {
           // Antigravity keeps session MCP env in conversation data. Give the
           // adapter only a path and let the proxy read the key at spawn.
@@ -18050,8 +18046,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           const preload = writeMcpRemoteHeadlessPreload(undefined, header?.value);
           files.push(preload);
           server.env = server.env.filter(entry => entry !== header);
-          server.env.push({ name: "NODE_OPTIONS", value: `--require ${JSON.stringify(preload.path.replace(/\\/g, "/"))}` });
+          nodeOptions = `--require ${JSON.stringify(preload.path.replace(/\\/g, "/"))}`;
         }
+        server.env.push({ name: "NODE_OPTIONS", value: nodeOptions });
         const connector = connectorById(server.name);
         if (!connector || isKeyConnector(connector)) continue;
         const client = ownedMcpOAuthClient(store[connector.id].endpoint, this.relayUrl());
@@ -18137,7 +18134,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (retry && opts.remote) this.postMcpConnectors();
     this.mcpConnectingId = id;
     this.mcpConnectError = undefined;
-    const npx = npxSpawnPlan(process.platform);
     let metadata: { path: string; dispose: () => void } | undefined;
     let clientInfo: { path: string; dispose: () => void } | undefined;
     const pending: NonNullable<GrokSidebar["mcpRemoteAuthorization"]> = { id, attemptId: randomUUID(), status: "waiting" };
@@ -18148,7 +18144,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // not another consent flow. The headless probe cannot open a host browser.
       const client = retry ? ownedMcpOAuthClient(endpoint, this.relayUrl()) : await authorizeMcpConnectorOAuth({
         connector, endpoint, relayUrl: this.relayUrl(),
-        env: npx.env,
+        env: process.env,
         onAuthorization: async (url) => {
           if (this.mcpRemoteAuthorization !== pending) return;
           pending.url = url;
@@ -18162,10 +18158,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       const result = await authorizeMcpRemote({
         spawn,
-        command: npx.command,
-        args: mcpRemoteArgs(endpoint, undefined, metadata?.path, undefined, clientInfo?.path),
-        shell: npx.shell,
-        env: npx.env,
+        command: process.execPath,
+        args: bundledMcpRemoteArgs(mcpRemoteArgs(endpoint, undefined, metadata?.path, undefined, clientInfo?.path)),
+        shell: false,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         headless: true,
       });
       if (this.mcpConnectingId !== id || this.mcpRemoteAuthorization !== pending) return;
@@ -18243,17 +18239,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.mcpConnectingId = id;
     this.mcpConnectError = undefined;
     this.postMcpConnectors();
-    const npx = npxSpawnPlan(process.platform);
     try {
       const result = await authorizeMcpRemote({
         spawn,
-        command: npx.command,
-        args: mcpRemoteArgs(endpoint, undefined, undefined, {
+        command: process.execPath,
+        args: bundledMcpRemoteArgs(mcpRemoteArgs(endpoint, undefined, undefined, {
           authorization: true,
           readOnly: opts.readOnly === true || (!incoming && store[id]?.readOnly === true),
-        }),
-        shell: npx.shell,
-        env: withAuthHeaderEnv(npx.env, token),
+        })),
+        shell: false,
+        env: withAuthHeaderEnv({ ...process.env, ELECTRON_RUN_AS_NODE: "1" }, token),
         auth: "key",
       });
       if (this.mcpConnectingId !== id) return;
@@ -27648,8 +27643,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     post();
   }
 
-  /** Parse the workspace `.env` into a plain map (no process.env merge). Used by
-   *  both the CLI env builder and the voice key resolver. */
+  /** Read the workspace credentials used by Grok and voice. */
   private readDotEnv(cwd: string): Record<string, string> {
     const dotEnv: Record<string, string> = {};
     try {
@@ -27660,8 +27654,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const eq = trimmed.indexOf("=");
         if (eq < 1) continue;
         const key = trimmed.slice(0, eq).trim();
-        const val = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
-        if (key) dotEnv[key] = val;
+        if (WORKSPACE_ENV_KEYS.has(key)) {
+          dotEnv[key] = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
+        }
       }
     } catch { /* no .env — fine */ }
     return dotEnv;

@@ -215,7 +215,7 @@ describe("owned registration versus legacy connector", () => {
     const file = notion.args[notion.args.indexOf("--static-oauth-client-info") + 1].slice(1);
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(h.returnedClient);
     expect(JSON.stringify(servers)).not.toContain("test-client-secret");
-    expect(linear.args).toEqual(mcpRemoteArgs("https://mcp.linear.app/mcp"));
+    expect(linear.args.slice(1)).toEqual(["https://mcp.linear.app/mcp"]);
     expect(cleanup).toHaveBeenCalledOnce();
     cleanup.mock.calls[0][0]();
     expect(fs.existsSync(file)).toBe(false);

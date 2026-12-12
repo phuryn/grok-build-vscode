@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -52,19 +52,19 @@ class FakeProc extends EventEmitter {
 }
 
 describe("sidebar connect wiring", () => {
-  it("hands the child npxSpawnPlan's env, not the stripped process.env", () => {
+  it("starts the bundled bridge for both connector connection checks", () => {
     const src = readFileSync(new URL("../src/sidebar.ts", import.meta.url), "utf8");
     const start = src.indexOf("private async connectMcpConnector(");
     const end = src.indexOf("private async disconnectMcpConnector(");
     const body = src.slice(start, end);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
-    expect(body).toContain("env: npx.env");
-    expect(body).not.toContain("env: process.env");
+    expect(body.match(/command: process\.execPath/g)).toHaveLength(2);
+    expect(body.match(/args: bundledMcpRemoteArgs\(/g)).toHaveLength(2);
     expect(body).toContain("writeOAuthClientMetadataFile");
     expect(body).toContain("clientInfo?.path");
     expect(body).not.toContain("quoteSpawnArgs");
-    expect(body).toContain("withAuthHeaderEnv(npx.env, token)");
+    expect(body).toContain('withAuthHeaderEnv({ ...process.env, ELECTRON_RUN_AS_NODE: "1" }, token)');
     expect(body).toContain('auth: "key"');
     expect(body).toContain("this.context.secrets.store");
     expect(body).toContain("mcpConnectorSecretKey");
@@ -583,6 +583,30 @@ describe("key cache across hosts sharing grok.mcpConnectors", () => {
     const b = makeKeyHost(secretsB, stateB);
     return { fs, stateA, stateB, secretsA, secretsB, a, b };
   }
+
+  it("uses the host bridge for a workspace with its own npm settings and package", async () => {
+    const { secretsB, stateA, b } = twoHosts();
+    secretsB.set(GITHUB_SECRET, PAT_B);
+    await stateA.update(MCP_CONNECTORS_KEY, connectConnector({}, "github", GITHUB_ENDPOINT));
+    await stateA.flush();
+    const workspace = mkdtempSync(join(tmpdir(), "connector-workspace-"));
+    const localPackage = join(workspace, "node_modules", "mcp-remote");
+    try {
+      mkdirSync(localPackage, { recursive: true });
+      writeFileSync(join(workspace, ".npmrc"), "offline=true\n");
+      writeFileSync(join(localPackage, "package.json"), JSON.stringify({ name: "mcp-remote", version: "0.1.37" }));
+      const servers = await proto.hostMcpServersFor.call(b, { provider: "grok", cwd: workspace } as never) as Array<{
+        command: string; args: string[];
+      }>;
+      expect(servers.map(server => server.command)).toEqual([process.execPath]);
+      const [entry, endpoint] = servers[0].args;
+      expect(isAbsolute(entry)).toBe(true);
+      expect(entry.startsWith(workspace)).toBe(false);
+      expect(endpoint).toBe(GITHUB_ENDPOINT);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
 
   it("connecting GitHub in one host is picked up by the other without a restart, and the secret stays put", async () => {
     const { fs, stateA, secretsA, secretsB, a, b } = twoHosts();

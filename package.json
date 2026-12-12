@@ -660,7 +660,7 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p . && npm run compile:muse-adapter",
+    "compile": "tsc -p . && npm run compile:muse-adapter && node scripts/stage-mcp-remote.cjs",
     "compile:muse-adapter": "tsc -p tsconfig.muse-adapter.json",
     "watch": "tsc -p . -w",
     "test": "vitest run",
@@ -712,6 +712,7 @@
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8",
     "happy-dom": "^20.9.0",
+    "mcp-remote": "0.1.37",
     "playwright": "^1.49.1",
     "typescript": "^5.4.0",
     "vitest": "^1.6.0"

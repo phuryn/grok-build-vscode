@@ -83,6 +83,11 @@ files:
   - "!node_modules/@agentclientprotocol/claude-agent-acp/node_modules/**"
   - "!out/**/*.map"
   - "!**/*.{ts,tsx,md}"
+  - "!out/mcp-remote-runtime/**"
+
+extraResources:
+  - from: out/mcp-remote-runtime
+    to: mcp-remote-runtime
 
 asar: true
 

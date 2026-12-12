@@ -13,6 +13,8 @@
  * are the same collision, just under a prefix.
  */
 
+import * as path from "node:path";
+
 export const MCP_CONNECTORS_KEY = "grok.mcpConnectors";
 
 export const CONNECTOR_UNAVAILABLE_MESSAGE =
@@ -58,6 +60,15 @@ export const CONNECTOR_UNAVAILABLE_MESSAGE =
  * did not.
  */
 export const MCP_REMOTE_PACKAGE = "mcp-remote@0.1.37";
+
+/** Replace the npm prefix with the bridge's installed entry point. */
+export function bundledMcpRemoteArgs(npxArgs: readonly string[]): string[] {
+  const root = path.dirname(__dirname);
+  const runtime = path.basename(root) === "app.asar"
+    ? path.join(path.dirname(root), "mcp-remote-runtime")
+    : path.join(root, "out", "mcp-remote-runtime");
+  return [path.join(runtime, "node_modules", "mcp-remote", "dist", "proxy.js"), ...npxArgs.slice(2)];
+}
 
 /**
  * The version segment `mcp-remote@0.1.37` actually writes under `~/.mcp-auth`.
@@ -112,18 +123,15 @@ export const MCP_CONNECTOR_SECRET_KEY_PREFIX = "grok.mcpConnector.";
 export const MAX_CONNECTOR_KEY_CHARS = 8192;
 
 /**
- * Ceiling on the part WE control: npx resolving the package, the proxy booting,
- * and the authorization link appearing. Not a spinner.
+ * Startup budget for the proxy and the authorization link.
  */
 export const MCP_REMOTE_CONNECT_TIMEOUT_MS = 180_000;
 
 /**
  * Ceiling once the link exists, replacing the one above. From that moment the
  * clock belongs to a person reading a consent screen -- on a phone, on their
- * own time, often signing in to the vendor first. Three minutes measured from
- * `npx` is not that budget: Airtable's flow alone (sign in, choose a base,
- * approve) routinely outruns it, and when it does we kill the proxy out from
- * under a sign-in the user is still being told to finish.
+ * own time, often signing in to the vendor first. Airtable's flow (sign in, choose a base,
+ * approve) can take longer than the proxy startup budget.
  */
 export const MCP_REMOTE_AUTHORIZATION_TIMEOUT_MS = 900_000;
 

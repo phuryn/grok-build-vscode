@@ -28,7 +28,7 @@
  * already packages on every push and PR.
  */
 import { execSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,6 +65,18 @@ const builtins = new Set(builtinModules);
 // and recursively resolve their ESM imports against the actual packed files.
 const problems = checkEsmPackageGraph(root, packed, ["out/muse-adapter/main.mjs"]);
 if (!packedSet.has("out/agent-mcp.js")) problems.push("Missing AFK Pilot MCP stdio entry (out/agent-mcp.js)");
+const connectorRuntime = "out/mcp-remote-runtime/";
+const connectorEntry = `${connectorRuntime}node_modules/mcp-remote/dist/proxy.js`;
+if (!packedSet.has(connectorEntry)) {
+  problems.push(`Missing connector bridge (${connectorEntry})`);
+}
+if (existsSync(path.join(root, connectorRuntime))) {
+  for (const entry of readdirSync(path.join(root, connectorRuntime), { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = path.relative(root, path.join(entry.parentPath, entry.name)).replace(/\\/g, "/");
+    if (!packedSet.has(file)) problems.push(`${file}: connector runtime file is NOT packed`);
+  }
+}
 
 // Production install of @agentclientprotocol/codex-acp also pulls its
 // declared tree, including optional @openai/codex platform binaries.
@@ -104,11 +116,11 @@ for (const file of packed) {
   }
 }
 
-for (const file of packed) {
+const compiledSources = packed.filter(file =>
+  file.startsWith("out/") && !file.startsWith(connectorRuntime) && file.endsWith(".js"));
+for (const file of compiledSources) {
   // Only our own compiled output. Dependency internals are the dependency's
   // problem, and node_modules is large enough to make scanning it wasteful.
-  if (!file.startsWith("out/") || !file.endsWith(".js")) continue;
-
   const abs = path.join(root, file);
   if (!existsSync(abs)) {
     problems.push(`${file}\n    listed for packaging but missing on disk — stale build?`);
@@ -146,7 +158,7 @@ for (const file of packed) {
   }
 }
 
-const scanned = packed.filter((f) => f.startsWith("out/") && f.endsWith(".js")).length;
+const scanned = compiledSources.length;
 
 if (problems.length) {
   console.error(`\n✗ vsix would ship code that cannot load (${problems.length} unresolved):\n`);
