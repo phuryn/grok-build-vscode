@@ -4,7 +4,7 @@
 
 ### Added
 
-- **The desktop app offers the projects you worked in this week.** **Recent projects to add** in the rail lists the Git projects from the last seven days of chats with the agents you've connected (Claude Code, Codex, Grok, and for Antigravity, chats started in AFK Pilot) that aren't in your rail yet, and you pick the ones to add. When a project you skipped sees new work, **New work in N projects** offers it again. X closes the review and keeps the offer (so does Escape in the review dialog); **Add** skips the projects you leave unticked and **Not now** skips them all, until they see new work. **Add project → From recent work** lists every recent project outside your rail, skipped ones included. Nothing is added unless you choose it, and the list stays on your computer; a linked phone or browser can open a project once you add it.
+- **The desktop app offers the projects you worked in this week.** **Recent projects to add** in the rail lists the Git projects you chatted in over the last seven days that aren't in your rail yet (from Grok's history, from Claude Code and Codex once they're connected, and from Antigravity chats started in AFK Pilot), and you pick the ones to add. When a project you skipped sees new work, **New work in N projects** offers it again. X closes the review and keeps the offer (so does Escape in the review dialog); **Add** skips the projects you leave unticked and **Not now** skips them all, until they see new work. **Add project → From recent work** lists every recent project outside your rail, skipped ones included. Nothing is added unless you choose it, and the list stays on your computer; a linked phone or browser can open a project once you add it.
 
 ### Changed
 
