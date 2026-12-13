@@ -387,6 +387,34 @@ webview's mirror of the type list ([media/webview-helpers.js](../media/webview-h
 in sync and that `chat.js` handles every host type — closing the "post one shape, handle another"
 gap the untyped `any` direction used to leave open around restore, pagination, and media.
 
+### Desktop recent project import
+
+`scanProjectImport` reads bounded heads of active Claude Code, Codex and Grok
+transcripts and uses desktop session metadata for Antigravity conversations
+created and prompted through the host. It checks the last seven days of file
+activity, groups exact checkout roots with their main repository and counts
+linked worktree chats when the rail can associate the checkout with that
+repository. Temporary folders, missing folders, subfolders, automated sessions
+and sessions without a real prompt are excluded. Candidates rank by active
+days, then chats, then last activity. Grok `--prompt-file` runs can carry the
+same markers as interactive runs.
+
+`ProjectImportOffers` starts the scan after the desktop chat is ready and
+refreshes the cache every three minutes. The separate `projectImportOffer`
+message goes to the local chat webview after it opts in on `ready`. The remote policy denies delivery on
+both the live and reconnect paths. Opening an offer freezes its rows for
+review. The add and dismiss actions use IDs issued for that review. The host
+rechecks the chosen roots and registers them through `addProjectFolder`
+without switching the current conversation.
+
+The desktop config key `grok.desktop.projectImport` stores whether the first
+offer was decided and the decision times for projects shown or removed.
+Subsequent offers count only activity newer than the project's last decision.
+Decisions older than the scan window are pruned on write. The offer currently
+has a host contract. The first-launch seed still runs through
+`ensureWorkspaceRoot`, and the renderer continues to use the first-chat setup
+flow below.
+
 ### First-chat setup
 
 `initialState.chatSetup` advertises the card while the computer has no

@@ -45,6 +45,11 @@ import { isManagedWorktreeId } from "../managed-worktrees";
 const MAX_ROUTINE_PROMPT_CHARS = ROUTINE_PROMPT_MAX * 4;
 
 const TYPE_SET = new Set<string>(WEBVIEW_MESSAGE_TYPES);
+const PROJECT_IMPORT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function isProjectImportId(value: unknown): value is string {
+  return typeof value === "string" && PROJECT_IMPORT_ID.test(value);
+}
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -82,10 +87,10 @@ function opt<T>(v: unknown, pred: (x: unknown) => x is T): boolean {
  */
 export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
   if (!isObject(raw)) return null;
-  const type = raw.type;
-  if (!isString(type) || !TYPE_SET.has(type)) return null;
+  if (!isString(raw.type) || !TYPE_SET.has(raw.type)) return null;
+  const type = raw.type as WebviewMsg["type"];
 
-  switch (type as WebviewMsg["type"]) {
+  switch (type) {
     case "railInteraction":
       return parseRailInteraction(raw);
     case "chatSetupActivity":
@@ -100,6 +105,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       return Object.keys(raw).length === 1 ? { type: "cloudHostUpdate" } : null;
     case "ready":
       if (!opt(raw.tabToken, isString)) return null;
+      if (raw.projectImport !== undefined && raw.projectImport !== true) return null;
       break;
     case "remotePreferences":
       if (!isNumber(raw.fontScale) || !isBoolean(raw.readRepliesAloud) || !isBoolean(raw.usesTouch)) {
@@ -118,6 +124,13 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "addProjectFolder":
       if (!opt(raw.openSession, isBoolean)) return null;
       break;
+    case "openProjectImport":
+    case "dismissProjectImport":
+      return isProjectImportId(raw.offerId) && Object.keys(raw).length === 2 ? { type, offerId: raw.offerId } : null;
+    case "addImportedProjects":
+      return isProjectImportId(raw.offerId) && Array.isArray(raw.projectIds) && raw.projectIds.length
+        && raw.projectIds.every(isProjectImportId) && Object.keys(raw).length === 3
+        ? { type, offerId: raw.offerId, projectIds: raw.projectIds } : null;
     case "newSession":
     case "cancel":
     case "pickModel":

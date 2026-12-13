@@ -629,6 +629,15 @@ export type HostMsg =
   | { type: "appPurpose"; value: "knowledge" | "coding" }
   /** Device-wide dismissal. The submitting remote alone can receive its browser-local detail change. */
   | { type: "chatSetupComplete"; expandDiffCard?: boolean }
+  | {
+      type: "projectImportOffer";
+      offer: null | {
+        id: string;
+        mode: "first" | "later";
+        reviewing: boolean;
+        projects: (import("./project-import").ProjectImportCandidate & { id: string })[];
+      };
+    }
   | { type: "worktreesEnabled"; value: boolean }
   | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[];
       error?: string; workspaceTrust?: "available" | "copied" | "failed" }
@@ -1228,7 +1237,7 @@ export type ChatSetupActivity = "shown" | "send_held";
 export type WebviewMsg =
   | { type: "setContextWindow"; sessionId: string; modelId: string; generation: number; size: number }
   | { type: "cloudHostUpdate" }
-  | { type: "ready"; tabToken?: string }
+  | { type: "ready"; tabToken?: string; projectImport?: true }
   // Browser-owned remote preferences reported for session_start telemetry.
   | { type: "remotePreferences"; fontScale: number; readRepliesAloud: boolean; summarizeRepliesAloud?: boolean; usesTouch: boolean }
   | { type: "send"; text: string; chips?: FileChip[]; bare?: boolean; queuedSendId?: string; submissionId?: string }
@@ -1269,6 +1278,9 @@ export type WebviewMsg =
   | { type: "exportExpr"; action: string; kind: string; current?: string; svg?: string; png?: string; svgDark?: string; svgLight?: string }
   | { type: "setEffort"; level: string }
   | { type: "addProjectFolder"; openSession?: boolean }
+  | { type: "openProjectImport"; offerId: string }
+  | { type: "addImportedProjects"; offerId: string; projectIds: string[] }
+  | { type: "dismissProjectImport"; offerId: string }
   /** Add a folder this host offered (the Add-to-Projects prompt, Recent's
    *  "Add to Projects") to the host's project list, from any view. */
   | { type: "addToProjects"; cwd: string }
@@ -1740,6 +1752,7 @@ export type WebviewMsg =
 const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   managedWorktreeSettings: true,
   chatSetupComplete: true,
+  projectImportOffer: true,
   worktreesEnabled: true,
   remoteManagedWorktreeList: true,
   desktopWorktreeState: true,
@@ -1779,6 +1792,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   setShowThinking: true, setAppPurpose: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setPinLiveWorkflows: true, setExpandDiffCard: true, setShowTurnDuration: true,
   completeChatSetup: true,
   chatSetupActivity: true,
+  openProjectImport: true, addImportedProjects: true, dismissProjectImport: true,
   railInteraction: true,
   setSoundNotifications: true, setProcessingSound: true, setInputNeededSound: true, setDeskAlerts: true, setReadRepliesAloud: true, setSummarizeRepliesAloud: true, setVoiceSendPhrase: true, setVoiceKeyterms: true, setTelemetryEnabled: true, setThumbsFeedback: true, setDesktopTray: true, summarizeSpeech: true, requestImageFull: true, requestImageOriginal: true, composerFocus: true,
   dropFile: true, permissionAnswer: true, exitPlanAnswer: true, questionAnswer: true,

@@ -481,6 +481,9 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // could neither see nor answer that dialog, so it would hang a phone on a
   // control that never resolves.
   addProjectFolder: "host-local",
+  openProjectImport: "host-local",
+  addImportedProjects: "host-local",
+  dismissProjectImport: "host-local",
   // Same reasoning, and one more: closing a folder ends every conversation
   // in it and kills their agents. A remote must never be able to do that to
   // the machine it is borrowing.
@@ -714,6 +717,9 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   turnFileOpenDiff: false,
   exportExpr: false,
   addProjectFolder: false,
+  openProjectImport: false,
+  addImportedProjects: false,
+  dismissProjectImport: false,
   removeProjectFolder: false,
   openGlobalConfig: false,
   openProviderConfig: false,
@@ -1083,6 +1089,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   showThinking: "mirror",
   appPurpose: "mirror",
   chatSetupComplete: "mirror",
+  projectImportOffer: "host-local",
   worktreesEnabled: "mirror",
   managedWorktreeSettings: "host-local",
   remoteManagedWorktreeList: "mirror",
@@ -1268,6 +1275,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   showThinking: "none",
   appPurpose: "none",
   chatSetupComplete: "none",
+  projectImportOffer: "none",
   worktreesEnabled: "none",
   managedWorktreeSettings: "none",
   remoteManagedWorktreeList: "scope",
@@ -1460,6 +1468,7 @@ export function mayDeliverRemoteHostMsg(
   scopeCwd: string | undefined,
   sameCwd: (a: string, b: string) => boolean,
 ): boolean {
+  if (msg.type === "projectImportOffer") return false;
   if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings") return false;
   if (msg.type === "desktopWorktreeState" && (msg.state === "files"
     || (msg.state === "options" && !msg.remoteOptions))) return false;

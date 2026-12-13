@@ -612,6 +612,11 @@ posted.
   first empty results and the lifetime of Recent-only processes)
   and `session-open-click-wins.test.ts` (a click waits behind another view's load
   instead of being refused).
+- **Desktop recent project import** uses `project-import.test.ts` for provider
+  markers, file activity, folder eligibility, worktree grouping and ranking.
+  `project-import-offer.test.ts` covers the deferred scan, cached review,
+  add and dismiss decisions, root verification and remote message policy.
+  `project-discovery.test.ts` covers the one-time desktop seed.
 - **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,
   recency ordering, filtering, touch focus, keyboard project routing, old-host data
   and the advertised add options on each surface.

@@ -1,0 +1,198 @@
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
+import { ProjectImportOffers } from "../src/project-import-offer";
+import type { ProjectImportDecisions, ProjectImportScan } from "../src/project-import";
+import type { HostMsg } from "../src/protocol";
+import { allowFromRemote, INBOUND_DISPOSITION, OUTBOUND_DISPOSITION, transformHostMsgForRemote, type MediaInlineDeps } from "../src/remote-policy";
+import { filterAuthorizedOutbound } from "../src/remote-uplink";
+import { normalizeRepoPath } from "../src/sessions";
+import { GrokSidebar } from "../src/sidebar";
+import { pathsEqual } from "../src/worktree";
+
+type Message = Extract<HostMsg, { type: "projectImportOffer" }>;
+const NOW = new Date(2026, 5, 10, 12).getTime();
+const alpha = path.resolve("fixture-projects", "alpha");
+const beta = path.resolve("fixture-projects", "beta");
+const gamma = path.resolve("fixture-projects", "gamma");
+const activity = (project: string, last = NOW - 2_000): ProjectImportScan["activity"][number] =>
+  ({ cwd: project, project, last, provider: "claude" });
+
+function harness(initialActivity = [activity(alpha), activity(beta)]) {
+  const state = {
+    result: { activity: initialActivity, excluded: {} },
+    decisions: { firstRunDecided: false, decidedAt: {} } as ProjectImportDecisions,
+  };
+  const open: string[] = [];
+  const messages: Message[] = [];
+  const scan = vi.fn(async () => state.result);
+  const verifyRoot = vi.fn(async (_cwd: string) => true);
+  const addFolder = vi.fn(async (cwd: string) => { open.push(cwd); });
+  const controller = new ProjectImportOffers({
+    now: Date.now, scan,
+    openFolders: () => open,
+    readDecisions: () => state.decisions,
+    writeDecisions: async (value) => { state.decisions = value; },
+    post: (msg) => { messages.push(structuredClone(msg)); },
+    verifyRoot, addFolder,
+    reportError: vi.fn(),
+  });
+  return { controller, open, state, scan, verifyRoot, addFolder, messages, current: () => messages.at(-1)?.offer };
+}
+
+describe("desktop project import offers", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("defers the first scan, reuses the cache on view reload, and stops its timer on disposal", async () => {
+    const h = harness();
+    h.controller.viewReady(false);
+    expect(h.scan).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.scan).toHaveBeenCalledTimes(1);
+    expect(h.messages).toEqual([]);
+    h.controller.viewReady(true);
+    const first = h.current()!;
+    expect(first).toMatchObject({ mode: "first", reviewing: false });
+    h.controller.viewReady(true);
+    expect(h.scan).toHaveBeenCalledTimes(1);
+    expect(h.current()?.id).not.toBe(first.id);
+    await h.controller.handle({ type: "openProjectImport", offerId: first.id });
+    expect(h.current()?.reviewing).toBe(false);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.scan).toHaveBeenCalledTimes(2);
+    h.controller.dispose();
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.scan).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires a reviewed offer and uses its snapshot across a background refresh", async () => {
+    const h = harness();
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const first = h.current()!;
+    const checked = first.projects[0];
+    const add = { type: "addImportedProjects", offerId: first.id, projectIds: [checked.id] } as const;
+    await h.controller.handle({ ...add, projectIds: [...add.projectIds] });
+    expect(h.addFolder).not.toHaveBeenCalled();
+    await h.controller.handle({ type: "openProjectImport", offerId: first.id });
+    expect(h.current()?.reviewing).toBe(true);
+    await h.controller.handle({ ...add, projectIds: ["not-issued"] });
+    expect(h.addFolder).not.toHaveBeenCalled();
+    h.state.result = { activity: [...h.state.result.activity, activity(gamma)], excluded: {} };
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.current()?.id).toBe(first.id);
+    await h.controller.handle({ ...add, projectIds: [checked.id, checked.id] });
+    expect(h.verifyRoot).toHaveBeenCalledOnce();
+    expect(h.addFolder).toHaveBeenCalledOnce();
+    expect(h.addFolder).toHaveBeenCalledWith(checked.path);
+    expect(h.state.decisions.firstRunDecided).toBe(true);
+    expect(Object.keys(h.state.decisions.decidedAt).sort()).toEqual([alpha, beta].map((cwd) => normalizeRepoPath(cwd)).sort());
+    expect(h.current()).toMatchObject({ mode: "later", projects: [expect.objectContaining({ path: gamma })] });
+    await h.controller.handle({ ...add, projectIds: [checked.id] });
+    expect(h.addFolder).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it("records dismissals and removals and offers only activity after the decision", async () => {
+    const h = harness();
+    h.open.push(beta);
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const first = h.current()!;
+    expect(first.projects.map(({ path }) => path)).toEqual([alpha]);
+    await h.controller.handle({ type: "openProjectImport", offerId: first.id });
+    await h.controller.handle({ type: "dismissProjectImport", offerId: first.id });
+    expect(h.addFolder).not.toHaveBeenCalled();
+    expect(h.current()).toBeNull();
+    h.open.pop();
+    await h.controller.removed(beta);
+    expect(h.current()).toBeNull();
+    h.state.result.activity.push(activity(beta, NOW + 2_000));
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.current()).toMatchObject({ mode: "later", projects: [expect.objectContaining({ chats: 1, path: beta })] });
+    h.controller.dispose();
+  });
+
+  it("skips a root that failed verification and a folder added while the card was open", async () => {
+    const h = harness();
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const first = h.current()!;
+    await h.controller.handle({ type: "openProjectImport", offerId: first.id });
+    h.open.push(beta);
+    h.verifyRoot.mockImplementation(async (cwd) => cwd !== alpha);
+    await h.controller.handle({ type: "addImportedProjects", offerId: first.id,
+      projectIds: first.projects.map(({ id }) => id) });
+    expect(h.verifyRoot).toHaveBeenCalledWith(alpha);
+    expect(h.addFolder).not.toHaveBeenCalled();
+    expect(h.current()).toBeNull();
+    h.controller.dispose();
+  });
+});
+
+it("routes imported folder adds through the desktop catalog path without switching sessions", async () => {
+  const sidebar = Object.create(GrokSidebar.prototype);
+  sidebar.authEpoch = 0;
+  sidebar.openWorkspaceFolders = () => [alpha];
+  sidebar.host = { canSwitchWorkspaceFolder: true, addWorkspaceFolder: vi.fn(() => true) };
+  sidebar.postRepoCatalog = vi.fn();
+  sidebar.switchLocalWorkspaceFolder = vi.fn();
+  sidebar.startSession = vi.fn();
+  await sidebar.addProjectFolder(beta, () => false);
+  expect(sidebar.host.addWorkspaceFolder).toHaveBeenCalledWith(beta, false);
+  expect(sidebar.authEpoch).toBe(1);
+  expect(sidebar.postRepoCatalog).toHaveBeenCalledOnce();
+  expect(sidebar.switchLocalWorkspaceFolder).not.toHaveBeenCalled();
+  expect(sidebar.startSession).not.toHaveBeenCalled();
+});
+
+it("gates project import at the desktop host and refuses remote and side-chat input", async () => {
+  const sidebar = Object.create(GrokSidebar.prototype);
+  sidebar.host = { canSwitchWorkspaceFolder: false };
+  expect(sidebar.projectImportController()).toBeUndefined();
+  sidebar.projectImport = { handle: vi.fn() };
+  const request = { type: "dismissProjectImport", offerId: "unused" };
+  await sidebar.onAdmittedMessage(request, "remote", "client");
+  await sidebar.onAdmittedMessage(request, "local", undefined, {});
+  expect(sidebar.projectImport.handle).not.toHaveBeenCalled();
+  await sidebar.onAdmittedMessage(request, "local");
+  expect(sidebar.projectImport.handle).toHaveBeenCalledWith(request);
+});
+
+it("validates import actions and drops them at every remote tier", () => {
+  const offerId = "f1b3daab-70d4-48b2-b935-6a1e2b00e2f1";
+  const projectIds = ["07202bb7-b42d-4ed8-b577-7a2c854df99d"];
+  const messages = [
+    { type: "openProjectImport", offerId },
+    { type: "addImportedProjects", offerId, projectIds },
+    { type: "dismissProjectImport", offerId },
+  ] as const;
+  for (const msg of messages) {
+    expect(parseWebviewMsg(msg)).toEqual(msg);
+    expect(parseWebviewMsg({ ...msg, cwd: alpha })).toBeNull();
+    expect(parseWebviewMsg({ ...msg, offerId: alpha })).toBeNull();
+    expect(INBOUND_DISPOSITION[msg.type]).toBe("host-local");
+    for (const tier of ["read-only", "propose", "full"] as const) {
+      expect(allowFromRemote(msg.type, tier)).toBe(false);
+      expect(allowFromRemote(msg.type, tier, { isCloud: true })).toBe(false);
+    }
+  }
+  expect(parseWebviewMsg({ type: "addImportedProjects", offerId, projectIds: [alpha] })).toBeNull();
+  expect(parseWebviewMsg({ type: "addImportedProjects", offerId, projectIds: [] })).toBeNull();
+});
+
+it("keeps the offer off live relay and reconnect delivery even if the folder is authorized", () => {
+  const frame: Message = { type: "projectImportOffer", offer: {
+    id: "offer", mode: "first", reviewing: false, projects: [
+      { id: "choice", path: alpha, name: "Alpha", chats: 2, days: 1, last: NOW, byProvider: { claude: 2 } },
+    ],
+  } };
+  expect(OUTBOUND_DISPOSITION[frame.type]).toBe("host-local");
+  expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
+  expect(filterAuthorizedOutbound([frame], [alpha], alpha, pathsEqual)).toEqual([]);
+  expect(filterAuthorizedOutbound([{ type: "historyBatch", messages: [frame] }], [alpha], alpha, pathsEqual)).toEqual([]);
+});

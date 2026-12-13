@@ -1,5 +1,9 @@
 import { decideDefaultModeCohort } from "./default-mode-cohort";
 import { CHAT_SETUP_KEY, chatSetupChanges, claimChatSetup, isChatSetupAnswer, type ChatSetupAnswer } from "./chat-setup";
+import {
+  PROJECT_IMPORT_CONFIG_KEY, projectImportFs, projectImportHomes, scanProjectImport, verifyProjectImportRoot,
+} from "./project-import";
+import { ProjectImportOffers } from "./project-import-offer";
 import { autoCompactNotice, DEFAULT_AUTO_COMPACT_AT, isAutoCompactPreset, type AutoCompactSettings, type ReportedAutoCompaction } from "./auto-compact";
 import { workspaceGrokHome } from "./workspace-grok-home";
 import { webviewHtmlText, webviewLang, webviewStringsScript, webviewText } from "./webview-l10n";
@@ -1542,6 +1546,7 @@ export class GrokSidebar {
 
   private readonly defaultModeCohort: import("./default-mode-cohort").DefaultModeCohort;
   private chatSetupInFlight?: Promise<void>;
+  private projectImport?: ProjectImportOffers;
   private readonly starPromptRecord: StarPromptRecord;
   private starPromptTimer?: ReturnType<typeof setTimeout>;
   private starPrompt?: {
@@ -3983,6 +3988,7 @@ export class GrokSidebar {
     this.cancelStarPrompt();
     this.stopSplitSidebarVoice();
     this.view = view;
+    this.projectImport?.resetView();
     // Assigning html boots a new renderer. The `local` cache entry belonged
     // to the previous JS state and must not suppress the next identical frame.
     this.forgetPostedVoiceConfigured("local");
@@ -4004,7 +4010,8 @@ export class GrokSidebar {
         return;
       }
       const m = raw as WebviewMsg;
-      if (m.type === "starPromptAction" && this.view !== view) return;
+      if (this.view !== view && (m.type === "ready" || m.type === "starPromptAction" || m.type === "openProjectImport"
+        || m.type === "addImportedProjects" || m.type === "dismissProjectImport")) return;
       void this.onMessage(m, "local").catch((e) => {
         const msg = (e as Error)?.message ?? String(e);
         this.host.appendLine(`[webview] ${m.type} failed: ${msg}`);
@@ -9303,6 +9310,19 @@ Only continue if you trust this code.`,
     return refs;
   }
 
+  private sessionWorktreeRefs(overrides: SessionMetaOverrides): WorktreeParentRef[] {
+    const windowRoot = this.host?.openWorktreeWindow ? this.workspaceRoot() : "";
+    const windowCheckout = windowRoot ? this.managedWorktrees?.checkoutAtSync?.(windowRoot) : undefined;
+    return [
+      ...this.metaWorktreeRefs(overrides),
+      ...(this.worktreeCache ?? []).map((wt) => ({ path: wt.path, sourceGitRoot: wt.sourceRepo })),
+      ...[...this.pool]
+        .filter((s) => s.worktree)
+        .map((s) => ({ path: s.worktree!.path, sourceGitRoot: s.worktree!.sourceGitRoot, project: s.worktree!.project })),
+      ...(windowCheckout ? [{ path: windowCheckout.cwd, sourceGitRoot: windowCheckout.sourceRepo, managed: true }] : []),
+    ];
+  }
+
   private sessionCwdsForRepo(repoCwd: string, overrides: SessionMetaOverrides): string[] {
     const cwds: string[] = [];
     const seen = new Set<string>();
@@ -9314,16 +9334,7 @@ Only continue if you trust this code.`,
       cwds.push(p);
     };
     add(repoCwd);
-    const windowRoot = this.host?.openWorktreeWindow ? this.workspaceRoot() : "";
-    const windowCheckout = windowRoot ? this.managedWorktrees?.checkoutAtSync?.(windowRoot) : undefined;
-    const known: WorktreeParentRef[] = [
-      ...this.metaWorktreeRefs(overrides),
-      ...(this.worktreeCache ?? []).map((wt) => ({ path: wt.path, sourceGitRoot: wt.sourceRepo })),
-      ...[...this.pool]
-        .filter((s) => s.worktree)
-        .map((s) => ({ path: s.worktree!.path, sourceGitRoot: s.worktree!.sourceGitRoot, project: s.worktree!.project })),
-      ...(windowCheckout ? [{ path: windowCheckout.cwd, sourceGitRoot: windowCheckout.sourceRepo, managed: true }] : []),
-    ];
+    const known = this.sessionWorktreeRefs(overrides);
     // Nothing to match, so no git root to look up: that is a walk up the
     // folder tree per project, on every authorization check.
     if (!known.length) return cwds;
@@ -9823,6 +9834,7 @@ Only continue if you trust this code.`,
       return;
     }
     this.authEpoch++;
+    this.projectImport?.workspaceChanged();
     if (!activate) {
       this.postRepoCatalog();
       return;
@@ -9841,6 +9853,31 @@ Only continue if you trust this code.`,
     } else if (openSession && pathsEqual(this.selectedRepoCwd ?? "", resolved)) {
       await this.newFocusedSession("local", resolved);
     }
+  }
+
+  private projectImportController(): ProjectImportOffers | undefined {
+    if (!this.host.canSwitchWorkspaceFolder || isCloudEnvironment()) return;
+    if (!this.projectImport) {
+      const config = this.host.getConfiguration("grok.desktop");
+      this.projectImport = new ProjectImportOffers({
+        now: Date.now,
+        scan: () => {
+          const sessionMeta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+          return scanProjectImport({
+            fs: projectImportFs, homes: projectImportHomes(), now: Date.now(), sessionMeta,
+            worktrees: this.sessionWorktreeRefs(sessionMeta),
+          });
+        },
+        openFolders: () => this.openWorkspaceFolders(),
+        readDecisions: () => config.get(PROJECT_IMPORT_CONFIG_KEY),
+        writeDecisions: (value) => config.update(PROJECT_IMPORT_CONFIG_KEY, value, "global"),
+        verifyRoot: (cwd) => verifyProjectImportRoot(cwd, projectImportFs, projectImportHomes().temp),
+        addFolder: (cwd) => this.addProjectFolder(cwd, () => false),
+        post: (message) => this.postLocal(message),
+        reportError: () => this.host.appendLine("[projects] Could not update recent project offers"),
+      });
+    }
+    return this.projectImport;
   }
 
   /* ----------------------------------------------- making a project */
@@ -10694,6 +10731,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Revoke first so a concurrent remote send cannot still route to a doomed
     // session after the folder is gone from the open set.
     this.revokeClosedProjectFolder(target);
+    void this.projectImportController()?.removed(target);
 
     const next = this.host.workspaceRoot();
     if (wasActive && next) {
@@ -12695,6 +12733,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   dispose(): void {
+    this.projectImport?.dispose();
     this.recentHistoryStopped = true;
     clearTimeout(this.recentHistoryTimer);
     this.worktreeWindowWatcher?.close();
@@ -14422,6 +14461,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             provider: session.provider,
             providerCwd: cwd,
             ...(agyHistory ? { agyProgram: agyHistory } : {}),
+            ...(agyHistory && !resumeId ? { agyStartedHere: true } : {}),
             ...(posture ? { musePosture: posture } : {}),
             ...(session.provider === "deepseek" ? { deepseekHarness: session.deepseekHarness ?? "default" } : {}),
             ...this.worktreeBindingMeta(session.worktree),
@@ -15538,6 +15578,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async onAdmittedMessage(msg: WebviewMsg, origin: MsgOrigin, clientId?: string, tab?: EditorChatTab): Promise<void> {
+    if (msg.type === "openProjectImport" || msg.type === "addImportedProjects" || msg.type === "dismissProjectImport") {
+      if (origin === "local" && !tab) await this.projectImport?.handle(msg);
+      return;
+    }
     if (msg.type === "railInteraction") {
       if (!tab && (origin === "remote" || this.host.canSwitchWorkspaceFolder)) {
         this.reportRailInteraction(msg, "chat", clientId);
@@ -15657,6 +15701,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         if (worktreeLaunch) this.postInitialState(worktreeLaunch);
         else this.postInitialState();
+        if (origin === "local" && !tab) this.projectImportController()?.viewReady(msg.projectImport === true);
         if (origin === "local" && this.context?.workspaceState && !worktreeLaunch) this.restorePersistedDraft(this.focused, "local");
         if (origin === "local" && this.desktopMainDraftPending && !this.focused.activeSessionId) {
           this.postDesktopMainDraftScope();

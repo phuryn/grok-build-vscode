@@ -76,6 +76,8 @@ export interface SessionMetaOverride {
   /** Provider-reported cwd for stores that are not laid out under the Grok home. */
   providerCwd?: string;
   agyProgram?: import("./agy-backend").AgyProfile;
+  /** The host created this conversation, as opposed to reopening one from history. */
+  agyStartedHere?: true;
   /** Host-only first-prompt block. Null records a fork whose handoff was consumed. */
   agyForkHandoff?: string | null;
   /** File and first-prompt block owned by a cross-provider continuation. */
