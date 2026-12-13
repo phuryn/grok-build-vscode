@@ -401,19 +401,21 @@ same markers as interactive runs.
 
 `ProjectImportOffers` starts the scan after the desktop chat is ready and
 refreshes the cache every three minutes. The separate `projectImportOffer`
-message goes to the local chat webview after it opts in on `ready`. The remote policy denies delivery on
-both the live and reconnect paths. Opening an offer freezes its rows for
-review. The add and dismiss actions use IDs issued for that review. The host
+message goes to the local chat webview after it opts in on `ready`. The remote
+policy denies delivery on both the live and reconnect paths. Opening an offer
+freezes its rows for review. The add and dismiss actions use IDs issued for that review. The host
 rechecks the chosen roots and registers them through `addProjectFolder`
 without switching the current conversation.
 
 The desktop config key `grok.desktop.projectImport` stores whether the first
 offer was decided and the decision times for projects shown or removed.
 Subsequent offers count only activity newer than the project's last decision.
-Decisions older than the scan window are pruned on write. The offer currently
-has a host contract. The first-launch seed still runs through
-`ensureWorkspaceRoot`, and the renderer continues to use the first-chat setup
-flow below.
+Decisions older than the scan window are pruned on write. On a welcome screen,
+the first offer opens automatically once the first-chat setup card is out of
+the way. Projects lists the offer below the open folders. Opening it from
+the rail presents the review over the current conversation and draft.
+Later offers open from the rail. The first-launch seed runs separately through
+`ensureWorkspaceRoot`.
 
 ### First-chat setup
 

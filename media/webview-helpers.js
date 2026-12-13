@@ -165,6 +165,7 @@
   // directions (and that chat.js actually handles every host type).
   const HOST_MESSAGE_TYPES = [
     "chatSetupComplete",
+    "projectImportOffer",
     "worktreesEnabled",
     "managedWorktreeSettings",
     "remoteManagedWorktreeList",
@@ -188,6 +189,9 @@
   const WEBVIEW_MESSAGE_TYPES = [
     "completeChatSetup",
     "chatSetupActivity",
+    "openProjectImport",
+    "addImportedProjects",
+    "dismissProjectImport",
     "railInteraction",
     "listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust",
     "desktopWorktree",

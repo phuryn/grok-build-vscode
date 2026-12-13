@@ -616,6 +616,10 @@ posted.
   markers, file activity, folder eligibility, worktree grouping and ranking.
   `project-import-offer.test.ts` covers the deferred scan, cached review,
   add and dismiss decisions, root verification and remote message policy.
+  `project-import.dom.test.ts` covers first-chat setup priority, the Projects
+  row, the initial and later checkbox lists, the posted decisions and draft
+  preservation. `node scripts/project-import-screens.mjs` captures the desktop
+  review at two widths and in both themes using synthetic offers.
   `project-discovery.test.ts` covers the one-time desktop seed.
 - **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,
   recency ordering, filtering, touch focus, keyboard project routing, old-host data

@@ -1,0 +1,202 @@
+// Run after npm run compile. Uses the desktop frame with a disposable profile.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import electronExe from "electron";
+import { _electron as electron } from "playwright";
+import { buildQaFixture } from "./qa-fixture.mjs";
+import { hostMsg } from "./desk-stick-to-bottom.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const verification = join(root, ".verification", "project-import");
+const out = join(verification, "screens");
+mkdirSync(out, { recursive: true });
+const fixture = mkdtempSync(join(verification, "desktop-fixture-"));
+const userData = join(fixture, "profile");
+const temp = join(fixture, "tmp");
+mkdirSync(userData);
+mkdirSync(temp);
+const qa = buildQaFixture(join(fixture, "workspace"));
+const config = join(fixture, "overrides.json");
+const cli = join(root, "test", "fixtures", process.platform === "win32" ? "fake-grok-acp.cmd" : "fake-grok-acp.sh");
+writeFileSync(config, JSON.stringify({ "grok.cliPath": cli, "grok.telemetry.enabled": false }));
+writeFileSync(join(userData, "globalState.json"), JSON.stringify({
+  "grok.providerConnections.v2": { grok: true },
+}));
+
+const env = {
+  ...process.env,
+  NODE_ENV: "test",
+  GROK_DESKTOP_TEST_ALLOW_MULTIPLE: "1",
+  GROK_HOME: qa.grokHome,
+  CLAUDE_CONFIG_DIR: join(fixture, "claude"),
+  CODEX_HOME: join(fixture, "codex"),
+  GEMINI_HOME: join(fixture, "gemini"),
+  GIT_CEILING_DIRECTORIES: fixture,
+  TEMP: temp,
+  TMP: temp,
+  TMPDIR: temp,
+};
+delete env.ELECTRON_RUN_AS_NODE;
+
+const app = await electron.launch({
+  executablePath: electronExe,
+  args: [
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    join(root, "out", "desktop", "main.js"),
+    `--workspace=${qa.project}`,
+    `--user-data-dir=${userData}`,
+    `--config-json=${config}`,
+  ],
+  env,
+  timeout: 60_000,
+});
+
+try {
+  const page = await app.firstWindow({ timeout: 60_000 });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const projectsTab = page.locator('[role="tab"][data-view="projects"]');
+  await projectsTab.waitFor();
+  if (await projectsTab.getAttribute("aria-selected") !== "true") await projectsTab.click();
+  await page.locator(".rail-repo-label", { hasText: qa.projectName }).first().waitFor({ timeout: 30_000 });
+  await page.locator("#welcome-version", { hasText: /Connected/ }).waitFor({ state: "attached" });
+  // Let the real scan settle before the rendered fixture takes its place.
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener("message", onOffer);
+      reject(new Error("Timed out waiting for the empty fixture scan"));
+    }, 15_000);
+    function onOffer({ data }) {
+      if (data?.type !== "projectImportOffer") return;
+      window.removeEventListener("message", onOffer);
+      clearTimeout(timer);
+      if (data.offer !== null) reject(new Error("The isolated stores should contain no import candidates"));
+      else resolve();
+    }
+    window.addEventListener("message", onOffer);
+    window.acquireVsCodeApi().postMessage({ type: "ready", projectImport: true });
+  }));
+  const frame = (msg) => hostMsg(page, msg);
+  assert.equal(await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches), true);
+
+  const rows = [
+    ["Atlas Notebook", 25, 5, 1, { claude: 25 }],
+    ["Maple Studio", 3, 3, 2, { claude: 2, codex: 1 }],
+    ["Paper Bridge", 3, 2, 4, { claude: 1, grok: 1, codex: 1 }],
+    ["Lantern Garden", 2, 2, 8, { codex: 2 }],
+    ["Cedar Workshop", 4, 1, 21 * 60, { claude: 4 }],
+    ["Print Lab", 3, 1, 23 * 60, { claude: 3 }],
+    ["Calendar Tools", 1, 1, 28 * 60, { agy: 1 }],
+    ["Trail Notes", 1, 1, 31 * 60, { claude: 1 }],
+    ["Field Guide", 1, 1, 4 * 24 * 60, { grok: 1 }],
+  ].map(([name, chats, days, minutes, byProvider], i) => ({
+    id: `fixture-project-${i}`, name, path: `C:\\Workspaces\\${name}`, chats, days, byProvider,
+    last: Date.now() - minutes * 60_000,
+  }));
+  const laterRows = [rows[5], rows[7]].map((row, i) => ({
+    ...row, chats: 2 - i, byProvider: { claude: 2 - i }, last: Date.now() - (20 + i * 40) * 60_000,
+  }));
+  const postOffer = (offer) => frame({ type: "projectImportOffer", offer });
+  const card = page.locator("#project-import");
+  const row = page.locator("#project-import-row");
+  const add = card.locator(".project-import-add");
+  const checkboxCount = () => card.locator('input:checked').count();
+  const visibleChoices = () => card.locator(".question-option:visible").count();
+  const capture = async (scene) => {
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: join(out, `${scene}.png`), animations: "disabled" });
+    console.log(`Captured ${scene}.png`);
+  };
+  const checkCardLayout = async (overlay) => {
+    const geometry = await card.evaluate((card) => {
+      const rect = card.getBoundingClientRect();
+      const column = document.getElementById("messages").getBoundingClientRect();
+      const primary = card.querySelector(".project-import-add");
+      const button = primary.getBoundingClientRect();
+      const footer = primary.closest(".chat-setup-footer").getBoundingClientRect();
+      return {
+        fits: rect.left >= column.left && rect.right <= column.right + 1
+          && card.scrollWidth <= card.clientWidth + 1,
+        titleVisible: card.querySelector("h2").getBoundingClientRect().top >= column.top,
+        contentVisible: footer.top >= primary.closest(".chat-setup-footer").previousElementSibling.getBoundingClientRect().bottom,
+        primaryVisible: button.bottom <= (card.closest("dialog") ? innerHeight : column.bottom),
+        radius: getComputedStyle(primary).borderRadius,
+        pathsMono: getComputedStyle(card.querySelector("code")).fontFamily.includes("monospace"),
+      };
+    });
+    assert.ok(geometry.fits, "The review fits inside the main column");
+    assert.ok(geometry.titleVisible, "The review title fits in the visible area");
+    assert.ok(geometry.contentVisible, "The review footer leaves the last line visible");
+    assert.ok(geometry.primaryVisible, "The primary action fits in the visible area");
+    assert.equal(geometry.radius, "8px");
+    assert.ok(geometry.pathsMono);
+    assert.equal(await page.locator(".project-import-dialog[open]").count(), overlay ? 1 : 0);
+  };
+
+  for (const width of [1440, 760]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((theme) => {
+        if (document.documentElement.dataset.theme !== theme) window.__toggleDesktopTheme();
+      }, theme);
+      const scene = `${width}x900-${theme}`;
+      await frame({ type: "clearMessages" });
+      await frame({ type: "initialized", info: { provider: "grok" } });
+      await frame({
+        type: "session", sessionId: "fixture-empty", provider: "grok",
+        currentModelId: "grok-build", models: [{ modelId: "grok-build", name: "Grok Build" }],
+      });
+      await frame({ type: "setBusy", value: false });
+      await frame({ type: "chatSetupComplete" });
+      await page.locator("#welcome").waitFor({ state: "visible" });
+      const firstOffer = { id: `first-${scene}`, mode: "first", projects: rows };
+      await postOffer({ ...firstOffer, reviewing: false });
+      await postOffer({ ...firstOffer, reviewing: true });
+      await card.waitFor();
+      assert.equal(await checkboxCount(), 5);
+      assert.equal(await visibleChoices(), 5);
+      assert.equal(await add.innerText(), "Add 5 projects");
+      assert.match(await row.innerText(), /Recent projects to add\s+9/);
+      await checkCardLayout(false);
+      await capture(`first-${scene}`);
+      const more = card.locator(".project-import-more");
+      assert.equal(await more.innerText(), "Show 4 more from this week");
+      await more.click();
+      assert.equal(await visibleChoices(), 9);
+      assert.equal(await checkboxCount(), 5);
+      await checkCardLayout(false);
+      await capture(`first-expanded-${scene}`);
+      await card.getByRole("button", { name: "Not now" }).click();
+
+      await frame({ type: "userMessage", text: "Which garden plants can share a planter?" });
+      await frame({ type: "agentStart" });
+      await frame({ type: "messageChunk", text: "Basil and parsley both prefer moist soil and can share a sunny planter." });
+      await frame({ type: "agentEnd" });
+      const input = page.locator("#input");
+      await input.fill("What about thyme?");
+      const laterOffer = { id: `later-${scene}`, mode: "later", projects: laterRows };
+      await postOffer({ ...laterOffer, reviewing: false });
+      assert.equal((await row.innerText()).trim(), "New work in 2 projects");
+      await capture(`later-row-${scene}`);
+      const chatScroll = await page.locator("#messages").evaluate((messages) => messages.scrollTop);
+      await row.click();
+      await postOffer({ ...laterOffer, reviewing: true });
+      await card.waitFor();
+      assert.equal(await checkboxCount(), 2);
+      await checkCardLayout(true);
+      await capture(`later-${scene}`);
+      await page.keyboard.press("Escape");
+      await card.waitFor({ state: "detached" });
+      assert.equal(await input.inputValue(), "What about thyme?");
+      assert.equal(await page.locator("#messages").evaluate((messages) => messages.scrollTop), chatScroll);
+      assert.equal(await page.getByText("Which garden plants can share a planter?").isVisible(), true);
+      await input.fill("");
+    }
+  }
+  assert.deepEqual(errors, []);
+} finally {
+  await app.close();
+}

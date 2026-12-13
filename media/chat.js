@@ -69,6 +69,10 @@
   let chatSetupCard = null;
   let chatSetupFinished = false;
   const chatSetupReported = new Map(); // session id → whether a send was held in this renderer
+  let projectImportOffer = null;
+  let projectImportRequest = null;
+  let projectImportCard = null;
+  let projectImportDialog = null;
   let sendWait = null;
   const queuedWaits = new Set();
   let agentErrorHandBack = null;
@@ -9270,6 +9274,7 @@
     // No project at all yet while Pinned is showing: Projects still
     // says where they come from. (With nothing showing, the note below does.)
     const noProjects = !repos.length && !archivedRepos.length && !q && state.reposKnown && shownAnything;
+    let showAdd = false;
     if (repos.length || emptyProjects || noProjects) {
       const forcedOpen = !!q;
       const open = forcedOpen || !railGroupIsCollapsed("projects");
@@ -9296,10 +9301,13 @@
         // head. With one project or none the rail is mostly empty space and the
         // header glyph is easy to miss — and on a phone, easy to miss AND hard
         // to hit. Same control, said where there is room to say it.
-        if (canAddProjectFolder() && !q) root.appendChild(railAddProjectWide());
+        showAdd = canAddProjectFolder() && !q;
       }
       shownAnything = true;
     }
+
+    if (!q && projectImportOffer) root.appendChild(projectImportRailRow());
+    if (showAdd) root.appendChild(railAddProjectWide());
 
     // Project archive: put-away + age-quiet projects. Folded by default; search opens it.
     const archived = archivedRepos;
@@ -11860,7 +11868,8 @@
   function renderWelcomeTip(advance) {
     renderCodexUpdateNudge();
     renderE2eNotice();
-    if (renderChatSetupCard()) {
+    const showingSetup = renderChatSetupCard();
+    if (renderProjectImportWelcome(!showingSetup) || showingSetup) {
       $("welcome-tip")?.remove();
       return;
     }
@@ -11877,6 +11886,212 @@
     const stale = $("welcome-tip");
     if (stale && stale.dataset.tip === "moveView") stale.remove();
     renderWelcomeAdviceTip(advance);
+  }
+
+  function projectImportRailRow() {
+    const { mode, projects } = projectImportOffer;
+    const first = mode === "first";
+    const count = projects.length;
+    const label = first ? l10n("Recent projects to add") : count === 1
+      ? l10n("New work in 1 project") : l10n("New work in {0} projects", count);
+    const row = document.createElement("button");
+    row.id = "project-import-row";
+    row.className = "rail-repo-head";
+    row.type = "button";
+    row.setAttribute("aria-controls", "project-import");
+    row.innerHTML = `<span class="rail-twisty" aria-hidden="true">${ICON.download}</span>
+      <span class="rail-repo-name">${escapeHtml(label)}</span>
+      ${first ? `<span class="project-import-count muted">${count}</span>` : ""}`;
+    row.onclick = () => {
+      if (projectImportOffer.reviewing) showProjectImportFromRail();
+      else requestProjectImport(true);
+    };
+    return row;
+  }
+
+  function requestProjectImport(fromRail) {
+    const offerId = projectImportOffer.id;
+    if (projectImportRequest?.offerId === offerId) {
+      projectImportRequest.fromRail ||= fromRail;
+      return;
+    }
+    projectImportRequest = { offerId, fromRail };
+    vscode.postMessage({ type: "openProjectImport", offerId });
+  }
+
+  function projectImportOnWelcome() {
+    const welcome = projectImportCard?.parentElement;
+    return welcome?.id === "welcome" && !projectImportCard.hidden && !welcome.hidden;
+  }
+
+  function renderProjectImportWelcome(available) {
+    if (!projectImportOffer || projectImportDialog || projectImportOffer.mode !== "first") return false;
+    const welcome = $("welcome");
+    const show = available && welcome && !welcome.hidden
+      && !state.busy && !state.busyLocked && !state.startingPhase && !state.startupStatus && !state.replaying
+      && !identityRestoring() && !hasPendingClearNodes() && !firstLiveTranscriptChild()
+      && !document.body.dataset.modalAbove;
+    if (projectImportCard) {
+      projectImportCard.hidden = !show;
+      return !!show;
+    }
+    if (!show) return false;
+    if (!projectImportOffer.reviewing) {
+      requestProjectImport(false);
+      return false;
+    }
+    projectImportCard = buildProjectImportCard(projectImportOffer);
+    welcome.insertBefore(projectImportCard, $("welcome-e2e-notice"));
+    return true;
+  }
+
+  function showProjectImportFromRail() {
+    if (projectImportDialog) return;
+    if (projectImportOnWelcome()) {
+      $("project-import-title").focus();
+      return;
+    }
+    projectImportCard ??= buildProjectImportCard(projectImportOffer);
+    projectImportCard.hidden = false;
+    const dialog = document.createElement("dialog");
+    dialog.className = "project-import-dialog";
+    dialog.setAttribute("aria-labelledby", "project-import-title");
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      decideProjectImport([]);
+    });
+    dialog.appendChild(projectImportCard);
+    document.body.appendChild(dialog);
+    projectImportDialog = dialog;
+    dialog.showModal();
+    markModalAbove(dialog, "project-import");
+    $("project-import-title").focus();
+  }
+
+  function removeProjectImportCard() {
+    projectImportCard?.remove();
+    projectImportCard = null;
+    if (!projectImportDialog) return;
+    projectImportDialog.close();
+    projectImportDialog.remove();
+    unmarkModalAbove(projectImportDialog);
+    projectImportDialog = null;
+  }
+
+  function decideProjectImport(projectIds) {
+    const offerId = projectImportOffer.id;
+    receiveProjectImportOffer(null);
+    if (projectIds.length) vscode.postMessage({ type: "addImportedProjects", offerId, projectIds });
+    else vscode.postMessage({ type: "dismissProjectImport", offerId });
+  }
+
+  function receiveProjectImportOffer(offer) {
+    const fromRail = projectImportRequest?.fromRail;
+    const active = document.activeElement;
+    const restoreRailFocus = !offer && (projectImportDialog || active === $("project-import-row"));
+    const restoreComposerFocus = !offer && projectImportCard?.contains(active);
+    const changed = projectImportOffer?.id !== offer?.id;
+    if (changed) removeProjectImportCard();
+    projectImportOffer = offer;
+    if (offer?.reviewing || projectImportRequest?.offerId !== offer?.id) projectImportRequest = null;
+    if (changed) renderRail();
+    if (offer && fromRail) {
+      if (offer.reviewing) showProjectImportFromRail();
+      else requestProjectImport(true);
+    }
+    renderWelcomeTip();
+    if (restoreRailFocus) {
+      const target = rail()?.querySelector(".rail-add-project-wide, .rail-add-project");
+      (target || $("input"))?.focus({ preventScroll: true });
+    } else if (restoreComposerFocus) $("input")?.focus({ preventScroll: true });
+  }
+
+  function projectImportMeta(project, first) {
+    const labels = window.GrokWebviewHelpers.WELCOME_TIP_PROVIDER_LABELS;
+    const names = Object.keys(project.byProvider).map((provider) => labels[provider]);
+    let providers = names[0];
+    if (names.length === 2) providers = l10n("{0} and {1}", ...names);
+    if (names.length === 3) providers = l10n("{0}, {1} and {2}", ...names);
+    if (names.length === 4) providers = l10n("{0}, {1}, {2} and {3}", ...names);
+    const when = formatRelativeTime(project.last);
+    const { chats, days } = project;
+    if (!first) return chats === 1 ? l10n("1 new chat in {0} · {1}", providers, when)
+      : l10n("{0} new chats in {1} · {2}", chats, providers, when);
+    if (days > 1) return l10n("{0} chats in {1} · worked on {2} of the last 7 days · {3}", chats, providers, days, when);
+    return chats === 1 ? l10n("1 chat in {0} · {1}", providers, when)
+      : l10n("{0} chats in {1} · {2}", chats, providers, when);
+  }
+
+  function buildProjectImportCard({ mode, projects }) {
+    const first = mode === "first";
+    const count = projects.length;
+    const initialCount = first ? Math.min(count, 5) : count;
+    const title = first ? l10n("Add the projects you're working on") : count === 1
+      ? l10n("1 project you left out has new work") : l10n("{0} projects you left out have new work", count);
+    let description = l10n("You worked in these since you last looked. Add them to your rail, or skip them until there is more new work.");
+    if (first) description = count === 1
+      ? l10n("In the last 7 days you worked in 1 project on this computer that isn't in your rail yet. Pick it to add it here. You can also open a project you add from your phone.")
+      : l10n("In the last 7 days you worked in {0} projects on this computer that aren't in your rail yet. Pick the ones you want here. You can also open a project you add from your phone.", count);
+    const legend = first ? l10n("Most active first") : l10n("Worked on since you last looked");
+    const card = document.createElement("section");
+    card.id = "project-import";
+    card.className = "card project-import";
+    card.setAttribute("aria-labelledby", "project-import-title");
+    const rows = projects.map((project, index) => {
+      const id = `project-import-option-${index}`;
+      return `<label class="question-option" ${index >= initialCount ? "hidden" : ""}>
+        <input type="checkbox" value="${escapeHtml(project.id)}" ${index < initialCount ? "checked" : ""}
+          aria-labelledby="${id}-name" aria-describedby="${id}-meta">
+          <span>
+            <span class="question-option-label"><span id="${id}-name">${escapeHtml(project.name)}</span>
+              <code class="project-import-path muted">${escapeHtml(project.path)}</code></span>
+            <span class="question-option-desc" id="${id}-meta">${escapeHtml(projectImportMeta(project, first))}</span>
+          </span>
+      </label>`;
+    });
+    card.innerHTML = `
+      <div class="project-import-head">
+        <h2 class="card-title" id="project-import-title" tabindex="-1">${escapeHtml(title)}</h2>
+        <button class="icon-btn project-import-close" type="button" aria-label="${escapeHtml(l10n("Close"))}">${ICON.x}</button>
+      </div>
+      <p class="question-option-desc">${escapeHtml(description)}</p>
+      <fieldset class="question-block">
+        <legend class="question-text">${escapeHtml(legend)}</legend>
+        <div class="question-options">${rows.join("")}</div>
+      </fieldset>
+      ${count > initialCount ? `<button class="onb-action onb-secondary project-import-more" type="button"
+        aria-expanded="false">${escapeHtml(l10n("Show {0} more from this week", count - initialCount))}</button>` : ""}
+      ${first ? `<p class="question-option-desc">${escapeHtml(l10n("Projects already in your rail aren't listed. Chats from scripts, subagents and temporary folders aren't counted."))}</p>` : ""}
+      <div class="chat-setup-footer">
+        <div class="chat-setup-actions">
+          <button class="onb-action onb-secondary project-import-dismiss" type="button">${escapeHtml(l10n("Not now"))}</button>
+          <button class="onb-action chat-setup-action project-import-add" type="button"></button>
+        </div>
+      </div>`;
+    const add = card.querySelector(".project-import-add");
+    const picked = () => [...card.querySelectorAll("input:checked")].map((input) => input.value);
+    function syncAdd() {
+      const selected = picked().length;
+      add.textContent = selected === 1 ? l10n("Add 1 project") : l10n("Add {0} projects", selected);
+      add.disabled = selected === 0;
+    }
+    card.addEventListener("change", syncAdd);
+    const more = card.querySelector(".project-import-more");
+    if (more) more.onclick = () => {
+      const hiddenRows = card.querySelectorAll(".question-option[hidden]");
+      for (const row of hiddenRows) row.hidden = false;
+      more.setAttribute("aria-expanded", "true");
+      more.hidden = true;
+      hiddenRows[0]?.querySelector("input").focus({ preventScroll: true });
+    };
+    card.querySelector(".project-import-close").onclick = () => decideProjectImport([]);
+    card.querySelector(".project-import-dismiss").onclick = () => decideProjectImport([]);
+    add.onclick = () => {
+      const selected = picked();
+      if (selected.length) decideProjectImport(selected);
+    };
+    syncAdd();
+    return card;
   }
 
   // The card has no effect on the transcript or its expansion controls.
@@ -12138,6 +12353,7 @@
     const welcome = $("welcome");
     if (welcome) welcome.hidden = false;
     state.welcomeVisible = true;
+    if (projectImportOffer) renderWelcomeTip();
   }
 
   function identityRestoring() {
@@ -19245,7 +19461,7 @@ ${fullText}`
   // per element: each assignment forces layout, and a large load looks like
   // infinite scroll. historyReplay end follows the pin once.
   function scrollToBottom() {
-    if (chatSetupCard || state.replaying || !state.stickToBottom) return;
+    if (chatSetupCard || projectImportOnWelcome() || state.replaying || !state.stickToBottom) return;
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
@@ -19330,7 +19546,7 @@ ${fullText}`
   // cards and their own just-sent message. No-op during replay — the closing
   // historyReplay frame follows the pin instead of re-pinning.
   function forceScrollToBottom() {
-    if (chatSetupCard || state.replaying) return;
+    if (chatSetupCard || projectImportOnWelcome() || state.replaying) return;
     setPromptNavPin(null);
     setStickToBottom(true);
     messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -23794,6 +24010,9 @@ ${fullText}`
         }
         renderWelcomeTip();
         break;
+      case "projectImportOffer":
+        receiveProjectImportOffer(msg.offer);
+        break;
       case "hostReachable":
         // The shell's own voice, not the host's: the connection this view's
         // reads were riding ended, and a new one is up. Only something watching
@@ -24606,7 +24825,7 @@ ${fullText}`
           updateDonut(0);
         }
         reportRemotePreferences();
-        if (chatSetupOffer) renderWelcomeTip();
+        if (chatSetupOffer || projectImportOffer) renderWelcomeTip();
         break;
       }
       case "sessionTarget": {
@@ -25081,7 +25300,7 @@ ${fullText}`
           // stayed put. Empty replay: nothing replaced it, so the welcome
           // belongs now. A replacement already dropped the pending flag.
           if (pendingTranscriptClear) flushPendingTranscriptClear();
-          if (chatSetupOffer) renderWelcomeTip();
+          if (chatSetupOffer || projectImportOffer) renderWelcomeTip();
           takeDesktopLaunchComposerFocus();
           renderRepoChip();
           // A remote snapshot can end while its latest turn is still running.
@@ -25823,7 +26042,7 @@ ${fullText}`
         // Refresh the gear popover's model/effort lock state if it's open.
         if (!gearPopover.hidden) renderGearMain();
         syncModelChip();
-        if (chatSetupOffer) renderWelcomeTip();
+        if (chatSetupOffer || projectImportOffer) renderWelcomeTip();
         break;
       case "summarizing": {
         clearWelcome();
@@ -27920,6 +28139,7 @@ ${fullText}`
     resolveRemoteTabTokenReady(finalToken);
     vscode.postMessage({
       type: "ready",
+      ...(!IS_REMOTE ? { projectImport: true } : {}),
       ...(IS_REMOTE && finalToken ? { tabToken: finalToken } : {}),
     });
     reportRemotePreferences();

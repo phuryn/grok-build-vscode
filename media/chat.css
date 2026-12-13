@@ -679,6 +679,17 @@ body.rail-resizing * {
 .rail-repo-head.rail-hover-hold,
 .rail-repo-head:focus-within { background: var(--rail-hover-bg); }
 .rail-repo-head:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -1px; }
+#project-import-row {
+  border: 0;
+  border-radius: var(--chat-radius-code);
+  background: transparent;
+}
+#project-import-row:is(:hover, :focus-within) { background: var(--rail-hover-bg); }
+.project-import-count {
+  padding-inline: var(--gap);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
 .rail-twisty,
 .rail-action-btn {
   display: inline-grid;
@@ -1809,7 +1820,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   .welcome:has(> .chat-setup) .welcome-byline { display: none; }
   .welcome:has(> .chat-setup) #welcome-version { margin-block: 0; }
 }
-.card.chat-setup {
+.card:is(.chat-setup, .project-import) {
   width: min(100%, 720px);
   box-sizing: border-box;
   border-left: 1px solid var(--vscode-editorWidget-border);
@@ -1819,19 +1830,19 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   gap: calc(var(--pad) * 1.5);
   text-align: left;
 }
-.chat-setup fieldset {
+:is(.chat-setup, .project-import) fieldset {
   min-width: 0;
   border: 0;
   margin: 0;
   padding: 0;
 }
-.chat-setup legend { padding: 0 0 var(--gap); }
+:is(.chat-setup, .project-import) legend { padding: 0 0 var(--gap); }
 #chat-setup-required { margin: 0 0 var(--gap); }
-.card.chat-setup .question-options { gap: var(--gap); }
+.card:is(.chat-setup, .project-import) .question-options { gap: var(--gap); }
 /* One weight for every option label in both steps; selection is shown by the row. */
-.card.chat-setup .question-option-label { font-weight: inherit; }
+.card:is(.chat-setup, .project-import) .question-option-label { font-weight: inherit; }
 .chat-setup-recommended { white-space: nowrap; }
-.chat-setup .question-option {
+:is(.chat-setup, .project-import) .question-option {
   position: relative;
   min-width: 0;
   display: flex;
@@ -1843,36 +1854,38 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   color: var(--vscode-foreground);
   overflow-wrap: anywhere;
 }
-.chat-setup .question-option:has(input:checked) {
+:is(.chat-setup, .project-import) .question-option:has(input:checked) {
   border-color: var(--vscode-focusBorder);
   background: color-mix(in srgb, var(--vscode-focusBorder) 12%, transparent);
 }
-.chat-setup .question-option:hover:not(:has(input:checked)) {
+:is(.chat-setup, .project-import) .question-option:hover:not(:has(input:checked)) {
   background: var(--vscode-list-hoverBackground);
 }
-.chat-setup .question-option:has(input:focus-visible),
+:is(.chat-setup, .project-import) .question-option:has(input:focus-visible),
 .chat-setup-footer button:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
-.chat-setup label {
+:is(.chat-setup, .project-import) label {
   display: flex;
   align-items: flex-start;
   gap: var(--gap);
   cursor: pointer;
 }
 .chat-setup label::after { content: ""; position: absolute; inset: 0; }
-.chat-setup input[type="radio"] {
+.chat-setup input[type="radio"],
+.project-import input[type="checkbox"] {
   flex: 0 0 auto;
   margin: 2px 0 0;
   accent-color: var(--vscode-focusBorder);
 }
-.card.chat-setup .question-option-desc {
+.card:is(.chat-setup, .project-import) .question-option-desc {
   display: block;
   font-size: 0.95em;
   line-height: 1.35;
 }
-.card.chat-setup [hidden] { display: none; }
+.card:is(.chat-setup, .project-import) [hidden],
+.card.project-import[hidden] { display: none; }
 .chat-setup-preview {
   pointer-events: none;
   flex: 0 1 auto;
@@ -1914,13 +1927,71 @@ body.hide-turn-diff-summary .chat-setup-preview .turn-diff-summary { display: bl
 }
 .chat-setup-actions { display: flex; flex: 0 0 auto; gap: var(--gap); }
 .chat-setup-footer button { flex: 0 0 auto; padding-inline: calc(var(--pad) * 1.5); }
-.chat-setup .chat-setup-action:disabled { opacity: .6; cursor: default; background: var(--vscode-button-background); }
+:is(.chat-setup, .project-import) .chat-setup-action:disabled { opacity: .6; cursor: default; background: var(--vscode-button-background); }
 /* In the empty chat the floating scroll button can cover the sticky setup actions. */
 body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
 @media (hover: none), (pointer: coarse) {
-  .chat-setup .question-option { box-sizing: border-box; min-height: 44px; }
+  :is(.chat-setup, .project-import) .question-option { box-sizing: border-box; min-height: 44px; }
   .chat-setup-footer button { min-height: 44px; }
 }
+.welcome:has(> .project-import:not([hidden])) { padding-block-start: calc(var(--pad) * 4); }
+.welcome:has(> .project-import:not([hidden])) > :is(.welcome-mark, h2, .welcome-byline, #welcome-e2e-notice) { display: none; }
+.card.project-import {
+  padding: calc(var(--gap) * 2);
+  gap: calc(var(--gap) * 2);
+  overflow-wrap: anywhere;
+}
+.project-import-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+}
+.project-import :is(h2, p) { margin: 0; }
+.project-import .question-option {
+  flex-direction: row;
+  min-height: 44px;
+  padding: calc(var(--gap) / 2) calc(var(--gap) * 1.5);
+}
+.project-import .question-option > span { min-width: 0; }
+.project-import-path {
+  margin-inline-start: var(--gap);
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+.project-import button { border-radius: var(--chat-radius-code); }
+.project-import-more { align-self: flex-start; }
+.project-import .chat-setup-footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--vscode-editorWidget-border);
+  padding-top: var(--gap);
+}
+.project-import .chat-setup-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.project-import-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(720px, calc(100% - var(--gap) * 4));
+  max-width: none;
+  max-height: calc(100% - var(--gap) * 4);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vscode-foreground);
+}
+@media (width > 600px) {
+  .has-rail:not(.desk-rail-collapsed) .project-import-dialog {
+    inset-inline-start: var(--rail-width, 260px);
+    width: min(720px, calc(100% - var(--rail-width, 260px) - var(--gap) * 4));
+  }
+}
+.project-import-dialog .project-import { width: 100%; margin: 0; }
+body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
+
 .welcome-mark {
   width: 56px; height: 56px; opacity: 0.9;
   display: inline-block;
