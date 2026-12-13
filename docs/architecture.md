@@ -406,20 +406,23 @@ same markers as interactive runs.
 refreshes the cache every three minutes. It filters the cached activity using
 the Projects history roster before counting chats. Grok's legacy history
 comes from disk and requires no connection. Claude Code and Codex require
-a connection and a located CLI, and Antigravity requires consent. Provider
-changes rebuild the offer from the cache and replace an open review if its
-rows or counts change, resetting its choices. The desktop chat webview
+a connection and a located CLI, and Antigravity requires consent. When a
+provider change alters the reviewed rows or counts, the host reissues the
+offer from the cache and the open rail dialog closes; opening it again shows
+the new list. The desktop chat webview
 opts in on `ready`. A linked phone or
 browser in the device view opts in through the relay's `client-ready` frame.
 It receives the cached `projectImportOffer` in its snapshot and subsequent
-updates. Both routes require an unscoped link to a desktop host and a
-subscription for that connection. Project and conversation links and browser
-split panes omit the subscription. The connected views share one review and
-one set of decisions. While there is an offer, its row sits between the
+updates. The browser asks only from an unscoped device view; project and
+conversation links and browser split panes do not ask. The desktop host
+delivers the offer and accepts its actions only on a current connection that
+asked. The connected views share the active review and every submitted
+decision; ticks stay in the view until it submits. While there is an offer, its row sits between the
 scrolling rail list and the footer in both Recent and Projects, including
 in the drawer. The welcome card and rail dialog open on a frozen offer, so
-timed scans leave the review's rows and choices in place. X and Escape end
-the freeze on either review. Browser Back also ends it in the rail dialog.
+timed scans leave the review's rows and choices in place. X ends the
+freeze on either review, as does Escape inside the card or the dialog and
+browser Back in the dialog.
 When the welcome screen gives way to a conversation, the renderer also
 releases its review. The card can open again on a later welcome screen.
 **Not now** records a skip for every project in the offer. **Add** records
@@ -437,10 +440,10 @@ Decisions older than the scan window are pruned on write. On a desktop welcome s
 the first offer opens automatically once the first-chat setup card is out of
 the way. Closing the card leaves its offer in the rail. Opening a review
 from the rail presents it over the current conversation and draft.
-**From recent work** appears at the end of the **Add project** menu on either
-surface when there are cached eligible projects outside the rail. Its review
-includes skipped projects. Adding from this list records a decision for the
-selected projects only. `ensureWorkspaceRoot` provisions only the
+**From recent work** appears at the end of the rail's **Add project** menu on
+either surface when there are cached eligible projects outside the rail. Its
+review includes skipped projects. Adding from this list records a decision for
+the selected projects only, and ends first-offer mode. `ensureWorkspaceRoot` provisions only the
 default chat folder on a new profile. Adding a suggested project requires
 choosing it from the review.
 
@@ -1049,7 +1052,7 @@ The full pedagogical write-up lives in
 | [src/voice-recorder.ts](../src/voice-recorder.ts) | Batch capture (`ffmpeg` → WAV), then a REST upload for xAI or OpenAI or PCM streaming of the clip for Google |
 | [src/voice-streamer.ts](../src/voice-streamer.ts) | `PcmSttStream` accepts raw PCM16/16 kHz/mono. `createPcmVoiceStreamer` selects xAI, OpenAI, Google, or Muse for phone PCM and local ffmpeg capture. `pickSttBackend` gives the conversation’s vendor first preference in Auto and puts Muse last in the fallback list. Recording contexts pin the backend. Results insert at the captured selection; when the draft was edited during Muse's wait, the composer re-anchors at the caret. Live backends can submit a finalized send phrase and keep listening. Muse posts `voiceState` with `backend: "muse"` so the composer shows a cancellable transcription wait. Its send phrase is checked against the final result and submits once. Manual Send/Queue discards capture and invalidates late callbacks |
 | [src/telemetry.ts](../src/telemetry.ts) | Anonymous Aptabase telemetry with pure payload builders, per-event allowlists, and one-hour activity sessions. The event and field list is in [privacy.md](privacy.md). |
-| [src/remote-policy.ts](../src/remote-policy.ts) / [src/remote-frames.ts](../src/remote-frames.ts) / [src/remote-uplink.ts](../src/remote-uplink.ts) / [src/remote-client-state.ts](../src/remote-client-state.ts) | AFK Pilot client — exhaustive protocol policy (with `CLOUD_DISPOSITION`, a small override table applied only when the host IS a cloud environment: `logout`, `githubSignOut`, `refreshProviders`, `setTelemetryEnabled`, `setThumbsFeedback` — each host-local at a desk because the desk owner has another surface, and each meaningless to withhold where the browser is the only one), relay frames/transport, and host-owned `clientId → {cwd, active Session, browser preferences}` tab state. `bracketRemoteSnapshot` caps reconnect and cold-load history at the last ten user messages, re-bases counter-positioned cards, and sends the transcript in one additive `historyBatch` frame inside replay brackets; cold `session/load` events remain live only on the desk until the complete remote snapshot replaces them. Chat/session UI/voice traffic uses targeted `host-to` frames; this includes speech summaries, whose inbound request fields and logical-tab TTS preferences are validated before the host spends the extra xAI call, with the result returned only to the requester. The browser speaks its retained original after a bounded wait if no result returns and ignores a late result. `client-left` removes ephemeral ownership while the live pool member remains reclaimable; only device-global state uses relay broadcast |
+| [src/remote-policy.ts](../src/remote-policy.ts) / [src/remote-frames.ts](../src/remote-frames.ts) / [src/remote-uplink.ts](../src/remote-uplink.ts) / [src/remote-client-state.ts](../src/remote-client-state.ts) | AFK Pilot client — exhaustive protocol policy (with `CLOUD_DISPOSITION`, a small override table applied only when the host IS a cloud environment: `logout`, `githubSignOut`, `refreshProviders`, `setTelemetryEnabled`, `setThumbsFeedback` — each host-local at a desk because the desk owner has another surface, and each meaningless to withhold where the browser is the only one — and, the other way, the four recent-project import actions, which a desk accepts from a subscribed device view and a cloud host refuses), relay frames/transport, and host-owned `clientId → {cwd, active Session, browser preferences}` tab state. `bracketRemoteSnapshot` caps reconnect and cold-load history at the last ten user messages, re-bases counter-positioned cards, and sends the transcript in one additive `historyBatch` frame inside replay brackets; cold `session/load` events remain live only on the desk until the complete remote snapshot replaces them. Chat/session UI/voice traffic uses targeted `host-to` frames; this includes speech summaries, whose inbound request fields and logical-tab TTS preferences are validated before the host spends the extra xAI call, with the result returned only to the requester. The browser speaks its retained original after a bounded wait if no result returns and ignores a late result. `client-left` removes ephemeral ownership while the live pool member remains reclaimable; only device-global state uses relay broadcast |
 | [src/remote-voice.ts](../src/remote-voice.ts) / [media/pcm-worklet.js](../media/pcm-worklet.js) | Remote microphone boundary — one independent producer/stream per browser client, strict PCM chunk/duration/cumulative-byte caps, bounded buffering while that client's hands-free STT reconnects, targeted partial/state messages, and browser AudioWorklet downsampling to signed PCM16 LE / 16 kHz / mono. Send-phrase completion returns `voiceSubmit` to the owning browser, which submits through the ordinary relay-metered `send` or busy-turn queue path; STT never prompts ACP directly |
 | [src/keep-awake.ts](../src/keep-awake.ts) | OS wake lock held while the uplink is linked or a local agent turn is in flight, so an AFK machine can't idle-suspend mid-turn — except on a hosted cloud environment, where `shouldKeepAwake`'s `cloudHost` returns false: an OS lock cannot stop a hypervisor pausing the VM (the uplink's `working` heartbeat is what holds it there) and `systemd-inhibit` only fails noisily on every wake. Pure plan builders per platform (`buildKeepAwakePlan`) + the `KeepAwake` runner; `grok.remote.keepAwake` is the opt-out. See [research/keep-awake.md](../research/keep-awake.md) |
 | [src/device-login.ts](../src/device-login.ts) / [src/device-login-run.ts](../src/device-login-run.ts) / [src/github-device-login.ts](../src/github-device-login.ts) / [src/github-auth.ts](../src/github-auth.ts) | Headless agent sign-in, plus GitHub connection state. The agent plan names argv **and** flow shape (`needsCode` for Claude paste-code `auth login`; Grok/Codex/Muse device-code poll). Cloud Antigravity has no plan entry: `startDeviceLogin` builds `agy acp --login` with `agyAcpCommand` and runs it with `needsCode`. The runner streams pipes, opens stdin only for paste-code, and confirms Claude with `claude auth status` `{ loggedIn: true }`. GitHub device login is the same runner with `gh auth login --web` then `gh auth setup-git`. `github-auth.ts` reads `gh api user --jq .login` (exit code, then the login) into a Settings row (`githubState`); `GH_TOKEN` / `GITHUB_TOKEN` on the host process is `envTokenInForce`, so a failed call with an env token set is named rather than looking disconnected. It lists repositories for the clone combobox, signs out, and stores a pasted token via `gh auth login --with-token` (stdin only — never logged, never echoed; refused up front when an env token is already in force). See [provider-login.md](provider-login.md) |

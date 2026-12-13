@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- **The recent-projects offer keeps updating after you start a chat while the desktop's welcome card is open**; the card can come back on a later welcome screen. **Escape** on the welcome card closes it like X.
+- **The recent-projects offer keeps updating after you start a chat while the desktop's welcome card is open**; the card can come back on a later welcome screen. **Escape** inside the welcome card closes it like X.
 
 ## 4.17.39 — 2026-12-13
 

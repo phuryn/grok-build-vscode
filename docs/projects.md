@@ -188,14 +188,15 @@ first and orders the others by their newest chat. Type part of a project name
 or folder path to filter, and press Enter in the filter to start in the first
 available match.
 
-**Recent projects to add** and **New work in N projects** appear above the
-rail footer in either tab on the desktop and on a linked phone or browser
-opened from the device list. X and Escape close the desktop welcome card
-or the rail review and keep the offer. Browser Back also closes the rail
-review. If you start a chat while the welcome card is open, it can appear
+In the desktop app, **Recent projects to add** and **New work in N projects**
+appear above the rail footer in either tab, there and on a phone or browser
+opened to that desktop from the device list. X closes the desktop welcome card
+or the rail review and keeps the offer; so does Escape inside the card or the
+dialog, and browser Back in the dialog. If you start a chat while the welcome card is open, it can appear
 again on a later welcome screen. **Add** skips the projects you leave
 unticked in the offer, and **Not now** skips them all, until they see new
-work. The desktop and linked device share the same decisions. Adding from
+work. The desktop and linked device share the open review and every
+decision; ticks stay on the device where you make them until you press Add. Adding from
 a linked device puts the folders in Projects in the background.
 
 ## Removing a project
