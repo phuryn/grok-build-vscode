@@ -38,6 +38,14 @@ for (const command of packageJson.contributes.commands) {
 
 const sorted = (a: readonly string[]) => [...a].sort();
 
+it("validates cancellation of an issued project import review", () => {
+  const action = { type: "cancelProjectImport", offerId: "f1b3daab-70d4-48b2-b935-6a1e2b00e2f1" };
+  expect(parseWebviewMsg(action)).toEqual(action);
+  expect(parseWebviewMsg({ ...action, firstRunCard: true })).toEqual({ ...action, firstRunCard: true });
+  expect(parseWebviewMsg({ ...action, firstRunCard: false })).toBeNull();
+  expect(parseWebviewMsg({ ...action, projectIds: [] })).toBeNull();
+});
+
 it("validates the desk worktree messages before dispatch", () => {
   const requests = [
     { type: "listManagedWorktrees" },

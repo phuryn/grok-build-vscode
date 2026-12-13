@@ -410,11 +410,13 @@ Antigravity requires consent. Provider changes rebuild the offer from the
 cache and replace an open review if its rows or counts change, resetting
 its choices. The separate `projectImportOffer` message goes to the local chat
 webview after it opts in on `ready`. The remote policy denies delivery on both
-the live and reconnect paths. While there is an offer, its row sits between
+the live and reconnect paths, including the recent-work count and review
+list. While there is an offer, its row sits between
 the scrolling rail list and the footer in both Recent and Projects, including
 in the compact desktop drawer. The welcome card and rail dialog open on a
 frozen offer, so timed scans leave the review's rows and choices in place.
-Add and dismiss use IDs issued for that review. The host rechecks the chosen
+X and Escape end the freeze. **Not now** records a skip for every project in
+the offer. Add uses IDs issued for the open review. The host rechecks the chosen
 roots and registers them through `addProjectFolder`. If the rail was empty
 when Add was pressed, the first registered folder starts a conversation
 through the same path as **Add project folder**. Additional folders register
@@ -422,13 +424,16 @@ in the background, as do all imported folders when the rail already has a
 project.
 
 The desktop config key `grok.desktop.projectImport` stores whether the first
-offer was decided and the decision times for projects shown or removed.
+offer was decided, whether the welcome card was closed, and decision times.
 Subsequent offers count only activity newer than the project's last decision.
 Decisions older than the scan window are pruned on write. On a welcome screen,
 the first offer opens automatically once the first-chat setup card is out of
-the way. Projects lists the offer below the open folders. Opening it from
-the rail presents the review over the current conversation and draft.
-Later offers open from the rail. `ensureWorkspaceRoot` provisions only the
+the way. Closing the card leaves its offer in the rail. Opening a review
+from the rail presents it over the current conversation and draft.
+On desktop, **From recent work** appears at the end of the **Add project**
+menu when there are cached eligible projects outside the rail. Its review
+includes skipped projects. Adding from this list records a decision for the
+selected projects only. `ensureWorkspaceRoot` provisions only the
 default chat folder on a new profile. Adding a suggested project requires
 choosing it from the review.
 

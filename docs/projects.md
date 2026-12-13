@@ -26,8 +26,10 @@ desk**: it opens your operating system's folder picker, which a phone or browser
 has no way to show. Naming and cloning work from anywhere, because you supply a
 name or a URL and the computer running the extension decides where it goes.
 
-If a host offers only one of the three, there is no menu — the button just does
-that one thing.
+If there is only one choice, the button does it directly.
+
+On desktop, **From recent work** appears at the end of **Add project** when
+there are recent projects to add, including skipped ones.
 
 ## New project
 
@@ -189,6 +191,8 @@ available match.
 
 On desktop, **Recent projects to add** and **New work in N projects** appear
 above the rail footer in either tab when there are projects to review.
+Close the review with X or Escape to keep its offer in the rail. **Not now**
+skips the offer until there is new work.
 
 ## Removing a project
 

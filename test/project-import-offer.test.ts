@@ -110,12 +110,77 @@ describe("desktop project import offers", () => {
     await h.controller.handle({ type: "dismissProjectImport", offerId: first.id });
     expect(h.addFolder).not.toHaveBeenCalled();
     expect(h.current()).toBeNull();
+    expect(h.messages.at(-1)).toMatchObject({ recent: { count: 1 } });
     h.open.pop();
     await h.controller.removed(beta);
     expect(h.current()).toBeNull();
-    h.state.result.activity.push(activity(beta, NOW + 2_000));
+    h.state.result.activity.push(activity(beta, NOW + 3_000), activity(alpha, NOW + 2_000));
     await vi.advanceTimersByTimeAsync(180_000);
-    expect(h.current()).toMatchObject({ mode: "later", projects: [expect.objectContaining({ chats: 1, path: beta })] });
+    expect(h.current()).toMatchObject({ mode: "later", projects: [beta, alpha].map((path) =>
+      expect.objectContaining({ chats: 1, path })) });
+    h.controller.dispose();
+  });
+
+  it("releases the frozen offer on cancel and publishes later refreshes", async () => {
+    const h = harness();
+    h.state.decisions.firstRunDecided = true;
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const initial = h.current()!;
+    await h.controller.handle({ type: "openProjectImport", offerId: initial.id });
+    h.state.result.activity.push(activity(gamma));
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.current()).toMatchObject({ id: initial.id, reviewing: true, projects: initial.projects });
+
+    await h.controller.handle({ type: "cancelProjectImport", offerId: initial.id });
+    expect(h.current()).toMatchObject({ reviewing: false, projects: expect.arrayContaining([expect.objectContaining({ path: gamma })]) });
+    expect(h.state.decisions.decidedAt).toEqual({});
+    h.state.result.activity.pop();
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.current()?.projects.map(({ path }) => path)).toEqual([alpha, beta]);
+    h.controller.dispose();
+  });
+
+  it("remembers a closed welcome card across reconnects without skipping its projects", async () => {
+    const h = harness();
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const initial = h.current()!;
+    await h.controller.handle({ type: "openProjectImport", offerId: initial.id });
+    await h.controller.handle({ type: "cancelProjectImport", offerId: initial.id, firstRunCard: true });
+    expect(h.state.decisions).toEqual({ firstRunDecided: false, firstRunCardClosed: true, decidedAt: {} });
+    h.controller.viewReady(true);
+    expect(h.current()).toMatchObject({ mode: "first", firstRunCardClosed: true, reviewing: false });
+    expect(h.current()?.projects.map(({ path }) => path)).toEqual([alpha, beta]);
+    h.controller.dispose();
+  });
+
+  it("uses the cached scan to review skipped projects and registers only the chosen root", async () => {
+    const h = harness();
+    h.state.decisions = {
+      firstRunDecided: true, decidedAt: { [normalizeRepoPath(alpha)]: NOW, [normalizeRepoPath(beta)]: NOW },
+    };
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.current()).toBeNull();
+    const summary = h.messages.at(-1)?.recent;
+    expect(summary).toEqual({ id: expect.any(String), count: 2 });
+    await h.controller.handle({ type: "openProjectImport", offerId: summary!.id });
+    const recent = h.messages.at(-1)?.recent;
+    expect(recent?.projects?.map(({ path }) => path)).toEqual([alpha, beta]);
+    const chosen = recent!.projects![1];
+    await h.controller.handle({ type: "cancelProjectImport", offerId: recent!.id });
+    expect(h.messages.at(-1)?.recent).toEqual(summary);
+    await h.controller.handle({ type: "addImportedProjects", offerId: recent!.id, projectIds: [chosen.id] });
+    expect(h.addFolder).not.toHaveBeenCalled();
+    await h.controller.handle({ type: "openProjectImport", offerId: summary!.id });
+    const reopened = h.messages.at(-1)?.recent;
+    await h.controller.handle({ type: "addImportedProjects", offerId: reopened!.id, projectIds: [reopened!.projects![1].id] });
+    expect(h.verifyRoot.mock.calls).toEqual([[beta]]);
+    expect(h.addFolder.mock.calls).toEqual([[beta, true]]);
+    expect(h.state.decisions.decidedAt[normalizeRepoPath(alpha)]).toBe(NOW);
+    expect(h.messages.at(-1)?.recent).toMatchObject({ count: 1 });
+    expect(h.scan).toHaveBeenCalledOnce();
     h.controller.dispose();
   });
 
@@ -247,6 +312,8 @@ it("validates import actions and drops them at every remote tier", () => {
     { type: "openProjectImport", offerId },
     { type: "addImportedProjects", offerId, projectIds },
     { type: "dismissProjectImport", offerId },
+    { type: "cancelProjectImport", offerId },
+    { type: "cancelProjectImport", offerId, firstRunCard: true },
   ] as const;
   for (const msg of messages) {
     expect(parseWebviewMsg(msg)).toEqual(msg);
@@ -260,6 +327,18 @@ it("validates import actions and drops them at every remote tier", () => {
   }
   expect(parseWebviewMsg({ type: "addImportedProjects", offerId, projectIds: [alpha] })).toBeNull();
   expect(parseWebviewMsg({ type: "addImportedProjects", offerId, projectIds: [] })).toBeNull();
+  expect(parseWebviewMsg({ type: "cancelProjectImport", offerId, firstRunCard: false })).toBeNull();
+});
+
+it("keeps the recent list and count off live and reconnect delivery when the rail offer is empty", () => {
+  const frame: Message = { type: "projectImportOffer", offer: null, recent: {
+    id: "recent", count: 1, projects: [
+      { id: "choice", path: alpha, name: "Alpha", chats: 2, days: 1, last: NOW, byProvider: { claude: 2 } },
+    ],
+  } };
+  expect(OUTBOUND_DISPOSITION[frame.type]).toBe("host-local");
+  expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
+  expect(filterAuthorizedOutbound([frame], [], beta, pathsEqual)).toEqual([]);
 });
 
 it("keeps the offer off live relay and reconnect delivery even if the folder is authorized", () => {

@@ -23,7 +23,7 @@ const row = (h: Harness) => h.doc.querySelector<HTMLButtonElement>("#project-imp
 const inputs = (h: Harness) => [...card(h)!.querySelectorAll<HTMLInputElement>("input")];
 const button = (h: Harness, name: string) => card(h)!.querySelector<HTMLButtonElement>(`.project-import-${name}`)!;
 const actions = (h: Harness) => h.posted.filter((m) =>
-  ["openProjectImport", "addImportedProjects", "dismissProjectImport"].includes(m.type));
+  ["openProjectImport", "addImportedProjects", "dismissProjectImport", "cancelProjectImport"].includes(m.type));
 
 const windows: Harness[] = [];
 afterEach(async () => {
@@ -167,11 +167,11 @@ describe("recent project import", () => {
     }
   });
 
-  it.each(["dismiss", "close"])("uses the same host decision for %s", (control) => {
+  it("uses Not now to skip the projects on the first card", () => {
     const h = boot();
     offer(h, first);
     review(h, first);
-    button(h, control).click();
+    button(h, "dismiss").click();
     expect(actions(h)).toEqual([
       { type: "openProjectImport", offerId: first.id },
       { type: "dismissProjectImport", offerId: first.id },
@@ -179,6 +179,125 @@ describe("recent project import", () => {
     offer(h, null);
     expect(card(h)).toBeNull();
     expect(row(h)).toBeNull();
+  });
+
+  it.each(["X", "Esc"])("%s closes the rail dialog and keeps its row, count and focus", (control) => {
+    const h = boot();
+    offer(h, later);
+    const trigger = row(h)!;
+    trigger.click();
+    review(h, later);
+    if (control === "X") button(h, "close").click();
+    else card(h)!.closest("dialog")!.dispatchEvent(new h.window.Event("cancel", { cancelable: true }));
+    expect(card(h)).toBeNull();
+    expect(row(h)).toBe(trigger);
+    expect(trigger.textContent?.trim()).toBe("New work in 2 projects");
+    expect(h.doc.activeElement).toBe(trigger);
+    expect(actions(h).at(-1)).toEqual({ type: "cancelProjectImport", offerId: later.id });
+  });
+
+  it("closes the welcome card once and leaves the first offer reachable", () => {
+    const h = boot();
+    offer(h, first);
+    review(h, first);
+    button(h, "close").click();
+    expect(card(h)).toBeNull();
+    expect(row(h)?.textContent).toMatch(/Recent projects to add\s+9/);
+    expect(actions(h).at(-1)).toEqual({ type: "cancelProjectImport", offerId: first.id, firstRunCard: true });
+    offer(h, { ...first, firstRunCardClosed: true });
+    send(h, { type: "setBusy", value: false });
+    expect(card(h)).toBeNull();
+    expect(h.doc.activeElement).toBe(row(h));
+    row(h)!.click();
+    review(h, { ...first, firstRunCardClosed: true });
+    expect(card(h)?.closest("dialog")?.open).toBe(true);
+  });
+
+  it("focuses visible Add project when the heading plus is hidden", () => {
+    const h = boot();
+    send(h, { type: "initialState", capabilities: { addProjectFolder: true } });
+    send(h, catalog);
+    const style = h.doc.createElement("style");
+    style.textContent = ".rail-add-project { display: none; }";
+    h.doc.head.appendChild(style);
+    offer(h, later);
+    row(h)!.focus();
+    offer(h, null);
+    const wide = h.doc.querySelector("#rail-scroll .rail-add-project-wide");
+    expect(wide).not.toBeNull();
+    expect(h.doc.activeElement).toBe(wide);
+  });
+
+  const projectCaps = { addProjectFolder: true, createProject: true, cloneProject: true };
+  const recent = { id: "recent-work", count: 2 };
+  const menuItems = (h: Harness) => [...h.doc.querySelectorAll<HTMLButtonElement>(".rail-menu-item")];
+  const addProjectChoices = [
+    ["Clone from GitHub", "Pick a repository, or type a URL."],
+    ["New project", "Name it. We make the folder."],
+    ["Import a folder", "Choose one you already have."],
+  ];
+  const menuContent = (h: Harness) => menuItems(h).map((item) => [
+    item.querySelector(".rail-menu-label")?.textContent ?? item.textContent?.trim(),
+    item.querySelector(".rail-menu-desc")?.textContent ?? null,
+  ]);
+  const addProjectControls = ["#rail-scroll .rail-add-project-wide", ".rail-add-project"];
+
+  it.each(addProjectControls)(
+    "appends recent work to %s and submits only the ticked project",
+    (selector) => {
+      const h = boot();
+      send(h, { type: "initialState", hostKind: "desktop", capabilities: projectCaps });
+      send(h, catalog);
+      send(h, { type: "projectImportOffer", offer: null, recent });
+      expect(row(h)).toBeNull();
+      h.doc.querySelector<HTMLButtonElement>(selector)!.click();
+      expect(menuContent(h)).toEqual([...addProjectChoices, ["From recent work · 2", null]]);
+      menuItems(h)[2].click();
+      expect(h.posted).toContainEqual({ type: "addProjectFolder" });
+      h.doc.querySelector<HTMLButtonElement>(selector)!.click();
+      menuItems(h)[3].click();
+      expect(actions(h).at(-1)).toEqual({ type: "openProjectImport", offerId: recent.id });
+      send(h, { type: "projectImportOffer", offer: null, recent: { ...recent, projects: later.projects } });
+      expect(card(h)?.closest("dialog")?.open).toBe(true);
+      expect(inputs(h).map((box) => box.checked)).toEqual([false, false]);
+      expect(button(h, "add").disabled).toBe(true);
+      inputs(h)[1].click();
+      button(h, "add").click();
+      expect(actions(h).at(-1)).toEqual({
+        type: "addImportedProjects", offerId: recent.id, projectIds: [later.projects[1].id],
+      });
+    },
+  );
+
+  it.each(addProjectControls)("keeps all three Add project choices on %s with no recent work", (selector) => {
+    const h = boot();
+    send(h, { type: "initialState", hostKind: "desktop", capabilities: projectCaps });
+    send(h, catalog);
+    send(h, { type: "projectImportOffer", offer: null, recent: null });
+    h.doc.querySelector<HTMLButtonElement>(selector)!.click();
+    expect(menuContent(h)).toEqual(addProjectChoices);
+    expect(h.posted).not.toContainEqual({ type: "addProjectFolder" });
+  });
+
+  it("opens the sole folder picker directly with no recent work", () => {
+    const h = boot();
+    send(h, { type: "initialState", hostKind: "desktop", capabilities: { addProjectFolder: true } });
+    send(h, catalog);
+    send(h, { type: "projectImportOffer", offer: null, recent: null });
+    h.doc.querySelector<HTMLButtonElement>("#rail-scroll .rail-add-project-wide")!.click();
+    expect(menuItems(h)).toHaveLength(0);
+    expect(h.posted).toContainEqual({ type: "addProjectFolder" });
+  });
+
+  it("keeps the matched Add project choices on a linked client", () => {
+    const h = boot("linked");
+    send(h, { type: "initialState", hostKind: "desktop", capabilities: projectCaps });
+    send(h, catalog);
+    expect(row(h)).toBeNull();
+    h.doc.querySelector<HTMLButtonElement>("#rail-scroll .rail-add-project-wide")!.click();
+    expect(menuItems(h).map((item) => item.querySelector(".rail-menu-label")?.textContent))
+      .toEqual(["Clone from GitHub", "New project"]);
+    expect(actions(h)).toEqual([]);
   });
 
   it("opens later work from Recent over the current conversation and draft", () => {

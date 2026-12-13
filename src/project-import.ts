@@ -423,6 +423,7 @@ export async function scanProjectImport(options: ScanOptions): Promise<ProjectIm
 
 export interface ProjectImportDecisions {
   firstRunDecided: boolean;
+  firstRunCardClosed?: true;
   decidedAt: Record<string, number>;
 }
 
@@ -435,7 +436,11 @@ export function readProjectImportDecisions(value: unknown, now: number): Project
       decidedAt[key] = Math.max(decidedAt[key] ?? 0, at);
     }
   }
-  return { firstRunDecided: saved?.firstRunDecided === true, decidedAt };
+  return {
+    firstRunDecided: saved?.firstRunDecided === true,
+    ...(saved?.firstRunCardClosed === true ? { firstRunCardClosed: true } : {}),
+    decidedAt,
+  };
 }
 
 export interface ProjectImportCounts {

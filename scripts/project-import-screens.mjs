@@ -73,7 +73,7 @@ try {
       if (data?.type !== "projectImportOffer") return;
       window.removeEventListener("message", onOffer);
       clearTimeout(timer);
-      if (data.offer !== null) reject(new Error("The isolated stores should contain no import candidates"));
+      if (data.offer !== null || data.recent !== null) reject(new Error("The isolated stores should contain no import candidates"));
       else resolve();
     }
     window.addEventListener("message", onOffer);
@@ -106,7 +106,7 @@ try {
   const laterRows = [rows[5], rows[7]].map((row, i) => ({
     ...row, chats: 2 - i, byProvider: { claude: 2 - i }, last: Date.now() - (20 + i * 40) * 60_000,
   }));
-  const postOffer = (offer) => frame({ type: "projectImportOffer", offer });
+  const postOffer = (offer, recent = null) => frame({ type: "projectImportOffer", offer, recent });
   const card = page.locator("#project-import");
   const row = page.locator("#project-import-row");
   const recentTab = page.locator('[role="tab"][data-view="recent"]');
@@ -278,11 +278,55 @@ try {
       await capture(`later-${scene}`);
       await page.keyboard.press("Escape");
       await card.waitFor({ state: "detached" });
-      assert.equal(await newSession.evaluate((el) => el === document.activeElement), true);
+      assert.equal(await row.evaluate((el) => el === document.activeElement), true);
+      assert.equal((await row.innerText()).trim(), "New work in 2 projects");
       assert.equal(await input.inputValue(), "What about thyme?");
       assert.equal(await page.locator("#messages").evaluate((messages) => messages.scrollTop), chatScroll);
       assert.equal(await page.getByText("Which garden plants can share a planter?").isVisible(), true);
       await input.fill("");
+
+      await showProjects();
+      const recent = { id: `recent-${scene}`, count: rows.length };
+      await postOffer(null, recent);
+      assert.equal(await row.count(), 0);
+      await addProject.click();
+      const menu = page.getByRole("menu", { name: "Add project" });
+      await menu.waitFor();
+      assert.deepEqual(await menu.getByRole("menuitem").evaluateAll((buttons) => buttons.map((button) => [
+        (button.querySelector(".rail-menu-label") || button).textContent.trim(),
+        button.querySelector(".rail-menu-desc")?.textContent ?? null,
+      ])), [
+        ["Clone from GitHub", "Pick a repository, or type a URL."],
+        ["New project", "Name it. We make the folder."],
+        ["Import a folder", "Choose one you already have."],
+        ["From recent work · 9", null],
+      ]);
+      const menuLayout = await menu.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return {
+          withinWindow: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+          radius: getComputedStyle(el).borderRadius,
+          clipped: [...el.querySelectorAll("button")].some((button) => button.scrollWidth > button.clientWidth),
+        };
+      });
+      assert.deepEqual(menuLayout, { withinWindow: true, radius: "8px", clipped: false });
+      await page.keyboard.press("ArrowUp");
+      const fromRecent = menu.getByRole("menuitem", { name: "From recent work · 9" });
+      assert.equal(await fromRecent.evaluate((el) => el.getBoundingClientRect().height), 32);
+      assert.equal(await fromRecent.evaluate((el) => el === document.activeElement), true);
+      await capture(`add-project-menu-${scene}`);
+      await page.keyboard.press("Enter");
+      await postOffer(null, { ...recent, projects: rows });
+      await card.getByRole("heading", { name: "Add from recent work" }).waitFor();
+      assert.equal(await visibleChoices(), 9);
+      assert.equal(await checkboxCount(), 0);
+      assert.equal(await add.isDisabled(), true);
+      assert.equal(await card.getByRole("button", { name: "Not now" }).count(), 0);
+      await checkCardLayout(true);
+      await capture(`add-project-recent-${scene}`);
+      await card.getByRole("button", { name: "Close" }).click();
+      assert.equal(await card.count(), 0);
+      assert.equal(await addProject.evaluate((el) => el === document.activeElement), true);
     }
   }
   await page.evaluate(() => window.__grokConversationLayout(0));

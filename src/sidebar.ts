@@ -4012,7 +4012,7 @@ export class GrokSidebar {
       }
       const m = raw as WebviewMsg;
       if (this.view !== view && (m.type === "ready" || m.type === "starPromptAction" || m.type === "openProjectImport"
-        || m.type === "addImportedProjects" || m.type === "dismissProjectImport")) return;
+        || m.type === "addImportedProjects" || m.type === "dismissProjectImport" || m.type === "cancelProjectImport")) return;
       void this.onMessage(m, "local").catch((e) => {
         const msg = (e as Error)?.message ?? String(e);
         this.host.appendLine(`[webview] ${m.type} failed: ${msg}`);
@@ -15582,7 +15582,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async onAdmittedMessage(msg: WebviewMsg, origin: MsgOrigin, clientId?: string, tab?: EditorChatTab): Promise<void> {
-    if (msg.type === "openProjectImport" || msg.type === "addImportedProjects" || msg.type === "dismissProjectImport") {
+    if (msg.type === "openProjectImport" || msg.type === "addImportedProjects"
+      || msg.type === "dismissProjectImport" || msg.type === "cancelProjectImport") {
       if (origin === "local" && !tab) await this.projectImport?.handle(msg);
       return;
     }

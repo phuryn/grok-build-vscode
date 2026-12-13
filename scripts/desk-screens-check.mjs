@@ -474,7 +474,7 @@ try {
   // session-directory encoding produces — silently.
   // ---- Add project ---------------------------------------------------------
   // The menu and the form are built from the shared spec, so what a DOM test
-  // cannot see is whether the three rows fit the rail's popover width and
+  // cannot see is whether the rows fit the rail's popover width and
   // whether the modal is centred over the app rather than clipped by it.
   // The window can boot narrow before the viewport is resized to desk width.
   await page.locator("#rail-tab-projects").click();
@@ -484,7 +484,7 @@ try {
     const rows = [...document.querySelectorAll(".rail-menu-item")];
     const box = document.querySelector(".rail-menu").getBoundingClientRect();
     return {
-      labels: rows.map((r) => r.querySelector(".rail-menu-label")?.textContent?.trim() || ""),
+      labels: rows.map((r) => (r.querySelector(".rail-menu-label") || r).textContent.trim()),
       descriptions: rows.map((r) => r.querySelector(".rail-menu-desc")?.textContent?.trim() || ""),
       clipped: rows.some((r) => r.scrollWidth > r.clientWidth + 1),
       onScreen: box.left >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight,
@@ -502,11 +502,15 @@ try {
   // how you get a project at all. Order matters: it leads, because someone who
   // opened this menu to clone something should meet it first.
   assert.deepEqual(
-    menu.labels,
+    menu.labels.slice(0, 3),
     ["Clone from GitHub", "New project", "Import a folder"],
     `desk: add-project menu — ${JSON.stringify(menu)}`,
   );
-  assert.ok(menu.descriptions.every(Boolean), `desk: every entry needs its second line — ${JSON.stringify(menu)}`);
+  assert.ok(
+    menu.labels.length === 3 || (menu.labels.length === 4 && /^From recent work · [1-9]\d*$/.test(menu.labels[3])),
+    `desk: any extra entry must be the recent work count — ${JSON.stringify(menu)}`,
+  );
+  assert.ok(menu.descriptions.slice(0, 3).every(Boolean), `desk: each regular entry needs its second line — ${JSON.stringify(menu)}`);
   assert.ok(!menu.clipped, `desk: menu rows are clipped — ${JSON.stringify(menu)}`);
   assert.ok(menu.onScreen, `desk: menu runs off the window — ${JSON.stringify(menu)}`);
   // Painted, not a specific size: the rail scales its own glyphs, and pinning

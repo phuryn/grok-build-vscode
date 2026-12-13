@@ -84,7 +84,7 @@ async function withProjectImportDesktop(
       await app.close();
     }
   } finally {
-    fs.rmSync(fixture, { recursive: true, force: true });
+    fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 
@@ -132,6 +132,67 @@ it("starts a usable composer in the first of two projects imported into an empty
     await page.locator("#input").fill("Send from the first imported project.", { timeout: 10_000 });
     await page.locator("#send-btn").click({ timeout: 10_000 });
     await page.locator("#messages .msg.user", { hasText: "Send from the first imported project." }).waitFor();
+    await page.locator("#messages .msg.agent", { hasText: "ok" }).waitFor();
+  });
+});
+
+it("keeps the first offer after X and Escape and remembers closing the welcome card", async () => {
+  await withProjectImportDesktop(false, async ({ page, config }) => {
+    const card = page.locator("#project-import");
+    const row = page.locator("#project-import-row");
+    const dialog = page.locator(".project-import-dialog[open]");
+    await card.getByRole("button", { name: "Close" }).click();
+    expect(await card.count()).toBe(0);
+    expect(await row.count()).toBe(1);
+    expect(await row.innerText()).toMatch(/Recent projects to add\s+2/);
+    await vi.waitFor(() => {
+      expect(JSON.parse(fs.readFileSync(config, "utf8")).config["grok.desktop.projectImport"]).toEqual({
+        firstRunDecided: false, firstRunCardClosed: true, decidedAt: {},
+      });
+    });
+
+    await page.reload();
+    await row.waitFor();
+    expect(await card.count()).toBe(0);
+    await row.click();
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    expect(await row.innerText()).toMatch(/Recent projects to add\s+2/);
+    expect(await row.evaluate((el) => el === document.activeElement)).toBe(true);
+    await row.click();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    expect(await row.innerText()).toMatch(/Recent projects to add\s+2/);
+    expect(await row.evaluate((el) => el === document.activeElement)).toBe(true);
+  });
+});
+
+it("retrieves skipped work from Add project and starts a chat in the only selected folder", async () => {
+  await withProjectImportDesktop(false, async ({ page, config, first, second, sessionCount }) => {
+    const card = page.locator("#project-import");
+    await card.getByRole("button", { name: "Not now" }).click();
+    expect(await page.locator("#project-import-row").count()).toBe(0);
+    await page.getByRole("tab", { name: "Projects" }).click();
+    const trigger = page.locator("#rail-scroll .rail-add-project-wide");
+    await trigger.click();
+    expect(await page.getByRole("menuitem").evaluateAll((buttons) =>
+      buttons.map((button) => (button.querySelector(".rail-menu-label") || button).textContent?.trim()),
+    )).toEqual(["Clone from GitHub", "New project", "Import a folder", "From recent work · 2"]);
+    await page.getByRole("menuitem", { name: "From recent work · 2" }).click();
+    const dialog = page.locator(".project-import-dialog[open]");
+    await dialog.waitFor();
+    expect(await dialog.getByRole("checkbox", { name: path.basename(first) }).isChecked()).toBe(false);
+    expect(await dialog.getByRole("checkbox", { name: path.basename(second) }).isChecked()).toBe(false);
+    await dialog.getByRole("checkbox", { name: path.basename(second) }).check();
+    await dialog.getByRole("button", { name: "Add 1 project" }).click();
+    await vi.waitFor(() => {
+      const roots = JSON.parse(fs.readFileSync(config, "utf8")).workspaceRoots;
+      expect(JSON.stringify(roots) === JSON.stringify([second])).toBe(true);
+    });
+    await vi.waitFor(() => expect(sessionCount(second)).toBe(2));
+    expect(sessionCount(first)).toBe(1);
+    await page.locator("#input").fill("Send from the selected project.");
+    await page.locator("#send-btn").click();
     await page.locator("#messages .msg.agent", { hasText: "ok" }).waitFor();
   });
 });

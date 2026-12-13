@@ -70,7 +70,10 @@
   let chatSetupFinished = false;
   const chatSetupReported = new Map(); // session id → whether a send was held in this renderer
   let projectImportOffer = null;
+  let projectImportRecent = null;
   let projectImportRequest = null;
+  let projectImportReview = null;
+  let projectImportWelcomeClosed = false;
   let projectImportCard = null;
   let projectImportDialog = null;
   let sendWait = null;
@@ -7409,7 +7412,9 @@
    *  resize, which is usually the on-screen keyboard opening underneath a
    *  picker the user is working in. */
   function closeRailMenuOnly() {
-    if (railMenuEl?.dataset.anchorId === "new-session") railMenuAnchorEl?.setAttribute("aria-expanded", "false");
+    if (railMenuEl?.dataset.anchorId === "new-session" || railMenuEl?.classList.contains("rail-menu-project-import")) {
+      railMenuAnchorEl?.setAttribute("aria-expanded", "false");
+    }
     railMenuAnchorEl = null;
     if (railMenuEl) { railMenuEl.remove(); railMenuEl = null; }
   }
@@ -7624,6 +7629,7 @@
     menu.dataset.anchorId = key || anchor.dataset.railMenuId;
     menu.setAttribute("role", "menu");
     const pickingProject = key === "new-session";
+    const pickingImport = key === "add-project-wide" || key === "add-project-heading";
     const choices = pickingProject ? document.createElement("div") : menu;
     for (const item of items) {
       if (!item) {
@@ -7684,6 +7690,27 @@
       choices.appendChild(btn);
     }
     const filter = pickingProject ? addNewSessionFilter(menu, choices, anchor) : null;
+    if (pickingImport) {
+      menu.classList.add("rail-menu-project-import");
+      menu.setAttribute("aria-label", l10n("Add project"));
+      anchor.setAttribute("aria-expanded", "true");
+      menu.addEventListener("keydown", (event) => {
+        const buttons = [...menu.querySelectorAll("button")];
+        const index = buttons.indexOf(document.activeElement);
+        if (event.key === "Escape") {
+          const target = railMenuAnchorEl;
+          closeRailMenuOnly();
+          target?.focus({ preventScroll: true });
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          const offset = event.key === "ArrowDown" ? 1 : -1;
+          buttons[(index + offset + buttons.length) % buttons.length]?.focus();
+        } else if (event.key === "Home" || event.key === "End") {
+          buttons.at(event.key === "Home" ? 0 : -1)?.focus();
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+      });
+    }
     document.body.appendChild(menu);
     railMenuEl = menu;
 
@@ -9415,7 +9442,9 @@
     const anchor = railPopoverAnchorFor(openMenuKey);
     if (anchor) {
       railMenuAnchorEl = anchor;
-      if (openMenuKey === "new-session") anchor.setAttribute("aria-expanded", "true");
+      if (openMenuKey === "new-session" || railMenuEl?.classList.contains("rail-menu-project-import")) {
+        anchor.setAttribute("aria-expanded", "true");
+      }
       // Re-place it. Keeping the menu open but leaving it at the old fixed
       // coordinates is worse than closing it: rows insert and reorder as
       // frames arrive, so the menu would end up beside whichever row moved
@@ -9486,8 +9515,7 @@
    *
    * The TWIN of addProjectWideButton in projects-rail.js — the two rails are
    * separate implementations and have drifted into different wording before,
-   * which is why the clone hint was moved to a shared builder. Keep these two
-   * in step: same class, same label, same behaviour. It replaces the empty
+   * which is why the clone hint was moved to a shared builder. It replaces the empty
    * state's text link rather than joining it; a link and a button offering one
    * action in one rail is a second mechanism, not a second affordance.
    */
@@ -9501,10 +9529,7 @@
     plus.textContent = "+";
     add.appendChild(plus);
     add.appendChild(document.createTextNode(l10n("Add project")));
-    add.onclick = (e) => {
-      e.stopPropagation();
-      openAddProjectMenu(add);
-    };
+    wireRailAddProject(add, "add-project-wide");
     return add;
   }
 
@@ -9515,11 +9540,24 @@
     btn.innerHTML = ICON.plus;
     btn.title = l10n("Add project");
     btn.setAttribute("aria-label", l10n("Add project"));
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      openAddProjectMenu(btn);
-    };
+    wireRailAddProject(btn, "add-project-heading");
     return btn;
+  }
+
+  function wireRailAddProject(button, key) {
+    button.dataset.railMenuKey = key;
+    if (recentWorkForAddProject()) {
+      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-expanded", "false");
+    }
+    button.onclick = (event) => {
+      event.stopPropagation();
+      openAddProjectMenu(button, key);
+    };
+  }
+
+  function recentWorkForAddProject() {
+    return state.hostKind === "desktop" && addProjectCaps().canImport ? projectImportRecent : null;
   }
 
   function paintRailNewSession(root, inPanel, hasRecent) {
@@ -9638,15 +9676,21 @@
    * Older hosts advertise only `addProjectFolder`, so on those this control
    * behaves exactly as it did before, with no menu at all.
    */
-  function openAddProjectMenu(anchor) {
+  function openAddProjectMenu(anchor, railKey) {
     const items = railAddProjectItems();
+    const recent = railKey && recentWorkForAddProject();
+    if (recent) items.push({
+      label: l10n("From recent work · {0}", recent.count),
+      icon: ICON.download,
+      onSelect: () => requestProjectImport("recent", railKey),
+    });
     // One way in is a click, not a menu that asks permission to be a click.
     // NONE at all means the host has not said yet — the no-project onboarding
     // card can be on screen before `initialState` lands, and its button has to
     // do something. Falling through to the picker is what it did before.
     if (!items.length) vscode.postMessage({ type: "addProjectFolder" });
     else if (items.length === 1) items[0].onSelect();
-    else openRailMenu(anchor, items, "add-project");
+    else openRailMenu(anchor, items, recent ? railKey : "add-project");
   }
 
   function railAddProjectItems(fromNew = false) {
@@ -11935,20 +11979,24 @@
     row.innerHTML = `<span class="rail-twisty" aria-hidden="true">${ICON.download}</span>
       <span class="rail-repo-name">${escapeHtml(label)}</span>
       ${first ? `<span class="project-import-count muted">${count}</span>` : ""}`;
-    row.onclick = () => {
-      if (projectImportOffer.reviewing) showProjectImportFromRail();
-      else requestProjectImport(true);
-    };
+    row.onclick = () => requestProjectImport("rail", row.id);
     return row;
   }
 
-  function requestProjectImport(fromRail) {
-    const offerId = projectImportOffer.id;
-    if (projectImportRequest?.offerId === offerId) {
-      projectImportRequest.fromRail ||= fromRail;
+  function requestProjectImport(source, trigger) {
+    const recent = source === "recent";
+    const offer = recent ? projectImportRecent : projectImportOffer;
+    if (!offer) return;
+    if (source !== "welcome" && (recent ? offer.projects : offer.reviewing)) {
+      showProjectImportDialog(recent ? { ...offer, mode: "recent" } : offer, trigger);
       return;
     }
-    projectImportRequest = { offerId, fromRail };
+    const offerId = offer.id;
+    if (projectImportRequest?.offerId === offerId) {
+      if (source !== "welcome") projectImportRequest = { offerId, source, trigger };
+      return;
+    }
+    projectImportRequest = { offerId, source, trigger };
     vscode.postMessage({ type: "openProjectImport", offerId });
   }
 
@@ -11958,7 +12006,9 @@
   }
 
   function renderProjectImportWelcome(available) {
-    if (!projectImportOffer || projectImportDialog || projectImportOffer.mode !== "first") return false;
+    if (!projectImportOffer || projectImportOffer.mode !== "first" || projectImportDialog
+      || projectImportWelcomeClosed || projectImportOffer.firstRunCardClosed
+      || projectImportRequest?.source === "recent") return false;
     const welcome = $("welcome");
     const show = available && welcome && !welcome.hidden
       && !state.busy && !state.busyLocked && !state.startingPhase && !state.startupStatus && !state.replaying
@@ -11970,28 +12020,33 @@
     }
     if (!show) return false;
     if (!projectImportOffer.reviewing) {
-      requestProjectImport(false);
+      requestProjectImport("welcome");
       return false;
     }
+    projectImportReview = { id: projectImportOffer.id, mode: "first" };
     projectImportCard = buildProjectImportCard(projectImportOffer);
     welcome.insertBefore(projectImportCard, $("welcome-e2e-notice"));
     return true;
   }
 
-  function showProjectImportFromRail() {
+  function showProjectImportDialog(offer, trigger) {
     if (projectImportDialog) return;
     if (projectImportOnWelcome()) {
       $("project-import-title").focus();
       return;
     }
-    projectImportCard ??= buildProjectImportCard(projectImportOffer);
+    projectImportReview = { id: offer.id, mode: offer.mode, trigger };
+    projectImportCard ??= buildProjectImportCard(offer);
     projectImportCard.hidden = false;
     const dialog = document.createElement("dialog");
     dialog.className = "project-import-dialog";
     dialog.setAttribute("aria-labelledby", "project-import-title");
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
-      decideProjectImport([]);
+      cancelProjectImport();
+    });
+    dialog.addEventListener("close", () => {
+      if (projectImportDialog === dialog) cancelProjectImport();
     });
     dialog.appendChild(projectImportCard);
     document.body.appendChild(dialog);
@@ -12004,39 +12059,73 @@
   function removeProjectImportCard() {
     projectImportCard?.remove();
     projectImportCard = null;
-    if (!projectImportDialog) return;
-    projectImportDialog.close();
-    projectImportDialog.remove();
-    unmarkModalAbove(projectImportDialog);
+    projectImportReview = null;
+    const dialog = projectImportDialog;
     projectImportDialog = null;
+    if (!dialog) return;
+    dialog.close();
+    dialog.remove();
+    unmarkModalAbove(dialog);
+  }
+
+  function restoreProjectImportFocus(trigger) {
+    const target = trigger === "project-import-row" ? $(trigger) : railPopoverAnchorFor(trigger);
+    const fallbacks = rail()?.querySelectorAll(".rail-add-project-wide:not(.rail-new-session), .rail-add-project") || [];
+    const visible = [target, ...fallbacks, railPanel()?.querySelector(".rail-new-session"), $("input")]
+      .find((el) => el && !el.disabled && !el.closest("[hidden], [inert]")
+        && (el.checkVisibility?.({ checkVisibilityCSS: true }) ?? getComputedStyle(el).display !== "none"));
+    visible?.focus({ preventScroll: true });
+  }
+
+  function cancelProjectImport() {
+    const { id: offerId, mode, trigger } = projectImportReview;
+    const firstRunCard = mode === "first" && !projectImportDialog;
+    if (firstRunCard) projectImportWelcomeClosed = true;
+    if (mode === "recent") projectImportRecent = { id: offerId, count: projectImportRecent.count };
+    else projectImportOffer = { ...projectImportOffer, reviewing: false };
+    removeProjectImportCard();
+    vscode.postMessage({ type: "cancelProjectImport", offerId, ...(firstRunCard ? { firstRunCard: true } : {}) });
+    renderWelcomeTip();
+    restoreProjectImportFocus(trigger || "project-import-row");
   }
 
   function decideProjectImport(projectIds) {
-    const offerId = projectImportOffer.id;
-    receiveProjectImportOffer(null);
+    const { id: offerId, mode } = projectImportReview;
+    if (mode === "recent") {
+      const { id, count } = projectImportRecent;
+      receiveProjectImportOffer(projectImportOffer, { id, count });
+    } else receiveProjectImportOffer(null, projectImportRecent);
     if (projectIds.length) vscode.postMessage({ type: "addImportedProjects", offerId, projectIds });
     else vscode.postMessage({ type: "dismissProjectImport", offerId });
   }
 
-  function receiveProjectImportOffer(offer) {
-    const fromRail = projectImportRequest?.fromRail;
+  function receiveProjectImportOffer(offer, recent) {
+    const review = projectImportReview;
+    const reviewing = review?.mode === "recent" ? recent?.projects && recent : offer?.reviewing && offer;
+    const ended = review && reviewing?.id !== review.id;
     const active = document.activeElement;
-    const restoreRailFocus = !offer && (projectImportDialog || active === $("project-import-row"));
-    const restoreComposerFocus = !offer && projectImportCard?.contains(active);
-    const changed = projectImportOffer?.id !== offer?.id;
-    if (changed) removeProjectImportCard();
+    const restoreRailFocus = (ended && projectImportDialog) || (!offer && active === $("project-import-row"));
+    const restoreComposerFocus = ended && projectImportCard?.contains(active);
+    const changed = projectImportOffer?.id !== offer?.id || !!projectImportRecent !== !!recent;
+    if (ended) removeProjectImportCard();
+    if (projectImportRecent?.id !== recent?.id && railMenuEl?.classList.contains("rail-menu-project-import")) {
+      closeRailMenuOnly();
+    }
     projectImportOffer = offer;
-    if (offer?.reviewing || projectImportRequest?.offerId !== offer?.id) projectImportRequest = null;
+    projectImportRecent = recent;
     if (changed) renderRail();
-    if (offer && fromRail) {
-      if (offer.reviewing) showProjectImportFromRail();
-      else requestProjectImport(true);
+    const request = projectImportRequest;
+    if (request) {
+      const requested = request.source === "recent" ? recent : offer;
+      const ready = request.source === "recent" ? !!recent?.projects : !!offer?.reviewing;
+      if (!requested || ready || requested.id !== request.offerId) {
+        projectImportRequest = null;
+        if (requested && request.source !== "welcome") requestProjectImport(request.source, request.trigger);
+      }
     }
     renderWelcomeTip();
-    if (restoreRailFocus) {
-      const target = rail()?.querySelector(".rail-add-project-wide, .rail-add-project")
-        || railPanel()?.querySelector(".rail-new-session:not(:disabled)");
-      (target || $("input"))?.focus({ preventScroll: true });
+    if (restoreRailFocus && !projectImportDialog) {
+      restoreProjectImportFocus(review?.trigger);
     } else if (restoreComposerFocus) $("input")?.focus({ preventScroll: true });
   }
 
@@ -12058,28 +12147,32 @@
 
   function buildProjectImportCard({ mode, projects }) {
     const first = mode === "first";
+    const recent = mode === "recent";
     const count = projects.length;
     const initialCount = first ? Math.min(count, 5) : count;
-    const title = first ? l10n("Add the projects you're working on") : count === 1
+    const title = recent ? l10n("Add from recent work") : first ? l10n("Add the projects you're working on") : count === 1
       ? l10n("1 project you left out has new work") : l10n("{0} projects you left out have new work", count);
     let description = l10n("You worked in these since you last looked. Add them to your rail, or skip them until there is more new work.");
     if (first) description = count === 1
       ? l10n("In the last 7 days you worked in 1 project on this computer that isn't in your rail yet. Pick it to add it here. You can also open a project you add from your phone.")
       : l10n("In the last 7 days you worked in {0} projects on this computer that aren't in your rail yet. Pick the ones you want here. You can also open a project you add from your phone.", count);
-    const legend = first ? l10n("Most active first") : l10n("Worked on since you last looked");
+    if (recent) description = l10n("Choose which projects from the last 7 days to add to your rail.");
+    const legend = first || recent ? l10n("Most active first") : l10n("Worked on since you last looked");
     const card = document.createElement("section");
     card.id = "project-import";
     card.className = "card project-import";
     card.setAttribute("aria-labelledby", "project-import-title");
     const rows = projects.map((project, index) => {
       const id = `project-import-option-${index}`;
+      // From recent work lists skipped projects too, so nothing starts ticked:
+      // one press of Add must never bring back everything the person skipped.
       return `<label class="question-option" ${index >= initialCount ? "hidden" : ""}>
-        <input type="checkbox" value="${escapeHtml(project.id)}" ${index < initialCount ? "checked" : ""}
+        <input type="checkbox" value="${escapeHtml(project.id)}" ${!recent && index < initialCount ? "checked" : ""}
           aria-labelledby="${id}-name" aria-describedby="${id}-meta">
           <span>
             <span class="question-option-label"><span id="${id}-name">${escapeHtml(project.name)}</span>
               <code class="project-import-path muted">${escapeHtml(project.path)}</code></span>
-            <span class="question-option-desc" id="${id}-meta">${escapeHtml(projectImportMeta(project, first))}</span>
+            <span class="question-option-desc" id="${id}-meta">${escapeHtml(projectImportMeta(project, first || recent))}</span>
           </span>
       </label>`;
     });
@@ -12098,7 +12191,7 @@
       ${first ? `<p class="question-option-desc">${escapeHtml(l10n("Projects already in your rail aren't listed. Chats from scripts, subagents and temporary folders aren't counted."))}</p>` : ""}
       <div class="chat-setup-footer">
         <div class="chat-setup-actions">
-          <button class="onb-action onb-secondary project-import-dismiss" type="button">${escapeHtml(l10n("Not now"))}</button>
+          ${recent ? "" : `<button class="onb-action onb-secondary project-import-dismiss" type="button">${escapeHtml(l10n("Not now"))}</button>`}
           <button class="onb-action chat-setup-action project-import-add" type="button"></button>
         </div>
       </div>`;
@@ -12118,8 +12211,9 @@
       more.hidden = true;
       hiddenRows[0]?.querySelector("input").focus({ preventScroll: true });
     };
-    card.querySelector(".project-import-close").onclick = () => decideProjectImport([]);
-    card.querySelector(".project-import-dismiss").onclick = () => decideProjectImport([]);
+    card.querySelector(".project-import-close").onclick = cancelProjectImport;
+    const dismiss = card.querySelector(".project-import-dismiss");
+    if (dismiss) dismiss.onclick = () => decideProjectImport([]);
     add.onclick = () => {
       const selected = picked();
       if (selected.length) decideProjectImport(selected);
@@ -24045,7 +24139,7 @@ ${fullText}`
         renderWelcomeTip();
         break;
       case "projectImportOffer":
-        receiveProjectImportOffer(msg.offer);
+        if (!IS_REMOTE) receiveProjectImportOffer(msg.offer, msg.recent);
         break;
       case "hostReachable":
         // The shell's own voice, not the host's: the connection this view's

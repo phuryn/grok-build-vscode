@@ -484,6 +484,7 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   openProjectImport: "host-local",
   addImportedProjects: "host-local",
   dismissProjectImport: "host-local",
+  cancelProjectImport: "host-local",
   // Same reasoning, and one more: closing a folder ends every conversation
   // in it and kills their agents. A remote must never be able to do that to
   // the machine it is borrowing.
@@ -720,6 +721,7 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   openProjectImport: false,
   addImportedProjects: false,
   dismissProjectImport: false,
+  cancelProjectImport: false,
   removeProjectFolder: false,
   openGlobalConfig: false,
   openProviderConfig: false,

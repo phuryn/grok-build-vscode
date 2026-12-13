@@ -127,6 +127,11 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "openProjectImport":
     case "dismissProjectImport":
       return isProjectImportId(raw.offerId) && Object.keys(raw).length === 2 ? { type, offerId: raw.offerId } : null;
+    case "cancelProjectImport":
+      if (!isProjectImportId(raw.offerId)) return null;
+      if (Object.keys(raw).length === 2) return { type, offerId: raw.offerId };
+      return raw.firstRunCard === true && Object.keys(raw).length === 3
+        ? { type, offerId: raw.offerId, firstRunCard: true } : null;
     case "addImportedProjects":
       return isProjectImportId(raw.offerId) && Array.isArray(raw.projectIds) && raw.projectIds.length
         && raw.projectIds.every(isProjectImportId) && Object.keys(raw).length === 3

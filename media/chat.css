@@ -1117,6 +1117,11 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-menu-icon { display: inline-flex; flex: 0 0 auto; width: 14px; color: var(--vscode-descriptionForeground); }
 .rail-menu-icon svg { width: 13px; height: 13px; }
 .rail-menu-item.danger .rail-menu-icon { color: inherit; }
+.rail-menu-project-import { border-radius: var(--chat-radius-code); }
+.rail-menu-project-import > .rail-menu-item:last-child { min-height: 32px; }
+@media (hover: none), (pointer: coarse) {
+  .rail-menu-project-import > .rail-menu-item:last-child { min-height: 44px; }
+}
 .rail-menu-sep { height: 1px; margin: 3px 2px; background: var(--vscode-panel-border); }
 .rail-menu .rail-project-filter { flex: none; padding-inline: 9px; }
 .rail-project-choices { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }

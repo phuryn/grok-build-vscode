@@ -417,6 +417,8 @@ export type QueuedSend = {
   chips?: FileChip[];
 };
 
+type ProjectImportRow = import("./project-import").ProjectImportCandidate & { id: string };
+
 export type HostMsg =
   | { type: "cloudHostUpdateState"; installed: string | null; latest: string | null;
       state: "current" | "available" | "queued" | "updating" | "failed"; mandatory?: true; error?: string;
@@ -635,8 +637,10 @@ export type HostMsg =
         id: string;
         mode: "first" | "later";
         reviewing: boolean;
-        projects: (import("./project-import").ProjectImportCandidate & { id: string })[];
+        firstRunCardClosed?: true;
+        projects: ProjectImportRow[];
       };
+      recent?: null | { id: string; count: number; projects?: ProjectImportRow[] };
     }
   | { type: "worktreesEnabled"; value: boolean }
   | { type: "managedWorktreeSettings"; enabled: boolean; branchPrefix: string; entries?: ManagedWorktreeSummary[];
@@ -1281,6 +1285,7 @@ export type WebviewMsg =
   | { type: "openProjectImport"; offerId: string }
   | { type: "addImportedProjects"; offerId: string; projectIds: string[] }
   | { type: "dismissProjectImport"; offerId: string }
+  | { type: "cancelProjectImport"; offerId: string; firstRunCard?: true }
   /** Add a folder this host offered (the Add-to-Projects prompt, Recent's
    *  "Add to Projects") to the host's project list, from any view. */
   | { type: "addToProjects"; cwd: string }
@@ -1792,7 +1797,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   setShowThinking: true, setAppPurpose: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setPinLiveWorkflows: true, setExpandDiffCard: true, setShowTurnDuration: true,
   completeChatSetup: true,
   chatSetupActivity: true,
-  openProjectImport: true, addImportedProjects: true, dismissProjectImport: true,
+  openProjectImport: true, addImportedProjects: true, dismissProjectImport: true, cancelProjectImport: true,
   railInteraction: true,
   setSoundNotifications: true, setProcessingSound: true, setInputNeededSound: true, setDeskAlerts: true, setReadRepliesAloud: true, setSummarizeRepliesAloud: true, setVoiceSendPhrase: true, setVoiceKeyterms: true, setTelemetryEnabled: true, setThumbsFeedback: true, setDesktopTray: true, summarizeSpeech: true, requestImageFull: true, requestImageOriginal: true, composerFocus: true,
   dropFile: true, permissionAnswer: true, exitPlanAnswer: true, questionAnswer: true,

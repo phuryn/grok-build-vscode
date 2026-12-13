@@ -192,6 +192,7 @@
     "openProjectImport",
     "addImportedProjects",
     "dismissProjectImport",
+    "cancelProjectImport",
     "railInteraction",
     "listManagedWorktrees", "setManagedWorktrees", "removeManagedWorktree", "openWorktreeTrust",
     "desktopWorktree",

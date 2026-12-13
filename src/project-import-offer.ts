@@ -9,8 +9,9 @@ import { pathsEqual } from "./worktree";
 
 type OfferMessage = Extract<HostMsg, { type: "projectImportOffer" }>;
 type Offer = NonNullable<OfferMessage["offer"]>;
+type Recent = Pick<Offer, "id" | "projects" | "reviewing">;
 export type ProjectImportAction = Extract<WebviewMsg, {
-  type: "openProjectImport" | "addImportedProjects" | "dismissProjectImport";
+  type: "openProjectImport" | "addImportedProjects" | "dismissProjectImport" | "cancelProjectImport";
 }>;
 
 const START_DELAY_MS = 1_000;
@@ -37,7 +38,9 @@ export class ProjectImportOffers {
   private stopped = false;
   private deciding = false;
   private offer: Offer | null = null;
-  private published?: string;
+  private recent: Recent | null = null;
+  private offerKey?: string;
+  private recentKey?: string;
   private publishedProviders?: string;
 
   constructor(private readonly host: OfferHost) {}
@@ -45,7 +48,9 @@ export class ProjectImportOffers {
   resetView(): void {
     this.ready = false;
     this.offer = null;
-    this.published = undefined;
+    this.recent = null;
+    this.offerKey = undefined;
+    this.recentKey = undefined;
     this.publishedProviders = undefined;
   }
 
@@ -83,19 +88,37 @@ export class ProjectImportOffers {
 
   async handle(action: ProjectImportAction): Promise<void> {
     this.providersChanged();
-    const offer = this.offer;
-    if (!this.ready || this.deciding || !offer || offer.id !== action.offerId) return;
+    if (!this.ready || this.deciding) return;
+    const recent = this.recent?.id === action.offerId;
+    const review = recent ? this.recent : this.offer;
+    if (!review || review.id !== action.offerId) return;
     if (action.type === "openProjectImport") {
-      if (offer.reviewing) return;
+      if (review.reviewing) return;
       this.publish();
-      if (this.offer !== offer) return;
-      offer.reviewing = true;
-      this.host.post({ type: "projectImportOffer", offer });
+      if ((recent ? this.recent : this.offer) !== review) return;
+      if (this.offer) this.offer.reviewing = false;
+      if (this.recent) this.recent.reviewing = false;
+      review.reviewing = true;
+      this.post();
       return;
     }
-    if (!offer.reviewing) return;
+    if (!review.reviewing) return;
+    if (action.type === "cancelProjectImport") {
+      review.reviewing = false;
+      if (!recent && this.offer?.mode === "first" && action.firstRunCard) {
+        this.deciding = true;
+        try {
+          const decisions = this.decisions(this.host.now());
+          await this.host.writeDecisions({ ...decisions, firstRunCardClosed: true });
+        } catch { this.host.reportError(); }
+        finally { this.deciding = false; }
+      }
+      this.publish(undefined, true);
+      return;
+    }
+    if (recent && action.type === "dismissProjectImport") return;
     const ids = action.type === "addImportedProjects" ? new Set(action.projectIds) : new Set<string>();
-    const chosen = offer.projects.filter(({ id }) => ids.has(id));
+    const chosen = review.projects.filter(({ id }) => ids.has(id));
     if (chosen.length !== ids.size || (action.type === "addImportedProjects" && !chosen.length)) return;
 
     this.deciding = true;
@@ -104,13 +127,12 @@ export class ProjectImportOffers {
       const wasEmpty = !this.host.openFolders().length;
       const decisions = this.decisions(now);
       decisions.firstRunDecided = true;
-      for (const project of offer.projects) {
+      for (const project of recent ? chosen : review.projects) {
         const key = normalizeRepoPath(project.path);
         decisions.decidedAt[key] = Math.max(decisions.decidedAt[key] ?? 0, now);
       }
       await this.host.writeDecisions(decisions);
-      this.offer = null;
-      this.published = undefined;
+      review.reviewing = false;
       for (const project of chosen) {
         if (this.stopped || project.last < this.host.now() - PROJECT_IMPORT_WINDOW_MS
           || !(await this.host.verifyRoot(project.path))) continue;
@@ -124,7 +146,7 @@ export class ProjectImportOffers {
       }
     } finally {
       this.deciding = false;
-      this.publish();
+      this.publish(undefined, true);
     }
   }
 
@@ -146,23 +168,45 @@ export class ProjectImportOffers {
     this.timer.unref();
   }
 
-  private publish(providers?: readonly ProjectImportProvider[]): void {
+  private publish(providers?: readonly ProjectImportProvider[], force = false): void {
     if (!this.ready || !this.cache || this.deciding) return;
     const listable = providers ?? this.host.listableProviders();
     const providersKey = listable.join(",");
-    if (this.offer?.reviewing && this.publishedProviders === providersKey) return;
+    if ((this.offer?.reviewing || this.recent?.reviewing) && this.publishedProviders === providersKey) return;
     this.publishedProviders = providersKey;
     const now = this.host.now();
     const decisions = this.decisions(now);
     const mode = decisions.firstRunDecided ? "later" : "first";
-    const projects = projectImportCandidates(this.cache, this.host.openFolders(), decisions, now, new Set(listable));
-    const key = JSON.stringify({ mode, projects });
-    if (this.published === key) return;
-    this.published = key;
-    this.offer = projects.length ? {
-      id: randomUUID(), mode, reviewing: false,
-      projects: projects.map((project) => ({ ...project, id: randomUUID() })),
-    } : null;
-    this.host.post({ type: "projectImportOffer", offer: this.offer });
+    const openFolders = this.host.openFolders();
+    const roster = new Set(listable);
+    const projects = projectImportCandidates(this.cache, openFolders, decisions, now, roster);
+    const all = Object.keys(decisions.decidedAt).length
+      ? projectImportCandidates(this.cache, openFolders, { ...decisions, decidedAt: {} }, now, roster)
+      : projects;
+    const key = JSON.stringify({ mode, firstRunCardClosed: decisions.firstRunCardClosed, projects });
+    const recentKey = JSON.stringify(all);
+    if (!force && this.offerKey === key && this.recentKey === recentKey) return;
+    if (this.offerKey !== key) {
+      this.offerKey = key;
+      this.offer = projects.length ? {
+        id: randomUUID(), mode, reviewing: false, firstRunCardClosed: decisions.firstRunCardClosed,
+        projects: projects.map((project) => ({ ...project, id: randomUUID() })),
+      } : null;
+    }
+    if (this.recentKey !== recentKey) {
+      this.recentKey = recentKey;
+      this.recent = all.length ? {
+        id: randomUUID(), reviewing: false,
+        projects: all.map((project) => ({ ...project, id: randomUUID() })),
+      } : null;
+    }
+    this.post();
+  }
+
+  private post(): void {
+    const recent = this.recent;
+    this.host.post({ type: "projectImportOffer", offer: this.offer, recent: recent && {
+      id: recent.id, count: recent.projects.length, ...(recent.reviewing ? { projects: recent.projects } : {}),
+    } });
   }
 }

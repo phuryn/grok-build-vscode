@@ -618,18 +618,22 @@ posted.
   markers, file activity, folder eligibility, worktree grouping and ranking.
   `project-import-offer.test.ts` covers the deferred scan, cached review,
   the rail's provider filter, updates on connect and disconnect, add and
-  dismiss decisions, root verification and remote message policy.
+  dismiss decisions, freeze release on cancel, recovery of skipped projects,
+  root verification and remote message policy.
   `project-import.dom.test.ts` covers first-chat setup priority, the fixed row
-  in both tabs and both rail mounts, focus on offer withdrawal, the checkbox
-  lists, the posted decisions and draft preservation. The separate VS Code
+  in both tabs and both rail mounts, X and Escape, focus on cancellation and
+  withdrawal, Add project with and without recent work, and draft preservation.
+  The separate VS Code
   Projects view and linked clients have no row. `node scripts/project-import-screens.mjs`
-  captures both tabs and the desktop review at two widths and in both themes
+  captures both tabs, the reviews and the menu at two widths and in both themes
   using synthetic offers. It checks row alignment, scroll isolation, keyboard
   entry and focus return, and the rendered rail button shape.
   `test/desktop/project-import.test.ts` checks that a fresh desktop profile
   with existing history opens only the default project and offers other
   projects after chat setup. It also checks that a project imported into an
-  empty rail gets a working composer. `project-discovery.test.ts` covers
+  empty rail gets a working composer, that closing the first card survives a
+  reload, and that Add project can register a selected project after Not now.
+  `project-discovery.test.ts` covers
   workspace initialization and the archive capability signal.
 - **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,
   recency ordering, filtering, touch focus, keyboard project routing, old-host data
