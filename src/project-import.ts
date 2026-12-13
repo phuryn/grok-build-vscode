@@ -452,10 +452,12 @@ export interface ProjectImportCandidate extends ProjectImportCounts {
 
 export function projectImportCandidates(
   scan: ProjectImportScan, open: readonly string[], decisions: ProjectImportDecisions, now: number,
+  listableProviders?: ReadonlySet<ProjectImportProvider>,
 ): ProjectImportCandidate[] {
   const openKeys = new Set(open.map((cwd) => normalizeRepoPath(cwd)));
   const projects = new Map<string, { row: ProjectImportCandidate; days: Set<string> }>();
   for (const { provider, cwd, project, last } of scan.activity) {
+    if (listableProviders && !listableProviders.has(provider)) continue;
     const key = normalizeRepoPath(project);
     const decided = Math.max(decisions.decidedAt[key] ?? -Infinity, decisions.decidedAt[normalizeRepoPath(cwd)] ?? -Infinity);
     if (!withinWeek(last, now) || openKeys.has(key) || openKeys.has(normalizeRepoPath(cwd))

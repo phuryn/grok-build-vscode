@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { ProjectImportOffers } from "../src/project-import-offer";
-import type { ProjectImportDecisions, ProjectImportScan } from "../src/project-import";
+import type { ProjectImportDecisions, ProjectImportProvider, ProjectImportScan } from "../src/project-import";
 import type { HostMsg } from "../src/protocol";
 import { allowFromRemote, INBOUND_DISPOSITION, OUTBOUND_DISPOSITION, transformHostMsgForRemote, type MediaInlineDeps } from "../src/remote-policy";
 import { filterAuthorizedOutbound } from "../src/remote-uplink";
@@ -15,13 +15,14 @@ const NOW = new Date(2026, 5, 10, 12).getTime();
 const alpha = path.resolve("fixture-projects", "alpha");
 const beta = path.resolve("fixture-projects", "beta");
 const gamma = path.resolve("fixture-projects", "gamma");
-const activity = (project: string, last = NOW - 2_000): ProjectImportScan["activity"][number] =>
-  ({ cwd: project, project, last, provider: "claude" });
+const activity = (project: string, last = NOW - 2_000, provider: ProjectImportProvider = "claude"): ProjectImportScan["activity"][number] =>
+  ({ cwd: project, project, last, provider });
 
 function harness(initialActivity = [activity(alpha), activity(beta)]) {
   const state = {
     result: { activity: initialActivity, excluded: {} },
     decisions: { firstRunDecided: false, decidedAt: {} } as ProjectImportDecisions,
+    providers: ["grok", "claude"] as ProjectImportProvider[],
   };
   const open: string[] = [];
   const messages: Message[] = [];
@@ -31,6 +32,7 @@ function harness(initialActivity = [activity(alpha), activity(beta)]) {
   const controller = new ProjectImportOffers({
     now: Date.now, scan,
     openFolders: () => open,
+    listableProviders: () => state.providers,
     readDecisions: () => state.decisions,
     writeDecisions: async (value) => { state.decisions = value; },
     post: (msg) => { messages.push(structuredClone(msg)); },
@@ -117,6 +119,61 @@ describe("desktop project import offers", () => {
     h.controller.dispose();
   });
 
+  it("counts and ranks only listable providers, including in an open review", async () => {
+    const grokLast = NOW - 86_400_000;
+    const h = harness([activity(alpha, grokLast, "grok"), activity(alpha), activity(beta)]);
+    h.state.providers = ["grok"];
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const first = h.current()!;
+    expect(first.projects).toEqual([
+      expect.objectContaining({ path: alpha, chats: 1, days: 1, last: grokLast, byProvider: { grok: 1 } }),
+    ]);
+
+    h.state.providers.push("claude");
+    h.controller.providersChanged();
+    const connected = h.current()!;
+    expect(connected.projects).toEqual([
+      expect.objectContaining({ path: alpha, chats: 2, days: 2, last: NOW - 2_000, byProvider: { grok: 1, claude: 1 } }),
+      expect.objectContaining({ path: beta, chats: 1, byProvider: { claude: 1 } }),
+    ]);
+
+    await h.controller.handle({ type: "openProjectImport", offerId: connected.id });
+    h.state.providers = ["grok"];
+    h.controller.providersChanged();
+    expect(h.current()).toMatchObject({ reviewing: false, projects: first.projects.map(({ id: _id, ...row }) =>
+      expect.objectContaining(row)) });
+    await h.controller.handle({ type: "addImportedProjects", offerId: connected.id,
+      projectIds: [connected.projects[1].id] });
+    expect(h.addFolder).not.toHaveBeenCalled();
+    expect(h.state.decisions.firstRunDecided).toBe(false);
+    expect(h.scan).toHaveBeenCalledOnce();
+    h.controller.dispose();
+  });
+
+  it("offers a newly connected provider's cached work in later mode and retracts it on disconnect", async () => {
+    const h = harness([activity(alpha, NOW - 2_000, "grok"), activity(beta)]);
+    h.state.providers = ["grok"];
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { id } = h.current()!;
+    await h.controller.handle({ type: "openProjectImport", offerId: id });
+    await h.controller.handle({ type: "dismissProjectImport", offerId: id });
+    expect(h.current()).toBeNull();
+    expect(Object.keys(h.state.decisions.decidedAt)).toEqual([normalizeRepoPath(alpha)]);
+
+    h.state.providers.push("claude");
+    h.controller.providersChanged();
+    expect(h.current()).toMatchObject({ mode: "later", projects: [
+      expect.objectContaining({ path: beta, chats: 1, byProvider: { claude: 1 } }),
+    ] });
+    h.state.providers = ["grok"];
+    h.controller.providersChanged();
+    expect(h.current()).toBeNull();
+    expect(h.scan).toHaveBeenCalledOnce();
+    h.controller.dispose();
+  });
+
   it("skips a root that failed verification and a folder added while the card was open", async () => {
     const h = harness();
     h.controller.viewReady(true);
@@ -132,6 +189,22 @@ describe("desktop project import offers", () => {
     expect(h.current()).toBeNull();
     h.controller.dispose();
   });
+});
+
+it("uses the adapter history roster and refreshes the cached offer when provider state changes", () => {
+  const sidebar = Object.create(GrokSidebar.prototype);
+  sidebar.host = { canSwitchWorkspaceFolder: true, getConfiguration: vi.fn() };
+  sidebar.providerStateMessage = () => ({ type: "providerState" });
+  sidebar.post = vi.fn();
+  sidebar.postMuseVoiceAvailability = vi.fn();
+  sidebar.connectedProviders = () => ["claude", "muse"];
+  sidebar.hasProviderConsent = (provider: string) => provider === "agy";
+  expect(sidebar.adapterHistoryProviders()).toEqual(expect.arrayContaining(["claude", "muse", "agy"]));
+  const controller = sidebar.projectImportController();
+  expect(controller.host.listableProviders()).toEqual(["grok", "claude", "agy"]);
+  const refresh = vi.spyOn(controller, "providersChanged");
+  sidebar.postProviderState();
+  expect(refresh).toHaveBeenCalledOnce();
 });
 
 it("routes imported folder adds through the desktop catalog path without switching sessions", async () => {

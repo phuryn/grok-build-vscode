@@ -3691,6 +3691,7 @@ export class GrokSidebar {
     this.post(message);
     void this.settingsEditor?.webview.postMessage(message);
     this.postMuseVoiceAvailability();
+    this.projectImport?.providersChanged();
   }
 
   private postMuseVoiceAvailability(): void {
@@ -9869,6 +9870,11 @@ Only continue if you trust this code.`,
           });
         },
         openFolders: () => this.openWorkspaceFolders(),
+        listableProviders: () => {
+          const adapters = this.adapterHistoryProviders();
+          return (["grok", "claude", "codex", "agy"] as const)
+            .filter(provider => provider === "grok" || adapters.includes(provider));
+        },
         readDecisions: () => config.get(PROJECT_IMPORT_CONFIG_KEY),
         writeDecisions: (value) => config.update(PROJECT_IMPORT_CONFIG_KEY, value, "global"),
         verifyRoot: (cwd) => verifyProjectImportRoot(cwd, projectImportFs, projectImportHomes().temp),
@@ -11442,7 +11448,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private static readonly RECENT_REFRESH_MS = 10_000;
   private static readonly RECENT_POLL_MS = 45_000;
 
-  private recentHistoryProviders(): AcpProvider[] {
+  private adapterHistoryProviders(): AcpProvider[] {
     const connected = this.connectedProviders();
     return INTERNAL_PROVIDERS.filter(usesAdapterHistory)
       .filter((provider) => provider === "agy" ? this.hasProviderConsent("agy") : connected.includes(provider));
@@ -11585,7 +11591,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const now = Date.now();
     const authorizedKeys = new Set(authorized.map(normalizeFsPath));
-    const providers = this.recentHistoryProviders();
+    const providers = this.adapterHistoryProviders();
     const grokHome = resolveGrokHome(process.env);
     this.requestRecentHistory(authorized, providers, grokHome, now);
     const catalog = this.recentCatalog?.grokHome === grokHome ? this.recentCatalog : undefined;
@@ -11708,7 +11714,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const catalog = this.recentCatalog?.grokHome === resolveGrokHome(process.env) ? this.recentCatalog : undefined;
       const now = Date.now();
       const authorizedKeys = new Set(authorized.map(normalizeFsPath));
-      const providers = this.recentHistoryProviders();
+      const providers = this.adapterHistoryProviders();
       const liveRows = this.recentLiveRows(authorizedKeys, providers, catalog, overrides, now);
       const promoted = new Map<string, SessionListEntry>();
       for (const entry of liveRows) {
@@ -11837,7 +11843,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const authorized = this.authorizedSessionCwds();
     if (refreshAdapters && authorized.length) {
       if (this.recentCatalog) this.recentCatalog.at = 0;
-      const providers = this.recentHistoryProviders();
+      const providers = this.adapterHistoryProviders();
       const cwd = authorized[0];
       // One request per provider refreshes all the folders already registered by Projects.
       for (const provider of providers) {
@@ -18621,9 +18627,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       };
     }
     cwd = listCwd;
-    const providers = this.connectedProviders();
-    if (this.hasProviderConsent("agy") && !providers.includes("agy")) providers.push("agy");
-    const adapterProviders = providers.filter(usesAdapterHistory);
+    const adapterProviders = this.adapterHistoryProviders();
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     // A project's history includes its worktree folders, for every provider:
     // Grok's rows already do (buildGrokSessionsList), and an adapter's are
@@ -18656,11 +18660,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
       }
     };
-    if (providers.includes("codex")) take(this.codexSessionCache);
-    if (providers.includes("muse")) take(this.museSessionCache);
-    if (providers.includes("deepseek")) take(this.deepseekSessionCache);
-    if (providers.includes("agy")) take(this.agySessionCache);
-    if (providers.includes("claude")) take(this.claudeSessionCache);
+    if (adapterProviders.includes("codex")) take(this.codexSessionCache);
+    if (adapterProviders.includes("muse")) take(this.museSessionCache);
+    if (adapterProviders.includes("deepseek")) take(this.deepseekSessionCache);
+    if (adapterProviders.includes("agy")) take(this.agySessionCache);
+    if (adapterProviders.includes("claude")) take(this.claudeSessionCache);
     // The adapters list everything, so the horizon (HISTORY_HORIZON_MS) is
     // applied to their rows here. The caches keep every row: a pinned old
     // conversation is still looked up in them.
@@ -18685,7 +18689,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     adapter.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
     const merged = query
-      ? mergeProviderSessionEntries(grok?.entries ?? [], adapter, providers, query)
+      ? mergeProviderSessionEntries(grok?.entries ?? [], adapter, adapterProviders, query)
       : undefined;
     const combinedPage = query ? undefined : mergeProviderHistoryPage(
       grok,

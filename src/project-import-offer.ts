@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { HostMsg, WebviewMsg } from "./protocol";
 import {
   PROJECT_IMPORT_WINDOW_MS, projectImportCandidates, readProjectImportDecisions,
-  type ProjectImportDecisions, type ProjectImportScan,
+  type ProjectImportDecisions, type ProjectImportProvider, type ProjectImportScan,
 } from "./project-import";
 import { normalizeRepoPath } from "./sessions";
 import { pathsEqual } from "./worktree";
@@ -20,6 +20,7 @@ interface OfferHost {
   now(): number;
   scan(): Promise<ProjectImportScan>;
   openFolders(): string[];
+  listableProviders(): readonly ProjectImportProvider[];
   readDecisions(): unknown;
   writeDecisions(decisions: ProjectImportDecisions): PromiseLike<void>;
   addFolder(cwd: string): Promise<void>;
@@ -37,6 +38,7 @@ export class ProjectImportOffers {
   private deciding = false;
   private offer: Offer | null = null;
   private published?: string;
+  private publishedProviders?: string;
 
   constructor(private readonly host: OfferHost) {}
 
@@ -44,6 +46,7 @@ export class ProjectImportOffers {
     this.ready = false;
     this.offer = null;
     this.published = undefined;
+    this.publishedProviders = undefined;
   }
 
   viewReady(subscribed: boolean): void {
@@ -64,6 +67,12 @@ export class ProjectImportOffers {
     this.publish();
   }
 
+  providersChanged(): void {
+    if (!this.ready || !this.cache) return;
+    const providers = this.host.listableProviders();
+    if (providers.join(",") !== this.publishedProviders) this.publish(providers);
+  }
+
   async removed(cwd: string): Promise<void> {
     const now = this.host.now();
     const decisions = this.decisions(now);
@@ -73,6 +82,7 @@ export class ProjectImportOffers {
   }
 
   async handle(action: ProjectImportAction): Promise<void> {
+    this.providersChanged();
     const offer = this.offer;
     if (!this.ready || this.deciding || !offer || offer.id !== action.offerId) return;
     if (action.type === "openProjectImport") {
@@ -103,6 +113,7 @@ export class ProjectImportOffers {
       for (const project of chosen) {
         if (this.stopped || project.last < this.host.now() - PROJECT_IMPORT_WINDOW_MS
           || !(await this.host.verifyRoot(project.path))) continue;
+        if (!this.host.listableProviders().some(provider => project.byProvider[provider])) continue;
         const key = normalizeRepoPath(project.path);
         if (this.stopped || this.host.openFolders().some((cwd) => pathsEqual(cwd, project.path))) continue;
         const latest = this.decisions(this.host.now()).decidedAt[key];
@@ -133,12 +144,16 @@ export class ProjectImportOffers {
     this.timer.unref();
   }
 
-  private publish(): void {
-    if (!this.ready || !this.cache || this.offer?.reviewing || this.deciding) return;
+  private publish(providers?: readonly ProjectImportProvider[]): void {
+    if (!this.ready || !this.cache || this.deciding) return;
+    const listable = providers ?? this.host.listableProviders();
+    const providersKey = listable.join(",");
+    if (this.offer?.reviewing && this.publishedProviders === providersKey) return;
+    this.publishedProviders = providersKey;
     const now = this.host.now();
     const decisions = this.decisions(now);
     const mode = decisions.firstRunDecided ? "later" : "first";
-    const projects = projectImportCandidates(this.cache, this.host.openFolders(), decisions, now);
+    const projects = projectImportCandidates(this.cache, this.host.openFolders(), decisions, now, new Set(listable));
     const key = JSON.stringify({ mode, projects });
     if (this.published === key) return;
     this.published = key;

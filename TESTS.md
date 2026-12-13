@@ -615,7 +615,8 @@ posted.
 - **Desktop recent project import** uses `project-import.test.ts` for provider
   markers, file activity, folder eligibility, worktree grouping and ranking.
   `project-import-offer.test.ts` covers the deferred scan, cached review,
-  add and dismiss decisions, root verification and remote message policy.
+  the rail's provider filter, updates on connect and disconnect, add and
+  dismiss decisions, root verification and remote message policy.
   `project-import.dom.test.ts` covers first-chat setup priority, the Projects
   row, the initial and later checkbox lists, the posted decisions and draft
   preservation. `node scripts/project-import-screens.mjs` captures the desktop

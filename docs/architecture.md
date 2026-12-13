@@ -400,7 +400,12 @@ days, then chats, then last activity. Grok `--prompt-file` runs can carry the
 same markers as interactive runs.
 
 `ProjectImportOffers` starts the scan after the desktop chat is ready and
-refreshes the cache every three minutes. The separate `projectImportOffer`
+refreshes the cache every three minutes. It filters the cached activity using
+the Projects history roster before counting chats. Grok history comes from
+disk, Claude Code and Codex require a connection and a located CLI, and
+Antigravity requires consent. Provider changes rebuild the offer from the
+cache and replace an open review if its rows or counts change. The separate
+`projectImportOffer`
 message goes to the local chat webview after it opts in on `ready`. The remote
 policy denies delivery on both the live and reconnect paths. Opening an offer
 freezes its rows for review. The add and dismiss actions use IDs issued for that review. The host
