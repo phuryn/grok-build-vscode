@@ -9879,11 +9879,21 @@ Only continue if you trust this code.`,
         writeDecisions: (value) => config.update(PROJECT_IMPORT_CONFIG_KEY, value, "global"),
         verifyRoot: (cwd) => verifyProjectImportRoot(cwd, projectImportFs, projectImportHomes().temp),
         addFolder: (cwd, activate) => this.addProjectFolder(cwd, activate ? undefined : () => false),
-        post: (message) => this.postLocal(message),
+        post: (message, local, remote) => {
+          if (local) this.postLocal(message);
+          if (remote && this.uplink) {
+            this.deliverRemote(this.remoteClients.clients(), message);
+          }
+        },
         reportError: () => this.host.appendLine("[projects] Could not update recent project offers"),
       });
     }
     return this.projectImport;
+  }
+
+  private remoteCanImportProjects(clientId: string): boolean {
+    return this.host.canSwitchWorkspaceFolder && !isCloudEnvironment()
+      && this.remoteClients.isCurrent(clientId) && this.uplink?.hasProjectImport(clientId) === true;
   }
 
   /* ----------------------------------------------- making a project */
@@ -15585,6 +15595,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (msg.type === "openProjectImport" || msg.type === "addImportedProjects"
       || msg.type === "dismissProjectImport" || msg.type === "cancelProjectImport") {
       if (origin === "local" && !tab) await this.projectImport?.handle(msg);
+      if (origin === "remote" && clientId && this.remoteCanImportProjects(clientId)) {
+        await this.projectImport?.handle(msg, "remote");
+      }
       return;
     }
     if (msg.type === "railInteraction") {
@@ -24554,6 +24567,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     message: HostMsg,
     scopeCwd?: string,
   ): void {
+    const projectImport = message.type === "projectImportOffer";
+    if (projectImport) clientIds = clientIds.filter(id => this.remoteCanImportProjects(id));
     if (clientIds.length === 0) return;
     const authorized = this.authorizedSessionCwds();
     const remoteMessage = this.messageForRemote(message, authorized);
@@ -24564,7 +24579,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         `[remote] filtered ${removed} unauthorized repoSessions ${removed === 1 ? "entry" : "entries"}`,
       );
     }
-    if (!mayDeliverRemoteHostMsg(remoteMessage, authorized, scopeCwd, pathsEqual)) {
+    if (!mayDeliverRemoteHostMsg(remoteMessage, authorized, scopeCwd, pathsEqual, projectImport)) {
       this.host.appendLine(
         `[remote] dropped ${message.type} (project scope not authorized: ${scopeCwd ?? "<none>"})`,
       );
@@ -24608,7 +24623,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // session cwd. Never invent a grant from a stale per-tab repo selection alone
     // for conversation types (that is exactly the close-ordering hole).
     let scope = scopeCwd;
-    if (scope === undefined) {
+    if (scope === undefined && message.type !== "projectImportOffer") {
       if (message.type === "sessionName") scope = message.cwd;
       else if (message.type === "repoSessions") scope = message.cwd;
       else {
@@ -27907,6 +27922,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.host.appendLine(`[remote] dropped ${m.type} (not allowed from a remote client)`);
         return;
       }
+      // Import is a host-wide review of issued IDs, independent of the tab's
+      // currently selected project or conversation.
+      if (m.type === "openProjectImport" || m.type === "addImportedProjects"
+        || m.type === "dismissProjectImport" || m.type === "cancelProjectImport") {
+        void this.onAdmittedMessage(m, "remote", clientId)
+          .catch(() => this.host.appendLine("[projects] Could not update recent project offers"));
+        return;
+      }
       // Analytics frames have no conversation action or reply. A stale
       // binding or a refused sample must not surface a navigation error.
       if (m.type === "railInteraction" || m.type === "chatSetupActivity") {
@@ -28582,6 +28605,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     snap.push(initial);
     if (this.cloudHostUpdate) snap.push(this.cloudHostUpdate.snapshot);
     snap.push(this.providerStateMessage());
+    if (this.remoteCanImportProjects(clientId)) {
+      const offer = this.projectImport?.currentMessage();
+      if (offer) snap.push(offer);
+    }
     snap.push(this.githubStateMessage());
     snap.push(this.mcpConnectorsMessage());
     const authorization = this.mcpConnectorAuthorizationMessage();

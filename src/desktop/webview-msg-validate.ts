@@ -28,6 +28,7 @@ import { isPastedText, isPasteTextId } from "../chips";
 import {
   WEBVIEW_MESSAGE_TYPES,
   parseChatSetupActivity,
+  parseProjectImportAction,
   parseRailInteraction,
   parseRecentSessionSearch,
   type WebviewMsg,
@@ -45,11 +46,6 @@ import { isManagedWorktreeId } from "../managed-worktrees";
 const MAX_ROUTINE_PROMPT_CHARS = ROUTINE_PROMPT_MAX * 4;
 
 const TYPE_SET = new Set<string>(WEBVIEW_MESSAGE_TYPES);
-const PROJECT_IMPORT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-
-function isProjectImportId(value: unknown): value is string {
-  return typeof value === "string" && PROJECT_IMPORT_ID.test(value);
-}
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -126,16 +122,9 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "openProjectImport":
     case "dismissProjectImport":
-      return isProjectImportId(raw.offerId) && Object.keys(raw).length === 2 ? { type, offerId: raw.offerId } : null;
     case "cancelProjectImport":
-      if (!isProjectImportId(raw.offerId)) return null;
-      if (Object.keys(raw).length === 2) return { type, offerId: raw.offerId };
-      return raw.firstRunCard === true && Object.keys(raw).length === 3
-        ? { type, offerId: raw.offerId, firstRunCard: true } : null;
     case "addImportedProjects":
-      return isProjectImportId(raw.offerId) && Array.isArray(raw.projectIds) && raw.projectIds.length
-        && raw.projectIds.every(isProjectImportId) && Object.keys(raw).length === 3
-        ? { type, offerId: raw.offerId, projectIds: raw.projectIds } : null;
+      return parseProjectImportAction(raw, true);
     case "newSession":
     case "cancel":
     case "pickModel":

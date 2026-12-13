@@ -1831,6 +1831,35 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
 export const HOST_MESSAGE_TYPES: readonly HostMsg["type"][] = Object.keys(HOST_MESSAGE_TYPE_MAP) as HostMsg["type"][];
 export const WEBVIEW_MESSAGE_TYPES: readonly WebviewMsg["type"][] = Object.keys(WEBVIEW_MESSAGE_TYPE_MAP) as WebviewMsg["type"][];
 
+export type ProjectImportAction = Extract<WebviewMsg, {
+  type: "openProjectImport" | "addImportedProjects" | "dismissProjectImport" | "cancelProjectImport";
+}>;
+
+const PROJECT_IMPORT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function isProjectImportId(value: unknown): value is string {
+  return typeof value === "string" && PROJECT_IMPORT_ID.test(value);
+}
+
+export function parseProjectImportAction(value: Record<string, unknown>, local = false): ProjectImportAction | null {
+  const { type, offerId, projectIds, firstRunCard } = value;
+  if (!isProjectImportId(offerId)) return null;
+  const fields = Object.keys(value).length;
+  switch (type) {
+    case "openProjectImport":
+    case "dismissProjectImport":
+      return fields === 2 ? { type, offerId } : null;
+    case "cancelProjectImport":
+      if (fields === 2) return { type, offerId };
+      return local && fields === 3 && firstRunCard === true ? { type, offerId, firstRunCard } : null;
+    case "addImportedProjects":
+      return fields === 3 && Array.isArray(projectIds) && projectIds.length > 0 && projectIds.every(isProjectImportId)
+        ? { type, offerId, projectIds } : null;
+    default:
+      return null;
+  }
+}
+
 export function parseRailInteraction(value: Record<string, unknown>): Extract<WebviewMsg, { type: "railInteraction" }> | null {
   const { action, view, recentFiltered } = value;
   if (action !== "open" && action !== "new") return null;

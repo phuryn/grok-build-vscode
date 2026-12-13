@@ -15,7 +15,7 @@ import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
 // speak HostMsg/WebviewMsg JSON or the E2E envelopes below. The extension<->relay
 // leg wraps them in frames so the relay can route per client.
 
-import { WEBVIEW_MESSAGE_TYPES, parseChatSetupActivity, parseRailInteraction, parseRecentSessionSearch, type HostMsg, type WebviewMsg } from "./protocol";
+import { WEBVIEW_MESSAGE_TYPES, parseChatSetupActivity, parseProjectImportAction, parseRailInteraction, parseRecentSessionSearch, type HostMsg, type WebviewMsg } from "./protocol";
 
 /** Bump when a frame shape changes incompatibly. The relay refuses a mismatched
  *  hello rather than mis-parsing — clients and extensions update independently. */
@@ -107,7 +107,7 @@ export type RelayFrame =
   | { t: "peer-message"; from: string; id: string; envelope: string }
   | { t: "peer-unavailable"; id: string }
   | { t: "self"; deviceId: string }
-  | { t: "client-ready"; clientId: string; tabToken?: string; e2e?: E2eOffer }
+  | { t: "client-ready"; clientId: string; tabToken?: string; e2e?: E2eOffer; projectImport?: true }
   | { t: "client-left"; clientId: string }
   | { t: "msg"; clientId: string; msg: WebviewMsg | SealedWebviewMsg }
   | { t: "clients"; count: number };
@@ -175,6 +175,7 @@ export function parseRelayFrame(raw: string): RelayFrame | null {
         clientId: f.clientId,
         ...(f.tabToken !== undefined ? { tabToken: f.tabToken } : {}),
         ...(e2e ? { e2e } : {}),
+        ...(f.projectImport === true ? { projectImport: true } : {}),
       };
     }
     case "client-left":
@@ -281,6 +282,11 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
   const value = msg as Record<string, unknown>;
   if (typeof value.type !== "string" || !WEBVIEW_TYPE_SET.has(value.type)) return null;
   switch (value.type) {
+    case "openProjectImport":
+    case "addImportedProjects":
+    case "dismissProjectImport":
+    case "cancelProjectImport":
+      return parseProjectImportAction(value);
     case "railInteraction":
       return parseRailInteraction(value);
     case "chatSetupActivity":

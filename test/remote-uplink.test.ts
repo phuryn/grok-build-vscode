@@ -67,6 +67,38 @@ function makeUplink(overrides: Partial<ConstructorParameters<typeof RemoteUplink
 describe("RemoteUplink client identity and targeted sends", () => {
   beforeEach(() => { wsMock.sockets.length = 0; });
 
+  it("catches up and updates only the unscoped import subscriber, even after it selects a project", () => {
+    const notification: HostMsg = {
+      type: "projectImportOffer",
+      offer: null,
+      recent: { id: "fixture-offer", count: 1 },
+    };
+    const uplink = makeUplink({ snapshot: () => [notification] });
+    try {
+      uplink.start();
+      const ws = wsMock.sockets[0];
+      ws.emit("open");
+      for (const [clientId, projectImport] of [["linked", true], ["project-link", undefined], ["conversation-link", undefined]]) {
+        ws.emit("message", JSON.stringify({ t: "client-ready", clientId, projectImport }));
+      }
+      const frames = () => ws.sent.slice(1).map((raw: string) => JSON.parse(raw));
+      expect(frames()).toEqual([
+        { t: "snapshot", clientId: "linked", msgs: [notification] },
+        { t: "snapshot", clientId: "project-link", msgs: [] },
+        { t: "snapshot", clientId: "conversation-link", msgs: [] },
+      ]);
+      const update: HostMsg = { type: "projectImportOffer", offer: null, recent: null };
+      uplink.broadcast(update);
+      uplink.broadcastTo(["linked"], update, "/work/open");
+      expect(frames()).toHaveLength(3);
+      uplink.broadcastTo(["linked", "project-link", "conversation-link"], update);
+      expect(frames().slice(3)).toEqual([{ t: "host-to", clientIds: ["linked"], msg: update }]);
+      ws.emit("message", JSON.stringify({ t: "client-left", clientId: "linked" }));
+      uplink.broadcastTo(["linked"], update);
+      expect(frames()).toHaveLength(4);
+    } finally { uplink.dispose(); }
+  });
+
   it("keeps agent tools local until this particular socket delivers a peer roster", async () => {
     vi.useFakeTimers();
     const sender = { agentMessages: new AgentMessageInbox() };

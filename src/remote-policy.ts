@@ -481,10 +481,10 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // could neither see nor answer that dialog, so it would hang a phone on a
   // control that never resolves.
   addProjectFolder: "host-local",
-  openProjectImport: "host-local",
-  addImportedProjects: "host-local",
-  dismissProjectImport: "host-local",
-  cancelProjectImport: "host-local",
+  openProjectImport: "full",
+  addImportedProjects: "full",
+  dismissProjectImport: "full",
+  cancelProjectImport: "full",
   // Same reasoning, and one more: closing a folder ends every conversation
   // in it and kills their agents. A remote must never be able to do that to
   // the machine it is borrowing.
@@ -817,6 +817,10 @@ const TIER_RANK: Record<RemoteTier, number> = { "read-only": 0, propose: 1, full
  * has to be added deliberately. Everything not listed keeps its desk answer.
  */
 const CLOUD_DISPOSITION: Partial<Record<WebviewMsg["type"], InboundDisposition>> = {
+  openProjectImport: "host-local",
+  addImportedProjects: "host-local",
+  dismissProjectImport: "host-local",
+  cancelProjectImport: "host-local",
   cloudHostUpdate: "full",
   logout: "full",
   githubSignOut: "full",
@@ -1091,7 +1095,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   showThinking: "mirror",
   appPurpose: "mirror",
   chatSetupComplete: "mirror",
-  projectImportOffer: "host-local",
+  projectImportOffer: "mirror",
   worktreesEnabled: "mirror",
   managedWorktreeSettings: "host-local",
   remoteManagedWorktreeList: "mirror",
@@ -1258,6 +1262,7 @@ export type OutboundProjectAuth =
   | "entries"
   | "message-cwd"
   | "repos-catalog"
+  | "unscoped-import"
   | "optional-cwd";
 
 export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth> = {
@@ -1277,7 +1282,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   showThinking: "none",
   appPurpose: "none",
   chatSetupComplete: "none",
-  projectImportOffer: "none",
+  projectImportOffer: "unscoped-import",
   worktreesEnabled: "none",
   managedWorktreeSettings: "none",
   remoteManagedWorktreeList: "scope",
@@ -1460,6 +1465,7 @@ export function isSelfScopedOutbound(type: HostMsg["type"]): boolean {
  * Sole authorization predicate for remote HostMsg delivery. Callers pass the
  * session/repo cwd as `scopeCwd` for `scope` types; list frames are checked
  * against their entries (and `message-cwd` against the frame's own field).
+ * A targeted import offer requires the unscoped device-view subscription.
  *
  * Returns false when project/session/transcript data would leave for a closed
  * folder — independent of whether revoke already cleared per-tab mappings.
@@ -1469,8 +1475,8 @@ export function mayDeliverRemoteHostMsg(
   authorizedCwds: readonly string[],
   scopeCwd: string | undefined,
   sameCwd: (a: string, b: string) => boolean,
+  projectImport = false,
 ): boolean {
-  if (msg.type === "projectImportOffer") return false;
   if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings") return false;
   if (msg.type === "desktopWorktreeState" && (msg.state === "files"
     || (msg.state === "options" && !msg.remoteOptions))) return false;
@@ -1482,6 +1488,8 @@ export function mayDeliverRemoteHostMsg(
     );
   }
   switch (OUTBOUND_PROJECT_AUTH[msg.type]) {
+    case "unscoped-import":
+      return projectImport && scopeCwd === undefined;
     case "none":
       return true;
     case "entries": {

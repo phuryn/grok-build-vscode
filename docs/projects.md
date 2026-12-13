@@ -4,10 +4,10 @@ A project is a folder. That is the whole definition — no `git init`, no
 manifest, no marker file. Grok works inside it, conversations are grouped by it,
 and routines are scheduled against it.
 
-## Three ways in
+## Add a project
 
 **Add project** — the `+` above the project list, or the button on an empty
-rail — offers up to three:
+rail — offers the choices below, plus **From recent work** when available.
 
 | | You give it | It makes |
 |---|---|---|
@@ -19,17 +19,16 @@ Machines set up before this changed keep using `~/Grok Build` as that folder,
 and nothing moves — splitting your projects across two places to improve a
 folder name would be a poor trade.
 
-Which ones appear depends on two things. **Cloning is offered in Coding mode**
-(Settings → General → Use this app for) because that is where it belongs;
-switching to Coding adds it and takes nothing away. And **importing needs the
-desk**: it opens your operating system's folder picker, which a phone or browser
-has no way to show. Naming and cloning work from anywhere, because you supply a
-name or a URL and the computer running the extension decides where it goes.
+Which choices appear depends on where you are. At the computer running AFK
+Pilot, **Import a folder** opens the operating system's folder picker.
+Naming and cloning work from anywhere, because you supply a name or a URL
+and the computer running the extension decides where it goes.
 
 If there is only one choice, the button does it directly.
 
-On desktop, **From recent work** appears at the end of **Add project** when
-there are recent projects to add, including skipped ones.
+On the desktop and on a linked phone or browser opened from the device list,
+**From recent work** appears at the end of **Add project** when there are
+recent projects to add from the desktop, including skipped ones.
 
 ## New project
 
@@ -189,10 +188,15 @@ first and orders the others by their newest chat. Type part of a project name
 or folder path to filter, and press Enter in the filter to start in the first
 available match.
 
-On desktop, **Recent projects to add** and **New work in N projects** appear
-above the rail footer in either tab when there are projects to review.
-Close the review with X or Escape to keep its offer in the rail. **Not now**
-skips the offer until there is new work.
+**Recent projects to add** and **New work in N projects** appear above the
+rail footer in either tab on the desktop and on a linked phone or browser
+opened from the device list. X and Escape close the desktop welcome card
+or the rail review and keep the offer. Browser Back also closes the rail
+review. If you start a chat while the welcome card is open, it can appear
+again on a later welcome screen. **Add** skips the projects you leave
+unticked in the offer, and **Not now** skips them all, until they see new
+work. The desktop and linked device share the same decisions. Adding from
+a linked device puts the folders in Projects in the background.
 
 ## Removing a project
 

@@ -1,9 +1,9 @@
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProjectImportOffers, type ProjectImportAction } from "../src/project-import-offer";
+import { ProjectImportOffers } from "../src/project-import-offer";
 import type { ProjectImportDecisions, ProjectImportScan } from "../src/project-import";
-import type { HostMsg } from "../src/protocol";
-import { bootWebview, dispatch, type Harness, type Posted } from "./webview-harness";
+import type { HostMsg, ProjectImportAction } from "../src/protocol";
+import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
 
 type Offer = NonNullable<Extract<HostMsg, { type: "projectImportOffer" }>["offer"]>;
 const projects = Array.from({ length: 9 }, (_, i) => ({
@@ -181,6 +181,49 @@ describe("recent project import", () => {
     expect(row(h)).toBeNull();
   });
 
+  it.each(["visible", "requested"])("releases a %s welcome review when a chat starts", async (phase) => {
+    const h = boot();
+    send(h, { type: "initialState", appPurpose: "coding" });
+    send(h, { type: "providerState", providers: [{ id: "grok", connected: true }] });
+    send(h, { type: "initialized", info: { provider: "grok" } });
+    send(h, { type: "session", sessionId: "empty", provider: "grok", models: [] });
+    send(h, { type: "setBusy", value: false });
+    offer(h, first);
+    if (phase === "visible") review(h, first);
+    expect(!!card(h)).toBe(phase === "visible");
+    expect(actions(h)).toEqual([{ type: "openProjectImport", offerId: first.id }]);
+
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "Start a chat";
+    click(h.window, h.doc.getElementById("send-btn")!);
+    expect(h.posted).toContainEqual(expect.objectContaining({ type: "send", text: "Start a chat" }));
+    send(h, { type: "userMessage", text: "Start a chat" });
+    expect(h.doc.getElementById("welcome")?.hidden).toBe(true);
+    expect(actions(h)).toEqual([
+      { type: "openProjectImport", offerId: first.id },
+      { type: "cancelProjectImport", offerId: first.id },
+    ]);
+    if (phase === "requested") {
+      review(h, first);
+      expect(card(h)).toBeNull();
+      expect(actions(h)).toHaveLength(2);
+    }
+
+    const refreshed = { ...first, id: "refreshed", projects: first.projects.slice(0, 3) };
+    offer(h, refreshed);
+    expect(card(h)).toBeNull();
+    expect(row(h)?.textContent).toMatch(/Recent projects to add\s+3/);
+
+    send(h, { type: "clearMessages" });
+    send(h, { type: "session", sessionId: "next", provider: "grok", models: [] });
+    send(h, { type: "setBusy", value: false });
+    await vi.waitFor(() => expect(actions(h).at(-1)).toEqual({
+      type: "openProjectImport", offerId: refreshed.id,
+    }));
+    review(h, refreshed);
+    expect(card(h)?.parentElement?.id).toBe("welcome");
+  });
+
   it.each(["X", "Esc"])("%s closes the rail dialog and keeps its row, count and focus", (control) => {
     const h = boot();
     offer(h, later);
@@ -196,11 +239,21 @@ describe("recent project import", () => {
     expect(actions(h).at(-1)).toEqual({ type: "cancelProjectImport", offerId: later.id });
   });
 
-  it("closes the welcome card once and leaves the first offer reachable", () => {
+  it.each(["X", "Escape"])("%s closes the welcome card once and leaves the first offer reachable", (control) => {
     const h = boot();
     offer(h, first);
     review(h, first);
-    button(h, "close").click();
+    if (control === "X") button(h, "close").click();
+    else {
+      const escape = () => new h.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      const input = h.doc.getElementById("input")!;
+      input.focus();
+      input.dispatchEvent(escape());
+      expect(card(h)).not.toBeNull();
+      const checkbox = inputs(h)[0];
+      checkbox.focus();
+      checkbox.dispatchEvent(escape());
+    }
     expect(card(h)).toBeNull();
     expect(row(h)?.textContent).toMatch(/Recent projects to add\s+9/);
     expect(actions(h).at(-1)).toEqual({ type: "cancelProjectImport", offerId: first.id, firstRunCard: true });
@@ -298,6 +351,41 @@ describe("recent project import", () => {
     expect(menuItems(h).map((item) => item.querySelector(".rail-menu-label")?.textContent))
       .toEqual(["Clone from GitHub", "New project"]);
     expect(actions(h)).toEqual([]);
+  });
+
+  it("shows both offer modes and appends recent work to Add project on a linked client", () => {
+    const h = boot("linked");
+    send(h, { type: "initialState", hostKind: "desktop", capabilities: projectCaps });
+    send(h, catalog);
+    send(h, { type: "projectImportOffer", offer: first, recent });
+    expect(row(h)?.textContent).toMatch(/Recent projects to add\s+9/);
+    expect(row(h)?.parentElement?.nextElementSibling).toBe(h.doc.querySelector(".rail-foot"));
+    expect(card(h)).toBeNull();
+    expect(actions(h)).toEqual([]);
+    offer(h, later);
+    expect(row(h)?.textContent?.trim()).toBe("New work in 2 projects");
+    row(h)!.click();
+    review(h, later);
+    expect(inputs(h).map((box) => box.checked)).toEqual([true, true]);
+    card(h)!.closest("dialog")!.dispatchEvent(new h.window.Event("cancel", { cancelable: true }));
+    expect(actions(h).at(-1)).toEqual({ type: "cancelProjectImport", offerId: later.id });
+    expect(row(h)?.textContent?.trim()).toBe("New work in 2 projects");
+    row(h)!.click();
+    review(h, later);
+    button(h, "dismiss").click();
+    expect(actions(h).at(-1)).toEqual({ type: "dismissProjectImport", offerId: later.id });
+    send(h, { type: "projectImportOffer", offer: null, recent });
+    h.doc.querySelector<HTMLButtonElement>("#rail-scroll .rail-add-project-wide")!.click();
+    expect(menuContent(h)).toEqual([...addProjectChoices.slice(0, 2), ["From recent work · 2", null]]);
+    menuItems(h).at(-1)!.click();
+    expect(actions(h).at(-1)).toEqual({ type: "openProjectImport", offerId: recent.id });
+    send(h, { type: "projectImportOffer", offer: null, recent: { ...recent, projects: later.projects } });
+    expect(inputs(h).map((box) => box.checked)).toEqual([false, false]);
+    inputs(h)[1].click();
+    button(h, "add").click();
+    expect(actions(h).at(-1)).toEqual({
+      type: "addImportedProjects", offerId: recent.id, projectIds: [later.projects[1].id],
+    });
   });
 
   it("opens later work from Recent over the current conversation and draft", () => {

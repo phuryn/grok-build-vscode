@@ -619,12 +619,18 @@ posted.
   `project-import-offer.test.ts` covers the deferred scan, cached review,
   the rail's provider filter, updates on connect and disconnect, add and
   dismiss decisions, freeze release on cancel, recovery of skipped projects,
-  root verification and remote message policy.
+  root verification, remote message policy and registration without starting
+  a chat from a linked device. `remote-uplink.test.ts` covers the snapshot and
+  live delivery to eligible linked clients.
   `project-import.dom.test.ts` covers first-chat setup priority, the fixed row
   in both tabs and both rail mounts, X and Escape, focus on cancellation and
   withdrawal, Add project with and without recent work, and draft preservation.
-  The separate VS Code
-  Projects view and linked clients have no row. `node scripts/project-import-screens.mjs`
+  It also checks that a chat releases the visible or pending welcome review
+  and that Escape inside the welcome card behaves like its close button.
+  A linked client shows both offer modes and the Add project option after an
+  offer arrives. The separate VS Code Projects view has no row.
+  The relay's `e2e:touch` checks the drawer, menu, review, Back, swipe handling
+  and layout at phone widths. `node scripts/project-import-screens.mjs`
   captures both tabs, the reviews and the menu at two widths and in both themes
   using synthetic offers. It checks row alignment, scroll isolation, keyboard
   entry and focus return, and the rendered rail button shape.

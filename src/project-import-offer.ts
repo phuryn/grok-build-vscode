@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { HostMsg, WebviewMsg } from "./protocol";
+import type { HostMsg, ProjectImportAction } from "./protocol";
 import {
   PROJECT_IMPORT_WINDOW_MS, projectImportCandidates, readProjectImportDecisions,
   type ProjectImportDecisions, type ProjectImportProvider, type ProjectImportScan,
@@ -10,9 +10,6 @@ import { pathsEqual } from "./worktree";
 type OfferMessage = Extract<HostMsg, { type: "projectImportOffer" }>;
 type Offer = NonNullable<OfferMessage["offer"]>;
 type Recent = Pick<Offer, "id" | "projects" | "reviewing">;
-export type ProjectImportAction = Extract<WebviewMsg, {
-  type: "openProjectImport" | "addImportedProjects" | "dismissProjectImport" | "cancelProjectImport";
-}>;
 
 const START_DELAY_MS = 1_000;
 const REFRESH_INTERVAL_MS = 3 * 60_000;
@@ -26,7 +23,7 @@ interface OfferHost {
   writeDecisions(decisions: ProjectImportDecisions): PromiseLike<void>;
   addFolder(cwd: string, activate: boolean): Promise<void>;
   verifyRoot(cwd: string): Promise<boolean>;
-  post(message: OfferMessage): void;
+  post(message: OfferMessage, local: boolean, remote: boolean): void;
   reportError(): void;
 }
 
@@ -34,7 +31,7 @@ interface OfferHost {
 export class ProjectImportOffers {
   private cache?: ProjectImportScan;
   private timer?: ReturnType<typeof setTimeout>;
-  private ready = false;
+  private localSubscribed = false;
   private stopped = false;
   private deciding = false;
   private offer: Offer | null = null;
@@ -46,19 +43,13 @@ export class ProjectImportOffers {
   constructor(private readonly host: OfferHost) {}
 
   resetView(): void {
-    this.ready = false;
-    this.offer = null;
-    this.recent = null;
-    this.offerKey = undefined;
-    this.recentKey = undefined;
-    this.publishedProviders = undefined;
+    this.localSubscribed = false;
   }
 
   viewReady(subscribed: boolean): void {
     if (this.stopped) return;
-    this.resetView();
-    this.ready = subscribed;
-    this.publish();
+    this.localSubscribed = subscribed;
+    if (subscribed) this.post(false);
     if (!this.timer) this.schedule(START_DELAY_MS);
   }
 
@@ -73,7 +64,7 @@ export class ProjectImportOffers {
   }
 
   providersChanged(): void {
-    if (!this.ready || !this.cache) return;
+    if (!this.cache) return;
     const providers = this.host.listableProviders();
     if (providers.join(",") !== this.publishedProviders) this.publish(providers);
   }
@@ -86,9 +77,9 @@ export class ProjectImportOffers {
     this.publish();
   }
 
-  async handle(action: ProjectImportAction): Promise<void> {
+  async handle(action: ProjectImportAction, origin: "local" | "remote" = "local"): Promise<void> {
     this.providersChanged();
-    if (!this.ready || this.deciding) return;
+    if (this.stopped || (origin === "local" && !this.localSubscribed) || this.deciding) return;
     const recent = this.recent?.id === action.offerId;
     const review = recent ? this.recent : this.offer;
     if (!review || review.id !== action.offerId) return;
@@ -105,7 +96,7 @@ export class ProjectImportOffers {
     if (!review.reviewing) return;
     if (action.type === "cancelProjectImport") {
       review.reviewing = false;
-      if (!recent && this.offer?.mode === "first" && action.firstRunCard) {
+      if (origin === "local" && !recent && this.offer?.mode === "first" && action.firstRunCard) {
         this.deciding = true;
         try {
           const decisions = this.decisions(this.host.now());
@@ -124,7 +115,7 @@ export class ProjectImportOffers {
     this.deciding = true;
     const now = this.host.now();
     try {
-      const wasEmpty = !this.host.openFolders().length;
+      const startFirstChat = origin === "local" && !this.host.openFolders().length;
       const decisions = this.decisions(now);
       decisions.firstRunDecided = true;
       for (const project of recent ? chosen : review.projects) {
@@ -142,7 +133,7 @@ export class ProjectImportOffers {
         const key = normalizeRepoPath(project.path);
         const latest = this.decisions(this.host.now()).decidedAt[key];
         if (latest === undefined || latest > now) continue;
-        try { await this.host.addFolder(project.path, wasEmpty && !openFolders.length); } catch { this.host.reportError(); }
+        try { await this.host.addFolder(project.path, startFirstChat && !openFolders.length); } catch { this.host.reportError(); }
       }
     } finally {
       this.deciding = false;
@@ -169,7 +160,7 @@ export class ProjectImportOffers {
   }
 
   private publish(providers?: readonly ProjectImportProvider[], force = false): void {
-    if (!this.ready || !this.cache || this.deciding) return;
+    if (this.stopped || !this.cache || this.deciding) return;
     const listable = providers ?? this.host.listableProviders();
     const providersKey = listable.join(",");
     if ((this.offer?.reviewing || this.recent?.reviewing) && this.publishedProviders === providersKey) return;
@@ -203,10 +194,16 @@ export class ProjectImportOffers {
     this.post();
   }
 
-  private post(): void {
+  currentMessage(): OfferMessage | undefined {
+    if (this.stopped || this.offerKey === undefined) return;
     const recent = this.recent;
-    this.host.post({ type: "projectImportOffer", offer: this.offer, recent: recent && {
+    return { type: "projectImportOffer", offer: this.offer, recent: recent && {
       id: recent.id, count: recent.projects.length, ...(recent.reviewing ? { projects: recent.projects } : {}),
-    } });
+    } };
+  }
+
+  private post(remote = true): void {
+    const message = this.currentMessage();
+    if (message) this.host.post(message, this.localSubscribed, remote);
   }
 }

@@ -1,6 +1,8 @@
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
+import { CLOUD_ENVIRONMENT_ENV, parseRemoteWebviewMsg } from "../src/remote-frames";
+import { RemoteClientState } from "../src/remote-client-state";
 import { ProjectImportOffers } from "../src/project-import-offer";
 import type { ProjectImportDecisions, ProjectImportProvider, ProjectImportScan } from "../src/project-import";
 import type { HostMsg } from "../src/protocol";
@@ -15,6 +17,7 @@ const NOW = new Date(2026, 5, 10, 12).getTime();
 const alpha = path.resolve("fixture-projects", "alpha");
 const beta = path.resolve("fixture-projects", "beta");
 const gamma = path.resolve("fixture-projects", "gamma");
+const unissuedId = "934508e5-a21a-4783-a5fa-256edb739614";
 const activity = (project: string, last = NOW - 2_000, provider: ProjectImportProvider = "claude"): ProjectImportScan["activity"][number] =>
   ({ cwd: project, project, last, provider });
 
@@ -35,7 +38,7 @@ function harness(initialActivity = [activity(alpha), activity(beta)]) {
     listableProviders: () => state.providers,
     readDecisions: () => state.decisions,
     writeDecisions: async (value) => { state.decisions = value; },
-    post: (msg) => { messages.push(structuredClone(msg)); },
+    post: (msg, local) => { if (local) messages.push(structuredClone(msg)); },
     verifyRoot, addFolder,
     reportError: vi.fn(),
   });
@@ -61,9 +64,12 @@ describe("desktop project import offers", () => {
     expect(first).toMatchObject({ mode: "first", reviewing: false });
     h.controller.viewReady(true);
     expect(h.scan).toHaveBeenCalledTimes(1);
-    expect(h.current()?.id).not.toBe(first.id);
-    await h.controller.handle({ type: "openProjectImport", offerId: first.id });
+    expect(h.current()?.id).toBe(first.id);
+    await h.controller.handle({ type: "openProjectImport", offerId: unissuedId });
     expect(h.current()?.reviewing).toBe(false);
+    await h.controller.handle({ type: "openProjectImport", offerId: first.id });
+    h.controller.viewReady(true);
+    expect(h.current()).toMatchObject({ id: first.id, reviewing: true });
     await vi.advanceTimersByTimeAsync(180_000);
     expect(h.scan).toHaveBeenCalledTimes(2);
     h.controller.dispose();
@@ -96,6 +102,47 @@ describe("desktop project import offers", () => {
     expect(h.current()).toMatchObject({ mode: "later", projects: [expect.objectContaining({ path: gamma })] });
     await h.controller.handle({ ...add, projectIds: [checked.id] });
     expect(h.addFolder).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it("makes remote decisions on an empty rail without starting a chat", async () => {
+    const h = harness();
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const first = h.current()!;
+    await h.controller.handle({ type: "openProjectImport", offerId: first.id }, "remote");
+    expect(h.current()).toMatchObject({ id: first.id, reviewing: true });
+    await h.controller.handle({ type: "cancelProjectImport", offerId: first.id }, "remote");
+    expect(h.current()).toMatchObject({ id: first.id, reviewing: false });
+    expect(h.state.decisions.decidedAt).toEqual({});
+
+    await h.controller.handle({ type: "openProjectImport", offerId: first.id });
+    const add = { type: "addImportedProjects", offerId: first.id, projectIds: [first.projects[0].id] } as const;
+    await h.controller.handle({ ...add, projectIds: [...add.projectIds, unissuedId] }, "remote");
+    expect(h.state.decisions.decidedAt).toEqual({});
+    const chosen = { ...add, projectIds: [...add.projectIds] };
+    await Promise.all([h.controller.handle(chosen, "remote"), h.controller.handle(chosen)]);
+    expect(h.verifyRoot).toHaveBeenCalledOnce();
+    expect(h.addFolder.mock.calls).toEqual([[first.projects[0].path, false]]);
+    expect(h.current()).toBeNull();
+    expect(h.scan).toHaveBeenCalledOnce();
+    h.controller.dispose();
+  });
+
+  it("shares remote dismissal and later activity with the desktop view", async () => {
+    const h = harness();
+    h.controller.viewReady(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const first = h.current()!;
+    await h.controller.handle({ type: "openProjectImport", offerId: unissuedId }, "remote");
+    expect(h.current()?.reviewing).toBe(false);
+    await h.controller.handle({ type: "openProjectImport", offerId: first.id }, "remote");
+    await h.controller.handle({ type: "dismissProjectImport", offerId: first.id }, "remote");
+    expect(h.current()).toBeNull();
+    expect(h.messages.at(-1)?.recent?.count).toBe(2);
+    h.state.result.activity.push(activity(alpha, Date.now() + 1_000));
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(h.current()).toMatchObject({ mode: "later", projects: [expect.objectContaining({ path: alpha })] });
     h.controller.dispose();
   });
 
@@ -292,20 +339,37 @@ it("routes imported folder adds through the desktop catalog path without switchi
   expect(sidebar.startSession).not.toHaveBeenCalled();
 });
 
-it("gates project import at the desktop host and refuses remote and side-chat input", async () => {
+it("admits only the main desktop and a current subscribed linked client", async () => {
   const sidebar = Object.create(GrokSidebar.prototype);
-  sidebar.host = { canSwitchWorkspaceFolder: false };
+  sidebar.host = { canSwitchWorkspaceFolder: false, appendLine: vi.fn() };
+  sidebar.remoteClients = new RemoteClientState(() => alpha);
+  sidebar.remoteClients.ready("linked");
+  sidebar.remoteClients.ready("project-link");
+  sidebar.remoteClients.ready("conversation-link");
+  sidebar.uplink = { hasProjectImport: (id: string) => id === "linked" };
   expect(sidebar.projectImportController()).toBeUndefined();
   sidebar.projectImport = { handle: vi.fn() };
-  const request = { type: "dismissProjectImport", offerId: "unused" };
-  await sidebar.onAdmittedMessage(request, "remote", "client");
+  const request = { type: "dismissProjectImport", offerId: "f1b3daab-70d4-48b2-b935-6a1e2b00e2f1" };
+  sidebar.handleRemoteMessage("linked", request);
+  expect(sidebar.projectImport.handle).not.toHaveBeenCalled();
+  sidebar.host.canSwitchWorkspaceFolder = true;
+  vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
+  try {
+    expect(sidebar.projectImportController()).toBeUndefined();
+    sidebar.handleRemoteMessage("linked", request);
+    expect(sidebar.projectImport.handle).not.toHaveBeenCalled();
+  } finally { vi.unstubAllEnvs(); }
+  sidebar.handleRemoteMessage("project-link", request);
+  sidebar.handleRemoteMessage("conversation-link", request);
   await sidebar.onAdmittedMessage(request, "local", undefined, {});
   expect(sidebar.projectImport.handle).not.toHaveBeenCalled();
+  sidebar.handleRemoteMessage("linked", request);
+  expect(sidebar.projectImport.handle).toHaveBeenCalledWith(request, "remote");
   await sidebar.onAdmittedMessage(request, "local");
   expect(sidebar.projectImport.handle).toHaveBeenCalledWith(request);
 });
 
-it("validates import actions and drops them at every remote tier", () => {
+it("validates import actions and admits only the full desktop tier", () => {
   const offerId = "f1b3daab-70d4-48b2-b935-6a1e2b00e2f1";
   const projectIds = ["07202bb7-b42d-4ed8-b577-7a2c854df99d"];
   const messages = [
@@ -319,26 +383,36 @@ it("validates import actions and drops them at every remote tier", () => {
     expect(parseWebviewMsg(msg)).toEqual(msg);
     expect(parseWebviewMsg({ ...msg, cwd: alpha })).toBeNull();
     expect(parseWebviewMsg({ ...msg, offerId: alpha })).toBeNull();
-    expect(INBOUND_DISPOSITION[msg.type]).toBe("host-local");
+    if ("firstRunCard" in msg) {
+      expect(parseRemoteWebviewMsg(msg)).toBeNull();
+    } else {
+      expect(parseRemoteWebviewMsg(msg)).toEqual(msg);
+    }
+    expect(parseRemoteWebviewMsg({ ...msg, cwd: alpha })).toBeNull();
+    expect(parseRemoteWebviewMsg({ ...msg, offerId: alpha })).toBeNull();
+    expect(INBOUND_DISPOSITION[msg.type]).toBe("full");
     for (const tier of ["read-only", "propose", "full"] as const) {
-      expect(allowFromRemote(msg.type, tier)).toBe(false);
+      expect(allowFromRemote(msg.type, tier)).toBe(tier === "full");
       expect(allowFromRemote(msg.type, tier, { isCloud: true })).toBe(false);
     }
   }
   expect(parseWebviewMsg({ type: "addImportedProjects", offerId, projectIds: [alpha] })).toBeNull();
+  expect(parseRemoteWebviewMsg({ type: "addImportedProjects", offerId, projectIds: [alpha] })).toBeNull();
   expect(parseWebviewMsg({ type: "addImportedProjects", offerId, projectIds: [] })).toBeNull();
   expect(parseWebviewMsg({ type: "cancelProjectImport", offerId, firstRunCard: false })).toBeNull();
 });
 
-it("keeps the recent list and count off live and reconnect delivery when the rail offer is empty", () => {
+it("sends the recent list and count only to a subscribed unscoped link when the rail offer is empty", () => {
   const frame: Message = { type: "projectImportOffer", offer: null, recent: {
     id: "recent", count: 1, projects: [
       { id: "choice", path: alpha, name: "Alpha", chats: 2, days: 1, last: NOW, byProvider: { claude: 2 } },
     ],
   } };
-  expect(OUTBOUND_DISPOSITION[frame.type]).toBe("host-local");
-  expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
+  expect(OUTBOUND_DISPOSITION[frame.type]).toBe("mirror");
+  expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toEqual(frame);
   expect(filterAuthorizedOutbound([frame], [], beta, pathsEqual)).toEqual([]);
+  expect(filterAuthorizedOutbound([frame], [], undefined, pathsEqual)).toEqual([]);
+  expect(filterAuthorizedOutbound([frame], [], undefined, pathsEqual, true)).toEqual([frame]);
 });
 
 it("keeps the offer off live relay and reconnect delivery even if the folder is authorized", () => {
@@ -347,8 +421,6 @@ it("keeps the offer off live relay and reconnect delivery even if the folder is 
       { id: "choice", path: alpha, name: "Alpha", chats: 2, days: 1, last: NOW, byProvider: { claude: 2 } },
     ],
   } };
-  expect(OUTBOUND_DISPOSITION[frame.type]).toBe("host-local");
-  expect(transformHostMsgForRemote(frame, {} as MediaInlineDeps)).toBeNull();
-  expect(filterAuthorizedOutbound([frame], [alpha], alpha, pathsEqual)).toEqual([]);
-  expect(filterAuthorizedOutbound([{ type: "historyBatch", messages: [frame] }], [alpha], alpha, pathsEqual)).toEqual([]);
+  expect(filterAuthorizedOutbound([frame], [alpha], alpha, pathsEqual, true)).toEqual([]);
+  expect(filterAuthorizedOutbound([{ type: "historyBatch", messages: [frame] }], [alpha], alpha, pathsEqual, true)).toEqual([]);
 });

@@ -1961,6 +1961,12 @@ body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
   gap: var(--gap);
 }
 .project-import :is(h2, p) { margin: 0; }
+.project-import-body {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+.project-import-body > * { flex: 0 0 auto; }
 .project-import .question-option {
   flex-direction: row;
   min-height: 44px;

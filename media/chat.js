@@ -4079,16 +4079,27 @@
     // full-screen Add-project form up it was closing the drawer BEHIND the
     // form, so the press looked like it had done nothing at all.
     get modalAbove() { return !!document.body.dataset.modalAbove; },
+    get projectImportOpen() { return IS_REMOTE && !!(projectImportDialog || projectImportRequest); },
     get depth() {
-      if (document.body.dataset.modalAbove) return 0;
+      const importing = this.projectImportOpen;
+      if (document.body.dataset.modalAbove && !importing) return 0;
       // Each open overlay COUNTS, rather than "is one open": two can be up at
       // once -- the project files panel, with Settings then raising the config
       // editor over it -- and each needs its own entry, or one Back closes
       // both and the person loses a panel they never dismissed.
       return Number(!!document.getElementById("settings-overlay"))
-        + openFilePanelLayers().length + Number(!!openImageLayer());
+        + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing);
     },
     dismissTop() {
+      if (IS_REMOTE && projectImportDialog) { cancelProjectImport(); return true; }
+      if (IS_REMOTE && projectImportRequest) {
+        const { offerId, trigger } = projectImportRequest;
+        projectImportRequest = null;
+        reportLayerDepth();
+        vscode.postMessage({ type: "cancelProjectImport", offerId });
+        restoreProjectImportFocus(trigger);
+        return true;
+      }
       if (document.body.dataset.modalAbove) return false;
       // The lightbox first, and without reading the stacking: it opens from the
       // transcript or a composer chip, and every other layer covers both of
@@ -9546,7 +9557,7 @@
 
   function wireRailAddProject(button, key) {
     button.dataset.railMenuKey = key;
-    if (recentWorkForAddProject()) {
+    if (projectImportRecent) {
       button.setAttribute("aria-haspopup", "menu");
       button.setAttribute("aria-expanded", "false");
     }
@@ -9554,10 +9565,6 @@
       event.stopPropagation();
       openAddProjectMenu(button, key);
     };
-  }
-
-  function recentWorkForAddProject() {
-    return state.hostKind === "desktop" && addProjectCaps().canImport ? projectImportRecent : null;
   }
 
   function paintRailNewSession(root, inPanel, hasRecent) {
@@ -9678,7 +9685,7 @@
    */
   function openAddProjectMenu(anchor, railKey) {
     const items = railAddProjectItems();
-    const recent = railKey && recentWorkForAddProject();
+    const recent = railKey && projectImportRecent;
     if (recent) items.push({
       label: l10n("From recent work · {0}", recent.count),
       icon: ICON.download,
@@ -11288,6 +11295,7 @@
     if (welcome) welcome.hidden = true;
     state.welcomeVisible = false;
     removeChatSetupCard();
+    releaseProjectImportWelcome();
   }
 
   /** The welcome panel's status line \u2014 the ONE place a pre-transcript wait is
@@ -11364,6 +11372,7 @@
     if (welcome && restored > 0) {
       welcome.hidden = true;
       state.welcomeVisible = false;
+      releaseProjectImportWelcome();
     }
   }
 
@@ -11997,6 +12006,8 @@
       return;
     }
     projectImportRequest = { offerId, source, trigger };
+    // Take the browser Back entry during the tap, before the host replies.
+    if (IS_REMOTE) reportLayerDepth();
     vscode.postMessage({ type: "openProjectImport", offerId });
   }
 
@@ -12005,8 +12016,21 @@
     return welcome?.id === "welcome" && !projectImportCard.hidden && !welcome.hidden;
   }
 
+  function releaseProjectImportWelcome() {
+    const request = projectImportRequest?.source === "welcome" ? projectImportRequest : null;
+    const review = projectImportCard?.parentElement?.id === "welcome" ? projectImportReview : null;
+    const offerId = review?.id ?? request?.offerId;
+    if (!offerId) return;
+    if (request) projectImportRequest = null;
+    if (review) removeProjectImportCard();
+    if (projectImportOffer?.id === offerId && projectImportOffer.reviewing) {
+      projectImportOffer = { ...projectImportOffer, reviewing: false };
+    }
+    vscode.postMessage({ type: "cancelProjectImport", offerId });
+  }
+
   function renderProjectImportWelcome(available) {
-    if (!projectImportOffer || projectImportOffer.mode !== "first" || projectImportDialog
+    if (IS_REMOTE || !projectImportOffer || projectImportOffer.mode !== "first" || projectImportDialog
       || projectImportWelcomeClosed || projectImportOffer.firstRunCardClosed
       || projectImportRequest?.source === "recent") return false;
     const welcome = $("welcome");
@@ -12014,17 +12038,23 @@
       && !state.busy && !state.busyLocked && !state.startingPhase && !state.startupStatus && !state.replaying
       && !identityRestoring() && !hasPendingClearNodes() && !firstLiveTranscriptChild()
       && !document.body.dataset.modalAbove;
-    if (projectImportCard) {
-      projectImportCard.hidden = !show;
-      return !!show;
+    if (!show) {
+      releaseProjectImportWelcome();
+      return false;
     }
-    if (!show) return false;
+    if (projectImportCard) return true;
     if (!projectImportOffer.reviewing) {
       requestProjectImport("welcome");
       return false;
     }
     projectImportReview = { id: projectImportOffer.id, mode: "first" };
     projectImportCard = buildProjectImportCard(projectImportOffer);
+    projectImportCard.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !projectImportOnWelcome()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelProjectImport();
+    });
     welcome.insertBefore(projectImportCard, $("welcome-e2e-notice"));
     return true;
   }
@@ -12123,6 +12153,7 @@
         if (requested && request.source !== "welcome") requestProjectImport(request.source, request.trigger);
       }
     }
+    if (IS_REMOTE) reportLayerDepth();
     renderWelcomeTip();
     if (restoreRailFocus && !projectImportDialog) {
       restoreProjectImportFocus(review?.trigger);
@@ -12153,10 +12184,12 @@
     const title = recent ? l10n("Add from recent work") : first ? l10n("Add the projects you're working on") : count === 1
       ? l10n("1 project you left out has new work") : l10n("{0} projects you left out have new work", count);
     let description = l10n("You worked in these since you last looked. Add them to your rail, or skip them until there is more new work.");
-    if (first) description = count === 1
+    if (first && !IS_REMOTE) description = count === 1
       ? l10n("In the last 7 days you worked in 1 project on this computer that isn't in your rail yet. Pick it to add it here. You can also open a project you add from your phone.")
       : l10n("In the last 7 days you worked in {0} projects on this computer that aren't in your rail yet. Pick the ones you want here. You can also open a project you add from your phone.", count);
-    if (recent) description = l10n("Choose which projects from the last 7 days to add to your rail.");
+    if (recent || (first && IS_REMOTE)) {
+      description = l10n("Choose which projects from the last 7 days to add to your rail.");
+    }
     const legend = first || recent ? l10n("Most active first") : l10n("Worked on since you last looked");
     const card = document.createElement("section");
     card.id = "project-import";
@@ -12181,6 +12214,7 @@
         <h2 class="card-title" id="project-import-title" tabindex="-1">${escapeHtml(title)}</h2>
         <button class="icon-btn project-import-close" type="button" aria-label="${escapeHtml(l10n("Close"))}">${ICON.x}</button>
       </div>
+      <div class="project-import-body">
       <p class="question-option-desc">${escapeHtml(description)}</p>
       <fieldset class="question-block">
         <legend class="question-text">${escapeHtml(legend)}</legend>
@@ -12189,6 +12223,7 @@
       ${count > initialCount ? `<button class="onb-action onb-secondary project-import-more" type="button"
         aria-expanded="false">${escapeHtml(l10n("Show {0} more from this week", count - initialCount))}</button>` : ""}
       ${first ? `<p class="question-option-desc">${escapeHtml(l10n("Projects already in your rail aren't listed. Chats from scripts, subagents and temporary folders aren't counted."))}</p>` : ""}
+      </div>
       <div class="chat-setup-footer">
         <div class="chat-setup-actions">
           ${recent ? "" : `<button class="onb-action onb-secondary project-import-dismiss" type="button">${escapeHtml(l10n("Not now"))}</button>`}
@@ -12209,7 +12244,7 @@
       for (const row of hiddenRows) row.hidden = false;
       more.setAttribute("aria-expanded", "true");
       more.hidden = true;
-      hiddenRows[0]?.querySelector("input").focus({ preventScroll: true });
+      hiddenRows[0]?.querySelector("input").focus({ preventScroll: !IS_REMOTE });
     };
     card.querySelector(".project-import-close").onclick = cancelProjectImport;
     const dismiss = card.querySelector(".project-import-dismiss");
@@ -24139,7 +24174,7 @@ ${fullText}`
         renderWelcomeTip();
         break;
       case "projectImportOffer":
-        if (!IS_REMOTE) receiveProjectImportOffer(msg.offer, msg.recent);
+        receiveProjectImportOffer(msg.offer, msg.recent);
         break;
       case "hostReachable":
         // The shell's own voice, not the host's: the connection this view's

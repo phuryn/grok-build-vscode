@@ -404,34 +404,41 @@ same markers as interactive runs.
 
 `ProjectImportOffers` starts the scan after the desktop chat is ready and
 refreshes the cache every three minutes. It filters the cached activity using
-the Projects history roster before counting chats. Grok history comes from
-disk, Claude Code and Codex require a connection and a located CLI, and
-Antigravity requires consent. Provider changes rebuild the offer from the
-cache and replace an open review if its rows or counts change, resetting
-its choices. The separate `projectImportOffer` message goes to the local chat
-webview after it opts in on `ready`. The remote policy denies delivery on both
-the live and reconnect paths, including the recent-work count and review
-list. While there is an offer, its row sits between
-the scrolling rail list and the footer in both Recent and Projects, including
-in the compact desktop drawer. The welcome card and rail dialog open on a
-frozen offer, so timed scans leave the review's rows and choices in place.
-X and Escape end the freeze. **Not now** records a skip for every project in
-the offer. Add uses IDs issued for the open review. The host rechecks the chosen
-roots and registers them through `addProjectFolder`. If the rail was empty
-when Add was pressed, the first registered folder starts a conversation
-through the same path as **Add project folder**. Additional folders register
-in the background, as do all imported folders when the rail already has a
-project.
+the Projects history roster before counting chats. Grok's legacy history
+comes from disk and requires no connection. Claude Code and Codex require
+a connection and a located CLI, and Antigravity requires consent. Provider
+changes rebuild the offer from the cache and replace an open review if its
+rows or counts change, resetting its choices. The desktop chat webview
+opts in on `ready`. A linked phone or
+browser in the device view opts in through the relay's `client-ready` frame.
+It receives the cached `projectImportOffer` in its snapshot and subsequent
+updates. Both routes require an unscoped link to a desktop host and a
+subscription for that connection. Project and conversation links and browser
+split panes omit the subscription. The connected views share one review and
+one set of decisions. While there is an offer, its row sits between the
+scrolling rail list and the footer in both Recent and Projects, including
+in the drawer. The welcome card and rail dialog open on a frozen offer, so
+timed scans leave the review's rows and choices in place. X and Escape end
+the freeze on either review. Browser Back also ends it in the rail dialog.
+When the welcome screen gives way to a conversation, the renderer also
+releases its review. The card can open again on a later welcome screen.
+**Not now** records a skip for every project in the offer. **Add** records
+one for every project left unticked in the offer. Add uses IDs issued for
+the open review. The host rechecks the chosen roots and registers them
+through `addProjectFolder`. The first folder added
+from the desktop opens a conversation when the rail was empty. Folders added
+from a linked device register in the background. Cloud and VS Code hosts
+omit recent project import.
 
 The desktop config key `grok.desktop.projectImport` stores whether the first
 offer was decided, whether the welcome card was closed, and decision times.
 Subsequent offers count only activity newer than the project's last decision.
-Decisions older than the scan window are pruned on write. On a welcome screen,
+Decisions older than the scan window are pruned on write. On a desktop welcome screen,
 the first offer opens automatically once the first-chat setup card is out of
 the way. Closing the card leaves its offer in the rail. Opening a review
 from the rail presents it over the current conversation and draft.
-On desktop, **From recent work** appears at the end of the **Add project**
-menu when there are cached eligible projects outside the rail. Its review
+**From recent work** appears at the end of the **Add project** menu on either
+surface when there are cached eligible projects outside the rail. Its review
 includes skipped projects. Adding from this list records a decision for the
 selected projects only. `ensureWorkspaceRoot` provisions only the
 default chat folder on a new profile. Adding a suggested project requires

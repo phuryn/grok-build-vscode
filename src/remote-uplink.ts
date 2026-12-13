@@ -152,12 +152,13 @@ export function filterAuthorizedOutbound(
   authorizedCwds: readonly string[],
   scopeCwd: string | undefined,
   sameCwd: (a: string, b: string) => boolean,
+  projectImport = false,
 ): HostMsg[] {
   return msgs.flatMap((message) => {
     const msg = message.type === "repoSessions"
       ? repoSessionsMessageForRemote(message, authorizedCwds, sameCwd)
       : message;
-    return mayDeliverRemoteHostMsg(msg, authorizedCwds, scopeCwd, sameCwd) ? [msg] : [];
+    return mayDeliverRemoteHostMsg(msg, authorizedCwds, scopeCwd, sameCwd, projectImport) ? [msg] : [];
   });
 }
 
@@ -167,11 +168,11 @@ type E2eSession = ReturnType<typeof deriveHostSession> & {
   sent: number;
 };
 
-type ClientTransport =
+type ClientTransport = { projectImport?: true } & (
   | { mode: "legacy" }
   | { mode: "blocked" }
   | { mode: "pending"; deliveries: Array<{ target: RemoteDeliveryTarget; msg: HostMsg }> }
-  | { mode: "encrypted"; session: E2eSession };
+  | { mode: "encrypted"; session: E2eSession });
 
 function sealForClient(session: E2eSession, msg: HostMsg): SealedHostMsg {
   const n = ++session.sent;
@@ -200,6 +201,10 @@ export class RemoteUplink {
   private peer?: RemotePeerConnection;
 
   get peerConnection(): RemotePeerConnection | undefined { return this.peer; }
+
+  hasProjectImport(clientId: string): boolean {
+    return this.clientTransports.get(clientId)?.projectImport === true;
+  }
 
   constructor(private readonly opts: RemoteUplinkOptions) {}
 
@@ -320,6 +325,13 @@ export class RemoteUplink {
       this.opts.log(`[remote] could not send ${msg.type} (uplink is not connected)`);
       return;
     }
+    if (msg.type === "projectImportOffer") {
+      const recipients = unique.filter(id => this.hasProjectImport(id));
+      if (recipients.length && this.authorizeWrite(msg, target.scopeCwd, false, true)) {
+        this.writeTargeted(this.ws, recipients, msg);
+      }
+      return;
+    }
     const authorized = this.opts.auth.authorizedCwds();
     const outbound = msg.type === "repoSessions"
       ? repoSessionsMessageForRemote(msg, authorized, this.opts.auth.sameCwd)
@@ -429,9 +441,10 @@ export class RemoteUplink {
     msg: HostMsg,
     scopeCwd: string | undefined,
     silent = false,
+    projectImport = false,
   ): boolean {
     const authorized = this.opts.auth.authorizedCwds();
-    if (mayDeliverRemoteHostMsg(msg, authorized, scopeCwd, this.opts.auth.sameCwd)) {
+    if (mayDeliverRemoteHostMsg(msg, authorized, scopeCwd, this.opts.auth.sameCwd, projectImport)) {
       return true;
     }
     if (!silent) {
@@ -445,12 +458,10 @@ export class RemoteUplink {
   private authorizedSnapshot(clientId: string, msgs: readonly HostMsg[]): HostMsg[] {
     const scope = this.opts.auth.scopeCwdForClient(clientId);
     const authorized = this.opts.auth.authorizedCwds();
-    const kept = filterAuthorizedOutbound(
-      msgs,
-      authorized,
-      scope,
-      this.opts.auth.sameCwd,
-    );
+    const projectImport = this.hasProjectImport(clientId);
+    const kept = msgs.flatMap(msg => msg.type === "projectImportOffer"
+      ? filterAuthorizedOutbound([msg], authorized, undefined, this.opts.auth.sameCwd, projectImport)
+      : filterAuthorizedOutbound([msg], authorized, scope, this.opts.auth.sameCwd));
     if (kept.length < msgs.length) {
       const dropped = msgs.length - kept.length;
       this.opts.log(
@@ -460,10 +471,10 @@ export class RemoteUplink {
     return kept;
   }
 
-  private sendSnapshot(ws: WebSocket, clientId: string, tabToken?: string, offer?: E2eOffer): void {
+  private sendSnapshot(ws: WebSocket, clientId: string, tabToken?: string, offer?: E2eOffer, projectImport?: true): void {
     const previous = this.clientTransports.get(clientId);
-    const pending: Extract<ClientTransport, { mode: "pending" }> = { mode: "pending", deliveries: [] };
-    this.clientTransports.set(clientId, offer ? pending : { mode: "legacy" });
+    const pending: Extract<ClientTransport, { mode: "pending" }> = { mode: "pending", deliveries: [], projectImport };
+    this.clientTransports.set(clientId, offer ? pending : { mode: "legacy", projectImport });
     try {
       let session: E2eSession | undefined;
       if (offer) {
@@ -482,7 +493,7 @@ export class RemoteUplink {
         { type: "e2eAccept", v: 1, key, k },
         ...msgs.map((msg) => sealForClient(session, msg)),
       ])));
-      this.clientTransports.set(clientId, { mode: "encrypted", session });
+      this.clientTransports.set(clientId, { mode: "encrypted", session, projectImport });
     } catch {
       if (offer) this.clientTransports.set(clientId, { mode: "blocked" });
       this.opts.log("[remote] could not send client snapshot");
@@ -572,7 +583,7 @@ export class RemoteUplink {
           this.opts.onStatusChanged?.();
           return;
         case "client-ready":
-          this.sendSnapshot(ws, frame.clientId, frame.tabToken, frame.e2e);
+          this.sendSnapshot(ws, frame.clientId, frame.tabToken, frame.e2e, frame.projectImport);
           if (this.reconnectRoster) {
             this.reconnectRoster.clientIds.add(frame.clientId);
             this.finishRosterIfComplete();
