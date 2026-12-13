@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import * as path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ProjectImportOffers, type ProjectImportAction } from "../src/project-import-offer";
+import type { ProjectImportDecisions, ProjectImportScan } from "../src/project-import";
 import type { HostMsg } from "../src/protocol";
 import { bootWebview, dispatch, type Harness, type Posted } from "./webview-harness";
 
@@ -27,9 +30,9 @@ afterEach(async () => {
   for (const h of windows.splice(0)) await h.window.happyDOM.abort();
 });
 
-function boot(surface: "desktop" | "editor" | "linked" = "desktop") {
+function boot(surface: "desktop" | "editor" | "linked" = "desktop", postMessage?: (message: Posted) => void) {
   const h = bootWebview({
-    vscode: surface === "editor", remote: surface === "linked",
+    vscode: surface === "editor", remote: surface === "linked", postMessage,
     beforeScripts(window) {
       if (surface === "editor") return;
       if (surface === "desktop") Object.assign(window, { grokDesktopShell: true });
@@ -102,6 +105,65 @@ describe("recent project import", () => {
     });
     expect(card(h)).toBeNull();
     expect(row(h)).toBeNull();
+  });
+
+  it("keeps the first card's choices, expansion and focus through a timed scan", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const activity: ProjectImportScan["activity"] = projects.map(({ name }, i) => {
+      const cwd = path.resolve("fixture-projects", name);
+      return { cwd, project: cwd, last: now - 60_000 - i, provider: "claude" };
+    });
+    const scan = vi.fn(async () => ({ activity, excluded: {} }));
+    const addFolder = vi.fn(async (_cwd: string) => {});
+    let decisions: ProjectImportDecisions | undefined;
+    let pending = Promise.resolve();
+    const h = boot("desktop", (msg) => {
+      if (msg.type === "openProjectImport" || msg.type === "addImportedProjects") {
+        pending = controller.handle(structuredClone(msg) as ProjectImportAction);
+      }
+    });
+    let current: Offer | null = null;
+    const controller = new ProjectImportOffers({
+      now: Date.now, scan, addFolder,
+      openFolders: () => [cwd],
+      listableProviders: () => ["claude"],
+      readDecisions: () => decisions,
+      writeDecisions: async (value) => { decisions = value; },
+      verifyRoot: async () => true,
+      post: (msg) => {
+        current = structuredClone(msg.offer);
+        offer(h, current);
+      },
+      reportError: vi.fn(),
+    });
+    try {
+      controller.viewReady(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const shown = current!;
+      expect(card(h)?.parentElement?.id).toBe("welcome");
+      button(h, "more").click();
+      inputs(h)[0].click();
+      inputs(h)[0].focus();
+      expect(inputs(h)[0].checked).toBe(false);
+
+      activity.push({ ...activity[0], last: Date.now() });
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(scan).toHaveBeenCalledTimes(2);
+      expect(inputs(h)[0].checked).toBe(false);
+      expect(inputs(h).every((box) => !box.closest("[hidden]"))).toBe(true);
+      expect(h.doc.activeElement).toBe(inputs(h)[0]);
+      button(h, "add").click();
+      expect(actions(h).at(-1)).toEqual({
+        type: "addImportedProjects", offerId: shown.id,
+        projectIds: shown.projects.slice(1, 5).map(({ id }) => id),
+      });
+      await pending;
+      expect(addFolder.mock.calls.map(([folder]) => folder)).toEqual(shown.projects.slice(1, 5).map(({ path }) => path));
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it.each(["dismiss", "close"])("uses the same host decision for %s", (control) => {

@@ -390,9 +390,12 @@ gap the untyped `any` direction used to leave open around restore, pagination, a
 ### Desktop recent project import
 
 `scanProjectImport` reads bounded heads of active Claude Code, Codex and Grok
-transcripts and uses desktop session metadata for Antigravity conversations
-created and prompted through the host. It checks the last seven days of file
-activity, groups exact checkout roots with their main repository and counts
+transcripts. For Antigravity, it counts prompted chats started in AFK Pilot
+since the app began recording a started-here mark. Older chats lack that mark.
+The Grok scan is limited to the legacy store because the Grok 2.x unified
+store (`agent-host/sessions`) lacks a verified signal that the person typed a
+prompt. The scan checks the last seven days of file activity, groups exact
+checkout roots with their main repository and counts
 linked worktree chats when the rail can associate the checkout with that
 repository. Temporary folders, missing folders, subfolders, automated sessions
 and sessions without a real prompt are excluded. Candidates rank by active
@@ -404,13 +407,17 @@ refreshes the cache every three minutes. It filters the cached activity using
 the Projects history roster before counting chats. Grok history comes from
 disk, Claude Code and Codex require a connection and a located CLI, and
 Antigravity requires consent. Provider changes rebuild the offer from the
-cache and replace an open review if its rows or counts change. The separate
-`projectImportOffer`
-message goes to the local chat webview after it opts in on `ready`. The remote
-policy denies delivery on both the live and reconnect paths. Opening an offer
-freezes its rows for review. The add and dismiss actions use IDs issued for that review. The host
-rechecks the chosen roots and registers them through `addProjectFolder`
-without switching the current conversation.
+cache and replace an open review if its rows or counts change, resetting
+its choices. The separate `projectImportOffer` message goes to the local chat
+webview after it opts in on `ready`. The remote policy denies delivery on both
+the live and reconnect paths. The welcome card and rail dialog open on a
+frozen offer, so timed scans leave the review's rows and choices in place.
+Add and dismiss use IDs issued for that review. The host rechecks the chosen
+roots and registers them through `addProjectFolder`. If the rail was empty
+when Add was pressed, the first registered folder starts a conversation
+through the same path as **Add project folder**. Additional folders register
+in the background, as do all imported folders when the rail already has a
+project.
 
 The desktop config key `grok.desktop.projectImport` stores whether the first
 offer was decided and the decision times for projects shown or removed.

@@ -9878,7 +9878,7 @@ Only continue if you trust this code.`,
         readDecisions: () => config.get(PROJECT_IMPORT_CONFIG_KEY),
         writeDecisions: (value) => config.update(PROJECT_IMPORT_CONFIG_KEY, value, "global"),
         verifyRoot: (cwd) => verifyProjectImportRoot(cwd, projectImportFs, projectImportHomes().temp),
-        addFolder: (cwd) => this.addProjectFolder(cwd, () => false),
+        addFolder: (cwd, activate) => this.addProjectFolder(cwd, activate ? undefined : () => false),
         post: (message) => this.postLocal(message),
         reportError: () => this.host.appendLine("[projects] Could not update recent project offers"),
       });

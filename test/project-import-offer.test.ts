@@ -90,7 +90,7 @@ describe("desktop project import offers", () => {
     await h.controller.handle({ ...add, projectIds: [checked.id, checked.id] });
     expect(h.verifyRoot).toHaveBeenCalledOnce();
     expect(h.addFolder).toHaveBeenCalledOnce();
-    expect(h.addFolder).toHaveBeenCalledWith(checked.path);
+    expect(h.addFolder).toHaveBeenCalledWith(checked.path, true);
     expect(h.state.decisions.firstRunDecided).toBe(true);
     expect(Object.keys(h.state.decisions.decidedAt).sort()).toEqual([alpha, beta].map((cwd) => normalizeRepoPath(cwd)).sort());
     expect(h.current()).toMatchObject({ mode: "later", projects: [expect.objectContaining({ path: gamma })] });
@@ -211,11 +211,15 @@ it("routes imported folder adds through the desktop catalog path without switchi
   const sidebar = Object.create(GrokSidebar.prototype);
   sidebar.authEpoch = 0;
   sidebar.openWorkspaceFolders = () => [alpha];
-  sidebar.host = { canSwitchWorkspaceFolder: true, addWorkspaceFolder: vi.fn(() => true) };
+  sidebar.host = {
+    canSwitchWorkspaceFolder: true,
+    addWorkspaceFolder: vi.fn(() => true),
+    getConfiguration: vi.fn(),
+  };
   sidebar.postRepoCatalog = vi.fn();
   sidebar.switchLocalWorkspaceFolder = vi.fn();
   sidebar.startSession = vi.fn();
-  await sidebar.addProjectFolder(beta, () => false);
+  await sidebar.projectImportController().host.addFolder(beta, false);
   expect(sidebar.host.addWorkspaceFolder).toHaveBeenCalledWith(beta, false);
   expect(sidebar.authEpoch).toBe(1);
   expect(sidebar.postRepoCatalog).toHaveBeenCalledOnce();

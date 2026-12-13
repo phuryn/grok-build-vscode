@@ -41,8 +41,8 @@ describe("multi-provider review regressions", () => {
   it("uses one ordinary Grok page and the complete cached Codex catalog for combined history", () => {
     const body = methodBody("private buildSessionsList(");
     expect(body).toContain("{ offset: providerCursor.grokOffset, limit, query }");
-    expect(body).toContain("providers.includes(\"codex\")");
-    expect(body).toContain("providers.includes(\"claude\")");
+    expect(body).toMatch(/^    if \(adapterProviders\.includes\("codex"\)\) take\(this\.codexSessionCache\);$/m);
+    expect(body).toMatch(/^    if \(adapterProviders\.includes\("claude"\)\) take\(this\.claudeSessionCache\);$/m);
     expect(body).not.toContain("slotOffsets");
     expect(body).not.toContain("lookAhead");
   });

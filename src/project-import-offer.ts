@@ -23,7 +23,7 @@ interface OfferHost {
   listableProviders(): readonly ProjectImportProvider[];
   readDecisions(): unknown;
   writeDecisions(decisions: ProjectImportDecisions): PromiseLike<void>;
-  addFolder(cwd: string): Promise<void>;
+  addFolder(cwd: string, activate: boolean): Promise<void>;
   verifyRoot(cwd: string): Promise<boolean>;
   post(message: OfferMessage): void;
   reportError(): void;
@@ -101,6 +101,7 @@ export class ProjectImportOffers {
     this.deciding = true;
     const now = this.host.now();
     try {
+      const wasEmpty = !this.host.openFolders().length;
       const decisions = this.decisions(now);
       decisions.firstRunDecided = true;
       for (const project of offer.projects) {
@@ -113,12 +114,13 @@ export class ProjectImportOffers {
       for (const project of chosen) {
         if (this.stopped || project.last < this.host.now() - PROJECT_IMPORT_WINDOW_MS
           || !(await this.host.verifyRoot(project.path))) continue;
-        if (!this.host.listableProviders().some(provider => project.byProvider[provider])) continue;
+        if (this.stopped || !this.host.listableProviders().some(provider => project.byProvider[provider])) continue;
+        const openFolders = this.host.openFolders();
+        if (openFolders.some((cwd) => pathsEqual(cwd, project.path))) continue;
         const key = normalizeRepoPath(project.path);
-        if (this.stopped || this.host.openFolders().some((cwd) => pathsEqual(cwd, project.path))) continue;
         const latest = this.decisions(this.host.now()).decidedAt[key];
         if (latest === undefined || latest > now) continue;
-        try { await this.host.addFolder(project.path); } catch { this.host.reportError(); }
+        try { await this.host.addFolder(project.path, wasEmpty && !openFolders.length); } catch { this.host.reportError(); }
       }
     } finally {
       this.deciding = false;
