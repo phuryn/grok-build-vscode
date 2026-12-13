@@ -7,7 +7,7 @@ and routines are scheduled against it.
 ## Three ways in
 
 **Add project** — the `+` above the project list, or the button on an empty
-rail — offers up to three:
+rail — offers up to three, plus **From recent work** on the desktop (below):
 
 | | You give it | It makes |
 |---|---|---|
@@ -19,9 +19,7 @@ Machines set up before this changed keep using `~/Grok Build` as that folder,
 and nothing moves — splitting your projects across two places to improve a
 folder name would be a poor trade.
 
-Which ones appear depends on two things. **Cloning is offered in Coding mode**
-(Settings → General → Use this app for) because that is where it belongs;
-switching to Coding adds it and takes nothing away. And **importing needs the
+Which ones appear depends on where you are. **Importing needs the
 desk**: it opens your operating system's folder picker, which a phone or browser
 has no way to show. Naming and cloning work from anywhere, because you supply a
 name or a URL and the computer running the extension decides where it goes.
@@ -191,8 +189,9 @@ available match.
 
 On desktop, **Recent projects to add** and **New work in N projects** appear
 above the rail footer in either tab when there are projects to review.
-Close the review with X or Escape to keep its offer in the rail. **Not now**
-skips the offer until there is new work.
+Close the review with X (or Escape in the dialog) to keep its offer in the
+rail. **Add** skips the projects you leave unticked and **Not now** skips them
+all, until they see new work.
 
 ## Removing a project
 

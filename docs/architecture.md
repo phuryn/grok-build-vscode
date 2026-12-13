@@ -415,8 +415,9 @@ list. While there is an offer, its row sits between
 the scrolling rail list and the footer in both Recent and Projects, including
 in the compact desktop drawer. The welcome card and rail dialog open on a
 frozen offer, so timed scans leave the review's rows and choices in place.
-X and Escape end the freeze. **Not now** records a skip for every project in
-the offer. Add uses IDs issued for the open review. The host rechecks the chosen
+X on the card or the dialog, and Escape in the dialog, end the freeze. **Not
+now** records a skip for every project in the offer, and Add records one for
+every project left unticked. Add uses IDs issued for the open review. The host rechecks the chosen
 roots and registers them through `addProjectFolder`. If the rail was empty
 when Add was pressed, the first registered folder starts a conversation
 through the same path as **Add project folder**. Additional folders register
