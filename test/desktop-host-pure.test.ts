@@ -722,19 +722,12 @@ describe("desktop main wiring (source gates)", () => {
 
   it("first-run default project is provisioned from paths.ts before the sidebar starts", () => {
     const main = fs.readFileSync(path.join(testRepoRoot, "src", "desktop", "main.ts"), "utf8");
-    expect(main).toContain("provisionDefaultProjectDir");
-    expect(main).toContain("desktopUserHomeDir");
-    expect(main).toContain("provisionDefaultProject:");
     // Sidebar must already see the root — constructing it first left
     // RemoteClientState / defaultProvider on "".
-    const provisionAt = main.indexOf("provisionDefaultProjectDir");
+    const provisionAt = main.search(/ensureWorkspaceRoot\(config, args\.workspace, \(\) =>\s*provisionDefaultProjectDir\(\{\s*homeDir: desktopUserHomeDir\(\),\s*userDataDir: userData,\s*\}\)\?\.dir/);
     const sidebarAt = main.indexOf("new GrokSidebar");
     expect(provisionAt).toBeGreaterThan(0);
     expect(sidebarAt).toBeGreaterThan(provisionAt);
-
-    const host = fs.readFileSync(path.join(testRepoRoot, "src", "desktop", "electron-host.ts"), "utf8");
-    expect(host).toContain("provisionDefaultProject?.()");
-    expect(host).toContain("seeded.length");
 
     const sidebar = fs.readFileSync(path.join(testRepoRoot, "src", "sidebar.ts"), "utf8");
     expect(sidebar).toContain("presentEmptyProjectState");

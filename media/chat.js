@@ -14318,9 +14318,9 @@
 
   // Show the current turn's (single) agent footer — called at every turn-end
   // signal: promptComplete/agentEnd/agentError live, the next user message or
-  // replay end on restore. Stamps the time at reveal so it reads as the
-  // turn's END time, not the moment the last segment happened to start.
-  function revealTurnFooter(timestampMs, end) {
+  // replay end on restore. A live reveal stamps the end time. A replay uses
+  // the time supplied by the host, when available.
+  function revealTurnFooter({ timestampMs, end, replaying = state.replaying } = {}) {
     const a = state.turnAgentActionsEl;
     if (!a || (!a.hidden && !end)) return;
     if (a.hidden) {
@@ -14336,7 +14336,7 @@
       duration.textContent = end.stopped === true ? l10n("Stopped after {0}", elapsed) : l10n("Worked for {0}", elapsed);
       ts.after(duration);
     }
-    if (!state.replaying) {
+    if (!replaying) {
       ts.textContent = formatTime(Date.now());
     } else if (typeof timestampMs === "number" && Number.isFinite(timestampMs)) {
       ts.textContent = formatTime(timestampMs);
@@ -25357,9 +25357,9 @@ ${fullText}`
             const dots = el.querySelector(".blink-dots");
             if (dots) dots.remove();
           }
-          // Older CLIs may not replay turn_completed; finalize that last footer
-          // here too. Without agentTimestampMs it deliberately stays blank.
-          revealTurnFooter();
+          // A replay can end without a turn_completed frame. Reveal the final
+          // footer as history even though the renderer has left replay mode.
+          revealTurnFooter({ replaying: true });
           // Remote reconnect/cold-load delivers only a recent window. Label
           // the export so it cannot be read as the whole transcript.
           if (IS_REMOTE) state.exportWindowed = true;
@@ -25554,7 +25554,7 @@ ${fullText}`
         if (u.sessionUpdate === "turn_completed") {
           if (state.replaying) {
             commitAgentTurn();
-            revealTurnFooter(msg.timestampMs);
+            revealTurnFooter({ timestampMs: msg.timestampMs });
           }
           break;
         }
@@ -25876,7 +25876,7 @@ ${fullText}`
         // empty) would otherwise orphan the dots forever — content-based
         // clearing never fires.
         if (msg.forkPoint) addForkAction(state.turnAgentActionsEl, msg.forkPoint);
-        revealTurnFooter(undefined, msg);
+        revealTurnFooter({ end: msg });
         markLiveTurnFeedback();
         state.busy = false;
         updateSendButton();

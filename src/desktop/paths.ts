@@ -377,7 +377,7 @@ export function desktopUserHomeDir(
   return trimmed || homedir();
 }
 
-/** Preferred first-run project: `<home>/Grok Build`. */
+/** Preferred first-run project under the resolved project root. */
 export function preferredDefaultProjectPath(homeDir: string): string {
   // Inside the root, not the root itself. The root is a container; this is a
   // project, and the projects list should say so.

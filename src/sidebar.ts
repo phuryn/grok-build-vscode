@@ -10124,9 +10124,7 @@ Only continue if you trust this code.`,
     }
     this.postProjectSetup({ busy: "new" });
     try {
-      // The root itself may not exist: provisionDefaultProjectDir only creates
-      // it on a first run where project discovery found nothing, so anyone
-      // whose checkouts were discovered has never had one.
+      // An existing profile can have open projects before it has a project root.
       fs.mkdirSync(root, { recursive: true });
       if (fs.existsSync(dest)) {
         this.postProjectSetup({ error: `"${name.trim()}" is already in ${displayPath(root, this.projectHomeDir())}.` });

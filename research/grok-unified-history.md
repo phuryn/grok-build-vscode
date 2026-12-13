@@ -2,7 +2,7 @@
 
 ## What changed
 
-- `src/sessions.ts` reads `GROK_HOME/agent-host/sessions/<id>/meta.json` and merges its visible rows with the legacy disk catalog. `discoverRepos` finds projects from the workspace path, and `indexWellFormedSessions` includes unified rows when desktop seeds its first set of projects. Legacy indexing still uses the activity files and reads summaries for the requested page.
+- `src/sessions.ts` reads `GROK_HOME/agent-host/sessions/<id>/meta.json` and merges its visible rows with the legacy disk catalog. `discoverRepos` finds projects from the workspace path. Legacy indexing still uses the activity files and reads summaries for the requested page.
 - `src/sidebar.ts` uses that catalog for project pages, search, Recent, pins, and the conversation title. Unified titles refresh even when the activity timestamp stays the same. The existing Recent send and open rules and project membership rules still apply. Listing works with Grok stopped.
 - `findSessionCatalogCwd` matches unified metadata against currently trusted folders before handing the trusted cwd to the existing ACP `session/load`. A stale cached cwd, a recorded worktree binding, or a duplicate legacy directory cannot authorize a unified conversation in a different folder.
 - Delete and Clear all invoke `grok sessions delete <id>` through the configured CLI with the resolved Grok home. Single delete waits for the live writer to exit. Clear all keeps protected sessions and continues after an individual refusal. Host metadata is removed after successful deletion. Legacy directories still use the existing filesystem deletion code.

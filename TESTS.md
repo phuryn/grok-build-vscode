@@ -626,7 +626,11 @@ posted.
   captures both tabs and the desktop review at two widths and in both themes
   using synthetic offers. It checks row alignment, scroll isolation, keyboard
   entry and focus return, and the rendered rail button shape.
-  `project-discovery.test.ts` covers the one-time desktop seed.
+  `test/desktop/project-import.test.ts` checks that a fresh desktop profile
+  with existing history opens only the default project and offers other
+  projects after chat setup. It also checks that a project imported into an
+  empty rail gets a working composer. `project-discovery.test.ts` covers
+  workspace initialization and the archive capability signal.
 - **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,
   recency ordering, filtering, touch focus, keyboard project routing, old-host data
   and the advertised add options on each surface.

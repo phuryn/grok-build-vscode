@@ -7,7 +7,7 @@ import type { HostMsg } from "../src/protocol";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session, turnIsInFlight } from "../src/session";
 import {
-  defaultFs, discoverRepos, findSessionCatalogCwd, indexSessions, indexWellFormedSessions,
+  defaultFs, discoverRepos, findSessionCatalogCwd, indexSessions,
   listSessions, readSessionEntries, sessionsDirFor, type SessionMetaOverrides,
 } from "../src/sessions";
 import { GrokSidebar } from "../src/sidebar";
@@ -78,7 +78,7 @@ describe("Grok unified disk catalog", () => {
     expect(findSessionCatalogCwd({ ...options, id: first, candidates: [other] })).toBeUndefined();
   });
 
-  it("discovers projects and desktop seed timestamps in a unified-only home", () => {
+  it("discovers projects and indexes their chats in a unified-only home", () => {
     const { root, grokHome, cwd, other, now, writeHost } = fixture();
     writeHost(first, cwd);
     writeHost(second, cwd, { updatedAtMs: now });
@@ -87,7 +87,7 @@ describe("Grok unified disk catalog", () => {
     expect(discoverRepos({ ...options, pins: {}, tmpDir: path.join(root, "scratch") })).toMatchObject([
       { cwd, updatedAt: now }, { cwd: other, updatedAt: now - 30_000 },
     ]);
-    expect(indexWellFormedSessions({ ...options, cwd })).toEqual([
+    expect(indexSessions({ ...options, cwd })).toEqual([
       { id: second, mtimeMs: now }, { id: first, mtimeMs: now - 30_000 },
     ]);
   });

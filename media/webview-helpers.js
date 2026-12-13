@@ -540,13 +540,21 @@
     return { pinned: visiblePins, sections: sections.filter((section) => section.entries.length) };
   }
 
-  function recentRailSubtitle(project, timestamp, now) {
+  // Treat each viewer-local calendar date as a UTC date so clock changes
+  // between local midnights do not affect the day count.
+  function localCalendarDay(timestamp) {
+    const date = new Date(timestamp);
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+  }
+
+  function recentRailSubtitle(project, timestamp, now = Date.now()) {
     if (!Number.isFinite(timestamp) || timestamp <= 0) return project;
-    const minutes = Math.max(0, Math.floor(((now ?? Date.now()) - timestamp) / 60000));
+    const minutes = Math.max(0, Math.floor((now - timestamp) / 60000));
+    const days = minutes >= 1440 ? localCalendarDay(now) - localCalendarDay(timestamp) : 0;
     const time = minutes < 1 ? l10n("Now")
       : minutes < 60 ? l10n("{0}m", minutes)
-      : minutes < 1440 ? l10n("{0}h", Math.floor(minutes / 60))
-      : l10n("{0}d", Math.floor(minutes / 1440));
+      : days > 0 ? l10n("{0}d", days)
+      : l10n("{0}h", Math.floor(minutes / 60));
     return [project, time].filter(Boolean).join(" · ");
   }
 

@@ -8,10 +8,12 @@ project question is not asked.
 `ensureWorkspaceRoot` in `src/desktop/electron-host.ts` runs **before**
 `GrokSidebar` is constructed (`src/desktop/main.ts`).
 
-1. Forced `--workspace=` / already-open prefs: leave them, mark seed complete.
-2. First seed (`shouldSeedProjectDiscovery`): open discovered git checkouts.
-3. First seed and discovery is empty: create a default folder and open it.
-4. Seed already completed and the open set is empty: stay empty (user-owned).
+1. Make a valid `--workspace=` folder active and retain the other open folders.
+2. With saved open folders, restore the active project.
+3. On a new profile, create and open the default folder. After chat setup, the
+   import review offers recent projects for the person to choose.
+4. Once initialized, leave an empty open set empty. The persisted
+   `discoverySeedCompleted` key also covers profiles created by older builds.
 
 Default location, in order:
 

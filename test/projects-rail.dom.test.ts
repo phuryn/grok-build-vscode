@@ -3159,7 +3159,7 @@ describe("Recent from the host", () => {
   const recentNames = (doc: Document) =>
     [...doc.querySelectorAll(".rail-list.rail-recent .rail-session-name")].map((e) => e.textContent);
 
-  it.each(["desktop", "browser", "phone"])("groups Recent at local midnights on %s", (surface) => {
+  it.each(["desktop", "browser", "phone"])("groups and labels Recent by local calendar day on %s", (surface) => {
     const now = new Date(2026, 2, 30, 12).getTime();
     const today = new Date(2026, 2, 30).getTime();
     const yesterday = new Date(2026, 2, 29).getTime();
@@ -3194,6 +3194,9 @@ describe("Recent from the host", () => {
       ["Pinned", "Pinned chat"], ["Today", "Latest chat", "Start of today"],
       ["Yesterday", "End of yesterday", "Start of yesterday"], ["Older", "Before yesterday"],
     ]);
+    const subtitle = (id: string) => doc.querySelector(`[data-session-id="${id}"] .rail-recent-meta`)?.textContent;
+    expect([subtitle("yesterday-end"), subtitle("yesterday-start"), subtitle("older")])
+      .toEqual(["alpha · 12h", "alpha · 1d", "alpha · 2d"]);
     expect(doc.querySelector('[data-session-id="latest"]')?.getAttribute("aria-current")).toBe("true");
     expect(doc.querySelector(".rail-recent-pinned")).toBeNull();
     dispatch(window, { type: "pinnedSessions", entries: [], dots: {} });

@@ -227,7 +227,6 @@ colours, icons, archives and your "Never for this folder" answers — and touche
 nothing on disk.
 
 The desktop app and Cloud machines already list only the folders they have open.
-On a first run the desktop app opens the checkouts you have been working in —
-ten or more conversations in the last ninety days, each in a verified git
-repository — once; after that the list is yours, and removing a project does not
-bring it back.
+On first launch the desktop app opens **My First Project**. After chat setup,
+**Recent projects to add** lets you choose which projects from your recent
+work to open. You can remove the default project whenever you like.

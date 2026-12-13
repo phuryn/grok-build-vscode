@@ -4062,14 +4062,49 @@ describe("agent message footer (copy + timestamp) — one per turn", () => {
     expect(doc.querySelector(".msg.agent .msg-timestamp")!.textContent).toBe("");
   });
 
-  it("continues stamping live messages with the current clock", () => {
-    const { window, doc } = bootWebview();
+  it.each(["Claude Code history load", "Codex phone reconnect"])(
+    "leaves both footers visible and untimed after a %s without turn completion frames",
+    (journey) => {
+      const remote = journey === "Codex phone reconnect";
+      const now = new Date(2026, 11, 13, 8, 36).getTime();
+      const { window, doc } = bootWebview({ remote, beforeScripts: (w) => {
+        if (remote) Object.defineProperty(w, "innerWidth", { value: 390 });
+        Object.assign(w, { Date: class extends Date { static now() { return now; } } });
+      } });
+      const history: HostMsg[] = [
+        { type: "userMessageChunk", text: "first question", startsMessage: true },
+        { type: "messageChunk", text: "first answer" },
+        { type: "userMessageChunk", text: "second question", startsMessage: true },
+        { type: "messageChunk", text: "second answer" },
+      ];
+      const frames: HostMsg[] = remote ? bracketRemoteSnapshot(history) : [
+        { type: "historyReplay", active: true },
+        ...history,
+        { type: "historyReplay", active: false },
+      ];
+      for (const frame of frames) dispatch(window, frame);
+
+      const footers = (role: string) => [...doc.querySelectorAll(`.msg.${role} .msg-actions:not([hidden]) .msg-timestamp`)]
+        .map((el) => el.textContent);
+      expect(footers("user")).toEqual(["", ""]);
+      expect(footers("agent")).toEqual(["", ""]);
+    },
+  );
+
+  it("stamps a live prompt at send and its reply at turn end", () => {
+    const sentAt = new Date(2026, 11, 13, 8, 36).getTime();
+    const endedAt = new Date(2026, 11, 13, 8, 38).getTime();
+    let now = sentAt;
+    const { window, doc } = bootWebview({ beforeScripts: (w) => {
+      Object.assign(w, { Date: class extends Date { static now() { return now; } } });
+    } });
     dispatch(window, { type: "userMessage", text: "live question" });
     dispatch(window, { type: "messageChunk", text: "live answer" });
+    now = endedAt;
     dispatch(window, { type: "agentEnd" });
 
-    expect(doc.querySelector(".msg.user .msg-timestamp")!.textContent).not.toBe("");
-    expect(doc.querySelector(".msg.agent .msg-timestamp")!.textContent).not.toBe("");
+    expect(doc.querySelector(".msg.user .msg-timestamp")!.textContent).toBe(clock(sentAt));
+    expect(doc.querySelector(".msg.agent .msg-timestamp")!.textContent).toBe(clock(endedAt));
   });
 });
 

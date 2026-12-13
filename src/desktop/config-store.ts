@@ -168,9 +168,8 @@ export interface DesktopAppPrefs {
    */
   workspaceRoots?: string[];
   /**
-   * One-shot discovery seed completed. Once true, an empty open set is left
-   * empty on subsequent launches (the user owns it). See
-   * `shouldSeedProjectDiscovery` in project-discovery.ts.
+   * Legacy key for workspace initialization. Once true, an empty open set
+   * stays empty on subsequent launches.
    */
   discoverySeedCompleted?: boolean;
   /** Dotted config overrides (e.g. `grok.cliPath`). */
@@ -408,8 +407,7 @@ export class ConfigStore {
 
   /**
    * Remove a project folder. Closing the last remaining folder leaves an empty
-   * open set (user-owned; discovery will not re-seed — see
-   * {@link markDiscoverySeedCompleted}). When the active folder is removed,
+   * open set (see {@link markWorkspaceInitialized}). When the active folder is removed,
    * the next open folder becomes active, or active is cleared when empty.
    */
   removeWorkspaceRoot(root: string): boolean {
@@ -426,14 +424,12 @@ export class ConfigStore {
     return true;
   }
 
-  /** Whether the one-shot discovery seed has already run (or been migrated). */
-  isDiscoverySeedCompleted(): boolean {
+  isWorkspaceInitialized(): boolean {
     return this.prefs.discoverySeedCompleted === true;
   }
 
-  /** Persist that discovery seeding must not run again. */
-  markDiscoverySeedCompleted(): void {
-    if (this.prefs.discoverySeedCompleted === true) return;
+  markWorkspaceInitialized(): void {
+    if (this.isWorkspaceInitialized()) return;
     this.prefs.discoverySeedCompleted = true;
     this.save();
   }

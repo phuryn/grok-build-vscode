@@ -535,16 +535,15 @@ async function createApp(): Promise<void> {
   }
 
   // Open-folder set BEFORE the sidebar exists so workspaceRoot() is already
-  // the first-run default (or a restored/discovered project). After this the
+  // the first-run default or a restored project. After this the
   // constructor's RemoteClientState / default provider see a real cwd.
   // Empty is still valid: a user who removed every project owns that set.
-  const workspace = ensureWorkspaceRoot(config, () => mainWindow, args.workspace, {
-    provisionDefaultProject: () =>
-      provisionDefaultProjectDir({
-        homeDir: desktopUserHomeDir(),
-        userDataDir: userData,
-      })?.dir,
-  });
+  const workspace = ensureWorkspaceRoot(config, args.workspace, () =>
+    provisionDefaultProjectDir({
+      homeDir: desktopUserHomeDir(),
+      userDataDir: userData,
+    })?.dir,
+  );
   if (workspace) log(`workspace: ${workspace}`);
   else log("workspace: (none — empty project rail; use Add Project Folder)");
 

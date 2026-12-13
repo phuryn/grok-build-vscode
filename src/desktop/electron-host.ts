@@ -27,7 +27,6 @@ import {
   type SaveDialogOptions,
 } from "electron";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import type {
@@ -59,18 +58,6 @@ import {
 } from "./suggested-save";
 import type { PanelPosition } from "../view-move";
 import type { MementoLike } from "../persisted-state";
-import {
-  canonicalizeSeedProjectPath,
-  selectProjectsToSeed,
-  shouldSeedProjectDiscovery,
-} from "../project-discovery";
-import {
-  discoverRepos,
-  indexWellFormedSessions,
-  readAgentHostCatalog,
-  resolveGrokHome,
-  type FsLike,
-} from "../sessions";
 import type { ConfigStore } from "./config-store";
 import {
   ensureConfigToml,
@@ -1388,134 +1375,34 @@ export function createElectronHost(opts: ElectronHostOptions): Host {
 }
 
 /**
- * Host-side discovery: folders under ~/.grok that meet the 10-in-3-months bar.
- * Uses well-formed session summaries (not mtime-only), requires a verified Git
- * root after realpath, and clamps activity to `[now−window, now]`.
- * Injectable `fs` / `grokHome` / `now` for tests.
- */
-export function discoverSeedProjectPaths(opts?: {
-  fs?: FsLike;
-  grokHome?: string;
-  tmpDir?: string;
-  nowMs?: number;
-  log?: (msg: string) => void;
-}): string[] {
-  const nodeFs = opts?.fs ?? (fs as unknown as FsLike);
-  const grokHome = opts?.grokHome ?? resolveGrokHome(process.env);
-  const tmpDir = opts?.tmpDir ?? os.tmpdir();
-  const nowMs = opts?.nowMs ?? Date.now();
-  const agentHostCatalog = readAgentHostCatalog({ fs: nodeFs, grokHome, log: opts?.log });
-  const discovered = discoverRepos({
-    fs: nodeFs,
-    grokHome,
-    pins: {},
-    tmpDir,
-    agentHostCatalog,
-    // Seeding chooses folders independently of their archive presentation.
-    log: opts?.log,
-  });
-  const candidates = discovered.map((repo) => ({
-    cwd: repo.cwd,
-    // Well-formed only — empty `{}` summary files do not count.
-    sessionTimestampsMs: indexWellFormedSessions({
-      fs: nodeFs,
-      grokHome,
-      cwd: repo.cwd,
-      agentHostCatalog,
-      log: opts?.log,
-    }).map((e) => e.mtimeMs),
-  }));
-  // discoverRepos sorts newest-first; keep that order so the active root is
-  // the most recently used qualifying project. Canonicalize to verified Git
-  // roots so history alone cannot open an arbitrary directory.
-  return selectProjectsToSeed(candidates, nowMs, {
-    canonicalize: (cwd) =>
-      canonicalizeSeedProjectPath(cwd, {
-        existsSync: (p) => nodeFs.existsSync(p),
-        realpathSync: (p) => {
-          // FsLike may not expose realpath — fall through to node when needed.
-          const r = (nodeFs as { realpathSync?: (p: string) => string }).realpathSync;
-          return r ? r.call(nodeFs, p) : fs.realpathSync(p);
-        },
-        statSync: (p) => nodeFs.statSync(p),
-      }),
-  });
-}
-
-/**
- * Establish the open-folder set before the sidebar starts.
- *
- * - `--workspace=` / forced path: open that folder (test / CLI launch).
- * - Existing prefs: keep the user's open set.
- * - Empty set on first seed: run host-side discovery — **no folder picker**.
- *   If discovery finds nothing, provision the default chat folder
- *   (`provisionDefaultProject`) so first run is connect-agent → chat.
- * - Empty after seed completed: stay empty (user-owned). The default is
- *   never re-created — it is an ordinary row they can remove.
- *
- * Returns the active root when one exists; undefined when the rail is empty.
- * Never blocks on a dialog. Seeding runs before the window is needed.
+ * Establish the open folders before the sidebar starts. A first launch
+ * provisions the default chat folder. Once initialized, an empty list stays
+ * empty until the person adds a folder.
  */
 export function ensureWorkspaceRoot(
   config: ConfigStore,
-  _getWindow: () => BrowserWindow | null,
-  forced?: string,
-  seed?: {
-    /** Override discovery (tests). Default: {@link discoverSeedProjectPaths}. */
-    runDiscoverySeed?: () => string[];
-    /**
-     * First-run empty catalog: create `~/Grok Build` (or userData).
-     * Production main always supplies this. Tests omit it to stay off $HOME.
-     */
-    provisionDefaultProject?: () => string | undefined;
-  },
+  forced: string | undefined,
+  provisionDefaultProject: () => string | undefined,
 ): string | undefined {
   if (forced && fs.existsSync(forced)) {
-    config.setWorkspaceRoot(path.resolve(forced));
-    // Forced open is user/test intent — never follow with a discovery overwrite.
-    config.markDiscoverySeedCompleted();
-    return path.resolve(forced);
+    const root = path.resolve(forced);
+    config.setWorkspaceRoot(root);
+    config.markWorkspaceInitialized();
+    return root;
   }
 
   const open = config.getWorkspaceRoots();
   if (open.length > 0) {
-    // Restored prefs (or a prior seed) already own the set. Mark complete so a
-    // later deliberate empty list is not re-seeded on the next launch.
-    if (!config.isDiscoverySeedCompleted()) config.markDiscoverySeedCompleted();
+    config.markWorkspaceInitialized();
     const existing = config.getWorkspaceRoot();
-    if (existing && fs.existsSync(existing)) return existing;
-    return open[0];
+    return existing && fs.existsSync(existing) ? existing : open[0];
   }
 
-  // Empty open set. Seed only when the one-shot flag says we never have.
-  if (
-    shouldSeedProjectDiscovery({
-      discoverySeedCompleted: config.isDiscoverySeedCompleted(),
-      openFolderCount: 0,
-    })
-  ) {
-    const seeded = (seed?.runDiscoverySeed ?? (() => discoverSeedProjectPaths()))();
-    for (const cwd of seeded) {
-      config.addWorkspaceRoot(cwd, false);
-    }
-    if (seeded.length) {
-      if (!config.setActiveWorkspaceRoot(seeded[0])) {
-        config.setWorkspaceRoot(seeded[0]);
-      }
-    } else {
-      // Nothing already in use on this machine. A default folder is the
-      // first-run chat home — not a hidden project, and not re-created
-      // after the user removes it (the seed flag is marked below).
-      const provisioned = seed?.provisionDefaultProject?.();
-      if (provisioned) {
-        config.setWorkspaceRoot(path.resolve(provisioned));
-      }
-    }
-    config.markDiscoverySeedCompleted();
+  if (!config.isWorkspaceInitialized()) {
+    const provisioned = provisionDefaultProject();
+    if (provisioned) config.setWorkspaceRoot(path.resolve(provisioned));
+    config.markWorkspaceInitialized();
   }
 
-  const root = config.getWorkspaceRoot();
-  if (root && fs.existsSync(root)) return root;
-  const roots = config.getWorkspaceRoots();
-  return roots[0];
+  return config.getWorkspaceRoots()[0];
 }
