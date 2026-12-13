@@ -195,8 +195,9 @@ or the rail review and keeps the offer; so does Escape inside the card or the
 dialog, and browser Back in the dialog. If you start a chat while the welcome card is open, it can appear
 again on a later welcome screen. **Add** skips the projects you leave
 unticked in the offer, and **Not now** skips them all, until they see new
-work. The desktop and linked device share the open review and every
-decision; ticks stay on the device where you make them until you press Add. Adding from
+work. The desktop and linked device share the reviewed list and every
+decision; open the review on each device where you want it, and ticks stay on
+that device until you press Add. Adding from
 a linked device puts the folders in Projects in the background.
 
 ## Removing a project

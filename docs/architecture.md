@@ -407,17 +407,18 @@ refreshes the cache every three minutes. It filters the cached activity using
 the Projects history roster before counting chats. Grok's legacy history
 comes from disk and requires no connection. Claude Code and Codex require
 a connection and a located CLI, and Antigravity requires consent. When a
-provider change alters the reviewed rows or counts, the host reissues the
-offer from the cache and the open rail dialog closes; opening it again shows
-the new list. The desktop chat webview
+provider change alters the reviewed rows or counts, the host rebuilds the
+offer from the cache and the open rail dialog closes; if eligible projects
+remain, opening it again shows the new list. The desktop chat webview
 opts in on `ready`. A linked phone or
 browser in the device view opts in through the relay's `client-ready` frame.
 It receives the cached `projectImportOffer` in its snapshot and subsequent
 updates. The browser asks only from an unscoped device view; project and
 conversation links and browser split panes do not ask. The desktop host
 delivers the offer and accepts its actions only on a current connection that
-asked. The connected views share the active review and every submitted
-decision; ticks stay in the view until it submits. While there is an offer, its row sits between the
+asked. The connected views share the reviewed (frozen) list and every
+submitted decision; each view opens its own dialog, and ticks stay in the view
+until it submits. While there is an offer, its row sits between the
 scrolling rail list and the footer in both Recent and Projects, including
 in the drawer. The welcome card and rail dialog open on a frozen offer, so
 timed scans leave the review's rows and choices in place. X ends the
