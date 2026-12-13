@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.17.40 — 2026-12-13
+
+### Added
+
+- **Recent projects to add on a linked phone or browser.** Open your desktop app from the device list and the rail shows the same **Recent projects to add** and **New work in N projects** offer, and **Add project → From recent work**. X, Escape or Back closes the review and keeps the offer. A choice made on either device counts on both, and a project you add from the phone or browser joins Projects without starting a chat. A link to one project or conversation, VS Code and cloud machines don't show the offer.
+
+### Fixed
+
+- **The recent-projects offer keeps updating after you start a chat while the desktop's welcome card is open**; the card can come back on a later welcome screen. **Escape** on the welcome card closes it like X.
+
 ## 4.17.39 — 2026-12-13
 
 ### Added
