@@ -9136,8 +9136,21 @@
   document.addEventListener("pointercancel", () => { railPointerXY = null; railDropHoverHold(); }, true);
 
   function renderRail() {
-    const root = rail();
+    let root = rail();
     if (!root) return;
+    const panel = railPanel();
+    if (root === panel) {
+      const footer = panel.querySelector(":scope > .rail-foot");
+      if (footer || projectImportOffer) {
+        // A panel-only mount needs a scroll body before it can have a fixed row.
+        const scroll = document.createElement("div");
+        scroll.id = "rail-scroll";
+        scroll.className = "rail-scroll";
+        if (footer) footer.before(scroll);
+        else panel.replaceChildren(scroll);
+        railEl = root = scroll;
+      }
+    }
     railFollowLiveRepo();
     // Mount + `repos` frame (+ non-empty catalog). A host that never sends
     // `repos` keeps the plain single-column chat; no mount (VS Code) never
@@ -9153,10 +9166,10 @@
     const on = railChromeBeforeCatalog() ||
       (railAvailable() && (state.repos.length > 0 || canAddProjectFolder()
         || (Array.isArray(state.recentSessions) && state.recentSessions.length > 0)));
-    const panel = railPanel();
     if (panel) panel.hidden = !on;
     root.hidden = !on;
     document.body.classList.toggle("has-rail", on);
+    if (root !== panel) renderProjectImportSlot(root);
     // The rail's arrival moves where conversation controls live — `.top-bar` is
     // hidden from here on — so the file button has to be re-homed with it. It is
     // usually built long before `repos` lands, i.e. while the top bar was still
@@ -9220,13 +9233,13 @@
     }
     const pins = uniqueSessionRows(pinnedRows());
     const groups = recentView ? recentRailGroups(state.recentSessions, pins,
-      (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s)))) : null;
+      (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s))), !q) : null;
     const pinned = groups?.pinned ?? pins.filter(
       (s) => railMatches(s.displayName) || railMatches(railRepoLabelFor(s.cwd)));
     if (pinned.length) {
-      root.appendChild(railStaticGroupHead(l10n("Pinned")));
+      if (!recentView || !q) root.appendChild(railStaticGroupHead(l10n("Pinned")));
       const pinList = document.createElement("div");
-      pinList.className = "rail-list rail-pinned" + (recentView ? " rail-recent-pinned" : "");
+      pinList.className = "rail-list rail-pinned";
       for (const s of pinned) {
         const cwd = recentView ? recentProjectCwd(s) : s.cwd;
         pinList.appendChild(renderRailSessionRow(s, { cwd, available: true }, { showRepo: true, recent: recentView }));
@@ -9236,13 +9249,18 @@
     }
 
     if (groups) {
-      const list = document.createElement("div");
-      list.className = "rail-list rail-recent";
-      for (const s of groups.recent) {
-        list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
+      for (const { title, entries } of groups.sections) {
+        if (title) root.appendChild(railStaticGroupHead(title));
+        const list = document.createElement("div");
+        list.className = "rail-list rail-recent";
+        for (const s of entries) {
+          list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
+        }
+        root.appendChild(list);
       }
-      root.appendChild(list);
-      if (!shownAnything && !groups.recent.length && q) root.appendChild(railNote(l10n("No matches.")));
+      if (!shownAnything && q && !groups.sections.some(({ entries }) => entries.length)) {
+        root.appendChild(railNote(l10n("No matches.")));
+      }
     } else {
       renderProjectTree(root, q, shownAnything);
     }
@@ -9306,7 +9324,6 @@
       shownAnything = true;
     }
 
-    if (!q && projectImportOffer) root.appendChild(projectImportRailRow());
     if (showAdd) root.appendChild(railAddProjectWide());
 
     // Project archive: put-away + age-quiet projects. Folded by default; search opens it.
@@ -9340,9 +9357,7 @@
       } else if (!q && canAddProjectFolder()) {
         // An empty rail that only says "No projects yet" is a dead end on the
         // one screen where the user has nothing else to click.
-        const empty = railNote(RAIL_NO_PROJECTS);
-        empty.appendChild(railAddProjectWide());
-        root.appendChild(empty);
+        root.append(railNote(RAIL_NO_PROJECTS), railAddProjectWide());
       } else {
         root.appendChild(railNote(q ? l10n("No matches.") : RAIL_NO_PROJECTS));
       }
@@ -9409,7 +9424,7 @@
     } else closeRailMenu();
   }
 
-  /** Non-collapsible group label (PINNED). */
+  /** Non-collapsible group label. */
   function railStaticGroupHead(title) {
     const head = document.createElement("div");
     head.className = "rail-head";
@@ -9420,7 +9435,7 @@
 
   /**
    * Collapsible group header: label first, chevron AFTER (not before).
-   * PINNED never uses this.
+   * Pinned and the Recent date headings use static labels.
    */
   function railCollapsibleGroupHead(opts) {
     const head = document.createElement("div");
@@ -11888,6 +11903,24 @@
     renderWelcomeAdviceTip(advance);
   }
 
+  function renderProjectImportSlot(scroll) {
+    const next = scroll.nextElementSibling;
+    const slot = next?.classList.contains("rail-import-slot") ? next : null;
+    if (!projectImportOffer) {
+      slot?.remove();
+      return;
+    }
+    if (slot?.dataset.offerId === projectImportOffer.id) return;
+    const band = slot || document.createElement("div");
+    band.className = "rail-import-slot";
+    band.dataset.offerId = projectImportOffer.id;
+    const focused = document.activeElement === band.firstElementChild;
+    const row = projectImportRailRow();
+    band.replaceChildren(row);
+    if (!slot) scroll.after(band);
+    if (focused) row.focus({ preventScroll: true });
+  }
+
   function projectImportRailRow() {
     const { mode, projects } = projectImportOffer;
     const first = mode === "first";
@@ -12001,7 +12034,8 @@
     }
     renderWelcomeTip();
     if (restoreRailFocus) {
-      const target = rail()?.querySelector(".rail-add-project-wide, .rail-add-project");
+      const target = rail()?.querySelector(".rail-add-project-wide, .rail-add-project")
+        || railPanel()?.querySelector(".rail-new-session:not(:disabled)");
       (target || $("input"))?.focus({ preventScroll: true });
     } else if (restoreComposerFocus) $("input")?.focus({ preventScroll: true });
   }

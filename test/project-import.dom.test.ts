@@ -30,13 +30,14 @@ afterEach(async () => {
   for (const h of windows.splice(0)) await h.window.happyDOM.abort();
 });
 
-function boot(surface: "desktop" | "editor" | "linked" = "desktop", postMessage?: (message: Posted) => void) {
+function boot(surface: "desktop" | "panel" | "editor" | "linked" = "desktop", postMessage?: (message: Posted) => void) {
   const h = bootWebview({
     vscode: surface === "editor", remote: surface === "linked", postMessage,
     beforeScripts(window) {
       if (surface === "editor") return;
-      if (surface === "desktop") Object.assign(window, { grokDesktopShell: true });
-      window.document.body.insertAdjacentHTML("afterbegin", '<aside id="projects-rail" hidden></aside>');
+      if (surface === "desktop" || surface === "panel") Object.assign(window, { grokDesktopShell: true });
+      const contents = surface === "panel" ? "" : '<div id="rail-scroll"></div><div class="rail-foot"></div>';
+      window.document.body.insertAdjacentHTML("afterbegin", `<aside id="projects-rail" hidden>${contents}</aside>`);
     },
   });
   windows.push(h);
@@ -180,7 +181,7 @@ describe("recent project import", () => {
     expect(row(h)).toBeNull();
   });
 
-  it("lists later work only in Projects and opens it over the current conversation and draft", () => {
+  it("opens later work from Recent over the current conversation and draft", () => {
     const h = boot();
     send(h, { type: "userMessage", text: "An existing turn" });
     send(h, { type: "restoreComposer", text: "A draft to keep", draft: true });
@@ -195,8 +196,6 @@ describe("recent project import", () => {
     expect(row(h)?.textContent?.trim().replace(/\s+/g, " ")).toBe("New work in 2 projects");
     expect(row(h)?.querySelector(".project-import-count")).toBeNull();
     h.doc.querySelector<HTMLButtonElement>('[role="tab"][data-view="recent"]')!.click();
-    expect(row(h)).toBeNull();
-    h.doc.querySelector<HTMLButtonElement>('[role="tab"][data-view="projects"]')!.click();
     row(h)!.click();
     review(h, later);
     expect(card(h)?.closest("dialog")?.open).toBe(true);
@@ -210,6 +209,42 @@ describe("recent project import", () => {
     expect(h.doc.getElementById("input")).toBe(draft);
     expect([draft.value, draft.selectionStart, draft.selectionEnd]).toEqual(["A draft to keep", 2, 9]);
     expect(h.posted.slice(start).filter((m) => /session|repo|folder/i.test(m.type))).toEqual([]);
+  });
+
+  it.each(["desktop", "panel"] as const)("keeps one import row outside the scrolling list in both tabs on %s", (surface) => {
+    const h = boot(surface);
+    send(h, { type: "recentSessions", entries: [] });
+    offer(h, later);
+    const scroll = h.doc.getElementById("rail-scroll")!;
+    const trigger = row(h)!;
+    const slot = trigger.parentElement;
+    expect(slot).toBe(scroll.nextElementSibling);
+    expect(slot?.parentElement?.id).toBe("projects-rail");
+    expect(slot?.nextElementSibling).toBe(h.doc.querySelector(".rail-foot"));
+    h.doc.getElementById("rail-tab-recent")!.click();
+    expect(h.doc.getElementById("rail-tab-recent")?.getAttribute("aria-selected")).toBe("true");
+    expect(row(h)).toBe(trigger);
+    expect(h.doc.querySelectorAll("#project-import-row")).toHaveLength(1);
+    trigger.focus();
+    send(h, { type: "recentSessions", entries: [] });
+    expect(h.doc.activeElement).toBe(trigger);
+    h.doc.getElementById("rail-tab-projects")!.click();
+    expect(row(h)).toBe(trigger);
+    offer(h, null);
+    expect(slot?.isConnected).toBe(false);
+  });
+
+  it("returns keyboard focus to Add project when a focused offer disappears", () => {
+    const h = boot();
+    send(h, { type: "initialState", capabilities: { addProjectFolder: true } });
+    send(h, { ...catalog, entries: [], selectedCwd: "", activeCwd: "" });
+    offer(h, later);
+    row(h)!.focus();
+    expect(h.doc.activeElement).toBe(row(h));
+    offer(h, null);
+    const add = h.doc.querySelector("#rail-scroll .rail-add-project-wide");
+    expect(add).not.toBeNull();
+    expect(h.doc.activeElement).toBe(add);
   });
 
   it("uses singular later labels and withdraws a review if the host retracts the offer", () => {
@@ -231,5 +266,10 @@ describe("recent project import", () => {
     expect(card(h)).toBeNull();
     expect(row(h)).toBeNull();
     expect(actions(h)).toEqual([]);
+    if (surface === "linked") {
+      send(h, { type: "recentSessions", entries: [] });
+      h.doc.getElementById("rail-tab-recent")!.click();
+      expect(row(h)).toBeNull();
+    }
   });
 });

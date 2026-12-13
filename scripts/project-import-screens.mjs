@@ -81,6 +81,13 @@ try {
   }));
   const frame = (msg) => hostMsg(page, msg);
   assert.equal(await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches), true);
+  const rail = page.locator("#projects-rail");
+  const drawerOpen = page.locator("#desk-rail-open-btn");
+  const drawerClose = page.locator("#desk-rail-toggle");
+  const showProjects = async () => {
+    if (!(await rail.isVisible())) await drawerOpen.click();
+    if (await projectsTab.getAttribute("aria-selected") !== "true") await projectsTab.click();
+  };
 
   const rows = [
     ["Atlas Notebook", 25, 5, 1, { claude: 25 }],
@@ -102,13 +109,58 @@ try {
   const postOffer = (offer) => frame({ type: "projectImportOffer", offer });
   const card = page.locator("#project-import");
   const row = page.locator("#project-import-row");
+  const recentTab = page.locator('[role="tab"][data-view="recent"]');
+  const addProject = rail.locator("#rail-scroll .rail-add-project-wide");
+  const newSession = rail.locator(".rail-new-session");
   const add = card.locator(".project-import-add");
   const checkboxCount = () => card.locator('input:checked').count();
   const visibleChoices = () => card.locator(".question-option:visible").count();
-  const capture = async (scene) => {
-    await page.mouse.move(0, 0);
+  const capture = async (scene, hover) => {
+    if (hover) await hover.hover();
+    else await page.mouse.move(0, 0);
     await page.screenshot({ path: join(out, `${scene}.png`), animations: "disabled" });
     console.log(`Captured ${scene}.png`);
+  };
+  const checkRailLayout = async (theme) => {
+    const shape = (button) => button.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        height: el.getBoundingClientRect().height, radius: style.borderRadius, size: style.fontSize,
+        weight: style.fontWeight, padding: style.paddingInlineStart, fill: style.backgroundColor,
+      };
+    });
+    await page.mouse.move(0, 0);
+    for (const button of [addProject, newSession]) {
+      assert.deepEqual(await shape(button), {
+        height: 28, radius: "8px", size: "12px", weight: "400", padding: "12px",
+        fill: theme === "dark" ? "rgb(58, 61, 65)" : "rgb(229, 229, 229)",
+      });
+      await button.hover();
+      assert.equal((await shape(button)).fill, theme === "dark" ? "rgb(69, 73, 78)" : "rgb(204, 204, 204)");
+    }
+    const edges = (el) => el.evaluate((el) => {
+      const { left, right } = el.getBoundingClientRect();
+      return [left, right];
+    });
+    assert.deepEqual(await edges(row), await edges(addProject));
+    assert.ok(await rail.locator(".rail-foot").evaluate((foot) => foot.getBoundingClientRect().bottom <= innerHeight + 1),
+      "The fixed import row leaves the entire footer inside the viewport");
+    await page.mouse.move(0, 0);
+    const idleFill = await row.evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert.equal(idleFill, "rgba(0, 0, 0, 0)");
+    await row.hover();
+    const { hover, ...layout } = await row.evaluate((el) => {
+      const slot = el.parentElement;
+      const style = getComputedStyle(el);
+      return {
+        radius: style.borderRadius, hover: style.backgroundColor,
+        slotBorder: getComputedStyle(slot).borderTopWidth,
+        footBorder: getComputedStyle(slot.nextElementSibling).borderTopWidth,
+        previous: slot.previousElementSibling.id,
+      };
+    });
+    assert.notEqual(hover, idleFill);
+    assert.deepEqual(layout, { radius: "6px", slotBorder: "1px", footBorder: "0px", previous: "rail-scroll" });
   };
   const checkCardLayout = async (overlay) => {
     const geometry = await card.evaluate((card) => {
@@ -136,9 +188,15 @@ try {
     assert.equal(await page.locator(".project-import-dialog[open]").count(), overlay ? 1 : 0);
   };
 
-  for (const width of [1440, 760]) {
+  for (const width of [1440, 720]) {
     await page.setViewportSize({ width, height: 900 });
+    if (width === 720) {
+      // The desktop renderer opens the drawer layout only while a split chat exists.
+      await page.evaluate(() => window.__grokConversationLayout(1));
+      await page.locator("body.desk-split-compact").waitFor();
+    }
     for (const theme of ["light", "dark"]) {
+      await showProjects();
       await page.evaluate((theme) => {
         if (document.documentElement.dataset.theme !== theme) window.__toggleDesktopTheme();
       }, theme);
@@ -160,6 +218,7 @@ try {
       assert.equal(await visibleChoices(), 5);
       assert.equal(await add.innerText(), "Add 5 projects");
       assert.match(await row.innerText(), /Recent projects to add\s+9/);
+      if (width === 720) await drawerClose.click();
       await checkCardLayout(false);
       await capture(`first-${scene}`);
       const more = card.locator(".project-import-more");
@@ -175,14 +234,43 @@ try {
       await frame({ type: "agentStart" });
       await frame({ type: "messageChunk", text: "Basil and parsley both prefer moist soil and can share a sunny planter." });
       await frame({ type: "agentEnd" });
+      await frame({ type: "sessionName", sessionId: "fixture-empty", name: "Check the planting calendar", cwd: qa.project });
       const input = page.locator("#input");
       await input.fill("What about thyme?");
+      await showProjects();
       const laterOffer = { id: `later-${scene}`, mode: "later", projects: laterRows };
       await postOffer({ ...laterOffer, reviewing: false });
       assert.equal((await row.innerText()).trim(), "New work in 2 projects");
-      await capture(`later-row-${scene}`);
+      await checkRailLayout(theme);
+      await capture(`later-row-${scene}`, row);
+
+      const now = new Date();
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
+      const chat = (id, displayName, updatedAt) => ({
+        id, cwd: qa.project, provider: "grok", displayName, updatedAt, numMessages: 2,
+      });
+      const pinned = { ...chat("pin", "Plan the garden beds", yesterday), pinnedAt: now.getTime(), recentEligible: true };
+      await frame({ type: "pinnedSessions", entries: [pinned], dots: {} });
+      await frame({ type: "recentSessions", dots: {}, entries: [
+        pinned, chat("fixture-empty", "Check the planting calendar", now.getTime()),
+        chat("today", "Map the sunny spots", midnight),
+        chat("yesterday", "List the spring seeds", yesterday),
+        ...Array.from({ length: 20 }, (_, i) => chat(`older-${i}`, `Garden notes ${i + 1}`, yesterday - (i + 1) * 60_000)),
+      ] });
+      await recentTab.click();
+      const scroll = rail.locator("#rail-scroll");
+      assert.deepEqual(await scroll.locator(".rail-head-title").allTextContents(), ["Pinned", "Today", "Yesterday", "Older"]);
+      assert.equal(await scroll.locator(".rail-pinned").evaluate((el) => getComputedStyle(el).borderBottomWidth), "0px");
+      assert.equal(await scroll.locator('.rail-recent [data-session-id="fixture-empty"]').getAttribute("aria-current"), "true");
+      const beforeScroll = await row.boundingBox();
+      assert.ok(await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }));
+      assert.deepEqual(await row.boundingBox(), beforeScroll);
+      await scroll.evaluate((el) => { el.scrollTop = 0; });
+      await capture(`later-row-recent-${scene}`, row);
       const chatScroll = await page.locator("#messages").evaluate((messages) => messages.scrollTop);
-      await row.click();
+      await row.focus();
+      await page.keyboard.press("Enter");
       await postOffer({ ...laterOffer, reviewing: true });
       await card.waitFor();
       assert.equal(await checkboxCount(), 2);
@@ -190,12 +278,19 @@ try {
       await capture(`later-${scene}`);
       await page.keyboard.press("Escape");
       await card.waitFor({ state: "detached" });
+      assert.equal(await newSession.evaluate((el) => el === document.activeElement), true);
       assert.equal(await input.inputValue(), "What about thyme?");
       assert.equal(await page.locator("#messages").evaluate((messages) => messages.scrollTop), chatScroll);
       assert.equal(await page.getByText("Which garden plants can share a planter?").isVisible(), true);
       await input.fill("");
     }
   }
+  await page.evaluate(() => window.__grokConversationLayout(0));
+  await frame({ type: "clearMessages" });
+  await frame({ type: "onboarding", state: "no-project" });
+  const addFolder = page.getByRole("button", { name: "Add project folder", exact: true });
+  await addFolder.waitFor();
+  assert.equal(await addFolder.evaluate((el) => getComputedStyle(el).borderRadius), "8px");
   assert.deepEqual(errors, []);
 } finally {
   await app.close();

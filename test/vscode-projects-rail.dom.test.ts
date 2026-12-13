@@ -792,6 +792,56 @@ describe("VS Code projects rail renderer", () => {
   });
 
   describe("Recent", () => {
+    it("groups by local activity date and keeps matching search rows in their existing order without headings", () => {
+      const { window, doc } = h;
+      const api = railApi(window);
+      loadCatalog(api);
+      const cwd = repos[0].cwd;
+      const today = new Date(2026, 2, 30).getTime();
+      const yesterday = new Date(2026, 2, 29).getTime();
+      const now = new Date(2026, 2, 30, 12).getTime();
+      Object.assign(window, { Date: class extends Date { static now() { return now; } } });
+      const pinned = { ...row("pin", cwd, "Pinned chat", today), pinnedAt: today, recentEligible: true };
+      const entries = [
+        row("older", cwd, "Older chat", yesterday - 1), row("today", cwd, "Today chat", today),
+        row("early", cwd, "Early chat", yesterday), row("late", cwd, "Late chat", today - 1), pinned,
+      ];
+      api.onMessage({ type: "pinnedSessions", entries: [pinned], dots: {} });
+      api.onMessage({ type: "recentSessions", entries, dots: {} });
+      (doc.getElementById("rail-tab-recent") as HTMLElement).click();
+      const names = (root: Element | Document) => [...root.querySelectorAll(".rail-session-name")].map((el) => el.textContent);
+      const sections = () => [...doc.querySelectorAll("#rail-scroll .rail-head")].map((head) => {
+        expect(head.querySelector("button, .rail-head-twisty")).toBeNull();
+        return [head.querySelector(".rail-head-title")?.textContent, ...names(head.nextElementSibling!)];
+      });
+      expect(sections()).toEqual([
+        ["Pinned", "Pinned chat"], ["Today", "Today chat"],
+        ["Yesterday", "Late chat", "Early chat"], ["Older", "Older chat"],
+      ]);
+      expect(doc.querySelector(".rail-recent-pinned")).toBeNull();
+      const search = doc.querySelector<HTMLInputElement>("#rail-search")!;
+      search.value = "chat";
+      search.dispatchEvent(new window.Event("input"));
+      expect(sections()).toEqual([]);
+      expect(names(doc)).toEqual(["Pinned chat", "Today chat", "Late chat", "Early chat", "Older chat"]);
+      search.value = "";
+      search.dispatchEvent(new window.Event("input"));
+      api.onMessage({ type: "pinnedSessions", entries: [], dots: {} });
+      api.onMessage({ type: "recentSessions", entries: [entries[1]], dots: {} });
+      expect(sections()).toEqual([["Today", "Today chat"]]);
+    });
+
+    it("has no import row in either tab", () => {
+      const { window, doc } = h;
+      const api = railApi(window);
+      loadCatalog(api);
+      api.onMessage({ type: "recentSessions", entries: [], dots: {} });
+      api.onMessage({ type: "projectImportOffer", offer: { id: "fixture", mode: "later", projects: [{}] } });
+      expect(doc.querySelector("#project-import-row")).toBeNull();
+      (doc.getElementById("rail-tab-recent") as HTMLElement).click();
+      expect(doc.querySelector("#project-import-row")).toBeNull();
+    });
+
     it("labels Projects opens and starts, then labels a filtered Recent open without sending the search", () => {
       const { window, doc, posted } = h;
       const api = railApi(window);
@@ -813,7 +863,7 @@ describe("VS Code projects rail renderer", () => {
       ]);
     });
 
-    it("renders a flat list of all 50 host rows with the project mark, branch, status and filter", () => {
+    it("renders all 50 host rows with the project mark, branch, status and filter", () => {
       const { window, doc } = h;
       const api = railApi(window);
       loadCatalog(api, "/work/alpha", repos.map((repo) => repo.cwd === "/work/beta"
@@ -835,7 +885,7 @@ describe("VS Code projects rail renderer", () => {
       expect(doc.querySelector(".rail-projects")).toBeNull();
       expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(50);
       expect(doc.querySelectorAll(".rail-recent .rail-more")).toHaveLength(0);
-      expect(doc.querySelector(".rail-recent-pinned")?.nextElementSibling?.classList).toContain("rail-recent");
+      expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.classList).toContain("rail-head");
       const first = doc.querySelector<HTMLElement>(".rail-recent .rail-session")!;
       expect(first.dataset.sessionId).toBe("worktree");
       expect(first.getAttribute("aria-current")).toBe("true");

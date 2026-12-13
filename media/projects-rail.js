@@ -97,7 +97,7 @@
     collapsed: savedRailShape.collapsed,
     /** cwd-key / synthetic list key -> true after Show more. */
     expanded: savedRailShape.expanded,
-    /** Pinned is intentionally absent: it is the one static group. */
+    /** Pinned and the Recent date groups have no collapse state. */
     groupCollapsed: savedRailShape.groupCollapsed,
     /**
      * Whether the host answers `addProjectFolder`. Carried on the `repos` frame
@@ -961,13 +961,13 @@
 
     const pins = state.pinnedKnown ? uniqueSessionRows(pinnedRows()) : [];
     const groups = recentView ? helpers.recentRailGroups(state.recentSessions, pins,
-      (s) => matchesFilter(sessionRowName(s)) || matchesFilter(repoLabelFor(helpers.railProjectCwd(s)))) : null;
+      (s) => matchesFilter(sessionRowName(s)) || matchesFilter(repoLabelFor(helpers.railProjectCwd(s))), !q) : null;
     const pinned = groups?.pinned ?? pins.filter(
       (s) => matchesFilter(s.displayName) || matchesFilter(repoLabelFor(s.cwd)));
     if (pinned.length) {
-      root.appendChild(staticGroupHead(l10n("Pinned")));
+      if (!recentView || !q) root.appendChild(staticGroupHead(l10n("Pinned")));
       const list = document.createElement("div");
-      list.className = "rail-list rail-pinned" + (recentView ? " rail-recent-pinned" : "");
+      list.className = "rail-list rail-pinned";
       for (const s of pinned) {
         const cwd = recentView ? helpers.railProjectCwd(s) : s.cwd;
         list.appendChild(renderSession(s, { cwd, available: true }, { showRepo: true, recent: recentView }));
@@ -977,13 +977,16 @@
     }
 
     if (groups) {
-      const list = document.createElement("div");
-      list.className = "rail-list rail-recent";
-      for (const s of groups.recent) {
-        list.appendChild(renderSession(s, { cwd: helpers.railProjectCwd(s), available: true }, { recent: true }));
+      for (const { title, entries } of groups.sections) {
+        if (title) root.appendChild(staticGroupHead(title));
+        const list = document.createElement("div");
+        list.className = "rail-list rail-recent";
+        for (const s of entries) {
+          list.appendChild(renderSession(s, { cwd: helpers.railProjectCwd(s), available: true }, { recent: true }));
+        }
+        root.appendChild(list);
       }
-      root.appendChild(list);
-      if (!shown && !groups.recent.length && q) {
+      if (!shown && q && !groups.sections.some(({ entries }) => entries.length)) {
         const empty = document.createElement("div");
         empty.className = "rail-note";
         empty.textContent = l10n("No matches.");
@@ -1106,8 +1109,8 @@
       // An empty rail that only says "No projects yet" is a dead end on the one
       // screen where the user has nothing else to click — and with no group
       // heads rendered, the "+" above has nowhere to be.
-      if (!q && state.canAddProject) note.appendChild(addProjectWideButton());
       root.appendChild(note);
+      if (!q && state.canAddProject) root.appendChild(addProjectWideButton());
     }
 
   }

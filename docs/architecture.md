@@ -410,7 +410,9 @@ Antigravity requires consent. Provider changes rebuild the offer from the
 cache and replace an open review if its rows or counts change, resetting
 its choices. The separate `projectImportOffer` message goes to the local chat
 webview after it opts in on `ready`. The remote policy denies delivery on both
-the live and reconnect paths. The welcome card and rail dialog open on a
+the live and reconnect paths. While there is an offer, its row sits between
+the scrolling rail list and the footer in both Recent and Projects, including
+in the compact desktop drawer. The welcome card and rail dialog open on a
 frozen offer, so timed scans leave the review's rows and choices in place.
 Add and dismiss use IDs issued for that review. The host rechecks the chosen
 roots and registers them through `addProjectFolder`. If the rail was empty
@@ -1181,6 +1183,10 @@ strips the worktree tooltip metadata and preserves the branch marker and
 authorized project identity. Older frames work without the optional project
 identity and pin eligibility fields. A pin without an eligibility field is
 lifted only if the host also sent its id in Recent.
+`recentRailGroups` keeps eligible pins first and groups the remaining chats
+by `updatedAt` at the viewer's local midnight in both rail renderers. Only
+nonempty date groups have headings. Recent search keeps its result rows and
+order and omits the headings.
 Which
 section a project sits in — Projects or Archived — is **derived in the client**, never a
 stored section: `setRepoArchived` records one timestamped choice per repo in

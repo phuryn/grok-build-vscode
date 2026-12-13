@@ -3159,6 +3159,50 @@ describe("Recent from the host", () => {
   const recentNames = (doc: Document) =>
     [...doc.querySelectorAll(".rail-list.rail-recent .rail-session-name")].map((e) => e.textContent);
 
+  it.each(["desktop", "browser", "phone"])("groups Recent at local midnights on %s", (surface) => {
+    const now = new Date(2026, 2, 30, 12).getTime();
+    const today = new Date(2026, 2, 30).getTime();
+    const yesterday = new Date(2026, 2, 29).getTime();
+    const { doc, window } = bootWebview({ remote: surface !== "desktop", beforeScripts: (w) => {
+      withRail(w);
+      Object.defineProperty(w, "innerWidth", { value: surface === "phone" ? 390 : 1280 });
+      Object.assign(w, { grokDesktopShell: surface === "desktop", Date: class extends Date {
+        static now() { return now; }
+      } });
+    } });
+    const cwd = repos[0].cwd;
+    dispatch(window, { type: "repos", entries: repos, selectedCwd: cwd, activeCwd: cwd });
+    const pinned = { ...row("pin", cwd, "Pinned chat", today), pinnedAt: now, recentEligible: true };
+    const entries = [
+      row("older", cwd, "Before yesterday", yesterday - 1),
+      row("today", cwd, "Start of today", today),
+      row("yesterday-start", cwd, "Start of yesterday", yesterday),
+      row("latest", cwd, "Latest chat", today + 60_000),
+      row("yesterday-end", cwd, "End of yesterday", today - 1),
+      pinned,
+    ];
+    dispatch(window, { ...sessionsFrame(entries), activeId: "latest" });
+    dispatch(window, { type: "pinnedSessions", entries: [pinned], dots: {} });
+    dispatch(window, { type: "recentSessions", entries, dots: {} });
+    openRecent(doc, window);
+    const sections = () => [...doc.querySelectorAll("#rail-scroll .rail-head")].map((head) => {
+      expect(head.querySelector("button, .rail-head-twisty")).toBeNull();
+      return [head.querySelector(".rail-head-title")?.textContent,
+        ...[...head.nextElementSibling!.querySelectorAll(".rail-session-name")].map((entry) => entry.textContent)];
+    });
+    expect(sections()).toEqual([
+      ["Pinned", "Pinned chat"], ["Today", "Latest chat", "Start of today"],
+      ["Yesterday", "End of yesterday", "Start of yesterday"], ["Older", "Before yesterday"],
+    ]);
+    expect(doc.querySelector('[data-session-id="latest"]')?.getAttribute("aria-current")).toBe("true");
+    expect(doc.querySelector(".rail-recent-pinned")).toBeNull();
+    dispatch(window, { type: "pinnedSessions", entries: [], dots: {} });
+    dispatch(window, { type: "recentSessions", entries: [entries[1]], dots: {} });
+    expect(sections()).toEqual([["Today", "Start of today"]]);
+    dispatch(window, { type: "recentSessions", entries: [], dots: {} });
+    expect(sections()).toEqual([]);
+  });
+
   it("defaults to Recent on a phone and remembers a selection across widths", () => {
     const bootWidth = (width: number, saved?: string) => {
       const h = bootWebview({ remote: true, beforeScripts: (w) => {
@@ -3202,7 +3246,7 @@ describe("Recent from the host", () => {
     dispatch(window, { type: "recentSessions", entries: [human, worktree], dots: { wt: "working" } });
     openRecent(doc, window);
     expect(recentNames(doc)).toEqual(["Fix the scheduler"]);
-    expect(doc.querySelector(".rail-recent-pinned")?.textContent).toContain("Pinned chat");
+    expect(doc.querySelector(".rail-pinned")?.textContent).toContain("Pinned chat");
     expect(doc.querySelector('[data-session-id="cli"]')).toBeNull();
     const active = doc.querySelector('.rail-recent [data-session-id="wt"]')!;
     expect(active.classList.contains("active")).toBe(true);
@@ -3216,7 +3260,7 @@ describe("Recent from the host", () => {
     search.value = "scheduler";
     search.dispatchEvent(new window.Event("input"));
     expect(recentNames(doc)).toEqual(["Fix the scheduler"]);
-    expect(doc.querySelector(".rail-recent-pinned")).toBeNull();
+    expect(doc.querySelector("#rail-scroll .rail-head")).toBeNull();
     expect(doc.querySelector(".rail-recent-note")).toBeNull();
     search.value = "";
     click(window, doc.querySelector("#rail-tab-projects") as HTMLElement);
@@ -3231,13 +3275,14 @@ describe("Recent from the host", () => {
     dispatch(window, { type: "pinnedSessions", entries: [{ ...entries[2], pinnedAt: Date.now() }], dots: {} });
     dispatch(window, { type: "recentSessions", entries, dots: {} });
     openRecent(doc, window);
-    expect(doc.querySelector(".rail-recent-pinned .rail-session-name")?.textContent).toBe("Chat 2");
+    expect(doc.querySelector(".rail-pinned .rail-session-name")?.textContent).toBe("Chat 2");
     expect(recentNames(doc)).toEqual(["Chat 0", "Chat 1", "Chat 3", "Chat 4", "Chat 5", "Chat 6", "Chat 7", "Chat 8", "Chat 9"]);
     click(window, doc.getElementById("rail-search-toggle")!);
     const input = doc.querySelector<HTMLInputElement>("#rail-search")!;
     input.value = "chat 9";
     input.dispatchEvent(new window.Event("input", { bubbles: true }));
     expect(recentNames(doc)).toEqual(["Chat 9"]);
+    expect(doc.querySelector("#rail-scroll .rail-head")).toBeNull();
     expect(posted.some((msg) => msg.type === "searchRecentSessions")).toBe(false);
   });
 
@@ -3314,6 +3359,7 @@ describe("Recent from the host", () => {
     expect(requests()).toHaveLength(2);
     reply(requests()[1].requestId, "Scheduler from last week");
     expect(recentNames(doc)).toEqual(["Scheduler from last week"]);
+    expect(doc.querySelector("#rail-scroll .rail-head")).toBeNull();
     expect(doc.querySelector(".rail-recent .provider-claude")).not.toBeNull();
     click(window, doc.querySelector<HTMLElement>("#rail-tab-projects")!);
     expect(input.value).toBe("schedule");

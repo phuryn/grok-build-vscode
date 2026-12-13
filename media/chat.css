@@ -7,6 +7,8 @@
   --pad: 8px;
   --gap: 6px;
   --radius: 6px;
+  --rail-secondary-bg: #3a3d41;
+  --rail-secondary-hover-bg: #45494e;
   /* Codex-style chat surfaces. The user bubble is a foreground-relative tint,
      NOT a semantic surface token: themes (Cursor dark) can map
      editorWidget.background to the exact sideBar.background, making a
@@ -51,6 +53,8 @@
 }
 
 body.vscode-light {
+  --rail-secondary-bg: #e5e5e5;
+  --rail-secondary-hover-bg: #cccccc;
   /* Darker and more saturated on a light ground — the same hue at the same
      lightness washes out on white. Amber is the weakest of the twelve at about
      3.8:1, which clears the 3:1 WCAG asks of a graphical object; it cannot go
@@ -435,6 +439,17 @@ body.rail-resizing * {
   border-top: 1px solid var(--vscode-panel-border);
 }
 .rail-foot > :last-child { margin-left: auto; }
+/* Reserve the same scrollbar gutter on the fixed row and the scrolling
+   list so the two controls keep the same edges when the rail fills. */
+#rail-scroll:has(+ .rail-import-slot),
+.rail-import-slot { scrollbar-gutter: stable; }
+.rail-import-slot {
+  flex: none;
+  overflow: hidden;
+  padding: 6px 16px 0;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+.rail-import-slot + .rail-foot { border-top: 0; }
 .rail-user { display: flex; align-items: center; min-width: 0; min-height: 30px; }
 /* Desktop update notice ÔÇö only mounted when the host posts `updateAvailable`. */
 .rail-update-btn {
@@ -519,9 +534,8 @@ body.rail-resizing * {
   color: var(--vscode-foreground);
   background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.08));
 }
-/* Sticky section labels: full width so rows pass behind, not beside.
-   All four groups (PINNED / RECENT / PROJECTS / PROJECT ARCHIVE) share this
-   bold uppercase treatment ÔÇö static heads and collapsible .rail-head-btn alike. */
+/* Sticky section labels: full width so rows pass behind them.
+   Static and collapsible headings share the same uppercase treatment. */
 .rail-head {
   position: sticky;
   top: 0;
@@ -645,11 +659,6 @@ body.rail-resizing * {
   white-space: nowrap;
 }
 .rail-session.active .rail-recent-meta { color: inherit; }
-.rail-recent-pinned {
-  padding-bottom: 6px;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
-}
 @media (hover: hover) {
   .rail-session-recent .rail-session-actions {
     right: calc(4px + var(--rail-mark-size) + var(--rail-row-gap));
@@ -680,8 +689,8 @@ body.rail-resizing * {
 .rail-repo-head:focus-within { background: var(--rail-hover-bg); }
 .rail-repo-head:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -1px; }
 #project-import-row {
+  width: 100%;
   border: 0;
-  border-radius: var(--chat-radius-code);
   background: transparent;
 }
 #project-import-row:is(:hover, :focus-within) { background: var(--rail-hover-bg); }
@@ -893,22 +902,21 @@ body.rail-resizing * {
   gap: 6px;
   width: calc(100% - 16px);
   margin: 6px 8px 2px;
-  padding: 6px 12px;
-  min-height: 30px;
+  padding: 4px 12px;
+  min-height: 28px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 8px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
   color: var(--vscode-button-secondaryForeground, var(--vscode-foreground, CanvasText));
-  /* The var stays HERE, and the twin in projects-rail.css deliberately drops it:
-     the desktop shell and the web client both give this variable a visible
-     value, while VS Code's default theme sets it fully transparent. The note
-     over there says the rest. */
-  background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.2));
+  /* The desktop shell supplies the button colours. The web client uses the
+     matching theme fallbacks. VS Code's rail uses its own neutral tint. */
+  background: var(--vscode-button-secondaryBackground, var(--rail-secondary-bg));
 }
 .rail-add-project-wide:hover {
-  background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.3));
+  background: var(--vscode-button-secondaryHoverBackground, var(--rail-secondary-hover-bg));
 }
 .rail-add-project-wide:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .rail-add-project-wide-plus { font-size: 14px; line-height: 1; opacity: 0.9; }
@@ -919,7 +927,7 @@ body.rail-resizing * {
 /* The 36px floor every other control here uses; 44 on a phone, where this is
    the primary way to add a project. */
 @media (hover: none), (pointer: coarse) {
-  .rail-add-project-wide { min-height: 44px; font-size: 13.5px; }
+  .rail-add-project-wide { min-height: 44px; }
 }
 
 .rail-empty-action {
@@ -2289,7 +2297,7 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
   background: var(--vscode-button-background);
   color: var(--vscode-button-foreground);
   border: none;
-  border-radius: 4px;
+  border-radius: 8px;
   padding: 7px 10px;
   font-family: inherit;
   font-size: 12px;

@@ -160,7 +160,7 @@ point of it.
 
 ## Recent
 
-Use **Recent** for a flat list of chats across folders and **Projects** to
+Use **Recent** for chats across folders grouped by activity date and **Projects** to
 browse the project tree, including archived projects.
 Phones start in Recent. Wide screens and
 VS Code start in Projects. Your last choice is remembered on the device.
@@ -168,15 +168,17 @@ VS Code start in Projects. Your last choice is remembered on the device.
 Recent shows up to 50 chats active in the last 30 days across folders the host
 can list, newest first. A chat sent through AFK Pilot moves up immediately.
 Chats started in a terminal appear after the next 45-second poll and provider
-listing. Recent excludes automated runs and keeps eligible pinned chats at
-the top. Each row shows the project's icon and colour
+listing. Recent excludes automated runs and shows eligible pinned chats first,
+followed by **Today**, **Yesterday** and **Older** based on your local date.
+Only groups with chats appear. Each row shows the project's icon and colour
 or a folder glyph, its name, the time since the chat's last activity, and
 the agent's status. Worktree chats show their parent project.
 
 On desktop, phones and browsers, press the Search icon in the rail header to
 open the field. Recent searches every eligible chat in the 30-day window by
-its displayed name or project name, newest first. Linked devices on older hosts
-filter the rows they received. Projects keeps the folder tree and filters its
+its displayed name or project name, newest first. Search results have no group
+headings. VS Code and linked devices on older hosts filter the rows they
+received. Projects keeps the folder tree and filters its
 visible chats. Both tabs share the same search text. Clear it to close the
 field and restore the usual list.
 
@@ -184,6 +186,9 @@ On desktop, phones and browsers, **New session** puts the last-used project
 first and orders the others by their newest chat. Type part of a project name
 or folder path to filter, and press Enter in the filter to start in the first
 available match.
+
+On desktop, **Recent projects to add** and **New work in N projects** appear
+above the rail footer in either tab when there are projects to review.
 
 ## Removing a project
 

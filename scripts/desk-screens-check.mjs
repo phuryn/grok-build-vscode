@@ -476,6 +476,8 @@ try {
   // The menu and the form are built from the shared spec, so what a DOM test
   // cannot see is whether the three rows fit the rail's popover width and
   // whether the modal is centred over the app rather than clipped by it.
+  // The window can boot narrow before the viewport is resized to desk width.
+  await page.locator("#rail-tab-projects").click();
   await page.click(".rail-add-project");
   await page.waitForSelector(".rail-menu", { timeout: 5000 });
   const menu = await page.evaluate(() => {

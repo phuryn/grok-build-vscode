@@ -556,6 +556,8 @@ posted.
 - A phone shows the Projects tree and New session until the host supplies `recentSessions`, even with Recent saved. An empty frame enables the switch.
 - Chat rail search covers focus and dismissal, the Projects tree, old-host
   local filtering, debounce, and stale replies in `projects-rail.dom.test.ts`.
+  This suite and `vscode-projects-rail.dom.test.ts` also check Recent's local
+  day boundaries, static headings, empty groups and results without headings.
   `recent-strict.test.ts` checks matches past 50, current names and project
   labels, scope revocation, and lazy automation reads. `remote-frames.test.ts`
   and `remote-policy.test.ts` exercise the request and remote row boundary.
@@ -617,10 +619,13 @@ posted.
   `project-import-offer.test.ts` covers the deferred scan, cached review,
   the rail's provider filter, updates on connect and disconnect, add and
   dismiss decisions, root verification and remote message policy.
-  `project-import.dom.test.ts` covers first-chat setup priority, the Projects
-  row, the initial and later checkbox lists, the posted decisions and draft
-  preservation. `node scripts/project-import-screens.mjs` captures the desktop
-  review at two widths and in both themes using synthetic offers.
+  `project-import.dom.test.ts` covers first-chat setup priority, the fixed row
+  in both tabs and both rail mounts, focus on offer withdrawal, the checkbox
+  lists, the posted decisions and draft preservation. The separate VS Code
+  Projects view and linked clients have no row. `node scripts/project-import-screens.mjs`
+  captures both tabs and the desktop review at two widths and in both themes
+  using synthetic offers. It checks row alignment, scroll isolation, keyboard
+  entry and focus return, and the rendered rail button shape.
   `project-discovery.test.ts` covers the one-time desktop seed.
 - **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,
   recency ordering, filtering, touch focus, keyboard project routing, old-host data

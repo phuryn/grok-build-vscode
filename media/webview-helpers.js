@@ -517,14 +517,27 @@
     return row.projectCwd || row.worktreeInfo?.projectPath || row.addableCwd || row.cwd;
   }
 
-  function recentRailGroups(entries, pins, matches) {
+  function recentRailGroups(entries, pins, matches, groupByDate) {
     const byId = new Map((entries || []).map((row) => [row.id, row]));
     const pinned = pins.filter((row) => row.recentEligible ?? byId.has(row.id));
     for (const row of pinned) byId.delete(row.id);
-    return {
-      pinned: pinned.filter(matches),
-      recent: [...byId.values()].filter(matches).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)),
-    };
+    const recent = [...byId.values()].filter(matches).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    const visiblePins = pinned.filter(matches);
+    if (!groupByDate || !recent.length) return { pinned: visiblePins, sections: [{ title: "", entries: recent }] };
+
+    const now = new Date(Date.now());
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
+    const today = now.setHours(0, 0, 0, 0);
+    const sections = [
+      { title: l10n("Today"), entries: [] },
+      { title: l10n("Yesterday"), entries: [] },
+      { title: l10n("Older"), entries: [] },
+    ];
+    for (const row of recent) {
+      const section = row.updatedAt >= today ? sections[0] : row.updatedAt >= yesterday ? sections[1] : sections[2];
+      section.entries.push(row);
+    }
+    return { pinned: visiblePins, sections: sections.filter((section) => section.entries.length) };
   }
 
   function recentRailSubtitle(project, timestamp, now) {

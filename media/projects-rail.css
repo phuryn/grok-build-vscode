@@ -235,23 +235,18 @@ html, body {
   gap: 6px;
   width: calc(100% - 16px);
   margin: 6px 8px 2px;
-  padding: 6px 12px;
-  min-height: 30px;
+  padding: 4px 12px;
+  min-height: 28px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 8px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
   color: var(--vscode-button-secondaryForeground, var(--vscode-foreground, CanvasText));
-  /* A neutral fill, NOT --vscode-button-secondaryBackground, and this is the one
-     place this file departs from its twin in chat.css. Dark Modern — VS Code's
-     default theme, so most users — sets button.secondaryBackground to a fully
-     transparent colour and leans on button.border to keep a secondary button
-     visible. This control has no border, so it read as bare text until you
-     hovered it. The fill below is exactly what chat.css resolves to on the web
-     client (which defines no button vars, so its var() falls through to this),
-     which is what keeps the two rails looking alike. Grey at low alpha, not a
-     hex colour: it tints whatever surface the theme paints, light or dark. */
+  /* Dark Modern sets button.secondaryBackground to transparent and relies on
+     button.border. The rail uses a neutral tint that follows the theme's
+     surface, while chat.css uses the kit's light and dark fills. */
   background: rgba(128, 128, 128, 0.2);
 }
 .rail-add-project-wide:hover {
@@ -261,9 +256,9 @@ html, body {
   background: rgba(128, 128, 128, 0.3);
 }
 .rail-add-project-wide-plus { font-size: 14px; line-height: 1; opacity: 0.9; }
-/* The same 36px touch floor the rest of the app uses. */
+/* Match the chat rail's touch target. */
 @media (hover: none), (pointer: coarse) {
-  .rail-add-project-wide { min-height: 44px; font-size: 13.5px; }
+  .rail-add-project-wide { min-height: 44px; }
 }
 
 /* SUPERSEDED by .rail-add-project-wide, which the empty rail now uses too.
@@ -356,11 +351,6 @@ html, body {
   white-space: nowrap;
 }
 .rail-session.active .rail-recent-meta { color: inherit; }
-.rail-recent-pinned {
-  padding-bottom: 6px;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
-}
 @media (hover: hover) {
   .rail-session-recent .rail-session-actions {
     right: calc(4px + var(--rail-mark-size) + var(--rail-row-gap));

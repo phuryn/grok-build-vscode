@@ -419,7 +419,8 @@ body.desk-split-compact #desk-rail-open-btn { display: inline-flex; }
 body.desk-split-compact #rail-resizer,
 body.desk-split-compact:not([data-split-drawer="projects"]) #projects-rail { display: none !important; }
 body.desk-split-compact[data-split-drawer="projects"] #projects-rail { display: flex !important; }
-body.desk-split-compact #projects-rail {
+/* Match the first-frame rail selector's specificity so the drawer can use its insets. */
+body.desk.desk-split-compact #projects-rail {
   position: fixed;
   inset-block: var(--desk-drawer-top, 40px) 0;
   height: auto;
