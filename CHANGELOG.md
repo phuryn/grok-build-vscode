@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.17.39 — 2026-12-13
+
+### Added
+
+- **The desktop app offers the projects you worked in this week.** After setup, **Recent projects to add** lists the Git projects from the last seven days of your local Claude Code, Codex, Grok and Antigravity chats that aren't in your rail yet (for Antigravity, chats started in AFK Pilot), and you pick the ones to add. When a project you skipped sees new work, **New work in N projects** offers it again. X or Escape closes the review and keeps the offer; **Not now** skips it until there is new work. **Add project → From recent work** lists every recent project outside your rail, skipped ones included. Nothing is added unless you choose it, and the list stays on your computer; a linked phone or browser can open a project once you add it.
+
+### Changed
+
+- **A new desktop profile starts with just My First Project.** It no longer opens folders found in Grok history on first launch.
+- **Recent groups chats under Pinned, Today, Yesterday and Older**, and a chat from an earlier day shows its day rather than hours. Search results are one list.
+- **New session and Add project in the rail use the app's secondary button style.**
+- **4.17.37's macOS installers stay available** for Macs older than macOS 13.
+
+### Fixed
+
+- **Opening an older Claude Code or Codex chat no longer shows the current time under its last reply.**
+
 ## 4.17.38 — 2026-12-12
 
 ### Changed
