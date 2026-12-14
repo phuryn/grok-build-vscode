@@ -5948,8 +5948,14 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 
 /* ---- collapsible user messages ---- */
 
+/* Give 1lh and the measured threshold the same line box even on hosts
+   where the inherited line-height would be font-dependent "normal". */
+.msg.user .body {
+  --user-preview-lines: 5;
+  line-height: 1.45;
+}
 .msg.user.collapsible .body {
-  max-height: 48px;
+  max-height: var(--user-preview-max-height, calc(var(--user-preview-lines) * 1lh));
   overflow: hidden;
   position: relative;
 }
@@ -6009,12 +6015,34 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   color: var(--vscode-editor-background);
   border-color: var(--vscode-foreground);
 }
-.msg.user.collapsible:hover .msg-expand-btn { display: block; }
+/* Keep the action in the tab order while the pointer is outside the bubble. */
+.msg.user.collapsible .msg-expand-btn {
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+}
+.msg.user.collapsible:hover .msg-expand-btn,
+.msg.user.collapsible:focus-within .msg-expand-btn,
+.msg.user.collapsible .msg-expand-btn:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* An overlay at the bottom of the bubble would cover the last attachment. */
+.msg-chips + .msg-expand-btn {
+  position: static;
+  align-self: flex-end;
+}
+.msg-expand-btn:focus-visible,
+.msg-collapse-btn:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
 /* A touch screen has no hover, so the chip was never shown there and a long
    prompt could be read but not expanded. Shown outright rather than making the
    bubble a tap target, which would fight text selection. */
 @media (hover: none) {
   .msg.user.collapsible .msg-expand-btn { display: block; }
+  .msg.user.collapsible .msg-expand-btn { opacity: 1; pointer-events: auto; }
 }
 .msg-collapse-btn {
   background: color-mix(in oklab, var(--vscode-foreground) 10%, var(--vscode-sideBar-background));

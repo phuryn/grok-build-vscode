@@ -1,6 +1,7 @@
 (function () {
   if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
   const { l10n, l10nHostDialog, formatWorktreeTooltip, railProjectCwd, recentRailGroups,
+    USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage,
     paintRailTabs, appendRecentRailRow, isPageHostMessage } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
   const editorChat = document.body.dataset.editorChat === "true";
@@ -12811,6 +12812,8 @@
       if (before) messagesEl.insertBefore(node, before);
       else HTMLElement.prototype.appendChild.call(messagesEl, node);
     }
+    // The parked bubbles have layout now. Clamp before measuring the anchor delta.
+    syncAllUserMessagesCollapsible();
     if (sentinel && sentinel.isConnected) restorePrependAnchor(sentinel, anchorY);
     else {
       const grown = messagesEl.scrollHeight - prevHeight;
@@ -14172,25 +14175,69 @@
     updateSendButton();
   }
 
-  function makeCollapsible(el, container) {
-    el.classList.add("collapsible");
-    const expandBtn = document.createElement("button");
-    expandBtn.className = "msg-expand-btn";
-    expandBtn.textContent = "Show more";
-    container.appendChild(expandBtn);
-    expandBtn.onclick = () => {
-      el.classList.remove("collapsible");
-      expandBtn.style.display = "none";
-      const collapseBtn = document.createElement("button");
-      collapseBtn.className = "msg-collapse-btn";
-      collapseBtn.textContent = "Show less";
-      container.appendChild(collapseBtn);
-      collapseBtn.onclick = () => {
-        el.classList.add("collapsible");
-        expandBtn.style.display = "";
-        collapseBtn.remove();
-      };
+  const supportsLh = typeof CSS !== "undefined" && CSS.supports && CSS.supports("height", "1lh");
+
+  function measureUserPreview(contentParent) {
+    const body = contentParent.querySelector(".body");
+    const style = getComputedStyle(body);
+    // Both values are layout pixels under body zoom. scrollHeight includes
+    // wrapped text and Markdown blocks even when max-height clips the body.
+    const measured = parseFloat(style.lineHeight);
+    const lineHeight = Number.isFinite(measured) ? measured : parseFloat(style.fontSize) * 1.45 || 20;
+    const needsCollapse = shouldCollapseUserMessage(body.scrollHeight, lineHeight,
+      USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES);
+    return { body, lineHeight, needsCollapse };
+  }
+
+  function syncUserMessageCollapsible(el, contentParent, preview = measureUserPreview(contentParent)) {
+    const { body, lineHeight, needsCollapse } = preview;
+    if (!needsCollapse) delete el.dataset.userExpanded;
+    const expanded = el.dataset.userExpanded === "1";
+    const collapsed = needsCollapse && !expanded;
+    el.classList.toggle("collapsible", collapsed);
+    if (collapsed && !supportsLh) {
+      body.style.setProperty("--user-preview-max-height", `${USER_PREVIEW_COLLAPSED_LINES * lineHeight}px`);
+    } else {
+      body.style.removeProperty("--user-preview-max-height");
+    }
+
+    const more = contentParent.querySelector(".msg-expand-btn");
+    const less = contentParent.querySelector(".msg-collapse-btn");
+    if (!collapsed) more?.remove();
+    if (!expanded) less?.remove();
+    if (!needsCollapse) return;
+    const existing = expanded ? less : more;
+    if (existing) return existing;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = expanded ? "msg-collapse-btn" : "msg-expand-btn";
+    button.textContent = expanded ? l10n("Show less") : l10n("Show more");
+    button.setAttribute("aria-expanded", String(expanded));
+    button.onclick = () => {
+      if (expanded) delete el.dataset.userExpanded;
+      else el.dataset.userExpanded = "1";
+      syncUserMessageCollapsible(el, contentParent)?.focus();
     };
+    contentParent.appendChild(button);
+    return button;
+  }
+
+  const pendingUserPreviews = new Set();
+  function scheduleUserMessageCollapsible(el, contentParent) {
+    if (pendingUserPreviews.has(el)) return;
+    pendingUserPreviews.add(el);
+    requestAnimationFrame(() => {
+      pendingUserPreviews.delete(el);
+      if (el.isConnected) syncUserMessageCollapsible(el, contentParent);
+    });
+  }
+
+  function syncAllUserMessagesCollapsible() {
+    // Read every height before changing any bubble to avoid layout per turn.
+    const bubbles = liveTranscriptQueryAll(".msg.user:not(.queued) > .msg-bubble");
+    const previews = bubbles.map(measureUserPreview);
+    bubbles.forEach((bubble, i) => syncUserMessageCollapsible(bubble.parentElement, bubble, previews[i]));
   }
 
   // A file chip for a user message bubble: basename only (split on both separators
@@ -14351,11 +14398,7 @@
     appendTranscriptChild(el);
     if (role === "user") refreshUserRewindButtons();
     scrollToBottom();
-    if (role === "user" && text) {
-      requestAnimationFrame(() => {
-        if (body.scrollHeight > 56) makeCollapsible(el, contentParent);
-      });
-    }
+    if (role === "user" && text) scheduleUserMessageCollapsible(el, contentParent);
     return body;
   }
 
@@ -18945,6 +18988,7 @@ ${fullText}`
   function applyChatZoom() {
     const zoom = CLIENT_OWNS_FONT_SCALE ? state.remoteFontScale : state.hostFontScale;
     document.body.style.setProperty("--chat-zoom", String(zoom));
+    syncAllUserMessagesCollapsible();
   }
 
   // Desktop-only: a boot-time focus() into the composer can scroll html when
@@ -19310,12 +19354,15 @@ ${fullText}`
           fullId: imagePreviews.get(im.index)?.fullId,
         })),
     ];
+    const bubble = state.activeUserEl.parentElement;
+    bubble.querySelector(".msg-chips")?.remove();
     if (chipTags.length) {
       const chipsRow = document.createElement("div");
       chipsRow.className = "msg-chips";
       for (const tag of chipTags) chipsRow.appendChild(tag);
-      state.activeUserEl.appendChild(chipsRow);
+      state.activeUserEl.after(chipsRow);
     }
+    if (msgEl) scheduleUserMessageCollapsible(msgEl, bubble);
     scrollToBottom();
   }
 
@@ -19728,13 +19775,21 @@ ${fullText}`
   // the resize must never be the thing that yanks the view to the bottom
   // (tapping a toolbar button on a phone collapses the keyboard, and that
   // used to jump the whole message area).
+  let lastScrollportWidth = messagesEl.clientWidth;
   let lastScrollportHeight = messagesEl.clientHeight;
-  new ResizeObserver(() => {
+  function onScrollportResize() {
+    const w = messagesEl.clientWidth;
+    if (w !== lastScrollportWidth) {
+      lastScrollportWidth = w;
+      syncAllUserMessagesCollapsible();
+    }
     const h = messagesEl.clientHeight;
     if (h === lastScrollportHeight) return;
     lastScrollportHeight = h;
     if (!workflowMoveFrame) scrollToBottom();
-  }).observe(messagesEl);
+  }
+  if (typeof ResizeObserver === "function") new ResizeObserver(onScrollportResize).observe(messagesEl);
+  else window.addEventListener("resize", onScrollportResize);
 
   // The scrollport's own border-box does not resize when content inside an
   // expanded tool detail grows, so ResizeObserver above cannot see that case.
@@ -25483,6 +25538,7 @@ ${fullText}`
           // A replay can end without a turn_completed frame. Reveal the final
           // footer as history even though the renderer has left replay mode.
           revealTurnFooter({ replaying: true });
+          syncAllUserMessagesCollapsible();
           // Remote reconnect/cold-load delivers only a recent window. Label
           // the export so it cannot be read as the whole transcript.
           if (IS_REMOTE) state.exportWindowed = true;

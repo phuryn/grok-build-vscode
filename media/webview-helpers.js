@@ -863,6 +863,17 @@
     return "Subagent";
   }
 
+  const USER_PREVIEW_COLLAPSED_LINES = 5;
+  const USER_PREVIEW_MIN_HIDDEN_LINES = 3;
+
+  function shouldCollapseUserMessage(scrollHeight, lineHeight,
+    collapsedLines = USER_PREVIEW_COLLAPSED_LINES, minHiddenLines = USER_PREVIEW_MIN_HIDDEN_LINES) {
+    if (!Number.isFinite(scrollHeight) || !Number.isFinite(lineHeight) || lineHeight <= 0) return false;
+    // scrollHeight rounds to whole layout pixels, while line boxes can be fractional.
+    const minTotalLines = collapsedLines + minHiddenLines;
+    return scrollHeight >= (minTotalLines - 0.5) * lineHeight;
+  }
+
   // True when the scroll viewport is at (or within `threshold` px of) the
   // bottom. Drives the chat's "stick to bottom" auto-scroll: while the user is
   // pinned we follow streaming output, but once they scroll up to read history
@@ -3612,6 +3623,8 @@
   }
 
   Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, railProjectCwd, recentRailGroups, paintRailTabs, appendRecentRailRow, isPageHostMessage });
+
+  Object.assign(api, { USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage });
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
