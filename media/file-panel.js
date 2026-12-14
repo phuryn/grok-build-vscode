@@ -2214,9 +2214,24 @@
       // the changed line in view when the caller has identified it.
       const start = Math.max(0, (line || 0) - 300);
       const end = start + 1600;
-      const oldLines = before.split("\n");
-      const newLines = after.split("\n");
-      const diff = compute(oldLines.slice(start, end).join("\n"), newLines.slice(start, end).join("\n"));
+      const oldLines = before.split(/\r\n?|\n/);
+      const newLines = after.split(/\r\n?|\n/);
+      // When the window ends inside a shared suffix, omit the same tail
+      // from both sides. Equal-sized slices would invent a compensating
+      // deletion at the bottom of the window after an insertion (and vice versa).
+      const omitted = Math.max(oldLines.length, newLines.length) - end;
+      let oldEnd = end;
+      let newEnd = end;
+      if (omitted > 0 && oldLines.length !== newLines.length) {
+        let shared = 0;
+        while (shared < omitted && shared < Math.min(oldLines.length, newLines.length)
+          && oldLines[oldLines.length - 1 - shared] === newLines[newLines.length - 1 - shared]) shared++;
+        if (shared === omitted) {
+          oldEnd = oldLines.length - shared;
+          newEnd = newLines.length - shared;
+        }
+      }
+      const diff = compute(oldLines.slice(start, oldEnd).join("\n"), newLines.slice(start, newEnd).join("\n"));
       let oldNo = start;
       let newNo = start;
       const rows = diff.lines.map(({ type, text }) => ({

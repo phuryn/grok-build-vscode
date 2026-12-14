@@ -1413,19 +1413,6 @@
     return { body: rest.trim(), images: [...leading, ...trailing] };
   }
 
-  // Line-level diff between two text regions, for rendering an edit's change
-  // INLINE in the chat. grok sends the *replaced region* (search_replace's
-  // old_string/new_string) as `oldText`/`newText`, NOT a computed diff — so we
-  // compute one here (LCS backtrack), which also yields the honest `+added
-  // −removed` line counts. Returns { lines: [{type:'ctx'|'add'|'del', text}],
-  // added, removed, truncated }.
-  //   - CRLF is normalized for BOTH comparison and display (a stray `\r` on
-  //     native-Windows grok would otherwise make identical lines miscompare into
-  //     phantom ±N across the whole region).
-  //   - An empty region is ZERO lines, not one blank line — so a new-file create
-  //     (oldText:"") reads as pure additions, not "−1".
-  //   - Pathological huge regions skip the O(m·n) table and fall back to a flat
-  //     replace (all-del then all-add), flagged `truncated`, so the UI never hangs.
   // A mid-turn interjection (Steer, #52) as the CLI persists and REPLAYS it:
   // it comes back on session/load as a user_message_chunk wrapped in this
   // envelope. It is folded into the turn that was already running, so it is not
@@ -1688,54 +1675,106 @@
     return n / z;
   }
 
+  // ACP may send a replaced region or two entire files. Keep every context
+  // line for copying and file views, even when the middle exceeds the budget.
   function computeLineDiff(oldText, newText, opts) {
-    const maxProduct = (opts && opts.maxProduct) || 4000000; // ~2000×2000 line cap
+    const maxProduct = opts?.maxProduct ?? 4_000_000;
     const norm = (t) => (t == null ? "" : String(t).replace(/\r\n?/g, "\n"));
     const o = norm(oldText);
     const n = norm(newText);
     const oldLines = o === "" ? [] : o.split("\n");
     const newLines = n === "" ? [] : n.split("\n");
-    const m = oldLines.length;
-    const k = newLines.length;
-    if (m * k > maxProduct) {
-      const lines = [];
-      for (const t of oldLines) lines.push({ type: "del", text: t });
-      for (const t of newLines) lines.push({ type: "add", text: t });
-      return { lines, added: k, removed: m, truncated: true };
-    }
-    // LCS length table, filled from the bottom-right so a forward backtrack emits
-    // lines in source order.
-    const dp = [];
-    for (let i = 0; i <= m; i++) dp.push(new Int32Array(k + 1));
-    for (let i = m - 1; i >= 0; i--) {
-      const row = dp[i];
-      const next = dp[i + 1];
-      for (let j = k - 1; j >= 0; j--) {
-        row[j] = oldLines[i] === newLines[j]
-          ? next[j + 1] + 1
-          : (next[j] >= row[j + 1] ? next[j] : row[j + 1]);
-      }
-    }
     const lines = [];
-    let added = 0;
-    let removed = 0;
+    let prefix = 0;
+    let oldEnd = oldLines.length;
+    let newEnd = newLines.length;
+    while (prefix < oldEnd && prefix < newEnd && oldLines[prefix] === newLines[prefix]) {
+      lines.push({ type: "ctx", text: oldLines[prefix++] });
+    }
+    while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+      oldEnd--;
+      newEnd--;
+    }
+
+    // Only the differing middle needs an LCS table. Budget the border too,
+    // since it can double the allocation when one side has just one line.
+    const m = oldEnd - prefix;
+    const k = newEnd - prefix;
+    const stride = k + 1;
+    const cells = (m + 1) * stride;
+    const truncated = m > 0 && k > 0 && cells > maxProduct;
     let i = 0;
     let j = 0;
-    while (i < m && j < k) {
-      if (oldLines[i] === newLines[j]) {
-        lines.push({ type: "ctx", text: oldLines[i] });
-        i++; j++;
-      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        lines.push({ type: "del", text: oldLines[i] });
-        removed++; i++;
-      } else {
-        lines.push({ type: "add", text: newLines[j] });
-        added++; j++;
+    let matched = 0;
+    if (m && k && !truncated) {
+      const dp = new Int32Array(cells);
+      for (let a = m - 1; a >= 0; a--) {
+        const row = a * stride;
+        for (let b = k - 1; b >= 0; b--) {
+          const pos = row + b;
+          dp[pos] = oldLines[prefix + a] === newLines[prefix + b]
+            ? dp[pos + stride + 1] + 1
+            : Math.max(dp[pos + stride], dp[pos + 1]);
+        }
+      }
+      matched = dp[0];
+      while (i < m && j < k) {
+        const pos = i * stride + j;
+        if (oldLines[prefix + i] === newLines[prefix + j]) {
+          lines.push({ type: "ctx", text: oldLines[prefix + i++] });
+          j++;
+        } else if (dp[pos + stride] >= dp[pos + 1]) {
+          lines.push({ type: "del", text: oldLines[prefix + i++] });
+        } else {
+          lines.push({ type: "add", text: newLines[prefix + j++] });
+        }
       }
     }
-    while (i < m) { lines.push({ type: "del", text: oldLines[i] }); removed++; i++; }
-    while (j < k) { lines.push({ type: "add", text: newLines[j] }); added++; j++; }
-    return { lines, added, removed, truncated: false };
+    // Also covers one-sided edits and the over-budget middle replacement.
+    while (i < m) lines.push({ type: "del", text: oldLines[prefix + i++] });
+    while (j < k) lines.push({ type: "add", text: newLines[prefix + j++] });
+    for (let a = oldEnd; a < oldLines.length; a++) lines.push({ type: "ctx", text: oldLines[a] });
+    return { lines, added: k - matched, removed: m - matched, truncated };
+  }
+
+  function fileLineOr1(v) {
+    return typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1;
+  }
+
+  // Display only. The original sites, counts and full lines stay with the caller.
+  function collapseDiffHunks(hunks, contextLines = 3) {
+    const display = [];
+    for (const { site, result } of hunks) {
+      const { lines } = result;
+      const oldBase = fileLineOr1(site?.oldLine);
+      const newBase = fileLineOr1(site?.newLine);
+      let added = 0;
+      let removed = 0;
+      let start = 0;
+      let end = 0;
+      let position;
+      for (let i = 0; i < lines.length; i++) {
+        const type = lines[i].type;
+        if (type === "ctx") continue;
+        // Touching context windows form a single hunk. At a new window all
+        // prior additions/deletions precede its leading context.
+        if (!position || i - contextLines > end) {
+          if (position) display.push({ site: position, result: { lines: lines.slice(start, end) } });
+          start = Math.max(0, i - contextLines);
+          position = { oldLine: oldBase + start - added, newLine: newBase + start - removed };
+        }
+        end = i + 1 + contextLines;
+        if (type === "add") added++;
+        if (type === "del") removed++;
+      }
+      if (!position && lines.length) {
+        // Identical sites still get a small, numbered sample.
+        position = { oldLine: oldBase, newLine: newBase };
+        end = 2 * contextLines + 1;
+      }
+      if (position) display.push({ site: position, result: { lines: lines.slice(start, end) } });
+    }
+    return display;
   }
 
   // Session → Markdown. Consumes the same host→webview event shapes the
@@ -3572,7 +3611,7 @@
     return !event.isTrusted && event.source === null;
   }
 
-  Object.assign(api, { PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, railProjectCwd, recentRailGroups, paintRailTabs, appendRecentRailRow, isPageHostMessage });
+  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, railProjectCwd, recentRailGroups, paintRailTabs, appendRecentRailRow, isPageHostMessage });
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

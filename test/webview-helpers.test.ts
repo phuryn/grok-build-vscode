@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 // @ts-expect-error — plain JS module, no types
-import { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, FILE_EXTS, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, parseAttachmentContext, parseSelectionBlocks, parseImageTags, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, filterCommands, highlightQueryParts, appendHighlightedText, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, aggregateTurnEdits, turnDiffSummaryTitle, normalizeTurnEditPathKey, parseShellDeletePaths, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, createPendingOverlay, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } from "../media/webview-helpers.js";
+import { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, FILE_EXTS, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, parseAttachmentContext, parseSelectionBlocks, parseImageTags, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, filterCommands, highlightQueryParts, appendHighlightedText, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, normalizeTurnEditPathKey, parseShellDeletePaths, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, createPendingOverlay, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } from "../media/webview-helpers.js";
 import { Window } from "happy-dom";
 import { buildPrompt, buildPromptWithImages } from "../src/prompt-builder";
 import { makeExplicitChip, makeImplicitChip, makeImageChip } from "../src/chips";
@@ -1560,6 +1560,79 @@ describe("commandOutputTruncationNote", () => {
 describe("computeLineDiff", () => {
   const types = (r: { lines: { type: string; text: string }[] }) => r.lines.map((l) => l.type + ":" + l.text);
 
+  it("counts only 18 inserted lines in a 21,024-line full-file edit", () => {
+    const before = Array.from({ length: 21_024 }, (_, i) => "line " + (i + 1));
+    const after = before.slice();
+    after.splice(20_499, 0, ...Array.from({ length: 18 }, (_, i) => "insert " + i));
+    const { added, removed, truncated, lines } = computeLineDiff(before.join("\n"), after.join("\n"));
+    expect({ added, removed, truncated }).toEqual({ added: 18, removed: 0, truncated: false });
+    expect(lines).toHaveLength(after.length);
+    expect(lines[20_499]).toEqual({ type: "add", text: "insert 0" });
+    expect(lines[20_517]).toEqual({ type: "ctx", text: "line 20500" });
+  });
+
+  it("preserves all 21,000 identical lines across CRLF and LF without a table", () => {
+    const same = Array.from({ length: 21_000 }, (_, i) => String(i % 3));
+    const { added, removed, truncated, lines } = computeLineDiff(same.join("\r\n"), same.join("\n"));
+    expect({ added, removed, truncated }).toEqual({ added: 0, removed: 0, truncated: false });
+    expect(lines).toHaveLength(same.length);
+    expect(lines.every((l, i) => l.type === "ctx" && l.text === same[i])).toBe(true);
+  });
+
+  it.each([1, 10_500, 20_500, 21_000])("counts inserts, deletes and replacements at line %i", (line) => {
+    const before = Array.from({ length: 21_000 }, (_, i) => "line " + (i + 1));
+    for (const [added, removed] of [[1, 0], [0, 1], [1, 1]]) {
+      const after = before.slice();
+      after.splice(line - 1, removed, ...Array(added).fill("changed"));
+      const r = computeLineDiff(before.join("\n"), after.join("\n"), { maxProduct: 4 });
+      expect([r.added, r.removed, r.truncated]).toEqual([added, removed, false]);
+      expect(r.lines).toHaveLength(before.length + added);
+      expect(types(r).slice(line - 1, line - 1 + added + removed)).toEqual([
+        ...(removed ? ["del:line " + line] : []), ...(added ? ["add:changed"] : []),
+      ]);
+    }
+  });
+
+  it("keeps a shared line inside a 100,000 by 1 middle in either direction", () => {
+    const many = Array(100_000).fill("repeat");
+    many[50_000] = "shared";
+    const text = many.join("\n");
+    for (const [a, b, added, removed] of [[text, "shared", 0, 99_999], ["shared", text, 99_999, 0]]) {
+      const r = computeLineDiff(a, b);
+      expect([r.added, r.removed, r.truncated]).toEqual([added, removed, false]);
+      expect(r.lines[50_000]).toEqual({ type: "ctx", text: "shared" });
+    }
+  });
+
+  it("budgets the table border and flat-replaces only an oversized middle", () => {
+    const a = "head\nleft\nold\nsame\ntail\nend";
+    const b = "head\nright\nold\nother\nextra\ntail\nend";
+    const r = computeLineDiff(a, b, { maxProduct: 19 });
+    expect([r.added, r.removed, r.truncated]).toEqual([4, 3, true]);
+    expect(types(r)).toEqual(["ctx:head", "del:left", "del:old", "del:same",
+      "add:right", "add:old", "add:other", "add:extra", "ctx:tail", "ctx:end"]);
+    const exact = computeLineDiff(a, b, { maxProduct: 20 });
+    expect([exact.added, exact.removed, exact.truncated]).toEqual([3, 2, false]);
+    expect(types(exact)).toContain("ctx:old");
+  });
+
+  it("reconstructs both sides optimally for every pair of up to four repeated a/b lines", () => {
+    // Enumerate subsequences independently of the LCS recurrence.
+    const samples = Array.from({ length: 31 }, (_, i) => {
+      const rows = (i + 1).toString(2).slice(1).split("").map((bit) => bit === "0" ? "a" : "b");
+      const subsequences = [""];
+      for (const row of rows) subsequences.push(...subsequences.map((s) => s + row));
+      return { rows, subsequences };
+    });
+    for (const a of samples) for (const b of samples) {
+      const r = computeLineDiff(a.rows.join("\n"), b.rows.join("\n"));
+      const common = Math.max(...a.subsequences.filter((s) => b.subsequences.includes(s)).map((s) => s.length));
+      expect([r.added, r.removed, r.truncated]).toEqual([b.rows.length - common, a.rows.length - common, false]);
+      expect(r.lines.filter((l) => l.type !== "add").map((l) => l.text)).toEqual(a.rows);
+      expect(r.lines.filter((l) => l.type !== "del").map((l) => l.text)).toEqual(b.rows);
+    }
+  });
+
   it("a one-line word change is one del + one add", () => {
     const r = computeLineDiff("alpha", "beta");
     expect(r.added).toBe(1);
@@ -1626,6 +1699,61 @@ describe("computeLineDiff", () => {
     expect(r.truncated).toBe(true);
     expect(r.removed).toBe(40);
     expect(r.added).toBe(40);
+  });
+});
+
+describe("collapseDiffHunks", () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => "row " + (i + 1));
+
+  it("joins changes separated by six context rows and keeps exactly three on each edge", () => {
+    const before = rows(20);
+    const after = before.slice();
+    after[5] = "one";
+    after[12] = "two";
+    const result = computeLineDiff(before.join("\n"), after.join("\n"));
+    const hunks = collapseDiffHunks([{ result }]);
+    expect(hunks).toHaveLength(1);
+    expect(hunks[0].site).toEqual({ oldLine: 3, newLine: 3 });
+    expect(hunks[0].result.lines).toEqual(result.lines.slice(2, 18));
+    expect(result.lines).toHaveLength(22);
+  });
+
+  it("offsets distant hunks after a pure insertion and a pure deletion from distinct file positions", () => {
+    const before = rows(30);
+    const after = before.slice();
+    after[24] = "replacement";
+    after.splice(14, 1);
+    after.splice(4, 0, "new", "extra");
+    const site = { oldLine: 101, newLine: 201 };
+    const result = computeLineDiff(before.join("\n"), after.join("\n"));
+    const hunks = collapseDiffHunks([{ site, result }]);
+    expect(hunks.map((h) => h.site)).toEqual([
+      { oldLine: 102, newLine: 202 },
+      { oldLine: 112, newLine: 214 },
+      { oldLine: 122, newLine: 223 },
+    ]);
+    expect(hunks.map((h) => h.result.lines.length)).toEqual([8, 7, 8]);
+    expect(hunks.map((h) => h.result.lines[3].text)).toEqual(["new", "row 15", "row 25"]);
+    expect(site).toEqual({ oldLine: 101, newLine: 201 });
+  });
+
+  it("supports zero context and patch rows without counts", () => {
+    const result = computeLineDiff("one\nold\nthree\nlast", "one\nnew\nthree\nend");
+    const hunks = collapseDiffHunks([{ site: {}, result: { lines: result.lines } }], 0);
+    expect(hunks.map((h) => h.site)).toEqual([{ oldLine: 2, newLine: 2 }, { oldLine: 4, newLine: 4 }]);
+    expect(hunks.map((h) => h.result.lines.length)).toEqual([2, 2]);
+  });
+
+  it("keeps short identical sites and bounds long ones without creating empty separators", () => {
+    const text = rows(21_000).join("\n");
+    const hunks = collapseDiffHunks([
+      { result: computeLineDiff("", "") },
+      { result: computeLineDiff("a\nb", "a\nb") },
+      { site: { oldLine: 11, newLine: 12 }, result: computeLineDiff(text, text) },
+    ]);
+    expect(hunks.map((h) => h.result.lines.length)).toEqual([2, 7]);
+    expect(hunks[1].site).toEqual({ oldLine: 11, newLine: 12 });
+    expect(hunks[1].result.lines[6]).toEqual({ type: "ctx", text: "row 7" });
   });
 });
 

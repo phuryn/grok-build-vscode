@@ -182,6 +182,62 @@ it("shows a pane diff in a read-only Files tab without reopening or dropping the
   }
 });
 
+it.each([
+  { line: 10_500, change: "add" },
+  { line: 10_500, change: "del" },
+  { line: 20_500, change: "add" },
+])("numbers a large-file $change at line $line without a false edit at the window edge", async ({ line, change }) => {
+  const h = harness();
+  try {
+    Object.assign(h.window, { GrokWebviewHelpers: { computeLineDiff } });
+    await settle();
+    const rows = Array.from({ length: 21_024 }, (_, i) => "line " + (i + 1));
+    const longer = rows.slice();
+    longer.splice(line - 1, 0, "changed");
+    const [before, after] = change === "add" ? [rows, longer] : [longer, rows];
+    const snapshot = {
+      id: "/before/large.md", title: "Proposed large.md", line: line - 1,
+      before: before.join("\r\n"), after: after.join("\n"),
+    };
+    expect(h.panel.openDiff(snapshot, h.scopes.a.id)).toEqual({ ok: true });
+    const region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
+    expect(region.querySelectorAll(".tdl-add, .tdl-del")).toHaveLength(1);
+    const edit = region.querySelector(".tdl-" + change)!;
+    expect(edit.querySelector(".tdl-num")!.textContent).toBe(String(line));
+    expect(edit.querySelector(".tdl-code")!.textContent).toBe("changed");
+    expect(edit.nextElementSibling!.querySelector(".tdl-num")!.textContent).toBe(String(change === "add" ? line + 1 : line));
+    expect(h.document.querySelector(".gfp-notice")!.textContent).toBe("Showing part of this diff.");
+  } finally {
+    h.panel.destroy();
+    await h.window.happyDOM.close();
+  }
+});
+
+it("reports an oversized differing middle even when the entire snapshot fits in the panel", async () => {
+  const h = harness();
+  try {
+    // The 1,600-line window fits the default table budget. Lower just the
+    // budget so only diff.truncated can trigger the notice.
+    Object.assign(h.window, { GrokWebviewHelpers: {
+      computeLineDiff: (a: string, b: string) => computeLineDiff(a, b, { maxProduct: 100 }),
+    } });
+    await settle();
+    const text = (prefix: string) => ["first", ...Array.from({ length: 40 }, (_, i) => prefix + i), "last"].join("\n");
+    const snapshot = { id: "/before/notes.md", title: "Proposed notes.md", before: text("old"), after: text("new") };
+    expect(h.panel.openDiff(snapshot, h.scopes.a.id)).toEqual({ ok: true });
+    const region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
+    expect(region.querySelectorAll(".tdl-del")).toHaveLength(40);
+    expect(region.querySelectorAll(".tdl-add")).toHaveLength(40);
+    expect(region.querySelector(".tdl-del .tdl-num")!.textContent).toBe("2");
+    expect(region.querySelector(".tdl-add .tdl-num")!.textContent).toBe("2");
+    expect(region.lastElementChild!.querySelector(".tdl-num")!.textContent).toBe("42");
+    expect(h.document.querySelector(".gfp-notice")!.textContent).toBe("Showing part of this diff.");
+  } finally {
+    h.panel.destroy();
+    await h.window.happyDOM.close();
+  }
+});
+
 function click(window: Window, target: Element | null) {
   expect(target).toBeTruthy();
   target!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));

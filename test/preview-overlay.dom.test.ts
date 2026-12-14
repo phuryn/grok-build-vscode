@@ -136,17 +136,84 @@ ${LONG_CMD}`, language: "powershell" },
 });
 
 describe("preview overlay — proposed diffs", () => {
-  function seedEdit(window: Window) {
+  function seedEdit(window: Window, diff = DIFF) {
     dispatch(window, {
       type: "toolCall",
       call: { toolCallId: "tc1", kind: "edit", title: "Edit src/foo.ts" },
     });
     dispatch(window, {
       type: "toolCallUpdate",
-      call: { toolCallId: "tc1", kind: "edit", content: [DIFF] },
+      call: { toolCallId: "tc1", kind: "edit", content: [diff] },
     });
     dispatch(window, { type: "messageChunk", text: "done" });
   }
+
+  it("shows line 20500 immediately inline and in the overlay, keeping full context for Copy and Save As", async () => {
+    const { window, doc, posted } = bootPreview();
+    const clip = mockClipboard(window);
+    const before = Array.from({ length: 21_024 }, (_, i) => "line " + (i + 1));
+    const inserted = Array.from({ length: 18 }, (_, i) => "insert " + i);
+    const after = before.slice();
+    after.splice(20_499, 0, ...inserted);
+    seedEdit(window, { ...DIFF, oldText: before.join("\n"), newText: after.join("\n") });
+    const item = doc.querySelector(".tool-item")!;
+    expect(item.querySelector(".diff-stat-add")!.textContent).toBe("+18");
+    expect(item.querySelector(".diff-stat-del")!.textContent).toBe("−0");
+    const inline = item.querySelector(".tool-diff-region")!;
+    expect(inline.querySelector(".tdl-add:not([hidden]) .tdl-num")?.textContent).toBe("20500");
+    expect(inline.querySelectorAll(".tdl:not([hidden])")).toHaveLength(12);
+    expect(inline.querySelectorAll(".tdl")).toHaveLength(24);
+    expect(inline.querySelector(".tool-diff-more")).toBeNull();
+    click(window, item.querySelector(".preview-link") as HTMLButtonElement);
+    const overlay = doc.getElementById("preview-overlay")!;
+    expect(overlay.querySelectorAll(".tdl:not([hidden])")).toHaveLength(24);
+    for (const region of [inline, overlay]) {
+      expect(region.querySelector(".tdl-num")!.textContent).toBe("20497");
+      expect(region.querySelector(".tdl-add .tdl-code")!.textContent).toBe("insert 0");
+      expect(region.querySelector(".tdl-add .tdl-num")!.textContent).toBe("20500");
+      expect([...region.querySelectorAll(".tdl-num")].at(-1)!.textContent).toBe("20520");
+    }
+
+    const expected = before.map((line) => " " + line);
+    expected.splice(20_499, 0, ...inserted.map((line) => "+" + line));
+    expected.unshift("--- src/foo.ts", "+++ src/foo.ts");
+    const actions = [...overlay.querySelectorAll(".preview-action-btn")];
+    click(window, actions.find((el) => el.textContent === "Copy") as HTMLButtonElement);
+    await Promise.resolve();
+    expect(clip.value).toBe(expected.join("\n"));
+    click(window, actions.find((el) => el.textContent === "Save As") as HTMLButtonElement);
+    expect(posted.find((m) => m.type === "openText")?.content).toBe(clip.value);
+  });
+
+  it("counts only the oversized replacement in the tool stat even when the preview hits its row limit", () => {
+    const { window, doc } = bootPreview();
+    const prefix = "unchanged\n".repeat(500);
+    const suffix = "tail\n".repeat(500);
+    seedEdit(window, {
+      ...DIFF,
+      oldText: prefix + "old\n".repeat(2_001) + suffix,
+      newText: prefix + "new\n".repeat(2_002) + suffix,
+    });
+    const item = doc.querySelector(".tool-item")!;
+    expect(item.querySelector(".diff-stat .diff-stat-add")!.textContent).toBe("+2,002");
+    expect(item.querySelector(".diff-stat .diff-stat-del")!.textContent).toBe("−2,001");
+    expect(item.querySelectorAll(".tdl")).toHaveLength(400);
+    expect(item.querySelector(".tdl-del .tdl-num")!.textContent).toBe("501");
+    expect(item.querySelector(".tool-diff-more")!.textContent).toContain("3609 more line(s)");
+  });
+
+  it("separates distant changes after a pure deletion and advances the two gutters independently", () => {
+    const { window, doc } = bootPreview();
+    const gap = Array.from({ length: 7 }, (_, i) => "gap " + i).join("\n");
+    seedEdit(window, { ...DIFF, oldText: "lost\n" + gap + "\nold", newText: gap + "\nnew" });
+    const region = doc.querySelector(".tool-item-diff .tool-diff-region")!;
+    expect(region.querySelectorAll(".tdl-sep")).toHaveLength(1);
+    const sep = region.querySelector(".tdl-sep")!;
+    expect(sep.previousElementSibling!.querySelector(".tdl-num")!.textContent).toBe("3");
+    expect(sep.nextElementSibling!.querySelector(".tdl-num")!.textContent).toBe("5");
+    expect([...region.querySelectorAll(".tdl-del .tdl-num")].map((n) => n.textContent)).toEqual(["1", "9"]);
+    expect(region.querySelector(".tdl-add .tdl-num")!.textContent).toBe("8");
+  });
 
   it("posts openDiff when the host does not advertise previewInApp", () => {
     const { window, doc, posted } = bootPreview({ preview: false });

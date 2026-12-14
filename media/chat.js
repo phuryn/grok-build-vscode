@@ -1741,7 +1741,7 @@
 
   // ---------- markdown ----------
 
-  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
+  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
 
   function escapeAttr(s) {
     return String(s == null ? "" : s)
@@ -16379,11 +16379,6 @@ ${fullText}`
   // inline; the native editor remains one "open diff →" click away.
   const DIFF_PREVIEW_LINES = 12;
   const MAX_INLINE_DIFF_LINES = 400;
-  // A wire line number is only usable if it's a real 1-based file line; anything
-  // else (absent, 0, negative, non-integer) falls back to the old region-relative 1.
-  function fileLineOr1(v) {
-    return typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1;
-  }
   // A quiet hairline marking a jump in file lines between two hunks of the SAME
   // edit — a replace_all's sites sit at scattered lines (3, 5, 7…), so without it
   // two hunks read as one continuous run. The line numbers say where we jumped to;
@@ -16395,9 +16390,7 @@ ${fullText}`
     return sep;
   }
 
-  // Render ONE diff block as a single region containing one hunk per replaced
-  // SITE (`hunks` = [{site, result}] — see extractDiffSites). One region per
-  // BLOCK, never per site.
+  // Render one region per block. Each site can contain several distant edits.
   //
   // Codex-style rows: a line-number gutter + a colored left-border stripe + a subtle
   // per-line background (green add / red del). A small +/- glyph sits right by the
@@ -16409,6 +16402,7 @@ ${fullText}`
   // whole-file-Write echo, hand-built fixtures) -- the region-relative numbering we
   // used to always emit.
   function buildInlineDiffRegion(hunks, opts) {
+    const displayHunks = collapseDiffHunks(hunks);
     const previewCap = opts && opts.full ? Infinity : DIFF_PREVIEW_LINES;
     const lineCap = opts && opts.full ? 20000 : MAX_INLINE_DIFF_LINES;
     const wrap = document.createElement("div");
@@ -16417,7 +16411,7 @@ ${fullText}`
     let rendered = 0;
     let total = 0;
     const previewOverflow = [];
-    for (const h of hunks) {
+    for (const h of displayHunks) {
       total += h.result.lines.length;
     }
     // MAX_INLINE_DIFF_LINES is a budget ACROSS the block's hunks, not per hunk —
@@ -16425,11 +16419,11 @@ ${fullText}`
     // site regardless (attachDiffPreviewToToolItem), so capping the render never
     // understates the change.
     let prevNewEnd = null;
-    for (const { site, result } of hunks) {
+    for (const { site, result } of displayHunks) {
       if (rendered >= lineCap) break;
       const rows = result.lines;
-      let oldNo = fileLineOr1(site && site.oldLine);
-      let newNo = fileLineOr1(site && site.newLine);
+      let oldNo = site.oldLine;
+      let newNo = site.newLine;
       // Only between hunks, and only when the new side actually skipped lines.
       if (prevNewEnd !== null && newNo !== prevNewEnd) {
         const sep = makeHunkSeparator();
