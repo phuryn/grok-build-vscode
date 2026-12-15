@@ -5235,6 +5235,9 @@ export class GrokSidebar {
     // Ignore switches fired during session startup. The webview disables the
     // control while busy; this is the backstop for a click already in flight.
     if (!client || session.priming) return;
+    // The command palette can bypass the picker's Grok lock. Never start a
+    // restart or discard a deferred choice while its prompt is still running.
+    if (turnIsInFlight(session) && (session.provider === "grok" || session.nextEffort)) return;
     if (provider !== session.provider) {
       if (!this.connectedProviders().includes(provider)) {
         this.reportRequester(requester, "warning", `${providerDisplayName(provider)} is not connected.`);
@@ -5274,9 +5277,10 @@ export class GrokSidebar {
       const pending = session.nextEffort;
       const leavingLevel = pending && effortTargetMatches(session, pending) ? pending.level : client.currentReasoningEffort;
       if (pending) {
-        session.nextEffort = undefined;
         await (pending.applying ?? pending.saved);
-        if (client !== session.client || id !== session.activeSessionId || turnIsInFlight(session)) return;
+        if (client !== session.client || id !== session.activeSessionId || turnIsInFlight(session)
+          || (session.nextEffort && session.nextEffort !== pending)) return;
+        session.nextEffort = undefined;
       }
       await client.setModel(modelId, this.rememberedEffortForModel(provider, modelId));
       if (!session.fromRoutine) {
@@ -7122,7 +7126,7 @@ Only continue if you trust this code.`,
       if (!authored.trim() && !chips.length) return;
       session.queuedSends = enqueueQueuedSend(session.queuedSends, authored, chips);
       if (chips.length) {
-        session.chips = consumeChips(session.chips, chips);
+        this.consumeComposerChips(session, chips);
         if (session === this.focused) this.refreshImplicitChip(true);
         else this.postChips(session);
       }
@@ -7150,7 +7154,7 @@ Only continue if you trust this code.`,
       contributions = [{ text: authored, chips }];
       if (chips.length) {
         fromComposer = true;
-        session.chips = consumeChips(session.chips, chips);
+        this.consumeComposerChips(session, chips);
         if (session === this.focused) this.refreshImplicitChip(true);
         else this.postChips(session);
       }
@@ -8076,7 +8080,8 @@ Only continue if you trust this code.`,
           const previous = this.editorDrafts.get(session);
           const existing = previous?.text ?? "";
           this.editorDrafts.set(session, {
-            text: draft && existing.includes(text) ? existing : [existing, text].filter(Boolean).join("\n\n"),
+            text: draft && existing.includes(text) ? existing
+              : (queueEdit ? [text, existing] : [existing, text]).filter(Boolean).join("\n\n"),
             chips: restoreQueuedChips(previous?.chips ?? [], [{ text, chips: chips ?? [] }]),
           });
           this.persistEditorChat(tab);
@@ -16008,7 +16013,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           // would flush remote text through the unmetered local branch).
           if (origin === "remote") s.queuedSendRequiresRelay = true;
           s.queuedSends = enqueueQueuedSend(s.queuedSends, text, chips);
-          s.chips = consumeChips(s.chips, chips);
+          this.consumeComposerChips(s, chips);
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
           this.emitQueuedSends(s);
@@ -16214,8 +16219,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // it and discards them. A halt must not auto-fire queued sends into
         // the cancelled turn's wake — this runs BEFORE cancel on that path.
         const s = session;
-        if (msg.queueId !== undefined && msg.queueId !== queueSnapshotId(s.queuedSends)) {
+        // A targeted Edit needs a conversation to receive (or park) the draft.
+        // During startup leave it in the queue, where it is still recoverable.
+        const unboundEdit = msg.queueId && msg.restore && !s.activeSessionId;
+        if (msg.queueId !== undefined && (unboundEdit || msg.queueId !== queueSnapshotId(s.queuedSends))) {
           this.emit(s, { ...queuedSendsMessage(s.queuedSends), refusedClearId: msg.queueId });
+          if (unboundEdit) this.reportRequester(requester, "warning", "Wait for the session to start before editing the queued message.");
           return;
         }
         if (s.queuedSends.length) {
@@ -16234,7 +16243,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           s.queuedSendRequiresRelay = false;
           if (msg.restore) {
             s.chips = restoreQueuedChips(s.chips, items);
-            if (msg.queueId) this.restoreComposerFor(s, requester, queuedSendsText(items), undefined, false, tab, true);
+            if (msg.queueId) {
+              const text = queuedSendsText(items);
+              this.restoreComposerFor(s, requester, text.trim() ? text : "", undefined, false, tab, true);
+            }
           }
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
@@ -16264,6 +16276,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (uploadDir) void fs.promises.rm(uploadDir, { recursive: true, force: true }).catch(() => {});
         }
         session.chips = removeChip(session.chips, msg.id);
+        session.restoredChips = removeChip(session.restoredChips, msg.id);
         this.postChips(session);
         // A queued send retained after attachment validation failed is waiting
         // for exactly this state change. Re-drive only now (not from the send's
@@ -16453,6 +16466,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           : this.providerForRequestedModel(msg.modelId, session.provider);
         const continuing = provider !== session.provider && (session.hasHistory || this.pendingPromptHandoff(session) || this.continuationMeta(session.activeSessionId)?.continuationFile);
         if (!continuing && session.provider === "grok" && (session.priming || turnIsInFlight(session) || session.client?.contextWindowSelection?.changing)) break;
+        // A stale picker close carries the other model's level. It cannot
+        // replace a choice for the current model while switching is blocked.
+        if (!continuing && session.nextEffort && turnIsInFlight(session)) break;
         const { effort } = msg;
         // One close, one message, and at most ONE restart. The level is
         // remembered BEFORE the switch, against the provider the switch aims
@@ -22603,7 +22619,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.queuedSendDispatch = undefined;
     session.queuedSends = enqueueQueuedSend(session.queuedSends, text, chips);
     if (chips.length) {
-      session.chips = consumeChips(session.chips, chips);
+      this.consumeComposerChips(session, chips);
       if (session === this.focused) this.refreshImplicitChip(true);
       else this.postChips(session);
     }
@@ -22895,7 +22911,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // the user's eye-off choice and no-op-diffing against the live editor.
       // Consume by id, not wholesale: a chip staged after the snapshot (while
       // images were pre-reading) belongs to the next turn and must survive.
-      session.chips = consumeChips(session.chips, chips);
+      this.consumeComposerChips(session, chips);
       if (session === this.focused) this.refreshImplicitChip(true);
       else this.postChips(session);
     }
@@ -23812,8 +23828,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // keeping the text would invite a second send.
         const unconfirmed = msg.action === "send" && result === "opening" && !controller.signal.aborted;
         if (msg.action === "send" && !unconfirmed) {
-          session.chips = consumeChips(session.chips, chips);
-          session.restoredChips = consumeChips(session.restoredChips, chips);
+          this.consumeComposerChips(session, chips);
           this.editorDrafts?.delete(session);
           if (tab) this.persistEditorChat(tab);
           this.postChips(session);
@@ -24481,6 +24496,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       });
       return "failed";
     }
+  }
+
+  private consumeComposerChips(session: Session, chips: FileChip[]): void {
+    session.chips = consumeChips(session.chips, chips);
+    session.restoredChips = consumeChips(session.restoredChips, chips);
   }
 
   private composerChipsForSend(session: Session, requested?: FileChip[]): FileChip[] {

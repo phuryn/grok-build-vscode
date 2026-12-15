@@ -67,6 +67,26 @@ it.each(["session", "client", "model", "provider", "generation", "idle pick"])("
   h.uninterrupted();
 });
 
+it("keeps Grok's command palette switch from restarting an active turn", async () => {
+  const h = effortHost(backends.find(b => b.provider === "grok")!);
+  const switchRpc = vi.spyOn(h.client, "setModel");
+  await h.sidebar.switchModel("another", h.session);
+  expect(switchRpc).not.toHaveBeenCalled();
+  h.uninterrupted();
+});
+
+it("keeps the queued effort if a model switch cannot run during the turn", async () => {
+  const h = effortHost();
+  await h.receive({ type: "setEffort", level: "low" });
+  await h.sidebar.switchModel("another", h.session);
+  await h.sidebar.onMessage({ type: "setModel", provider: "codex", modelId: "another", effort: "high" }, "local");
+  expect(h.request).not.toHaveBeenCalled();
+  h.finish();
+  await h.receive({ type: "send", text: "manual" });
+  expect(h.prompts).toEqual(["low"]);
+  h.uninterrupted();
+});
+
 it("keeps a late busy choice saved when the adapter refuses, without a restart", async () => {
   const h = effortHost();
   const nextTurn = { provider: "codex", sessionId: h.sessionId, modelId: h.modelId };

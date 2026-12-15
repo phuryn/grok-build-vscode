@@ -13240,6 +13240,7 @@
       wrap.remove();
     }
     state.sendQueue = [];
+    state.editingQueueId = undefined;
     state.queuedWrapEl = null;
     state.queuedSubmissionPending = false;
     state.queuedSubmissionRejected = false;
@@ -21827,7 +21828,6 @@ ${fullText}`
           if (chip.previewId) imagePreviews.delete(chip.previewId);
           if (composerRestoredChips.some((c) => c.id === chip.id)) {
             setComposerRestoredChips(composerRestoredChips.filter((c) => c.id !== chip.id));
-            return;
           }
           vscode.postMessage({ type: "removeChip", id: chip.id });
         };
@@ -22457,7 +22457,11 @@ ${fullText}`
       // settles. We do NOT clear state.busy here — that happens when the
       // cancelled turn actually ends (agentEnd / agentError), so the button
       // stays as "Stop" until the CLI confirms.
-      if (state.sendQueue.length) {
+      if (state.sendQueue.length && state.editingQueueId) {
+        // The outstanding Edit may already have returned the text. Repeating
+        // the same guarded clear can succeed only once, even across Stop.
+        vscode.postMessage({ type: "clearQueuedSends", restore: true, queueId: state.editingQueueId });
+      } else if (state.sendQueue.length) {
         input.value = queuedSendsText(state.sendQueue);
         state.sendQueue = [];
         state.queuedSubmissionPending = false;
@@ -23553,6 +23557,13 @@ ${fullText}`
     const editable = text.trim() ? text : "";
     const rmBtn = document.createElement("button");
     const take = (editing) => {
+      if (editing && queueId) {
+        // Leave the host's queue visible and retryable if the link drops.
+        // Only a matching snapshot can be taken, even on a repeated tap.
+        state.editingQueueId = queueId;
+        vscode.postMessage({ type: "clearQueuedSends", queueId, restore: true });
+        return;
+      }
       const focusUndo = document.activeElement === rmBtn;
       if (rejected) state.rejectedSubmissionText = "";
       else {
@@ -23566,9 +23577,7 @@ ${fullText}`
       }
       renderQueuedBlocks();
       if (editing) {
-        // A snapshot may have flushed or changed during the tap. Its host
-        // returns the editable draft only after accepting the clear.
-        if (!queueId) editQueuedText(editable);
+        editQueuedText(editable);
       } else {
         // Older hosts cannot retain a removed attachment for Undo. Do not
         // put it into an unrelated draft or promise to recover a discarded file.
@@ -25338,7 +25347,9 @@ ${fullText}`
           const chips = new Map((draft?.chips || []).map((chip) => [chip.id, chip]));
           for (const chip of msg.chips || []) chips.set(chip.id, chip);
           composerDrafts.set(msg.sessionId, {
-            text: msg.draft && draft?.text?.includes(msg.text) ? draft.text : [draft?.text, msg.text].filter(Boolean).join("\n\n"), chips: [...chips.values()],
+            text: msg.draft && draft?.text?.includes(msg.text) ? draft.text
+              : (msg.queueEdit ? [msg.text, draft?.text] : [draft?.text, msg.text]).filter(Boolean).join("\n\n"),
+            chips: [...chips.values()],
           });
           break;
         }
@@ -26651,6 +26662,7 @@ ${fullText}`
         // re-focus like everything else, so queued blocks survive session swaps.
         // Prefer additive `queued` (text + chips); `items` is the text-only fallback.
         if (msg.refusedClearId && queueUndo?.id === msg.refusedClearId) dismissQueueUndo();
+        if (state.editingQueueId !== msg.queueId || msg.refusedClearId === msg.queueId) state.editingQueueId = undefined;
         state.queueId = msg.queueId;
         state.sendQueue = normalizeQueuedSends(msg);
         const remaining = state.sendQueue.slice();

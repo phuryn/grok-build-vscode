@@ -191,6 +191,7 @@ it.each(["edit", "drained", "appended", "remove"])("waits for the bound queue ow
   tap(v, kind === "remove" ? remove() : v.doc.querySelector(".queued-text")!);
   const clear = v.posted.find(m => m.type === "clearQueuedSends");
   expect(clear?.queueId).toBeTruthy();
+  if (kind !== "remove") expect(v.doc.querySelector(".queued-text")?.textContent).toBe("early");
   expect(input.value).toBe("later");
   await h.receive(clear);
   drain();
@@ -209,6 +210,56 @@ it.each(["edit", "drained", "appended", "remove"])("waits for the bound queue ow
     expect(v.doc.querySelector(".queued-text")?.textContent).toBe("early\n\nnew");
   }
   expect(h.prompts).toHaveLength(kind === "drained" ? 1 : 0);
+});
+
+it("leaves Edit queued until the host can address the draft to its conversation", async () => {
+  const h = effortHost();
+  h.session.priming = true;
+  h.session.activeSessionId = undefined;
+  await h.receive({ type: "queueSend", text: "keep me" });
+  const queueId = h.remote.filter(m => m.type === "queuedSends").at(-1)?.queueId;
+  expect(queueId).toBeTruthy();
+  await h.receive({ type: "clearQueuedSends", queueId, restore: true });
+  expect(h.session.queuedSends.map(item => item.text)).toEqual(["keep me"]);
+  expect(h.remote.some(m => m.type === "restoreComposer")).toBe(false);
+  h.session.activeSessionId = h.sessionId;
+  h.session.priming = false;
+  await h.receive({ type: "clearQueuedSends", queueId, restore: true });
+  expect(h.remote).toContainEqual(expect.objectContaining({ type: "restoreComposer", sessionId: h.sessionId, text: "keep me" }));
+});
+
+it("does not copy a pending Edit a second time on Stop", () => {
+  const { v, post, input } = surface("phone");
+  post({ type: "queuedSends", items: ["one"], queueId: "snapshot" });
+  tap(v, v.doc.querySelector(".queued-text")!);
+  v.doc.getElementById("send-btn")!.click();
+  expect(v.posted.some(m => m.type === "cancel")).toBe(true);
+  post({ type: "restoreComposer", text: "one", queueEdit: true, sessionId: "alpha" });
+  post({ type: "queuedSends", items: [] });
+  expect(input.value).toBe("one");
+});
+
+it.each(["remove", "queue", "send"])("releases a restored photo after %s", async action => {
+  const h = effortHost();
+  const photo = makeImageChip("/demo/example.png", 1, "image/png");
+  h.sidebar.restoreComposerFor(h.session, undefined, "inspect", [photo]);
+  expect(h.session.restoredChips).toHaveLength(1);
+  h.sidebar.readImageChip = vi.fn(async () => ({ index: 1, mimeType: "image/png", data: "AQID" }));
+  if (action === "remove") {
+    const { v, post } = surface("phone");
+    post({ type: "restoreComposer", text: "inspect", chips: [photo] });
+    tap(v, v.doc.querySelector(".attachment-remove")!);
+    const removal = v.posted.find(m => m.type === "removeChip");
+    expect(removal?.id).toBe(photo.id);
+    await h.receive(removal);
+  } else if (action === "queue") await h.receive({ type: "queueSend", text: "first", chips: [photo] });
+  else {
+    h.finish();
+    await h.receive({ type: "send", text: "first", chips: [photo] });
+    expect(h.prompts).toHaveLength(1);
+  }
+  expect(h.session.restoredChips).toHaveLength(0);
+  expect(h.sidebar.composerChipsForSend(h.session, [photo])).toEqual([]);
 });
 
 it("reserves the image number of a removed contribution through Undo", async () => {
