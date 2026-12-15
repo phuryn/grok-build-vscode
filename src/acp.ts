@@ -1090,7 +1090,7 @@ export class AcpClient extends EventEmitter {
       prompt = [{ type: "text", text: handoff }, ...prompt];
     }
     let raw: any;
-    const turn: { latest?: Promise<any> } = {};
+    const turn: NonNullable<typeof this.replaceablePrompt> = {};
     const manualCompact = /^\/compact(?:\s|$)/i.test(firstText);
     if (manualCompact) this.manualCompactPrompt = true;
     if (this.ownsSteeringQueue) this.replaceablePrompt = turn;
@@ -1193,12 +1193,14 @@ export class AcpClient extends EventEmitter {
    * owns the method, content support and initialize capability. An unavailable
    * capability or -32601 returns "unsupported" so the caller queues the whole
    * contribution, including attachments. Grok's unadvertised method starts
-   * optimistic and latches off on -32601.
+   * optimistic and latches off on -32601. A dispatch means the write was
+   * accepted. Only a positive delivery verdict acknowledges the correction.
    */
   async interject(
     text: string,
     onQueued?: () => void,
     content?: readonly PromptContentBlock[],
+    onDispatched?: () => void,
   ): Promise<"ok" | "unsupported" | "failed"> {
     if (!this.supportsInterject()) return "unsupported";
     if (content?.some((block) => block.type === "image") && !this.honorsInterjectContent()) {
@@ -1212,7 +1214,14 @@ export class AcpClient extends EventEmitter {
       if (!turn?.latest) return "failed";
       const previous = turn.latest;
       let dispatched = false;
-      const reply = this.request(call.method, call.params, undefined, undefined, () => { dispatched = true; });
+      // Replacement prompts can run for the rest of the turn. An exact live
+      // echo lets the host show the correction before that long RPC returns.
+      const receipt = onQueued && { text, accept: onQueued };
+      const reply = this.request(call.method, call.params, undefined, undefined, () => {
+        dispatched = true;
+        if (receipt) (turn.receipts ??= new Set()).add(receipt);
+        onDispatched?.();
+      });
       if (dispatched) {
         turn.latest = reply.catch(error => {
           if (typeof error?.code === "number") return previous;
@@ -1226,15 +1235,19 @@ export class AcpClient extends EventEmitter {
       } catch (error) {
         // A JSON-RPC refusal leaves the previous prompt responsible for the
         // turn. A disconnect has unknown delivery and must never resend it.
-        if (dispatched && typeof (error as any)?.code !== "number") return "ok";
+        if (dispatched && typeof (error as any)?.code !== "number") throw error;
         return "failed";
+      } finally {
+        if (receipt) turn.receipts?.delete(receipt);
       }
     }
     try {
       const result = await this.request(
         call.method,
         call.params,
-        () => onQueued?.(),
+        onQueued && (value => { if (this.backend.steerDelivered(value)) onQueued(); }),
+        undefined,
+        onDispatched,
       );
       // A steering RPC can RESOLVE and still report that nothing was applied.
       // Reported rather than thrown, and deliberately NOT the same answer as a
@@ -1872,7 +1885,10 @@ export class AcpClient extends EventEmitter {
     void this.handleServerRequest({ id: ev.id, method: ev.method, params: ev.params });
   }
 
-  private replaceablePrompt?: { latest?: Promise<any> };
+  private replaceablePrompt?: {
+    latest?: Promise<any>;
+    receipts?: Set<{ text: string; accept: () => void }>;
+  };
 
   private handleSessionUpdate(u: any, meta?: any, sessionId?: string): void {
     if (this.provider === "agy") {
@@ -1893,7 +1909,18 @@ export class AcpClient extends EventEmitter {
     }
     if (!this.loadingSessionId && TURN_OUTPUT_UPDATES.has(u?.sessionUpdate) && !isForeignSessionUpdate(sessionId, this.sessionId))
       this.lastPromptShowedOutput = true;
-    if (this.replaceablePrompt && u?.sessionUpdate === "user_message_chunk") return;
+    if (this.replaceablePrompt && u?.sessionUpdate === "user_message_chunk") {
+      const receipts = this.replaceablePrompt.receipts;
+      if (receipts && !this.loadingSessionId && sessionId === this.sessionId) {
+        for (const receipt of receipts) {
+          if (receipt.text !== u.content?.text) continue;
+          receipts.delete(receipt);
+          receipt.accept();
+          break;
+        }
+      }
+      return;
+    }
     const delegationSession = this.loadingSessionId ?? this.sessionId;
     if (this.routeHookUpdate(u, meta, sessionId)) return;
     if (this.loadingChildSessionIds && u?.sessionUpdate === "subagent_spawned") {

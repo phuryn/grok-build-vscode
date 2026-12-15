@@ -101,6 +101,7 @@ async function launchFlowApp(options: {
   connections?: Record<string, boolean>;
   omitConnections?: boolean;
   authEvidence?: boolean;
+  rejectSteering?: boolean;
   history?: { id: string; title: string }[];
 } = {}): Promise<FlowApp> {
   if (!fs.existsSync(mainJs)) throw new Error(`Missing ${mainJs}; run npm run compile first`);
@@ -143,6 +144,7 @@ async function launchFlowApp(options: {
       CODEX_HOME: codexHome,
       GROK_TEST_CODEX_ACP_ADAPTER_PATH: codexCli,
       FAKE_CODEX_SPAWN_SINK: codexSink,
+      FAKE_CODEX_STEERING: options.rejectSteering ? "reject-method" : "true",
       FAKE_SESSION_ID_FROM_PID: "1",
       FAKE_WORKSPACE_ROOT: workspace,
     },
@@ -182,11 +184,16 @@ async function connectFromOnboarding(page: Page, provider: "grok" | "codex"): Pr
   const tile = page.locator(`[data-act="connectProvider"][data-provider="${provider}"]`);
   await tile.waitFor({ state: "visible", timeout: 20_000 });
   await tile.click();
-  const recheck = page.locator(`[data-act="recheckProvider"][data-provider="${provider}"]`);
-  await recheck.waitFor({ state: "visible", timeout: 20_000 });
-  await recheck.click();
+  // Both fixtures answer session/new on the first Connect. Re-check belongs
+  // to the sign-in flow, which a successful model probe never opens.
+  const setup = page.locator("#chat-setup");
+  await setup.locator('label:has(input[value="coding"])').click();
+  await setup.getByRole("button", { name: "Next" }).click();
+  await setup.locator('label:has(input[value="summary"])').click();
+  await setup.getByRole("button", { name: "Done" }).click();
+  await setup.waitFor({ state: "hidden" });
   await waitComposerReady(page);
-  await page.locator("#welcome-onboarding").waitFor({ state: "hidden", timeout: 45_000 });
+  await page.locator("#gear-btn:not(.model-chip-loading)").waitFor({ state: "visible" });
 }
 
 async function openRailGear(page: Page): Promise<void> {
@@ -225,9 +232,7 @@ async function openModelPicker(page: Page): Promise<void> {
     await page.locator("#gear-popover").waitFor({ state: "hidden" });
   }
   await gear.click();
-  await page.locator(".model-name-btn").waitFor({ state: "visible" });
-  await page.locator(".model-name-btn").click();
-  await page.locator("#gear-popover .toolbar-popover-item").first().waitFor({ state: "visible" });
+  await page.locator("#gear-popover .model-picker-row").first().waitFor({ state: "visible" });
 }
 
 async function chooseModel(page: Page, label: RegExp): Promise<void> {
@@ -237,17 +242,7 @@ async function chooseModel(page: Page, label: RegExp): Promise<void> {
 }
 
 async function currentModelLabel(page: Page): Promise<string> {
-  const gear = page.locator("#gear-btn");
-  if (await page.locator("#gear-popover").isVisible()) {
-    await gear.click();
-    await page.locator("#gear-popover").waitFor({ state: "hidden" });
-  }
-  await gear.click();
-  await page.locator(".model-name-btn").waitFor({ state: "visible" });
-  const text = await page.locator(".model-name-btn").innerText();
-  await gear.click();
-  await page.locator("#gear-popover").waitFor({ state: "hidden" });
-  return text;
+  return page.locator("#gear-btn:not(.model-chip-loading) .model-chip-name").innerText();
 }
 
 async function newSession(page: Page): Promise<void> {
@@ -485,9 +480,9 @@ describe("provider user flows: shared real Electron app", () => {
 describe("3. Codex-only fresh install in real Electron", () => {
   let flow: FlowApp;
   beforeAll(async () => {
-    flow = await launchFlowApp({ config: { "grok.codexCliPath": codexCli }, connections: {} });
+    flow = await launchFlowApp({ config: { "grok.codexCliPath": codexCli }, connections: {}, rejectSteering: true });
   }, 90_000);
-  afterAll(async () => { await flow.cleanup(); });
+  afterAll(async () => { await flow?.cleanup(); });
 
   it("warms models, hides the scratch session, answers permission, queues unsupported steer, and cancels", async () => {
     const { page, workspace, userData, codexSink } = flow;
@@ -502,14 +497,18 @@ describe("3. Codex-only fresh install in real Electron", () => {
     expect(globalState["grok.providerModelCache"].codex.models.map((model: any) => model.modelId))
       .toEqual(["gpt-5.6-sol", "gpt-5.6-terra"]);
     await openModelPicker(page);
-    expect((await page.locator(".model-provider-heading").allInnerTexts()).map((text) => text.toLowerCase()))
-      .toEqual(["codex"]);
-    expect(await page.locator("#gear-popover").innerText()).toContain("GPT 5.6 Sol");
+    const models = page.locator("#gear-popover .model-picker-row");
+    await waitCount(page, models, 2);
+    expect(await page.locator(".model-provider-heading").count()).toBe(0);
+    expect(await models.locator(".provider-codex").count()).toBe(2);
+    expect(await models.locator(".model-picker-name").allInnerTexts()).toEqual(["GPT 5.6 Sol", "GPT 5.6 Terra"]);
     await page.keyboard.press("Escape");
-    expect(await page.locator(".provider-glyph").count()).toBe(0);
+    expect(await page.locator("#gear-popover").isVisible()).toBe(false);
+    expect(await page.locator("#projects-rail .rail-session .provider-glyph:visible").count()).toBe(0);
 
     await page.locator("#mode-btn").click();
-    expect(await page.locator("#mode-popover .mode-item-label").allInnerTexts()).not.toContain("Plan mode");
+    expect(await page.locator("#mode-popover .mode-item-label").allInnerTexts())
+      .toEqual(["Agent mode", "Ask for approval", "Plan mode", "Auto accept"]);
     await page.keyboard.press("Escape");
 
     const events = codexEvents(codexSink);
@@ -526,13 +525,16 @@ describe("3. Codex-only fresh install in real Electron", () => {
     await page.locator("#input").fill("SCENARIO_CANCEL");
     await page.locator("#send-btn").click();
     await waitBodyClass(page, "turn-busy", true);
+    await waitText(page, page.locator("#messages"), "started");
     await page.locator("#input").fill("queue after unsupported steer");
     await page.locator("#send-btn").click();
     const queued = page.locator(".msg.user.queued");
     await waitText(page, queued, "queue after unsupported steer");
     await queued.locator(".queued-steer").click();
-    await queued.waitFor({ state: "visible" });
     await waitCount(page, queued.locator(".queued-steer"), 0, 20_000);
+    await waitText(page, queued, "queue after unsupported steer");
+    expect(await queued.locator(".queued-steer").count()).toBe(0);
+    expect(codexEvents(codexSink).filter(event => event.type === "_session/steering")).toHaveLength(1);
     await page.locator("#send-btn").click();
     await waitBodyClass(page, "turn-busy", false);
     await page.locator("#mode-btn").waitFor({ state: "visible" });

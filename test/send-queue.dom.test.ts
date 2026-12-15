@@ -551,23 +551,17 @@ describe("the locked startup/priming window has no cancel at all (#37)", () => {
 describe("Steer — submit into the running turn (#52)", () => {
   const steerBtn = (doc: Document) => doc.querySelector(".queued-steer") as HTMLButtonElement | null;
 
-  it("steering posts steerSend and drops the message from the queue — never cancel", () => {
+  it("steering requests one host claim and waits for the queue snapshot", () => {
     const { window, doc, posted } = bootWebview();
     dispatch(window, { type: "agentStart" });
     seedQueue(window, ["actually, use async"]);
 
+    posted.length = 0;
     press(window, steerBtn(doc)!);
-
-    expect(types(posted)).toContain("steerSend");
-    expect(posted.find((p) => p.type === "steerSend")).toMatchObject({
-      text: "actually, use async",
-      fromQueue: true,
-    });
-    // The whole point of #52: steering is not a disguised Stop.
-    expect(types(posted)).not.toContain("cancel");
-    // It leaves the queue, or the host would ALSO flush it at turn end (double send).
-    expect(types(posted)).toContain("clearQueuedSends");
-    expect(types(posted).indexOf("steerSend")).toBeLessThan(types(posted).indexOf("clearQueuedSends"));
+    expect(posted).toEqual([{ type: "steerSend", text: "actually, use async", fromQueue: true }]);
+    expect(doc.querySelector(".queued-text")?.textContent).toBe("actually, use async");
+    seedQueue(window, []);
+    expect(doc.querySelector(".msg.queued")).toBeNull();
   });
 
   it.each(["initialize", "reconnect"])("lets a host that advertises queue ownership after %s preserve a refused steer", source => {

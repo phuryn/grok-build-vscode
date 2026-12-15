@@ -1704,8 +1704,8 @@ export type WebviewMsg =
   // the RUNNING turn instead of waiting. Host-owned like the queue — the
   // webview never sends the prompt itself, so a capability gap can re-queue
   // the whole item without losing it. `chips` is additive (same as queueSend).
-  // `fromQueue` marks the pending-block button so the host snapshots
-  // `queuedSends` before any await (a following `clearQueuedSends` can race).
+  // `fromQueue` claims the displayed block by joined text and ordered chip
+  // ids. Only the host consumes it. Direct composer sends omit the flag.
   | { type: "steerSend"; text: string; chips?: FileChip[]; fromQueue?: boolean }
   /**
    * Rate the agent turn that just finished in this process. `rating` 0 clears.

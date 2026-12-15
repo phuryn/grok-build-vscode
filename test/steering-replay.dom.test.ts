@@ -105,7 +105,6 @@ describe.each(INTERNAL_PROVIDERS)("%s steering replay", provider => {
       press(view.window, view.doc.querySelector(".queued-steer")!);
       expect(view.posted).toEqual([
         { type: "steerSend", text: "later", fromQueue: true },
-        ...(ownsQueue ? [] : [{ type: "clearQueuedSends" }]),
       ]);
     }
     enter(view, supported ? "steerSend" : "queueSend");
@@ -269,8 +268,10 @@ describe.each([false, true])("focus and live capability (remote=%s)", remote => 
     sidebar.reportRequester = vi.fn();
     const request = vi.fn().mockRejectedValue({ code: -32601, message: "Method not found" });
     Object.assign(session.client!, { request });
+    view.posted.length = 0;
     press(view.window, view.doc.querySelector(".queued-steer")!);
-    const steer = view.posted.find(m => m.type === "steerSend")!;
+    expect(view.posted).toHaveLength(1);
+    const [steer] = view.posted;
     await sidebar.steerSend(steer.text, session, undefined, steer.chips, steer.fromQueue);
     expect(request).toHaveBeenCalledOnce();
     const frames = remote ? sent : local;
@@ -286,6 +287,7 @@ describe.each([false, true])("focus and live capability (remote=%s)", remote => 
       play(view, local);
     }
     checkQueue(view, "codex", false);
+    expect(view.doc.querySelector('.user[data-steer="1"]')).toBeNull();
     enter(view, "queueSend");
   });
 
@@ -322,7 +324,7 @@ describe.each([false, true])("focus and live capability (remote=%s)", remote => 
 
 it.each([undefined, false])("requires remoteSteering even after a positive snapshot (capability=%s)", remoteSteering => {
   const { sidebar } = replayHost(conversation("codex", 11));
-  sidebar.buildInitialStateMsg = () => ({ type: "initialState", steerByDefault: true, capabilities: { remoteSteering } });
+  sidebar.buildInitialStateMsg = () => ({ type: "initialState", steerByDefault: true, capabilities: { remoteSteering, queueSendChips: true } });
   const frames: HostMsg[] = sidebar.buildRemoteSnapshot("viewer");
   expect(frames.find(m => m.type === "steeringState")).toMatchObject({ supported: true });
   const view = openView(true);

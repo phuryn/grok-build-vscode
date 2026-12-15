@@ -77,7 +77,12 @@ describe("connection steering contract", () => {
     client.sessionId = "s";
     // Unit seam; the fake-adapter integration test exercises initialize itself.
     (client as any).steering = backend.steeringCapabilities(init, options);
-    const request = vi.fn(async (_method: string, _params: any, onAck?: () => void) => { onAck?.(); return {}; });
+    const request = vi.fn(async (_method: string, _params: any, onAck?: (result: unknown) => void,
+      _timeout?: number, onDispatched?: () => void) => {
+      onDispatched?.();
+      onAck?.({});
+      return {};
+    });
     (client as any).request = request;
     return { client, request };
   }
@@ -87,12 +92,14 @@ describe("connection steering contract", () => {
     const capable = true;
     expect(client.honorsInterjectContent()).toBe(capable);
     const onQueued = vi.fn();
-    await expect(client.interject("look", onQueued, content)).resolves.toBe(capable ? "ok" : "unsupported");
+    const dispatched = vi.fn();
+    await expect(client.interject("look", onQueued, content, dispatched)).resolves.toBe(capable ? "ok" : "unsupported");
+    expect(dispatched).toHaveBeenCalledOnce();
     expect(request).toHaveBeenCalledTimes(capable ? 1 : 0);
     expect(onQueued).toHaveBeenCalledTimes(capable ? 1 : 0);
     if (capable) {
       const call = backend.interject("s", "look", content)!;
-      expect(request).toHaveBeenCalledWith(call.method, call.params, expect.any(Function));
+      expect(request).toHaveBeenCalledWith(call.method, call.params, expect.any(Function), undefined, dispatched);
     }
   });
 
@@ -126,6 +133,18 @@ describe("connection steering contract", () => {
     expect(onQueued).not.toHaveBeenCalled();
     expect(client.supportsInterject()).toBe(false);
     expect(client.honorsInterjectContent()).toBe(false);
+  });
+
+  it.each([new CodexBackend(), new ClaudeBackend()])("does not acknowledge an in-band refusal (%s)", async backend => {
+    const { client } = connection(backend);
+    const refused = { outcome: "failed" };
+    Object.assign(client, { request: async (_method: string, _params: unknown, resolve: (value: unknown) => void) => {
+      resolve(refused);
+      return refused;
+    } });
+    const accepted = vi.fn();
+    await expect(client.interject("keep my text", accepted)).resolves.toBe("failed");
+    expect(accepted).not.toHaveBeenCalled();
   });
 
   it("preserves other failures for the caller's queue recovery without latching", async () => {

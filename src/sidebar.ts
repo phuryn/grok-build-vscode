@@ -337,9 +337,8 @@ import {
   dequeueQueuedSends,
   enqueueQueuedSend,
   explicitVisibleChips,
+  matchesQueuedSteer,
   queuedFlushText,
-  queuedSendsContainChipIds,
-  queuedSendsHaveContent,
   queuedSendsMessage,
   queuedSendsText,
   restoreQueuedChips,
@@ -7037,9 +7036,8 @@ Only continue if you trust this code.`,
    * never sees a silent drop: the whole item is queued instead. File chips
    * stay in the text block and work on that legacy wire.
    *
-   * The queue / composer snapshot is synchronous (VS Code does not serialize
-   * async webview handlers; a following `clearQueuedSends` can race). A
-   * failure restores that snapshot rather than losing the message.
+   * Claim the displayed block before any await. Other views can append or
+   * flush concurrently. Restore a refused claim ahead of later contributions.
    */
   private async steerSend(
     text: string,
@@ -7049,20 +7047,16 @@ Only continue if you trust this code.`,
     fromQueue = false,
   ): Promise<void> {
     const authored = text ?? "";
-    const takeQueue = (fromQueue && queuedSendsHaveContent(session.queuedSends))
-      || queuedSendsContainChipIds(session.queuedSends, requestedChips);
-    // The original queue may already have flushed while the tap crossed the
-    // relay. Treat a queued steer as a claim on that text, never a fresh send.
-    if ((session.provider === "muse" || session.client?.ownsSteeringQueue) && fromQueue
-      && (!takeQueue || authored !== queuedSendsText(session.queuedSends))) return;
+    // A stale tap cannot become a composer send, even after the queue drained.
+    if (fromQueue && (session.queuedSendCommit || !matchesQueuedSteer(session.queuedSends, authored, requestedChips))) return;
 
-    if (!session.client || !session.activeSessionId || this.pendingPromptHandoff(session)) {
+    if (!session.client || !session.activeSessionId || !sessionReadyForPrompt(session) || this.pendingPromptHandoff(session)) {
       // Queue until the first turn has taken the handoff, or if there is no turn to steer.
       // Deliberately NOT flagged for a relay round-trip: the relay meters
       // steerSend on ingress exactly like send, so this text is already paid
       // for — re-submitting the queued fallback through the relay would
       // charge it twice. Same for the two fallbacks below.
-      if (takeQueue) return;
+      if (fromQueue) return;
       const chips = this.composerChipsForSend(session, requestedChips);
       if (!authored.trim() && !chips.length) return;
       session.queuedSends = enqueueQueuedSend(session.queuedSends, authored, chips);
@@ -7078,14 +7072,14 @@ Only continue if you trust this code.`,
     const relayFlag = session.queuedSendRequiresRelay;
     let contributions: QueuedSendEntry[];
     let fromComposer = false;
-    if (takeQueue) {
+    if (fromQueue) {
       contributions = session.queuedSends.map((item) => ({
         text: item.text,
         chips: item.chips.map(cloneChipForQueue),
       }));
       session.queuedSends = [];
       session.queuedSendDispatch = undefined;
-      session.queuedSendCommit = undefined;
+      session.queuedSendRequiresRelay = false;
       this.emitQueuedSends(session);
     } else {
       const chips = this.composerChipsForSend(session, requestedChips);
@@ -7099,10 +7093,12 @@ Only continue if you trust this code.`,
       }
     }
 
-    const putBackOnQueue = (): void => {
-      if (takeQueue) {
+    const putBackOnQueue = (restoreRelayFlag = relayFlag): void => {
+      if (fromQueue) {
         session.queuedSends = [...contributions, ...session.queuedSends];
-        session.queuedSendRequiresRelay = relayFlag;
+        // A co-attached view can set its own flag while we await the adapter.
+        if (restoreRelayFlag) session.queuedSendRequiresRelay = true;
+        session.queuedSendDispatch = undefined;
       } else {
         for (const item of contributions) {
           session.queuedSends = enqueueQueuedSend(session.queuedSends, item.text, item.chips);
@@ -7111,12 +7107,7 @@ Only continue if you trust this code.`,
       this.emitQueuedSends(session);
     };
     const putBackOnComposer = (): void => {
-      if (takeQueue) {
-        session.queuedSends = [...contributions, ...session.queuedSends];
-        session.queuedSendRequiresRelay = relayFlag;
-        this.emitQueuedSends(session);
-        return;
-      }
+      if (fromQueue) return putBackOnQueue();
       if (fromComposer) {
         session.chips = restoreQueuedChips(session.chips, contributions);
         if (session === this.focused) this.refreshImplicitChip(true);
@@ -7126,7 +7117,7 @@ Only continue if you trust this code.`,
 
     const client = session.client;
     const gen = session.gen;
-    const museSteerTurn = session.provider === "muse" || client.ownsSteeringQueue ? session.turnToken : undefined;
+    const steerTurn = session.turnToken;
     const promptDeps = {
       readFile: (p: string) => fs.readFileSync(p, "utf8"),
       extName: (p: string) => path.extname(p),
@@ -7160,6 +7151,7 @@ Only continue if you trust this code.`,
       // 0.2.x / unverified: interject still works, but `content` is ignored
       // and the pixels would vanish. Queue the whole item instead.
       putBackOnQueue();
+      if (!this.turnInFlight(session)) void this.maybeFlushQueuedSends(session);
       this.reportRequester(
         requester,
         "warning",
@@ -7191,7 +7183,13 @@ Only continue if you trust this code.`,
       putBackOnComposer();
       return;
     }
-    await this.retainUploadedFilesForSession(session, attached);
+    try {
+      await this.retainUploadedFilesForSession(session, attached);
+    } catch {
+      putBackOnQueue();
+      this.reportRequester(requester, "warning", "Could not save your attachments for this chat. Your message is still queued.");
+      return;
+    }
     if (gen !== session.gen || session.client !== client) {
       putBackOnComposer();
       return;
@@ -7207,104 +7205,83 @@ Only continue if you trust this code.`,
     // it sends the ordinary tracked turn the user was going to get anyway.
     // `turnInFlight` and not `status`: only the token can tell "working"
     // from "was working and never settled".
-    if (!this.turnInFlight(session) || ((session.provider === "muse" || client.ownsSteeringQueue) && session.turnToken !== museSteerTurn)) {
-      putBackOnQueue();
-      // This text is already paid for: the relay meters `steerSend` on ingress
-      // exactly like `send`, which is why every other fallback in this function
-      // declines the relay round-trip. Those fallbacks can leave the flag alone
-      // because they do not flush. This one does — and a `fromQueue` steer
-      // arrives with the flag set by the original `queueSend`, which
-      // `putBackOnQueue` faithfully restores. Left standing it would send the
-      // correction back out through the phone as a fresh `send` and charge the
-      // person a second time for one message.
-      session.queuedSendRequiresRelay = false;
+    if (!this.turnInFlight(session) || session.turnToken !== steerTurn) {
+      // The relay already admitted this steer. Keep any later append's own flag.
+      putBackOnQueue(false);
       void this.maybeFlushQueuedSends(session);
       return;
     }
 
     const displayText = queuedSendsText(contributions);
-    const displayChips = contributions.flatMap((item) => item.chips);
-    this.emit(session, {
-      type: "userMessage",
-      text: displayText,
-      chips: displayChips,
-      steer: true,
+    const echo = () => this.emit(session, {
+      type: "userMessage", text: displayText, chips: attached, steer: true,
     });
-    if (!session.queuedSends.length) session.queuedSendRequiresRelay = false;
-
+    let acknowledged = false;
+    const acknowledge = () => {
+      if (acknowledged || gen !== session.gen || session.client !== client) return;
+      acknowledged = true;
+      if (session.turnToken === steerTurn) session.interjectionCount += 1;
+      echo();
+    };
     const rpcText = images.length ? displayText : appendPastedTextContext(built.text, pastedText);
     const content = built.blocks.map((block, index) => index === 0 && block.type === "text"
       ? { ...block, text: appendPastedTextContext(block.text, pastedText) } : block);
+
+    let dispatched = false;
+    let result: Awaited<ReturnType<AcpClient["interject"]>>;
     try {
-      const r = await client.interject(rpcText, () => {
-        if (session.provider !== "muse" && gen === session.gen && session.client === client) session.interjectionCount += 1;
-      }, images.length ? content : undefined);
-      if (r === "unsupported") {
-        // Unsupported backend: latch the button off and hand the item to the queue,
-        // which is exactly the behavior Steer was offering to skip. Guard on
-        // steering.supported so a content-only refusal never buffers steerUnavailable.
-        const steering = sessionSteeringStateMessage(session);
-        if (!steering.supported) this.emit(session, { type: "steerUnavailable" });
-        this.emit(session, steering);
-        if (session.provider !== "muse") this.emit(session, { type: "agentReset" });
-        putBackOnQueue();
-        if (session.provider === "muse") {
-          session.queuedSendRequiresRelay = false;
-          void this.maybeFlushQueuedSends(session);
-        }
-        this.reportRequester(
-          requester,
-          "warning",
-          // Grok’s method is unadvertised, so "unsupported" here means an old
-          // CLI that an update fixes — say so rather than describe the agent as
-          // incapable. Every other backend advertises, so there is nothing to do.
-          session.provider === "grok"
-            ? "Steering needs a newer Grok Build CLI — your message was queued instead. Update via Settings → About."
-            : "This agent cannot steer mid-turn — your message was queued instead. It will send when the turn finishes.",
-        );
+      result = await client.interject(rpcText, acknowledge, images.length ? content : undefined, () => { dispatched = true; });
+    } catch (error: any) {
+      // A transport loss after the write is ambiguous. A JSON-RPC rejection
+      // or a failed write is definite. Neither terminates the running reply.
+      if (acknowledged) return;
+      if (dispatched && typeof error?.code !== "number") {
+        if (session.activeSessionId === client.sessionId) echo();
+        this.reportRequester(requester, "warning", "The agent could not confirm delivery. Your message is still visible in the conversation.");
         return;
       }
-      if (r === "failed") {
-        // The adapter answered successfully and said it could not apply the
-        // correction. The turn is STILL RUNNING, which is what separates this
-        // from the catch below: `agentReset` there suppresses the rest of a
-        // turn, and doing that here would delete the reply the person is
-        // reading. The reply is fine. It is the correction that did not land,
-        // so the queue takes it — the fallback Steer was offering to skip.
-        putBackOnQueue();
-        // Already paid for: the relay meters `steerSend` on ingress exactly
-        // like `send`. `putBackOnQueue` faithfully restores the flag a
-        // `fromQueue` steer arrived with, and left standing it would send this
-        // correction back out through the phone as a fresh `send` and charge
-        // the person twice for one message that never landed. Same reasoning
-        // as the idle-turn fallback above, and the same single line.
-        session.queuedSendRequiresRelay = false;
-        // No `steerUnavailable`: this is one refusal, not a missing capability.
-        // The button stays, because the next correction may well land.
-        this.reportRequester(
-          requester,
-          "warning",
-          "The agent could not take that correction mid-turn — your message was queued instead. It will send when the turn finishes.",
-        );
-      if (session.provider === "muse" || client.ownsSteeringQueue) void this.maybeFlushQueuedSends(session);
-        return;
-      }
-      if ((session.provider === "muse" || client.ownsSteeringQueue) && gen === session.gen && session.client === client) session.interjectionCount += 1;
-      this.reportActivation("activation_first_message_sent");
-      this.host.appendLine(
-        images.length
-          ? `[steer] interjected ${rpcText.length} chars + ${images.length} image(s) into the running turn`
-          : `[steer] interjected ${rpcText.length} chars into the running turn`,
-      );
-    } catch (e: any) {
-      if (session.provider === "muse") {
-        this.reportRequester(requester, "warning", "Muse Code could not confirm delivery. Your message is still visible in the conversation.");
-        return;
-      }
-      this.emit(session, { type: "agentReset" });
-      putBackOnQueue();
-      this.emit(session, { type: "error", text: `Steer failed: ${e?.message ?? e}. Your message was queued instead.` });
+      result = "failed";
     }
+
+    if (result !== "ok" && acknowledged) return;
+    if (result !== "ok") {
+      // Preserve the existing relay fallback for a missing capability.
+      // An explicit refusal already passed through the relay as a steer.
+      putBackOnQueue(result === "unsupported" && session.provider !== "muse" && relayFlag);
+      // A delayed refusal can arrive after the ordinary end-of-turn flush.
+      if (!this.turnInFlight(session)) void this.maybeFlushQueuedSends(session);
+    }
+    if (result === "unsupported") {
+      // A content-only refusal must not disable text steering.
+      const steering = sessionSteeringStateMessage(session);
+      if (!steering.supported) this.emit(session, { type: "steerUnavailable" });
+      this.emit(session, steering);
+      this.reportRequester(
+        requester,
+        "warning",
+        session.provider === "grok"
+          ? "Steering needs a newer Grok Build CLI — your message was queued instead. Update via Settings → About."
+          : "This agent cannot steer mid-turn — your message was queued instead. It will send when the turn finishes.",
+      );
+      return;
+    }
+    if (result === "failed") {
+      this.reportRequester(
+        requester,
+        "warning",
+        "The agent could not take that correction mid-turn — your message was queued instead. It will send when the turn finishes.",
+      );
+      return;
+    }
+
+    if (gen !== session.gen || session.client !== client) return;
+    acknowledge();
+    this.reportActivation("activation_first_message_sent");
+    this.host.appendLine(
+      images.length
+        ? `[steer] interjected ${rpcText.length} chars + ${images.length} image(s) into the running turn`
+        : `[steer] interjected ${rpcText.length} chars into the running turn`,
+    );
   }
 
   private refreshFeedbackAvailability(session: Session): void {

@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeExplicitChip, makeImageChip, makeImplicitChip } from "../src/chips";
 import type { HostMsg } from "../src/protocol";
 import { enqueueQueuedSend } from "../src/queued-send";
-import { finishQueuedSendCommit, Session, sessionUiSnapshot } from "../src/session";
+import { beginTurn, finishQueuedSendCommit, Session, sessionUiSnapshot } from "../src/session";
 import { GrokSidebar } from "../src/sidebar";
 import { AcpClient } from "../src/acp";
 import type { AcpBackend } from "../src/acp-backend";
@@ -52,17 +52,20 @@ function attachClient(sidebar: any, opts?: { honorContent?: boolean; result?: "o
   const session: Session = sidebar.focused;
   session.activeSessionId = "s1";
   // Steer only exists mid-turn, and the host reads that off the token.
-  session.turnToken = {};
-  session.client = {
+  beginTurn(session);
+  let supported = true;
+  session.client = Object.assign(new AcpClient({ cliPath: "unused", cwd: "/", log: vi.fn() }), {
     sessionId: "s1",
     availableCommands: [],
+    supportsInterject: () => supported,
     honorsInterjectContent: () => opts?.honorContent !== false,
     async interject(text: string, onQueued?: () => void, content?: unknown) {
-      onQueued?.();
+      if (opts?.result === "unsupported") supported = false;
+      else onQueued?.();
       calls.push({ text, content });
       return opts?.result ?? "ok";
     },
-  };
+  });
   return { session, calls };
 }
 
@@ -88,13 +91,18 @@ describe("steerSend carries attachments", () => {
     const client = new AcpClient({ cliPath: "x", cwd: "/", log: () => {}, backend, ...options });
     client.sessionId = "s1";
     (client as any).steering = backend.steeringCapabilities({ _meta: { steering: { supported } } }, options);
-    const request = vi.fn(async (_method: string, _params: any, onQueued?: () => void) => { onQueued?.(); return answer; });
+    const request = vi.fn(async (_method: string, _params: any, onResolve?: (value: any) => void,
+      _timeout?: number, onDispatched?: () => void) => {
+      onDispatched?.();
+      onResolve?.(answer);
+      return answer;
+    });
     (client as any).request = request;
     const session: Session = sidebar.focused;
     session.client = client;
     session.provider = backend.provider;
     session.activeSessionId = "s1";
-    session.turnToken = {};
+    beginTurn(session);
     return { session, request, client };
   }
 
@@ -120,9 +128,9 @@ describe("steerSend carries attachments", () => {
     expect(sidebar.posted.some((m: HostMsg) => m.type === "agentStart")).toBe(false);
   });
 
-  it("flushes a refused Muse steer once even if the previous turn finished before its answer", async () => {
+  it.each([new MuseBackend(), new CodexBackend(), new ClaudeBackend()])("flushes a refused steer once even if the previous turn finished before its answer (%s)", async backend => {
     const sidebar = makeSidebar();
-    const { session, request } = attachBackend(sidebar, new MuseBackend());
+    const { session, request } = attachBackend(sidebar, backend);
     session.status = "working";
     session.queuedSends = enqueueQueuedSend([], "send this once", []);
     session.queuedSendRequiresRelay = true;
@@ -133,7 +141,7 @@ describe("steerSend carries attachments", () => {
       session.status = "done";
       session.turnToken = undefined;
       await sidebar.maybeFlushQueuedSends(session); // The ordinary end-of-turn flush wins the race.
-      return { outcome: "refused" };
+      return { outcome: backend.provider === "muse" ? "refused" : "failed" };
     });
     await sidebar.steerSend("send this once", session, undefined, undefined, true);
     expect(sidebar.handleSend).toHaveBeenCalledOnce();
@@ -148,17 +156,30 @@ describe("steerSend carries attachments", () => {
     expect(sidebar.posted.some((m: HostMsg) => m.type === "agentReset")).toBe(false);
   });
 
-  it("never resends a Muse correction after an unconfirmed acknowledgement", async () => {
+  it.each([new MuseBackend(), new CodexBackend(), new AgyBackend()])("never resends a correction after an unconfirmed acknowledgement (%s)", async backend => {
     const sidebar = makeSidebar();
-    const { session, request } = attachBackend(sidebar, new MuseBackend());
-    request.mockRejectedValueOnce(new Error("transport closed"));
-    await sidebar.steerSend("still visible", session);
+    const { session, request, client } = attachBackend(sidebar, backend);
+    if (client.ownsSteeringQueue) {
+      Object.assign(client, {
+        steering: { supported: true, acceptsContent: false },
+        replaceablePrompt: { latest: Promise.resolve({ stopReason: "end_turn" }) },
+      });
+    }
+    request.mockImplementationOnce(async (_method, _params, _onResolve, _timeout, onDispatched) => {
+      onDispatched!();
+      throw new Error("transport closed");
+    });
+    const queued = backend.provider === "codex";
+    if (queued) session.queuedSends = enqueueQueuedSend([], "still visible", []);
+    await sidebar.steerSend("still visible", session, undefined, undefined, queued);
+    expect(request).toHaveBeenCalledOnce();
+    expect(session.interjectionCount).toBe(0);
     expect(session.queuedSends).toEqual([]);
     expect(sidebar.posted).toContainEqual(expect.objectContaining({ type: "userMessage", text: "still visible", steer: true }));
     expect(sidebar.reportRequester).toHaveBeenCalledWith(undefined, "warning", expect.stringContaining("could not confirm delivery"));
   });
 
-  it.each([new MuseBackend(), new AgyBackend({ program: "cli" })])(
+  it.each([grokBackend, new CodexBackend(), new ClaudeBackend(), new MuseBackend(), new AgyBackend({ profile: "cli" })])(
     "does not dispatch a queued steer after that text has already flushed (%s)", async (backend) => {
       const sidebar = makeSidebar();
       const { session, request } = attachBackend(sidebar, backend);
@@ -175,14 +196,127 @@ describe("steerSend carries attachments", () => {
     },
   );
 
-  it("holds a Muse correction when its starting turn is replaced during preparation", async () => {
+  it.each([new MuseBackend(), new CodexBackend()])("holds a correction when its starting turn is replaced during preparation (%s)", async backend => {
     const sidebar = makeSidebar();
-    const { session, request } = attachBackend(sidebar, new MuseBackend());
+    const { session, request } = attachBackend(sidebar, backend);
     session.status = "working";
-    sidebar.retainUploadedFilesForSession.mockImplementationOnce(async () => { session.turnToken = {}; });
+    sidebar.retainUploadedFilesForSession.mockImplementationOnce(async () => { beginTurn(session); });
     await sidebar.steerSend("keep this for later", session);
     expect(request).not.toHaveBeenCalled();
     expect(session.queuedSends).toEqual([{ text: "keep this for later", chips: [] }]);
+  });
+
+  it.each([grokBackend, new CodexBackend(), new ClaudeBackend(), new MuseBackend(), new AgyBackend({ profile: "cli" })])(
+    "rejects changed chip identities even with matching joined text (%s)", async backend => {
+      const sidebar = makeSidebar();
+      const { session, client } = attachBackend(sidebar, backend);
+      const interject = vi.spyOn(client, "interject");
+      const a = makeExplicitChip("/a", "a");
+      const b = makeExplicitChip("/b", "b");
+      const c = makeExplicitChip("/c", "c");
+      const queue = [{ text: "same", chips: [a] }, { text: "", chips: [b] }];
+      session.queuedSends = queue;
+      for (const chips of [undefined, [], [a], [b, a], [a, a], [a, c], [a, b, c]]) {
+        await sidebar.steerSend("same\n\n", session, undefined, chips, true);
+        expect(session.queuedSends).toBe(queue);
+        expect(interject).not.toHaveBeenCalled();
+        expect(sidebar.posted).toEqual([]);
+      }
+    },
+  );
+
+  it("never claims a live queue by chip overlap from the direct composer", async () => {
+    const sidebar = makeSidebar();
+    const { session, calls } = attachClient(sidebar);
+    const chip = makeExplicitChip("/notes", "notes");
+    session.queuedSends = enqueueQueuedSend([], "other work", [chip]);
+    session.chips = [chip];
+    await sidebar.steerSend("direct", session, undefined, [chip]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].text).toContain("direct");
+    expect(calls[0].text).not.toContain("other work");
+    expect(session.queuedSends).toEqual([{ text: "other work", chips: [chip] }]);
+    expect(session.chips).toEqual([]);
+  });
+
+  it("leaves a matching queue alone once the ordinary flush has claimed it", async () => {
+    const sidebar = makeSidebar();
+    const { session, calls } = attachClient(sidebar);
+    session.queuedSends = enqueueQueuedSend([], "first", []);
+    const claim = { text: "first", items: session.queuedSends };
+    session.queuedSendCommit = claim;
+    await sidebar.steerSend("first", session, undefined, undefined, true);
+    expect(calls).toEqual([]);
+    expect(finishQueuedSendCommit(session, claim, true)).toBe(true);
+  });
+
+  it("restores text and chips when upload retention fails before dispatch", async () => {
+    const sidebar = makeSidebar();
+    const { session, request } = attachBackend(sidebar, new CodexBackend());
+    const chip = makeImageChip(stagingPng(), 1, "image/png");
+    session.queuedSends = enqueueQueuedSend([], "keep this", [chip]);
+    sidebar.retainUploadedFilesForSession.mockRejectedValueOnce(new Error("storage unavailable"));
+    await sidebar.steerSend("keep this", session, undefined, [chip], true);
+    expect(request).not.toHaveBeenCalled();
+    expect(session.queuedSends).toEqual([{ text: "keep this", chips: [chip] }]);
+    expect(sidebar.posted.some((m: HostMsg) => m.type === "userMessage")).toBe(false);
+    expect(sidebar.reportRequester).toHaveBeenCalledOnce();
+  });
+
+  it.each([new CodexBackend(), new MuseBackend()])("requeues a rejected write before dispatch (%s)", async backend => {
+    const sidebar = makeSidebar();
+    const { session, request } = attachBackend(sidebar, backend);
+    request.mockRejectedValueOnce(new Error("process not running"));
+    session.queuedSends = enqueueQueuedSend([], "correction", []);
+    await sidebar.steerSend("correction", session, undefined, undefined, true);
+    expect(request).toHaveBeenCalledOnce();
+    expect(session.queuedSends).toEqual([{ text: "correction", chips: [] }]);
+    expect(session.interjectionCount).toBe(0);
+    expect(sidebar.posted.map((m: HostMsg) => m.type)).not.toContain("agentReset");
+    expect(sidebar.posted.map((m: HostMsg) => m.type)).not.toContain("userMessage");
+  });
+
+  it("shows a replacement prompt once when the agent echoes it, before the next reply finishes", async () => {
+    const sidebar = makeSidebar();
+    const { session, client, request } = attachBackend(sidebar, new AgyBackend());
+    const acp = client as any;
+    acp.steering = { supported: true, acceptsContent: false };
+    acp.replaceablePrompt = { latest: Promise.resolve({ stopReason: "end_turn" }) };
+    let finish!: () => void;
+    request.mockImplementationOnce((_method, _params, _onResolve, _timeout, onDispatched) => {
+      onDispatched!();
+      return new Promise(resolve => { finish = () => resolve({ stopReason: "end_turn" }); });
+    });
+    session.queuedSends = enqueueQueuedSend([], "keep this visible", []);
+    const pending = sidebar.steerSend("keep this visible", session, undefined, undefined, true);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    const echoes = () => sidebar.posted.filter((m: HostMsg) => m.type === "userMessage");
+    const chunk = (id: string, text: string) => acp.handleSessionUpdate({
+      sessionUpdate: "user_message_chunk", content: { type: "text", text },
+    }, undefined, id);
+    chunk("other", "keep this visible");
+    chunk("s1", "another prompt");
+    expect(echoes()).toEqual([]);
+    chunk("s1", "keep this visible");
+    chunk("s1", "keep this visible");
+    expect(echoes()).toEqual([{ type: "userMessage", text: "keep this visible", chips: [], steer: true }]);
+    expect(session.interjectionCount).toBe(1);
+    finish();
+    await pending;
+    expect(echoes()).toHaveLength(1);
+    expect(session.interjectionCount).toBe(1);
+  });
+
+  it("does not count a delayed acknowledgement in the next turn", async () => {
+    const sidebar = makeSidebar();
+    const { session, request } = attachBackend(sidebar, new CodexBackend());
+    request.mockImplementationOnce(async () => {
+      beginTurn(session);
+      return { outcome: "injected" };
+    });
+    await sidebar.steerSend("original", session);
+    expect(session.interjectionCount).toBe(0);
+    expect(session.queuedSends).toEqual([]);
   });
 
   it.each([grokBackend, new CodexBackend(), new ClaudeBackend()])(
@@ -316,6 +450,8 @@ describe("steerSend carries attachments", () => {
     await sidebar.steerSend("use tabs, not spaces", session);
     expect(request).toHaveBeenCalledTimes(1);
     const errors = sidebar.posted.filter((m: HostMsg) => m.type === "error");
+    expect(session.interjectionCount).toBe(delivered ? 1 : 0);
+    expect(sidebar.posted.filter((m: HostMsg) => m.type === "userMessage")).toHaveLength(delivered ? 1 : 0);
     if (delivered) {
       // `startedNewTurn` DID reach the agent. Re-queuing it would send it twice,
       // which is worse than the untracked turn the idle guard already makes rare.
@@ -428,7 +564,7 @@ describe("steerSend carries attachments", () => {
       session.queuedSends = enqueueQueuedSend(session.queuedSends, "second", []);
     }
 
-    await sidebar.steerSend("first", session, undefined, [explicit], queued);
+    await sidebar.steerSend(queued ? "first\n\nsecond" : "first", session, undefined, [explicit], queued);
 
     expect(calls).toHaveLength(1);
     expect(calls[0].text).toContain("Attached file: attached.ts");

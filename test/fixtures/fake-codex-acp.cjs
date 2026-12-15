@@ -178,6 +178,9 @@ rl.on("line", async (line) => {
       return send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Expected sessionId and prompt array" } });
     }
     appendEvent("_session/steering", params);
+    if (process.env.FAKE_CODEX_STEERING === "reject-method") {
+      return send({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+    }
     return ok(id, {});
   }
   if (method === "session/cancel") {

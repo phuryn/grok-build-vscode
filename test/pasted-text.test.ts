@@ -109,6 +109,7 @@ describe("pasted text attachments", () => {
 
   it("carries the paste through the text-only steering route", async () => {
     const { sidebar, session, request } = await harness();
+    sidebar.host = { appendLine: vi.fn() };
     await sidebar.onAdmittedMessage({ type: "pasteText", text: pasted, pasteId }, "local");
     beginTurn(session);
     await sidebar.steerSend("Use this instead", session);
@@ -116,6 +117,8 @@ describe("pasted text attachments", () => {
       sessionId: "conversation",
       text: expect.stringContaining(`\n${pasted}\n</afk-pasted-text>`),
     });
+    expect(session.queuedSends).toEqual([]);
+    expect(session.interjectionCount).toBe(1);
   });
 });
 

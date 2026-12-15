@@ -7,7 +7,7 @@ import {
   dequeueQueuedSends,
   enqueueQueuedSend,
   queuedFlushText,
-  queuedSendsContainChipIds,
+  matchesQueuedSteer,
   queuedSendsMessage,
   queuedSendsText,
   restoreQueuedChips,
@@ -37,14 +37,19 @@ describe("chipsForQueueSend", () => {
   });
 });
 
-describe("queuedSendsContainChipIds", () => {
-  it("is true when a requested id still lives on a queued contribution", () => {
+describe("matchesQueuedSteer", () => {
+  it("requires the whole visible snapshot, including repeated ids and empty contributions", () => {
     const image = img("shot");
     const items = enqueueQueuedSend([], "look", [image]);
-    expect(queuedSendsContainChipIds(items, [{ id: image.id }])).toBe(true);
-    expect(queuedSendsContainChipIds(items, [{ id: "other" }])).toBe(false);
-    expect(queuedSendsContainChipIds(items, [])).toBe(false);
-    expect(queuedSendsContainChipIds(items, undefined)).toBe(false);
+    expect(matchesQueuedSteer(items, "look", [{ id: image.id }])).toBe(true);
+    expect(matchesQueuedSteer(items, "look", [{ id: "other" }])).toBe(false);
+    expect(matchesQueuedSteer(items, "look", [])).toBe(false);
+    expect(matchesQueuedSteer(items, "look")).toBe(false);
+    const twice = enqueueQueuedSend(items, "", [image]);
+    expect(matchesQueuedSteer(twice, "look\n\n", [image, image])).toBe(true);
+    expect(matchesQueuedSteer(twice, "look", [image, image])).toBe(false);
+    expect(matchesQueuedSteer(twice, "look\n\n", [image])).toBe(false);
+    expect(matchesQueuedSteer([], "")).toBe(false);
   });
 });
 

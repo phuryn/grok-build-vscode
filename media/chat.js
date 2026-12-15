@@ -800,7 +800,6 @@
     optimisticSendEl: null,
     // The host reports the focused session's live capability after replay.
     steerSupported: false,
-    steeringOwnsQueue: false,
     steerAcceptsContent: false,
     steeringProvider: null,
     // Grok thumbs (#114). Off until the host advertises feedbackAvailability.
@@ -13148,7 +13147,6 @@
     state.feedbackAvailable = false;
     state.turnRating = 0;
     state.steerSupported = false;
-    state.steeringOwnsQueue = false;
     state.steerAcceptsContent = false;
     state.steeringProvider = null;
     state.turnForkSessionId = null;
@@ -23434,7 +23432,9 @@ ${fullText}`
     // Attachments ride the backend's steering content — the host encodes them the
     // same way as a send. An older CLI that ignores `content` gets the whole
     // item queued rather than a silent drop.
-    if (state.steerSupported && steerableProvider()) {
+    // A local "Not sent" block can cover a different queue on the host.
+    // Its Edit and Remove actions are local, and it has no queue to claim.
+    if (!rejected && state.steerSupported && steerableProvider()) {
       const steerBtn = document.createElement("button");
       steerBtn.className = "queued-action queued-steer";
       steerBtn.title = state.activeProviderNamed
@@ -23452,12 +23452,11 @@ ${fullText}`
         e.preventDefault();
         e.stopPropagation();
         if (composerClosed()) return;
-        // steerSend first so the host can snapshot the queue before this
-        // clear races (webview handlers are not serialized across awaits).
+        // Every remoteSteering host consumes fromQueue itself. A separate
+        // clear could erase a refusal, or work added by another view.
         const msg = { type: "steerSend", text, fromQueue: true };
         if (chips.length) msg.chips = chips;
         vscode.postMessage(msg);
-        if (!state.steeringOwnsQueue) vscode.postMessage({ type: "clearQueuedSends" });
       };
       actions.appendChild(steerBtn);
     }
@@ -25298,7 +25297,6 @@ ${fullText}`
         removeChatSetupCard();
         state.steeringProvider = msg.info.provider || "grok";
         state.steerSupported = msg.info.steeringSupported === true;
-        state.steeringOwnsQueue = msg.info.init?.steeringOwnsQueue === true;
         state.steerAcceptsContent = false;
         renderQueuedBlocks();
         // The ACP handshake is done, but session/new or session/load may still be
@@ -25668,7 +25666,6 @@ ${fullText}`
         // still names the previous chat until sessions or sessionName arrives.
         state.steeringProvider = msg.provider || state.activeProvider || "grok";
         state.steerSupported = msg.supported === true;
-        state.steeringOwnsQueue = msg.supported === true && msg.ownsQueue === true;
         state.steerAcceptsContent = msg.supported === true && msg.acceptsContent === true;
         renderQueuedBlocks();
         updateSendButton();
@@ -25679,7 +25676,6 @@ ${fullText}`
         if (msg.steeringOwner) {
           state.steerSupported = true;
           state.steeringProvider = msg.steeringOwner;
-          state.steeringOwnsQueue = true;
           renderQueuedBlocks();
           updateSendButton();
         }

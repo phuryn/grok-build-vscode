@@ -37,15 +37,15 @@ export function chipsForQueueSend(
   return explicit.filter((chip) => ids.has(chip.id)).map(cloneChipForQueue);
 }
 
-/** True when any requested id still lives on a queued contribution. */
-export function queuedSendsContainChipIds(
+/** Match what the pending block displays. Paths and previews are view-specific. */
+export function matchesQueuedSteer(
   items: readonly QueuedSendEntry[],
-  requested: readonly Pick<FileChip, "id">[] | undefined,
+  text: string,
+  requested: readonly Pick<FileChip, "id">[] = [],
 ): boolean {
-  if (!requested?.length) return false;
-  const ids = new Set(requested.map((chip) => chip.id).filter(Boolean));
-  if (!ids.size) return false;
-  return items.some((item) => item.chips.some((chip) => ids.has(chip.id)));
+  if (queuedFlushText(items) !== text) return false;
+  const chips = allQueuedChips(items);
+  return chips.length === requested.length && chips.every((chip, i) => chip.id === requested[i].id);
 }
 
 export function enqueueQueuedSend(

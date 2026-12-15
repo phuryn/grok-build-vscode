@@ -5,7 +5,7 @@
 // match after a queue divert — so a delivered, answered message could leave
 // "… 3:23 so far. Waiting for confirmation." up until the next send.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bootWebview, click, dispatch, type Harness } from "./webview-harness";
+import { bootWebview, click, dispatch, press, type Harness } from "./webview-harness";
 
 const opened: Harness[] = [];
 const upLink = () => ({ reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 });
@@ -280,6 +280,24 @@ describe("remote send wait", () => {
     dispatch(h.window, { type: "clearMessages" });
     expect(composer(h).value).toBe("keep my draft  \n\nRate limited");
     expect(h.doc.activeElement).not.toBe(composer(h));
+  });
+
+  it("keeps a local refusal separate from a steerable host queue with identical text", () => {
+    const h = boot();
+    type(h, "same words");
+    dispatch(h.window, { type: "error", from: "relay", text: "Slow down — at most 5 messages per minute." });
+    dispatch(h.window, { type: "initialized", info: { provider: "codex", steeringSupported: true, init: {} } });
+    dispatch(h.window, { type: "session", sessionId: "s1", provider: "codex", models: [] });
+    dispatch(h.window, { type: "setBusy", value: true });
+    dispatch(h.window, { type: "queuedSends", items: ["same words"] });
+    expect(h.doc.querySelector(".queued-tag")?.textContent).toBe("Not sent");
+    expect(h.doc.querySelector(".queued-steer")).toBeNull();
+    h.posted.length = 0;
+    press(h.window, h.doc.querySelector('.queued-action[title^="Edit"]')!);
+    expect(composer(h).value).toBe("same words");
+    expect(h.doc.querySelector(".queued-tag")?.textContent).toBe("Queued");
+    press(h.window, h.doc.querySelector(".queued-steer")!);
+    expect(h.posted).toEqual([{ type: "steerSend", text: "same words", fromQueue: true }]);
   });
 
   it("moves an editable legacy refusal into the composer before clearMessages", () => {
