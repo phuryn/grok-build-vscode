@@ -349,6 +349,78 @@ describe("atomic snapshot", () => {
     expect(messages.querySelector(".queued-msgs")).not.toBeNull();
     expect(doc.getElementById("welcome")!.hidden).toBe(true);
   });
+
+  it("ignores touch pointerdown on #messages so padding taps never bypass the 8px touch slop", () => {
+    const { window, messages, scroll, move } = boot(10);
+    expect(scroll.isPinned()).toBe(true);
+    const touchDown = new window.Event("pointerdown", { bubbles: true });
+    Object.defineProperty(touchDown, "pointerType", { value: "touch" });
+    messages.dispatchEvent(touchDown);
+    move(400); // keyboard-dismiss resize scroll within 750ms of tap
+    expect(scroll.isPinned()).toBe(true);
+    expect(messages.classList.contains("stick-to-bottom")).toBe(true);
+
+    const mouseDown = new window.Event("pointerdown", { bubbles: true });
+    Object.defineProperty(mouseDown, "pointerType", { value: "mouse" });
+    messages.dispatchEvent(mouseDown);
+    move(400);
+    expect(scroll.isPinned()).toBe(false);
+  });
+
+  it("drains contentObserver records so { applyScroll: false } does not follow-scroll on the next frame", async () => {
+    const { window, doc, messages, scroll, commit, writes } = boot(10);
+    scroll.capture();
+    writes.length = 0;
+    doc.body.classList.add("identity-restoring");
+    commit(snapshot(12, "deferred"), { applyScroll: false, keepIdentityRestoring: true });
+    await Promise.resolve();
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    expect(writes).toEqual([]);
+    doc.body.classList.remove("identity-restoring");
+    expect(scroll.apply()).toEqual({ applied: true, kind: "follow" });
+    expect(messages.scrollTop).toBe(messages.scrollHeight);
+  });
+
+  it("divides anchor coordinates by CSS zoom scale so font scale != 1 lands accurately", () => {
+    const { window, messages, scroll, commit, wheel, rows } = boot(20);
+    const zoom = 1.5;
+    Object.defineProperty(messages, "offsetHeight", { configurable: true, get: () => 200 });
+    const applyZoomLayout = (rowHeight: number) => {
+      messages.getBoundingClientRect = () => new window.DOMRect(0, 60, 480, 200 * zoom);
+      rows().forEach((row, i) => {
+        row.getBoundingClientRect = () => new window.DOMRect(0, 60 + (i * rowHeight - messages.scrollTop) * zoom, 480, rowHeight * zoom);
+      });
+    };
+    applyZoomLayout(100);
+    wheel(1225);
+    const saved = scroll.capture();
+    expect(saved).toMatchObject({ kind: "anchor", offset: -25, fallbackTop: 1225 });
+    commit(snapshot(20), { applyScroll: false });
+    messages.scrollTop = 0;
+    applyZoomLayout(100);
+    expect(scroll.apply()).toEqual({ applied: true, kind: "anchor" });
+    expect(messages.scrollTop).toBe(1225);
+  });
+
+  it("re-pins empty welcome instead of leaving Scroll to bottom stuck after an anchor restore", () => {
+    const { doc, messages, scroll, commit, button, wheel } = boot(5);
+    wheel(100);
+    scroll.capture();
+    commit([{ type: "clearMessages" }, { type: "setBusy", value: false }]);
+    expect(doc.getElementById("welcome")!.hidden).toBe(false);
+    expect(messages.classList.contains("stick-to-bottom")).toBe(true);
+    expect(button.classList.contains("visible")).toBe(false);
+  });
+
+  it("treats clicking Scroll to bottom during restore as user override and follows newly added turns", () => {
+    const { messages, scroll, commit, button, wheel } = boot(10);
+    wheel(300);
+    scroll.capture();
+    button.click();
+    commit(snapshot(15, "newer"));
+    expect(scroll.isPinned()).toBe(true);
+    expect(messages.scrollTop).toBe(messages.scrollHeight);
+  });
 });
 
 it.each([true, false])("selects a single resume owner with shell ownership %s", (owned) => {

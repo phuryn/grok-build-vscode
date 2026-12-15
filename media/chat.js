@@ -12512,10 +12512,12 @@
   }
 
   function finishTranscriptSwap() {
-    if (pendingTranscriptClear || !hasPendingClearNodes()) return;
+    if (deferPendingClearSweep > 0 || pendingTranscriptClear || !hasPendingClearNodes()) return;
     const prevTop = messagesEl.scrollTop;
     sweepPendingClearNodes({ includeQueued: !inAtomicCommit });
-    if (!state.stickToBottom && messagesEl.scrollTop !== prevTop) writeTranscriptScrollTop(prevTop);
+    if (messagesEl.scrollTop !== prevTop) {
+      writeTranscriptScrollTop(state.stickToBottom ? messagesEl.scrollTop : prevTop);
+    }
   }
 
   function welcomeRevealKind() {
@@ -19792,6 +19794,7 @@ ${fullText}`
     // latch, which would otherwise clear the mark from the inertial scroll
     // events that arrive after this click.
     userScrollIntentUntil = 0;
+    if (restoreScroll.kind !== "none") restoreScrollOverriddenByUser = true;
     messagesEl.scrollTo({ top: messagesEl.scrollTop + tops[previous], behavior: "instant" });
     setPromptNavPin(prompts[previous]);
     // We are demonstrably no longer at the bottom, and saying so is not
@@ -19838,6 +19841,12 @@ ${fullText}`
     return role + ":" + (el.dataset.userBubbleIndex ?? index) + ":" + text;
   }
 
+  function messagesZoomScale(viewport) {
+    return messagesEl.offsetHeight > 0 && viewport.height > 0
+      ? viewport.height / messagesEl.offsetHeight || 1
+      : 1;
+  }
+
   function captureRestoreScroll() {
     restoreScrollOverriddenByUser = false;
     const messages = liveTranscriptQueryAll(".msg");
@@ -19846,12 +19855,13 @@ ${fullText}`
     } else {
       const top = messagesEl.scrollTop;
       const viewport = messagesEl.getBoundingClientRect();
+      const scale = messagesZoomScale(viewport);
       restoreScroll = { kind: "anchor", offset: 0, fallbackTop: Math.max(0, Number(top) || 0) };
       for (const [index, el] of messages.entries()) {
         const rect = el.getBoundingClientRect();
         if (rect.height > 0) {
           if (rect.bottom <= viewport.top) continue;
-          restoreScroll.offset = rect.top - viewport.top;
+          restoreScroll.offset = (rect.top - viewport.top) / scale;
         } else {
           if (!el.offsetHeight || el.offsetTop + el.offsetHeight <= top) continue;
           restoreScroll.offset = el.offsetTop - top;
@@ -19887,6 +19897,9 @@ ${fullText}`
 
   function applyRestoreScroll(opts) {
     if (restoreScrollOverriddenByUser) {
+      if (state.stickToBottom && !chatSetupCard && !projectImportOnWelcome()) {
+        writeTranscriptScrollTop(messagesEl.scrollHeight);
+      }
       if (!opts?.keep) clearRestoreScroll();
       return { applied: false, reason: "user-override" };
     }
@@ -19894,6 +19907,17 @@ ${fullText}`
     if (kind === "none") {
       if (state.stickToBottom && !identityRestoring()) scrollToBottom();
       return { applied: false, reason: "none" };
+    }
+    if (chatSetupCard || projectImportOnWelcome()) {
+      if (!opts?.keep) clearRestoreScroll();
+      return { applied: false, reason: "welcome" };
+    }
+    const welcomeEl = $("welcome");
+    if (welcomeEl && !welcomeEl.hidden && liveTranscriptQueryAll(".msg").length === 0) {
+      setStickToBottom(true);
+      updateScrollBtn();
+      if (!opts?.keep) clearRestoreScroll();
+      return { applied: false, reason: "empty" };
     }
     if (kind === "follow") {
       setPromptNavPin(null);
@@ -19905,7 +19929,11 @@ ${fullText}`
         const el = liveTranscriptQueryAll(".msg").find((msg, i) => restoreAnchorKey(msg, i) === anchorKey);
         const rect = el?.getBoundingClientRect();
         if (rect?.height > 0) {
-          targetTop = messagesEl.scrollTop + (rect.top - messagesEl.getBoundingClientRect().top) - offset;
+          const viewport = messagesEl.getBoundingClientRect();
+          const scale = messagesZoomScale(viewport);
+          targetTop = messagesEl.scrollTop + (rect.top - viewport.top) / scale - offset;
+        } else if (el?.offsetHeight > 0) {
+          targetTop = el.offsetTop - offset;
         }
       }
       const maxScroll = Math.max(0, messagesEl.scrollHeight - messagesEl.clientHeight);
@@ -19959,22 +19987,24 @@ ${fullText}`
   // "Scroll to bottom" button used to stay up. Exactly the bottom only, so a
   // reader a few lines up keeps their place.
   function repinIfAtBottom() {
-    if (state.stickToBottom || state.replaying || inAtomicCommit || prependLock || workflowMoveFrame || promptNavPin) return;
+    if (state.stickToBottom || state.replaying || inAtomicCommit || identityRestoring() || restoreScroll.kind !== "none" || prependLock || workflowMoveFrame || promptNavPin) return;
     if (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight > 1) return;
     setStickToBottom(true);
     updateScrollBtn();
   }
 
   let contentFollowFrame = 0;
-  new MutationObserver(() => {
-    if (state.replaying || inAtomicCommit || state.historyHydrating || prependLock || workflowMoveFrame || contentFollowFrame) return;
+  const contentObserver = new MutationObserver(() => {
+    if (state.replaying || inAtomicCommit || identityRestoring() || restoreScroll.kind !== "none" || state.historyHydrating || prependLock || workflowMoveFrame || contentFollowFrame) return;
     contentFollowFrame = requestAnimationFrame(() => {
       contentFollowFrame = 0;
+      if (identityRestoring() || restoreScroll.kind !== "none") return;
       if (state.stickToBottom && !state.replaying && !prependLock && !workflowMoveFrame) scrollToBottom();
       else repinIfAtBottom();
       updatePromptNav();
     });
-  }).observe(messagesEl, {
+  });
+  contentObserver.observe(messagesEl, {
     childList: true,
     subtree: true,
     characterData: true,
@@ -20011,19 +20041,25 @@ ${fullText}`
   let touchTracking = false;
   let touchScrolled = false;
   messagesEl.addEventListener("touchstart", (e) => {
+    if (e.touches && e.touches.length > 1) return;
     touchStartY = e.touches?.[0]?.clientY ?? NaN;
     touchTracking = true;
     touchScrolled = false;
   }, { passive: true });
   messagesEl.addEventListener("touchmove", (e) => {
     if (!touchTracking) return;
+    if (touchScrolled) {
+      noteUserScrollIntent();
+      return;
+    }
     const y = e.touches?.[0]?.clientY;
     if (Number.isFinite(y) && Math.abs(y - touchStartY) >= TOUCH_SCROLL_SLOP_PX) {
       touchScrolled = true;
       noteUserScrollIntent();
     }
   }, { passive: true });
-  function endTouchScroll() {
+  function endTouchScroll(e) {
+    if (e?.type === "touchend" && e.touches && e.touches.length > 0) return;
     if (touchScrolled) noteUserScrollIntent();
     touchTracking = false;
     touchScrolled = false;
@@ -20031,8 +20067,9 @@ ${fullText}`
   messagesEl.addEventListener("touchend", endTouchScroll, { passive: true });
   messagesEl.addEventListener("touchcancel", endTouchScroll, { passive: true });
   messagesEl.addEventListener("pointerdown", (e) => {
-    // Chromium targets the scrollport itself for the scrollbar thumb/track.
-    if (e.target === messagesEl) noteUserScrollIntent();
+    // Chromium targets the scrollport itself for the scrollbar thumb/track;
+    // touch taps on padding/gaps must go through the 8px touch-slop gate above.
+    if (e.target === messagesEl && e.pointerType !== "touch") noteUserScrollIntent();
   });
   messagesEl.addEventListener("keydown", (e) => {
     if (e.target !== messagesEl) return;
@@ -20076,6 +20113,7 @@ ${fullText}`
   });
 
   scrollBottomBtn.onclick = () => {
+    if (restoreScroll.kind !== "none") restoreScrollOverriddenByUser = true;
     autoScrolling = true;
     setPromptNavPin(null);
     setStickToBottom(true);
@@ -24183,6 +24221,7 @@ ${fullText}`
       inAtomicCommit = false;
       if (!pendingTranscriptClear) finishTranscriptSwap();
       else if (!opts?.keepIdentityRestoring && !identityRestoring()) flushPendingTranscriptClear();
+      contentObserver.takeRecords();
       updateSendButton();
       if (opts?.applyScroll !== false) applyRestoreScroll();
       onFindTranscriptSettled();
