@@ -489,6 +489,7 @@
   }
 
   function restoreRememberedRemoteSession() {
+    if (window.__grokShellOwnsRestore) return;
     const saved = rememberedRemoteSession;
     if (!IS_REMOTE || !saved) return;
     if (saved.repoCwd && saved.repoCwd !== state.cwd) {
@@ -683,6 +684,11 @@
   const storedRemoteTtsSummary = storedRemoteTts && storedBool(REMOTE_TTS_SUMMARY_KEY, true);
   if (IS_REMOTE && !storedRemoteTts) storeRemotePref(REMOTE_TTS_SUMMARY_KEY, false);
 
+  let inAtomicCommit = false;
+  let atomicSendButtonDirty = false;
+  let restoreScroll = { kind: "none" };
+  let restoreScrollOverriddenByUser = false;
+  let programmaticScrollTop = null;
   const state = {
     welcomeVisible: true,
     // Which provider the composer's sign-in card is currently offering, so the
@@ -12456,7 +12462,7 @@
   }
 
   // clearMessages marks existing transcript nodes instead of destroying them.
-  // Destroy at the first replacement append (same task) or on the next frame
+  // Destroy after the replacement append or replay batch, or on the next frame
   // if nothing replaces it. body.identity-restoring suspends that next-frame
   // flush: a restore is a replacement we already know is coming, so wait for
   // the class to lift and flush then only if nothing arrived. Welcome, title,
@@ -12465,6 +12471,7 @@
   // "Starting" over it, even before those nodes are marked pending-clear.
   const PENDING_CLEAR_ATTR = "data-pending-clear";
   let pendingTranscriptClear = false;
+  let deferPendingClearSweep = 0;
   let pendingTranscriptClearRaf = 0;
   // Status resetForNewSession would have stamped immediately. Held while a
   // conversation is still on screen (pending-clear or not) or while
@@ -12494,6 +12501,21 @@
       if (child.getAttribute(PENDING_CLEAR_ATTR) === "1") return true;
     }
     return false;
+  }
+
+  function sweepPendingClearNodes({ includeQueued }) {
+    for (const child of Array.from(messagesEl.children)) {
+      if (child.getAttribute(PENDING_CLEAR_ATTR) !== "1") continue;
+      if (!includeQueued && child.classList.contains("queued-msgs")) continue;
+      child.remove();
+    }
+  }
+
+  function finishTranscriptSwap() {
+    if (pendingTranscriptClear || !hasPendingClearNodes()) return;
+    const prevTop = messagesEl.scrollTop;
+    sweepPendingClearNodes({ includeQueued: !inAtomicCommit });
+    if (!state.stickToBottom && messagesEl.scrollTop !== prevTop) writeTranscriptScrollTop(prevTop);
   }
 
   function welcomeRevealKind() {
@@ -12597,13 +12619,14 @@
     renderSessionName();
     if (IS_REMOTE) renderSessionHead();
     focusComposerIfAllowed();
-    setStickToBottom(true); // a fresh/loaded session starts pinned
+    // A cached position can already own the pin on a cold open.
+    if (restoreScroll.kind === "none") setStickToBottom(true);
     updateScrollBtn();
   }
 
   /** Empty-state path: no replacement arrived, so the welcome must appear. */
   function flushPendingTranscriptClear() {
-    if (!pendingTranscriptClear) return;
+    if (!pendingTranscriptClear || inAtomicCommit) return;
     // Replay has started: replacement is in flight even if the first append
     // has not landed yet. Keep the conversation until it does, or until the
     // replay ends empty and calls us again.
@@ -12615,9 +12638,7 @@
     pendingWelcomeReveal = null;
     const chrome = pendingSessionChromeReset;
     cancelPendingTranscriptClearRaf();
-    for (const child of Array.from(messagesEl.children)) {
-      if (child.getAttribute(PENDING_CLEAR_ATTR) === "1") child.remove();
-    }
+    sweepPendingClearNodes({ includeQueued: true });
     if (kind) {
       applyWelcomeRevealKind(kind);
       // A genuinely new empty screen — rotate to the next piece of advice.
@@ -12777,14 +12798,22 @@
         typeof p.afterUserMessage !== "number" || p.afterUserMessage > split.prefixUserCount);
       recordPrefixExport(split.prefix);
     }
-    for (const m of split.suffix) handleHostMessage(m);
+    // Removing the old transcript with only the first bubble in place would
+    // clamp scrollTop to zero. Keep its height until the whole window is in.
+    deferPendingClearSweep += 1;
+    try {
+      for (const m of split.suffix) handleHostMessage(m);
+    } finally {
+      deferPendingClearSweep -= 1;
+    }
+    finishTranscriptSwap();
     syncHistoryHead();
   }
 
   function restorePrependAnchor(sentinel, y) {
     if (!sentinel || !sentinel.isConnected) return 0;
     const delta = sentinel.getBoundingClientRect().top - y;
-    if (delta) messagesEl.scrollTop += delta;
+    if (delta) writeTranscriptScrollTop(messagesEl.scrollTop + delta);
     return delta;
   }
 
@@ -12813,7 +12842,7 @@
     if (sentinel && sentinel.isConnected) restorePrependAnchor(sentinel, anchorY);
     else {
       const grown = messagesEl.scrollHeight - prevHeight;
-      if (grown) messagesEl.scrollTop = prevTop + grown;
+      if (grown) writeTranscriptScrollTop(prevTop + grown);
     }
     state.historyHydrating = false;
     const finish = () => {
@@ -12978,16 +13007,16 @@
       messagesEl.insertBefore(el, footer);
       return el;
     }
-    const scrollTop = messagesEl.scrollTop;
+    const scrollTop = deferPendingClearSweep ? null : messagesEl.scrollTop;
     pendingTranscriptClear = false;
     pendingWelcomeReveal = null;
     pendingSessionChromeReset = false;
     cancelPendingTranscriptClearRaf();
     messagesEl.insertBefore(el, footer);
-    for (const child of Array.from(messagesEl.children)) {
-      if (child.getAttribute(PENDING_CLEAR_ATTR) === "1") child.remove();
+    if (!deferPendingClearSweep) {
+      sweepPendingClearNodes({ includeQueued: true });
+      writeTranscriptScrollTop(scrollTop);
     }
-    messagesEl.scrollTop = scrollTop;
     return el;
   }
 
@@ -13142,11 +13171,12 @@
     state.busy = false;
     state.busyLocked = false;
     // The send queue is HOST-owned per session — do NOT post a clear here.
-    // Reset only the local render mirror. The deferred transcript wipe would
-    // otherwise leave the queued block visible until the next frame; the replay
-    // delivers the focused session's own queuedSends snapshot, so its queued
-    // messages reappear when you swap back.
-    if (state.queuedWrapEl) state.queuedWrapEl.remove();
+    // Standalone clears drop the queue immediately. A snapshot swaps the
+    // painted block when queuedSends arrives, or drops it at commit end.
+    const wrap = state.queuedWrapEl;
+    if (wrap && !(inAtomicCommit && wrap.parentElement === messagesEl && wrap.getAttribute(PENDING_CLEAR_ATTR) === "1")) {
+      wrap.remove();
+    }
     state.sendQueue = [];
     state.queuedWrapEl = null;
     state.queuedSubmissionPending = false;
@@ -18177,9 +18207,9 @@ ${fullText}`
     // Composer resizing and transcript mutations both normally follow the
     // bottom. Hold the reader's position through this move's layout instead.
     workflowMoveFrame = requestAnimationFrame(() => {
-      messagesEl.scrollTop = scrollTop;
+      writeTranscriptScrollTop(scrollTop);
       workflowMoveFrame = requestAnimationFrame(() => {
-        messagesEl.scrollTop = scrollTop;
+        writeTranscriptScrollTop(scrollTop);
         workflowMoveFrame = 0;
       });
     });
@@ -18205,7 +18235,7 @@ ${fullText}`
     }
     syncWorkflowPin();
     focusTarget?.querySelector(".workflow-pin-pref")?.focus({ preventScroll: true });
-    messagesEl.scrollTop = scrollTop;
+    writeTranscriptScrollTop(scrollTop);
   }
 
   // The open card draws the run as rings on a track. A long run keeps the
@@ -19692,8 +19722,8 @@ ${fullText}`
   // per element: each assignment forces layout, and a large load looks like
   // infinite scroll. historyReplay end follows the pin once.
   function scrollToBottom() {
-    if (chatSetupCard || projectImportOnWelcome() || state.replaying || !state.stickToBottom) return;
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    if (chatSetupCard || projectImportOnWelcome() || state.replaying || inAtomicCommit || !state.stickToBottom) return;
+    writeTranscriptScrollTop(messagesEl.scrollHeight);
   }
 
   // The floating prompt navigation (#150) shows exactly when we've stopped
@@ -19777,10 +19807,10 @@ ${fullText}`
   // cards and their own just-sent message. No-op during replay — the closing
   // historyReplay frame follows the pin instead of re-pinning.
   function forceScrollToBottom() {
-    if (chatSetupCard || projectImportOnWelcome() || state.replaying) return;
+    if (chatSetupCard || projectImportOnWelcome() || state.replaying || inAtomicCommit) return;
     setPromptNavPin(null);
     setStickToBottom(true);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    writeTranscriptScrollTop(messagesEl.scrollHeight);
     updateScrollBtn();
   }
 
@@ -19794,6 +19824,107 @@ ${fullText}`
     messagesEl.classList.toggle("stick-to-bottom", state.stickToBottom);
   }
   setStickToBottom(state.stickToBottom);
+
+  function writeTranscriptScrollTop(top) {
+    messagesEl.scrollTop = top;
+    // A prior flick may still be latched when our own scroll event arrives.
+    // Ignore only that position so a continuing gesture still wins.
+    programmaticScrollTop = restoreScroll.kind !== "none" && hasUserScrollIntent() ? messagesEl.scrollTop : null;
+  }
+
+  function restoreAnchorKey(el, index) {
+    const role = ["user", "agent", "error"].find((name) => el.classList.contains(name)) || "msg";
+    const text = (el.querySelector(".body") || el).textContent.trim().replace(/\s+/g, " ").slice(0, 64);
+    return role + ":" + (el.dataset.userBubbleIndex ?? index) + ":" + text;
+  }
+
+  function captureRestoreScroll() {
+    restoreScrollOverriddenByUser = false;
+    const messages = liveTranscriptQueryAll(".msg");
+    if (state.stickToBottom || !messages.length) {
+      restoreScroll = { kind: "follow" };
+    } else {
+      const top = messagesEl.scrollTop;
+      const viewport = messagesEl.getBoundingClientRect();
+      restoreScroll = { kind: "anchor", offset: 0, fallbackTop: Math.max(0, Number(top) || 0) };
+      for (const [index, el] of messages.entries()) {
+        const rect = el.getBoundingClientRect();
+        if (rect.height > 0) {
+          if (rect.bottom <= viewport.top) continue;
+          restoreScroll.offset = rect.top - viewport.top;
+        } else {
+          if (!el.offsetHeight || el.offsetTop + el.offsetHeight <= top) continue;
+          restoreScroll.offset = el.offsetTop - top;
+        }
+        restoreScroll.anchorKey = restoreAnchorKey(el, index);
+        break;
+      }
+    }
+    return { ...restoreScroll };
+  }
+
+  function clearRestoreScroll() {
+    restoreScroll = { kind: "none" };
+    restoreScrollOverriddenByUser = false;
+  }
+
+  function setRestoreScroll(next) {
+    clearRestoreScroll();
+    if (next?.kind === "follow") {
+      restoreScroll = { kind: "follow" };
+    } else if (next?.kind === "anchor" && Number.isFinite(next.fallbackTop)
+        && (next.offset === undefined || Number.isFinite(next.offset))
+        && (next.anchorKey === undefined || typeof next.anchorKey === "string")) {
+      restoreScroll = { kind: "anchor", offset: next.offset ?? 0, fallbackTop: next.fallbackTop };
+      if (next.anchorKey) restoreScroll.anchorKey = next.anchorKey;
+    }
+    if (restoreScroll.kind !== "none") {
+      setStickToBottom(restoreScroll.kind === "follow");
+      updateScrollBtn();
+    }
+    return { ...restoreScroll };
+  }
+
+  function applyRestoreScroll(opts) {
+    if (restoreScrollOverriddenByUser) {
+      if (!opts?.keep) clearRestoreScroll();
+      return { applied: false, reason: "user-override" };
+    }
+    const { kind, anchorKey, offset, fallbackTop } = restoreScroll;
+    if (kind === "none") {
+      if (state.stickToBottom && !identityRestoring()) scrollToBottom();
+      return { applied: false, reason: "none" };
+    }
+    if (kind === "follow") {
+      setPromptNavPin(null);
+      setStickToBottom(true);
+      writeTranscriptScrollTop(messagesEl.scrollHeight);
+    } else {
+      let targetTop = fallbackTop;
+      if (anchorKey) {
+        const el = liveTranscriptQueryAll(".msg").find((msg, i) => restoreAnchorKey(msg, i) === anchorKey);
+        const rect = el?.getBoundingClientRect();
+        if (rect?.height > 0) {
+          targetTop = messagesEl.scrollTop + (rect.top - messagesEl.getBoundingClientRect().top) - offset;
+        }
+      }
+      const maxScroll = Math.max(0, messagesEl.scrollHeight - messagesEl.clientHeight);
+      setStickToBottom(false);
+      writeTranscriptScrollTop(Math.max(0, maxScroll > 0 ? Math.min(targetTop, maxScroll) : targetTop));
+    }
+    updateScrollBtn();
+    if (!opts?.keep) clearRestoreScroll();
+    return { applied: true, kind };
+  }
+
+  window.__grokRestoreScroll = {
+    capture: captureRestoreScroll,
+    set: setRestoreScroll,
+    get: () => ({ ...restoreScroll, overridden: restoreScrollOverriddenByUser }),
+    apply: applyRestoreScroll,
+    clear: clearRestoreScroll,
+    isPinned: () => !!state.stickToBottom,
+  };
 
   // Keep the reader's place when the scrollport HEIGHT changes — the mobile
   // keyboard or URL bar collapsing (dvh), or the VS Code panel resizing.
@@ -19828,7 +19959,7 @@ ${fullText}`
   // "Scroll to bottom" button used to stay up. Exactly the bottom only, so a
   // reader a few lines up keeps their place.
   function repinIfAtBottom() {
-    if (state.stickToBottom || state.replaying || prependLock || workflowMoveFrame || promptNavPin) return;
+    if (state.stickToBottom || state.replaying || inAtomicCommit || prependLock || workflowMoveFrame || promptNavPin) return;
     if (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight > 1) return;
     setStickToBottom(true);
     updateScrollBtn();
@@ -19836,7 +19967,7 @@ ${fullText}`
 
   let contentFollowFrame = 0;
   new MutationObserver(() => {
-    if (state.replaying || state.historyHydrating || prependLock || workflowMoveFrame || contentFollowFrame) return;
+    if (state.replaying || inAtomicCommit || state.historyHydrating || prependLock || workflowMoveFrame || contentFollowFrame) return;
     contentFollowFrame = requestAnimationFrame(() => {
       contentFollowFrame = 0;
       if (state.stickToBottom && !state.replaying && !prependLock && !workflowMoveFrame) scrollToBottom();
@@ -19874,7 +20005,31 @@ ${fullText}`
     return now < userScrollIntentUntil;
   };
   messagesEl.addEventListener("wheel", noteUserScrollIntent, { passive: true });
-  messagesEl.addEventListener("touchstart", noteUserScrollIntent, { passive: true });
+  // Taps can dismiss the keyboard and resize the scrollport without scrolling.
+  const TOUCH_SCROLL_SLOP_PX = 8;
+  let touchStartY = NaN;
+  let touchTracking = false;
+  let touchScrolled = false;
+  messagesEl.addEventListener("touchstart", (e) => {
+    touchStartY = e.touches?.[0]?.clientY ?? NaN;
+    touchTracking = true;
+    touchScrolled = false;
+  }, { passive: true });
+  messagesEl.addEventListener("touchmove", (e) => {
+    if (!touchTracking) return;
+    const y = e.touches?.[0]?.clientY;
+    if (Number.isFinite(y) && Math.abs(y - touchStartY) >= TOUCH_SCROLL_SLOP_PX) {
+      touchScrolled = true;
+      noteUserScrollIntent();
+    }
+  }, { passive: true });
+  function endTouchScroll() {
+    if (touchScrolled) noteUserScrollIntent();
+    touchTracking = false;
+    touchScrolled = false;
+  }
+  messagesEl.addEventListener("touchend", endTouchScroll, { passive: true });
+  messagesEl.addEventListener("touchcancel", endTouchScroll, { passive: true });
   messagesEl.addEventListener("pointerdown", (e) => {
     // Chromium targets the scrollport itself for the scrollbar thumb/track.
     if (e.target === messagesEl) noteUserScrollIntent();
@@ -19903,7 +20058,10 @@ ${fullText}`
         return;
       }
     }
-    if (hasUserScrollIntent()) {
+    const programmatic = programmaticScrollTop !== null && programmaticScrollTop === messagesEl.scrollTop;
+    programmaticScrollTop = null;
+    if (!programmatic && hasUserScrollIntent()) {
+      if (restoreScroll.kind !== "none") restoreScrollOverriddenByUser = true;
       setStickToBottom(shouldStickToBottom(
         messagesEl.scrollTop, messagesEl.scrollHeight, messagesEl.clientHeight,
         currentStickThreshold(),
@@ -21703,6 +21861,13 @@ ${fullText}`
   }
 
   function updateSendButton() {
+    if (inAtomicCommit) {
+      atomicSendButtonDirty = true;
+      return;
+    }
+    // Keep an uninterrupted Stop button's existing icon across the swap.
+    const keepStopIcon = atomicSendButtonDirty && sendBtn.classList.contains("stop");
+    atomicSendButtonDirty = false;
     if (state.contextControlsBusy !== state.busy) {
       state.contextControlsBusy = state.busy;
       if (!contextPopover.hidden) renderContextPopover();
@@ -21716,8 +21881,10 @@ ${fullText}`
     //    (#37 — a "send" that lands as Stop kills the running tools).
     //  - busy + empty composer: stop icon, click → cancel grok mid-stream.
     //    The only cancel affordance, mirroring Claude Code's model.
-    sendBtn.classList.remove("stop", "initializing");
+    let stop = false;
+    let initializing = false;
     if (worktreeRequest) {
+      sendBtn.classList.remove("stop", "initializing");
       sendBtn.disabled = true;
       return;
     }
@@ -21742,7 +21909,7 @@ ${fullText}`
     } else if (continuationCarry) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = l10n("Opening the new chat…");
-      sendBtn.classList.add("initializing");
+      initializing = true;
       sendBtn.disabled = true;
     } else if (composerClosed()) {
       sendBtn.innerHTML = ICON.arrowUp;
@@ -21765,12 +21932,12 @@ ${fullText}`
       sendBtn.innerHTML = ICON.spinner;
       const name = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek" }[state.startupStatus.provider] || "Grok";
       sendBtn.title = name + (state.startupStatus.stage === "updating" ? " is updating" : " is still starting");
-      sendBtn.classList.add("initializing");
+      initializing = true;
       sendBtn.disabled = true;
     } else if (pendingTextPastes.size) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = "Attaching pasted text…";
-      sendBtn.classList.add("initializing");
+      initializing = true;
       sendBtn.disabled = true;
     } else if (!state.busy) {
       sendBtn.innerHTML = ICON.arrowUp;
@@ -21783,7 +21950,7 @@ ${fullText}`
     } else if (state.busyLocked) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = "Initializing…";
-      sendBtn.classList.add("initializing");
+      initializing = true;
       sendBtn.disabled = true;
     } else if (composerHasSendIntent(input.value, state.chips)) {
       sendBtn.innerHTML = ICON.arrowUp;
@@ -21792,11 +21959,13 @@ ${fullText}`
         : l10n("Queue — sends when the agent finishes");
       sendBtn.disabled = false;
     } else {
-      sendBtn.innerHTML = ICON.square;
+      if (!keepStopIcon) sendBtn.innerHTML = ICON.square;
       sendBtn.title = l10n("Stop");
-      sendBtn.classList.add("stop");
+      stop = true;
       sendBtn.disabled = false;
     }
+    sendBtn.classList.toggle("initializing", initializing);
+    sendBtn.classList.toggle("stop", stop);
   }
 
   // Queue whatever is staged for send-at-turn-end. Returns true if something was
@@ -23054,6 +23223,7 @@ ${fullText}`
   }
 
   function renderQueuedBlocks() {
+    if (inAtomicCommit) atomicSendButtonDirty = true;
     let wrap = state.queuedWrapEl;
     // One visual block: the flush is still one combined prompt. Text is joined
     // the way it will send; chips from every contribution are shown on it.
@@ -23177,6 +23347,9 @@ ${fullText}`
     msg.appendChild(bubble);
     wrap.appendChild(msg);
     appendTranscriptChild(wrap); // (re)pin to the end of the conversation
+    if (inAtomicCommit) {
+      for (const old of messagesEl.querySelectorAll('.queued-msgs[data-pending-clear="1"]')) old.remove();
+    }
     scrollToBottom();
   }
 
@@ -23586,7 +23759,7 @@ ${fullText}`
       const box = scroller.getBoundingClientRect();
       const centred = (scroller.clientHeight - rect.height) / 2;
       const delta = (rect.top - box.top) - centred;
-      if (delta) scroller.scrollTop += delta;
+      if (delta) writeTranscriptScrollTop(scroller.scrollTop + delta);
       return;
     }
     // No usable Range geometry (jsdom, or a detached node): the block is still
@@ -23999,6 +24172,23 @@ ${fullText}`
     expandAll: () => expandHistoryAll(),
   };
 
+  window.__grokRestoreCommit = (frames, opts) => {
+    inAtomicCommit = true;
+    deferPendingClearSweep += 1;
+    atomicSendButtonDirty = false;
+    try {
+      for (const frame of frames || []) handleHostMessage(frame);
+    } finally {
+      deferPendingClearSweep -= 1;
+      inAtomicCommit = false;
+      if (!pendingTranscriptClear) finishTranscriptSwap();
+      else if (!opts?.keepIdentityRestoring && !identityRestoring()) flushPendingTranscriptClear();
+      updateSendButton();
+      if (opts?.applyScroll !== false) applyRestoreScroll();
+      onFindTranscriptSettled();
+    }
+  };
+
   window.__grokFind = {
     open: openFind,
     close: closeFind,
@@ -24098,7 +24288,7 @@ ${fullText}`
       case "desktopChatScroll":
         if (desktopConversations?.open && msg.sessionId === composerSessionId && msg.top !== null) {
           state.stickToBottom = false;
-          messagesEl.scrollTop = msg.top;
+          writeTranscriptScrollTop(msg.top);
         }
         break;
       case "desktopMainDraftScope":
@@ -25139,9 +25329,11 @@ ${fullText}`
         pendingSessionChromeReset = false;
         if (prev && !sameId) {
           focusComposerIfAllowed();
-          setStickToBottom(true);
-          updateScrollBtn();
-          scrollToBottom();
+          if (restoreScroll.kind === "none") {
+            setStickToBottom(true);
+            updateScrollBtn();
+            scrollToBottom();
+          }
         }
         break;
       }
@@ -25585,8 +25777,13 @@ ${fullText}`
           // flush pin in resetSessionChrome; a swap pins when sessionName
           // names a different id. Skip while the wrapper is restoring
           // identity — that class means a place is already owned.
-          if (!identityRestoring()) scrollToBottom();
-          onFindTranscriptSettled();
+          if (!inAtomicCommit) {
+            if (!identityRestoring()) {
+              if (restoreScroll.kind !== "none") applyRestoreScroll();
+              else scrollToBottom();
+            }
+            onFindTranscriptSettled();
+          }
         }
         break;
       case "historyBatch":
