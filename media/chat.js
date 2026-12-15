@@ -13240,7 +13240,7 @@
       wrap.remove();
     }
     state.sendQueue = [];
-    state.editingQueueId = undefined;
+    state.queueId = undefined;
     state.queuedWrapEl = null;
     state.queuedSubmissionPending = false;
     state.queuedSubmissionRejected = false;
@@ -22453,19 +22453,10 @@ ${fullText}`
       // Typed text signals send-intent — queue it; text present never cancels.
       if (queueFromComposer()) return;
       if (state.busyLocked) return; // locked startup window has no cancel
-      // Empty composer + the square Stop icon: the one explicit cancel
-      // affordance. Stopping means "halt" — queued messages must not auto-fire
-      // into the cancelled turn's wake, so hand them back to the composer for
-      // the user to edit or re-send. clearQueuedSends precedes the cancel on
-      // the same channel, so the host empties its queue before the turn
-      // settles. We do NOT clear state.busy here — that happens when the
-      // cancelled turn actually ends (agentEnd / agentError), so the button
-      // stays as "Stop" until the CLI confirms.
-      if (state.sendQueue.length && state.editingQueueId) {
-        // The outstanding Edit may already have returned the text. Repeating
-        // the same guarded clear can succeed only once, even across Stop.
-        vscode.postMessage({ type: "clearQueuedSends", restore: true, queueId: state.editingQueueId });
-      } else if (state.sendQueue.length) {
+      // Stop takes the host's current queue, even if an Edit or append is
+      // still crossing the wire. Only legacy hosts need a local copy and
+      // a separate clear. Stay busy until the agent confirms cancellation.
+      if (state.sendQueue.length && !state.queueId) {
         input.value = queuedSendsText(state.sendQueue);
         state.sendQueue = [];
         state.queuedSubmissionPending = false;
@@ -23564,7 +23555,6 @@ ${fullText}`
       if (editing && queueId) {
         // Leave the host's queue visible and retryable if the link drops.
         // Only a matching snapshot can be taken, even on a repeated tap.
-        state.editingQueueId = queueId;
         vscode.postMessage({ type: "clearQueuedSends", queueId, restore: true });
         return;
       }
@@ -26666,7 +26656,6 @@ ${fullText}`
         // re-focus like everything else, so queued blocks survive session swaps.
         // Prefer additive `queued` (text + chips); `items` is the text-only fallback.
         if (msg.refusedClearId && queueUndo?.id === msg.refusedClearId) dismissQueueUndo();
-        if (state.editingQueueId !== msg.queueId || msg.refusedClearId === msg.queueId) state.editingQueueId = undefined;
         state.queueId = msg.queueId;
         state.sendQueue = normalizeQueuedSends(msg);
         const remaining = state.sendQueue.slice();

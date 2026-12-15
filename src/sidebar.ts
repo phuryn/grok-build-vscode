@@ -5276,11 +5276,11 @@ export class GrokSidebar {
       const leaving = client.currentModelId;
       const pending = session.nextEffort;
       const leavingLevel = pending && effortTargetMatches(session, pending) ? pending.level : client.currentReasoningEffort;
+      // modelChanged retires the choice when we actually leave its model.
       if (pending) {
         await (pending.applying ?? pending.saved);
         if (client !== session.client || id !== session.activeSessionId || turnIsInFlight(session)
           || (session.nextEffort && session.nextEffort !== pending)) return;
-        session.nextEffort = undefined;
       }
       await client.setModel(modelId, this.rememberedEffortForModel(provider, modelId));
       if (!session.fromRoutine) {
@@ -7028,6 +7028,17 @@ Only continue if you trust this code.`,
 
   private emitQueuedSends(session: Session): void {
     this.emit(session, queuedSendsMessage(session.queuedSends));
+  }
+
+  private clearQueuedSends(session: Session, restoreChips: boolean): void {
+    session.queuedSendDispatch = undefined;
+    session.queuedSendCommit = undefined;
+    if (restoreChips) session.chips = restoreQueuedChips(session.chips, session.queuedSends);
+    session.queuedSends = [];
+    session.queuedSendRequiresRelay = false;
+    if (session === this.focused) this.refreshImplicitChip(true);
+    else this.postChips(session);
+    this.emitQueuedSends(session);
   }
 
   private async maybeFlushQueuedSends(session: Session): Promise<void> {
@@ -15973,6 +15984,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "cancel": {
         const cancelled = session.turnToken;
         if (cancelled) cancelled.stopRequested = true;
+        // Stop covers everything still queued at this instant. Edit and
+        // legacy clients may already have taken some or all of it. Invalidate
+        // any pending flush before cancel can settle the turn.
+        if (session.queuedSends.length) {
+          const text = queuedSendsText(session.queuedSends);
+          this.clearQueuedSends(session, true);
+          if (text.trim()) this.restoreComposerFor(session, requester, text, undefined, false, tab);
+        }
         this.clearPendingHumanRequests(session);
         await session.client?.cancel("user Stop click");
         if (cancelled) this.armCancelRecovery(session, cancelled);
@@ -16214,10 +16233,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "clearQueuedSends": {
-        // Posted by the webview's Stop/Edit/Remove flows. Stop and Edit set
-        // `restore: true` so queued chips return to the composer; Remove omits
-        // it and discards them. A halt must not auto-fire queued sends into
-        // the cancelled turn's wake — this runs BEFORE cancel on that path.
+        // Edit and Remove target the displayed snapshot. Older clients also
+        // clear before Stop, having already copied the text themselves.
         const s = session;
         // A targeted Edit needs a conversation to receive (or park) the draft.
         // During startup leave it in the queue, where it is still recoverable.
@@ -16236,21 +16253,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
               if (s.removedQueue?.id === id) s.removedQueue = undefined;
             }, 6000).unref();
           }
-          s.queuedSendDispatch = undefined;
-          s.queuedSendCommit = undefined;
           const items = s.queuedSends;
-          s.queuedSends = [];
-          s.queuedSendRequiresRelay = false;
-          if (msg.restore) {
-            s.chips = restoreQueuedChips(s.chips, items);
-            if (msg.queueId) {
-              const text = queuedSendsText(items);
-              this.restoreComposerFor(s, requester, text.trim() ? text : "", undefined, false, tab, true);
-            }
+          this.clearQueuedSends(s, !!msg.restore);
+          if (msg.restore && msg.queueId) {
+            const text = queuedSendsText(items);
+            this.restoreComposerFor(s, requester, text.trim() ? text : "", undefined, false, tab, true);
           }
-          if (s === this.focused) this.refreshImplicitChip(true);
-          else this.postChips(s);
-          this.emitQueuedSends(s);
         }
         break;
       }
@@ -16483,7 +16491,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // the target offers it, so the level must be re-stated to settle a
         // disagreement between the two.
         //
-        // Comparing the session id is the whole guard, and it is load-bearing:
+        // Check the actual model too: a refused or superseded switch can
+        // return without changing the session id. Keep the restart guard:
         // `startSession` clears `hasHistory`, so a Summarize & Restart leaves
         // a session that HOLDS the summary looking empty. Running the effort
         // path over that read it as empty, deleted it on disk, and restarted
@@ -16493,10 +16502,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // Everything stays inside trackPickerChange: it must set `pickerChange`
         // before this handler yields, or a `send` posted behind it sees none.
         await this.trackPickerChange((async () => {
-          const before = session.activeSessionId;
+          const { activeSessionId: before, client } = session;
           if (typeof effort === "string") await this.rememberProviderEffort(provider, effort, msg.modelId || undefined);
           await this.switchModel(msg.modelId, session, requester, provider);
-          if (!continuing && typeof effort === "string" && session.activeSessionId === before) {
+          if (!continuing && typeof effort === "string" && session.activeSessionId === before
+            && session.client === client && session.provider === provider && client?.currentModelId === msg.modelId) {
             await this.applyEffort(effort, session, origin, clientId, requester);
           }
         })(), tab ? session : undefined);

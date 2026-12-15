@@ -87,6 +87,67 @@ it("keeps the queued effort if a model switch cannot run during the turn", async
   h.uninterrupted();
 });
 
+it("keeps the active model's deferred effort when the requested model fails", async () => {
+  const h = effortHost();
+  await h.receive({ type: "setEffort", level: "low" });
+  h.finish();
+  vi.spyOn(h.client, "setModel").mockRejectedValueOnce(new Error("model unavailable"));
+  await h.sidebar.onMessage({ type: "setModel", provider: "codex", modelId: "another", effort: "high" }, "local");
+  expect(h.client.setModel).toHaveBeenCalledOnce();
+  expect(h.request).not.toHaveBeenCalled();
+  expect(rememberedModelEffort(h.values[MODEL_EFFORT_PREFS_KEY], "codex", h.modelId)).toBe("low");
+  await h.receive({ type: "send", text: "next" });
+  expect(h.prompts).toEqual(["low"]);
+  h.uninterrupted();
+});
+
+it("keeps a queued turn's effort when the next prompt wins a model switch", async () => {
+  const h = effortHost();
+  await h.sidebar.onMessage({ type: "queueSend", text: "next" }, "local");
+  await h.receive({ type: "setEffort", level: "low" });
+  h.finish();
+  let release!: () => void;
+  const applying = new Promise<void>(resolve => { release = resolve; });
+  const request = h.request.getMockImplementation()!;
+  h.request.mockImplementationOnce(async (method, params) => {
+    await applying;
+    return request(method, params);
+  });
+  const drain = h.sidebar.maybeFlushQueuedSends(h.session);
+  await vi.waitFor(() => expect(h.request).toHaveBeenCalledOnce());
+  const switching = vi.spyOn(h.sidebar, "switchModel");
+  const change = h.sidebar.onMessage({ type: "setModel", provider: "codex", modelId: "another", effort: "high" }, "local");
+  await vi.waitFor(() => expect(switching).toHaveBeenCalledOnce());
+  release();
+  await Promise.all([change, drain]);
+  expect(h.client.currentModelId).toBe(h.modelId);
+  expect(h.prompts).toEqual(["low"]);
+  expect(h.session.nextEffort).toBeUndefined();
+  expect(rememberedModelEffort(h.values[MODEL_EFFORT_PREFS_KEY], "codex", h.modelId)).toBe("low");
+  h.uninterrupted();
+});
+
+it("does not overwrite a newer choice when a model switch aborts during a save", async () => {
+  const h = effortHost();
+  await h.receive({ type: "setEffort", level: "low" });
+  h.finish();
+  let release!: () => void;
+  h.session.nextEffort!.saved = new Promise<void>(resolve => { release = resolve; });
+  const switching = vi.spyOn(h.sidebar, "switchModel");
+  const change = h.sidebar.onMessage({ type: "setModel", provider: "codex", modelId: "another", effort: "low" }, "local");
+  await vi.waitFor(() => expect(switching).toHaveBeenCalledOnce());
+  await h.receive({ type: "setEffort", level: "high",
+    nextTurn: { provider: "codex", modelId: h.modelId, sessionId: h.sessionId } });
+  release();
+  await change;
+  expect(h.request).not.toHaveBeenCalled();
+  expect(rememberedModelEffort(h.values[MODEL_EFFORT_PREFS_KEY], "codex", h.modelId)).toBe("high");
+  await h.receive({ type: "send", text: "next" });
+  expect(h.prompts).toEqual(["high"]);
+  expect(h.events).toEqual(["after:high", "prompt"]);
+  h.uninterrupted();
+});
+
 it("keeps a late busy choice saved when the adapter refuses, without a restart", async () => {
   const h = effortHost();
   const nextTurn = { provider: "codex", sessionId: h.sessionId, modelId: h.modelId };

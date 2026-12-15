@@ -229,6 +229,48 @@ it("leaves Edit queued until the host can address the draft to its conversation"
   expect(h.remote).toContainEqual(expect.objectContaining({ type: "restoreComposer", sessionId: h.sessionId, text: "keep me" }));
 });
 
+it.each(["before", "after"])("Stop recovers an append %s Edit without waiting for a phone snapshot", async when => {
+  const { v, post, input } = surface("phone");
+  const h = effortHost();
+  const drain = () => { for (const msg of h.remote.splice(0)) post(msg); };
+  h.sidebar.refreshImplicitChip = () => h.sidebar.postChips(h.session);
+  h.sidebar.armCancelRecovery = vi.fn();
+  post({ type: "session", provider: "codex", sessionId: h.sessionId, models: [] });
+  post({ type: "sessionName", sessionId: h.sessionId, name: "Current", cwd: "/demo" });
+  post({ type: "setBusy", value: true, locked: false });
+  const photo = makeImageChip("/demo/photo.png", 1, "image/png");
+  h.session.chips = [photo];
+  await h.receive({ type: "queueSend", text: "first", chips: [photo] });
+  drain();
+  v.posted.length = 0;
+  // Hold replies until after Stop. The desk can append before Edit reaches
+  // the host, or the phone can queue another thought before Edit returns.
+  tap(v, v.doc.querySelector(".queued-text")!);
+  const button = v.doc.getElementById("send-btn")!;
+  if (when === "before") await h.sidebar.onMessage({ type: "queueSend", text: "second" }, "local");
+  else {
+    input.value = "second";
+    button.click();
+    expect(input.value).toBe("");
+  }
+  button.click();
+  for (const msg of v.posted.filter(m => ["clearQueuedSends", "queueSend", "cancel"].includes(m.type))) {
+    await h.receive(msg);
+  }
+  expect(h.client.cancel).toHaveBeenCalledOnce();
+  expect(h.session.queuedSends).toEqual([]);
+  expect(h.session.queuedSendRequiresRelay).toBe(false);
+  h.finish();
+  await h.sidebar.maybeFlushQueuedSends(h.session);
+  expect(h.remote.some(m => m.type === "submitQueuedSend")).toBe(false);
+  expect(h.prompts).toEqual([]);
+  drain();
+  expect(input.value).toBe("first\n\nsecond");
+  expect(v.doc.querySelectorAll("#attachments .attachment")).toHaveLength(1);
+  expect(h.session.chips).toEqual([photo]);
+  expect([...h.local, ...h.editor].some(m => m.type === "restoreComposer")).toBe(false);
+});
+
 it("does not copy a pending Edit a second time on Stop", () => {
   const { v, post, input } = surface("phone");
   post({ type: "queuedSends", items: ["one"], queueId: "snapshot" });
