@@ -19903,11 +19903,25 @@ ${fullText}`
       if (state.stickToBottom && !identityRestoring()) scrollToBottom();
       return { applied: false, reason: "none" };
     }
+    const liveCount = liveTranscriptQueryAll(".msg").length;
+    if (liveCount === 0 && (pendingTranscriptClear || identityRestoreHeld) &&
+        (identityRestoring() || state.replaying || inAtomicCommit)) {
+      return { applied: false, reason: "held" };
+    }
     const welcomeEl = $("welcome");
-    const isEmptyTranscript = liveTranscriptQueryAll(".msg").length === 0 &&
-      (pendingTranscriptClear || (welcomeEl && !welcomeEl.hidden));
+    const isEmptyTranscript = liveCount === 0 && (
+      pendingTranscriptClear ||
+      (welcomeEl && !welcomeEl.hidden) ||
+      (identityRestoreHeld && !identityRestoring() && !firstLiveTranscriptChild())
+    );
     if (isEmptyTranscript) {
-      if (pendingTranscriptClear && !identityRestoring()) flushPendingTranscriptClear();
+      if (!identityRestoring() && !state.replaying && !inAtomicCommit) {
+        if (!pendingTranscriptClear && identityRestoreHeld) {
+          pendingTranscriptClear = true;
+          if (pendingWelcomeReveal == null) pendingWelcomeReveal = welcomeRevealKind();
+        }
+        if (pendingTranscriptClear) flushPendingTranscriptClear();
+      }
       setPromptNavPin(null);
       setStickToBottom(true);
       updateScrollBtn();
@@ -20051,50 +20065,67 @@ ${fullText}`
   messagesEl.addEventListener("wheel", noteUserScrollIntent, { passive: true });
   // Taps can dismiss the keyboard and resize the scrollport without scrolling.
   const TOUCH_SCROLL_SLOP_PX = 8;
-  let touchId = null;
-  let touchStartY = NaN;
-  let touchTracking = false;
-  let touchScrolled = false;
-  function findTouch(list, id) {
-    if (!list || !list.length) return null;
-    if (id == null) return list[0];
-    for (let i = 0; i < list.length; i += 1) {
-      if (list[i]?.identifier === id) return list[i];
+  const trackedTouches = new Map();
+  function pruneTrackedTouches(liveList) {
+    if (!liveList) return;
+    const liveIds = new Set();
+    for (let i = 0; i < liveList.length; i += 1) {
+      const id = liveList[i]?.identifier;
+      if (id != null) liveIds.add(id);
     }
-    return null;
+    for (const key of trackedTouches.keys()) {
+      if (key != null && !liveIds.has(key)) trackedTouches.delete(key);
+    }
   }
   messagesEl.addEventListener("touchstart", (e) => {
-    if (touchTracking) return;
-    const t = e.changedTouches?.[0] || e.targetTouches?.[0] || e.touches?.[0];
-    if (!t) return;
-    touchId = t.identifier ?? null;
-    touchStartY = t.clientY ?? NaN;
-    touchTracking = true;
-    touchScrolled = false;
+    pruneTrackedTouches(e.touches);
+    const started = e.changedTouches || e.targetTouches || e.touches;
+    if (!started || !started.length) return;
+    for (let i = 0; i < started.length; i += 1) {
+      const t = started[i];
+      if (!t) continue;
+      trackedTouches.set(t.identifier ?? null, { startY: t.clientY ?? NaN, scrolled: false });
+    }
   }, { passive: true });
   messagesEl.addEventListener("touchmove", (e) => {
-    if (!touchTracking) return;
-    const t = findTouch(e.changedTouches, touchId) || findTouch(e.targetTouches, touchId) || findTouch(e.touches, touchId);
-    if (!t) return;
-    if (touchScrolled) {
-      noteUserScrollIntent();
-      return;
-    }
-    const y = t.clientY;
-    if (Number.isFinite(y) && Math.abs(y - touchStartY) >= TOUCH_SCROLL_SLOP_PX) {
-      touchScrolled = true;
-      noteUserScrollIntent();
+    if (!trackedTouches.size) return;
+    pruneTrackedTouches(e.touches);
+    const moved = e.changedTouches || e.touches;
+    if (!moved || !moved.length) return;
+    for (let i = 0; i < moved.length; i += 1) {
+      const t = moved[i];
+      if (!t) continue;
+      const entry = trackedTouches.get(t.identifier ?? null);
+      if (!entry) continue;
+      if (entry.scrolled) {
+        noteUserScrollIntent();
+        continue;
+      }
+      const y = t.clientY;
+      if (Number.isFinite(y) && Math.abs(y - entry.startY) >= TOUCH_SCROLL_SLOP_PX) {
+        entry.scrolled = true;
+        noteUserScrollIntent();
+      }
     }
   }, { passive: true });
   function endTouchScroll(e) {
-    if (!touchTracking) return;
-    const remaining = e?.targetTouches || e?.touches;
-    const ended = touchId != null && !!findTouch(e?.changedTouches, touchId);
-    if (e?.type === "touchend" && !ended && remaining && remaining.length > 0) return;
-    if (touchScrolled) noteUserScrollIntent();
-    touchId = null;
-    touchTracking = false;
-    touchScrolled = false;
+    if (!trackedTouches.size) return;
+    const ended = e?.changedTouches;
+    if (ended && ended.length) {
+      for (let i = 0; i < ended.length; i += 1) {
+        const key = ended[i]?.identifier ?? null;
+        const entry = trackedTouches.get(key);
+        if (!entry) continue;
+        if (entry.scrolled) noteUserScrollIntent();
+        trackedTouches.delete(key);
+      }
+    } else if (!e?.touches?.length) {
+      for (const entry of trackedTouches.values()) {
+        if (entry.scrolled) noteUserScrollIntent();
+      }
+      trackedTouches.clear();
+    }
+    pruneTrackedTouches(e?.touches);
   }
   messagesEl.addEventListener("touchend", endTouchScroll, { passive: true });
   messagesEl.addEventListener("touchcancel", endTouchScroll, { passive: true });

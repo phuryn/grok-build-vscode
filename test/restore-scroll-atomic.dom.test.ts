@@ -477,6 +477,64 @@ describe("atomic snapshot", () => {
       changedTouches: [scrollThumbDragged],
     }));
   });
+
+  it("recovers touch tracking after a detached streaming node drops touchend and across two-finger #messages interactions", () => {
+    const { window, messages, scroll, move } = boot(10);
+    const makeTouch = (type: string, opts: { touches: unknown[]; targetTouches: unknown[]; changedTouches: unknown[] }) => {
+      const ev = new window.Event(type, { bubbles: true });
+      Object.assign(ev, opts);
+      return ev;
+    };
+    // Finger 0 touches a node that detaches (no touchend ever reaches #messages).
+    messages.dispatchEvent(makeTouch("touchstart", {
+      touches: [{ identifier: 0, clientY: 500 }],
+      targetTouches: [{ identifier: 0, clientY: 500 }],
+      changedTouches: [{ identifier: 0, clientY: 500 }],
+    }));
+    // Android reuses identifier 0 at a new Y for a stationary tap — must overwrite startY, never falsely unpin.
+    messages.dispatchEvent(makeTouch("touchstart", {
+      touches: [{ identifier: 0, clientY: 200 }],
+      targetTouches: [{ identifier: 0, clientY: 200 }],
+      changedTouches: [{ identifier: 0, clientY: 200 }],
+    }));
+    messages.dispatchEvent(makeTouch("touchmove", {
+      touches: [{ identifier: 0, clientY: 201 }],
+      targetTouches: [{ identifier: 0, clientY: 201 }],
+      changedTouches: [{ identifier: 0, clientY: 201 }],
+    }));
+    move(400);
+    expect(scroll.isPinned()).toBe(true);
+    // Finger 1 starts on another bubble while finger 0 stays resting, then drags >= 8px -> unpins.
+    messages.dispatchEvent(makeTouch("touchstart", {
+      touches: [{ identifier: 0, clientY: 201 }, { identifier: 1, clientY: 400 }],
+      targetTouches: [{ identifier: 1, clientY: 400 }],
+      changedTouches: [{ identifier: 1, clientY: 400 }],
+    }));
+    messages.dispatchEvent(makeTouch("touchmove", {
+      touches: [{ identifier: 0, clientY: 201 }, { identifier: 1, clientY: 360 }],
+      targetTouches: [{ identifier: 1, clientY: 360 }],
+      changedTouches: [{ identifier: 1, clientY: 360 }],
+    }));
+    move(600);
+    expect(scroll.isPinned()).toBe(false);
+  });
+
+  it("holds restoreScroll instead of clearing it when apply() runs during a held empty clear, and flushes cold-load empty welcome synchronously", () => {
+    const { doc, messages, scroll, commit, wheel } = boot(6);
+    wheel(200);
+    scroll.capture();
+    doc.body.classList.add("identity-restoring");
+    commit(snapshot(0), { applyScroll: false, keepIdentityRestoring: true });
+    // Still veiled/held: apply() must preserve the saved anchor instead of re-pinning and clearing.
+    expect(scroll.apply()).toEqual({ applied: false, reason: "held" });
+    expect(scroll.get().kind).toBe("anchor");
+    expect(scroll.isPinned()).toBe(false);
+    // Once identity-restoring lifts, apply() flushes and re-pins synchronously.
+    doc.body.classList.remove("identity-restoring");
+    expect(scroll.apply()).toEqual({ applied: false, reason: "empty" });
+    expect(doc.getElementById("welcome")!.hidden).toBe(false);
+    expect(messages.classList.contains("stick-to-bottom")).toBe(true);
+  });
 });
 
 it.each([true, false])("selects a single resume owner with shell ownership %s", (owned) => {
