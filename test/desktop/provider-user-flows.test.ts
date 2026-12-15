@@ -504,7 +504,6 @@ describe("3. Codex-only fresh install in real Electron", () => {
     expect(await models.locator(".model-picker-name").allInnerTexts()).toEqual(["GPT 5.6 Sol", "GPT 5.6 Terra"]);
     await page.keyboard.press("Escape");
     expect(await page.locator("#gear-popover").isVisible()).toBe(false);
-    expect(await page.locator("#projects-rail .rail-session .provider-glyph:visible").count()).toBe(0);
 
     await page.locator("#mode-btn").click();
     expect(await page.locator("#mode-popover .mode-item-label").allInnerTexts())
@@ -516,6 +515,9 @@ describe("3. Codex-only fresh install in real Electron", () => {
     expect(warmNew).toBeTruthy();
     expect(events.some((event) => event.type === "session/delete" && event.sessionId === warmNew.sessionId)).toBe(true);
     await openHistory(page);
+    // Recent always shows provider marks. The single-provider history list uses dots.
+    expect(await page.locator("#history-popover .history-row .provider-glyph").count()).toBe(0);
+    expect(await page.locator("#history-popover .history-row [data-session-dot]").count()).toBeGreaterThan(0);
     await waitCount(page, page.locator(`[data-session-dot="${warmNew.sessionId}"]`), 0);
     await page.keyboard.press("Escape");
 
