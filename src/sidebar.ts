@@ -4568,7 +4568,6 @@ export class GrokSidebar {
     // the project of the chat that just closed.
     void this.localWorkspaceSwitchQueue.run(() => this.followSessionWorkspace(session))
       .catch(error => this.host.appendLine(`[desk-pane] follow promoted project: ${String(error)}`));
-    this.postLocal({ type: "setBusy", ...rehydrateBusyChrome(session) });
     if (draft) this.restoreComposerFor(session, undefined, draft.text, draft.chips, true);
     this.writeDesktopMainDraft(session, draft);
     this.postDesktopMainDraftScope();
@@ -4576,8 +4575,10 @@ export class GrokSidebar {
     for (const pending of this.pendingConfirms?.values() ?? []) {
       if (pending.session === session) this.postLocal(pending.request);
     }
-    if (tab.restoreError) this.postLocal({ type: "error", text: tab.restoreError });
-    else if (tab.restoring) {
+    if (tab.restoreError) {
+      this.postLocal({ type: "setBusy", value: false });
+      this.postLocal({ type: "error", text: tab.restoreError });
+    } else if (tab.restoring) {
       this.postLocal({ type: "setBusy", value: true, locked: true });
       void this.startRestoredEditor(tab);
     }
@@ -4998,13 +4999,13 @@ export class GrokSidebar {
     for (const pending of this.pendingConfirms?.values() ?? []) {
       if (pending.session === session) send(pending.request);
     }
-    const busy = tab.restoreError ? { value: false } : tab.restoring ? { value: true, locked: true } : rehydrateBusyChrome(session);
-    send({ type: "setBusy", ...busy });
     // Seed a fresh renderer or a different conversation. A rebind of the
     // same conversation already has its draft on screen.
     const draft = switchDraft === false ? undefined : this.editorDrafts.get(session);
     if (draft) this.restoreComposerFor(session, undefined, draft.text, draft.chips, true, tab);
     this.postSessionName(session);
+    const busy = tab.restoreError ? { value: false } : tab.restoring ? { value: true, locked: true } : rehydrateBusyChrome(session);
+    send({ type: "setBusy", ...busy });
     void webview.postMessage({ type: "editorChatBound", binding: tab.binding });
     this.restorePersistedDraft(session, tab);
     if (tab.restoreError) send({ type: "error", text: tab.restoreError });
@@ -7240,9 +7241,11 @@ Only continue if you trust this code.`,
       }, images.length ? content : undefined);
       if (r === "unsupported") {
         // Unsupported backend: latch the button off and hand the item to the queue,
-        // which is exactly the behavior Steer was offering to skip.
-        this.emit(session, { type: "steerUnavailable" });
-        this.emit(session, sessionSteeringStateMessage(session));
+        // which is exactly the behavior Steer was offering to skip. Guard on
+        // steering.supported so a content-only refusal never buffers steerUnavailable.
+        const steering = sessionSteeringStateMessage(session);
+        if (!steering.supported) this.emit(session, { type: "steerUnavailable" });
+        this.emit(session, steering);
         if (session.provider !== "muse") this.emit(session, { type: "agentReset" });
         putBackOnQueue();
         if (session.provider === "muse") {

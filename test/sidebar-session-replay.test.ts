@@ -112,7 +112,21 @@ describe("live state after replay without a buffered handshake", () => {
   ] as const)("respects editor restore state %j", (flags, expected) => {
     const { sidebar, tab, editor } = setup();
     sidebar.replayEditorChat({ ...tab, ...flags });
-    checkReplay(editor, [], expected);
+    checkReplay(editor, ["sessionName"], expected);
+  });
+
+  it("leaves a clientless non-priming session unlocked across remote and local replay paths", () => {
+    const { sidebar, session, local, remote } = setup();
+    session.client = undefined;
+    session.priming = false;
+    session.status = "idle";
+    const snap: HostMsg[] = sidebar.buildRemoteSnapshot("viewer");
+    expect(snap.filter(m => m.type === "setBusy")).toEqual([{ type: "setBusy", value: false, locked: false }]);
+    sidebar.focusRemoteSession("viewer", session);
+    expect(remote.filter(m => m.type === "setBusy")).toEqual([{ type: "setBusy", value: false, locked: false }]);
+    sidebar.focused = new Session();
+    sidebar.focusSession(session, true);
+    expect(local.filter(m => m.type === "setBusy")).toEqual([{ type: "setBusy", value: false, locked: false }]);
   });
 
   it("delivers live steering to all surfaces without adding it to history", () => {

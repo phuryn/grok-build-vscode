@@ -53,12 +53,14 @@ describe("sessionUiSnapshot", () => {
     });
   });
 
-  it("restores Antigravity's current commands, including the marked /compact, without a steering owner", () => {
+  it("restores Antigravity's current commands, including the marked /compact, with steeringOwner when queue-owning", () => {
     const session = new Session();
     session.provider = "agy";
     const commands = [{ name: "compact", _meta: { "afk/compact": true } }, { name: "memory" }];
-    session.client = { availableCommands: commands, supportsInterject: () => true } as any;
-    expect(sessionUiSnapshot(session, "agent")).toContainEqual({ type: "commandsUpdate", commands });
+    session.client = { availableCommands: commands, supportsInterject: () => true, ownsSteeringQueue: true } as any;
+    expect(sessionUiSnapshot(session, "agent")).toContainEqual({
+      type: "commandsUpdate", commands, steeringOwner: "agy",
+    });
   });
 
   it("sends no command list for agents whose list replays from the buffer", () => {

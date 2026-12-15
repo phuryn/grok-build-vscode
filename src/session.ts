@@ -672,7 +672,7 @@ export function decideSessionStart(
  * yet) so a rehydrate cannot unlock the composer into a work-losing send.
  */
 export function rehydrateBusyChrome(session: Session): { value: boolean; locked: boolean } {
-  if (!sessionReadyForPrompt(session)) {
+  if (session.priming || (!!session.client && !session.client.sessionId)) {
     return { value: true, locked: true };
   }
   const busy =

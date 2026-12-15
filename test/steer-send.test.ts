@@ -198,6 +198,28 @@ describe("steerSend carries attachments", () => {
     },
   );
 
+  it("does not emit steerUnavailable when image steering is refused on a text-steerable backend", async () => {
+    const sidebar = makeSidebar();
+    const { session, client, request } = attachBackend(sidebar, grokBackend, true, false);
+    const chip = makeImageChip(stagingPng(), 1, "image/png");
+    session.queuedSends = enqueueQueuedSend([], "keep text and pixels", [chip]);
+    await sidebar.steerSend("keep text and pixels", session, undefined, [chip], true);
+    expect(request).not.toHaveBeenCalled();
+    expect(session.queuedSends).toEqual([{ text: "keep text and pixels", chips: [expect.objectContaining({ id: chip.id })] }]);
+    expect(sidebar.posted.some((m: HostMsg) => m.type === "steerUnavailable")).toBe(false);
+
+    // Even if interject() itself returns "unsupported" while supportsInterject() stays true,
+    // steerUnavailable must not be emitted alongside steeringState { supported: true }.
+    sidebar.posted.length = 0;
+    vi.spyOn(client, "honorsInterjectContent").mockReturnValueOnce(true).mockReturnValue(false);
+    await sidebar.steerSend("keep text and pixels", session, undefined, [chip], true);
+    expect(sidebar.posted.some((m: HostMsg) => m.type === "steerUnavailable")).toBe(false);
+    expect(sidebar.posted).toContainEqual({
+      type: "steeringState", provider: "grok", sessionId: "s1",
+      supported: true, ownsQueue: false, acceptsContent: false,
+    });
+  });
+
   it.each([new CodexBackend(), new ClaudeBackend()])("queues text on an advertised capability gap (%s)", async (backend) => {
     const sidebar = makeSidebar();
     const { session, request } = attachBackend(sidebar, backend, false);

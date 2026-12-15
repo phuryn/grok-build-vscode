@@ -24971,6 +24971,7 @@ ${fullText}`
         state.steeringProvider = msg.info.provider || "grok";
         state.steerSupported = msg.info.steeringSupported === true;
         state.steeringOwnsQueue = msg.info.init?.steeringOwnsQueue === true;
+        state.steerAcceptsContent = false;
         renderQueuedBlocks();
         // The ACP handshake is done, but session/new or session/load may still be
         // running. Keep showing Starting until the startup lock clears.

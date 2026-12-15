@@ -281,4 +281,16 @@ describe("rehydrate during priming does not lose a prompt", () => {
     session.status = "working";
     expect(rehydrateBusyChrome(session)).toEqual({ value: true, locked: false });
   });
+
+  it("does not lock a clientless non-priming session (reaped, unstarted, or exited)", () => {
+    const session = new Session();
+    session.priming = false;
+    session.client = undefined;
+    session.status = "idle";
+    expect(rehydrateBusyChrome(session)).toEqual({ value: false, locked: false });
+
+    // Priming with no client yet STILL locks while spawn is in flight.
+    session.priming = true;
+    expect(rehydrateBusyChrome(session)).toEqual({ value: true, locked: true });
+  });
 });
