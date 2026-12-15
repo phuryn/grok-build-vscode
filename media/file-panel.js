@@ -2216,7 +2216,7 @@
       // bounded without slicing raw inputs at mismatched offsets.
       const diff = compute(before, after);
       const maxRows = 1600;
-      const targetLine = diff.lines.length <= maxRows ? 0 : Math.max(0, (line || 0) - 300);
+      const target = Math.max(0, line || 0);
       let oldNo = 0;
       let newNo = 0;
       const numbered = diff.lines.map(({ type, text }) => ({
@@ -2224,16 +2224,21 @@
         text,
         oldNo: type === "add" ? null : ++oldNo,
         newNo: type === "del" ? null : ++newNo,
-        pos: Math.max(oldNo, newNo),
       }));
       let startIdx = 0;
-      if (targetLine > 0) {
-        startIdx = numbered.findIndex((row) => row.pos > targetLine);
-        if (startIdx < 0) startIdx = Math.max(0, numbered.length - maxRows);
+      if (numbered.length > maxRows && target > 0) {
+        // Locate the target row first, then back up 300 rendered rows so large
+        // preceding replacements or deletions never push `line` past the window.
+        let anchorIdx = numbered.findIndex((row) => row.newNo !== null && row.newNo > target);
+        if (anchorIdx > 0 && numbered[anchorIdx - 1].kind === "del") {
+          let runStart = anchorIdx - 1;
+          while (runStart > 0 && numbered[runStart - 1].kind === "del") runStart--;
+          if (numbered[runStart].oldNo === target + 1) anchorIdx = runStart;
+        }
+        if (anchorIdx < 0) anchorIdx = numbered.findIndex((row) => row.oldNo !== null && row.oldNo > target);
+        startIdx = anchorIdx < 0 ? Math.max(0, numbered.length - maxRows) : Math.max(0, anchorIdx - 300);
       }
-      const rows = numbered
-        .slice(startIdx, startIdx + maxRows)
-        .map(({ kind, text, oldNo: o, newNo: n }) => ({ kind, text, oldNo: o, newNo: n }));
+      const rows = numbered.slice(startIdx, startIdx + maxRows);
       const tab = makeTab(expectedRoot, { relPath: id, kind: "diff" });
       tab.diff = { title, rows };
       if (truncated || startIdx > 0 || startIdx + rows.length < numbered.length || diff.truncated) {

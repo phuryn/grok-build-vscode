@@ -216,8 +216,7 @@ it.each([
 it("reports an oversized differing middle even when the entire snapshot fits in the panel", async () => {
   const h = harness();
   try {
-    // The 1,600-line window fits the default table budget. Lower just the
-    // budget so only diff.truncated can trigger the notice.
+    // Lower the diff budget so only diff.truncated triggers the notice on a small file.
     Object.assign(h.window, { GrokWebviewHelpers: {
       computeLineDiff: (a: string, b: string) => computeLineDiff(a, b, { maxProduct: 100 }),
     } });
@@ -238,37 +237,104 @@ it("reports an oversized differing middle even when the entire snapshot fits in 
   }
 });
 
+it("keeps exact edits in multi-edit and 256 KiB character-truncated snapshots", async () => {
+  const h = harness();
+  try {
+    Object.assign(h.window, { GrokWebviewHelpers: { computeLineDiff } });
+    await settle();
+    // Case 1: two edits 2,090 lines apart in a 2,500-line file.
+    const before = Array.from({ length: 2_500 }, (_, i) => "line " + (i + 1));
+    const after = before.slice();
+    after[9] = "changed 10";
+    after[2_099] = "changed 2100";
+    expect(h.panel.openDiff({
+      id: "/before/multi.ts", title: "Proposed multi.ts", line: 9,
+      before: before.join("\n"), after: after.join("\n"),
+    }, h.scopes.a.id)).toEqual({ ok: true });
+    let region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
+    expect(region.querySelectorAll(".tdl-del")).toHaveLength(1);
+    expect(region.querySelectorAll(".tdl-add")).toHaveLength(1);
+    expect(region.querySelector(".tdl-add .tdl-code")!.textContent).toBe("changed 10");
+
+    // Case 2: 6,500-line 256 KiB character-truncated file with 1-char edit at line 50.
+    const bigBefore = Array.from({ length: 6_500 }, (_, i) => "const v" + (i + 1) + " = " + (i + 1) + ";");
+    const bigAfter = bigBefore.slice();
+    bigAfter[49] = "const v50 = 500;";
+    bigAfter[6_499] = bigBefore[6_499].slice(0, -2);
+    expect(h.panel.openDiff({
+      id: "/before/trunc.ts", title: "Proposed trunc.ts", line: 49, truncated: true,
+      before: bigBefore.join("\n"), after: bigAfter.join("\n"),
+    }, h.scopes.a.id)).toEqual({ ok: true });
+    region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
+    expect(region.querySelectorAll(".tdl-del")).toHaveLength(1);
+    expect(region.querySelectorAll(".tdl-add")).toHaveLength(1);
+    expect(region.querySelector(".tdl-add .tdl-num")!.textContent).toBe("50");
+  } finally {
+    h.panel.destroy();
+    await h.window.happyDOM.close();
+  }
+});
+
+it("keeps target line inside the 1,600-row window after a >1,300-line replacement or deletion", async () => {
+  const h = harness();
+  try {
+    Object.assign(h.window, { GrokWebviewHelpers: { computeLineDiff } });
+    await settle();
+    const oldBlock = Array.from({ length: 1_500 }, (_, i) => "old " + (i + 1));
+    const newBlock = Array.from({ length: 1_500 }, (_, i) => "new " + (i + 1));
+    const tail = Array.from({ length: 500 }, (_, i) => "tail " + (i + 1));
+    // Replacement of 1,500 lines followed by 500 tail lines; target line 1,600 (0-based 1,599 -> tail 100).
+    expect(h.panel.openDiff({
+      id: "/before/replace-anchor.ts", title: "Proposed replace-anchor.ts", line: 1_600,
+      before: [...oldBlock, ...tail].join("\n"), after: [...newBlock, ...tail].join("\n"),
+    }, h.scopes.a.id)).toEqual({ ok: true });
+    let region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
+    const nums = [...region.querySelectorAll(".tdl .tdl-num")].map((n) => Number(n.textContent));
+    expect(nums).toContain(1_601);
+
+    // Pure deletion of 1,500 lines followed by 2,000 tail lines; target new-file line 500 (tail 501).
+    const longTail = Array.from({ length: 2_000 }, (_, i) => "tail " + (i + 1));
+    expect(h.panel.openDiff({
+      id: "/before/delete-anchor.ts", title: "Proposed delete-anchor.ts", line: 500,
+      before: [...oldBlock, ...longTail].join("\n"), after: longTail.join("\n"),
+    }, h.scopes.a.id)).toEqual({ ok: true });
+    region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
+    const delCodes = [...region.querySelectorAll(".tdl .tdl-code")].map((n) => n.textContent);
+    expect(delCodes).toContain("tail 501");
+  } finally {
+    h.panel.destroy();
+    await h.window.happyDOM.close();
+  }
+});
+
 it("windows large >1,600-line insertions and deletions without fabricated tail edits", async () => {
-  for (const mode of ["insert", "delete"] as const) {
+  const prefix = Array.from({ length: 1_000 }, (_, i) => "pre " + (i + 1));
+  const inserted = Array.from({ length: 1_700 }, (_, i) => "ins " + (i + 1));
+  const tail = Array.from({ length: 2_000 }, (_, i) => "tail " + (i + 1));
+  const shorter = [...prefix, ...tail];
+  const longer = [...prefix, ...inserted, ...tail];
+
+  for (const spec of [
+    { mode: "insert", before: shorter, after: longer, line: 2_600, adds: 400, dels: 0, total: 1_600 },
+    { mode: "delete-start", before: longer, after: shorter, line: 1_000, adds: 0, dels: 1_300, total: 1_600 },
+    { mode: "delete-tail", before: longer, after: shorter, line: 2_600, adds: 0, dels: 0, total: 700 },
+  ]) {
     const h = harness();
     try {
       Object.assign(h.window, { GrokWebviewHelpers: { computeLineDiff } });
       await settle();
-      const prefix = Array.from({ length: 1_000 }, (_, i) => "pre " + (i + 1));
-      const inserted = Array.from({ length: 1_700 }, (_, i) => "ins " + (i + 1));
-      const tail = Array.from({ length: 2_000 }, (_, i) => "tail " + (i + 1));
-      const shorter = [...prefix, ...tail];
-      const longer = [...prefix, ...inserted, ...tail];
-      const [before, after] = mode === "insert" ? [shorter, longer] : [longer, shorter];
       const snapshot = {
-        id: `/before/giant-${mode}.md`,
-        title: `Proposed giant-${mode}.md`,
-        line: 2_600,
-        before: before.join("\n"),
-        after: after.join("\n"),
+        id: `/before/giant-${spec.mode}.md`,
+        title: `Proposed giant-${spec.mode}.md`,
+        line: spec.line,
+        before: spec.before.join("\n"),
+        after: spec.after.join("\n"),
       };
       expect(h.panel.openDiff(snapshot, h.scopes.a.id)).toEqual({ ok: true });
       const region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
-      // Window around line 2,600 (target 2,300) contains the final 400 inserted/deleted
-      // lines plus 1,200 unchanged tail context lines — zero fabricated opposite-side edits.
-      if (mode === "insert") {
-        expect(region.querySelectorAll(".tdl-add")).toHaveLength(400);
-        expect(region.querySelectorAll(".tdl-del")).toHaveLength(0);
-      } else {
-        expect(region.querySelectorAll(".tdl-del")).toHaveLength(400);
-        expect(region.querySelectorAll(".tdl-add")).toHaveLength(0);
-      }
-      expect(region.querySelectorAll(".tdl")).toHaveLength(1_600);
+      expect(region.querySelectorAll(".tdl-add")).toHaveLength(spec.adds);
+      expect(region.querySelectorAll(".tdl-del")).toHaveLength(spec.dels);
+      expect(region.querySelectorAll(".tdl")).toHaveLength(spec.total);
       expect(h.document.querySelector(".gfp-notice")!.textContent).toBe("Showing part of this diff.");
     } finally {
       h.panel.destroy();

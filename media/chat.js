@@ -14227,10 +14227,9 @@
     button.setAttribute("aria-expanded", String(expanded));
     button.onclick = () => {
       // Expanding or collapsing a prompt is deliberate reading — clear stickToBottom
-      // so #messages' MutationObserver does not snap the scrollport to the bottom on
-      // the next frame (repinIfAtBottom still re-pins if the view rests at bottom).
+      // before toggling so #messages' MutationObserver does not snap the scrollport to
+      // the bottom on the next frame; refresh pin/button state after DOM + scroll settle.
       setStickToBottom(false);
-      updateScrollBtn();
       if (expanded) delete el.dataset.userExpanded;
       else el.dataset.userExpanded = "1";
       const next = syncUserMessageCollapsible(el, contentParent);
@@ -14240,6 +14239,8 @@
           next.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
       }
+      repinIfAtBottom();
+      updateScrollBtn();
     };
     contentParent.appendChild(button);
     return button;

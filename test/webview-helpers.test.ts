@@ -1692,6 +1692,54 @@ describe("computeLineDiff", () => {
     expect(r.removed).toBe(0);
   });
 
+  it("diffs multi-edit large files and truncated-tail files in O((N+M)D) without flat-replace fallback", () => {
+    // Two 1-line edits 2,100 lines apart (middle > 2,000 x 2,000 -> exceeds dense DP table).
+    const before = Array.from({ length: 4_000 }, (_, i) => "line " + (i + 1));
+    const after = before.slice();
+    after[9] = "edited 10";
+    after[2_099] = "edited 2100";
+    const multi = computeLineDiff(before.join("\n"), after.join("\n"));
+    expect({ added: multi.added, removed: multi.removed, truncated: multi.truncated }).toEqual({
+      added: 2, removed: 2, truncated: false,
+    });
+    expect(multi.lines.filter((l) => l.type === "add").map((l) => l.text)).toEqual(["edited 10", "edited 2100"]);
+    expect(multi.lines.filter((l) => l.type === "del").map((l) => l.text)).toEqual(["line 10", "line 2100"]);
+
+    // 6,500-line file truncated at different offsets on the final line (like electron-host 256 KiB cap).
+    const longBefore = Array.from({ length: 6_500 }, (_, i) => "const row_" + (i + 1) + " = " + (i + 1) + ";");
+    const longAfter = longBefore.slice();
+    longAfter[49] = "const row_50 = 50000;";
+    longAfter[6_499] = longBefore[6_499].slice(0, -3);
+    const truncTail = computeLineDiff(longBefore.join("\n"), longAfter.join("\n"));
+    expect({ added: truncTail.added, removed: truncTail.removed, truncated: truncTail.truncated }).toEqual({
+      added: 2, removed: 2, truncated: false,
+    });
+  });
+
+  it("reconstructs both sides optimally through bounded Myers for all 961 up-to-4-line pairs", () => {
+    const pad = Array.from({ length: 260 }, (_, i) => "pad-" + i);
+    const samples = Array.from({ length: 31 }, (_, i) => {
+      const rows = (i + 1).toString(2).slice(1).split("").map((bit) => bit === "0" ? "a" : "b");
+      const subsequences = [""];
+      for (const row of rows) subsequences.push(...subsequences.map((s) => s + row));
+      return { rows, subsequences };
+    });
+    for (const a of samples) for (const b of samples) {
+      // Unique edge edits around 260 shared lines push middle cells past 65,536 -> exercises Myers.
+      const left = ["old-start", ...pad, ...a.rows, "old-end"];
+      const right = ["new-start", ...pad, ...b.rows, "new-end"];
+      const r = computeLineDiff(left.join("\n"), right.join("\n"));
+      const common = Math.max(...a.subsequences.filter((s) => b.subsequences.includes(s)).map((s) => s.length));
+      expect([r.added, r.removed, r.truncated]).toEqual([
+        2 + b.rows.length - common,
+        2 + a.rows.length - common,
+        false,
+      ]);
+      expect(r.lines.filter((l) => l.type !== "add").map((l) => l.text)).toEqual(left);
+      expect(r.lines.filter((l) => l.type !== "del").map((l) => l.text)).toEqual(right);
+    }
+  });
+
   it("falls back to a flat replace (flagged truncated) past the size cap", () => {
     const big = Array.from({ length: 40 }, (_, i) => "l" + i).join("\n");
     const big2 = Array.from({ length: 40 }, (_, i) => "m" + i).join("\n");

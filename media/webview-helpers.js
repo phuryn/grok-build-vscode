@@ -1686,6 +1686,73 @@
     return n / z;
   }
 
+  // Bounded Myers O((m + k) * D) shortest-edit-script on oldLines[prefix..prefix+m)
+  // vs newLines[prefix..prefix+k). Returns matched line count on success (appending
+  // operations to `lines`), or -1 if edit distance exceeds `maxD`.
+  function myersLineDiff(oldLines, newLines, prefix, m, k, maxD, lines) {
+    if (!(maxD > 0) || Math.abs(m - k) > maxD) return -1;
+    const offset = maxD + 1;
+    const v = new Int32Array(2 * maxD + 3).fill(-1);
+    // Prefix was already trimmed, so (0, 0) cannot advance further at d = 0.
+    v[offset] = 0;
+    const trace = [Int32Array.of(0)];
+    for (let d = 1; d <= maxD; d++) {
+      for (let diag = -d; diag <= d; diag += 2) {
+        const canDown = diag !== d && v[offset + diag + 1] >= 0 && v[offset + diag + 1] - diag <= k;
+        const canRight = diag !== -d && v[offset + diag - 1] >= 0 && v[offset + diag - 1] + 1 <= m;
+        if (!canDown && !canRight) {
+          v[offset + diag] = -1;
+          continue;
+        }
+        const fromDown = canDown && (!canRight || v[offset + diag - 1] < v[offset + diag + 1]);
+        let x = fromDown ? v[offset + diag + 1] : v[offset + diag - 1] + 1;
+        let y = x - diag;
+        while (x < m && y < k && oldLines[prefix + x] === newLines[prefix + y]) {
+          x++;
+          y++;
+        }
+        v[offset + diag] = x;
+        if (x === m && y === k) {
+          const rev = [];
+          for (let step = d; step > 0; step--) {
+            const prev = trace[step - 1];
+            const prevOff = step - 1;
+            const curDiag = x - y;
+            const pDown = curDiag !== step && prev[prevOff + curDiag + 1] >= 0 && prev[prevOff + curDiag + 1] - curDiag <= k;
+            const pRight = curDiag !== -step && prev[prevOff + curDiag - 1] >= 0 && prev[prevOff + curDiag - 1] + 1 <= m;
+            const down = pDown && (!pRight || prev[prevOff + curDiag - 1] < prev[prevOff + curDiag + 1]);
+            const prevDiag = down ? curDiag + 1 : curDiag - 1;
+            const prevX = prev[prevOff + prevDiag];
+            const prevY = prevX - prevDiag;
+            const midX = down ? prevX : prevX + 1;
+            const midY = down ? prevY + 1 : prevY;
+            while (x > midX && y > midY) {
+              x--;
+              y--;
+              rev.push({ type: "ctx", text: oldLines[prefix + x] });
+            }
+            if (down) {
+              y--;
+              rev.push({ type: "add", text: newLines[prefix + y] });
+            } else {
+              x--;
+              rev.push({ type: "del", text: oldLines[prefix + x] });
+            }
+          }
+          while (x > 0 && y > 0) {
+            x--;
+            y--;
+            rev.push({ type: "ctx", text: oldLines[prefix + x] });
+          }
+          for (let r = rev.length - 1; r >= 0; r--) lines.push(rev[r]);
+          return (m + k - d) / 2;
+        }
+      }
+      if (d < maxD) trace.push(v.slice(offset - d, offset + d + 1));
+    }
+    return -1;
+  }
+
   // ACP may send a replaced region or two entire files. Keep every context
   // line for copying and file views, even when the middle exceeds the budget.
   function computeLineDiff(oldText, newText, opts) {
@@ -1707,37 +1774,56 @@
       newEnd--;
     }
 
-    // Only the differing middle needs an LCS table. Budget the border too,
-    // since it can double the allocation when one side has just one line.
+    // Only the differing middle needs LCS/Myers. For small middles keep the
+    // direct table; for larger middles run bounded Myers O((m+k)D) first so
+    // distant edits and truncated tails stay linear without large DP tables,
+    // falling back to dense DP for extreme aspect ratios within maxProduct.
     const m = oldEnd - prefix;
     const k = newEnd - prefix;
     const stride = k + 1;
     const cells = (m + 1) * stride;
-    const truncated = m > 0 && k > 0 && cells > maxProduct;
+    let truncated = false;
     let i = 0;
     let j = 0;
     let matched = 0;
-    if (m && k && !truncated) {
-      const dp = new Int32Array(cells);
-      for (let a = m - 1; a >= 0; a--) {
-        const row = a * stride;
-        for (let b = k - 1; b >= 0; b--) {
-          const pos = row + b;
-          dp[pos] = oldLines[prefix + a] === newLines[prefix + b]
-            ? dp[pos + stride + 1] + 1
-            : Math.max(dp[pos + stride], dp[pos + 1]);
+    if (m && k) {
+      let solved = false;
+      if (cells > 65_536 || cells > maxProduct) {
+        const maxD = Math.min(m + k, Math.floor(Math.sqrt(Math.max(0, maxProduct))));
+        const myersMatched = myersLineDiff(oldLines, newLines, prefix, m, k, maxD, lines);
+        if (myersMatched >= 0) {
+          matched = myersMatched;
+          i = m;
+          j = k;
+          solved = true;
         }
       }
-      matched = dp[0];
-      while (i < m && j < k) {
-        const pos = i * stride + j;
-        if (oldLines[prefix + i] === newLines[prefix + j]) {
-          lines.push({ type: "ctx", text: oldLines[prefix + i++] });
-          j++;
-        } else if (dp[pos + stride] >= dp[pos + 1]) {
-          lines.push({ type: "del", text: oldLines[prefix + i++] });
+      if (!solved) {
+        if (cells <= maxProduct) {
+          const dp = new Int32Array(cells);
+          for (let a = m - 1; a >= 0; a--) {
+            const row = a * stride;
+            for (let b = k - 1; b >= 0; b--) {
+              const pos = row + b;
+              dp[pos] = oldLines[prefix + a] === newLines[prefix + b]
+                ? dp[pos + stride + 1] + 1
+                : Math.max(dp[pos + stride], dp[pos + 1]);
+            }
+          }
+          matched = dp[0];
+          while (i < m && j < k) {
+            const pos = i * stride + j;
+            if (oldLines[prefix + i] === newLines[prefix + j]) {
+              lines.push({ type: "ctx", text: oldLines[prefix + i++] });
+              j++;
+            } else if (dp[pos + stride] >= dp[pos + 1]) {
+              lines.push({ type: "del", text: oldLines[prefix + i++] });
+            } else {
+              lines.push({ type: "add", text: newLines[prefix + j++] });
+            }
+          }
         } else {
-          lines.push({ type: "add", text: newLines[prefix + j++] });
+          truncated = true;
         }
       }
     }

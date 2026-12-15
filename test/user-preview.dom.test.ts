@@ -291,13 +291,18 @@ describe("sent prompt remeasurement", () => {
     click(h.window, toggle(el, false));
     expect(focusCalls.at(-1)).toEqual({ preventScroll: true });
     expect(scrollCalls).toHaveLength(0);
+    expect(messages.classList.contains("stick-to-bottom")).toBe(false);
     await h.frame();
     await h.frame();
     expect(messages.scrollTop).toBe(800);
 
+    // Collapsing back to bottom height (scrollH=1200, clientH=400, scrollTop=800 -> dist=0)
+    // re-pins cleanly without leaving stick-to-bottom cleared.
+    scrollH = 1200;
     click(h.window, toggle(el, true));
     expect(focusCalls.at(-1)).toEqual({ preventScroll: true });
     expect(scrollCalls).toEqual([{ block: "nearest", inline: "nearest" }]);
+    expect(messages.classList.contains("stick-to-bottom")).toBe(true);
   });
 
   it("coalesces multiple scheduled user previews into a single animation frame", async () => {
