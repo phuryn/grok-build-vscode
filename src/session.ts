@@ -471,8 +471,10 @@ export class Session {
    * snapshots, so it survives focus switches and flushes even while backgrounded.
    */
   queuedSends: QueuedSendEntry[] = [];
+  /** Stop or failure disables delivery until Edit or Remove empties the block. */
+  queuedSendPaused = false;
   removedQueue?: {
-    id: string; items: QueuedSendEntry[]; relay: boolean; turn?: SessionTurnToken;
+    id: string; items: QueuedSendEntry[]; relay: boolean; paused: boolean; turn?: SessionTurnToken;
     sessionId?: string; gen: number; expires: number;
   };
   readonly agentMessages = new AgentMessageInbox();
@@ -728,7 +730,7 @@ export function beginQueuedSendCommit(
   session: Session,
   text: string,
 ): { text: string; items: QueuedSendEntry[] } | undefined {
-  if (session.queuedSendCommit) return undefined;
+  if (session.queuedSendPaused || session.queuedSendCommit) return undefined;
   const split = takeQueuedSendsPrefix(session.queuedSends, text);
   if (!split) return undefined;
   const claim = { text, items: split.prefix };
@@ -879,7 +881,7 @@ export function sessionUiSnapshot(
     });
   }
   messages.push({ type: "chips", chips });
-  messages.push(queuedSendsMessage(session.queuedSends));
+  messages.push(queuedSendsMessage(session.queuedSends, session.queuedSendPaused));
   // Only a waiting card needs replaying: the focus switch has just cleared the transcript.
   if (session.agentMessages.snapshot().length) messages.push(agentMessageInboxFrame(session));
   return messages;

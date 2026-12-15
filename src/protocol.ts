@@ -1212,7 +1212,7 @@ export type HostMsg =
   // `items` stays string[] so an older webview still renders text. `queued` is
   // additive: same contributions plus per-item chips. A client that never sees
   // it keeps today's text-only block.
-  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; heldFromId?: string; refusedClearId?: string }
+  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; paused?: true; refusedClearId?: string }
   | { type: "agentMessageInbox"; cards: AgentMessageCard[] }
   // A remote queued prompt is ready to run. The browser echoes this as an
   // ordinary send carrying the same host-issued id, so relay quota/rate metering
@@ -1702,12 +1702,8 @@ export type WebviewMsg =
   // clients use `clearQueuedSends` for that block; a live host therefore treats
   // this message as the pre-split meaning.
   | { type: "dequeueSend"; index: number }
-  // `restore` is additive: Stop/Edit set true so queued chips return to the
-  // composer. Absent/false discards them (Remove). Older hosts ignore the field
-  // and only empty the queue.
-  // With a queueId, restore first holds a live block. Only its new held
-  // ID can clear it after the view has copied the text. Undo uses an
-  // otherwise empty queueSend so a host unaware of it cannot clear newer work.
+  // Edit copies the text before clearing this snapshot. Only Edit requests
+  // the chips back. Older clients may also clear before Stop.
   | { type: "clearQueuedSends"; restore?: boolean; queueId?: string }
   // Steer (#52): inject the composed text (and, additively, attachments) into
   // the RUNNING turn instead of waiting. Host-owned like the queue — the

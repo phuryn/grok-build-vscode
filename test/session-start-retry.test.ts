@@ -266,45 +266,114 @@ function onboardings(sidebar: any): HostMsg[] {
 }
 
 describe("startSession bounded spawn retry", () => {
-  it.each([false, true])("keeps a stopped draft editable after CLI exit (remote=%s)", async remote => {
+  it.each([false, true])("keeps the ordinary queue through Stop, CLI exit and navigation (remote=%s)", async remote => {
     const sidebar = makeSidebar("/repo");
-    const session = sidebar.focused;
+    const session: Session = sidebar.focused;
     const client = await sidebar.startSession(undefined, session);
+    const id = session.activeSessionId!;
+    const other = new Session();
+    other.cwd = "/repo";
+    await sidebar.startSession("other", other);
     client.cancel = vi.fn();
     sidebar.armCancelRecovery = vi.fn();
     sidebar.refreshImplicitChip = () => sidebar.postChips(session);
     sidebar.setStatus = (s: Session, status: Session["status"]) => { s.status = status; };
+    sidebar.stopSplitSidebarVoice = sidebar.postMode = vi.fn();
+    sidebar.openManagedWorktreeWindow = sidebar.noticeMissingDesktopWorktree = vi.fn(async () => false);
+    sidebar.remoteVoice = new Map();
+    sidebar.sessionLoadReservations = new Map();
+    sidebar.worktreeCache = [];
+    sidebar.reportRemoteMessage = sidebar.retainUploadedFilesForSession = vi.fn();
+    sidebar.authorizedSessionCwds = () => ["/repo"];
+    sidebar.isAuthorizedCwd = (cwd: string) => cwd === "/repo";
+    sidebar.buildSessionsList = (_cwd: string, _params: unknown, activeId: string) =>
+      ({ type: "sessions", entries: [], activeId, dots: {} });
+    const request = (msg: unknown) => remote
+      ? sidebar.onMessage(msg, "remote", "viewer") : sidebar.onMessage(msg, "local");
     const h = bootWebview({ remote });
     try {
-      const post = (msg: HostMsg) => dispatch(h.window, msg);
-      if (remote) sidebar.sendRemoteSession = (_: Session, msg: HostMsg) => post(msg);
-      else sidebar.view.webview.postMessage = post;
-      dispatch(h.window, { type: "session", sessionId: client.sessionId, models: [] });
+      const frames: HostMsg[] = [];
+      const post = (msg: HostMsg) => { frames.push(msg); dispatch(h.window, msg); };
+      if (remote) {
+        sidebar.focused = other;
+        sidebar.remoteClients.ready("viewer");
+        sidebar.remoteClients.select("viewer", "/repo");
+        sidebar.remoteClients.setActive("viewer", session);
+        delete sidebar.sendRemoteSession;
+        delete sidebar.sendRemoteClient;
+        delete sidebar.sendRemoteHistorySnapshot;
+        sidebar.uplink = { broadcastTo: (ids: string[], msg: HostMsg) => {
+          expect(ids).toEqual(["viewer"]);
+          post(msg);
+        } };
+        sidebar.findRemoteResumeTarget = (_: string, key: string) => key === "other"
+          ? { kind: "live", selectedCwd: "/repo", session: other }
+          : { kind: "disk", provider: "grok", selectedCwd: "/repo", actualCwd: "/repo" };
+      } else sidebar.view.webview.postMessage = post;
+      const open = (key: string) => remote
+        ? sidebar.openRemoteSessionReserved("viewer", key, { token: Symbol() })
+        : sidebar.openSessionReserved(key);
+      const active = () => remote ? sidebar.remoteClients.active("viewer") : sidebar.focused;
+      dispatch(h.window, { type: "session", sessionId: id, models: [] });
       dispatch(h.window, { type: "agentStart" });
       const token = beginTurn(session);
-      const chip = makeExplicitChip("/a.ts", "a.ts");
+      const chip = makeExplicitChip("/repo/a.ts", "a.ts");
       session.chips = [chip];
-      await sidebar.onMessage({ type: "queueSend", text: "keep me", chips: [chip] }, "local");
-      await sidebar.onMessage({ type: "cancel" }, "local");
+      await request({ type: "queueSend", text: "keep me", chips: [chip] });
+      const original = session.queuedSends;
+      const snapshot = frames.find(m => m.type === "queuedSends");
+      await request({ type: "cancel" });
       endTurn(session, token);
-      const held = session.queuedSends;
-      expect(held[0].heldFromId).toBeTruthy();
-
       client.emit("exit", 1);
       expect(session.client).toBeUndefined();
-      expect(session.queuedSends).toBe(held);
+      expect(h.doc.querySelector(".queued-text")?.textContent).toBe("keep me");
+      await open("other");
+      expect(active()).toBe(other);
+      expect(h.doc.querySelector(".msg.queued")).toBeNull();
+      expect([...sidebar.pool].some((s: Session) => s.activeSessionId === id && s.queuedSends.length),
+        "exited conversation lost its queued text on switch").toBe(true);
+      await open(id);
+      expect(active()).toBe(session);
+      expect(session.queuedSends).toBe(original);
+      expect(original).toEqual([{ text: "keep me", chips: [chip] }]);
+      expect(sidebar.queuedSendReadyText(session)).toBeUndefined();
+      expect(frames.some(m => m.type === "submitQueuedSend" || m.type === "restoreComposer")).toBe(false);
       expect(h.doc.querySelectorAll(".msg.queued")).toHaveLength(1);
       click(h.window, h.doc.querySelector(".queued-text")!);
       expect((h.doc.getElementById("input") as HTMLTextAreaElement).value).toBe("keep me");
-      const clear = h.posted.find(m => m.type === "clearQueuedSends");
-      expect(clear).toMatchObject({ restore: true, queueId: expect.any(String) });
-      await sidebar.onMessage(clear, "local");
+      const clear = h.posted.filter(m => m.type === "clearQueuedSends");
+      expect(snapshot?.queueId).toBeTruthy();
+      expect(clear).toEqual([{ type: "clearQueuedSends", restore: true, queueId: snapshot?.queueId }]);
+      await request(clear[0]);
       expect(session.chips).toEqual([chip]);
+      expect(h.doc.getElementById("attachments")?.textContent).toContain("a.ts");
       expect(session.queuedSends).toEqual([]);
+      expect(other.queuedSends).toEqual([]);
       expect(h.doc.querySelector(".msg.queued")).toBeNull();
     } finally {
       h.window.close();
     }
+  });
+
+  it.each(["error", "exit"])("does not auto-submit pending work after %s", async kind => {
+    const sidebar = makeSidebar("/repo");
+    const session: Session = sidebar.focused;
+    const client = await sidebar.startSession(undefined, session);
+    const turn = beginTurn(session);
+    session.status = "working";
+    sidebar.showDeskTurnAlert = vi.fn();
+    sidebar.setStatus = (s: Session, status: Session["status"]) => { s.status = status; };
+    sidebar.refreshImplicitChip = vi.fn();
+    await sidebar.onMessage({ type: "queueSend", text: "unsent" }, "local");
+    endTurn(session, turn);
+    session.status = "error";
+    if (kind === "exit") client.emit("exit", 1);
+    else sidebar.noteLiveTurnEnded(session, turn, "error");
+    expect(session.queuedSends).toEqual([{ text: "unsent", chips: [] }]);
+    expect(sidebar.queuedSendReadyText(session)).toBeUndefined();
+    expect(sidebar.posted).toContainEqual(expect.objectContaining({
+      type: "queuedSends", items: ["unsent"], paused: true,
+    }));
   });
 
   it.each([true, false])("recovers a dispatched correction once on real client exit (queued=%s)", async queued => {

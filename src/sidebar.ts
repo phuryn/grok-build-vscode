@@ -338,7 +338,6 @@ import {
   dequeueQueuedSends,
   enqueueQueuedSend,
   explicitVisibleChips,
-  heldQueueId,
   matchesQueuedSteer,
   queuedFlushText,
   queueSnapshotId,
@@ -7021,25 +7020,22 @@ Only continue if you trust this code.`,
    */
   private queuedSendReadyText(session: Session): string | undefined {
     // Same readiness as handleSend — client without sessionId is still priming.
-    if (session.forkInFlight || !sessionReadyForPrompt(session)) return undefined;
+    if (session.queuedSendPaused || session.forkInFlight || !sessionReadyForPrompt(session)) return undefined;
     if (session.status === "working" || session.status === "needs-you") return undefined;
     // `""` is a ready image-only queue; `undefined` is "do not flush".
     return queuedFlushText(session.queuedSends);
   }
 
   private emitQueuedSends(session: Session): void {
-    this.emit(session, queuedSendsMessage(session.queuedSends));
+    this.emit(session, queuedSendsMessage(session.queuedSends, session.queuedSendPaused));
   }
 
-  // Stop and Edit leave the actual entries in the reconnect snapshot.
-  // Replacing the array gives the held block a fresh ID, so a repeated
-  // tap on the live block cannot clear it before the view receives it.
-  private holdQueuedSends(session: Session): void {
-    const items = session.queuedSends;
-    if (!items.length || heldQueueId(items)) return;
+  // Cancel delivery only. The queue, its attachments and its ID stay put.
+  private pauseQueuedSends(session: Session): void {
+    if (!session.queuedSends.length || session.queuedSendPaused) return;
     session.queuedSendDispatch = undefined;
     session.queuedSendCommit = undefined;
-    session.queuedSends = [{ ...items[0], heldFromId: queueSnapshotId(items) }, ...items.slice(1)];
+    session.queuedSendPaused = true;
     this.emitQueuedSends(session);
   }
 
@@ -7126,7 +7122,7 @@ Only continue if you trust this code.`,
   ): Promise<void> {
     const authored = text ?? "";
     // A stale tap cannot become a composer send, even after the queue drained.
-    if (fromQueue && (session.queuedSendCommit || !matchesQueuedSteer(session.queuedSends, authored, requestedChips))) return;
+    if (fromQueue && (session.queuedSendPaused || session.queuedSendCommit || !matchesQueuedSteer(session.queuedSends, authored, requestedChips))) return;
 
     if (!session.client || !session.activeSessionId || !sessionReadyForPrompt(session) || this.pendingPromptHandoff(session)) {
       // Queue until the first turn has taken the handoff, or if there is no turn to steer.
@@ -7438,6 +7434,7 @@ Only continue if you trust this code.`,
     // would refuse to answer the card still on the reader's screen, leaving
     // that agent blocked with no way back short of restarting the session.
     if (!turnIsInFlight(session)) {
+      if (kind === "error") this.pauseQueuedSends(session);
       this.clearPendingHumanRequests(session);
       if (turn && kind) this.showDeskTurnAlert(session, turn, kind);
     }
@@ -7825,6 +7822,7 @@ Only continue if you trust this code.`,
               // Take its queue now, without yielding after clearing the guard.
               const items = session.queuedSends;
               session.queuedSends = [];
+              session.queuedSendPaused = false;
               session.queuedSendDispatch = undefined;
               session.queuedSendCommit = undefined;
               session.queuedSendRequiresRelay = false;
@@ -11359,6 +11357,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const queued = session.queuedSends;
     if (queued.length) {
       session.queuedSends = [];
+      session.queuedSendPaused = false;
       session.queuedSendRequiresRelay = false;
       if (!tab.ready) {
         const draft = this.editorDrafts.get(session);
@@ -15152,19 +15151,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         return;
       }
+      this.pauseQueuedSends(session);
       this.emit(session, { type: "exit", code });
-      // Only a runnable queue belonged to the dead process. A stopped
-      // draft stays editable in the open conversation, including its chips.
-      if (session.queuedSends.length && !heldQueueId(session.queuedSends)) {
-        session.queuedSendDispatch = undefined;
-        session.queuedSendCommit = undefined;
-        session.queuedSends = [];
-        session.queuedSendRequiresRelay = false;
-        this.emitQueuedSends(session);
-      }
       this.setStatus(session, "error");
       if (session.turnToken) this.showDeskTurnAlert(session, session.turnToken, "error");
-      this.pool.delete(session); // the process is gone; it's no longer a live pool member
+      // The process is gone. A conversation with queued work still owns it.
+      if (!session.queuedSends.length) this.pool.delete(session);
       // Drop the dead client too (and bump gen so its other in-flight handlers
       // bail): `handleSend`/`ensureClient` prefer `session.client`, so leaving
       // it set routed every post-crash send into a dead pipe instead of
@@ -15461,6 +15453,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // A draft this conversation lost to a provider sign-out comes back with
       // it, before the queue flushes — the composer is where it was typed.
       this.restorePersistedDraft(session);
+      if (session.queuedSends.length) this.emitQueuedSends(session);
       if (gen === session.gen) void this.maybeFlushQueuedSends(session);
       // A spontaneous death during startup detaches the pipe (see the exit
       // handler) without failing any awaited step. Returning the dead client
@@ -15985,7 +15978,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "cancel": {
         const cancelled = session.turnToken;
         if (cancelled) cancelled.stopRequested = true;
-        this.holdQueuedSends(session);
+        this.pauseQueuedSends(session);
         this.clearPendingHumanRequests(session);
         await session.client?.cancel("user Stop click");
         if (cancelled) this.armCancelRecovery(session, cancelled);
@@ -15997,10 +15990,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (!removed || removed.id !== msg.undoRemovalId || removed.gen !== session.gen
             || removed.sessionId !== session.activeSessionId || Date.now() >= removed.expires) return;
           session.removedQueue = undefined;
-          if (heldQueueId(removed.items) || (removed.turn && removed.turn === session.turnToken && !removed.turn.stopRequested)) {
+          if (removed.paused || (removed.turn && removed.turn === session.turnToken && !removed.turn.stopRequested)) {
             session.queuedSendDispatch = undefined;
             session.queuedSendCommit = undefined;
             session.queuedSends = [...removed.items, ...session.queuedSends];
+            session.queuedSendPaused ||= removed.paused;
             session.queuedSendRequiresRelay ||= removed.relay || origin === "remote";
             this.emitQueuedSends(session);
           } else {
@@ -16054,7 +16048,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             s.chips = restoreQueuedChips(s.chips, result.removed);
           }
           s.queuedSends = result.rest;
-          if (!s.queuedSends.length) s.queuedSendRequiresRelay = false;
+          if (!s.queuedSends.length) {
+            s.queuedSendPaused = false;
+            s.queuedSendRequiresRelay = false;
+          }
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
           this.emitQueuedSends(s);
@@ -16236,18 +16233,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // During startup leave it in the queue, where it is still recoverable.
         const unboundEdit = msg.queueId && msg.restore && !s.activeSessionId;
         if (msg.queueId !== undefined && (unboundEdit || msg.queueId !== queueSnapshotId(s.queuedSends))) {
-          this.emit(s, { ...queuedSendsMessage(s.queuedSends), refusedClearId: msg.queueId });
+          this.emit(s, { ...queuedSendsMessage(s.queuedSends, s.queuedSendPaused), refusedClearId: msg.queueId });
           if (unboundEdit) this.reportRequester(requester, "warning", "Wait for the session to start before editing the queued message.");
           return;
         }
         if (s.queuedSends.length) {
-          if (msg.queueId && msg.restore && !heldQueueId(s.queuedSends)) {
-            this.holdQueuedSends(s);
-            return;
-          }
           if (msg.queueId && !msg.restore) {
             const id = msg.queueId;
-            s.removedQueue = { id, items: s.queuedSends, relay: s.queuedSendRequiresRelay, turn: s.turnToken,
+            s.removedQueue = { id, items: s.queuedSends, paused: s.queuedSendPaused, relay: s.queuedSendRequiresRelay, turn: s.turnToken,
               sessionId: s.activeSessionId, gen: s.gen, expires: Date.now() + 6000 };
             setTimeout(() => {
               if (s.removedQueue?.id === id) s.removedQueue = undefined;
@@ -16257,6 +16250,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           s.queuedSendCommit = undefined;
           if (msg.restore) s.chips = restoreQueuedChips(s.chips, s.queuedSends);
           s.queuedSends = [];
+          s.queuedSendPaused = false;
           s.queuedSendRequiresRelay = false;
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
@@ -27634,7 +27628,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // instead, so this restart lands in BOTH views.
     const held = this.editorSessions().find(s => s.activeSessionId === id) ?? this.remoteClients.clients()
       .map((clientId) => this.remoteClients.active(clientId))
-      .find((s): s is Session => !!s && s.activeSessionId === id);
+      .find((s): s is Session => !!s && s.activeSessionId === id)
+      ?? [...this.pool].find(s => s.activeSessionId === id && s.queuedSends.length > 0);
     if (held) {
       // Keep the host-owned cwd on the held object. A forged resumeSession.cwd
       // must not re-home an existing process or widen desktopAuthRoots.
