@@ -946,6 +946,10 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.posted.find((message: HostMsg) => message.type === "initialized")).toMatchObject({
       info: { provider, steeringSupported: provider === "grok" },
     });
+    const handshake = sidebar.posted.findIndex((m: HostMsg) => m.type === "initialized");
+    expect(sidebar.posted[handshake + 1]).toMatchObject({
+      type: "steeringState", provider, supported: provider === "grok", ownsQueue: false,
+    });
   });
 
   beforeEach(() => {

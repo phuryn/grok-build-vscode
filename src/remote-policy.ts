@@ -14,7 +14,7 @@ import type { HostMsg, HostUiCapabilities, WebviewMsg } from "./protocol";
 import { isImageChip, type FileChip } from "./chips";
 import { isPrimerText } from "./grok-primer";
 import { projectMcpServersMessageForRemote } from "./mcp";
-import { countsAsUserBubble } from "./plan-restore";
+import { countsAsUserBubble, isInterjectionText } from "./plan-restore";
 import { historyEventCount } from "./rewind";
 import { cwdIsAuthorized } from "./workspace-auth";
 
@@ -22,13 +22,21 @@ export const REMOTE_HISTORY_USER_LIMIT = 10;
 /** Keep reconnect history comfortably below the relay's 36 MiB WS ceiling. */
 export const REMOTE_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 
-function remoteUserMessageIndexes(buffer: readonly HostMsg[]): number[] {
-  const indexes: number[] = [];
+type UserBoundary = { index: number; droppedUsers: number; droppedInterjections: number };
+
+function remoteUserBoundaries(buffer: readonly HostMsg[]): UserBoundary[] {
+  const boundaries: UserBoundary[] = [];
+  let droppedInterjections = 0;
+  const addUser = (index: number) => {
+    boundaries.push({ index, droppedUsers: boundaries.length, droppedInterjections });
+  };
   let chunkStart = -1;
   let chunkText = "";
   const finishChunks = () => {
-    if (chunkStart >= 0 && !isPrimerText(chunkText) && countsAsUserBubble(chunkText)) {
-      indexes.push(chunkStart);
+    if (chunkStart >= 0 && !isPrimerText(chunkText)) {
+      // The envelope is anchored, so hidden reminders and markers cannot match it.
+      if (isInterjectionText(chunkText)) droppedInterjections++;
+      else if (countsAsUserBubble(chunkText)) addUser(chunkStart);
     }
     chunkStart = -1;
     chunkText = "";
@@ -41,23 +49,26 @@ function remoteUserMessageIndexes(buffer: readonly HostMsg[]): number[] {
       return;
     }
     finishChunks();
-    if (msg.type === "userMessage" && !msg.steer) indexes.push(index);
+    if (msg.type === "userMessage") {
+      if (msg.steer === true) droppedInterjections++;
+      else addUser(index);
+    }
   });
   finishChunks();
-  return indexes;
+  return boundaries;
 }
 
 type CounterPositioned = {
   afterUserMessage?: number;
   afterHistoryEvent?: number;
+  afterInterjection?: number;
   [key: string]: unknown;
 };
 
-function shiftCounterEntries(
-  entries: readonly unknown[],
-  droppedUsers: number,
-  droppedHistoryEvents: number,
-): unknown[] {
+type DroppedCounters = { droppedUsers: number; droppedHistoryEvents: number; droppedInterjections: number };
+
+function shiftCounterEntries(entries: readonly unknown[], dropped: DroppedCounters): unknown[] {
+  const { droppedUsers, droppedHistoryEvents, droppedInterjections } = dropped;
   return entries.flatMap((entry) => {
     if (!entry || typeof entry !== "object") return [entry];
     const positioned = entry as CounterPositioned;
@@ -73,28 +84,29 @@ function shiftCounterEntries(
       ...(hasHistoryPosition
         ? { afterHistoryEvent: positioned.afterHistoryEvent! - droppedHistoryEvents }
         : {}),
+      // Zero is a valid position before the first interjection in the retained turn.
+      ...(typeof positioned.afterInterjection === "number"
+        ? { afterInterjection: Math.max(0, positioned.afterInterjection - droppedInterjections) }
+        : {}),
     }];
   });
 }
 
-function shiftCounterMessage(
-  msg: HostMsg,
-  droppedUsers: number,
-  droppedHistoryEvents: number,
-): HostMsg | null {
+function shiftCounterMessage(msg: HostMsg, dropped: DroppedCounters): HostMsg | null {
   if (msg.type === "planHistoryQueue") {
     return {
       ...msg,
-      plans: shiftCounterEntries(msg.plans, droppedUsers, droppedHistoryEvents) as typeof msg.plans,
+      plans: shiftCounterEntries(msg.plans, dropped) as typeof msg.plans,
     };
   }
   if (msg.type === "permissionHistoryQueue") {
     return {
       ...msg,
-      permissions: shiftCounterEntries(msg.permissions, droppedUsers, droppedHistoryEvents),
+      permissions: shiftCounterEntries(msg.permissions, dropped),
     };
   }
   if (msg.type === "usage" && typeof msg.afterUserMessage === "number") {
+    const { droppedUsers, droppedHistoryEvents } = dropped;
     if (msg.afterUserMessage <= droppedUsers) return null;
     return {
       ...msg,
@@ -107,30 +119,16 @@ function shiftCounterMessage(
   return msg;
 }
 
-function snapshotMessages(
-  buffer: readonly HostMsg[],
-  userIndexes: readonly number[],
-  start: number,
-): HostMsg[] {
-  const droppedUsers = userIndexes.filter((index) => index < start).length;
-  const droppedHistoryEvents = historyEventCount(buffer.slice(0, start));
-  const preamble = droppedUsers > 0
-    ? buffer.slice(0, start)
-      .filter((msg) => msg.type === "planHistoryQueue" || msg.type === "permissionHistoryQueue")
-      .flatMap((msg) => {
-        const shifted = shiftCounterMessage(msg, droppedUsers, droppedHistoryEvents);
-        return shifted ? [shifted] : [];
-      })
-    : [];
-  return [
-    ...preamble,
-    ...buffer.slice(start)
-      .filter((msg) => msg.type !== "historyReplay")
-      .flatMap((msg) => {
-        const shifted = shiftCounterMessage(msg, droppedUsers, droppedHistoryEvents);
-        return shifted ? [shifted] : [];
-      }),
-  ];
+function snapshotMessages(buffer: readonly HostMsg[], start: UserBoundary): HostMsg[] {
+  const prefix = buffer.slice(0, start.index);
+  const dropped = { ...start, droppedHistoryEvents: historyEventCount(prefix) };
+  // A byte cut can remove a queue even before the first ordinary prompt.
+  const preamble = prefix.filter(msg => msg.type === "planHistoryQueue" || msg.type === "permissionHistoryQueue");
+  return [...preamble, ...buffer.slice(start.index)].flatMap(msg => {
+    if (msg.type === "historyReplay") return [];
+    const shifted = shiftCounterMessage(msg, dropped);
+    return shifted ? [shifted] : [];
+  });
 }
 
 function historyBatchBytes(messages: readonly HostMsg[]): number {
@@ -140,10 +138,11 @@ function historyBatchBytes(messages: readonly HostMsg[]): number {
 /** Mark a reconnect snapshot as replayed UI state. The batch owns one outer
  * bracket pair, so buffered load-session brackets are removed before delivery. */
 export function bracketRemoteSnapshot(buffer: readonly HostMsg[]): HostMsg[] {
-  const userIndexes = remoteUserMessageIndexes(buffer);
-  const droppedUsers = Math.max(0, userIndexes.length - REMOTE_HISTORY_USER_LIMIT);
-  let start = droppedUsers > 0 ? userIndexes[droppedUsers] : 0;
-  let messages = snapshotMessages(buffer, userIndexes, start);
+  const boundaries = remoteUserBoundaries(buffer);
+  let start = boundaries.length > REMOTE_HISTORY_USER_LIMIT
+    ? boundaries[boundaries.length - REMOTE_HISTORY_USER_LIMIT]
+    : { index: 0, droppedUsers: 0, droppedInterjections: 0 };
+  let messages = snapshotMessages(buffer, start);
 
   // A user boundary is the smallest PREFERRED unit to discard: removing anything
   // inside it makes the replay begin halfway through a turn. Rebuild the
@@ -151,10 +150,10 @@ export function bracketRemoteSnapshot(buffer: readonly HostMsg[]): HostMsg[] {
   // contain more user/history events than the turn cap alone did. Bounded by
   // the turn cap, so this runs at most REMOTE_HISTORY_USER_LIMIT times.
   while (historyBatchBytes(messages) > REMOTE_HISTORY_BYTE_LIMIT) {
-    const next = userIndexes.find((index) => index > start);
+    const next = boundaries.find(boundary => boundary.index > start.index);
     if (next === undefined) break;
     start = next;
-    messages = snapshotMessages(buffer, userIndexes, start);
+    messages = snapshotMessages(buffer, start);
   }
 
   // If the newest turn busts the budget on its own, deliver it anyway. The
@@ -1234,6 +1233,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   agentMessageInbox: "mirror",
   submitQueuedSend: "mirror",
   steerUnavailable: "mirror",
+  steeringState: "mirror",
   feedbackAvailability: "mirror",
   turnFeedbackAck: "mirror",
   usage: "mirror",
@@ -1436,6 +1436,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   agentMessageInbox: "scope",
   submitQueuedSend: "scope",
   steerUnavailable: "scope",
+  steeringState: "scope",
   feedbackAvailability: "scope",
   turnFeedbackAck: "scope",
   usage: "scope",

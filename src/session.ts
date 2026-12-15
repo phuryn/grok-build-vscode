@@ -791,17 +791,30 @@ export function sessionGoalMessage(session: Session): Extract<HostMsg, { type: "
   }
 }
 
+export function sessionSteeringStateMessage(session: Session): Extract<HostMsg, { type: "steeringState" }> {
+  const { client, provider } = session;
+  const supported = client?.supportsInterject?.() === true;
+  return {
+    type: "steeringState",
+    sessionId: session.activeSessionId ?? "",
+    provider,
+    supported,
+    ownsQueue: supported && (provider === "muse" || client?.ownsSteeringQueue === true),
+    acceptsContent: supported && client?.honorsInterjectContent?.() === true,
+  };
+}
+
 /**
- * Muse's catalog and queue capability describe the live connection.
+ * Older views interpret any steeringOwner as provider-owned queueing.
  * Antigravity's list carries the marked /compact, which the webview drops on
  * clearMessages; a remote's trimmed replay can miss its startup update.
  */
-export function museCommandSnapshot(session: Session) {
+export function museCommandSnapshot(session: Session, steering = sessionSteeringStateMessage(session)) {
   if (session.provider !== "muse" && session.provider !== "agy") return [];
   return [{
     type: "commandsUpdate" as const,
     commands: session.client?.availableCommands ?? [],
-    ...(session.provider === "muse" && session.client?.supportsInterject?.() ? { steeringOwner: session.provider } : {}),
+    ...(steering.ownsQueue ? { steeringOwner: session.provider } : {}),
   }];
 }
 
@@ -814,7 +827,9 @@ export function sessionUiSnapshot(
   const messages: HostMsg[] = [];
   messages.push(startupStatusMessage(session));
   messages.push(subscriptionUsageMessage(session));
-  messages.push(...museCommandSnapshot(session));
+  const steering = sessionSteeringStateMessage(session);
+  messages.push(...museCommandSnapshot(session, steering));
+  messages.push(steering);
   const goal = sessionGoalMessage(session);
   if (goal) messages.push(goal);
   if (session.client?.currentModelId) {

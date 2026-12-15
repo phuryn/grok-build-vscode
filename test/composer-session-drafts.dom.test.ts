@@ -315,8 +315,8 @@ describe.each(["desktop", "vscode", "remote"])("composer session drafts (%s)", (
     sidebar.focusRemoteSession("phone", session, false);
     expect(frames).toEqual([
       "clearMessages", "session", "historyReplay:true", "historyBatch", "historyReplay:false",
-      "startupStatus", "subscriptionUsage", "modeChanged", "planModeAvailability",
-      "feedbackAvailability", "chips", "queuedSends", "sessions", "sessionName",
+      "startupStatus", "subscriptionUsage", "steeringState", "modeChanged", "planModeAvailability",
+      "feedbackAvailability", "chips", "queuedSends", "sessions", "sessionName", "setBusy",
     ]);
     // Merged, never replaced: B's saved draft first, then what was typed.
     expect(input.value).toBe(left ? stored : [stored, typed].filter(Boolean).join("\n\n"));

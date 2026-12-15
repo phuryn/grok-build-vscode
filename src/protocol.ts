@@ -760,7 +760,7 @@ export type HostMsg =
   | { type: "voiceError" }
   | { type: "chips"; chips: FileChip[] }
   | { type: "pasteTextSettled"; pasteId: string }
-  | { type: "commandsUpdate"; commands: unknown[] }
+  | { type: "commandsUpdate"; commands: unknown[]; steeringOwner?: "muse" | "agy" }
   // Reply to the webview's `mentionQuery` (the composer's `@` file popover):
   // workspace-relative paths (forward slashes), ranked by src/mention.ts. The
   // echoed `query` lets the webview drop stale replies after further typing.
@@ -1215,6 +1215,15 @@ export type HostMsg =
   // Steer (#52) is unavailable on this backend. Latches
   // the button off for the session; the queue stays as the fallback.
   | { type: "steerUnavailable" }
+  // Live connection state, including any capability loss since initialization.
+  | {
+      type: "steeringState";
+      sessionId: string;
+      provider: AcpProvider;
+      supported: boolean;
+      ownsQueue: boolean;
+      acceptsContent: boolean;
+    }
   /**
    * Grok-only thumbs (#114). Off until the host has a positive signal
    * (`session/new` `_meta.feedbackEnabled` or an advertised `feedback` command)
@@ -1781,7 +1790,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,
   setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true,
   sessions: true, sessionRemoved: true, sessionOpening: true, projectPrompt: true, repoSessions: true, pinnedSessions: true, recentSessions: true, recentSessionSearch: true, repos: true, sessionDot: true, queuedSends: true, agentMessageInbox: true, submitQueuedSend: true,
-  steerUnavailable: true, feedbackAvailability: true, turnFeedbackAck: true, usage: true,
+  steerUnavailable: true, steeringState: true, feedbackAvailability: true, turnFeedbackAck: true, usage: true,
 };
 
 const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {

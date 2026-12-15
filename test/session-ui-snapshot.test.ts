@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { INTERNAL_PROVIDERS } from "../src/acp-backend";
-import { Session, sessionUiSnapshot } from "../src/session";
+import { museCommandSnapshot, Session, sessionSteeringStateMessage, sessionUiSnapshot } from "../src/session";
 
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
 beforeEach(() => Object.defineProperty(process, "platform", { value: "linux" }));
@@ -16,6 +16,33 @@ const OFFERED_MODES = {
 };
 
 describe("sessionUiSnapshot", () => {
+  it.each(INTERNAL_PROVIDERS)("rebuilds %s steering from the current connection only", (provider) => {
+    const session = new Session();
+    session.provider = provider;
+    session.activeSessionId = "current";
+    const supported = provider !== "deepseek";
+    const ownsQueue = provider === "muse" || provider === "agy";
+    const acceptsContent = supported && provider !== "agy";
+    session.client = {
+      ownsSteeringQueue: provider === "agy",
+      supportsInterject: () => supported,
+      honorsInterjectContent: () => acceptsContent,
+    } as any;
+    const identity = { type: "steeringState", sessionId: "current", provider };
+    const live = { ...identity, supported, ownsQueue, acceptsContent };
+    const disabled = { ...identity, supported: false, ownsQueue: false, acceptsContent: false };
+    expect(sessionSteeringStateMessage(session)).toEqual(live);
+    expect(sessionUiSnapshot(session, "agent").filter(m => m.type === "steeringState")).toEqual([live]);
+    expect(museCommandSnapshot(session)).toEqual(ownsQueue
+      ? [{ type: "commandsUpdate", commands: [], steeringOwner: provider }] : []);
+
+    session.client!.supportsInterject = () => false;
+    expect(sessionSteeringStateMessage(session)).toEqual(disabled);
+    expect(museCommandSnapshot(session)).toEqual(ownsQueue ? [{ type: "commandsUpdate", commands: [] }] : []);
+    session.client = undefined;
+    expect(sessionUiSnapshot(session, "agent")).toContainEqual(disabled);
+  });
+
   it("restores only the current Muse commands and steering capability after replay", () => {
     const session = new Session();
     session.provider = "muse";
@@ -95,6 +122,7 @@ describe("sessionUiSnapshot", () => {
     expect(sessionUiSnapshot(session, "plan")).toEqual([
       { type: "startupStatus", provider: "grok", stage: null, elapsedMs: 0 },
       { type: "subscriptionUsage", windows: [] },
+      { type: "steeringState", sessionId: "", provider: "grok", supported: false, ownsQueue: false, acceptsContent: false },
       { type: "modeChanged", modeId: "plan", modes: ["agent", "plan", "yolo"] },
       { type: "planModeAvailability", available: true, reason: undefined, recheckable: false },
       { type: "feedbackAvailability", available: false },

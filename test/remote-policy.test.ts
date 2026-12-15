@@ -31,9 +31,24 @@ import { HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, type HostMsg, type WebviewMs
 import { connectorViews } from "../src/mcp-connectors";
 import { pathsEqual } from "../src/worktree";
 
+const { countHistoryReplayCounters } = require("../media/webview-helpers.js") as {
+  countHistoryReplayCounters(messages: HostMsg[]): { userMsgCount: number; interjectionCount: number; historyEventCount: number };
+};
+
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
+  it("mirrors steering state only within the authorized session scope", () => {
+    const message: HostMsg = {
+      type: "steeringState", sessionId: "s", provider: "grok", supported: true, ownsQueue: false, acceptsContent: true,
+    };
+    expect(OUTBOUND_DISPOSITION.steeringState).toBe("mirror");
+    expect(OUTBOUND_PROJECT_AUTH.steeringState).toBe("scope");
+    expect(transformHostMsgForRemote(message, deps(null))).toBe(message);
+    expect(mayDeliverRemoteHostMsg(message, ["/repo"], "/repo", pathsEqual)).toBe(true);
+    expect(mayDeliverRemoteHostMsg(message, ["/repo"], "/other", pathsEqual)).toBe(false);
+  });
+
   it("allows Recent search without a bound chat and scopes its targeted rows", () => {
     expect(allowFromRemote("searchRecentSessions", "read-only")).toBe(true);
     expect(remoteRequiresBoundSession("searchRecentSessions")).toBe(false);
@@ -1500,6 +1515,45 @@ describe("remote reconnect snapshot replay", () => {
     expect(usage[9]).toMatchObject({ afterUserMessage: 10, afterHistoryEvent: 10, session: { inputTokens: 12 } });
     const transcript = messages.filter((m) => m.type !== "permissionHistoryQueue" && m.type !== "planHistoryQueue");
     expect(transcript[0]).toEqual({ type: "userMessage", text: "user 3" });
+  });
+
+  it.each(["turns", "bytes", "leading interjections"])("rebases surviving card positions after trimming %s", (cut) => {
+    const envelope = "The user sent a message while you were working:\n";
+    const prefix: HostMsg[] = [];
+    if (cut !== "leading interjections") prefix.push({ type: "userMessage", text: "old" });
+    prefix.push(
+      { type: "userMessage", text: "live", steer: true },
+      { type: "userMessageChunk", text: "[grok-build-vscode primer v4]" },
+      { type: "userMessageChunk", text: "<system-reminder>hidden", startsMessage: true },
+      { type: "userMessageChunk", text: "[Plan approved]", startsMessage: true },
+      { type: "userMessageChunk", text: envelope.slice(0, 7), startsMessage: true },
+      { type: "userMessageChunk", text: envelope.slice(7) + "first" },
+      { type: "userMessageChunk", text: envelope + "second", startsMessage: true },
+      { type: "messageChunk", text: cut === "turns" ? "old reply" : "x".repeat(REMOTE_HISTORY_BYTE_LIMIT) },
+    );
+    const { userMsgCount, interjectionCount, historyEventCount } = countHistoryReplayCounters(prefix);
+    expect(interjectionCount).toBe(3);
+    const position = { afterUserMessage: userMsgCount + 1, afterHistoryEvent: historyEventCount + 1 };
+    const cards = [-1, 0, 1, 2].map(n => ({ ...position, afterInterjection: interjectionCount + n, text: String(n) }));
+    const buffer: HostMsg[] = [
+      { type: "planHistoryQueue", plans: cards },
+      ...prefix,
+      { type: "userMessage", text: "kept" },
+      { type: "messageChunk", text: "reply" },
+      { type: "userMessage", text: "one", steer: true },
+      { type: "userMessageChunk", text: envelope + "two" },
+      { type: "permissionHistoryQueue", permissions: cards },
+    ];
+    if (cut === "turns") {
+      for (let i = 1; i < REMOTE_HISTORY_USER_LIMIT; i++) buffer.push({ type: "userMessage", text: String(i) });
+    }
+    const messages = batched(buffer);
+    const expected = [-1, 0, 1, 2].map(n => ({
+      text: String(n), afterUserMessage: 1, afterHistoryEvent: 1, afterInterjection: Math.max(0, n),
+    }));
+    expect(messages.find(m => m.type === "planHistoryQueue")?.plans).toEqual(expected);
+    expect(messages.find(m => m.type === "permissionHistoryQueue")?.permissions).toEqual(expected);
+    expect(cards[1].afterInterjection).toBe(3);
   });
 
   it("drops the oldest oversized turn at a user boundary until the batch fits", () => {

@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeExplicitChip, makeImageChip, makeImplicitChip } from "../src/chips";
 import type { HostMsg } from "../src/protocol";
 import { enqueueQueuedSend } from "../src/queued-send";
-import { finishQueuedSendCommit, Session } from "../src/session";
+import { finishQueuedSendCommit, Session, sessionUiSnapshot } from "../src/session";
 import { GrokSidebar } from "../src/sidebar";
 import { AcpClient } from "../src/acp";
 import type { AcpBackend } from "../src/acp-backend";
@@ -208,6 +208,25 @@ describe("steerSend carries attachments", () => {
     expect(sidebar.posted.some((m: HostMsg) => m.type === "steerUnavailable")).toBe(true);
   });
 
+  it("announces capability loss when a review comment falls back to the queue", async () => {
+    const sidebar = makeSidebar();
+    const { session, client, request } = attachBackend(sidebar, grokBackend);
+    request.mockRejectedValueOnce({ code: -32601, message: "Method not found" });
+    vi.spyOn(client, "respondExitPlan").mockReturnValue(true);
+    const interject = vi.spyOn(client, "interject");
+    session.pendingExitPlans.set(1, { planText: "review" } as any);
+    for (const method of ["setPlanActive", "syncHumanWait", "persistPlanVerdict", "noteAnswered", "divertRacingSend"]) {
+      sidebar[method] = vi.fn();
+    }
+    sidebar.handleExitPlan(1, "rejected", "try again", session);
+    await expect(interject.mock.results[0].value).resolves.toBe("unsupported");
+    expect(sidebar.posted.slice(-2)).toEqual([
+      { type: "steerUnavailable" },
+      { type: "steeringState", provider: "grok", sessionId: "s1", supported: false, ownsQueue: false, acceptsContent: false },
+    ]);
+    expect(sidebar.divertRacingSend).toHaveBeenCalledWith(session, "try again", false);
+  });
+
   it.each([grokBackend, new CodexBackend(), new ClaudeBackend()])("queues text and images on method-not-found (%s)", async (backend) => {
     const sidebar = makeSidebar();
     const { session, request } = attachBackend(sidebar, backend);
@@ -218,6 +237,13 @@ describe("steerSend carries attachments", () => {
     expect(session.queuedSends).toEqual([{ text: "keep both", chips: [expect.objectContaining({ id: chip.id })] }]);
     expect(session.interjectionCount).toBe(0);
     expect(sidebar.posted.some((m: HostMsg) => m.type === "steerUnavailable")).toBe(true);
+    const disabled = {
+      type: "steeringState", provider: backend.provider, sessionId: "s1",
+      supported: false, ownsQueue: false, acceptsContent: false,
+    };
+    const unavailable = sidebar.posted.findIndex((m: HostMsg) => m.type === "steerUnavailable");
+    expect(sidebar.posted[unavailable + 1]).toEqual(disabled);
+    expect(sessionUiSnapshot(session, "agent")).toContainEqual(disabled);
     // Grok’s method is unadvertised, so -32601 means an old CLI and the warning
     // owes the user the thing that fixes it. Codex advertises its capability, so
     // a gap there is the adapter’s and no update of ours changes it.

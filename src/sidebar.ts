@@ -148,7 +148,7 @@ import {
   sessionPickerModes,
   canChooseMuseAutoReview,
   subscriptionUsageMessage,
-  museCommandSnapshot,
+  sessionSteeringStateMessage,
   startupStatusMessage,
   sessionModeMessage,
   setTurnWaiting,
@@ -6239,6 +6239,7 @@ Only continue if you trust this code.`,
           session.inFlightPlanComments.delete(requestId);
         }
         this.emit(session, { type: "steerUnavailable" });
+        this.emit(session, sessionSteeringStateMessage(session));
         this.divertRacingSend(session, feedback, false);
       }
     }).catch((e: any) => {
@@ -7241,6 +7242,7 @@ Only continue if you trust this code.`,
         // Unsupported backend: latch the button off and hand the item to the queue,
         // which is exactly the behavior Steer was offering to skip.
         this.emit(session, { type: "steerUnavailable" });
+        this.emit(session, sessionSteeringStateMessage(session));
         if (session.provider !== "muse") this.emit(session, { type: "agentReset" });
         putBackOnQueue();
         if (session.provider === "muse") {
@@ -14437,6 +14439,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.postProviderState();
       }
       if (session.provider === "agy") this.noteAgyVersion(init?.agentInfo?.version, cliPath);
+      const steering = sessionSteeringStateMessage(session);
       this.emit(session, {
         type: "initialized",
         info: {
@@ -14445,10 +14448,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           version: handshakeVersion,
           provider: session.provider,
           init: { protocolVersion: init?.protocolVersion,
-            ...((session.provider === "muse" || client.ownsSteeringQueue) && client.supportsInterject() ? { steeringOwnsQueue: true } : {}) },
-          steeringSupported: client.supportsInterject(),
+            ...(steering.ownsQueue ? { steeringOwnsQueue: true } : {}) },
+          steeringSupported: steering.supported,
         },
       });
+      this.emit(session, steering);
     });
     const postSessionGoal = () => {
       if (gen !== session.gen) return;
@@ -24309,15 +24313,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     )) {
       void wv.postMessage(m);
     }
-    // Restore turn chrome the buffer does not carry (busy is event-sourced live).
-    // During priming the client exists but has no session id yet — keep the
-    // startup lock so a reload cannot unlock the composer into a lost prompt.
-    const chrome = rehydrateBusyChrome(session);
-    void wv.postMessage({ type: "setBusy", value: chrome.value, locked: chrome.locked });
     this.postMode();
     this.postRepoCatalog();
     this.postSessionsList();
     this.postSessionName(session);
+    void wv.postMessage({ type: "setBusy", ...rehydrateBusyChrome(session) });
   }
 
   private async readImageChip(
@@ -24430,6 +24430,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  the mode picker on reconnect. */
   private static readonly TRANSIENT_TYPES = new Set([
     "startupStatus",
+    "steeringState",
     "agentMessageInbox",
     // A start's guess at its model; the `session` frame that follows is the record.
     "sessionTarget",
@@ -24667,13 +24668,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const clientIds = this.remoteClients.clientsForActiveValue(session);
     if (clientIds.length === 0) return;
     this.refreshWorkflowCompletions(session);
-    const goal = sessionGoalMessage(session);
-    const snapshot = [
+    const snapshot: HostMsg[] = [
       ...bracketRemoteSnapshot(session.buffer),
-      ...museCommandSnapshot(session),
-      startupStatusMessage(session),
-      subscriptionUsageMessage(session),
-      ...(goal ? [goal] : []),
+      ...sessionUiSnapshot(session, this.displayMode(session)),
+      { type: "setBusy", ...rehydrateBusyChrome(session) },
     ];
     for (const clientId of clientIds) {
       for (const message of snapshot) this.sendRemoteClient(clientId, message, scope);
@@ -25560,15 +25558,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // The targeted send applies the normal remote transform; the calls below
     // refresh current mode, repository, and history chrome independently.
     if (this.uplink && !localOnly) {
-      const goal = sessionGoalMessage(session);
       const replay: HostMsg[] = [
         { type: "clearMessages" },
         ...(identity ? [identity] : []),
         ...bracketRemoteSnapshot(session.buffer),
-        ...museCommandSnapshot(session),
-        startupStatusMessage(session),
-        subscriptionUsageMessage(session),
-        ...(goal ? [goal] : []),
+        ...sessionUiSnapshot(session, this.displayMode(session)),
       ];
       for (const m of replay) {
         this.sendRemoteSession(session, m);
@@ -25592,6 +25586,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // the small frame the client actually needs, instead of rebuilding a list
     // that has not changed.
     this.postSessionName(session);
+    const busy: HostMsg = { type: "setBusy", ...rehydrateBusyChrome(session) };
+    if (wv) wv.postMessage(busy);
+    if (this.uplink && !localOnly) this.sendRemoteSession(session, busy);
     this.restorePersistedDraft(session, "local");
   }
 
@@ -26824,6 +26821,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // name has to be re-announced here or the header loses its rename affordance
     // until something unrelated refreshes it.
     this.postSessionName(session);
+    this.sendRemoteClient(clientId, { type: "setBusy", ...rehydrateBusyChrome(session) });
     this.restorePersistedDraft(session, { clientId });
   }
 
@@ -28702,6 +28700,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // buildPinnedSessions filters to the live authorized set.
     snap.push({ type: "pinnedSessions", ...this.buildPinnedSessions(), pinRequests: true });
     snap.push({ type: "recentSessions", ...this.buildRecentSessions(authorized) });
+    // A remote may flush a waiting send on setBusy. Its session identity must be ready first.
+    if (!demoted && session && sessionCwdOk) snap.push({ type: "setBusy", ...rehydrateBusyChrome(session) });
     const out: HostMsg[] = [];
     for (const m of snap) {
       const t = transformHostMsgForRemote(m, this.remoteMediaDeps);

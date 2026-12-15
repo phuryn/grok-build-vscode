@@ -310,7 +310,9 @@ describe("host subscription lifecycle", () => {
     expect(latest).toMatchObject({ windows: [{ label: "Weekly · Opus" }] });
     expect((latest as any).windows).toHaveLength(1);
     sidebar.sendRemoteHistorySnapshot(session);
-    expect(sidebar.sendRemoteClient).toHaveBeenLastCalledWith("phone", latest, "/proj");
+    const usage = sidebar.sendRemoteClient.mock.calls.filter(([, frame]: [string, { type: string }]) => frame.type === "subscriptionUsage");
+    expect(usage).toEqual([["phone", latest, "/proj"]]);
+    expect(sidebar.sendRemoteClient).toHaveBeenLastCalledWith("phone", { type: "setBusy", value: false, locked: false }, "/proj");
   });
 
   it("account sign-out invalidates cached and displayed usage on every bound surface", () => {
