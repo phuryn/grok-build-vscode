@@ -24301,6 +24301,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.refreshWorkflowCompletions(session);
     if (session.provider === "deepseek") void session.client?.refreshCommands?.();
     void wv.postMessage({ type: "clearMessages" });
+    const identity = this.sessionIdentityFrame(session);
+    if (identity) void wv.postMessage(identity);
     void wv.postMessage({ type: "historyReplay", active: true });
     for (const m of session.buffer) {
       void wv.postMessage(this.localizeHistoryMessage(m, wv));
@@ -24668,7 +24670,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const clientIds = this.remoteClients.clientsForActiveValue(session);
     if (clientIds.length === 0) return;
     this.refreshWorkflowCompletions(session);
+    const identity = this.sessionIdentityFrame(session);
     const snapshot: HostMsg[] = [
+      ...(identity ? [identity] : []),
       ...bracketRemoteSnapshot(session.buffer),
       ...sessionUiSnapshot(session, this.displayMode(session)),
       { type: "setBusy", ...rehydrateBusyChrome(session) },
@@ -28629,6 +28633,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // wipe it on a same-page reconnect (mobile thaw). A rebuilt page starts
     // empty, so skipping the clear is a no-op there.
     if (!demoted) snap.push({ type: "clearMessages" });
+    // The history window can omit both the handshake and the original session.
+    if (!demoted && session && sessionCwdOk) {
+      const identity = this.sessionIdentityFrame(session);
+      if (identity) snap.push(identity);
+    }
     // Conversation buffer only when the bound session still lives under an
     // authorized cwd (revoke disposes doomed sessions; this is the belt).
     if (session && sessionCwdOk && !session.replaying) {

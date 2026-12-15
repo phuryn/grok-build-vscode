@@ -199,6 +199,7 @@ describe("subscription cache and credential boundaries", () => {
 
 function hostHarness(provider: Session["provider"] = "grok") {
   const sidebar = Object.create(GrokSidebar.prototype) as any;
+  sidebar.state = { get: (_key: string, fallback: unknown) => fallback };
   const session = new Session();
   session.provider = provider;
   session.cwd = "/proj";

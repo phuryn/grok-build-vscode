@@ -792,19 +792,15 @@
     rejectedSubmissionText: "",
     // Remote-only placeholder bubble shown between a send and the host's echo.
     optimisticSendEl: null,
-    // The host normalizes backend capability at initialize. Grok starts
-    // optimistic; Codex requires its advertisement; -32601 latches either off.
+    // The host reports the focused session's live capability after replay.
     steerSupported: false,
     steeringOwnsQueue: false,
+    steerAcceptsContent: false,
     steeringProvider: null,
     // Grok thumbs (#114). Off until the host advertises feedbackAvailability.
     // Only the live-process turn that just finished is rateable (not session/load).
     feedbackAvailable: false,
     turnRating: 0,
-    // Claude Code has no mid-turn interject, so a message typed while it is
-    // working is always SCHEDULED, never steered — whatever the steer-by-default
-    // setting says (owner, 2026-08-17). Offering Steer there would promise the
-    // running turn hears you now, and it does not. See steerableProvider().
     lastTurnUsage: null, // last prompt's billing split (#53), for the donut popover
     sessionUsage: null, // session-cumulative billing — summed by the host, not grok
     subscriptionWindows: [], // latest account capacity; never part of the transcript
@@ -13120,6 +13116,7 @@
     state.turnRating = 0;
     state.steerSupported = false;
     state.steeringOwnsQueue = false;
+    state.steerAcceptsContent = false;
     state.steeringProvider = null;
     state.turnForkSessionId = null;
     document.body.classList.remove("turn-fork-supported");
@@ -23127,8 +23124,6 @@ ${fullText}`
     // Rendered whenever the CLI supports it; `body.turn-busy` (updateSendButton)
     // does the show/hide, so a replay that delivers queuedSends before agentStart
     // still ends up with the button once busy lands.
-    // Not for Claude Code: it has no mid-turn interject, so the button would
-    // offer to do something the agent cannot do. Its messages stay scheduled.
     // Attachments ride the backend's steering content — the host encodes them the
     // same way as a send. An older CLI that ignores `content` gets the whole
     // item queued rather than a silent drop.
@@ -24061,7 +24056,7 @@ ${fullText}`
     "museSettings",
     "autoCompactSettings",
     "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "expandCommandOutputs",
-    "steerByDefault", "promptNav", "expandDiffCard", "showTurnDuration", "steerUnavailable", "soundNotifications", "processingSound", "inputNeededSound", "deskAlerts",
+    "steerByDefault", "steeringState", "promptNav", "expandDiffCard", "showTurnDuration", "steerUnavailable", "soundNotifications", "processingSound", "inputNeededSound", "deskAlerts",
     "readRepliesAloud", "summarizeRepliesAloud", "fontScale", "voiceConfigured",
     "providerState", "githubState", "mcpServers", "mcpConnectors", "remoteStatus", "telemetryEnabled", "thumbsFeedback", "grokUpdateStatus", "initialized",
   ]);
@@ -25337,6 +25332,16 @@ ${fullText}`
       case "pasteTextSettled":
         settleTextPaste(msg.pasteId);
         break;
+      case "steeringState":
+        // The host scopes this frame. During focus changes activeSessionId
+        // still names the previous chat until sessions or sessionName arrives.
+        state.steeringProvider = msg.provider || state.activeProvider || "grok";
+        state.steerSupported = msg.supported === true;
+        state.steeringOwnsQueue = msg.supported === true && msg.ownsQueue === true;
+        state.steerAcceptsContent = msg.supported === true && msg.acceptsContent === true;
+        renderQueuedBlocks();
+        updateSendButton();
+        break;
       case "commandsUpdate": {
         const refreshCompact = [...state.commands, ...(msg.commands || [])].some(cmd => cmd?._meta?.["afk/compact"] === true);
         state.commands = msg.commands || [];
@@ -25345,6 +25350,7 @@ ${fullText}`
           state.steeringProvider = msg.steeringOwner;
           state.steeringOwnsQueue = true;
           renderQueuedBlocks();
+          updateSendButton();
         }
         if (refreshCompact && !contextPopover.hidden) renderContextPopover();
         break;
