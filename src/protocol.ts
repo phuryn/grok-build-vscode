@@ -430,7 +430,7 @@ export type HostMsg =
       & import("./remote-files").RemoteProjectFileWire)
   | ({ type: "providerConfigWriteResult"; requestId?: string; provider: "grok" | "codex" | "claude"; relPath: string }
       & ({ ok: true; stamp: { mtimeMs: number; size: number } } | { ok: false; reason: string }))
-  | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Absent on older hosts means pinned. */ pinLiveWorkflows?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
+  | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Absent on older hosts means pinned. */ pinLiveWorkflows?: boolean; /** Absent means follow expandDiffCard. */ showTurnDiffSummary?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
       /** Present while this computer still offers first-chat setup. */
       chatSetup?: { worktreesEnabled: boolean; worktreesAvailable: boolean; required?: true; reportActivity?: true };
       /** Present on hosts that accept the remote worktree switch. */
@@ -1100,6 +1100,7 @@ export type HostMsg =
   | { type: "museSettings"; value: MuseSettings }
   | { type: "pinLiveWorkflows"; value: boolean }
   // Host-backed on desk; a remote keeps its own default (host-local outbound).
+  | { type: "showTurnDiffSummary"; value: boolean }
   | { type: "expandDiffCard"; value: boolean }
   | { type: "showTurnDuration"; value: boolean }
   // On-demand audit: expand (open:true) / collapse (open:false) EVERY tool group
@@ -1446,6 +1447,7 @@ export type WebviewMsg =
   | { type: "setMuseSetting"; key: "museSandboxNetwork"; value: MuseSettings["sandboxNetwork"] }
   | { type: "setDefaultMuseMode"; modeId: MuseDefaultMode }
   | { type: "setPinLiveWorkflows"; value: boolean }
+  | { type: "setShowTurnDiffSummary"; value: boolean }
   | { type: "setExpandDiffCard"; value: boolean }
   | { type: "setShowTurnDuration"; value: boolean }
   /** Persist `grok.voiceSendPhrase`. Empty disables hands-free send. */
@@ -1786,7 +1788,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   planNotice: true, autoCompactNotice: true, planBlocked: true, promptComplete: true, contextUsage: true, agentReset: true,
   agentError: true, agentEnd: true, exit: true, setBusy: true, summarizing: true,
   sessionContext: true, clearMessages: true, onboarding: true, error: true, hostNotice: true, continuationCarry: true,
-  xaiNotification: true, subagentUpdate: true, childStream: true, runProgress: true, commandOutput: true, expandCommandOutputs: true, steerByDefault: true, promptNav: true, autoCompactSettings: true, pinLiveWorkflows: true, expandDiffCard: true, showTurnDuration: true,
+  xaiNotification: true, subagentUpdate: true, childStream: true, runProgress: true, commandOutput: true, expandCommandOutputs: true, steerByDefault: true, promptNav: true, autoCompactSettings: true, pinLiveWorkflows: true, showTurnDiffSummary: true, expandDiffCard: true, showTurnDuration: true,
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,
   setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true,
   sessions: true, sessionRemoved: true, sessionOpening: true, projectPrompt: true, repoSessions: true, pinnedSessions: true, recentSessions: true, recentSessionSearch: true, repos: true, sessionDot: true, queuedSends: true, agentMessageInbox: true, submitQueuedSend: true,
@@ -1803,7 +1805,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   openProjectConfig: true, listMcpServers: true, connectMcpConnector: true, disconnectMcpConnector: true,
   starPromptAction: true,
   listRoutines: true, saveRoutine: true, deleteRoutine: true, setRoutinePaused: true, runRoutineNow: true, showLogs: true, toggleDevTools: true, openSettings: true, openSettingsSurface: true, closeSettingsSurface: true, dismissWelcomeTip: true, welcomeTipShown: true, moveView: true,
-  setShowThinking: true, setAppPurpose: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setPinLiveWorkflows: true, setExpandDiffCard: true, setShowTurnDuration: true,
+  setShowThinking: true, setAppPurpose: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setPinLiveWorkflows: true, setShowTurnDiffSummary: true, setExpandDiffCard: true, setShowTurnDuration: true,
   completeChatSetup: true,
   chatSetupActivity: true,
   openProjectImport: true, addImportedProjects: true, dismissProjectImport: true, cancelProjectImport: true,

@@ -227,6 +227,7 @@
    * free - every display-preference setter is host-local, so a remote could not
    * have sent one anyway.
    */
+  const SHOW_TURN_DIFF_SUMMARY_KEY = "grok.remote.showTurnDiffSummary";
   const EXPAND_DIFF_CARD_KEY = "grok.remote.expandDiffCard";
   const SHOW_TURN_DURATION_KEY = "grok.remote.showTurnDuration";
   const PIN_LIVE_WORKFLOWS_KEY = IS_REMOTE ? "grok.remote.pinLiveWorkflows" : "grok.pinLiveWorkflows";
@@ -819,8 +820,6 @@
     autoCompact: null,
     activeAgentEl: null,
     activeAgentRaw: "",
-    activeUserEl: null,
-    activeUserRaw: "",
     // Count of clipboard images still being read (FileReader in flight). Send
     // is held while > 0 so a paste-then-Enter can't race the image onto the
     // NEXT message — the pasteImage post must reach the host before send does.
@@ -1032,12 +1031,8 @@
     // The current turn's agent-message footer (copy + timestamp). Only the
     // turn's LAST narration segment keeps one — see addMessage.
     turnAgentActionsEl: null,
-    // Turn-level file-change summary: per-tool-call edit stats for the open
-    // agent turn (path-deduped into a "Changed N files" card). Cleared on
-    // agentStart / next user message; the card itself stays in the transcript.
-    turnEditsByToolCallId: new Map(),
-    turnDiffSummaryEl: null,
-    turnDiffBaseline: null,
+    // A turn outlives individual narration segments, tools and corrections.
+    turn: newTurn(),
     // Restored question cards on resume (toolCallId → card element). On replay grok
     // sends a tool_call per question (with rawInput.questions); we render the card
     // immediately and fill the answer in whenever it arrives — on the tool_call
@@ -1147,6 +1142,7 @@
     promptNav: IS_REMOTE ? storedBool(PROMPT_NAV_KEY, true) : false,
     pinLiveWorkflows: IS_REMOTE ? storedBool(PIN_LIVE_WORKFLOWS_KEY, true) : true,
     // Independent of tool expansion; a remote owns its per-device default.
+    showTurnDiffSummary: IS_REMOTE ? storedBool(SHOW_TURN_DIFF_SUMMARY_KEY, undefined) : undefined,
     expandDiffCard: IS_REMOTE ? storedBool(EXPAND_DIFF_CARD_KEY, false) : false,
     showTurnDuration: IS_REMOTE ? storedBool(SHOW_TURN_DURATION_KEY, false) : false,
     turnDurationAvailable: false,
@@ -3209,10 +3205,8 @@
     return isCodingPurpose() && !!state.expandCommandOutputs;
   }
 
-  /** Coding keeps the turn summary regardless of tool details or their session
-   *  latch. The card's own preference decides whether its file list is open. */
   function turnDiffSummaryEnabled() {
-    return isCodingPurpose();
+    return isCodingPurpose() && (state.showTurnDiffSummary ?? state.expandDiffCard);
   }
 
   /** Hide by purpose without losing cards from completed turns. */
@@ -3895,6 +3889,7 @@
       desktopTray: state.desktopTray !== false,
       promptNav: !!state.promptNav,
       autoCompactSettings: state.autoCompactSettings,
+      showTurnDiffSummary: state.showTurnDiffSummary ?? state.expandDiffCard,
       expandDiffCard: !!state.expandDiffCard,
       showTurnDuration: state.showTurnDuration,
       turnDurationAvailable: state.turnDurationAvailable,
@@ -3952,6 +3947,12 @@
         break;
       case "chatFontScale":
         if (CLIENT_OWNS_FONT_SCALE) setClientFontScale(Number(value) / 100);
+        return;
+      case "showTurnDiffSummary":
+        if (!IS_REMOTE) break;
+        state.showTurnDiffSummary = !!value;
+        storeRemotePref(SHOW_TURN_DIFF_SUMMARY_KEY, state.showTurnDiffSummary);
+        applyTurnDiffSummaryVisibility();
         return;
       case "expandDiffCard":
         if (!IS_REMOTE) break;
@@ -12281,13 +12282,13 @@
           </div></div></div>` : ""}
       </div>
       <div class="chat-setup-preview-reply">${escapeHtml(l10n("Updated retries. 9 tests pass."))}</div>
-      <div class="turn-diff-summary${files ? " expanded" : ""}">
+      ${files ? `<div class="turn-diff-summary expanded">
         <div class="turn-diff-summary-header"><span class="turn-diff-summary-chevron">${ICON.chevronRight}</span>
           <span class="turn-diff-summary-title">${escapeHtml(l10n("Changed 1 file"))}</span> · ${makeDiffStat(1, 1).outerHTML}</div>
-        ${files ? `<div class="turn-diff-summary-list"><div class="turn-diff-file">
+        <div class="turn-diff-summary-list"><div class="turn-diff-file">
           <span class="turn-diff-file-status is-m"></span><span>retries.ts</span>${makeDiffStat(1, 1).outerHTML}
-        </div></div>` : ""}
-      </div>`;
+        </div></div>
+      </div>` : ""}`;
     if (files) sample.querySelector(".turn-diff-file-status").textContent = "M";
     if (tools) {
       const result = computeLineDiff("retries: 1,", "retries: 3,");
@@ -12305,7 +12306,8 @@
     return window.GrokWebviewHelpers.chatSetupPreselection({
       appPurpose: state.appPurpose,
       worktreesEnabled: state.managedWorktreeSettings?.enabled ?? chatSetupOffer.worktreesEnabled,
-      showThinking: state.showThinking, expandCommandOutputs: state.expandCommandOutputs, expandDiffCard: state.expandDiffCard,
+      showThinking: state.showThinking, expandCommandOutputs: state.expandCommandOutputs,
+      expandDiffCard: state.expandDiffCard, showTurnDiffSummary: state.showTurnDiffSummary,
     });
   }
 
@@ -12361,7 +12363,7 @@
     const worktreesAvailable = chatSetupOffer.worktreesAvailable
       && (!IS_REMOTE || !!state.managedWorktreeSettings || chatSetupOffer.worktreesEnabled);
     const canSetHostDetail = !IS_REMOTE || state.hostCaps.remoteChatDetailSettings === true;
-    const detail = canSetHostDetail ? hostDetail : state.expandDiffCard ? "everything" : "summary";
+    const detail = canSetHostDetail ? hostDetail : state.expandDiffCard && state.showTurnDiffSummary !== false ? "everything" : "summary";
     const purposeQuestion = l10n("How will you use AFK Pilot?");
     const purposeHeading = (total) => l10n("Step {0} of {1}: How will you use AFK Pilot?", 1, total);
     const card = document.createElement("section");
@@ -12399,7 +12401,7 @@
       <fieldset class="chat-setup-detail question-block" hidden>
         <legend class="question-text" id="chat-setup-detail-title" tabindex="-1">${escapeHtml(l10n("Step {0} of {1}: How much detail?", 2, 2))}</legend>
         <div class="question-options">
-          ${option("detail", "summary", l10n("Summary"), canSetHostDetail ? l10n("One line per step.") : l10n("Keep changed files collapsed."), detail === "summary", true)}
+          ${option("detail", "summary", l10n("Summary"), canSetHostDetail ? l10n("One line per step.") : l10n("Hide the changed files summary."), detail === "summary", true)}
           ${option("detail", "everything", canSetHostDetail ? l10n("Everything") : l10n("Changed files"),
             canSetHostDetail ? l10n("Thinking, tool output, changed files.") : l10n("Show the list of changed files."), detail === "everything")}
         </div>
@@ -12772,6 +12774,26 @@
     }
   }
 
+  // The host can split a single user event across batches, including inside
+  // the interjection envelope. Classify it once, before advancing any counters.
+  function replayMessages(frames) {
+    for (let i = 0; i < frames.length; ++i) {
+      const first = frames[i];
+      if (first.type !== "userMessageChunk") {
+        handleHostMessage(first);
+        continue;
+      }
+      let text = first.text || "";
+      const images = [...(first.images || [])];
+      while (frames[i + 1]?.type === first.type && !frames[i + 1].startsMessage) {
+        const part = frames[++i];
+        text += part.text || "";
+        if (part.images) images.push(...part.images);
+      }
+      handleHostMessage({ ...first, text, images });
+    }
+  }
+
   function applyHistoryWindow(held) {
     const split = splitHistoryWindow(held, historyWindowTurns());
     if (split.suffix.some((m) => m.type === "forkPointsCleared")) {
@@ -12804,7 +12826,7 @@
     // clamp scrollTop to zero. Keep its height until the whole window is in.
     deferPendingClearSweep += 1;
     try {
-      for (const m of split.suffix) handleHostMessage(m);
+      replayMessages(split.suffix);
     } finally {
       deferPendingClearSweep -= 1;
     }
@@ -12885,8 +12907,6 @@
       thinkingIndicatorEl: state.thinkingIndicatorEl,
       activeAgentEl: state.activeAgentEl,
       activeAgentRaw: state.activeAgentRaw,
-      activeUserEl: state.activeUserEl,
-      activeUserRaw: state.activeUserRaw,
       activeThoughtEl: state.activeThoughtEl,
       activeThoughtHdrEl: state.activeThoughtHdrEl,
       thoughtBuffer: state.thoughtBuffer,
@@ -12896,9 +12916,8 @@
       // Replayed turns record their own edits and build their own cards inside
       // the park; without this the live turn's tracker would absorb them and
       // its card would be pinned into the history nodes.
-      turnEdits: [...state.turnEditsByToolCallId],
-      turnDiffSummaryEl: state.turnDiffSummaryEl,
-      turnDiffBaseline: state.turnDiffBaseline,
+      turn: state.turn,
+      ttsTurnText: state.ttsTurnText,
       turnRating: state.turnRating,
       suppressReplayTurn: state.suppressReplayTurn,
       skipUserBubble: state.skipUserBubble,
@@ -12912,17 +12931,13 @@
     state.thinkingIndicatorEl = null;
     state.activeAgentEl = null;
     state.activeAgentRaw = "";
-    state.activeUserEl = null;
-    state.activeUserRaw = "";
     state.activeThoughtEl = null;
     state.activeThoughtHdrEl = null;
     state.thoughtBuffer = "";
     state.activeToolGroupEl = null;
     state.agentMessageTargets = collectAgentMessageTargets(earlierFrames);
     state.turnAgentActionsEl = null;
-    state.turnEditsByToolCallId.clear();
-    state.turnDiffBaseline = null;
-    state.turnDiffSummaryEl = null;
+    state.turn = newTurn();
     state.suppressReplayTurn = false;
     state.skipUserBubble = false;
     state.userMsgCount = startUserCount;
@@ -12933,12 +12948,12 @@
     const perms = partitionHistoryCards(state.historyPrefixPermissions, startUserCount, endUserCount);
     state.planHistoryQueue = plans.inChunk;
     state.permissionHistoryQueue = perms.inChunk;
-    for (const m of chunk) handleHostMessage(m);
+    replayMessages(chunk);
     // The prompt that ends this page's last turn is in the live transcript, and a
     // load that marks no turn end (Claude's does not) leaves that turn open, so
     // commit it here, as the end of a full replay does. Otherwise its buffered
     // reply never renders.
-    if (state.activeAgentEl || state.activeThoughtEl || state.activeToolGroupEl) commitAgentTurn();
+    finishTurn();
     if (state.turnAgentActionsEl?.querySelector(".msg-fork-btn")) revealTurnFooter();
     flushPlanHistory();
     flushPermissionHistory();
@@ -12963,18 +12978,14 @@
     state.thinkingIndicatorEl = saved.thinkingIndicatorEl;
     state.activeAgentEl = saved.activeAgentEl;
     state.activeAgentRaw = saved.activeAgentRaw;
-    state.activeUserEl = saved.activeUserEl;
-    state.activeUserRaw = saved.activeUserRaw;
     state.activeThoughtEl = saved.activeThoughtEl;
     state.activeThoughtHdrEl = saved.activeThoughtHdrEl;
     state.thoughtBuffer = saved.thoughtBuffer;
     state.activeToolGroupEl = saved.activeToolGroupEl;
     state.agentMessageTargets = saved.agentMessageTargets;
     state.turnAgentActionsEl = saved.turnAgentActionsEl;
-    state.turnEditsByToolCallId.clear();
-    for (const [id, entry] of saved.turnEdits) state.turnEditsByToolCallId.set(id, entry);
-    state.turnDiffSummaryEl = saved.turnDiffSummaryEl;
-    state.turnDiffBaseline = saved.turnDiffBaseline;
+    state.turn = saved.turn;
+    state.ttsTurnText = saved.ttsTurnText;
     state.turnRating = saved.turnRating;
     state.suppressReplayTurn = saved.suppressReplayTurn;
     state.skipUserBubble = saved.skipUserBubble;
@@ -13125,13 +13136,9 @@
     state.pendingCommandDetails = [];
     state.toolExpandOverride = null; // the Expand/Collapse All latch is per-session; a swap/restore starts clean (the replay buffer re-applies it for a warm re-focus)
     state.turnAgentActionsEl = null;
-    state.turnEditsByToolCallId.clear();
-    state.turnDiffBaseline = null;
-    state.turnDiffSummaryEl = null;
+    state.turn = newTurn();
     state.activeAgentEl = null;
     state.activeAgentRaw = "";
-    state.activeUserEl = null;
-    state.activeUserRaw = "";
     state.activeThoughtEl = null;
     state.activeThoughtHdrEl = null;
     state.thoughtBuffer = "";
@@ -14462,8 +14469,8 @@
   }
 
   function finishPreviousTurnForPrompt(steer) {
-    revealTurnFooter();
     if (steer) return;
+    revealTurnFooter();
     retireLiveTurnFeedback(state.turnAgentActionsEl);
     state.turnAgentActionsEl = null;
     state.turnRating = 0;
@@ -14554,10 +14561,7 @@
   function revealTurnFooter({ timestampMs, end, replaying = state.replaying } = {}) {
     const a = state.turnAgentActionsEl;
     if (!a || (!a.hidden && !end)) return;
-    if (a.hidden) {
-      a.hidden = false;
-      pinTurnDiffSummary();
-    }
+    a.hidden = false;
     const ts = a.querySelector(".msg-timestamp");
     if (!ts) return;
     if (Number.isFinite(end?.durationMs) && end.durationMs >= 1000) {
@@ -14585,12 +14589,56 @@
   // "Changed N files" card. Edit data is the same wire diffs the rows already
   // paint; deletes are inferred from tool kind / command text — no disk re-diff.
 
-  function startTurnDiffTracking() {
-    // Leave any previous turn's card in the transcript; only drop the live
-    // pointer + per-call map so this turn starts empty.
-    state.turnEditsByToolCallId.clear();
-    state.turnDiffBaseline = null;
-    state.turnDiffSummaryEl = null;
+  function newTurn() {
+    return { edits: new Map(), baseline: null, card: null, finished: false, detached: null };
+  }
+
+  function finishTurn() {
+    commitAgentTurn();
+    const turn = state.turn;
+    if (turn.finished) return;
+    if (turn.detached) {
+      for (const group of turn.detached) closeToolGroup(group);
+      turn.detached.clear();
+    }
+    turn.finished = true;
+    // A first diff may arrive after the next prompt. Keep its original place.
+    turn.last = (historyPark || messagesEl).lastElementChild;
+    while (turn.last && (turn.last === state.queuedWrapEl || turn.last.matches(".continuation-link.in"))) {
+      turn.last = turn.last.previousElementSibling;
+    }
+    refreshTurnDiffSummaryUi(turn);
+  }
+
+  // A correction or hidden replay event splits narration without ending
+  // the turn. Earlier jobs still receive their own completion updates.
+  function splitAgentSegment() {
+    const detached = state.turn.detached ??= new Set();
+    const group = state.activeToolGroupEl;
+    if (group && !group._calls.every(toolFinished)) {
+      detached.add(group);
+      state.activeToolGroupEl = null;
+    }
+    commitAgentTurn();
+  }
+
+  function beginPrompt(steer) {
+    if (steer) {
+      splitAgentSegment();
+      drainPlanHistory(state.userMsgCount);
+      state.interjectionCount += 1;
+    } else {
+      finishTurn();
+      drainPlanHistory(state.userMsgCount);
+      drainPermissionHistory(state.userMsgCount);
+      state.userMsgCount += 1;
+      state.ttsTurnText = "";
+      state.turn = newTurn();
+    }
+  }
+
+  function toolFinished(call) {
+    return ["completed", "failed", "cancelled", "canceled"].includes(call.status);
   }
 
   const turnFileDiffPending = new Map();
@@ -14689,11 +14737,6 @@
     pending.finish(msg);
   }
 
-  function pinTurnDiffSummary() {
-    const el = state.turnDiffSummaryEl;
-    if (el && el.isConnected) appendTranscriptChild(el);
-  }
-
   /** Workspace-relative path for the summary list (falls back to the raw path). */
   function turnEditDisplayPath(p, root) {
     if (!p) return "Unknown file";
@@ -14708,9 +14751,9 @@
     return s || "Unknown file";
   }
 
-  function recordTurnEdit(toolCallId, path, added, removed, openDiff, oldText, newText) {
+  function recordTurnEdit(turn, toolCallId, path, added, removed, openDiff, oldText, newText) {
     if (!toolCallId) return;
-    state.turnEditsByToolCallId.set(toolCallId, {
+    turn.edits.set(toolCallId, {
       kind: "edit",
       // The tool row this edit came from. A remote cannot open a native diff
       // (openDiff is host-local in remote-policy.ts), so its only way to show
@@ -14724,19 +14767,19 @@
       oldText: typeof oldText === "string" ? oldText : undefined,
       newText: typeof newText === "string" ? newText : undefined,
     });
-    refreshTurnDiffSummaryUi();
+    refreshTurnDiffSummaryUi(turn);
   }
 
   function recordTurnDelete(toolCallId, path) {
     if (!toolCallId || !path) return;
-    state.turnEditsByToolCallId.set(toolCallId, {
+    state.turn.edits.set(toolCallId, {
       kind: "delete",
       path,
       added: 0,
       removed: 0,
       openDiff: null,
     });
-    refreshTurnDiffSummaryUi();
+    refreshTurnDiffSummaryUi(state.turn);
   }
 
   // kind:delete tools + shell Remove-Item/rm/del — the only ways grok deletes
@@ -14801,6 +14844,7 @@
   // Explicit preference changes override manual toggles on every loaded turn,
   // including transcript nodes parked while history is being hydrated.
   function applyExpandDiffCard() {
+    applyTurnDiffSummaryVisibility();
     const cards = liveTranscriptQueryAll(".turn-diff-summary");
     if (historyPark) cards.push(...historyPark.querySelectorAll(".turn-diff-summary"));
     for (const card of cards) {
@@ -14816,24 +14860,26 @@
     return !!(state.hostCaps && state.hostCaps.turnDiffBaselines);
   }
 
-  function refreshTurnDiffSummaryUi() {
-    const agg = aggregateTurnEdits(state.turnEditsByToolCallId.values());
+  function refreshTurnDiffSummaryUi(turn) {
+    if (!turn.finished) return;
+    const agg = aggregateTurnEdits(turn.edits.values());
     if (!agg.files.length) {
-      if (state.turnDiffSummaryEl) {
-        state.turnDiffSummaryEl.remove();
-        state.turnDiffSummaryEl = null;
+      if (turn.card) {
+        turn.card.remove();
+        turn.card = null;
       }
       return;
     }
-    let el = state.turnDiffSummaryEl;
-    if (!el || !el.isConnected) {
+    let el = turn.card;
+    const creating = !el;
+    if (creating) {
       el = document.createElement("div");
       el.className = "turn-diff-summary" + (state.expandDiffCard ? " expanded" : "");
       el.setAttribute("role", "region");
       el.setAttribute("aria-label", "Files changed this turn");
       // Past cards remain live: never read the current turn at click time.
-      el._turnDiffBaseline = state.turnDiffBaseline;
-      state.turnDiffSummaryEl = el;
+      el._turnDiffBaseline = turn.baseline;
+      turn.card = el;
     }
     while (el.firstChild) el.removeChild(el.firstChild);
 
@@ -14860,7 +14906,7 @@
     // Same normalization aggregateTurnEdits merges on, so the lookup cannot
     // miss on a case variant that the card itself folded into one row.
     const lastCallByPath = new Map();
-    for (const entry of state.turnEditsByToolCallId.values()) {
+    for (const entry of turn.edits.values()) {
       if (entry && entry.kind === "edit" && entry.toolCallId) {
         lastCallByPath.set(normalizeTurnEditPathKey(entry.path || ""), entry.toolCallId);
       }
@@ -14965,8 +15011,11 @@
     if (foot.childElementCount) el.appendChild(foot);
 
     setTurnDiffSummaryExpanded(el, el.classList.contains("expanded"));
-    appendTranscriptChild(el); // live: always ride at the end of the turn
-    scrollToBottom();
+    if (creating) {
+      if (turn !== state.turn && turn.last?.parentNode) turn.last.after(el);
+      else appendTranscriptChild(el);
+      if (turn === state.turn) scrollToBottom();
+    }
   }
 
   function feedbackOffered() {
@@ -15694,6 +15743,12 @@
     return TOOL_ICON_BY_RANK[rank];
   }
 
+  function showToolGroupSummary(el) {
+    el.classList.remove("in-progress");
+    el.querySelector(".tool-group-label").textContent = summarizeTools(el._calls);
+    paintGroupDiffTotals(el); // replacing the label wipes the totals slot
+  }
+
   function closeToolGroup(el = state.activeToolGroupEl) {
     if (!el) return;
     const calls = el._calls || [];
@@ -15730,15 +15785,12 @@
       }
       el.replaceWith(flat);
       flat._call = calls[0];
+      flat._turn = el.querySelector(".tool-item")?._turn;
       if (calls[0].toolCallId) state.toolItemsByToolCallId.set(calls[0].toolCallId, flat);
       const fail = calls[0].toolCallId && state.toolFailuresById.get(calls[0].toolCallId);
       if (fail) applyToolFailure(flat, fail); // a single tool that failed carries its error
     } else {
-      el.classList.remove("in-progress");
-      const hdr = el.querySelector(".tool-group-header");
-      const label = hdr.querySelector(".tool-group-label");
-      label.textContent = summarizeTools(calls); // wipes the totals slot…
-      paintGroupDiffTotals(el); // …so "Edited N files" re-gains its "· +A −R" roll-up
+      showToolGroupSummary(el);
       // Settle the finished group to its effective expand state: the latch if
       // set, else auto-open when it has a command/diff detail (Expand tool details).
       // Skipped once the user has toggled this group themselves — expanding a
@@ -15746,7 +15798,6 @@
       if (!el._userToggled) setGroupExpanded(el, groupShouldExpand(el));
     }
     if (state.activeToolGroupEl === el) state.activeToolGroupEl = null;
-    pinTurnDiffSummary();
   }
 
   function makeToolGroup() {
@@ -15819,6 +15870,7 @@
     applyToolLabel(itemLabel, call);
     item.appendChild(itemLabel);
     item._call = call;
+    item._turn = state.turn;
     body.appendChild(item);
     if (call.toolCallId) state.toolItemsByToolCallId.set(call.toolCallId, item);
     // #41: a shell command's row carries an expandable detail — the FULL
@@ -15842,6 +15894,7 @@
   }
 
   function paintRunningToolGroup(el) {
+    el.classList.add("in-progress");
     const call = el._calls.at(-1);
     el.querySelector(".tool-group-header").innerHTML =
       toolIconFor(el._calls) +
@@ -15907,7 +15960,6 @@
       paintRunningToolGroup(after);
       if (!wasRunning) closeToolGroup(after);
     }
-    pinTurnDiffSummary();
     scrollToBottom();
   }
 
@@ -15978,8 +16030,7 @@
     for (const group of liveTranscriptQueryAll(".tool-group")) {
       setGroupExpanded(group, groupShouldExpand(group));
     }
-    // Purpose changes also route here. Visibility depends only on purpose;
-    // tool settings and the session latch leave each card's open state alone.
+    // Tool settings and the session latch leave each card's open state alone.
     applyTurnDiffSummaryVisibility();
   }
 
@@ -16362,6 +16413,13 @@ ${fullText}`
         !!(cmd || (isReadTool(merged) && !readLinkRef(merged))),
       );
     }
+    const detached = item._turn?.detached;
+    if (detached && groupCalls?.classList.contains("in-progress") && groupCalls._calls.every(toolFinished)) {
+      // Only a detached group is final. Stop the active spinner between
+      // sequential calls but leave that group available to the next call.
+      if (detached.delete(groupCalls)) closeToolGroup(groupCalls);
+      else if (groupCalls === state.activeToolGroupEl) showToolGroupSummary(groupCalls);
+    }
   }
 
   function attachCommandOutput(details, msg) {
@@ -16645,7 +16703,7 @@ ${fullText}`
     // openDiff uses the first block (matches the row's "open diff →").
     const d0 = diffs[0];
     recordTurnEdit(
-      toolCallId,
+      item._turn || state.turn, toolCallId,
       d0 && d0.path,
       added,
       removed,
@@ -18934,7 +18992,6 @@ ${fullText}`
     // Traces hidden (the default): stand in with a "Thinking…" row. While
     // replaying a loaded session there's no live reasoning to indicate.
     if (!effectiveShowThinking() && !state.replaying) showThinkingIndicator();
-    state.activeUserEl = null;
     state.skipUserBubble = false; // marker-only verdict turn is over
     clearWelcome();
     if (!state.activeThoughtEl) {
@@ -19006,7 +19063,6 @@ ${fullText}`
     if (state.suppressReplayTurn) return; // grok's response to the primer
     hideGrokking(); // real content arrived — the message bubble takes over
     hideThinkingIndicator(); // a real message replaces the "Thinking…" stand-in
-    state.activeUserEl = null;
     state.skipUserBubble = false; // marker-only verdict turn is over
     closeToolGroup();
     clearWelcome();
@@ -19015,7 +19071,7 @@ ${fullText}`
       state.activeAgentRaw = "";
     }
     state.activeAgentRaw += text;
-    if (!state.replaying) state.ttsTurnText += text;
+    state.ttsTurnText += text;
     if (!state.agentRenderScheduled) {
       state.agentRenderScheduled = true;
       requestAnimationFrame(flushAgent);
@@ -19041,7 +19097,6 @@ ${fullText}`
     const wrapper = state.activeAgentEl.parentElement;
     if (wrapper) wrapper._copyText = state.activeAgentRaw;
     scrollToBottom();
-    pinTurnDiffSummary(); // narration after tools must not leave the summary mid-turn
   }
 
   function applyChatZoom() {
@@ -19286,102 +19341,34 @@ ${fullText}`
     state.activeAgentRaw = "";
     state.activeThoughtEl = null;
     state.activeThoughtHdrEl = null;
-    pinTurnDiffSummary();
   }
 
-  // Replayed user prompts (session/load) arrive as user_message_chunk updates.
-  // Commit any in-flight agent turn first, then accumulate into one user bubble.
-  function appendUserChunk(text, timestampMs, images, startsMessage, forkBefore) {
-    // Replay-only: live user bubbles come from the optimistic `userMessage`
-    // post. grok ≥0.2.33 echoes the live prompt back as a user_message_chunk;
-    // the host already drops those, but guard here too so a stray live echo
-    // can never double the bubble.
+  function appendUserChunk(text, timestampMs, images, forkBefore) {
+    // Live echoes already have an optimistic user bubble.
     if (!state.replaying) return;
-    if (startsMessage) state.activeUserEl = null;
-    if (state.activeAgentEl || state.activeThoughtEl || state.activeToolGroupEl) {
-      commitAgentTurn();
-    }
-    // No clearWelcome() here: the primer / system-reminder checks below may
-    // suppress this entire message, and a primer-only restore must KEEP the
-    // welcome screen. addMessage() clears it when a real bubble renders.
-    // skipUserBubble is per user event: a new event re-evaluates hide rules,
-    // so a marker-only chunk followed by another user chunk cannot latch.
-    if (!state.activeUserEl) {
-      state.skipUserBubble = false;
-      // A new user message is starting. Hide rules (legacy primer, CLI
-      // <system-reminder>, marker-only plan verdict) come from one verdict so
-      // the export recorder can consume the same decision.
-      const verdict = replayedUserBubbleVerdict(text);
-      if (verdict.hide === "turn") {
-        state.suppressReplayTurn = true;
-        return;
-      }
-      // Background-task notices the CLI injects as <system-reminder> user turns
-      // are agent plumbing, not user content — never bubble them on restore.
-      // Grok's reply to them still renders. (Live ones are already dropped by
-      // the !replaying guard above; this covers the replayed copy.)
-      if (verdict.hide === "reminder") {
-        state.skipUserBubble = true;
-        return;
-      }
-      state.suppressReplayTurn = false;
-      // Drain saved plan cards that should appear BEFORE this user message — the
-      // verdict message that resolved a plan is the boundary, so drain first even
-      // for a marker-only verdict that itself renders no bubble.
-      drainPlanHistory(state.userMsgCount);
-      drainPermissionHistory(state.userMsgCount);
-      if (verdict.hide === "marker") {
-        // A plan-verdict protocol message. Live never counted or showed a
-        // marker-only verdict (e.g. plain "[Plan cancelled]"), so skip it here
-        // too — both to hide the grok-only marker and to keep userMsgCount
-        // aligned with the afterUserMessage positions the host persisted.
-        state.skipUserBubble = true;
-        return;
-      }
-      // Marker + comment: drop the marker, keep the user's words. Live
-      // counted this (the comment), so we count it here too.
-      text = verdict.text;
-      // Restore has no agentStart between turns — a new user bubble is the
-      // turn boundary. Pin the previous turn's change list before clearing.
-      pinTurnDiffSummary();
-      startTurnDiffTracking();
-      state.userMsgCount += 1;
-      state.activeUserEl = addMessage("user", parseAgentMessagePrompt(text) ? text : "", undefined, { timestampMs, forkBefore });
-      state.activeUserRaw = "";
-    }
-    if (state.skipUserBubble) return; // marker-only verdict: no user bubble
-    if (state.suppressReplayTurn) return; // still inside the primer's user message
-    state.activeUserRaw += text;
-    const received = parseAgentMessagePrompt(state.activeUserRaw);
-    if (received) {
-      if (state.activeUserEl.classList.contains("agent-message-turn")) {
-        paintAgentMessageRow(state.activeUserEl, received);
-      } else {
-        // A provider can split the framing across several user_message_chunks.
-        const row = makeReceivedAgentMessageRow(received, true);
-        state.activeUserEl.closest(".msg").replaceWith(row);
-        state.activeUserEl = row;
-        refreshUserRewindButtons();
-      }
-      scrollToBottom();
+    const verdict = replayedUserBubbleVerdict(text);
+    state.skipUserBubble = !!verdict.hide;
+    if (verdict.hide) splitAgentSegment();
+    if (verdict.hide === "turn") {
+      state.suppressReplayTurn = true;
       return;
     }
-    const interjection = isInterjectionText(state.activeUserRaw);
-    if (interjection) {
-      const steerEl = state.activeUserEl.closest(".msg");
-      if (steerEl && steerEl.dataset.steer !== "1") {
-        // Classification may need several chunks. Undo the speculative prompt
-        // count once, then advance the independent in-turn coordinate.
-        state.userMsgCount = Math.max(0, state.userMsgCount - 1);
-        state.interjectionCount += 1;
-        steerEl.dataset.steer = "1";
-        steerEl.querySelector(".msg-fork-btn")?.remove();
-        refreshUserRewindButtons();
-      }
+    if (verdict.hide === "reminder") return;
+    state.suppressReplayTurn = false;
+    if (verdict.hide === "marker") {
+      // Drain saved plan verdicts without adding a prompt or rewind step.
+      drainPlanHistory(state.userMsgCount);
+      drainPermissionHistory(state.userMsgCount);
+      return;
     }
-    const displayRaw = interjection
-      ? stripInterjectionEnvelope(state.activeUserRaw)
-      : state.activeUserRaw;
+    text = verdict.text;
+    const steer = isInterjectionText(text);
+    beginPrompt(steer);
+    const received = !steer && parseAgentMessagePrompt(text);
+    const body = addMessage("user", received ? text : "", undefined,
+      { timestampMs, steer, forkBefore: steer ? undefined : forkBefore });
+    if (received) return;
+    const displayRaw = steer ? stripInterjectionEnvelope(text) : text;
     // The replayed prompt carries the <vscode-context> envelope we sent; strip it
     // back out so the bubble shows the user's own words + filename-only chips (with
     // the full path on hover), matching the live send — not the raw paths inline.
@@ -19397,9 +19384,9 @@ ${fullText}`
     const imagePreviews = new Map(
       (images || []).map((image) => [image.imageIndex, image]),
     );
-    state.activeUserEl.innerHTML = renderMarkdown(imageTags.body);
-    applyAutoDir(state.activeUserEl);
-    const msgEl = state.activeUserEl.closest(".msg");
+    body.innerHTML = renderMarkdown(imageTags.body);
+    applyAutoDir(body);
+    const msgEl = body.closest(".msg");
     if (msgEl) msgEl._copyText = imageTags.body;
     const chipTags = [
       ...parsed.files.map((f) => makeMsgChipTag(f)),
@@ -19413,13 +19400,13 @@ ${fullText}`
           fullId: imagePreviews.get(im.index)?.fullId,
         })),
     ];
-    const bubble = state.activeUserEl.parentElement;
+    const bubble = body.parentElement;
     bubble.querySelector(".msg-chips")?.remove();
     if (chipTags.length) {
       const chipsRow = document.createElement("div");
       chipsRow.className = "msg-chips";
       for (const tag of chipTags) chipsRow.appendChild(tag);
-      state.activeUserEl.after(chipsRow);
+      body.after(chipsRow);
     }
     if (msgEl) scheduleUserMessageCollapsible(msgEl, bubble);
     scrollToBottom();
@@ -20680,7 +20667,6 @@ ${fullText}`
     detachAgentBubble();
     const row = makeSentAgentMessageRow(call);
     appendTranscriptChild(row);
-    pinTurnDiffSummary();
     scrollToBottom();
   }
 
@@ -24383,7 +24369,7 @@ ${fullText}`
     "museSettings",
     "autoCompactSettings",
     "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "expandCommandOutputs",
-    "steerByDefault", "steeringState", "promptNav", "expandDiffCard", "showTurnDuration", "steerUnavailable", "soundNotifications", "processingSound", "inputNeededSound", "deskAlerts",
+    "steerByDefault", "steeringState", "promptNav", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerUnavailable", "soundNotifications", "processingSound", "inputNeededSound", "deskAlerts",
     "readRepliesAloud", "summarizeRepliesAloud", "fontScale", "voiceConfigured",
     "providerState", "githubState", "mcpServers", "mcpConnectors", "remoteStatus", "telemetryEnabled", "thumbsFeedback", "grokUpdateStatus", "initialized",
   ]);
@@ -24536,6 +24522,7 @@ ${fullText}`
         state.museSandboxUnavailable = msg.museSandboxUnavailable;
         state.turnDurationAvailable = typeof msg.showTurnDuration === "boolean";
         if (!IS_REMOTE) {
+          state.showTurnDiffSummary = msg.showTurnDiffSummary;
           state.expandDiffCard = msg.expandDiffCard === true;
           applyExpandDiffCard();
           applyShowTurnDuration(msg.showTurnDuration === true);
@@ -24568,7 +24555,9 @@ ${fullText}`
         chatSetupFinished = true;
         chatSetupOffer = null;
         chatSetupReported.clear();
-        if (IS_REMOTE && typeof msg.expandDiffCard === "boolean" && msg.expandDiffCard !== state.expandDiffCard) {
+        if (IS_REMOTE && typeof msg.expandDiffCard === "boolean") {
+          // A preselected preset still needs explicit device-local keys.
+          applySettingsChange("showTurnDiffSummary", msg.expandDiffCard);
           applySettingsChange("expandDiffCard", msg.expandDiffCard);
           refreshSettingsOverlay();
         }
@@ -24893,6 +24882,12 @@ ${fullText}`
         // the queued block's Steer button is unaffected.
         state.steerByDefault = !!msg.value;
         break;
+      case "showTurnDiffSummary":
+        if (!IS_REMOTE) {
+          state.showTurnDiffSummary = !!msg.value;
+          applyTurnDiffSummaryVisibility();
+        }
+        break;
       case "expandDiffCard":
         // Settings in a separate IDE webview reaches the transcript via host.
         // A remote keeps its own value even if an older relay mirrors this.
@@ -25130,14 +25125,10 @@ ${fullText}`
         state.turnRating = 0;
         state.activeAgentEl = null;
         state.activeAgentRaw = "";
-        state.activeUserEl = null;
-        state.activeUserRaw = "";
         state.activeThoughtEl = null;
         state.activeToolGroupEl = null;
         state.turnAgentActionsEl = null;
-        state.turnEditsByToolCallId.clear();
-        state.turnDiffBaseline = null;
-        state.turnDiffSummaryEl = null;
+        state.turn = newTurn();
         // The host has just rebuilt the aggregate from the surviving ledger.
         // No completed-turn figure survives a rewind; when the whole transcript
         // is gone, neither does the session aggregate.
@@ -25743,32 +25734,12 @@ ${fullText}`
           state.pendingSubmissionChipIds = [];
           renderQueuedBlocks();
         }
-        // A steer/interjection is part of the already-running turn: it renders
-        // as a bubble but never advances the prompt counter or drains cards at
-        // a new prompt boundary. Real sends do both.
-        if (msg.steer) {
-          drainPlanHistory(state.userMsgCount);
-          state.interjectionCount += 1;
-        } else {
-          // A new prompt ends any reply still open. Live, the previous turn is
-          // already committed; on a re-focus rebuild a history-opened chat's
-          // replay ends inside the outer bracket, which commits nothing, so the
-          // live reply would join the last history reply.
-          if (state.activeAgentEl || state.activeThoughtEl || state.activeToolGroupEl) commitAgentTurn();
-          drainPlanHistory(state.userMsgCount);
-          drainPermissionHistory(state.userMsgCount);
-          state.userMsgCount += 1;
-          // Previous agent turn is over: pin its change list and drop the live
-          // tracker so this user message starts a clean turn boundary. A steer
-          // is the same turn, so it deliberately keeps the running tracker.
-          pinTurnDiffSummary();
-          startTurnDiffTracking();
-        }
+        beginPrompt(msg.steer);
         const prompt = addMessage("user", msg.text, msg.chips || [], { steer: msg.steer, forkBefore: msg.forkBefore });
         if (!prompt.classList.contains("agent-message-turn")) forceScrollToBottom(); // the person's own send (#16)
         break;
       case "turnDiffBaseline":
-        state.turnDiffBaseline = { turnId: msg.turnId, cwd: msg.cwd };
+        state.turn.baseline = { turnId: msg.turnId, cwd: msg.cwd };
         break;
       case "turnFileDiffResult":
         handleTurnFileDiffResult(msg);
@@ -25780,10 +25751,8 @@ ${fullText}`
         // turn that just finished is rateable.
         retireLiveTurnFeedback(state.turnAgentActionsEl);
         state.turnAgentActionsEl = null; // new turn → previous turn keeps its footer
-        // Fresh tracker for this turn's edits (userMessage already closed the
-        // previous card on a live send; this also covers afterTurn follow-ups
-        // that emit agentStart without a new user bubble).
-        startTurnDiffTracking();
+        // A follow-up may start without an intervening user bubble.
+        if (state.turn.finished) state.turn = newTurn();
         if (!state.replaying) state.turnRating = 0;
         state.ttsTurnText = "";
         showGrokking();
@@ -25821,7 +25790,7 @@ ${fullText}`
         addGeneratedMedia(msg);
         break;
       case "userMessageChunk":
-        appendUserChunk(msg.text, msg.timestampMs, msg.images, msg.startsMessage, msg.forkBefore);
+        appendUserChunk(msg.text, msg.timestampMs, msg.images, msg.forkBefore);
         break;
       case "imageFull": {
         // Ignore an answer for a picture the overlay has moved on from, so a
@@ -25866,8 +25835,14 @@ ${fullText}`
             state.replayHeld = [];
             applyHistoryWindow(held);
           }
-          const inFlightSpeech = state.busy ? state.activeAgentRaw : "";
-          commitAgentTurn(); // finalize the last turn while still flagged as replay
+          // Startup also sets busy, but only an unlocked turn can still stream.
+          const running = state.busy && !state.busyLocked;
+          if (running) {
+            flushAgent();
+            flushThought();
+          } else {
+            finishTurn();
+          }
           state.replaying = false;
           state.repoSwitchPending = false;
           // historyReplay is never identity confirmation. If a rail click is
@@ -25882,11 +25857,9 @@ ${fullText}`
           if (chatSetupOffer || projectImportOffer) renderWelcomeTip();
           takeDesktopLaunchComposerFocus();
           renderRepoChip();
-          // A remote snapshot can end while its latest turn is still running.
-          // Seed the already-rendered prefix only in that case, so the eventual
-          // live agentEnd speaks the complete reply. Finished buffered turns
-          // remain empty and can never be re-spoken on reconnect.
-          state.ttsTurnText = inFlightSpeech;
+          // A running reply can span corrections and tools. Keep every segment
+          // for the eventual live agentEnd, and never re-speak a finished turn.
+          if (!running) state.ttsTurnText = "";
           state.suppressReplayTurn = false; // replay over → no longer suppressing
           state.skipUserBubble = false;
           // Anything left in the queue is either legacy (no afterUserMessage)
@@ -25904,7 +25877,7 @@ ${fullText}`
           }
           // A replay can end without a turn_completed frame. Reveal the final
           // footer as history even though the renderer has left replay mode.
-          revealTurnFooter({ replaying: true });
+          if (!running) revealTurnFooter({ replaying: true });
           syncAllUserMessagesCollapsible();
           // Remote reconnect/cold-load delivers only a recent window. Label
           // the export so it cannot be read as the whole transcript.
@@ -26104,7 +26077,7 @@ ${fullText}`
         const u = msg.update || {};
         if (u.sessionUpdate === "turn_completed") {
           if (state.replaying) {
-            commitAgentTurn();
+            finishTurn();
             revealTurnFooter({ timestampMs: msg.timestampMs });
           }
           break;
@@ -26408,6 +26381,7 @@ ${fullText}`
         stopProcessingCue();
         hideGrokking(); // turn ended (possibly before any content)
         hideThinkingIndicator();
+        finishTurn();
         revealTurnFooter();
         // Image-read failures fire agentError before a turn starts — don't
         // restamp the previous reply. A prompt that actually failed is busy.
@@ -26426,6 +26400,7 @@ ${fullText}`
         // A turn that ends with NO content (grok's [Plan cancelled] ack can be
         // empty) would otherwise orphan the dots forever — content-based
         // clearing never fires.
+        finishTurn();
         if (msg.forkPoint) addForkAction(state.turnAgentActionsEl, msg.forkPoint);
         revealTurnFooter({ end: msg });
         markLiveTurnFeedback();
@@ -26441,6 +26416,8 @@ ${fullText}`
         if (IS_REMOTE && !state.replaying) {
           for (const pending of remoteSendWaits()) recoverRemoteSend(pending, true);
         }
+        finishTurn();
+        revealTurnFooter();
         state.turnForkSessionId = null;
         document.body.classList.remove("turn-fork-supported");
         if (state.modelCatalogPending) setModelCatalogPending(false);

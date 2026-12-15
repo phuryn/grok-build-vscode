@@ -692,6 +692,18 @@
       message: (value) => ({ type: "setExpandCommandOutputs", value }),
     },
     {
+      id: "showTurnDiffSummary",
+      category: "general",
+      title: l10n("Show changed files"),
+      description: l10n("Show a summary of file changes at the end of each turn."),
+      kind: "toggle",
+      defaultValue: false,
+      visible: (s) => purposeOf(s) === "coding",
+      get: (s) => !!(s?.showTurnDiffSummary ?? s?.expandDiffCard),
+      localOnly: (s, env) => !!env?.isRemote,
+      message: (value) => ({ type: "setShowTurnDiffSummary", value }),
+    },
+    {
       id: "expandDiffCard",
       category: "general",
       title: l10n("Expand diff card"),
@@ -699,6 +711,7 @@
       kind: "toggle",
       defaultValue: false,
       visible: (s) => purposeOf(s) === "coding",
+      enabled: (s) => !!(s?.showTurnDiffSummary ?? s?.expandDiffCard),
       get: (s) => !!(s && s.expandDiffCard),
       // VS Code Settings is a separate webview; only a remote applies locally.
       localOnly: (s, env) => !!(env && env.isRemote),
@@ -1945,11 +1958,17 @@
       rowEnabled(row, snapshot));
   }
 
+  // restoreTargets already checked the initial state. Hiding changed files
+  // disables expansion without clearing it, so a reset must still write Off.
+  function canApplyRestore(row, snapshot) {
+    return row.id === "expandDiffCard" || rowEnabled(row, snapshot);
+  }
+
   function restoreChanges(categoryId, snapshot, env) {
     let next = snapshot;
     const out = [];
     for (const row of restoreTargets(categoryId, snapshot, env)) {
-      if (!rowEnabled(row, next)) continue;
+      if (!canApplyRestore(row, next)) continue;
       if (rowValue(row, next) === row.defaultValue) continue;
       out.push(row);
       next = applyValue(row, row.defaultValue, next);
@@ -2004,6 +2023,9 @@
         break;
       case "steerByDefault":
         next.steerByDefault = !!value;
+        break;
+      case "showTurnDiffSummary":
+        next.showTurnDiffSummary = !!value;
         break;
       case "expandDiffCard":
         next.expandDiffCard = !!value;
@@ -2096,6 +2118,7 @@
       // and the row must stay hidden rather than appear and do nothing (#174).
       traySupported: false,
       desktopTray: true,
+      showTurnDiffSummary: undefined,
       expandDiffCard: false,
       showTurnDuration: false,
       turnDurationAvailable: false,
@@ -3785,7 +3808,7 @@
       const targets = pendingRestore || [];
       pendingRestore = null;
       for (const row of targets) {
-        if (!rowEnabled(row, snapshot)) continue;
+        if (!canApplyRestore(row, snapshot)) continue;
         const current = rowValue(row, snapshot);
         if (current === row.defaultValue) continue;
         commit(row, row.defaultValue);

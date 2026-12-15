@@ -467,6 +467,11 @@
           "default": false,
           "markdownDescription": "%configuration.grok.expandCommandOutputs.markdownDescription%"
         },
+        "grok.showTurnDiffSummary": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "%configuration.grok.showTurnDiffSummary.markdownDescription%"
+        },
         "grok.expandDiffCard": {
           "type": "boolean",
           "default": false,

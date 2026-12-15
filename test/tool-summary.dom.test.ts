@@ -741,9 +741,12 @@ describe("plan / permission cards sit below interleaved narration + tools", () =
     expect(cardSeq(doc)).toEqual([
       "agent:I'll remove the stale files.",
       "tools:Ran 2 commands",
-      // rm commands are tracked as turn-level deletes (Changed N files card).
-      "turn-diff-summary",
       "PERM-CARD",
+    ]);
+    dispatch(window, { type: "agentEnd" });
+    expect(cardSeq(doc).slice(-2)).toEqual([
+      "PERM-CARD",
+      "turn-diff-summary",
     ]);
   });
 });

@@ -54,6 +54,7 @@ export function chatSetupChanges(
   access: { local: boolean; worktrees: boolean },
 ): WebviewMsg[] {
   const changes: WebviewMsg[] = [];
+  if (answer.skipped) return changes;
   const appPurpose = answer.purpose === "knowledge" ? "knowledge" : "coding";
   if (answer.purposeChanged && appPurpose !== current.appPurpose) {
     changes.push({ type: "setAppPurpose", value: appPurpose });
@@ -67,7 +68,12 @@ export function chatSetupChanges(
     const expand = answer.detail === "everything";
     if (expand !== current.showThinking) changes.push({ type: "setShowThinking", value: expand });
     if (expand !== current.expandCommandOutputs) changes.push({ type: "setExpandCommandOutputs", value: expand });
-    if (access.local && expand !== current.expandDiffCard) changes.push({ type: "setExpandDiffCard", value: expand });
+  }
+  // Accepting the displayed preset pins both choices, even when the effective
+  // value already matches. Other detail preferences stay put unless changed.
+  if (access.local) {
+    const expand = answer.detail === "everything";
+    changes.push({ type: "setExpandDiffCard", value: expand }, { type: "setShowTurnDiffSummary", value: expand });
   }
   return changes;
 }

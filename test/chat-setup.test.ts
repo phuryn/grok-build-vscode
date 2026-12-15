@@ -19,6 +19,10 @@ const local = { local: true, worktrees: true };
 const remote = { local: false, worktrees: false };
 const off = { showThinking: false, expandCommandOutputs: false, expandDiffCard: false };
 const prefs = { appPurpose: "coding" as const, worktreesEnabled: false, ...off };
+const summary = [
+  { type: "setExpandDiffCard", value: false },
+  { type: "setShowTurnDiffSummary", value: false },
+];
 const unchanged: ChatSetupAnswer = {
   reason: "done", purpose: "coding", detail: "summary", purposeChanged: false, detailChanged: false,
 };
@@ -56,23 +60,24 @@ describe("first-chat setup choices", () => {
     }
   });
 
-  it("keeps a mixed configuration when accepting Summary as shown", () => {
-    expect(chatSetupChanges(unchanged, { ...prefs, showThinking: true }, local)).toEqual([]);
+  it("keeps unrelated mixed preferences when accepting Summary as shown", () => {
+    expect(chatSetupChanges(unchanged, { ...prefs, showThinking: true }, local)).toEqual(summary);
   });
 
-  it("only sets the switches that differ from a newly chosen detail level", () => {
+  it("applies changed detail switches and saves both changed-files preferences", () => {
     expect(chatSetupChanges({ ...unchanged, detail: "everything", detailChanged: true }, {
       ...prefs, showThinking: true,
     }, local)).toEqual([
       { type: "setExpandCommandOutputs", value: true },
       { type: "setExpandDiffCard", value: true },
+      { type: "setShowTurnDiffSummary", value: true },
     ]);
     expect(chatSetupChanges({ ...unchanged, detailChanged: true }, {
       ...prefs, showThinking: true, expandCommandOutputs: true, expandDiffCard: true,
     }, local)).toEqual([
       { type: "setShowThinking", value: false },
       { type: "setExpandCommandOutputs", value: false },
-      { type: "setExpandDiffCard", value: false },
+      ...summary,
     ]);
   });
 
@@ -87,10 +92,11 @@ describe("first-chat setup choices", () => {
     expect(chatSetupChanges(enable, { ...prefs, appPurpose: "knowledge" }, local)).toEqual([
       { type: "setAppPurpose", value: "coding" },
       { type: "setManagedWorktrees", key: "enabled", value: true },
+      ...summary,
     ]);
     expect(chatSetupChanges({ ...unchanged, purposeChanged: true }, { ...prefs, worktreesEnabled: true }, local))
-      .toEqual([{ type: "setManagedWorktrees", key: "enabled", value: false }]);
-    expect(chatSetupChanges({ ...enable, purposeChanged: false }, prefs, local)).toEqual([]);
+      .toEqual([{ type: "setManagedWorktrees", key: "enabled", value: false }, ...summary]);
+    expect(chatSetupChanges({ ...enable, purposeChanged: false }, prefs, local)).toEqual(summary);
   });
 
   it("keeps the existing remote permission tiers and validates the completion message", () => {
@@ -186,7 +192,7 @@ describe("host setup completion", () => {
     const { sidebar, posted, values, config, update } = host();
     sidebar.handleSend = vi.fn(async () => {
       expect(values.get(APP_PURPOSE_KEY)).toBe("coding");
-      expect([...config.values()]).toEqual([true, true, true]);
+      expect(Object.fromEntries(config)).toEqual({ showThinking: true, expandCommandOutputs: true, expandDiffCard: true, showTurnDiffSummary: true });
     });
     const completion = sidebar.onAdmittedMessage({
       type: "completeChatSetup", reason: "sent", purpose: "coding", detail: "everything",
@@ -198,7 +204,7 @@ describe("host setup completion", () => {
     await sidebar.onAdmittedMessage({ type: "completeChatSetup", ...unchanged, purpose: "knowledge",
       detail: undefined, purposeChanged: true }, "local");
     expect(posted).toEqual([{ type: "appPurpose", value: "coding" }, { type: "chatSetupComplete" }]);
-    expect(update).toHaveBeenCalledTimes(3);
+    expect(update).toHaveBeenCalledTimes(4);
     expect(sidebar.handleSend).toHaveBeenCalledOnce();
   });
 
@@ -358,6 +364,7 @@ describe("host setup completion", () => {
       { type: "setShowThinking", value: true },
       { type: "setExpandCommandOutputs", value: true },
       { type: "setExpandDiffCard", value: true },
+      { type: "setShowTurnDiffSummary", value: true },
     ]) sidebar.handleRemoteMessage("phone", message);
     await vi.waitFor(() => expect(posted).toContainEqual({ type: "worktreesEnabled", value: true }));
     expect(values.get("grok.managedWorktrees")).toEqual({ enabled: true, branchPrefix: "desk/" });

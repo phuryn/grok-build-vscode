@@ -28,6 +28,7 @@ import { removeRetiredAgyInstall } from "./agy-storage-migration";
 import type {
   Host,
   HostCancellationToken,
+  HostConfiguration,
   HostContext,
   HostDisposable,
   HostTextDocumentContentProvider,
@@ -884,6 +885,13 @@ interface SessionsListOptions {
 }
 
 type GrokSessionsListOptions = Omit<SessionsListOptions, "providerCursor">;
+// A package default is not an explicit choice. Unconfigured installations
+// follow expansion, including when the user changes it in another window.
+function showTurnDiffSummary(cfg: HostConfiguration): boolean {
+  const choice = cfg.inspect?.<boolean>("showTurnDiffSummary");
+  return choice?.workspaceFolderValue ?? choice?.workspaceValue ?? choice?.globalValue ?? cfg.get("expandDiffCard", false);
+}
+
 type GrokSessionsListMessage = Extract<HostMsg, { type: "sessions" }>;
 
 interface RecentCatalog {
@@ -1341,6 +1349,7 @@ export class GrokSidebar {
     "setAutoCompact",
     "setMuseSetting", "setDefaultMuseMode",
     "setPinLiveWorkflows",
+    "setShowTurnDiffSummary",
     "setExpandDiffCard",
     "setShowTurnDuration",
     "setSoundNotifications",
@@ -4090,11 +4099,15 @@ export class GrokSidebar {
       // The only path by which the VS Code settings TAB reaches the chat
       // webview: these toggles post a setter, config changes, and the host
       // re-broadcasts to the panel that owns the transcript controls.
-      if (e.affectsConfiguration("grok.expandDiffCard")) {
-        this.post({
-          type: "expandDiffCard",
-          value: this.host.getConfiguration("grok").get<boolean>("expandDiffCard", false),
-        });
+      const expansionChanged = e.affectsConfiguration("grok.expandDiffCard");
+      if (expansionChanged || e.affectsConfiguration("grok.showTurnDiffSummary")) {
+        const cfg = this.host.getConfiguration("grok");
+        const send = (message: HostMsg) => {
+          this.post(message);
+          void this.settingsEditor?.webview.postMessage(message);
+        };
+        if (expansionChanged) send({ type: "expandDiffCard", value: cfg.get("expandDiffCard", false) });
+        send({ type: "showTurnDiffSummary", value: showTurnDiffSummary(cfg) });
       }
       if (e.affectsConfiguration("grok.showTurnDuration")) {
         const message: HostMsg = {
@@ -16617,10 +16630,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.host.getConfiguration("grok")
           .update("steerByDefault", !!msg.value, "global");
         break;
-      case "setExpandDiffCard":
-        await this.host.getConfiguration("grok")
-          .update("expandDiffCard", !!msg.value, "global");
+      case "setShowTurnDiffSummary":
+      case "setExpandDiffCard": {
+        const cfg = this.host.getConfiguration("grok");
+        const key = msg.type === "setExpandDiffCard" ? "expandDiffCard" : "showTurnDiffSummary";
+        if (typeof msg.value === "boolean") await cfg.update(key, msg.value, configWriteTarget(cfg.inspect?.(key)));
         break;
+      }
       case "setShowTurnDuration":
         await this.host.getConfiguration("grok")
           .update("showTurnDuration", !!msg.value, "global");
@@ -23231,7 +23247,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       expandDiffCard: cfg.get("expandDiffCard", false),
     }, { local: origin === "local", worktrees: this.supportsManagedWorktrees() });
     for (const change of changes) await this.onAdmittedMessage(change, origin);
-    if (requester && answer.detailChanged) {
+    if (requester && answer.detail) {
       this.sendRemoteRequester(requester, { type: "chatSetupComplete", expandDiffCard: answer.detail === "everything" });
     }
     this.reportTelemetry((sys, sessionId, timestamp) => buildChatSetupCompletedEvent({
@@ -24060,6 +24076,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       expandCommandOutputs: cfg.get("expandCommandOutputs", false),
       steerByDefault: cfg.get("steerByDefault", false),
       expandDiffCard: cfg.get("expandDiffCard", false),
+      showTurnDiffSummary: showTurnDiffSummary(cfg),
       showTurnDuration: cfg.get("showTurnDuration", false),
       promptNav: cfg.get("promptNav", true),
       autoCompactSettings: this.autoCompactSettings(),
@@ -24530,7 +24547,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private static readonly EDITOR_CHAT_SHARED_TYPES = new Set<HostMsg["type"]>([
     "providerState", "modelPins", "fontScale", "showThinking", "expandCommandOutputs",
-    "expandDiffCard", "showTurnDuration", "steerByDefault", "promptNav", "autoCompactSettings", "pinLiveWorkflows",
+    "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault", "promptNav", "autoCompactSettings", "pinLiveWorkflows",
     "museSettings", "thumbsFeedback", "appPurpose", "chatSetupComplete", "remoteStatus",
   ]);
 
@@ -28859,6 +28876,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         expandCommandOutputs: cfg.get("expandCommandOutputs", false),
         steerByDefault: cfg.get("steerByDefault", false),
         expandDiffCard: cfg.get("expandDiffCard", false),
+        showTurnDiffSummary: showTurnDiffSummary(cfg),
         showTurnDuration: cfg.get("showTurnDuration", false),
         promptNav: cfg.get("promptNav", true),
         autoCompactSettings: this.autoCompactSettings(),
@@ -28972,6 +28990,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (msg.type === "appPurpose") surface.update({ appPurpose: msg.value });
         if (msg.type === "managedWorktreeSettings") surface.update({ managedWorktreeSettings: msg });
         if (msg.type === "autoCompactSettings") surface.update({ autoCompactSettings: msg.value });
+        if (msg.type === "expandDiffCard") surface.update({ expandDiffCard: msg.value });
+        if (msg.type === "showTurnDiffSummary") surface.update({ showTurnDiffSummary: msg.value });
         if (msg.type === "showTurnDuration") surface.update({ showTurnDuration: msg.value });
         if (msg.type === "deskAlerts") surface.update({ deskAlerts: msg.value });
         if (msg.type === "voiceConfigured") {

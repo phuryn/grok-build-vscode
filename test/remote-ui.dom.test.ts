@@ -1215,11 +1215,13 @@ describe("AFK Pilot shared webview controls", () => {
     dispatch(window, { type: "historyReplay", active: true });
     dispatch(window, { type: "agentStart" });
     dispatch(window, { type: "messageChunk", text: "Started before reconnect. " });
+    dispatch(window, { type: "userMessage", text: "Check tests too", steer: true });
+    dispatch(window, { type: "messageChunk", text: "Checked tests. " });
     dispatch(window, { type: "historyReplay", active: false });
     dispatch(window, { type: "messageChunk", text: "Finished after sync." });
     dispatch(window, { type: "agentEnd" });
 
-    expect(spoken).toEqual(["Started before reconnect. Finished after sync."]);
+    expect(spoken).toEqual(["Started before reconnect. Checked tests. Finished after sync."]);
   });
 
   it("keeps snapshot suppression active across nested load-session replay brackets", () => {

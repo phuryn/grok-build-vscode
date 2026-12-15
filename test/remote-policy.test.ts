@@ -1710,6 +1710,10 @@ describe("a cloud environment is its own desk", () => {
 
 describe("the diff-card preference belongs to each device", () => {
   it("keeps both directions host-local and needs no remote session binding", () => {
+    expect(INBOUND_DISPOSITION.setShowTurnDiffSummary).toBe(INBOUND_DISPOSITION.setPromptNav);
+    expect(REMOTE_REQUIRES_BOUND_SESSION.setShowTurnDiffSummary).toBe(false);
+    expect(OUTBOUND_DISPOSITION.showTurnDiffSummary).toBe("host-local");
+    expect(transformHostMsgForRemote({ type: "showTurnDiffSummary", value: true })).toBeNull();
     expect(INBOUND_DISPOSITION.setExpandDiffCard).toBe(INBOUND_DISPOSITION.setPromptNav);
     expect(REMOTE_REQUIRES_BOUND_SESSION.setExpandDiffCard).toBe(false);
     expect(OUTBOUND_DISPOSITION.expandDiffCard).toBe("host-local");

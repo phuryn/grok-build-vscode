@@ -40,6 +40,7 @@ export const CONFIG_DEFAULTS: Readonly<Record<string, unknown>> = {
   "grok.terminalShell": "auto",
   "grok.showThinking": false,
   "grok.expandCommandOutputs": false,
+  "grok.showTurnDiffSummary": false,
   "grok.expandDiffCard": false,
   "grok.showTurnDuration": false,
   "grok.steerByDefault": false,

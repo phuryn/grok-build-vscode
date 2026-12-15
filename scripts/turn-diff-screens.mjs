@@ -123,7 +123,7 @@ html, body {
 ${chatCss}</style></head>
 <body class="${themeClass}">${BODY}
 <script>
-  Object.defineProperty(window, "localStorage", { value: { getItem: (key) => key === "grok.remote.expandDiffCard" ? "${!!expand}" : null, setItem: () => {} } });
+  Object.defineProperty(window, "localStorage", { value: { getItem: (key) => key === "grok.remote.showTurnDiffSummary" ? "true" : key === "grok.remote.expandDiffCard" ? "${!!expand}" : null, setItem: () => {} } });
   window.acquireVsCodeApi = () => ({
     postMessage: (m) => { (window.__posted ||= []).push(m); },
     setState: () => {}, getState: () => undefined,
@@ -213,6 +213,15 @@ const LONG_PATH_TURN = [
 
 const CASES = {
   turn: { messages: TURN, expectCard: true },
+  hidden: { messages: [...TURN, { type: "showTurnDiffSummary", value: false }], expectCard: false, expand: true },
+  steered: { messages: [
+    ...TURN.slice(0, 4),
+    { type: "messageChunk", text: "I changed the connection." },
+    { type: "userMessage", text: "Remove the old poller too.", steer: true },
+    ...TURN.slice(4, -1),
+    { type: "messageChunk", text: "The old poller is gone." },
+    { type: "agentEnd" },
+  ], expectCard: true, remote: true },
   longPath: { messages: LONG_PATH_TURN, expectCard: true, expand: true },
   // Tool expansion is independent of the card's own default.
   expanded: { messages: [...TURN, { type: "expandCommandOutputs", value: true }], expectCard: true },
@@ -281,10 +290,13 @@ try {
         }
         if (!spec.remote) {
           await p.evaluate((expand) => window.dispatchEvent(new MessageEvent("message", {
-            data: { type: "initialState", appPurpose: "coding", expandDiffCard: !!expand },
+            data: { type: "initialState", appPurpose: "coding", showTurnDiffSummary: true, expandDiffCard: !!expand },
           })), spec.expand);
         }
         for (const m of spec.messages) {
+          if (m.type === "agentEnd" && await p.locator(".turn-diff-summary").count()) {
+            fail(caseName + " shows a live card before the turn ends");
+          }
           await p.evaluate((data) => window.dispatchEvent(new MessageEvent("message", { data })), m);
         }
         await p.waitForTimeout(60);
@@ -436,7 +448,12 @@ try {
         }
         // Four edit/delete tool calls, three distinct paths — remote-uplink.ts
         // is edited twice and must be ONE row. That dedup is the feature.
-        if (spec.expectCard && caseName === "turn") {
+        if (caseName === "steered") {
+          const y = await p.locator("#messages .msg.agent, #messages .msg.user[data-steer], .turn-diff-summary")
+            .evaluateAll(rows => rows.map(row => row.getBoundingClientRect().top));
+          if (y.length !== 4 || !y.every((top, i) => !i || top > y[i - 1])) fail(id + " misplaced correction or summary");
+        }
+        if (spec.expectCard && (caseName === "turn" || caseName === "steered")) {
           if (seen.title !== "Changed 3 files") {
             fail(`${id}: title reads "${seen.title}", expected "Changed 3 files"`);
           }

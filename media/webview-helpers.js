@@ -183,7 +183,7 @@
     "subscriptionUsage",
     "promptComplete", "contextUsage", "commandOutput", "expandCommandOutputs", "setAllToolDetails", "focusInput", "findInSession", "restoreComposer", "truncateMessages", "uiConfirmRequest", "uiConfirmResolved", "agentReset", "agentError", "agentEnd", "exit", "setBusy", "summarizing",
     "sessionContext", "clearMessages", "onboarding", "error", "hostNotice", "continuationCarry", "xaiNotification", "subagentUpdate", "childStream", "runProgress", "sessions", "repoSessions", "pinnedSessions", "repos",
-    "sessionDot", "queuedSends", "agentMessageInbox", "submitQueuedSend", "steerUnavailable", "steeringState", "feedbackAvailability", "turnFeedbackAck", "usage", "steerByDefault", "promptNav", "autoCompactSettings", "pinLiveWorkflows", "expandDiffCard", "showTurnDuration", "soundNotifications", "processingSound", "inputNeededSound", "readRepliesAloud", "summarizeRepliesAloud", "speechSummary", "imageFull", "imageOriginal", "moveComposerCaret",
+    "sessionDot", "queuedSends", "agentMessageInbox", "submitQueuedSend", "steerUnavailable", "steeringState", "feedbackAvailability", "turnFeedbackAck", "usage", "steerByDefault", "promptNav", "autoCompactSettings", "pinLiveWorkflows", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "soundNotifications", "processingSound", "inputNeededSound", "readRepliesAloud", "summarizeRepliesAloud", "speechSummary", "imageFull", "imageOriginal", "moveComposerCaret",
     "remoteStatus", "remoteHandoff", "showRemoteHandoff", "hostReachable", "hostLink", "deskAlerts",
   ];
   const WEBVIEW_MESSAGE_TYPES = [
@@ -213,7 +213,7 @@
       "clearAllSessions", "pickFile", "mentionQuery", "addMentionFile", "listProjectDir", "readProjectFile", "writeProjectFile", "gitStatus", "gitFileDiff", "turnFileDiff", "turnFileOpenDiff", "gitRun", "pasteImage", "pasteText", "uploadFile", "voiceStart", "voiceStop",
       "remoteVoiceStart", "remoteVoiceChunk", "remoteVoiceStop", "setVoiceBackend", "configureOpenAiVoice",
       "configureGoogleVoice",
-    "queueSend", "dequeueSend", "clearQueuedSends", "steerSend", "turnFeedback", "forkSession", "forkAtReply", "setSteerByDefault", "setPromptNav", "setAutoCompact", "setPinLiveWorkflows", "setExpandDiffCard", "setShowTurnDuration",
+    "queueSend", "dequeueSend", "clearQueuedSends", "steerSend", "turnFeedback", "forkSession", "forkAtReply", "setSteerByDefault", "setPromptNav", "setAutoCompact", "setPinLiveWorkflows", "setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration",
     "setSoundNotifications", "setProcessingSound", "setInputNeededSound", "setReadRepliesAloud", "setSummarizeRepliesAloud", "setVoiceSendPhrase", "setVoiceKeyterms", "setTelemetryEnabled", "setThumbsFeedback", "setDesktopTray", "summarizeSpeech", "requestImageFull", "requestImageOriginal", "composerFocus",
     "newWorktreeSession", "applyWorktree", "removeWorktree", "rewindSession", "editLastMessage", "uiConfirmAnswer", "workflowControl", "refreshContextDetails",
     "stopDelegatedWork",
@@ -2575,10 +2575,10 @@
     return typeof variant === "string" && variant ? variant : tip.copy;
   }
 
-  function chatSetupPreselection({ appPurpose, worktreesEnabled, showThinking, expandCommandOutputs, expandDiffCard }) {
+  function chatSetupPreselection({ appPurpose, worktreesEnabled, showThinking, expandCommandOutputs, expandDiffCard, showTurnDiffSummary }) {
     return {
       purpose: appPurpose === "coding" ? (worktreesEnabled ? "worktrees" : "coding") : "knowledge",
-      detail: showThinking && expandCommandOutputs && expandDiffCard ? "everything" : "summary",
+      detail: showThinking && expandCommandOutputs && expandDiffCard && showTurnDiffSummary !== false ? "everything" : "summary",
     };
   }
 

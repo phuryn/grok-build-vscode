@@ -64,6 +64,7 @@
   "configuration.grok.terminalShell.enumDescriptions.cmd": "Windows 强制 cmd.exe，macOS 和 Linux 用 /bin/sh",
   "configuration.grok.showThinking.markdownDescription": "在聊天中显示 agent 的推理（thinking）轨迹。默认关闭——agent 思考时显示一个轻量的 \"Thinking…\" 指示。也可以在设置 → **常规 → 显示思考过程**中随时切换（对已加载的会话同样生效）。",
   "configuration.grok.expandCommandOutputs.markdownDescription": "默认展开工具详情——每条 shell 命令的 IN/OUT 块（完整命令文本 + 捕获的输出）和每次编辑的内联 diff（便于审计使用“自动批准”的会话）。开启后，包含命令或编辑详情的分组（如 \"Ran N commands\" 或 \"Edited N files\"）也会展开；只读/探索类分组保持折叠，分组外的单条命令会展开其详情。关闭时：点击行或分组头（›）展开——编辑行始终显示 `+N −M` 变更数，即使其 diff 处于关闭状态。也可以在设置 → **常规 → 展开工具详情**中随时切换。",
+  "configuration.grok.showTurnDiffSummary.markdownDescription": "在每轮编码结束时显示更改的文件。未设置时，跟随“展开差异卡片”。手机和浏览器各自保存此偏好。",
   "configuration.grok.expandDiffCard.markdownDescription": "默认展开每个回合的 Changed-files 卡片，而不是只显示标题。与“展开工具详情”相互独立。在手机或浏览器上这是每台设备各自的偏好。",
   "configuration.grok.showTurnDuration.markdownDescription": "显示每条回复的用时。等待你批准或回答的时间不计入用时。",
   "configuration.grok.openConversationIn.description": "选择单击“项目”视图中的会话时的打开位置。",

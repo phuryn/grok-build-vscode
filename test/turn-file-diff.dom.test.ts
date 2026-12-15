@@ -54,6 +54,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const oldRow = rows(doc)[0];
     start(window, "new-turn");
     edit(window, "new-edit");
+    dispatch(window, { type: "agentEnd" });
     click(window, oldRow);
     expect(posted.at(-1)).toMatchObject({ type: "turnFileDiff", turnId: "old-turn" });
     respond(window, posted.at(-1));
@@ -65,6 +66,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn", "C:/repo");
     edit(window, "absolute", "C:\\repo\\dir\\a.ts");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     expect(posted.at(-1)).toMatchObject({ type: "turnFileDiff", cwd: "C:/repo", path: "dir/a.ts" });
     respond(window, posted.at(-1));
@@ -74,6 +76,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window);
     edit(window, "fallback");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     expect(posted.some(m => m.type === "turnFileDiff")).toBe(false);
     expect(doc.querySelector(".tool-item.expanded, .tool-item-flat.expanded")).not.toBeNull();
@@ -83,6 +86,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn");
     edit(window, "fallback");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     respond(window, posted.at(-1), { ok: false, reason });
     expect(doc.querySelector(".turn-file-diff")).toBeNull();
@@ -96,6 +100,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     dispatch(window, { type: "clearMessages" });
     start(window);
     edit(window, "restored");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     expect(posted.some(m => m.type === "turnFileDiff")).toBe(false);
   });
@@ -104,13 +109,15 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn");
     edit(window, "a1");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     const request = posted.at(-1)!;
     for (const over of [{ turnId: "other" }, { cwd: "/other" }, { path: "b.ts" }, { requestId: "other" }]) {
       respond(window, request, over);
       expect(doc.querySelector(".turn-file-diff")!.textContent).toBe("Loading diff…");
     }
-    edit(window, "a2");
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "a1", status: "completed",
+      content: [{ type: "diff", path: "a.ts", oldText: "old", newText: "final" }] } });
     respond(window, request);
     expect(doc.querySelector(".turn-file-diff")).toBeNull();
     expect(doc.querySelector(".tool-item.expanded, .tool-item-flat.expanded")).toBeNull();
@@ -120,6 +127,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn");
     edit(window, "a1");
+    dispatch(window, { type: "agentEnd" });
     const row = rows(doc)[0];
     click(window, row);
     const first = posted.at(-1)!;
@@ -136,6 +144,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn");
     dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "delete", title: "Delete a.ts", locations: [{ path: "a.ts" }] } });
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     respond(window, posted.at(-1), { patch: "@@ -1,2 +0,0 @@\n-one\n-two\n" });
     expect(doc.querySelectorAll(".turn-file-diff .tdl-del")).toHaveLength(2);
@@ -149,6 +158,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn");
     edit(window, "a1");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     respond(window, posted.at(-1), { patch: text, truncated });
     expect(doc.querySelector(".turn-file-diff")!.textContent).toContain(expected);
@@ -158,6 +168,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn");
     edit(window, "a1");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     respond(window, posted.at(-1), { patch: "@@ -0,0 +1,90 @@\n+<img src=x>\n" + "+line\n".repeat(89) });
     const region = doc.querySelector(".turn-file-diff")!;
@@ -177,6 +188,7 @@ describe("one merged per-file turn diff inline in the card", () => {
       } });
       start(window, "turn");
       edit(window, "a1");
+      dispatch(window, { type: "agentEnd" });
       click(window, rows(doc)[0]);
       vi.advanceTimersByTime(60001);
       expect(doc.querySelector(".turn-file-diff")).toBeNull();
@@ -188,6 +200,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview({ remote });
     start(window, "turn");
     edit(window, "a1");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     const text = "@@ -0,0 +1,250 @@\n" + "+first\n".repeat(250)
       + "@@ -400,0 +650,250 @@\n" + "+second\n".repeat(250);
@@ -236,6 +249,7 @@ describe("one merged per-file turn diff inline in the card", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn");
     edit(window, "a1");
+    dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     respond(window, posted.at(-1), over);
     const region = rows(doc)[0].nextElementSibling!;
@@ -253,6 +267,7 @@ describe("a row with nothing to fall back to says why", () => {
   const deleteRow = (window: any, doc: Document) => {
     start(window, "turn");
     dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "delete", title: "Delete a.ts", locations: [{ path: "a.ts" }] } });
+    dispatch(window, { type: "agentEnd" });
     return [...doc.querySelectorAll(".turn-diff-file")][0];
   };
 

@@ -51,7 +51,7 @@ describe("re-focusing a history-opened chat with a live turn", () => {
     ]);
   });
 
-  it("a steer stays inside the running reply", () => {
+  it("a steer splits the reply into two segments with one turn footer", () => {
     const { window, doc } = bootWebview();
     dispatch(window, INIT);
     dispatch(window, { type: "userMessage", text: "go", chips: [] });
@@ -61,7 +61,13 @@ describe("re-focusing a history-opened chat with a live turn", () => {
     dispatch(window, { type: "messageChunk", text: " part two" });
     dispatch(window, { type: "promptComplete" });
 
-    const agents = [...doc.querySelectorAll("#messages .msg.agent .body")].map((el) => el.textContent?.trim());
-    expect(agents).toEqual(["part one part two"]);
+    expect(transcript(doc)).toEqual(["user:go", "agent:part one", "user:also this", "agent:part two"]);
+    expect(doc.querySelectorAll("#messages .msg.user[data-steer]")).toHaveLength(1);
+    const footers = doc.querySelectorAll<HTMLElement>("#messages .msg.agent .msg-actions");
+    expect(footers).toHaveLength(1);
+    expect(footers[0].hidden).toBe(true);
+    dispatch(window, { type: "agentEnd", durationMs: 3000 });
+    expect(footers[0].hidden).toBe(false);
+    expect(footers[0].querySelector(".msg-duration")?.textContent).toContain("3s");
   });
 });

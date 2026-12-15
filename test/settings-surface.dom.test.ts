@@ -904,7 +904,7 @@ describe("settings overlay (chat.js)", () => {
     }
   });
 
-  it("keeps app purpose and the three detail switches in General Settings", () => {
+  it("keeps app purpose and the four detail switches in General Settings", () => {
     const h = bootWebview();
     seedChat(h);
     openSettings(h);
@@ -914,6 +914,7 @@ describe("settings overlay (chat.js)", () => {
     const switches = {
       showThinking: "setShowThinking",
       expandCommandOutputs: "setExpandCommandOutputs",
+      showTurnDiffSummary: "setShowTurnDiffSummary",
       expandDiffCard: "setExpandDiffCard",
     };
     for (const [id, type] of Object.entries(switches)) {
@@ -1107,7 +1108,7 @@ describe("settings overlay (chat.js)", () => {
     });
     const ids = api.visibleRows(snapshot, vscodeEnv).map((row: { id: string }) => row.id);
     expect(ids).toEqual(expect.arrayContaining([
-      "showThinking", "expandCommandOutputs", "expandDiffCard", "showTurnDuration", "steerByDefault",
+      "showThinking", "expandCommandOutputs", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault",
       "soundNotifications", "processingSound", "inputNeededSound",
       "readRepliesAloud", "summarizeRepliesAloud",
       "openProjectConfig", "showLogs",
@@ -2045,15 +2046,15 @@ describe("settings overlay (chat.js)", () => {
         .filter((row) => row.category === "general")
         .map((row) => row.id);
     expect(generalIds(fullEnv({ isDesktop: true, isRemote: false }))).toEqual([
-      "appPurpose", "chatFontScale", "showThinking", "expandCommandOutputs", "expandDiffCard", "showTurnDuration", "steerByDefault",
+      "appPurpose", "chatFontScale", "showThinking", "expandCommandOutputs", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault",
       "telemetryDesktop", "promptNav", "thumbsFeedback",
     ]);
     expect(generalIds(fullEnv({ isDesktop: false, isRemote: false, clientOwnsFontScale: false }))).toEqual([
-      "appPurpose", "openChatFontScale", "showThinking", "expandCommandOutputs", "expandDiffCard", "showTurnDuration", "steerByDefault",
+      "appPurpose", "openChatFontScale", "showThinking", "expandCommandOutputs", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault",
       "telemetryVsCode", "promptNav", "thumbsFeedback",
     ]);
     expect(generalIds(fullEnv({ isDesktop: true, isRemote: true, hostCaps: { remoteChatDetailSettings: true } }))).toEqual([
-      "appPurpose", "chatFontScale", "showThinking", "expandCommandOutputs", "expandDiffCard", "showTurnDuration", "steerByDefault",
+      "appPurpose", "chatFontScale", "showThinking", "expandCommandOutputs", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault",
       "telemetryRemote", "promptNav", "thumbsFeedbackRemote",
     ]);
   });
@@ -2364,6 +2365,30 @@ describe("settings restore skips disabled rows", () => {
     expect(root.querySelector(".settings-restore")).toBeTruthy();
     expect((root.querySelector('[data-id="voiceSendPhrase"] .settings-text') as HTMLInputElement).value).toBe("ok send");
     expect(root.querySelector('[data-id="voiceKeyterms"]')!.textContent).toContain("useEffect");
+  });
+
+  it.each([true, undefined])("restores both changed-files preferences from Everything (visibility=%s)", showTurnDiffSummary => {
+    const window = new Window({ url: "https://localhost/" });
+    (window as unknown as { eval: (src: string) => void }).eval(settingsSrc);
+    const api = (window as unknown as { GrokSettings: ReturnType<typeof loadSettings> }).GrokSettings;
+    const root = window.document.createElement("div");
+    window.document.body.appendChild(root);
+    const posted: unknown[] = [];
+    api.mount(root as unknown as Element, {
+      snapshot: api.defaultSnapshot({ appPurpose: "coding", showTurnDiffSummary, expandDiffCard: true }),
+      env: api.defaultEnv(fullEnv()), category: "general", standalone: true,
+      post: (msg: unknown) => posted.push(msg),
+    });
+    const click = (selector: string) => root.querySelector(selector)!
+      .dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    click(".settings-restore");
+    const confirmation = root.querySelector(".settings-restore-confirm")!.textContent;
+    expect(confirmation).toContain("Show changed files → Off");
+    expect(confirmation).toContain("Expand diff card → Off");
+    click(".settings-restore-confirm-go");
+    expect(posted).toContainEqual({ type: "setShowTurnDiffSummary", value: false });
+    expect(posted).toContainEqual({ type: "setExpandDiffCard", value: false });
+    window.close();
   });
 
   it("Restore confirm applies only restorable rows and never posts voice text setters", () => {
@@ -3931,7 +3956,7 @@ describe("Show turn duration across settings surfaces", () => {
 });
 
 describe("Expand diff card across settings surfaces", () => {
-  it("is a coding-only General row directly after tool details on every surface", () => {
+  it("keeps the two coding-only rows together after tool details on every surface", () => {
     const api = loadSettings() as any;
     const row = api.ROWS.find((r: { id: string }) => r.id === "expandDiffCard");
     expect(row).toMatchObject({ category: "general", title: "Expand diff card", defaultValue: false });
@@ -3943,7 +3968,9 @@ describe("Expand diff card across settings surfaces", () => {
       const surface = api.defaultEnv(env);
       expect(row.localOnly(undefined, surface)).toBe(env.isRemote);
       const ids = api.visibleRows(api.defaultSnapshot({ appPurpose: "coding" }), surface).map((r: any) => r.id);
-      expect(ids.indexOf("expandDiffCard")).toBe(ids.indexOf("expandCommandOutputs") + 1);
+      expect(ids.indexOf("showTurnDiffSummary")).toBe(ids.indexOf("expandCommandOutputs") + 1);
+      expect(ids.indexOf("expandDiffCard")).toBe(ids.indexOf("showTurnDiffSummary") + 1);
+      expect(api.visibleRows(api.defaultSnapshot(), surface).map((r: any) => r.id)).not.toContain("showTurnDiffSummary");
       expect(api.visibleRows(api.defaultSnapshot(), surface).map((r: any) => r.id)).not.toContain("expandDiffCard");
     }
     expect(row.message(true)).toEqual({ type: "setExpandDiffCard", value: true });
@@ -3958,7 +3985,12 @@ describe("Expand diff card across settings surfaces", () => {
       env: api.defaultEnv({ isRemote: false, isDesktop: false }),
       post: (m: unknown) => sent.push(m),
     });
-    (w.document.querySelector('[data-id="expandDiffCard"] .settings-switch') as any)?.click();
+    const toggle = () => w.document.querySelector('[data-id="expandDiffCard"] .settings-switch') as any;
+    expect(toggle().disabled).toBe(true);
+    (w.document.querySelector('[data-id="showTurnDiffSummary"] .settings-switch') as any).click();
+    expect(sent).toContainEqual({ type: "setShowTurnDiffSummary", value: true });
+    expect(toggle().disabled).toBe(false);
+    toggle().click();
     expect(sent).toContainEqual({ type: "setExpandDiffCard", value: true });
     surface.dispose();
   });
@@ -3972,12 +4004,18 @@ describe("Expand diff card across settings surfaces", () => {
     ] } });
     dispatch(h.window, { type: "agentEnd" });
     openSettings(h);
+    expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(true);
+    click(h.window, h.doc.querySelector('[data-id="showTurnDiffSummary"] .settings-switch')!);
+    expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(false);
+    expect(h.window.localStorage.getItem("grok.remote.showTurnDiffSummary")).toBe("true");
+    expect(h.posted.some((m) => m.type === "setShowTurnDiffSummary")).toBe(false);
     const row = h.doc.querySelector('[data-id="expandDiffCard"]')!;
     click(h.window, row.querySelector('.settings-switch')!);
     expect(h.posted.some((m) => m.type === "setExpandDiffCard")).toBe(false);
     expect(h.window.localStorage.getItem("grok.remote.expandDiffCard")).toBe("true");
     expect(h.doc.querySelector('.turn-diff-summary-header')?.getAttribute('aria-expanded')).toBe('true');
-    seedChat(h, { expandDiffCard: false });
+    seedChat(h, { expandDiffCard: false, showTurnDiffSummary: false });
+    expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(false);
     dispatch(h.window, { type: "expandDiffCard", value: false });
     expect(h.doc.querySelector('.turn-diff-summary-header')?.getAttribute('aria-expanded')).toBe('true');
   });

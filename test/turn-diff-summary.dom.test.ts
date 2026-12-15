@@ -130,8 +130,8 @@ describe("turn-level file change summary", () => {
       dispatch(window, { type: "agentStart" });
       dispatch(window, editCall("a1", "note.txt"));
       dispatch(window, editUpdate("a1", "note.txt", before, withExtra)); // +1
-      // Live card should already show the add
-      expect(rowByPath(doc, /note\.txt/)!.querySelector(".diff-stat-add")!.textContent).toBe("+1");
+      expect(doc.querySelector(".turn-diff-summary")).toBeNull();
+      expect(doc.querySelector(".tool-group .diff-stat-add")?.textContent).toBe("+1");
 
       dispatch(window, editCall("a2", "note.txt"));
       dispatch(window, editUpdate("a2", "note.txt", withExtra, after)); // −1
@@ -191,17 +191,19 @@ describe("turn-level file change summary", () => {
       expect(doc.querySelector(".tool-item.expanded, .tool-item-flat.expanded")).toBeTruthy();
     });
 
-    it("live card grows as a second edit lands on the same file (before agentEnd)", () => {
+    it("waits for the end and sums both edits on the same file", () => {
       const { window, doc } = bootWebview();
       dispatch(window, { type: "agentStart" });
       dispatch(window, editCall("l1", "live.txt"));
       // Avoid trailing "\n" — computeLineDiff would count a phantom empty line.
       dispatch(window, editUpdate("l1", "live.txt", "", "one"));
-      expect(doc.querySelector(".turn-diff-summary-header .diff-stat-add")!.textContent).toBe("+1");
+      expect(doc.querySelector(".turn-diff-summary")).toBeNull();
 
       dispatch(window, editCall("l2", "live.txt"));
       dispatch(window, editUpdate("l2", "live.txt", "one", "one\ntwo"));
-      // Still one card, one row, summed counts
+      expect(doc.querySelector(".turn-diff-summary")).toBeNull();
+      dispatch(window, { type: "agentEnd" });
+      // One card, one row, summed counts
       expect(doc.querySelectorAll(".turn-diff-summary")).toHaveLength(1);
       expect(doc.querySelectorAll(".turn-diff-file")).toHaveLength(1);
       expect(doc.querySelector(".diff-stat-add")!.textContent).toBe("+2");
@@ -336,11 +338,14 @@ describe("turn-level file change summary", () => {
     });
   });
 
-  it("appears live as the first edit lands (before agentEnd)", () => {
+  it("waits through intermediate prompt completion and renders at agentEnd", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "agentStart" });
     dispatch(window, editCall("e1", "foo.ts"));
     dispatch(window, editUpdate("e1", "foo.ts", "a", "b"));
+    dispatch(window, { type: "promptComplete" });
+    expect(doc.querySelector(".turn-diff-summary")).toBeNull();
+    dispatch(window, { type: "agentEnd" });
     const card = doc.querySelector(".turn-diff-summary");
     expect(card).not.toBeNull();
     expect(card!.querySelector(".turn-diff-summary-title")!.textContent).toBe("Changed 1 file");
@@ -609,6 +614,7 @@ describe("turn-level file change summary", () => {
     it("shows in coding work while tool details stay collapsed", () => {
       const { window, doc } = bootWebview();
       dispatch(window, { type: "appPurpose", value: "coding" });
+      dispatch(window, { type: "showTurnDiffSummary", value: true });
       editedTurn(window);
       expect(doc.body.classList.contains(HIDDEN)).toBe(false);
       expect(doc.querySelector(".turn-diff-summary")).not.toBeNull();
@@ -617,6 +623,7 @@ describe("turn-level file change summary", () => {
     it("stays visible when Expand tool details opens every diff inline", () => {
       const { window, doc } = bootWebview();
       dispatch(window, { type: "appPurpose", value: "coding" });
+      dispatch(window, { type: "showTurnDiffSummary", value: true });
       editedTurn(window);
       expect(doc.body.classList.contains(HIDDEN)).toBe(false);
       dispatch(window, { type: "expandCommandOutputs", value: true });
@@ -643,6 +650,7 @@ describe("turn-level file change summary", () => {
     it("goes back to hidden when the user switches to knowledge work", () => {
       const { window, doc } = bootWebview();
       dispatch(window, { type: "appPurpose", value: "coding" });
+      dispatch(window, { type: "showTurnDiffSummary", value: true });
       editedTurn(window);
       expect(doc.body.classList.contains(HIDDEN)).toBe(false);
       dispatch(window, { type: "appPurpose", value: "knowledge" });
@@ -769,11 +777,13 @@ describe("independent diff-card expansion", () => {
     if (foot) expect(foot.hidden).toBe(!open);
   }
 
-  it("starts header-only and preserves a manual toggle through live repaint and turn end", () => {
+  it("starts header-only and preserves a manual toggle through late repaint and repeated turn end", () => {
     const h = bootWebview();
     (h.window as any).__grokDeskFilePanel = { canShowChanges: () => true, showChanges: () => true };
     dispatch(h.window, { type: "appPurpose", value: "coding" });
+    dispatch(h.window, { type: "showTurnDiffSummary", value: true });
     turn(h, "first");
+    dispatch(h.window, { type: "agentEnd" });
     const card = h.doc.querySelector(".turn-diff-summary")!;
     expectOpen(card, false);
     expect(card.querySelector(".turn-diff-summary-chevron")).toBeTruthy();
@@ -784,6 +794,7 @@ describe("independent diff-card expansion", () => {
     dispatch(h.window, { type: "agentEnd" });
     expectOpen(card, true);
     turn(h, "second");
+    dispatch(h.window, { type: "agentEnd" });
     const second = h.doc.querySelectorAll(".turn-diff-summary")[1];
     expectOpen(second, false);
     click(h.window, header(second));
@@ -813,6 +824,7 @@ describe("independent diff-card expansion", () => {
     dispatch(h.window, { type: "initialState", appPurpose: "coding" });
     expectOpen(h.doc.querySelector(".turn-diff-summary")!, false);
     turn(h, "old");
+    dispatch(h.window, { type: "agentEnd" });
     for (const card of h.doc.querySelectorAll(".turn-diff-summary")) expectOpen(card, false);
   });
 
@@ -820,6 +832,7 @@ describe("independent diff-card expansion", () => {
     const h = bootWebview({ remote: true, beforeScripts: (w) => w.localStorage.setItem("grok.remote.expandDiffCard", "true") });
     dispatch(h.window, { type: "initialState", appPurpose: "coding", expandDiffCard: false });
     turn(h, "remote");
+    dispatch(h.window, { type: "agentEnd" });
     expectOpen(h.doc.querySelector(".turn-diff-summary")!, true);
     dispatch(h.window, { type: "expandDiffCard", value: false });
     expectOpen(h.doc.querySelector(".turn-diff-summary")!, true);
