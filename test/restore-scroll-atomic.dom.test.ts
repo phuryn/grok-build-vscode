@@ -535,6 +535,46 @@ describe("atomic snapshot", () => {
     expect(doc.getElementById("welcome")!.hidden).toBe(false);
     expect(messages.classList.contains("stick-to-bottom")).toBe(true);
   });
+
+  it("unpins when dragging on a streaming child node that detaches mid-touch", () => {
+    const { window, messages, scroll, move } = boot(6);
+    expect(scroll.isPinned()).toBe(true);
+    const child = messages.querySelector(".msg.agent")!;
+    const makeTouch = (type: string, clientY: number) => {
+      const ev = new window.Event(type, { bubbles: true });
+      const touch = { identifier: 7, clientY, target: child };
+      Object.assign(ev, {
+        touches: type === "touchend" ? [] : [touch],
+        targetTouches: type === "touchend" ? [] : [touch],
+        changedTouches: [touch],
+      });
+      return ev;
+    };
+    child.dispatchEvent(makeTouch("touchstart", 500));
+    // Simulate flushAgent() innerHTML rewrite detaching the touched child before 8px drag.
+    child.remove();
+    expect(child.isConnected).toBe(false);
+    // Per W3C Touch Events, touchmove/touchend fire on the detached child and do NOT bubble.
+    child.dispatchEvent(makeTouch("touchmove", 460));
+    move(400);
+    expect(scroll.isPinned()).toBe(false);
+    child.dispatchEvent(makeTouch("touchend", 460));
+  });
+
+  it("flushes cold-load empty welcome synchronously via identityRestoreHeld without clearMessages", async () => {
+    const { doc, messages, scroll } = boot(0);
+    doc.body.classList.add("identity-restoring");
+    await Promise.resolve();
+    expect(doc.getElementById("welcome")!.hidden).toBe(true);
+    scroll.set({ kind: "anchor", fallbackTop: 320 });
+    expect(scroll.isPinned()).toBe(false);
+    expect(scroll.apply()).toEqual({ applied: false, reason: "held" });
+    expect(scroll.get().kind).toBe("anchor");
+    doc.body.classList.remove("identity-restoring");
+    expect(scroll.apply()).toEqual({ applied: false, reason: "empty" });
+    expect(doc.getElementById("welcome")!.hidden).toBe(false);
+    expect(messages.classList.contains("stick-to-bottom")).toBe(true);
+  });
 });
 
 it.each([true, false])("selects a single resume owner with shell ownership %s", (owned) => {

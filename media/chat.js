@@ -19904,7 +19904,7 @@ ${fullText}`
       return { applied: false, reason: "none" };
     }
     const liveCount = liveTranscriptQueryAll(".msg").length;
-    if (liveCount === 0 && (pendingTranscriptClear || identityRestoreHeld) &&
+    if (liveCount === 0 && !firstLiveTranscriptChild() &&
         (identityRestoring() || state.replaying || inAtomicCommit)) {
       return { applied: false, reason: "held" };
     }
@@ -20066,28 +20066,29 @@ ${fullText}`
   // Taps can dismiss the keyboard and resize the scrollport without scrolling.
   const TOUCH_SCROLL_SLOP_PX = 8;
   const trackedTouches = new Map();
+  function untrackTouch(key) {
+    const entry = trackedTouches.get(key);
+    if (!entry) return null;
+    trackedTouches.delete(key);
+    if (entry.detach) entry.detach();
+    return entry;
+  }
   function pruneTrackedTouches(liveList) {
     if (!liveList) return;
-    const liveIds = new Set();
+    const liveById = new Map();
     for (let i = 0; i < liveList.length; i += 1) {
-      const id = liveList[i]?.identifier;
-      if (id != null) liveIds.add(id);
+      const t = liveList[i];
+      if (t?.identifier != null) liveById.set(t.identifier, t);
     }
-    for (const key of trackedTouches.keys()) {
-      if (key != null && !liveIds.has(key)) trackedTouches.delete(key);
+    for (const key of [...trackedTouches.keys()]) {
+      if (key == null) continue;
+      const live = liveById.get(key);
+      if (!live || (live.target && live.target.isConnected && !messagesEl.contains(live.target))) {
+        untrackTouch(key);
+      }
     }
   }
-  messagesEl.addEventListener("touchstart", (e) => {
-    pruneTrackedTouches(e.touches);
-    const started = e.changedTouches || e.targetTouches || e.touches;
-    if (!started || !started.length) return;
-    for (let i = 0; i < started.length; i += 1) {
-      const t = started[i];
-      if (!t) continue;
-      trackedTouches.set(t.identifier ?? null, { startY: t.clientY ?? NaN, scrolled: false });
-    }
-  }, { passive: true });
-  messagesEl.addEventListener("touchmove", (e) => {
+  function handleTouchMove(e) {
     if (!trackedTouches.size) return;
     pruneTrackedTouches(e.touches);
     const moved = e.changedTouches || e.touches;
@@ -20107,26 +20108,61 @@ ${fullText}`
         noteUserScrollIntent();
       }
     }
-  }, { passive: true });
+  }
   function endTouchScroll(e) {
     if (!trackedTouches.size) return;
     const ended = e?.changedTouches;
     if (ended && ended.length) {
       for (let i = 0; i < ended.length; i += 1) {
-        const key = ended[i]?.identifier ?? null;
-        const entry = trackedTouches.get(key);
-        if (!entry) continue;
-        if (entry.scrolled) noteUserScrollIntent();
-        trackedTouches.delete(key);
+        const entry = untrackTouch(ended[i]?.identifier ?? null);
+        if (entry?.scrolled) noteUserScrollIntent();
       }
     } else if (!e?.touches?.length) {
-      for (const entry of trackedTouches.values()) {
-        if (entry.scrolled) noteUserScrollIntent();
+      for (const key of [...trackedTouches.keys()]) {
+        const entry = untrackTouch(key);
+        if (entry?.scrolled) noteUserScrollIntent();
       }
-      trackedTouches.clear();
     }
     pruneTrackedTouches(e?.touches);
   }
+  function onDetachedTouchMove(e) {
+    if (e.currentTarget?.isConnected) return;
+    handleTouchMove(e);
+  }
+  function onDetachedTouchEnd(e) {
+    if (e.currentTarget?.isConnected) return;
+    endTouchScroll(e);
+  }
+  function attachDetachedTouchTarget(target) {
+    if (!target || target === messagesEl || typeof target.addEventListener !== "function") return null;
+    if (!messagesEl.contains(target)) return null;
+    target.addEventListener("touchmove", onDetachedTouchMove, { passive: true });
+    target.addEventListener("touchend", onDetachedTouchEnd, { passive: true });
+    target.addEventListener("touchcancel", onDetachedTouchEnd, { passive: true });
+    return () => {
+      for (const entry of trackedTouches.values()) {
+        if (entry.target === target) return;
+      }
+      target.removeEventListener("touchmove", onDetachedTouchMove);
+      target.removeEventListener("touchend", onDetachedTouchEnd);
+      target.removeEventListener("touchcancel", onDetachedTouchEnd);
+    };
+  }
+  messagesEl.addEventListener("touchstart", (e) => {
+    pruneTrackedTouches(e.touches);
+    const started = e.changedTouches || e.targetTouches || e.touches;
+    if (!started || !started.length) return;
+    for (let i = 0; i < started.length; i += 1) {
+      const t = started[i];
+      if (!t) continue;
+      const key = t.identifier ?? null;
+      untrackTouch(key);
+      const target = (t.target && messagesEl.contains(t.target)) ? t.target : e.target;
+      const detach = attachDetachedTouchTarget(target);
+      trackedTouches.set(key, { startY: t.clientY ?? NaN, scrolled: false, target: detach ? target : null, detach });
+    }
+  }, { passive: true });
+  messagesEl.addEventListener("touchmove", handleTouchMove, { passive: true });
   messagesEl.addEventListener("touchend", endTouchScroll, { passive: true });
   messagesEl.addEventListener("touchcancel", endTouchScroll, { passive: true });
   messagesEl.addEventListener("pointerdown", (e) => {
