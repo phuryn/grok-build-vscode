@@ -190,7 +190,7 @@ it.each(["edit", "drained", "appended", "remove"])("waits for the bound queue ow
     expect(h.prompts).toHaveLength(1);
   } else if (kind !== "edit") await h.receive({ type: "queueSend", text: "new", chips: [] });
   tap(v, kind === "remove" ? remove() : v.doc.querySelector(".queued-text")!);
-  const clear = v.posted.find(m => m.type === "clearQueuedSends");
+  const clear = v.posted.find(m => m.type === "clearQueuedSends")!;
   expect(clear?.queueId).toBeTruthy();
   if (kind !== "remove") expect(v.doc.querySelector(".queued-text")?.textContent).toBe("early");
   expect(input.value).toBe("later");
@@ -202,9 +202,15 @@ it.each(["edit", "drained", "appended", "remove"])("waits for the bound queue ow
   expect(h.editor.some(m => m.type === "restoreComposer")).toBe(false);
   if (kind === "edit") {
     expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([8, 11, "backward"]);
-    expect(v.doc.querySelectorAll("#attachments .attachment")).toHaveLength(1);
+    const release = v.posted.filter(m => m.type === "clearQueuedSends").at(-1)!;
+    expect(release.queueId).not.toBe(clear.queueId);
+    // A second copy of the original request cannot release the held block.
     await h.receive(clear);
+    expect(h.session.queuedSends.map(q => q.text)).toEqual(["early"]);
+    await h.receive(release);
     drain();
+    expect(h.session.queuedSends).toHaveLength(0);
+    expect(v.doc.querySelectorAll("#attachments .attachment")).toHaveLength(1);
     expect(input.value).toBe("early\n\nlater");
   } else if (kind !== "drained") {
     expect(h.session.queuedSends.map(q => q.text)).toEqual(["early", "new"]);
@@ -226,10 +232,10 @@ it("leaves Edit queued until the host can address the draft to its conversation"
   h.session.activeSessionId = h.sessionId;
   h.session.priming = false;
   await h.receive({ type: "clearQueuedSends", queueId, restore: true });
-  expect(h.remote).toContainEqual(expect.objectContaining({ type: "restoreComposer", sessionId: h.sessionId, text: "keep me" }));
+  expect(h.remote).toContainEqual(expect.objectContaining({ type: "queuedSends", heldFromId: queueId, items: ["keep me"] }));
 });
 
-it.each(["before", "after"])("Stop recovers an append %s Edit without waiting for a phone snapshot", async when => {
+it.each(["before", "after"])("Stop holds an append %s Edit without waiting for a phone snapshot", async when => {
   const { v, post, input } = surface("phone");
   const h = effortHost();
   const drain = () => { for (const msg of h.remote.splice(0)) post(msg); };
@@ -258,28 +264,121 @@ it.each(["before", "after"])("Stop recovers an append %s Edit without waiting fo
     await h.receive(msg);
   }
   expect(h.client.cancel).toHaveBeenCalledOnce();
-  expect(h.session.queuedSends).toEqual([]);
-  expect(h.session.queuedSendRequiresRelay).toBe(false);
+  expect(h.session.queuedSends.map(q => q.text)).toEqual(["first", "second"]);
   h.finish();
   await h.sidebar.maybeFlushQueuedSends(h.session);
   expect(h.remote.some(m => m.type === "submitQueuedSend")).toBe(false);
   expect(h.prompts).toEqual([]);
   drain();
+  expect(input.value).toBe("");
+  expect(v.doc.querySelector(".queued-tag")?.textContent).toContain("Not sent");
+  v.posted.length = 0;
+  tap(v, v.doc.querySelector(".queued-text")!);
+  await h.receive(v.posted.find(m => m.type === "clearQueuedSends"));
+  drain();
+  expect(h.session.queuedSends).toEqual([]);
+  expect(h.session.queuedSendRequiresRelay).toBe(false);
   expect(input.value).toBe("first\n\nsecond");
   expect(v.doc.querySelectorAll("#attachments .attachment")).toHaveLength(1);
   expect(h.session.chips).toEqual([photo]);
   expect([...h.local, ...h.editor].some(m => m.type === "restoreComposer")).toBe(false);
 });
 
-it("does not copy a pending Edit a second time on Stop", () => {
+it("keeps a pending Edit out of the composer on Stop", () => {
   const { v, post, input } = surface("phone");
   post({ type: "queuedSends", items: ["one"], queueId: "snapshot" });
   tap(v, v.doc.querySelector(".queued-text")!);
   v.doc.getElementById("send-btn")!.click();
   expect(v.posted.some(m => m.type === "cancel")).toBe(true);
-  post({ type: "restoreComposer", text: "one", queueEdit: true, sessionId: "alpha" });
-  post({ type: "queuedSends", items: [] });
-  expect(input.value).toBe("one");
+  post({ type: "queuedSends", items: ["one"], heldFromId: "snapshot", queueId: "held" });
+  expect(input.value).toBe("");
+  expect(v.doc.querySelector(".queued-text")?.textContent).toBe("one");
+  expect(v.posted.filter(m => m.type === "clearQueuedSends")).toHaveLength(1);
+});
+
+it.each(["Stop", "Edit", "Stop before first snapshot", "Stop during dispatch", "Stop with a desk queue"])(
+  "keeps text and a photo after a dropped %s reply, including on reconnect", async kind => {
+    const h = effortHost();
+    h.sidebar.armCancelRecovery = vi.fn();
+    h.sidebar.modelsForSession = () => [];
+    h.sidebar.refreshImplicitChip = () => h.sidebar.postChips(h.session);
+    const photo = makeImageChip("/demo/photo.png", 1, "image/png");
+    h.session.chips = [photo];
+    const queue = { type: "queueSend", text: "keep this", chips: [photo] };
+    if (kind === "Stop with a desk queue") await h.sidebar.onMessage(queue, "local");
+    else await h.receive(queue);
+    const first = h.remote.find(m => m.type === "queuedSends")!;
+    if (kind === "Stop during dispatch") {
+      h.finish();
+      await h.sidebar.maybeFlushQueuedSends(h.session);
+      expect(h.session.queuedSendDispatch).toBeDefined();
+    }
+    const old = surface("phone");
+    old.post({ type: "session", provider: "codex", sessionId: h.sessionId, models: [] });
+    old.post({ type: "sessionName", sessionId: h.sessionId, name: "Current", cwd: "/demo" });
+    old.post({ type: "setBusy", value: true, locked: false });
+    if (kind !== "Stop before first snapshot") old.post(first);
+    tap(old.v, old.v.doc.querySelector(kind === "Edit" ? ".queued-text" : "#send-btn")!);
+    for (const msg of old.v.posted.filter(m => ["clearQueuedSends", "cancel"].includes(m.type))) await h.receive(msg);
+    expect(h.client.cancel).toHaveBeenCalledTimes(kind === "Edit" ? 0 : 1);
+    h.remote.length = 0; // Drop every reply to the first phone.
+    if (kind !== "Stop during dispatch") h.finish();
+    await h.sidebar.maybeFlushQueuedSends(h.session);
+    const snapshot = h.sidebar.buildRemoteSnapshot("viewer") as typeof h.remote;
+    expect([...h.remote, ...snapshot].some(m => m.type === "submitQueuedSend")).toBe(false);
+    expect(h.prompts).toEqual([]);
+    const block = snapshot.find(m => m.type === "queuedSends")!;
+    expect(block.heldFromId).toBe(first.queueId);
+    expect(block.items).toEqual(["keep this"]);
+    expect(block.queued?.[0].chips?.[0].id).toBe(photo.id);
+    const { v, input, post } = surface("phone");
+    post({ type: "session", provider: "codex", sessionId: h.sessionId, models: [] });
+    post({ type: "sessionName", sessionId: h.sessionId, name: "Current", cwd: "/demo" });
+    post({ type: "steeringState", provider: "codex", supported: true });
+    post(block);
+    expect(v.doc.querySelector(".queued-steer")).toBeNull();
+    expect(v.doc.querySelector(".queued-tag")?.textContent).toContain("Not sent");
+    input.value = "new draft";
+    tap(v, v.doc.querySelector(".queued-text")!);
+    expect(input.value).toBe("keep this\n\nnew draft");
+    await h.receive(v.posted.find(m => m.type === "clearQueuedSends"));
+    expect(h.session.chips).toEqual([photo]);
+    expect(h.session.queuedSends).toEqual([]);
+    expect(h.prompts).toEqual([]);
+  },
+);
+
+it("keeps a stopped block unsent through a stale Steer, Remove and Undo", async () => {
+  const h = effortHost();
+  h.sidebar.armCancelRecovery = vi.fn();
+  await h.receive({ type: "queueSend", text: "hold this", chips: [] });
+  await h.receive({ type: "cancel" });
+  const held = h.remote.filter(m => m.type === "queuedSends").at(-1)!;
+  expect(held.heldFromId).toBeTruthy();
+  await h.receive({ type: "steerSend", fromQueue: true, text: "hold this", chips: [] });
+  expect(h.session.queuedSends.map(q => q.text)).toEqual(["hold this"]);
+  await h.receive({ type: "clearQueuedSends", queueId: held.queueId });
+  expect(h.session.queuedSends).toHaveLength(0);
+  h.finish();
+  await h.receive({ type: "queueSend", text: "", chips: [], undoRemovalId: held.queueId });
+  await h.sidebar.maybeFlushQueuedSends(h.session);
+  expect(h.remote.filter(m => m.type === "queuedSends").at(-1)).toMatchObject({
+    items: ["hold this"], heldFromId: held.heldFromId,
+  });
+  expect(h.remote.some(m => m.type === "submitQueuedSend" || m.type === "restoreComposer")).toBe(false);
+  expect(h.prompts).toEqual([]);
+});
+
+it("does not take a late Edit into a different conversation", () => {
+  const { v, post, input } = surface("phone");
+  post({ type: "queuedSends", items: ["one"], queueId: "a" });
+  tap(v, v.doc.querySelector(".queued-text")!);
+  post({ type: "sessionName", sessionId: "beta", name: "B", cwd: "/demo" });
+  input.value = "only B";
+  post({ type: "queuedSends", items: ["one"], heldFromId: "a", queueId: "held" });
+  tap(v, v.doc.querySelector(".queued-text")!);
+  expect(input.value).toBe("only B");
+  expect(v.posted.filter(m => m.type === "clearQueuedSends")).toHaveLength(1);
 });
 
 it.each(["remove", "queue", "send"])("releases a restored photo after %s", async action => {

@@ -8591,8 +8591,9 @@
   }
 
   function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false) {
-    if (sessionId !== composerSessionId) dismissQueueUndo();
     if (composerSessionId === sessionId) return;
+    dismissQueueUndo();
+    state.editingQueueId = undefined;
     if (IS_REMOTE) {
       for (const pending of remoteSendWaits()) {
         if (pending.composerId === composerSessionId && (!completingLoad || pending.sessionId)) {
@@ -13241,6 +13242,8 @@
     }
     state.sendQueue = [];
     state.queueId = undefined;
+    state.editingQueueId = undefined;
+    state.queueHeld = false;
     state.queuedWrapEl = null;
     state.queuedSubmissionPending = false;
     state.queuedSubmissionRejected = false;
@@ -22453,9 +22456,9 @@ ${fullText}`
       // Typed text signals send-intent — queue it; text present never cancels.
       if (queueFromComposer()) return;
       if (state.busyLocked) return; // locked startup window has no cancel
-      // Stop takes the host's current queue, even if an Edit or append is
-      // still crossing the wire. Only legacy hosts need a local copy and
-      // a separate clear. Stay busy until the agent confirms cancellation.
+      // Stop leaves the block on the host as Not sent. A legacy host
+      // needs the original local copy and clear before cancellation.
+      state.editingQueueId = undefined;
       if (state.sendQueue.length && !state.queueId) {
         input.value = queuedSendsText(state.sendQueue);
         state.sendQueue = [];
@@ -23376,6 +23379,7 @@ ${fullText}`
   // Attachments use the backend's steering content (same encoder as a send).
   function queueOutgoing(text, chips) {
     if (composerClosed()) return;
+    state.editingQueueId = undefined;
     const attachments = Array.isArray(chips) ? chips : explicitVisibleChips(state.chips);
     const steer = state.steerByDefault && state.steerSupported && steerableProvider() && state.busy && !state.busyLocked;
     const msg = { type: steer ? "steerSend" : "queueSend", text };
@@ -23473,6 +23477,20 @@ ${fullText}`
     else input.setSelectionRange(text.length, text.length);
   }
 
+  function takeQueueForEdit() {
+    if (composerSessionId && state.contextSelectionSessionId && composerSessionId !== state.contextSelectionSessionId) return;
+    // Keep a copy in this composer before releasing anything on the host.
+    // If the clear is lost, the block stays visible and cannot auto-send.
+    const text = queuedSendsText(state.sendQueue);
+    editQueuedText(text.trim() ? text : "");
+    const clear = { type: "clearQueuedSends", restore: true };
+    if (state.queueId) clear.queueId = state.queueId;
+    vscode.postMessage(clear);
+    state.sendQueue = [];
+    state.queuedSubmissionPending = false;
+    state.queuedSubmissionRejected = false;
+  }
+
   let queueUndo;
   function dismissQueueUndo() {
     if (!queueUndo) return;
@@ -23538,8 +23556,9 @@ ${fullText}`
     hdr.className = "queued-hdr";
     const tag = document.createElement("span");
     tag.className = "queued-tag";
-    tag.innerHTML = `${ICON.clock}<span>${escapeHtml(state.queuedSubmissionRejected || rejected ? l10n("Not sent") : l10n("Queued"))}</span>`;
-    tag.title = state.queuedSubmissionRejected || rejected
+    const held = !rejected && state.queueHeld;
+    tag.innerHTML = `${ICON.clock}<span>${escapeHtml(held || state.queuedSubmissionRejected || rejected ? l10n("Not sent") : l10n("Queued"))}</span>`;
+    tag.title = held ? l10n("Edit — back to the composer") : state.queuedSubmissionRejected || rejected
       ? l10n("The relay rejected this prompt. Edit it to retry, or remove it.")
       : state.activeProviderNamed
         ? l10n("Sends when {0} finishes", agentName())
@@ -23552,27 +23571,30 @@ ${fullText}`
     const editable = text.trim() ? text : "";
     const rmBtn = document.createElement("button");
     const take = (editing) => {
-      if (editing && queueId) {
-        // Leave the host's queue visible and retryable if the link drops.
-        // Only a matching snapshot can be taken, even on a repeated tap.
+      state.editingQueueId = undefined;
+      if (editing && queueId && !held) {
+        // A live block may already have drained. Ask the host to hold
+        // this version before copying any of it into this view.
+        state.editingQueueId = queueId;
         vscode.postMessage({ type: "clearQueuedSends", queueId, restore: true });
         return;
       }
       const focusUndo = document.activeElement === rmBtn;
-      if (rejected) state.rejectedSubmissionText = "";
-      else {
+      if (rejected) {
+        state.rejectedSubmissionText = "";
+        if (editing) editQueuedText(editable);
+      } else if (editing) {
+        takeQueueForEdit();
+      } else {
         state.sendQueue = [];
         state.queuedSubmissionPending = false;
         state.queuedSubmissionRejected = false;
         const clear = { type: "clearQueuedSends" };
         if (queueId) clear.queueId = queueId;
-        if (editing) clear.restore = true;
         vscode.postMessage(clear);
       }
       renderQueuedBlocks();
-      if (editing) {
-        editQueuedText(editable);
-      } else {
+      if (!editing) {
         // Older hosts cannot retain a removed attachment for Undo. Do not
         // put it into an unrelated draft or promise to recover a discarded file.
         const textOnly = !queueId && chips.length > 0;
@@ -23596,7 +23618,7 @@ ${fullText}`
     // item queued rather than a silent drop.
     // A local "Not sent" block can cover a different queue on the host.
     // Its Edit and Remove actions are local, and it has no queue to claim.
-    if (!rejected && state.steerSupported && steerableProvider()) {
+    if (!held && !rejected && state.steerSupported && steerableProvider()) {
       const steerBtn = document.createElement("button");
       steerBtn.className = "queued-action queued-steer";
       steerBtn.title = state.activeProviderNamed
@@ -25313,7 +25335,7 @@ ${fullText}`
         break;
       case "restoreComposer": {
         const returningWaitingSend = IS_REMOTE && msg.waitingSend;
-        if (IS_REMOTE && !returningWaitingSend && !msg.draft && !msg.queueEdit) {
+        if (IS_REMOTE && !returningWaitingSend && !msg.draft) {
           // A direct steer can leave after session but before sessionName
           // binds the composer. Retire that wait before exit can return it again.
           const pending = msg.submissionId ? findRemoteSend(msg.submissionId) : remoteSendWaits().find(item =>
@@ -25342,13 +25364,9 @@ ${fullText}`
           for (const chip of msg.chips || []) chips.set(chip.id, chip);
           composerDrafts.set(msg.sessionId, {
             text: msg.draft && draft?.text?.includes(msg.text) ? draft.text
-              : (msg.queueEdit ? [msg.text, draft?.text] : [draft?.text, msg.text]).filter(Boolean).join("\n\n"),
+              : [draft?.text, msg.text].filter(Boolean).join("\n\n"),
             chips: [...chips.values()],
           });
-          break;
-        }
-        if (msg.queueEdit) {
-          editQueuedText(msg.text.trim() ? msg.text : "");
           break;
         }
         // The host handed back the send this view is still painting: the turn
@@ -25506,6 +25524,7 @@ ${fullText}`
         if (!sameConversation || state.currentModelId !== msg.currentModelId || state.activeProvider !== shownProvider(msg.provider)) state.nextEffort = null;
         if (!sameConversation) {
           dismissQueueUndo();
+          state.editingQueueId = undefined;
           state.contextWindowSelection = undefined;
         }
         state.contextSelectionSessionId = msg.sessionId;
@@ -26656,6 +26675,9 @@ ${fullText}`
         // re-focus like everything else, so queued blocks survive session swaps.
         // Prefer additive `queued` (text + chips); `items` is the text-only fallback.
         if (msg.refusedClearId && queueUndo?.id === msg.refusedClearId) dismissQueueUndo();
+        const editing = msg.heldFromId && msg.heldFromId === state.editingQueueId && !msg.refusedClearId;
+        if (msg.queueId !== state.editingQueueId || msg.refusedClearId) state.editingQueueId = undefined;
+        state.queueHeld = !!msg.heldFromId;
         state.queueId = msg.queueId;
         state.sendQueue = normalizeQueuedSends(msg);
         const remaining = state.sendQueue.slice();
@@ -26667,6 +26689,7 @@ ${fullText}`
             finishRemoteSendWait(pending, true);
           }
         }
+        if (editing && !composerClosed()) takeQueueForEdit();
         if (!state.sendQueue.length) {
           state.queuedSubmissionPending = false;
           state.queuedSubmissionRejected = false;

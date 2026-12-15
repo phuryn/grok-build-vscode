@@ -338,6 +338,7 @@ import {
   dequeueQueuedSends,
   enqueueQueuedSend,
   explicitVisibleChips,
+  heldQueueId,
   matchesQueuedSteer,
   queuedFlushText,
   queueSnapshotId,
@@ -7030,14 +7031,15 @@ Only continue if you trust this code.`,
     this.emit(session, queuedSendsMessage(session.queuedSends));
   }
 
-  private clearQueuedSends(session: Session, restoreChips: boolean): void {
+  // Stop and Edit leave the actual entries in the reconnect snapshot.
+  // Replacing the array gives the held block a fresh ID, so a repeated
+  // tap on the live block cannot clear it before the view receives it.
+  private holdQueuedSends(session: Session): void {
+    const items = session.queuedSends;
+    if (!items.length || heldQueueId(items)) return;
     session.queuedSendDispatch = undefined;
     session.queuedSendCommit = undefined;
-    if (restoreChips) session.chips = restoreQueuedChips(session.chips, session.queuedSends);
-    session.queuedSends = [];
-    session.queuedSendRequiresRelay = false;
-    if (session === this.focused) this.refreshImplicitChip(true);
-    else this.postChips(session);
+    session.queuedSends = [{ ...items[0], heldFromId: queueSnapshotId(items) }, ...items.slice(1)];
     this.emitQueuedSends(session);
   }
 
@@ -8075,12 +8077,11 @@ Only continue if you trust this code.`,
     chips?: FileChip[],
     draft = false,
     tab?: EditorChatTab,
-    queueEdit = false,
   ): void {
-    if (!text && !chips?.length && !queueEdit) return;
-    
+    if (!text && !chips?.length) return;
+
     const message: HostMsg = { type: "restoreComposer", text, sessionId: session.activeSessionId || undefined,
-      ...(chips ? { chips } : {}), ...(draft ? { draft: true } : {}), ...(queueEdit ? { queueEdit: true } : {}) };
+      ...(chips ? { chips } : {}), ...(draft ? { draft: true } : {}) };
     const retainChips = () => {
       if (chips) session.restoredChips = restoreQueuedChips(session.restoredChips, [{ text, chips }]);
     };
@@ -8091,8 +8092,7 @@ Only continue if you trust this code.`,
           const previous = this.editorDrafts.get(session);
           const existing = previous?.text ?? "";
           this.editorDrafts.set(session, {
-            text: draft && existing.includes(text) ? existing
-              : (queueEdit ? [text, existing] : [existing, text]).filter(Boolean).join("\n\n"),
+            text: draft && existing.includes(text) ? existing : [existing, text].filter(Boolean).join("\n\n"),
             chips: restoreQueuedChips(previous?.chips ?? [], [{ text, chips: chips ?? [] }]),
           });
           this.persistEditorChat(tab);
@@ -15984,14 +15984,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "cancel": {
         const cancelled = session.turnToken;
         if (cancelled) cancelled.stopRequested = true;
-        // Stop covers everything still queued at this instant. Edit and
-        // legacy clients may already have taken some or all of it. Invalidate
-        // any pending flush before cancel can settle the turn.
-        if (session.queuedSends.length) {
-          const text = queuedSendsText(session.queuedSends);
-          this.clearQueuedSends(session, true);
-          if (text.trim()) this.restoreComposerFor(session, requester, text, undefined, false, tab);
-        }
+        this.holdQueuedSends(session);
         this.clearPendingHumanRequests(session);
         await session.client?.cancel("user Stop click");
         if (cancelled) this.armCancelRecovery(session, cancelled);
@@ -16003,7 +15996,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (!removed || removed.id !== msg.undoRemovalId || removed.gen !== session.gen
             || removed.sessionId !== session.activeSessionId || Date.now() >= removed.expires) return;
           session.removedQueue = undefined;
-          if (removed.turn && removed.turn === session.turnToken && !removed.turn.stopRequested) {
+          if (heldQueueId(removed.items) || (removed.turn && removed.turn === session.turnToken && !removed.turn.stopRequested)) {
+            session.queuedSendDispatch = undefined;
+            session.queuedSendCommit = undefined;
             session.queuedSends = [...removed.items, ...session.queuedSends];
             session.queuedSendRequiresRelay ||= removed.relay || origin === "remote";
             this.emitQueuedSends(session);
@@ -16236,7 +16231,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // Edit and Remove target the displayed snapshot. Older clients also
         // clear before Stop, having already copied the text themselves.
         const s = session;
-        // A targeted Edit needs a conversation to receive (or park) the draft.
+        // A targeted Edit needs a conversation to receive the draft.
         // During startup leave it in the queue, where it is still recoverable.
         const unboundEdit = msg.queueId && msg.restore && !s.activeSessionId;
         if (msg.queueId !== undefined && (unboundEdit || msg.queueId !== queueSnapshotId(s.queuedSends))) {
@@ -16245,6 +16240,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           return;
         }
         if (s.queuedSends.length) {
+          if (msg.queueId && msg.restore && !heldQueueId(s.queuedSends)) {
+            this.holdQueuedSends(s);
+            return;
+          }
           if (msg.queueId && !msg.restore) {
             const id = msg.queueId;
             s.removedQueue = { id, items: s.queuedSends, relay: s.queuedSendRequiresRelay, turn: s.turnToken,
@@ -16253,12 +16252,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
               if (s.removedQueue?.id === id) s.removedQueue = undefined;
             }, 6000).unref();
           }
-          const items = s.queuedSends;
-          this.clearQueuedSends(s, !!msg.restore);
-          if (msg.restore && msg.queueId) {
-            const text = queuedSendsText(items);
-            this.restoreComposerFor(s, requester, text.trim() ? text : "", undefined, false, tab, true);
-          }
+          s.queuedSendDispatch = undefined;
+          s.queuedSendCommit = undefined;
+          if (msg.restore) s.chips = restoreQueuedChips(s.chips, s.queuedSends);
+          s.queuedSends = [];
+          s.queuedSendRequiresRelay = false;
+          if (s === this.focused) this.refreshImplicitChip(true);
+          else this.postChips(s);
+          this.emitQueuedSends(s);
         }
         break;
       }

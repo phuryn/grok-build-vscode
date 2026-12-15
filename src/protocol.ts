@@ -1123,7 +1123,7 @@ export type HostMsg =
   /** Put text back in the composer (Edit-and-resend, #56). Posted after the
    *  rewind + reload so it survives the clearMessages/replay that follows.
    *  `draft` marks an automatic restore: existing composer text takes priority. */
-  | { type: "restoreComposer"; text: string; chips?: FileChip[]; sessionId?: string; draft?: boolean; queueEdit?: boolean }
+  | { type: "restoreComposer"; text: string; chips?: FileChip[]; sessionId?: string; draft?: boolean }
   /** Drop everything after the Nth visible user message (rewind/edit, P2-9).
    *  Replaces the old clearMessages + full reload, which blanked the panel to
    *  the welcome logo and re-rendered the whole conversation. */
@@ -1212,7 +1212,7 @@ export type HostMsg =
   // `items` stays string[] so an older webview still renders text. `queued` is
   // additive: same contributions plus per-item chips. A client that never sees
   // it keeps today's text-only block.
-  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; refusedClearId?: string }
+  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; heldFromId?: string; refusedClearId?: string }
   | { type: "agentMessageInbox"; cards: AgentMessageCard[] }
   // A remote queued prompt is ready to run. The browser echoes this as an
   // ordinary send carrying the same host-issued id, so relay quota/rate metering
@@ -1705,7 +1705,8 @@ export type WebviewMsg =
   // `restore` is additive: Stop/Edit set true so queued chips return to the
   // composer. Absent/false discards them (Remove). Older hosts ignore the field
   // and only empty the queue.
-  // A queueId compares the whole snapshot before removal. Undo uses an
+  // With a queueId, restore first holds a live block. Only its new held
+  // ID can clear it after the view has copied the text. Undo uses an
   // otherwise empty queueSend so a host unaware of it cannot clear newer work.
   | { type: "clearQueuedSends"; restore?: boolean; queueId?: string }
   // Steer (#52): inject the composed text (and, additively, attachments) into

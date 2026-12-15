@@ -6,7 +6,7 @@ import type { HostMsg, QueuedSend } from "./protocol";
 export type { QueuedSend };
 
 /** Session storage: chips always present (empty array if none). */
-export type QueuedSendEntry = { text: string; chips: FileChip[] };
+export type QueuedSendEntry = { text: string; chips: FileChip[]; heldFromId?: string };
 
 /** Persistable copy of a composer chip: drop webview-only preview fields. */
 export function cloneChipForQueue(chip: FileChip): FileChip {
@@ -73,7 +73,7 @@ export function queuedSendsHaveContent(items: readonly QueuedSendEntry[]): boole
  * only the derived handshake/prompt text.
  */
 export function queuedFlushText(items: readonly QueuedSendEntry[]): string | undefined {
-  if (!queuedSendsHaveContent(items)) return undefined;
+  if (heldQueueId(items) || !queuedSendsHaveContent(items)) return undefined;
   return queuedSendsText(items);
 }
 
@@ -105,12 +105,20 @@ export function queueSnapshotId(items: readonly QueuedSendEntry[]): string {
   return id;
 }
 
+// The block sends as one prompt. An append or Undo must never release a
+// stopped contribution, even when it is no longer first in the block.
+export function heldQueueId(items: readonly QueuedSendEntry[]): string | undefined {
+  return items.find(item => item.heldFromId)?.heldFromId;
+}
+
 /** Additive host snapshot: `items` stays `string[]` for old webviews. */
 export function queuedSendsMessage(
   items: readonly QueuedSendEntry[],
 ): Extract<HostMsg, { type: "queuedSends" }> {
+  const heldFromId = heldQueueId(items);
   return {
     type: "queuedSends",
+    ...(heldFromId ? { heldFromId } : {}),
     ...(items.length ? { queueId: queueSnapshotId(items) } : {}),
     items: items.map((item) => item.text),
     queued: items.map((item) =>
