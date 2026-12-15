@@ -15153,7 +15153,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
       this.emit(session, { type: "exit", code });
-      if (session.queuedSends.length) {
+      // Only a runnable queue belonged to the dead process. A stopped
+      // draft stays editable in the open conversation, including its chips.
+      if (session.queuedSends.length && !heldQueueId(session.queuedSends)) {
         session.queuedSendDispatch = undefined;
         session.queuedSendCommit = undefined;
         session.queuedSends = [];
@@ -15169,8 +15171,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // respawning.
       // Ends the turn too: a process that dies mid-turn may never settle its
       // `prompt()`, and the send path tests for a turn in flight BEFORE it
-      // respawns — so the next send would be diverted into a queue this handler
-      // has just emptied. The turn died with the process.
+      // respawns. The turn died with the process.
       this.detachClient(session);
       void client.dispose();
     });

@@ -1271,8 +1271,10 @@ prefix and `finishQueuedSendCommit` removes it at the pre-prompt commit point, b
 attachments are consumed and `session/prompt` is attempted. A quota rejection leaves a visible **Not sent**
 block that can be edited or removed.
 
-If the owning grok process exits, the host clears its pending queue and dispatch state;
-queued text is not restored to the composer.
+If the agent process exits, the host clears runnable entries and their dispatch
+state. An attached phone keeps a local copy of that text. A stopped block stays
+editable with its attachments in the open session. Closing the session or
+losing the host can discard it.
 
 Destructive history actions follow the same ownership boundary. For Grok, Codex
 and Claude, the desk or a full-control linked tab can delete the conversation it is showing, including a conversation

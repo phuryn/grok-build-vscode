@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RemoteClientState } from "../src/remote-client-state";
-import { beginTurn, Session, sessionUiSnapshot } from "../src/session";
+import { beginTurn, endTurn, Session, sessionUiSnapshot } from "../src/session";
 import { makeExplicitChip } from "../src/chips";
 import type { HostMsg } from "../src/protocol";
 import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
@@ -266,6 +266,47 @@ function onboardings(sidebar: any): HostMsg[] {
 }
 
 describe("startSession bounded spawn retry", () => {
+  it.each([false, true])("keeps a stopped draft editable after CLI exit (remote=%s)", async remote => {
+    const sidebar = makeSidebar("/repo");
+    const session = sidebar.focused;
+    const client = await sidebar.startSession(undefined, session);
+    client.cancel = vi.fn();
+    sidebar.armCancelRecovery = vi.fn();
+    sidebar.refreshImplicitChip = () => sidebar.postChips(session);
+    sidebar.setStatus = (s: Session, status: Session["status"]) => { s.status = status; };
+    const h = bootWebview({ remote });
+    try {
+      const post = (msg: HostMsg) => dispatch(h.window, msg);
+      if (remote) sidebar.sendRemoteSession = (_: Session, msg: HostMsg) => post(msg);
+      else sidebar.view.webview.postMessage = post;
+      dispatch(h.window, { type: "session", sessionId: client.sessionId, models: [] });
+      dispatch(h.window, { type: "agentStart" });
+      const token = beginTurn(session);
+      const chip = makeExplicitChip("/a.ts", "a.ts");
+      session.chips = [chip];
+      await sidebar.onMessage({ type: "queueSend", text: "keep me", chips: [chip] }, "local");
+      await sidebar.onMessage({ type: "cancel" }, "local");
+      endTurn(session, token);
+      const held = session.queuedSends;
+      expect(held[0].heldFromId).toBeTruthy();
+
+      client.emit("exit", 1);
+      expect(session.client).toBeUndefined();
+      expect(session.queuedSends).toBe(held);
+      expect(h.doc.querySelectorAll(".msg.queued")).toHaveLength(1);
+      click(h.window, h.doc.querySelector(".queued-text")!);
+      expect((h.doc.getElementById("input") as HTMLTextAreaElement).value).toBe("keep me");
+      const clear = h.posted.find(m => m.type === "clearQueuedSends");
+      expect(clear).toMatchObject({ restore: true, queueId: expect.any(String) });
+      await sidebar.onMessage(clear, "local");
+      expect(session.chips).toEqual([chip]);
+      expect(session.queuedSends).toEqual([]);
+      expect(h.doc.querySelector(".msg.queued")).toBeNull();
+    } finally {
+      h.window.close();
+    }
+  });
+
   it.each([true, false])("recovers a dispatched correction once on real client exit (queued=%s)", async queued => {
     const sidebar = makeSidebar("/repo");
     const session = sidebar.focused;

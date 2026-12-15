@@ -26638,27 +26638,11 @@ ${fullText}`
         if (!(msg.code === 0 && state.welcomeVisible)) {
           addError(`Grok exited (code ${msg.code}). Send a message to restart this session, or start a new one.`);
         }
-        // A process that dies takes the host's send queue with it: that text
-        // never reached Grok, and the host empties the queue in the very next
-        // breath after this message — so this is the last moment it exists
-        // anywhere. Hand it back as the "Not sent" recovery block, which is
-        // exactly what it is.
-        //
-        // Read from the QUEUE, not from the pending submission. A queued
-        // contribution can be merged with another view's and flushed under a
-        // combined text this tab cannot recognise as its own, which leaves the
-        // pending marker set on a message that WAS delivered — rebuilding that
-        // as "Not sent" would invite sending it twice. The queue is the honest
-        // source: it still holds what never left, and is already empty once it
-        // did.
-        //
-        // Remote only. The same text loss exists in the VS Code webview, but
-        // there the queued block disappearing on exit is long-standing,
-        // deliberate behaviour with a test of its own — and the desk still has
-        // the composer, the transcript and the terminal in front of it. This
-        // fixes the surface where the loss was actually reported and where a
-        // phone has nothing else to fall back on.
-        if (IS_REMOTE && state.sendQueue.length) {
+        // The host clears runnable entries next. Rescue their text on the
+        // phone from the queue, since a pending submission can already have
+        // been sent as part of a merged prompt. Held drafts keep their chips
+        // and Edit action on the host.
+        if (IS_REMOTE && state.sendQueue.length && !state.queueHeld) {
           state.rejectedSubmissionText = [state.rejectedSubmissionText, queuedSendsText(state.sendQueue)].filter(Boolean).join("\n\n");
           state.sendQueue = [];
           renderQueuedBlocks();
