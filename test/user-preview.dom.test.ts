@@ -74,6 +74,7 @@ function expectFull(el: HTMLElement) {
   expect(el.classList.contains("collapsible")).toBe(false);
   expect(el.dataset.userExpanded).toBeUndefined();
   expect(el.querySelector(".msg-expand-btn, .msg-collapse-btn")).toBeNull();
+  expect(el.querySelector<HTMLElement>(".msg-bubble")!.style.getPropertyValue("--user-preview-lh")).toBe("");
   expect(el.querySelector<HTMLElement>(".body")!.style.getPropertyValue("--user-preview-max-height")).toBe("");
 }
 
@@ -228,12 +229,13 @@ it("clamps to five native lines and reveals a tabbable button on focus, hover or
   const css = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
   expect(css).toMatch(/\.msg\.user \.body\s*\{\s*--user-preview-lines: 5;\s*line-height: 1\.45;/);
   expect(css).toContain("max-height: var(--user-preview-max-height, calc(var(--user-preview-lines) * 1lh))");
-  expect(css).toMatch(/\.msg-chips \+ \.msg-expand-btn\s*\{\s*position: static;/);
+  expect(css).toMatch(/\.msg-chips \+ \.msg-expand-btn\s*\{\s*top: calc\(8px \+ var\(--user-preview-lines, 5\) \* var\(--user-preview-lh, 19px\) - 2px\);/);
   expect(css).toMatch(/\.msg\.user\.collapsible \.msg-expand-btn\s*\{\s*display: block;\s*opacity: 0;\s*pointer-events: none;/);
   for (const selector of [".collapsible:hover .msg-expand-btn", ".collapsible:focus-within .msg-expand-btn", ".msg-expand-btn:focus-visible"]) {
     const start = css.indexOf(selector);
     expect(start).toBeGreaterThan(-1);
     expect(css.slice(start, css.indexOf("}", start))).toMatch(/opacity: 1;\s*pointer-events: auto;/);
   }
-  expect(css).toMatch(/@media \(hover: none\) \{[^@]*?\.msg\.user\.collapsible \.msg-expand-btn \{ opacity: 1; pointer-events: auto; \}/);
+  expect(css).toMatch(/@media \(hover: none\) \{[^@]*?\.msg\.user\.collapsible \.msg-expand-btn \{ display: block; \}/);
+  expect(css).toMatch(/@media \(hover: none\) \{[^@]*?position: static;[^@]*?opacity: 1;\s*pointer-events: auto;/s);
 });

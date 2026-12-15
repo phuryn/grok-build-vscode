@@ -14195,6 +14195,11 @@
     const expanded = el.dataset.userExpanded === "1";
     const collapsed = needsCollapse && !expanded;
     el.classList.toggle("collapsible", collapsed);
+    if (collapsed) {
+      contentParent.style.setProperty("--user-preview-lh", `${lineHeight}px`);
+    } else {
+      contentParent.style.removeProperty("--user-preview-lh");
+    }
     if (collapsed && !supportsLh) {
       body.style.setProperty("--user-preview-max-height", `${USER_PREVIEW_COLLAPSED_LINES * lineHeight}px`);
     } else {

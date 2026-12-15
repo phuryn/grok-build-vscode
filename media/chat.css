@@ -6027,10 +6027,12 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   opacity: 1;
   pointer-events: auto;
 }
-/* An overlay at the bottom of the bubble would cover the last attachment. */
+/* On desktop, anchor Show more to the bottom-right of .body so it never covers
+   .msg-chips or reserves blank space below them while unhovered. */
 .msg-chips + .msg-expand-btn {
-  position: static;
-  align-self: flex-end;
+  top: calc(8px + var(--user-preview-lines, 5) * var(--user-preview-lh, 19px) - 2px);
+  bottom: auto;
+  transform: translateY(-100%);
 }
 .msg-expand-btn:focus-visible,
 .msg-collapse-btn:focus-visible {
@@ -6038,11 +6040,22 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   outline-offset: 2px;
 }
 /* A touch screen has no hover, so the chip was never shown there and a long
-   prompt could be read but not expanded. Shown outright rather than making the
-   bubble a tap target, which would fight text selection. */
+   prompt could be read but not expanded. Shown outright below the text/chips
+   rather than overlapping lines 4-5 with a 44px touch target or making the
+   bubble a tap target (which would fight text selection). */
 @media (hover: none) {
   .msg.user.collapsible .msg-expand-btn { display: block; }
-  .msg.user.collapsible .msg-expand-btn { opacity: 1; pointer-events: auto; }
+  .msg.user.collapsible .msg-expand-btn,
+  .msg.user.collapsible .msg-chips + .msg-expand-btn {
+    position: static;
+    top: auto;
+    bottom: auto;
+    transform: none;
+    align-self: flex-end;
+    margin-top: 4px;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .msg-collapse-btn {
   background: color-mix(in oklab, var(--vscode-foreground) 10%, var(--vscode-sideBar-background));
