@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FileChip } from "./chips";
 import { isImplicitChip } from "./chips";
 import type { HostMsg, QueuedSend } from "./protocol";
@@ -92,12 +93,25 @@ export function claimQueuedSendDispatch(
   return { id: mintId(), text: readyText };
 }
 
+// Mutations replace the queue array. Replaying a snapshot must preserve
+// its identity, even when two successive queues have identical text.
+const queueIds = new WeakMap<readonly QueuedSendEntry[], string>();
+export function queueSnapshotId(items: readonly QueuedSendEntry[]): string {
+  let id = queueIds.get(items);
+  if (!id) {
+    id = randomUUID();
+    queueIds.set(items, id);
+  }
+  return id;
+}
+
 /** Additive host snapshot: `items` stays `string[]` for old webviews. */
 export function queuedSendsMessage(
   items: readonly QueuedSendEntry[],
 ): Extract<HostMsg, { type: "queuedSends" }> {
   return {
     type: "queuedSends",
+    ...(items.length ? { queueId: queueSnapshotId(items) } : {}),
     items: items.map((item) => item.text),
     queued: items.map((item) =>
       item.chips.length > 0

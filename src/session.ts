@@ -425,6 +425,15 @@ export class Session {
    */
   turnToken: SessionTurnToken | undefined = undefined;
 
+  /** A preference chosen during a prompt belongs to the next ordinary send
+   * on this exact client, including when a queue drains in the background. */
+  nextEffort?: {
+    client: AcpClient; gen: number; sessionId: string; provider: AcpProvider; modelId: string;
+    level: string; saved: Promise<void>; applying?: Promise<void>;
+  };
+  /** An idle selection superseding a deferred one during send preflight. */
+  replacingEffort?: Promise<void>;
+
   /**
    * Sends admitted on this conversation and not finished yet, counted from
    * before their first await. Covers the reads, staging and session waits a
@@ -462,6 +471,10 @@ export class Session {
    * snapshots, so it survives focus switches and flushes even while backgrounded.
    */
   queuedSends: QueuedSendEntry[] = [];
+  removedQueue?: {
+    id: string; items: QueuedSendEntry[]; relay: boolean; turn?: SessionTurnToken;
+    sessionId?: string; gen: number; expires: number;
+  };
   readonly agentMessages = new AgentMessageInbox();
 
   /**
@@ -742,6 +755,12 @@ export function finishQueuedSendCommit(
   return true;
 }
 
+export function effortTargetMatches(session: Session, choice: NonNullable<Session["nextEffort"]>): boolean {
+  const { client, sessionId, gen, provider, modelId } = choice;
+  return session.client === client && session.gen === gen && session.activeSessionId === sessionId
+    && client.sessionId === sessionId && client.provider === provider && session.provider === provider && client.currentModelId === modelId;
+}
+
 /** The same choices and restrictions feed live UI updates and reconnects. */
 export function sessionPickerModes(session: Session) {
   if (session.client?.pickerModes) return [...session.client.pickerModes];
@@ -835,7 +854,9 @@ export function sessionUiSnapshot(
   if (session.client?.currentModelId) {
     // The level rides with the model, as on the live frame; without it the view
     // fell back to the model's default level until a later frame corrected it.
-    messages.push({ type: "modelChanged", modelId: session.client.currentModelId, effort: session.client.currentReasoningEffort ?? "" });
+    const pending = session.nextEffort;
+    messages.push({ type: "modelChanged", modelId: session.client.currentModelId, effort: session.client.currentReasoningEffort ?? "",
+      ...(pending && effortTargetMatches(session, pending) ? { nextEffort: pending.level } : {}) });
   }
   if (session.client?.provider === "grok") messages.push({ type: "contextWindowSelection", selection: session.client.contextWindowSelection });
   messages.push(sessionModeMessage(session, modeId));

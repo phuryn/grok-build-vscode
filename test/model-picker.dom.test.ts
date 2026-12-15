@@ -426,12 +426,12 @@ describe("model pins in the composer picker", () => {
   const pinButton = (doc: Document, model: typeof grok) =>
     doc.querySelector<HTMLButtonElement>(`.model-picker-pin[data-model-pin="${model.provider}:${model.modelId}"]`)!;
 
-  it("moves pinned rows across agents into one group in the host's order", async () => {
+  it("duplicates pinned rows across agents in one group in the host's order", async () => {
     const h = bootWebview({ remote: true });
     dispatch(h.window, { type: "providerState", providers });
     advertise(h, claude, fast);
     openModelPicker(h, [grok, fast, claude]);
-    expect(items(h.doc)).toEqual(["Pinned", "Sonnet", "Grok Fast", "Grok", "Grok Build"]);
+    expect(items(h.doc)).toEqual(["Pinned", "Sonnet", "Grok Fast", "Grok", "Grok Build", "Grok Fast", "Claude", "Sonnet"]);
     for (const model of [claude, fast, grok]) {
       const pin = pinButton(h.doc, model);
       const radio = pin.previousElementSibling!;
@@ -449,12 +449,12 @@ describe("model pins in the composer picker", () => {
     if (continued) dispatch(h.window, { type: "userMessage", text: "Continue this chat", chips: [] });
     advertise(h, claude, fast);
     openModelPicker(h, continued ? [grok, fast, claude] : [grok, fast]);
-    expect(items(h.doc)).toEqual(["Grok Fast", "|", "Grok Build"]);
+    expect(items(h.doc)).toEqual(["Grok Fast", "|", "Grok Build", "Grok Fast"]);
     const chip = $(h.doc, "gear-btn");
     click(h.window, chip);
     advertise(h, fast, grok, claude);
     click(h.window, chip);
-    expect(items(h.doc)).toEqual(["Grok Fast", "Grok Build"]);
+    expect(items(h.doc)).toEqual(["Grok Fast", "Grok Build", "|", "Grok Build", "Grok Fast"]);
     click(h.window, chip);
     advertise(h);
     click(h.window, chip);
@@ -462,12 +462,14 @@ describe("model pins in the composer picker", () => {
     await h.window.happyDOM.close();
   });
 
-  it("changes the icon in place, takes host corrections, and reorders on reopen", async () => {
+  it("keeps the catalog pin focused through live reordering and host correction", async () => {
     const h = bootWebview({ remote: true });
     dispatch(h.window, { type: "providerState", providers });
     advertise(h, claude);
     openModelPicker(h, [grok, fast, claude]);
-    const original = ["Pinned", "Sonnet", "Grok", "Grok Build", "Grok Fast"];
+    const original = ["Pinned", "Sonnet", "Grok", "Grok Build", "Grok Fast", "Claude", "Sonnet"];
+    const pinned = ["Pinned", "Sonnet", "Grok Fast", "Grok", "Grok Build", "Grok Fast", "Claude", "Sonnet"];
+    const catalogPin = () => h.doc.querySelector<HTMLButtonElement>('.model-picker-option:not([data-pinned]) [data-model-pin="grok:grok-fast"]')!;
     const picker = $(h.doc, "gear-popover");
     const list = h.doc.querySelector<HTMLElement>(".model-picker-list")!;
     const pin = pinButton(h.doc, fast);
@@ -484,11 +486,12 @@ describe("model pins in the composer picker", () => {
     expect(picker.hidden).toBe(false);
     expect(list.scrollTop).toBe(41);
     expect(picker.querySelector(".model-picker-row.active .model-picker-name")?.textContent).toBe("Grok Build");
-    expect(items(h.doc)).toEqual(original);
+    expect(items(h.doc)).toEqual(pinned);
     expect(h.posted).toEqual([{ type: "toggleModelPin", provider: "grok", modelId: "grok-fast", pinned: true }]);
 
     advertise(h, claude); // The host refused the first request.
-    expect(pinButton(h.doc, fast)).toBe(pin);
+    expect(items(h.doc)).toEqual(original);
+    expect(catalogPin()).toBe(pin);
     expect(pin.innerHTML).toBe(outline);
     expect(pin.getAttribute("aria-pressed")).toBe("false");
     expect(pin.getAttribute("aria-label")).toBe("Pin Grok Fast");
@@ -496,25 +499,44 @@ describe("model pins in the composer picker", () => {
     expect(list.scrollTop).toBe(41);
     click(h.window, pin);
     advertise(h, claude, fast);
-    expect(items(h.doc)).toEqual(original);
-    expect(pinButton(h.doc, fast)).toBe(pin);
+    expect(items(h.doc)).toEqual(pinned);
+    expect(catalogPin()).toBe(pin);
     expect(h.doc.activeElement).toBe(pin);
     dispatch(h.window, { type: "providerState", providers });
-    expect(items(h.doc)).toEqual(original);
-    expect(h.doc.activeElement).toBe(pinButton(h.doc, fast));
+    expect(items(h.doc)).toEqual(pinned);
+    expect(h.doc.activeElement).toBe(catalogPin());
     click(h.window, pinButton(h.doc, fast).previousElementSibling!); // Preview a model.
-    expect(items(h.doc)).toEqual(original);
+    expect(items(h.doc)).toEqual(pinned);
     expect(pinButton(h.doc, fast).getAttribute("aria-pressed")).toBe("true");
 
+    expect(h.doc.querySelectorAll(".model-picker-row.active")).toHaveLength(2);
     const chip = $(h.doc, "gear-btn");
     click(h.window, chip);
     click(h.window, chip);
-    expect(items(h.doc)).toEqual(["Pinned", "Sonnet", "Grok Fast", "Grok", "Grok Build"]);
+    expect(items(h.doc)).toEqual(pinned);
     h.posted.length = 0;
+    pinButton(h.doc, fast).focus();
     click(h.window, pinButton(h.doc, fast));
+    expect(h.doc.activeElement).toBe(catalogPin());
     expect(pinButton(h.doc, fast).getAttribute("aria-pressed")).toBe("false");
-    expect(items(h.doc)).toEqual(["Pinned", "Sonnet", "Grok Fast", "Grok", "Grok Build"]);
+    expect(items(h.doc)).toEqual(original);
     expect(h.posted).toEqual([{ type: "toggleModelPin", provider: "grok", modelId: "grok-fast", pinned: false }]);
+    await h.window.happyDOM.close();
+  });
+
+  it("keeps identical model ids from different providers distinct", async () => {
+    const h = bootWebview();
+    const other = { ...claude, modelId: grok.modelId };
+    dispatch(h.window, { type: "providerState", providers });
+    advertise(h, other);
+    openModelPicker(h, [grok, other]);
+    expect(items(h.doc)).toEqual(["Pinned", "Sonnet", "Grok", "Grok Build", "Claude", "Sonnet"]);
+    expect(h.doc.querySelectorAll(".model-picker-row.active")).toHaveLength(1);
+    click(h.window, pinButton(h.doc, grok));
+    expect(items(h.doc)).toEqual(["Pinned", "Sonnet", "Grok Build", "Grok", "Grok Build", "Claude", "Sonnet"]);
+    expect(h.doc.querySelectorAll(".model-picker-row.active")).toHaveLength(2);
+    advertise(h, grok, other);
+    expect(items(h.doc)).toEqual(["Pinned", "Grok Build", "Sonnet", "Grok", "Grok Build", "Claude", "Sonnet"]);
     await h.window.happyDOM.close();
   });
 
@@ -544,7 +566,7 @@ describe("model pins in the composer picker", () => {
     click(h.window, $(h.doc, "gear-btn"));
     dispatch(h.window, { type: "providerState", providers });
     openModelPicker(h, [grok, fast, claude]);
-    expect(items(h.doc)).toEqual(["Pinned", "Sonnet", "Grok", "Grok Build", "Grok Fast"]);
+    expect(items(h.doc)).toEqual(["Pinned", "Sonnet", "Grok", "Grok Build", "Grok Fast", "Claude", "Sonnet"]);
     expect(pinButton(h.doc, claude).getAttribute("aria-pressed")).toBe("true");
     await h.window.happyDOM.close();
   });
@@ -572,8 +594,8 @@ describe("model pins in the composer picker", () => {
     click(h.window, $(h.doc, "gear-btn"));
     dispatch(h.window, { type: "providerState", providers });
     openModelPicker(h, [grok, { provider: "claude", name: "Claude default", modelId: "", defaultImplied: true }]);
-    expect(items(h.doc)).toEqual(["Pinned", "Grok Build", "Claude", "Claude default"]);
-    expect(h.doc.querySelectorAll(".model-picker-pin")).toHaveLength(1);
+    expect(items(h.doc)).toEqual(["Pinned", "Grok Build", "Grok", "Grok Build", "Claude", "Claude default"]);
+    expect(h.doc.querySelectorAll(".model-picker-pin")).toHaveLength(2);
     await h.window.happyDOM.close();
   });
 });

@@ -100,6 +100,7 @@ export const HOST_CAPABILITIES = {
   // webview must not post `queueSend.chips` (a v2.0.4 host would ignore them
   // and silently drop the files). Field presence, not a version check.
   queueSendChips: true,
+  nextTurnEffort: true,
   // Read-only project file browse for AFK Pilot (phone/browser). Field presence
   // is the gate — never a version check. Local VS Code / desktop webviews
   // receive the flag but must not draw a second explorer; only IS_REMOTE clients
@@ -409,6 +410,8 @@ export type HostUiCapabilities = {
    * and would ignore extra `chips` / `queued` keys.
    */
   queueSendChips?: boolean;
+  /** A busy setEffort can be saved without touching the running prompt. */
+  nextTurnEffort?: boolean;
 };
 
 /** One host-owned queued follow-up. `chips` omitted means none. */
@@ -740,7 +743,7 @@ export type HostMsg =
   | { type: "contextWindowSelection"; selection: ContextWindowSelection }
   // `effort`: the level the session runs at after the switch ("" when the
   // agent reports none). Older hosts send no effort.
-  | { type: "modelChanged"; modelId: string; effort?: string }
+  | { type: "modelChanged"; modelId: string; effort?: string; nextEffort?: string }
   | { type: "modelPins"; pins: readonly ModelPin[] }
   // `modes` is the set this session offers. Absent on an older host: the page
   // keeps its previous rule (Muse's button hidden, Codex without Plan).
@@ -1117,7 +1120,7 @@ export type HostMsg =
   /** Put text back in the composer (Edit-and-resend, #56). Posted after the
    *  rewind + reload so it survives the clearMessages/replay that follows.
    *  `draft` marks an automatic restore: existing composer text takes priority. */
-  | { type: "restoreComposer"; text: string; chips?: FileChip[]; sessionId?: string; draft?: boolean }
+  | { type: "restoreComposer"; text: string; chips?: FileChip[]; sessionId?: string; draft?: boolean; queueEdit?: boolean }
   /** Drop everything after the Nth visible user message (rewind/edit, P2-9).
    *  Replaces the old clearMessages + full reload, which blanked the panel to
    *  the welcome logo and re-rendered the whole conversation. */
@@ -1206,7 +1209,7 @@ export type HostMsg =
   // `items` stays string[] so an older webview still renders text. `queued` is
   // additive: same contributions plus per-item chips. A client that never sees
   // it keeps today's text-only block.
-  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[] }
+  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; refusedClearId?: string }
   | { type: "agentMessageInbox"; cards: AgentMessageCard[] }
   // A remote queued prompt is ready to run. The browser echoes this as an
   // ordinary send carrying the same host-issued id, so relay quota/rate metering
@@ -1289,7 +1292,7 @@ export type WebviewMsg =
       sites?: { oldText: string; newText: string; oldLine?: number; newLine?: number }[];
     }
   | { type: "exportExpr"; action: string; kind: string; current?: string; svg?: string; png?: string; svgDark?: string; svgLight?: string }
-  | { type: "setEffort"; level: string }
+  | { type: "setEffort"; level: string; nextTurn?: { sessionId: string; provider: string; modelId: string } }
   | { type: "addProjectFolder"; openSession?: boolean }
   | { type: "openProjectImport"; offerId: string }
   | { type: "addImportedProjects"; offerId: string; projectIds: string[] }
@@ -1691,7 +1694,7 @@ export type WebviewMsg =
   // `chips` is additive (capabilities.queueSendChips). `text` stays required so
   // an image-only queue is `{ text: "", chips }` — a v2.0.4 host still accepts
   // the type and no-ops on empty text rather than dropping an unknown message.
-  | { type: "queueSend"; text: string; chips?: FileChip[] }
+  | { type: "queueSend"; text: string; chips?: FileChip[]; undoRemovalId?: string }
   // Old webviews: `index: 0` is the pending block (every host entry). Chip-aware
   // clients use `clearQueuedSends` for that block; a live host therefore treats
   // this message as the pre-split meaning.
@@ -1699,7 +1702,9 @@ export type WebviewMsg =
   // `restore` is additive: Stop/Edit set true so queued chips return to the
   // composer. Absent/false discards them (Remove). Older hosts ignore the field
   // and only empty the queue.
-  | { type: "clearQueuedSends"; restore?: boolean }
+  // A queueId compares the whole snapshot before removal. Undo uses an
+  // otherwise empty queueSend so a host unaware of it cannot clear newer work.
+  | { type: "clearQueuedSends"; restore?: boolean; queueId?: string }
   // Steer (#52): inject the composed text (and, additively, attachments) into
   // the RUNNING turn instead of waiting. Host-owned like the queue — the
   // webview never sends the prompt itself, so a capability gap can re-queue

@@ -14,7 +14,7 @@
 // placeholder — and the queued block is the better rendering anyway, since it
 // carries Steer, edit and cancel.
 import { describe, expect, it } from "vitest";
-import { bootWebview, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch } from "./webview-harness";
 
 // A queued block is also `.msg.user`, so sent bubbles have to exclude it — and
 // the bubble carries a timestamp, so read the body rather than the whole node.
@@ -175,8 +175,7 @@ describe("a queued send does not leave its optimistic placeholder behind", () =>
     send(window, doc, "Hey");
     dispatch(window, { type: "queuedSends", items: ["Hey"] });
     // The X on the queued block.
-    const remove = doc.querySelectorAll(".msg.queued .queued-action")[1] as HTMLElement;
-    remove.dispatchEvent(new (window as any).PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    click(window, doc.querySelector(".msg.queued .queued-remove")!);
     dispatch(window, { type: "queuedSends", items: [] });
 
     dispatch(window, { type: "exit", code: 1 });
@@ -199,8 +198,7 @@ describe("a queued send does not leave its optimistic placeholder behind", () =>
     expect(bubbles(doc)).toEqual(["mine"]);
 
     // Removing THEIR queued block says nothing about MY submission.
-    const remove = doc.querySelectorAll(".msg.queued .queued-action")[1] as HTMLElement;
-    remove.dispatchEvent(new (window as any).PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    click(window, doc.querySelector(".msg.queued .queued-remove")!);
     dispatch(window, { type: "queuedSends", items: [] });
 
     // …so the relay bouncing it can still give the text back.

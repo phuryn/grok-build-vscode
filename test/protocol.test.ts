@@ -114,6 +114,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
       // so the client has to be told rather than assume. Capability, not version.
       deleteActiveSession: true,
       queueSendChips: true,
+      nextTurnEffort: true,
       // Project file browse for AFK Pilot. Absent on older hosts.
       browseProjectFiles: true,
       // Edit+save existing files — separate from browse so a host can offer

@@ -293,7 +293,13 @@ describe("remote send wait", () => {
     expect(h.doc.querySelector(".queued-tag")?.textContent).toBe("Not sent");
     expect(h.doc.querySelector(".queued-steer")).toBeNull();
     h.posted.length = 0;
-    press(h.window, h.doc.querySelector('.queued-action[title^="Edit"]')!);
+    click(h.window, h.doc.querySelector(".queued-remove")!);
+    expect(h.doc.querySelector(".queued-steer")).toBeTruthy();
+    click(h.window, h.doc.querySelector(".queue-undo button")!);
+    expect(h.doc.querySelector(".queued-tag")?.textContent).toBe("Not sent");
+    expect(h.doc.querySelector(".queued-steer")).toBeNull();
+    expect(h.posted).toEqual([]);
+    click(h.window, h.doc.querySelector('.queued-text')!);
     expect(composer(h).value).toBe("same words");
     expect(h.doc.querySelector(".queued-tag")?.textContent).toBe("Queued");
     press(h.window, h.doc.querySelector(".queued-steer")!);

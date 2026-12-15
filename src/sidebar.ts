@@ -152,6 +152,7 @@ import {
   startupStatusMessage,
   sessionModeMessage,
   setTurnWaiting,
+  effortTargetMatches,
   turnIsInFlight,
   turnWasStopped,
 } from "./session";
@@ -172,7 +173,7 @@ import { DEEPSEEK_API_KEY_SECRET, deepseekKey, validDeepSeekKey, isDeepSeekCrede
 import { locateDeepSeek, installManagedDeepSeek, DEEPSEEK_VERSION } from "./deepseek-managed-installer";
 import { MediaRef, adapterCompactSignal, adapterContextOccupancy, agentTimestampMsFromMeta, autoCompactStartedNote, childStreamFromRoute, commandOutputForToolCall, commandOutputFromLiveTerminal, contextUsedFromCompactNotification, enforceCompleteSessionCost, errorDetail, gateZeroTokenMeta, isAuthErrorText, isCredentialError, isIncompatibleAgentError, isResumeNotFound, isRateLimitError, isSubagentLifecycleUpdate, occupancyFromAdapterTurn, parseSessionInfoContext, permissionOutcomeFor, promptErrorText, rateLimitNoticeText, sessionInfoCacheFresh, sumUsage, summarizeBackgroundCommand, usageIsRealMeasurement, type UpdateRoute } from "./acp-dispatch";
 import { createMcpPrepareState, prepareMcpToolCall } from "./mcp-tool";
-import { CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
+import { HIDDEN_EFFORTS, CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
 import { supportsApprovalModeSwitching } from "./acp-backend";
 import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT,
   museDefaultModes, resolvedMuseDefaultMode, resolvedAgyDefaultMode, type MuseDefaultMode } from "./mode-prefs";
@@ -339,6 +340,7 @@ import {
   explicitVisibleChips,
   matchesQueuedSteer,
   queuedFlushText,
+  queueSnapshotId,
   queuedSendsMessage,
   queuedSendsText,
   restoreQueuedChips,
@@ -1100,6 +1102,7 @@ export class GrokSidebar {
   /** The model/effort change the picker last committed, while it is still
    *  landing — see trackPickerChange. */
   private pickerChange?: Promise<void>;
+  private effortWrites?: Promise<void>;
   /** What ends a wait on it early — see releasePickerWaits. */
   private pickerRelease?: () => void;
   /** Cached findFiles snapshot for the `@` popover (no open-editor merge).
@@ -5268,7 +5271,13 @@ export class GrokSidebar {
       // The model being left keeps the level it ran at, so coming back to it
       // brings that level back even when nobody picked it by hand.
       const leaving = client.currentModelId;
-      const leavingLevel = client.currentReasoningEffort;
+      const pending = session.nextEffort;
+      const leavingLevel = pending && effortTargetMatches(session, pending) ? pending.level : client.currentReasoningEffort;
+      if (pending) {
+        session.nextEffort = undefined;
+        await (pending.applying ?? pending.saved);
+        if (client !== session.client || id !== session.activeSessionId || turnIsInFlight(session)) return;
+      }
       await client.setModel(modelId, this.rememberedEffortForModel(provider, modelId));
       if (!session.fromRoutine) {
         if (leaving && leavingLevel) await this.rememberModelEffort(provider, leaving, leavingLevel);
@@ -5424,10 +5433,33 @@ export class GrokSidebar {
     }
   }
 
-  /** Apply a reasoning-effort change: live where the CLI honors one, by restart
-   *  where it does not. Reached from the picker's own `setEffort`, and from a
-   *  `setModel` that carries a level because the picker's close changed both.
-   *
+  private async applyNextEffort(session: Session, choice: NonNullable<Session["nextEffort"]>): Promise<void> {
+    await choice.saved;
+    if (session.nextEffort !== choice) return;
+    if (turnIsInFlight(session) || session.forkInFlight) {
+      choice.applying = undefined;
+      return;
+    }
+    if (!effortTargetMatches(session, choice)) {
+      session.nextEffort = undefined;
+      return;
+    }
+    const { client, level, modelId } = choice;
+    const supported = !session.priming && !this.providerNeedsLogin?.[session.provider]
+      && client.currentModelSupportsEffort()
+      && client.availableModels.find(m => m.modelId === modelId)?.reasoningEfforts?.includes(level);
+    const accepted = supported && await client.setReasoningEffort(level).catch(() => false);
+    if (session.nextEffort !== choice) return;
+    session.nextEffort = undefined;
+    if (!effortTargetMatches(session, choice)) return;
+    this.emit(session, { type: "modelChanged", modelId, effort: client.currentReasoningEffort ?? "", nextEffort: "" });
+    if (!accepted || level !== client.currentReasoningEffort) {
+      this.emit(session, { type: "hostNotice", level: "warning",
+        text: this.l10n("The agent did not confirm the requested effort for this message.") });
+    }
+  }
+
+  /** Idle changes apply live where supported and retain their restart flow.
    *  Deliberately NOT acknowledged back to the renderer. The chip sets the
    *  level optimistically and reconciles on the next `initialState` —
    *  exactly as the effort dots did before it. Emitting `initialState` as
@@ -5444,8 +5476,36 @@ export class GrokSidebar {
     origin: MsgOrigin,
     clientId: string | undefined,
     requester: RemoteRequester | undefined,
+    nextTurn?: Extract<WebviewMsg, { type: "setEffort" }>["nextTurn"],
   ): Promise<void> {
-    if (session.priming) return; // ignore changes fired mid-session-start (see switchModel)
+    if (session.priming || this.providerNeedsLogin?.[session.provider]) return;
+    const { client, provider, gen, activeSessionId: sessionId } = session;
+    const modelId = client?.currentModelId;
+    if (nextTurn || turnIsInFlight(session)) {
+      if (!sessionId || !client || client.sessionId !== sessionId || client.provider !== provider || !modelId || !newLevel || HIDDEN_EFFORTS.has(newLevel)
+        || (nextTurn && (nextTurn.sessionId !== sessionId || nextTurn.provider !== provider || nextTurn.modelId !== modelId))
+        || !client.currentModelSupportsEffort()
+        || !client.availableModels.find(m => m.modelId === modelId)?.reasoningEfforts?.includes(newLevel)) return;
+      // Register before yielding. The preference maps are read/modify/write,
+      // and a slower earlier save must not overwrite a later choice.
+      const saved = (this.effortWrites ?? Promise.resolve())
+        .then(() => this.rememberProviderEffort(provider, newLevel, modelId))
+        .catch(() => {
+          if (session.client !== client || session.activeSessionId !== sessionId || session.gen !== gen) return;
+          this.emit(session, { type: "hostNotice", level: "warning", text: this.l10n("Could not save the effort preference.") });
+        });
+      this.effortWrites = saved;
+      session.nextEffort = { client, gen, sessionId, provider, modelId, level: newLevel, saved };
+      await saved;
+      return;
+    }
+    const pending = session.nextEffort;
+    if (pending) {
+      session.nextEffort = undefined;
+      await (pending.applying ?? pending.saved);
+      if (session.gen !== gen || session.client !== client || session.activeSessionId !== sessionId
+        || session.provider !== provider || client?.currentModelId !== modelId || session.nextEffort || turnIsInFlight(session)) return;
+    }
 
     // Live effort switch — no restart — when the CLI honors per-session
     // effort (grok ≥ the build advertising models[]._meta.supportsReasoningEffort
@@ -8000,10 +8060,12 @@ Only continue if you trust this code.`,
     chips?: FileChip[],
     draft = false,
     tab?: EditorChatTab,
+    queueEdit = false,
   ): void {
-    if (!text && (!chips || !chips.length)) return;
+    if (!text && !chips?.length && !queueEdit) return;
     
-    const message: HostMsg = { type: "restoreComposer", text, sessionId: session.activeSessionId || undefined, ...(chips ? { chips } : {}), ...(draft ? { draft: true } : {}) };
+    const message: HostMsg = { type: "restoreComposer", text, sessionId: session.activeSessionId || undefined,
+      ...(chips ? { chips } : {}), ...(draft ? { draft: true } : {}), ...(queueEdit ? { queueEdit: true } : {}) };
     const retainChips = () => {
       if (chips) session.restoredChips = restoreQueuedChips(session.restoredChips, [{ text, chips }]);
     };
@@ -14544,6 +14606,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     client.on("modelChanged", (id) => {
       if (gen !== session.gen) return;
+      if (session.nextEffort && session.nextEffort.modelId !== id) session.nextEffort = undefined;
       this.emit(session, { type: "modelChanged", modelId: id, effort: client.currentReasoningEffort ?? "" });
       if (compactAt !== undefined && client.autoCompactThreshold?.() !== undefined) this.emit(session, { type: "contextUsage" });
       if (session.provider === "deepseek") this.emit(session, sessionModeMessage(session, this.displayMode(session)));
@@ -15911,6 +15974,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "queueSend": {
+        if (msg.undoRemovalId !== undefined) {
+          const removed = session.removedQueue;
+          if (!removed || removed.id !== msg.undoRemovalId || removed.gen !== session.gen
+            || removed.sessionId !== session.activeSessionId || Date.now() >= removed.expires) return;
+          session.removedQueue = undefined;
+          if (removed.turn && removed.turn === session.turnToken && !removed.turn.stopRequested) {
+            session.queuedSends = [...removed.items, ...session.queuedSends];
+            session.queuedSendRequiresRelay ||= removed.relay || origin === "remote";
+            this.emitQueuedSends(session);
+          } else {
+            // The turn ended (possibly while Undo crossed the wire). Only
+            // the requesting view gets the draft. Never drain it on Undo.
+            this.restoreComposerFor(session, requester, queuedSendsText(removed.items), restoreQueuedChips([], removed.items), false, tab);
+          }
+          return;
+        }
         // Host-owned per-session queue (#37): each contribution keeps the chips
         // snapshotted here (image numbers already stamped at attach), then the
         // flush sends them as one combined prompt with per-item tags. The
@@ -16135,7 +16214,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // it and discards them. A halt must not auto-fire queued sends into
         // the cancelled turn's wake — this runs BEFORE cancel on that path.
         const s = session;
+        if (msg.queueId !== undefined && msg.queueId !== queueSnapshotId(s.queuedSends)) {
+          this.emit(s, { ...queuedSendsMessage(s.queuedSends), refusedClearId: msg.queueId });
+          return;
+        }
         if (s.queuedSends.length) {
+          if (msg.queueId && !msg.restore) {
+            const id = msg.queueId;
+            s.removedQueue = { id, items: s.queuedSends, relay: s.queuedSendRequiresRelay, turn: s.turnToken,
+              sessionId: s.activeSessionId, gen: s.gen, expires: Date.now() + 6000 };
+            setTimeout(() => {
+              if (s.removedQueue?.id === id) s.removedQueue = undefined;
+            }, 6000).unref();
+          }
           s.queuedSendDispatch = undefined;
           s.queuedSendCommit = undefined;
           const items = s.queuedSends;
@@ -16143,6 +16234,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           s.queuedSendRequiresRelay = false;
           if (msg.restore) {
             s.chips = restoreQueuedChips(s.chips, items);
+            if (msg.queueId) this.restoreComposerFor(s, requester, queuedSendsText(items), undefined, false, tab, true);
           }
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
@@ -16485,9 +16577,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "cancelCodexInstall":
         this.codexInstallAbort?.abort(new Error("Installation cancelled."));
         break;
-      case "setEffort":
-        await this.trackPickerChange(this.applyEffort(msg.level, session, origin, clientId, requester), tab ? session : undefined);
+      case "setEffort": {
+        const replacing = (session.nextEffort || session.replacingEffort) && !msg.nextTurn && !turnIsInFlight(session);
+        const change = this.applyEffort(msg.level, session, origin, clientId, requester, msg.nextTurn);
+        const tracked = this.trackPickerChange(change, tab ? session : undefined);
+        if (replacing) {
+          // A drain might already be past its initial picker wait. Share the
+          // bounded wait so an idle restart question cannot hold a send.
+          const wait = this.pickerFor(session)!;
+          session.replacingEffort = wait;
+          void wait.then(() => {
+            if (session.replacingEffort === wait) session.replacingEffort = undefined;
+          });
+        }
+        await tracked;
         break;
+      }
       case "addToProjects":
         await this.addToProjects(msg.cwd, origin);
         break;
@@ -22280,7 +22385,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       : undefined;
     const allocated = allocateImageIndex(session.imageIndexHighWater, [
       ...session.chips,
+      ...session.restoredChips,
       ...session.queuedSends.flatMap((item) => item.chips),
+      ...(session.removedQueue && Date.now() < session.removedQueue.expires ? allQueuedChips(session.removedQueue.items) : []),
     ]);
     session.imageIndexHighWater = allocated.highWater;
     session.chips.push(makeImageChip(absPath, allocated.index, mimeType, originRelPath, previewId));
@@ -22566,8 +22673,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // handling (message ordering), but its RPC or its restart can still be
     // mid-flight. Settle the in-flight set BEFORE anything reads this session's
     // readiness, so a restart the picker triggered is one waitForSessionStart
-    // below can see. One-shot snapshot on purpose: a change posted after this
-    // send belongs to the next turn.
+    // below can see. Busy effort choices also have a final check at prompt
+    // admission, since their save may cross the end of the previous turn.
     // One promise, not a set: a second commit supersedes the first, and it was
     // posted after it. Optional because handleSend runs against hand-built
     // instances in the suite that never ran a constructor.
@@ -22744,6 +22851,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (gen !== session.gen) {
       if (editorSend) onPreflightFailure?.();
       return;
+    }
+
+    // A selection may have arrived during preflight, or its save may still
+    // be in flight. Join one adapter write across competing sends. A steer
+    // (including a replacement prompt) never takes this path.
+    while (!bare && !turnIsInFlight(session) && !session.forkInFlight) {
+      if (queuedSendCommit && session.queuedSendCommit !== queuedSendCommit) return;
+      const choice = session.nextEffort;
+      if (session.replacingEffort) await session.replacingEffort;
+      else if (choice) await (choice.applying ??= this.applyNextEffort(session, choice));
+      else break;
+      if (gen !== session.gen || session.client !== client) {
+        onPreflightFailure?.();
+        return;
+      }
     }
 
     // COMMIT-POINT re-check: that was the last await before this send turns
@@ -25959,6 +26081,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  fire-and-forget, or awaited. */
   private detachClient(session: Session): AcpClient | undefined {
     const client = session.client;
+    session.nextEffort = undefined;
+    session.replacingEffort = undefined;
+    session.removedQueue = undefined;
     if (session.startup) this.setStartupStage(session, null);
     session.gen++;
     this.clearAgentMessages(session);

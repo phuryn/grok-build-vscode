@@ -5063,7 +5063,7 @@
   }
 
   let modelPins = null; // The first host frame (even empty) enables pinning.
-  let modelPinOrder = new Set();
+  let refreshPickerPins;
 
   function modelPinKey(provider, modelId) { return `${provider}:${modelId}`; }
 
@@ -5082,7 +5082,10 @@
   function renderModelPicker() {
     const oldList = gearPopover.querySelector(".model-picker-list");
     const scroll = gearPopover.hidden ? 0 : oldList?.scrollTop || 0;
-    const focusedPin = oldList?.contains(document.activeElement) && document.activeElement.dataset.modelPin;
+    const focused = gearPopover.contains(document.activeElement) ? document.activeElement : null;
+    const focusedOption = focused?.closest(".model-picker-option");
+    const focusedKey = focusedOption?.dataset.modelKey;
+    const focusedCopy = focusedOption?.hasAttribute("data-pinned");
     state.gearView = "model";
     gearPopover.innerHTML = "";
     gearPopover.classList.add("model-picker");
@@ -5115,22 +5118,21 @@
       models = offeredProviders().flatMap((provider) => models.filter((model) =>
         (model.provider || state.activeProvider) === provider));
     }
-    const addHeading = (label, className) => {
+    const addHeading = (label, className, parent = list) => {
       const heading = document.createElement("div");
       heading.className = `popover-section ${className}`;
       heading.textContent = label;
-      list.appendChild(heading);
+      parent.appendChild(heading);
     };
     const pinnable = (m) => !!m.modelId && !m.defaultImplied;
     const keyFor = (m) => modelPinKey(m.provider || state.activeProvider, m.modelId);
-    let pinToRefocus;
     // A provider that cannot answer is simply not in this list. It used to get
     // a heading and a "Sign in to load models" row, which put an agent you
     // cannot pick in the middle of the menu for picking one — and on a phone it
     // could not even be actioned, since the host refuses runGrokLogin from a
     // remote. Manage providers at the bottom is the way back for all three
     // (owner, 2026-08-17: "Not connected => Not visible").
-    const renderModelRow = (m) => {
+    const renderModelRow = (m, parent = list) => {
       const modelProvider = m.provider || state.activeProvider;
       const continues = canContinue && modelProvider !== state.activeProvider;
       const el = document.createElement("button");
@@ -5176,6 +5178,8 @@
       };
       const row = document.createElement("div");
       row.className = "model-picker-option";
+      row.dataset.modelKey = keyFor(m);
+      if (parent !== list) row.dataset.pinned = "";
       row.classList.toggle("active", active);
       row.appendChild(el);
       if (modelPins && pinnable(m)) {
@@ -5191,13 +5195,12 @@
           const pinned = !modelPins.has(key);
           if (pinned) modelPins.add(key);
           else modelPins.delete(key);
-          paintModelPin(pin);
+          refreshPickerPins();
           vscode.postMessage({ type: "toggleModelPin", provider: modelProvider, modelId: m.modelId, pinned });
         };
         row.appendChild(pin);
-        if (key === focusedPin) pinToRefocus = pin;
       }
-      list.appendChild(row);
+      parent.appendChild(row);
     };
     const addManageProvidersRow = () => {
       // Worktree actions keep their existing home, outside the model scroller.
@@ -5226,18 +5229,42 @@
       }
     };
     const byKey = new Map(models.filter(pinnable).map((m) => [keyFor(m), m]));
-    const pinned = [...modelPinOrder].map((key) => byKey.get(key)).filter(Boolean);
-    const remaining = models.filter((m) => !pinnable(m) || !modelPinOrder.has(keyFor(m)));
-    if (grouped && pinned.length) addHeading(l10n("Pinned"), "model-pinned-heading");
-    pinned.forEach(renderModelRow);
-    if (!grouped && pinned.length && remaining.length) {
-      const separator = document.createElement("div");
-      separator.className = "popover-sep model-pin-separator";
-      separator.setAttribute("aria-hidden", "true");
-      list.appendChild(separator);
-    }
+    const refocus = (key, copy, control) => {
+      const options = [...list.querySelectorAll(".model-picker-option")].filter(row => row.dataset.modelKey === key);
+      const row = options.find(row => row.hasAttribute("data-pinned") === copy) || options.at(-1);
+      const button = row?.querySelector(control.dataset.modelPin ? ".model-picker-pin" : ".model-picker-row");
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView?.({ block: "nearest" });
+    };
+    // Keep the full catalog and its focus targets mounted. Only the shortcuts
+    // change when a pin is toggled or a host corrects our optimistic order.
+    refreshPickerPins = () => {
+      const active = document.activeElement;
+      const previous = active?.closest(".model-picker-option[data-pinned]");
+      const top = list.scrollTop;
+      const anchor = list.querySelector(".model-picker-option:not([data-pinned])");
+      const before = anchor?.offsetTop;
+      list.querySelectorAll("[data-pinned], .model-pinned-heading, .model-pin-separator").forEach(el => el.remove());
+      list.querySelectorAll(".model-picker-pin").forEach(paintModelPin);
+      const pinned = [...(modelPins || [])].map(key => byKey.get(key)).filter(Boolean);
+      if (pinned.length) {
+        const shortcuts = document.createDocumentFragment();
+        if (grouped) addHeading(l10n("Pinned"), "model-pinned-heading", shortcuts);
+        pinned.forEach(m => renderModelRow(m, shortcuts));
+        if (!grouped) {
+          const separator = document.createElement("div");
+          separator.className = "popover-sep model-pin-separator";
+          separator.setAttribute("aria-hidden", "true");
+          shortcuts.appendChild(separator);
+        }
+        list.prepend(shortcuts);
+      }
+      if (top && anchor) list.scrollTop = top + anchor.offsetTop - before;
+      if (previous) refocus(previous.dataset.modelKey, true, active);
+      else if (list.contains(active)) active.scrollIntoView?.({ block: "nearest" });
+    };
     let group = "";
-    for (const m of remaining) {
+    for (const m of models) {
       const provider = m.provider || state.activeProvider;
       if (grouped && provider !== group) {
         addHeading(providerDisplayName(provider), "model-provider-heading");
@@ -5245,9 +5272,13 @@
       }
       renderModelRow(m);
     }
+    refreshPickerPins();
     addManageProvidersRow();
     list.scrollTop = scroll;
-    pinToRefocus?.focus({ preventScroll: true });
+    if (focusedKey) refocus(focusedKey, focusedCopy, focused);
+    else if (focused?.dataset.effort) {
+      [...gearPopover.querySelectorAll(".effort-strip-stop")].find(el => el.dataset.effort === focused.dataset.effort)?.focus({ preventScroll: true });
+    }
   }
 
   /** The trigger for the surface currently being rendered. */
@@ -5311,7 +5342,6 @@
     // under the gear because only their own openers dismissed the others.
     closePopovers();
     state.gearSurface = surface;
-    if (surface === "composer") modelPinOrder = new Set(modelPins);
     renderGearMain();
     positionGearPopover(fromBtn || activeGearButton());
     gearPopover.hidden = false;
@@ -5923,11 +5953,24 @@
       && !state.providers.some((p) => p.connected && !p.needsLogin));
   }
 
+  function effortSelectionLocked() {
+    if (!state.busy) return modelSelectionLocked();
+    const model = currentModel();
+    // An older host would run a live setter or even restart on this message.
+    return !state.hostCaps?.nextTurnEffort || state.busyLocked || state.startingPhase || state.startupStatus
+      || state.replaying || composerClosed() || !state.contextSelectionSessionId
+      || modelPending !== null || !model?.supportsReasoningEffort
+      || !model.reasoningEfforts?.some(level => level && !HIDDEN_EFFORTS.has(level))
+      || (state.activeProvider === "grok" && state.contextWindowSelection?.changing)
+      || (state.providersKnown && !state.providers.some(p => p.id === state.activeProvider && p.connected && !p.needsLogin));
+  }
+
   function effectiveEffort() {
     const model = currentModel();
     const levels = effortLevelsForModel();
     // Metadata is the fallback, never an invented provider default. Old hosts
     // can omit it; the picker then shows the default with no segment selected.
+    if (state.nextEffort && levels.includes(state.nextEffort)) return state.nextEffort;
     if (levels.includes(state.effort)) return state.effort;
     return levels.includes(model?.reasoningEffort) ? model.reasoningEffort : "";
   }
@@ -5989,7 +6032,7 @@
     gearBtn.disabled = loading;
     gearBtn.setAttribute("aria-disabled", String(loading));
     gearBtn.classList.toggle("model-chip-loading", loading);
-    const locked = modelSelectionLocked();
+    const locked = effortSelectionLocked();
     // The provider's default model has no name to show.
     const detail = [name, effort].filter(Boolean);
     gearBtn.title = loading ? l10n("Loading models…")
@@ -6025,7 +6068,7 @@
     effortNoticeTimer = setTimeout(() => { notice.textContent = ""; }, 4000);
   }
 
-  // The PICKER previews while it is open and commits ONCE, when it closes --
+  // At idle the picker previews while it is open and commits ONCE, when it closes --
   // the effort strip and the model list alike. Committing per tap was unusable
   // on an empty session: the first tap restarts the session, `busy` locks the
   // control mid-selection, and the host drops every later change with its own
@@ -6085,6 +6128,7 @@
       modeId: state.currentModeId, modes: state.offeredModes, disabledModes: state.disabledModes,
       autoReviewUnsandboxed: state.autoReviewUnsandboxed,
     };
+    if (m.modelId !== state.currentModelId || provider !== state.activeProvider) state.nextEffort = null;
     state.currentModelId = m.modelId;
     if (provider !== state.activeProvider) {
       // The old session's advertised modes do not belong to this preview.
@@ -6117,13 +6161,9 @@
       effortPending = null;
       effortBaseline = null;
     }
-    // Re-rendering destroys the row that was just clicked, so a keyboard walk
-    // through the list would drop focus to the body mid-gesture.
-    const refocus = gearPopover.contains(document.activeElement);
     syncModelChip();
+    // The picker restores the exact focused row, including its catalog copy.
     renderModelPicker();
-    const row = refocus && gearPopover.querySelector(".model-picker-row.active");
-    if (row) { try { row.focus(); } catch { /* */ } }
   }
 
   function renderEffortStrip() {
@@ -6132,12 +6172,24 @@
     const box = document.createElement("div");
     box.className = "model-effort-strip";
     const levels = model ? effortLevelsForModel() : [];
-    const locked = modelSelectionLocked();
+    const locked = effortSelectionLocked();
     const preview = (level) => {
-      if (modelSelectionLocked()) return;
+      if (effortSelectionLocked()) return;
+      if (state.busy) {
+        if (!level || !model.reasoningEfforts.includes(level) || level === effectiveEffort()) return;
+        effortBaseline = effortPending = null;
+        state.nextEffort = level;
+        vscode.postMessage({ type: "setEffort", level, nextTurn: {
+          sessionId: state.contextSelectionSessionId, provider: state.activeProvider, modelId: state.currentModelId,
+        } });
+        syncModelChip();
+        update();
+        return;
+      }
       // First move of this opening: remember what the host had, so returning to
       // the level you started on closes without posting anything at all.
       if (effortBaseline === null) effortBaseline = effectiveEffort();
+      state.nextEffort = null;
       state.effort = level;
       effortPending = level;
       // Reset must not reuse metadata that represents a previous override.
@@ -6148,13 +6200,13 @@
     const header = document.createElement("div");
     header.className = "effort-strip-header";
     const label = document.createElement("span");
-    label.textContent = l10n("Effort");
+    label.textContent = state.busy && !locked ? l10n("Effort for next turn") : l10n("Effort");
     const reset = document.createElement("button");
     reset.type = "button";
     reset.className = "effort-reset";
     reset.textContent = l10n("Reset");
     reset.title = l10n("Reset to the provider default");
-    reset.disabled = locked;
+    reset.disabled = locked || state.busy;
     reset.onclick = (e) => { e.stopPropagation(); preview(""); };
     header.append(label, reset);
     const group = document.createElement("div");
@@ -6177,7 +6229,7 @@
       stop.append(effortBars(index, levels.length), word);
       stop.onclick = (e) => { e.stopPropagation(); preview(level); };
       stop.onkeydown = (e) => {
-        if (modelSelectionLocked()) return;
+        if (effortSelectionLocked()) return;
         const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1
           : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
         const next = e.key === "Home" ? 0 : e.key === "End" ? levels.length - 1
@@ -8539,6 +8591,7 @@
   }
 
   function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false) {
+    if (sessionId !== composerSessionId) dismissQueueUndo();
     if (composerSessionId === sessionId) return;
     if (IS_REMOTE) {
       for (const pending of remoteSendWaits()) {
@@ -8614,6 +8667,7 @@
   }
 
   function confirmComposerSession(sessionId) {
+    if (sessionId !== state.contextSelectionSessionId) dismissQueueUndo();
     if (!sessionId) return; // A loading host can temporarily have no active id.
     if (editorChat) {
       // An editor tab keeps its composer across chats, so a continuation's text is already there.
@@ -13004,9 +13058,13 @@
       historyPark.appendChild(el);
       return el;
     }
-    const footer = messagesEl.querySelector(".continuation-link.in");
+    // Moving the queue after each chunk releases the pressed control's
+    // pointer capture. Insert the stream ahead of it instead.
+    const queue = state.queuedWrapEl;
+    const footer = queue && queue !== el && queue.parentNode === messagesEl
+      ? queue : messagesEl.querySelector(".continuation-link.in");
     if (!pendingTranscriptClear) {
-      messagesEl.insertBefore(el, footer);
+      if (el.parentNode !== messagesEl || el.nextSibling !== footer) messagesEl.insertBefore(el, footer);
       return el;
     }
     const scrollTop = deferPendingClearSweep ? null : messagesEl.scrollTop;
@@ -13043,6 +13101,8 @@
   }
 
   function resetForNewSession() {
+    dismissQueueUndo();
+    state.nextEffort = null;
     chatSetupSessionId = null;
     removeChatSetupCard();
     if (IS_REMOTE) restoreRejectedRemoteText();
@@ -22005,6 +22065,7 @@ ${fullText}`
     atomicSendButtonDirty = false;
     if (state.contextControlsBusy !== state.busy) {
       state.contextControlsBusy = state.busy;
+      if (!gearPopover.hidden && state.gearView === "model") refreshModelControls();
       if (!contextPopover.hidden) renderContextPopover();
     }
     // Four states:
@@ -22026,7 +22087,7 @@ ${fullText}`
     // Steer (#52) only makes sense while a turn is actually running. Driven as a
     // body class rather than re-rendering the queued block: this runs on every
     // keystroke, and rebuilding the block would churn its DOM (and fight the
-    // Edit/Remove buttons) for what is a pure visibility flip.
+    // text and Remove button) for what is a pure visibility flip.
     document.body.classList.toggle("turn-busy", !!state.busy);
     // The mode switch (Agent/Plan/Auto-accept) stays available DURING a running
     // turn (#64): flipping to Auto-accept mid-run is the whole point, and the host
@@ -23329,10 +23390,6 @@ ${fullText}`
     vscode.postMessage(msg);
   }
 
-  // THE pending user block (the host keeps at most one queued message —
-  // composing more appends to it), pinned to the end of the conversation.
-  // Italic + dashed border + clock tag reads "not sent yet"; Edit pulls the
-  // whole pending text back to the composer, Remove drops it.
   /** Does the host's queue hold `text` as a WHOLE contribution?
    *
    *  Exact equality only, and deliberately so. The host joins contributions with
@@ -23355,6 +23412,104 @@ ${fullText}`
       if (entryText === text) return true;
     }
     return false;
+  }
+
+  // Capture a tap across streaming reflow, but let a pan cancel it. A native
+  // click following pointerup must never submit the same action twice.
+  function queueAction(button, act, steer = false) {
+    let press;
+    let suppressClick = false;
+    const run = () => {
+      if (button.isConnected && !composerClosed()) act();
+    };
+    button.onpointerdown = (e) => {
+      e.stopPropagation();
+      if (e.button > 0) return;
+      suppressClick = true;
+      if (e.pointerType === "touch" || e.pointerType === "pen") {
+        press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        if (e.isTrusted) button.setPointerCapture?.(e.pointerId);
+      } else if (steer) {
+        // Preserve immediate mouse Steer even as the transcript scrolls.
+        e.preventDefault();
+        run();
+      } else {
+        suppressClick = false;
+        if (e.isTrusted) button.setPointerCapture?.(e.pointerId);
+      }
+    };
+    const moved = e => Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10;
+    button.onpointermove = (e) => {
+      if (press && press.id === e.pointerId && moved(e)) press = null;
+    };
+    button.onpointercancel = () => { press = null; suppressClick = true; };
+    button.onpointerup = (e) => {
+      if (!press || press.id !== e.pointerId) return;
+      const tap = !moved(e);
+      press = null;
+      if (tap) run();
+    };
+    button.onclick = (e) => {
+      e.stopPropagation();
+      // Assistive technology can activate a button without pointer events.
+      if (!suppressClick && (!steer || (e.isTrusted && e.detail === 0))) run();
+      suppressClick = false;
+    };
+    button.onkeydown = (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) run();
+    };
+  }
+
+  function editQueuedText(text) {
+    const draft = input.value;
+    const { selectionStart, selectionEnd, selectionDirection } = input;
+    const prefix = text && draft ? text + "\n\n" : text;
+    input.value = prefix + draft;
+    renderInputHighlight();
+    input.focus();
+    if (draft) input.setSelectionRange(prefix.length + selectionStart, prefix.length + selectionEnd, selectionDirection);
+    else input.setSelectionRange(text.length, text.length);
+  }
+
+  let queueUndo;
+  function dismissQueueUndo() {
+    if (!queueUndo) return;
+    clearTimeout(queueUndo.timer);
+    queueUndo.notice.remove();
+    queueUndo = null;
+  }
+
+  function offerQueueUndo(id, text, rejected, textOnly) {
+    dismissQueueUndo();
+    const sessionId = state.contextSelectionSessionId;
+    const notice = document.createElement("div");
+    notice.className = "queue-undo";
+    notice.setAttribute("role", "status");
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.textContent = textOnly ? l10n("Undo text") : l10n("Undo");
+    notice.append(l10n("Removed"), " · ", undo);
+    gearBtn.closest(".composer").prepend(notice);
+    const expires = Date.now() + 5000;
+    queueUndo = { id, notice, timer: setTimeout(dismissQueueUndo, 5000) };
+    queueAction(undo, () => {
+      if (queueUndo?.notice !== notice) return;
+      dismissQueueUndo();
+      if (Date.now() >= expires || state.contextSelectionSessionId !== sessionId) return;
+      if (id) {
+        vscode.postMessage({ type: "queueSend", text: "", chips: [], undoRemovalId: id });
+      } else if (rejected) {
+        state.rejectedSubmissionText = [text, state.rejectedSubmissionText].filter(Boolean).join("\n\n");
+        renderQueuedBlocks();
+      } else {
+        // Hosts before snapshot ids: Undo is draft-only. Never re-submit
+        // text to an old host that may already be idle.
+        editQueuedText(text);
+      }
+    });
   }
 
   function renderQueuedBlocks() {
@@ -23384,47 +23539,51 @@ ${fullText}`
     hdr.className = "queued-hdr";
     const tag = document.createElement("span");
     tag.className = "queued-tag";
-    tag.innerHTML = `${ICON.clock}<span>${state.queuedSubmissionRejected || rejected ? "Not sent" : "Queued"}</span>`;
+    tag.innerHTML = `${ICON.clock}<span>${escapeHtml(state.queuedSubmissionRejected || rejected ? l10n("Not sent") : l10n("Queued"))}</span>`;
     tag.title = state.queuedSubmissionRejected || rejected
-      ? "The relay rejected this prompt. Edit it to retry, or remove it."
+      ? l10n("The relay rejected this prompt. Edit it to retry, or remove it.")
       : state.activeProviderNamed
         ? l10n("Sends when {0} finishes", agentName())
         : l10n("Sends when the agent finishes");
     const actions = document.createElement("span");
     actions.className = "queued-actions";
-    const editBtn = document.createElement("button");
-    editBtn.className = "queued-action";
-    editBtn.title = l10n("Edit — back to the composer");
-    editBtn.innerHTML = ICON.pencil;
-    // pointerdown for the same reason as Steer below — this whole block moves
-    // under the cursor while the agent streams.
-    editBtn.onpointerdown = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (rejected) {
-        state.rejectedSubmissionText = "";
-        renderQueuedBlocks();
-      } else {
-        vscode.postMessage({ type: "clearQueuedSends", restore: true });
-      }
-      input.value = input.value.trim() ? text + "\n\n" + input.value : text;
-      renderInputHighlight();
-      input.focus();
-    };
+    const queueId = rejected ? undefined : state.queueId;
+    // Multiple attachment-only contributions join with blank separators.
+    // Preserve the wire text for Steer, but keep the edit target visible.
+    const editable = text.trim() ? text : "";
     const rmBtn = document.createElement("button");
-    rmBtn.className = "queued-action";
-    rmBtn.title = l10n("Remove from queue");
-    rmBtn.innerHTML = ICON.x;
-    rmBtn.onpointerdown = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (rejected) {
-        state.rejectedSubmissionText = "";
-        renderQueuedBlocks();
+    const take = (editing) => {
+      const focusUndo = document.activeElement === rmBtn;
+      if (rejected) state.rejectedSubmissionText = "";
+      else {
+        state.sendQueue = [];
+        state.queuedSubmissionPending = false;
+        state.queuedSubmissionRejected = false;
+        const clear = { type: "clearQueuedSends" };
+        if (queueId) clear.queueId = queueId;
+        if (editing) clear.restore = true;
+        vscode.postMessage(clear);
+      }
+      renderQueuedBlocks();
+      if (editing) {
+        // A snapshot may have flushed or changed during the tap. Its host
+        // returns the editable draft only after accepting the clear.
+        if (!queueId) editQueuedText(editable);
       } else {
-        vscode.postMessage({ type: "clearQueuedSends" });
+        // Older hosts cannot retain a removed attachment for Undo. Do not
+        // put it into an unrelated draft or promise to recover a discarded file.
+        const textOnly = !queueId && chips.length > 0;
+        if (textOnly && !editable) { dismissQueueUndo(); return; }
+        offerQueueUndo(queueId, editable, rejected, textOnly);
+        if (focusUndo) queueUndo.notice.querySelector("button").focus({ preventScroll: true });
       }
     };
+    rmBtn.type = "button";
+    rmBtn.className = "queued-action queued-remove";
+    rmBtn.title = l10n("Remove from queue");
+    rmBtn.setAttribute("aria-label", rmBtn.title);
+    rmBtn.innerHTML = ICON.x;
+    queueAction(rmBtn, () => take(false));
     // Steer (#52): send this into the RUNNING turn instead of waiting for it.
     // Rendered whenever the CLI supports it; `body.turn-busy` (updateSendButton)
     // does the show/hide, so a replay that delivers queuedSends before agentStart
@@ -23441,39 +23600,30 @@ ${fullText}`
         ? l10n("Steer — submit now without interrupting {0}", agentName())
         : l10n("Steer — submit now without interrupting the agent");
       steerBtn.innerHTML = `${ICON.cornerDownRight}<span>${escapeHtml(l10n("Steer"))}</span>`;
-      // pointerdown, NOT click: the queued block is pinned to the end of the
-      // chat and every streamed chunk runs scrollToBottom, so while the agent is
-      // writing prose the button shifts under the cursor between mousedown and
-      // mouseup — and a `click` only fires when both land on the SAME element.
-      // That's why steering was a coin-flip mid-stream but fine during a tool
-      // call (nothing reflows then). pointerdown fires on press, before the
-      // reflow can move anything.
-      steerBtn.onpointerdown = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (composerClosed()) return;
+      steerBtn.type = "button";
+      queueAction(steerBtn, () => {
         // Every remoteSteering host consumes fromQueue itself. A separate
         // clear could erase a refusal, or work added by another view.
         const msg = { type: "steerSend", text, fromQueue: true };
         if (chips.length) msg.chips = chips;
         vscode.postMessage(msg);
-      };
+      }, true);
       actions.appendChild(steerBtn);
     }
-    actions.appendChild(editBtn);
     actions.appendChild(rmBtn);
     hdr.appendChild(tag);
     hdr.appendChild(actions);
     // Same order as a sent user bubble (`addMessage`): header, then text, then
     // chips. The pending block is a preview of that bubble, not of the composer.
     bubble.appendChild(hdr);
-    if (text) {
-      const body = document.createElement("div");
-      body.className = "queued-text";
-      body.textContent = text;
-      body.title = text; // body is line-clamped; full text on hover
-      bubble.appendChild(body);
-    }
+    const body = document.createElement("button");
+    body.type = "button";
+    body.className = "queued-text";
+    body.textContent = editable || l10n("Edit attachments");
+    body.title = editable || l10n("Edit — back to the composer");
+    body.setAttribute("aria-label", editable ? l10n("Edit queued message: {0}", editable) : body.textContent);
+    queueAction(body, () => take(true));
+    bubble.appendChild(body);
     if (chips.length) {
       const chipsRow = document.createElement("div");
       chipsRow.className = "msg-chips";
@@ -24689,7 +24839,7 @@ ${fullText}`
           .map((pin) => modelPinKey(pin.provider, pin.modelId)));
         if (!gearPopover.hidden && state.gearView === "model") {
           if (first) renderModelPicker();
-          else gearPopover.querySelectorAll(".model-picker-pin").forEach(paintModelPin);
+          else refreshPickerPins();
         }
         break;
       }
@@ -25160,7 +25310,7 @@ ${fullText}`
         break;
       case "restoreComposer": {
         const returningWaitingSend = IS_REMOTE && msg.waitingSend;
-        if (IS_REMOTE && !returningWaitingSend && !msg.draft) {
+        if (IS_REMOTE && !returningWaitingSend && !msg.draft && !msg.queueEdit) {
           // A direct steer can leave after session but before sessionName
           // binds the composer. Retire that wait before exit can return it again.
           const pending = msg.submissionId ? findRemoteSend(msg.submissionId) : remoteSendWaits().find(item =>
@@ -25190,6 +25340,10 @@ ${fullText}`
           composerDrafts.set(msg.sessionId, {
             text: msg.draft && draft?.text?.includes(msg.text) ? draft.text : [draft?.text, msg.text].filter(Boolean).join("\n\n"), chips: [...chips.values()],
           });
+          break;
+        }
+        if (msg.queueEdit) {
+          editQueuedText(msg.text.trim() ? msg.text : "");
           break;
         }
         // The host handed back the send this view is still painting: the turn
@@ -25344,7 +25498,11 @@ ${fullText}`
         // (re-focus, an editor tab or pane binding, a model-list refresh, the
         // first send) and follows only the first one with its stored count.
         const sameConversation = !!msg.sessionId && state.contextSelectionSessionId === msg.sessionId;
-        if (state.contextSelectionSessionId !== msg.sessionId) state.contextWindowSelection = undefined;
+        if (!sameConversation || state.currentModelId !== msg.currentModelId || state.activeProvider !== shownProvider(msg.provider)) state.nextEffort = null;
+        if (!sameConversation) {
+          dismissQueueUndo();
+          state.contextWindowSelection = undefined;
+        }
         state.contextSelectionSessionId = msg.sessionId;
         if (goalSessionId !== msg.sessionId) renderSessionGoal(null);
         goalSessionId = msg.sessionId;
@@ -25481,6 +25639,8 @@ ${fullText}`
         const previousEffort = effectiveEffort();
         const confirmsOwnSwitch = modelAwaitingConfirm !== null && modelAwaitingConfirm === msg.modelId;
         modelAwaitingConfirm = null;
+        if (state.currentModelId !== msg.modelId) state.nextEffort = null;
+        if (typeof msg.nextEffort === "string") state.nextEffort = msg.nextEffort || null;
         state.currentModelId = msg.modelId;
         if (!contextPopover.hidden) renderContextPopover();
         // The host reports the level the agent now runs at, and "" when it runs
@@ -26490,6 +26650,8 @@ ${fullText}`
         // Snapshot of the focused session's host-owned send queue — replayed on
         // re-focus like everything else, so queued blocks survive session swaps.
         // Prefer additive `queued` (text + chips); `items` is the text-only fallback.
+        if (msg.refusedClearId && queueUndo?.id === msg.refusedClearId) dismissQueueUndo();
+        state.queueId = msg.queueId;
         state.sendQueue = normalizeQueuedSends(msg);
         const remaining = state.sendQueue.slice();
         for (const pending of queuedWaits) {
@@ -27163,12 +27325,7 @@ ${fullText}`
     // working — never a dead frame while a turn is unfinished (esp. with thinking
     // traces hidden). The turn-end boundary (promptComplete) is excluded so the
     // stand-in doesn't flash between it and agentEnd.
-    if (TURN_PROGRESS_MSGS.has(msg.type)) {
-      ensureActivityIndicator();
-      // Queued blocks live at the END of the conversation — re-pin them under
-      // freshly streamed content.
-      if (state.sendQueue.length && state.queuedWrapEl) appendTranscriptChild(state.queuedWrapEl);
-    }
+    if (TURN_PROGRESS_MSGS.has(msg.type)) ensureActivityIndicator();
     if (find.open && (
       TURN_PROGRESS_MSGS.has(msg.type) ||
       msg.type === "userMessage" ||

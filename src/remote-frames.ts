@@ -293,6 +293,15 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       return parseChatSetupActivity(value);
     case "searchRecentSessions":
       return parseRecentSessionSearch(value);
+    case "setEffort": {
+      if (typeof value.level !== "string") return null;
+      if (value.nextTurn === undefined) return { type: "setEffort", level: value.level };
+      const target = value.nextTurn as Record<string, unknown> | null;
+      if (!target || typeof target.sessionId !== "string" || typeof target.provider !== "string"
+        || typeof target.modelId !== "string") return null;
+      const { sessionId, provider, modelId } = target;
+      return { type: "setEffort", level: value.level, nextTurn: { sessionId, provider, modelId } };
+    }
     case "setMode":
       if (!isModeId(value.modeId)) return null;
       if (value.modeId !== "autoReview") return { type: "setMode", modeId: value.modeId };
@@ -522,6 +531,11 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         ...(value.previewId !== undefined ? { previewId: value.previewId } : {}),
       };
     case "queueSend": {
+      if (value.undoRemovalId !== undefined) {
+        return typeof value.undoRemovalId === "string" && REMOTE_TAB_TOKEN_RE.test(value.undoRemovalId)
+          && value.text === "" && Array.isArray(value.chips) && !value.chips.length
+          ? { type: "queueSend", text: "", chips: [], undoRemovalId: value.undoRemovalId } : null;
+      }
       if (typeof value.text !== "string") return null;
       if (value.chips === undefined) return { type: "queueSend", text: value.text };
       if (!Array.isArray(value.chips)) return null;
@@ -538,9 +552,9 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
     }
     case "clearQueuedSends":
       if (value.restore !== undefined && typeof value.restore !== "boolean") return null;
-      return value.restore === undefined
-        ? { type: "clearQueuedSends" }
-        : { type: "clearQueuedSends", restore: value.restore };
+      if (value.queueId !== undefined && (typeof value.queueId !== "string" || !REMOTE_TAB_TOKEN_RE.test(value.queueId))) return null;
+      return { type: "clearQueuedSends", ...(value.restore !== undefined ? { restore: value.restore } : {}),
+        ...(value.queueId ? { queueId: value.queueId } : {}) };
     case "steerSend": {
       if (typeof value.text !== "string") return null;
       if (value.fromQueue !== undefined && typeof value.fromQueue !== "boolean") return null;

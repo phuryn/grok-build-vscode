@@ -1182,7 +1182,7 @@ describe("context donut (token usage)", () => {
   });
 });
 
-describe("gear settings lock (model + effort disabled while busy / priming)", () => {
+describe("gear settings lock (model stays locked during a turn)", () => {
   const models = [
     { modelId: "grok-build", name: "Grok Build" },
     { modelId: "grok-composer-2.5-fast", name: "Composer 2.5 Fast" },
@@ -1381,7 +1381,7 @@ describe("gear settings lock (model + effort disabled while busy / priming)", ()
     expect(types(posted)).not.toContain("setModel");
   });
 
-  it("while busy, clicking an effort dot does not post setEffort", () => {
+  it("does not offer the fallback ladder while busy without advertised effort support", () => {
     const { window, posted, doc } = bootWithModels({ value: true });
     click(window, $(doc, "gear-btn"));
     const dot = doc.querySelector(".effort-strip-stop") as HTMLElement;
@@ -1389,6 +1389,24 @@ describe("gear settings lock (model + effort disabled while busy / priming)", ()
     expect((dot as HTMLButtonElement).disabled).toBe(true);
     click(window, dot);
     expect(types(posted)).not.toContain("setEffort");
+  });
+
+  it("keeps model and reset locked but commits an advertised next effort from the keyboard", () => {
+    const { window, posted, doc } = bootWithModels();
+    dispatch(window, { type: "initialState", capabilities: { nextTurnEffort: true } });
+    dispatch(window, { type: "session", sessionId: "s1", provider: "grok", currentModelId: "grok-build",
+      models: [{ ...models[0], supportsReasoningEffort: true, reasoningEfforts: ["low", "high"], reasoningEffort: "high" }] });
+    click(window, $(doc, "gear-btn"));
+    dispatch(window, { type: "agentStart" });
+    expect(modelBtn(doc).disabled).toBe(true);
+    expect(doc.querySelector<HTMLButtonElement>(".effort-reset")!.disabled).toBe(true);
+    const high = doc.querySelector<HTMLButtonElement>('[data-effort="high"]')!;
+    high.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    expect(doc.activeElement?.getAttribute("data-effort")).toBe("low");
+    expect(posted.filter(m => m.type === "setEffort")).toEqual([{ type: "setEffort", level: "low",
+      nextTurn: { sessionId: "s1", provider: "grok", modelId: "grok-build" } }]);
+    dispatch(window, { type: "agentEnd" });
+    expect(modelBtn(doc).disabled).toBe(false);
   });
 
   it("re-renders an open gear to unlock the controls once busy clears", () => {
