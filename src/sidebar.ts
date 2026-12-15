@@ -16266,6 +16266,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "removeChip": {
+        if (msg.restoredOnly) {
+          // A targeted restore is private to the draft that received it.
+          // Do not unlink a file or change what other composers see.
+          session.restoredChips = removeChip(session.restoredChips, msg.id);
+          break;
+        }
         // A removed image chip's staged file has no other reference — reclaim
         // it now instead of leaving multi-MB orphans until the weekly sweep.
         const removed = session.chips.find((c) => c.id === msg.id);
@@ -16276,7 +16282,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (uploadDir) void fs.promises.rm(uploadDir, { recursive: true, force: true }).catch(() => {});
         }
         session.chips = removeChip(session.chips, msg.id);
-        session.restoredChips = removeChip(session.restoredChips, msg.id);
         this.postChips(session);
         // A queued send retained after attachment validation failed is waiting
         // for exactly this state change. Re-drive only now (not from the send's

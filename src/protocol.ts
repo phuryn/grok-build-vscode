@@ -100,6 +100,7 @@ export const HOST_CAPABILITIES = {
   // webview must not post `queueSend.chips` (a v2.0.4 host would ignore them
   // and silently drop the files). Field presence, not a version check.
   queueSendChips: true,
+  removeRestoredChip: true,
   nextTurnEffort: true,
   // Read-only project file browse for AFK Pilot (phone/browser). Field presence
   // is the gate — never a version check. Local VS Code / desktop webviews
@@ -410,6 +411,8 @@ export type HostUiCapabilities = {
    * and would ignore extra `chips` / `queued` keys.
    */
   queueSendChips?: boolean;
+  /** removeChip can release a private restore without affecting the shared draft. */
+  removeRestoredChip?: boolean;
   /** A busy setEffort can be saved without touching the running prompt. */
   nextTurnEffort?: boolean;
 };
@@ -1266,7 +1269,7 @@ export type WebviewMsg =
   | { type: "cancel" }
   | { type: "pickModel" }
   | { type: "setMode"; modeId: ModeId; sessionId?: string; draftId?: string }
-  | { type: "removeChip"; id: string }
+  | { type: "removeChip"; id: string; restoredOnly?: true }
   | { type: "toggleChip"; id: string }
   | { type: "openFile"; path: string }
   | { type: "showInFolder"; path: string }

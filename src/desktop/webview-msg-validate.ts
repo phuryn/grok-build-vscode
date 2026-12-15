@@ -241,6 +241,8 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isMuseDefaultMode(raw.modeId)) return null;
       break;
     case "removeChip":
+      if (!isString(raw.id) || (raw.restoredOnly !== undefined && raw.restoredOnly !== true)) return null;
+      break;
     case "toggleChip":
       if (!isString(raw.id)) return null;
       break;

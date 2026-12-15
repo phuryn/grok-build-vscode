@@ -21828,6 +21828,10 @@ ${fullText}`
           if (chip.previewId) imagePreviews.delete(chip.previewId);
           if (composerRestoredChips.some((c) => c.id === chip.id)) {
             setComposerRestoredChips(composerRestoredChips.filter((c) => c.id !== chip.id));
+            if (state.hostCaps?.removeRestoredChip) {
+              vscode.postMessage({ type: "removeChip", id: chip.id, restoredOnly: true });
+            }
+            return;
           }
           vscode.postMessage({ type: "removeChip", id: chip.id });
         };

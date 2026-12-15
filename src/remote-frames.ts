@@ -293,6 +293,9 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       return parseChatSetupActivity(value);
     case "searchRecentSessions":
       return parseRecentSessionSearch(value);
+    case "removeChip":
+      return typeof value.id === "string" && (value.restoredOnly === undefined || value.restoredOnly === true)
+        ? msg as WebviewMsg : null;
     case "setEffort": {
       if (typeof value.level !== "string") return null;
       if (value.nextTurn === undefined) return { type: "setEffort", level: value.level };

@@ -6,6 +6,7 @@ import { effortHost } from "./effort-harness";
 import { makeExplicitChip, makeImageChip } from '../src/chips';
 import { beginTurn, Session } from '../src/session';
 import { parseRemoteWebviewMsg } from '../src/remote-frames';
+import { parseWebviewMsg } from '../src/desktop/webview-msg-validate';
 import { replayHost } from './sidebar-replay-harness';
 import { bootWebview, dispatch, type Harness } from './webview-harness';
 
@@ -247,11 +248,19 @@ it.each(["remove", "queue", "send"])("releases a restored photo after %s", async
   h.sidebar.readImageChip = vi.fn(async () => ({ index: 1, mimeType: "image/png", data: "AQID" }));
   if (action === "remove") {
     const { v, post } = surface("phone");
+    post({ type: "initialState", capabilities: { removeRestoredChip: true } });
     post({ type: "restoreComposer", text: "inspect", chips: [photo] });
     tap(v, v.doc.querySelector(".attachment-remove")!);
     const removal = v.posted.find(m => m.type === "removeChip");
-    expect(removal?.id).toBe(photo.id);
+    expect(removal).toEqual({ type: "removeChip", id: photo.id, restoredOnly: true });
+    for (const parse of [parseRemoteWebviewMsg, parseWebviewMsg]) {
+      expect(parse(removal)).toEqual(removal);
+      expect(parse({ ...removal, restoredOnly: "yes" })).toBeNull();
+    }
+    const shared = makeExplicitChip("/demo/shared.ts", "shared.ts");
+    h.session.chips = [shared];
     await h.receive(removal);
+    expect(h.session.chips).toEqual([shared]);
   } else if (action === "queue") await h.receive({ type: "queueSend", text: "first", chips: [photo] });
   else {
     h.finish();
