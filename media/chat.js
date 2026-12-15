@@ -12635,6 +12635,7 @@
     if (state.replaying) return;
     // Same for the wrapper's restore veil: stay armed until the class lifts.
     if (identityRestoring()) return;
+    identityRestoreHeld = false;
     pendingTranscriptClear = false;
     const kind = pendingWelcomeReveal;
     pendingWelcomeReveal = null;
@@ -13071,6 +13072,7 @@
     // The transcript is about to be emptied wholesale; drop the reference so a
     // later echo can't try to remove a node from the previous session.
     state.optimisticSendEl = null;
+    setPromptNavPin(null);
     markTranscriptPendingClear();
     // Incoming `session` / `sessionName` re-set these. Clearing them first is
     // why a resync blanks the title and then paints it back. Hold while the
@@ -19896,28 +19898,37 @@ ${fullText}`
   }
 
   function applyRestoreScroll(opts) {
-    if (restoreScrollOverriddenByUser) {
-      if (state.stickToBottom && !chatSetupCard && !projectImportOnWelcome()) {
-        writeTranscriptScrollTop(messagesEl.scrollHeight);
-      }
-      if (!opts?.keep) clearRestoreScroll();
-      return { applied: false, reason: "user-override" };
-    }
     const { kind, anchorKey, offset, fallbackTop } = restoreScroll;
     if (kind === "none") {
       if (state.stickToBottom && !identityRestoring()) scrollToBottom();
       return { applied: false, reason: "none" };
     }
-    if (chatSetupCard || projectImportOnWelcome()) {
-      if (!opts?.keep) clearRestoreScroll();
-      return { applied: false, reason: "welcome" };
-    }
     const welcomeEl = $("welcome");
-    if (welcomeEl && !welcomeEl.hidden && liveTranscriptQueryAll(".msg").length === 0) {
+    const isEmptyTranscript = liveTranscriptQueryAll(".msg").length === 0 &&
+      (pendingTranscriptClear || (welcomeEl && !welcomeEl.hidden));
+    if (isEmptyTranscript) {
+      if (pendingTranscriptClear && !identityRestoring()) flushPendingTranscriptClear();
+      setPromptNavPin(null);
+      setStickToBottom(true);
+      updateScrollBtn();
+      updatePromptNav();
+      if (!opts?.keep) clearRestoreScroll();
+      return { applied: false, reason: (chatSetupCard || projectImportOnWelcome()) ? "welcome" : "empty" };
+    }
+    if (chatSetupCard || projectImportOnWelcome()) {
+      setPromptNavPin(null);
       setStickToBottom(true);
       updateScrollBtn();
       if (!opts?.keep) clearRestoreScroll();
-      return { applied: false, reason: "empty" };
+      return { applied: false, reason: "welcome" };
+    }
+    if (restoreScrollOverriddenByUser) {
+      if (state.stickToBottom) {
+        writeTranscriptScrollTop(messagesEl.scrollHeight);
+      }
+      updateScrollBtn();
+      if (!opts?.keep) clearRestoreScroll();
+      return { applied: false, reason: "user-override" };
     }
     if (kind === "follow") {
       setPromptNavPin(null);
@@ -19937,8 +19948,10 @@ ${fullText}`
         }
       }
       const maxScroll = Math.max(0, messagesEl.scrollHeight - messagesEl.clientHeight);
-      setStickToBottom(false);
       writeTranscriptScrollTop(Math.max(0, maxScroll > 0 ? Math.min(targetTop, maxScroll) : targetTop));
+      const atBottom = messagesEl.clientHeight > 0 &&
+        (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight <= 1);
+      setStickToBottom(atBottom && !promptNavPin);
     }
     updateScrollBtn();
     if (!opts?.keep) clearRestoreScroll();
@@ -19987,6 +20000,7 @@ ${fullText}`
   // "Scroll to bottom" button used to stay up. Exactly the bottom only, so a
   // reader a few lines up keeps their place.
   function repinIfAtBottom() {
+    if (promptNavPin && !promptNavPin.isConnected) setPromptNavPin(null);
     if (state.stickToBottom || state.replaying || inAtomicCommit || identityRestoring() || restoreScroll.kind !== "none" || prependLock || workflowMoveFrame || promptNavPin) return;
     if (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight > 1) return;
     setStickToBottom(true);
@@ -20037,30 +20051,48 @@ ${fullText}`
   messagesEl.addEventListener("wheel", noteUserScrollIntent, { passive: true });
   // Taps can dismiss the keyboard and resize the scrollport without scrolling.
   const TOUCH_SCROLL_SLOP_PX = 8;
+  let touchId = null;
   let touchStartY = NaN;
   let touchTracking = false;
   let touchScrolled = false;
+  function findTouch(list, id) {
+    if (!list || !list.length) return null;
+    if (id == null) return list[0];
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i]?.identifier === id) return list[i];
+    }
+    return null;
+  }
   messagesEl.addEventListener("touchstart", (e) => {
-    if (e.touches && e.touches.length > 1) return;
-    touchStartY = e.touches?.[0]?.clientY ?? NaN;
+    if (touchTracking) return;
+    const t = e.changedTouches?.[0] || e.targetTouches?.[0] || e.touches?.[0];
+    if (!t) return;
+    touchId = t.identifier ?? null;
+    touchStartY = t.clientY ?? NaN;
     touchTracking = true;
     touchScrolled = false;
   }, { passive: true });
   messagesEl.addEventListener("touchmove", (e) => {
     if (!touchTracking) return;
+    const t = findTouch(e.changedTouches, touchId) || findTouch(e.targetTouches, touchId) || findTouch(e.touches, touchId);
+    if (!t) return;
     if (touchScrolled) {
       noteUserScrollIntent();
       return;
     }
-    const y = e.touches?.[0]?.clientY;
+    const y = t.clientY;
     if (Number.isFinite(y) && Math.abs(y - touchStartY) >= TOUCH_SCROLL_SLOP_PX) {
       touchScrolled = true;
       noteUserScrollIntent();
     }
   }, { passive: true });
   function endTouchScroll(e) {
-    if (e?.type === "touchend" && e.touches && e.touches.length > 0) return;
+    if (!touchTracking) return;
+    const remaining = e?.targetTouches || e?.touches;
+    const ended = touchId != null && !!findTouch(e?.changedTouches, touchId);
+    if (e?.type === "touchend" && !ended && remaining && remaining.length > 0) return;
     if (touchScrolled) noteUserScrollIntent();
+    touchId = null;
     touchTracking = false;
     touchScrolled = false;
   }
@@ -24223,7 +24255,7 @@ ${fullText}`
       else if (!opts?.keepIdentityRestoring && !identityRestoring()) flushPendingTranscriptClear();
       contentObserver.takeRecords();
       updateSendButton();
-      if (opts?.applyScroll !== false) applyRestoreScroll();
+      if (opts?.applyScroll !== false && !opts?.keepIdentityRestoring && !identityRestoring()) applyRestoreScroll();
       onFindTranscriptSettled();
     }
   };

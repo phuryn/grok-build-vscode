@@ -421,6 +421,62 @@ describe("atomic snapshot", () => {
     expect(scroll.isPinned()).toBe(true);
     expect(messages.scrollTop).toBe(messages.scrollHeight);
   });
+
+  it("re-pins empty welcome even after user override or deferred keepIdentityRestoring commit", () => {
+    const { doc, messages, scroll, commit, button, wheel } = boot(6);
+    scroll.capture();
+    wheel(200);
+    doc.body.classList.add("identity-restoring");
+    commit(snapshot(0), { applyScroll: false, keepIdentityRestoring: true });
+    expect(doc.getElementById("welcome")!.hidden).toBe(true);
+    doc.body.classList.remove("identity-restoring");
+    expect(scroll.apply()).toEqual({ applied: false, reason: "empty" });
+    expect(doc.getElementById("welcome")!.hidden).toBe(false);
+    expect(messages.querySelector(".msg")).toBeNull();
+    expect(messages.classList.contains("stick-to-bottom")).toBe(true);
+    expect(button.classList.contains("visible")).toBe(false);
+  });
+
+  it("re-pins an anchor restore when the restored transcript now fits at the bottom", () => {
+    const { messages, scroll, commit, button, wheel } = boot(10);
+    wheel(0);
+    scroll.capture();
+    commit(snapshot(1, "short"), { applyScroll: false });
+    expect(scroll.apply()).toEqual({ applied: true, kind: "anchor" });
+    expect(messages.classList.contains("stick-to-bottom")).toBe(true);
+    expect(button.classList.contains("visible")).toBe(false);
+  });
+
+  it("tracks a #messages touch drag even when a second thumb rests outside #messages", () => {
+    const { window, messages, scroll, move } = boot(10);
+    expect(scroll.isPinned()).toBe(true);
+    const makeTouch = (type: string, opts: { touches: unknown[]; targetTouches: unknown[]; changedTouches: unknown[] }) => {
+      const ev = new window.Event(type, { bubbles: true });
+      Object.assign(ev, opts);
+      return ev;
+    };
+    const outsideThumb = { identifier: 1, clientY: 820 };
+    const scrollThumbStart = { identifier: 2, clientY: 500 };
+    const scrollThumbDragged = { identifier: 2, clientY: 460 };
+    messages.dispatchEvent(makeTouch("touchstart", {
+      touches: [outsideThumb, scrollThumbStart],
+      targetTouches: [scrollThumbStart],
+      changedTouches: [scrollThumbStart],
+    }));
+    messages.dispatchEvent(makeTouch("touchmove", {
+      touches: [outsideThumb, scrollThumbDragged],
+      targetTouches: [scrollThumbDragged],
+      changedTouches: [scrollThumbDragged],
+    }));
+    move(600);
+    expect(scroll.isPinned()).toBe(false);
+    // Lifting the scrolling thumb while outsideThumb remains down must end tracking cleanly.
+    messages.dispatchEvent(makeTouch("touchend", {
+      touches: [outsideThumb],
+      targetTouches: [],
+      changedTouches: [scrollThumbDragged],
+    }));
+  });
 });
 
 it.each([true, false])("selects a single resume owner with shell ownership %s", (owned) => {
