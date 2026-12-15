@@ -14183,7 +14183,7 @@
     const scrollHeight = body.scrollHeight;
     // Hidden containers (maximized file panel, hidden sidebar webview) report 0px;
     // skip updating so explicit dataset.userExpanded survives until visible again.
-    if (scrollHeight === 0 && (body.textContent || "").trim().length > 0) return null;
+    if (scrollHeight === 0 && (body.childElementCount > 0 || (body.textContent || "").trim().length > 0)) return null;
     const style = getComputedStyle(body);
     // Both values are layout pixels under body zoom. scrollHeight includes
     // wrapped text and Markdown blocks even when max-height clips the body.
@@ -14226,6 +14226,11 @@
     button.textContent = expanded ? l10n("Show less") : l10n("Show more");
     button.setAttribute("aria-expanded", String(expanded));
     button.onclick = () => {
+      // Expanding or collapsing a prompt is deliberate reading — clear stickToBottom
+      // so #messages' MutationObserver does not snap the scrollport to the bottom on
+      // the next frame (repinIfAtBottom still re-pins if the view rests at bottom).
+      setStickToBottom(false);
+      updateScrollBtn();
       if (expanded) delete el.dataset.userExpanded;
       else el.dataset.userExpanded = "1";
       const next = syncUserMessageCollapsible(el, contentParent);

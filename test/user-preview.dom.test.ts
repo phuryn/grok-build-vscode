@@ -247,12 +247,36 @@ describe("sent prompt remeasurement", () => {
     toggle(el, true);
   });
 
-  it("moves focus without scrolling on Show more and scrolls nearest only on Show less", async () => {
+  it("preserves expansion while hidden even for non-text DOM content like thematic breaks", async () => {
     const h = transcript();
+    dispatch(h.window, { type: "userMessage", text: "---\n\n---\n\n---" });
+    const el = h.prompt();
+    const body = measure(el, 240);
+    expect((body.textContent || "").trim()).toBe("");
+    expect(body.childElementCount).toBeGreaterThan(0);
+    await h.frame();
+    click(h.window, toggle(el, false));
+    toggle(el, true);
+
+    measure(el, 0);
+    dispatch(h.window, { type: "fontScale", value: 1.25 });
+    await h.frame();
+    expect(el.dataset.userExpanded).toBe("1");
+  });
+
+  it("moves focus without scrolling on Show more and does not snap to bottom on the next frame while pinned", async () => {
+    const h = transcript();
+    const messages = h.doc.getElementById("messages")!;
+    let scrollH = 1200;
+    Object.defineProperty(messages, "clientHeight", { configurable: true, get: () => 400 });
+    Object.defineProperty(messages, "scrollHeight", { configurable: true, get: () => scrollH });
     dispatch(h.window, { type: "userMessage", text: "Line\n".repeat(20) });
     const el = h.prompt();
     measure(el, 400);
     await h.frame();
+    // Reader is pinned at the bottom before clicking Show more.
+    messages.scrollTop = 800;
+    scrollH = 2000;
     const focusCalls: Array<unknown> = [];
     const scrollCalls: Array<unknown> = [];
     const origFocus = h.window.HTMLElement.prototype.focus;
@@ -267,6 +291,9 @@ describe("sent prompt remeasurement", () => {
     click(h.window, toggle(el, false));
     expect(focusCalls.at(-1)).toEqual({ preventScroll: true });
     expect(scrollCalls).toHaveLength(0);
+    await h.frame();
+    await h.frame();
+    expect(messages.scrollTop).toBe(800);
 
     click(h.window, toggle(el, true));
     expect(focusCalls.at(-1)).toEqual({ preventScroll: true });

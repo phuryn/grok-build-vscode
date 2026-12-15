@@ -238,7 +238,7 @@ it("reports an oversized differing middle even when the entire snapshot fits in 
   }
 });
 
-it("does not invert openDiff window bounds when an insertion or deletion exceeds 1,600 lines", async () => {
+it("windows large >1,600-line insertions and deletions without fabricated tail edits", async () => {
   for (const mode of ["insert", "delete"] as const) {
     const h = harness();
     try {
@@ -259,12 +259,17 @@ it("does not invert openDiff window bounds when an insertion or deletion exceeds
       };
       expect(h.panel.openDiff(snapshot, h.scopes.a.id)).toEqual({ ok: true });
       const region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
-      // Both sides of the window [2300, 3900) must stay non-empty: oldEnd/newEnd must never drop below start (2300).
+      // Window around line 2,600 (target 2,300) contains the final 400 inserted/deleted
+      // lines plus 1,200 unchanged tail context lines — zero fabricated opposite-side edits.
       if (mode === "insert") {
-        expect(region.querySelectorAll(".tdl-del")).toHaveLength(700);
+        expect(region.querySelectorAll(".tdl-add")).toHaveLength(400);
+        expect(region.querySelectorAll(".tdl-del")).toHaveLength(0);
       } else {
-        expect(region.querySelectorAll(".tdl-add")).toHaveLength(700);
+        expect(region.querySelectorAll(".tdl-del")).toHaveLength(400);
+        expect(region.querySelectorAll(".tdl-add")).toHaveLength(0);
       }
+      expect(region.querySelectorAll(".tdl")).toHaveLength(1_600);
+      expect(h.document.querySelector(".gfp-notice")!.textContent).toBe("Showing part of this diff.");
     } finally {
       h.panel.destroy();
       await h.window.happyDOM.close();

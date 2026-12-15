@@ -2210,38 +2210,33 @@
       const compute = (win.GrokWebviewHelpers || root.GrokWebviewHelpers || {}).computeLineDiff;
       if (!compute) return { ok: false, reason: "diff renderer unavailable" };
       const { id, title, before, after, line, truncated } = snapshot;
-      // Bound DOM growth even when the snapshot has many short lines. Keep
-      // the changed line in view when the caller has identified it.
-      const start = Math.max(0, (line || 0) - 300);
-      const end = start + 1600;
-      const oldLines = before.split(/\r\n?|\n/);
-      const newLines = after.split(/\r\n?|\n/);
-      // When the window ends inside a shared suffix, omit the same tail
-      // from both sides. Equal-sized slices would invent a compensating
-      // deletion at the bottom of the window after an insertion (and vice versa).
-      const omitted = Math.max(oldLines.length, newLines.length) - end;
-      let oldEnd = end;
-      let newEnd = end;
-      if (omitted > 0 && oldLines.length !== newLines.length) {
-        let shared = 0;
-        while (shared < omitted && shared < Math.min(oldLines.length, newLines.length)
-          && oldLines[oldLines.length - 1 - shared] === newLines[newLines.length - 1 - shared]) shared++;
-        if (shared === omitted && oldLines.length - shared >= start && newLines.length - shared >= start) {
-          oldEnd = oldLines.length - shared;
-          newEnd = newLines.length - shared;
-        }
-      }
-      const diff = compute(oldLines.slice(start, oldEnd).join("\n"), newLines.slice(start, newEnd).join("\n"));
-      let oldNo = start;
-      let newNo = start;
-      const rows = diff.lines.map(({ type, text }) => ({
-        kind: type, text,
+      // Diff the full (already host-capped) snapshot first — computeLineDiff
+      // trims shared prefix/suffix in O(N) before any LCS budget check — then
+      // window the rendered rows to 1,600 lines around `line` so DOM stays
+      // bounded without slicing raw inputs at mismatched offsets.
+      const diff = compute(before, after);
+      const maxRows = 1600;
+      const targetLine = diff.lines.length <= maxRows ? 0 : Math.max(0, (line || 0) - 300);
+      let oldNo = 0;
+      let newNo = 0;
+      const numbered = diff.lines.map(({ type, text }) => ({
+        kind: type,
+        text,
         oldNo: type === "add" ? null : ++oldNo,
         newNo: type === "del" ? null : ++newNo,
+        pos: Math.max(oldNo, newNo),
       }));
+      let startIdx = 0;
+      if (targetLine > 0) {
+        startIdx = numbered.findIndex((row) => row.pos > targetLine);
+        if (startIdx < 0) startIdx = Math.max(0, numbered.length - maxRows);
+      }
+      const rows = numbered
+        .slice(startIdx, startIdx + maxRows)
+        .map(({ kind, text, oldNo: o, newNo: n }) => ({ kind, text, oldNo: o, newNo: n }));
       const tab = makeTab(expectedRoot, { relPath: id, kind: "diff" });
       tab.diff = { title, rows };
-      if (truncated || start || oldLines.length > end || newLines.length > end || diff.truncated) {
+      if (truncated || startIdx > 0 || startIdx + rows.length < numbered.length || diff.truncated) {
         tab.notice = "Showing part of this diff.";
       }
       currentState.tabs.set(id, tab);
