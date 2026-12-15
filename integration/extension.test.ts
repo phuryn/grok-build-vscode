@@ -513,12 +513,20 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
     assert.deepStrictEqual(
       posts.filter((post) => post.clientIds?.includes(clientId)).map((post) => post.msg),
       [
+        { type: "session", sessionId: id, provider: "grok", currentModelId: undefined, models: [], worktree: false },
         { type: "historyReplay", active: true },
         { type: "historyBatch", messages: [{ type: "messageChunk", text: "partial load" }] },
         { type: "historyReplay", active: false },
-        // The snapshot also says the conversation is no longer starting.
+        // The snapshot also says the conversation is no longer starting and restores live UI state.
         { type: "startupStatus", provider: "grok", stage: null, elapsedMs: 0 },
         { type: "subscriptionUsage", windows: [] },
+        { type: "steeringState", sessionId: id, provider: "grok", supported: false, ownsQueue: false, acceptsContent: false },
+        { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] },
+        { type: "planModeAvailability", available: true, reason: undefined, recheckable: false },
+        { type: "feedbackAvailability", available: false },
+        { type: "chips", chips: [] },
+        { type: "queuedSends", items: [], queued: [] },
+        { type: "setBusy", value: false, locked: false },
       ],
     );
     hooks.remoteClientLeft(clientId);
