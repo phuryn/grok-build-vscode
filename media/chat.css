@@ -5949,9 +5949,13 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 /* ---- collapsible user messages ---- */
 
 /* Give 1lh and the measured threshold the same line box even on hosts
-   where the inherited line-height would be font-dependent "normal". */
-.msg.user .body {
+   where the inherited line-height would be font-dependent "normal".
+   Declare --user-preview-lines on .msg-bubble so both .body and
+   .msg-chips + .msg-expand-btn share one source of truth. */
+.msg.user .msg-bubble {
   --user-preview-lines: 5;
+}
+.msg.user .body {
   line-height: 1.45;
 }
 .msg.user.collapsible .body {

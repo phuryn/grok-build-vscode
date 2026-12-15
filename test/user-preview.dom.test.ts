@@ -223,11 +223,73 @@ describe("sent prompt remeasurement", () => {
     await h.frame();
     expectFull(el);
   });
+
+  it("preserves explicit expansion when the scrollport hides at width 0 and later returns", async () => {
+    const h = transcript();
+    dispatch(h.window, { type: "userMessage", text: "Long prompt\n".repeat(12) });
+    const el = h.prompt();
+    measure(el, 240);
+    await h.frame();
+    click(h.window, toggle(el, false));
+    toggle(el, true);
+
+    // Hide the pane (maximized file panel / hidden sidebar): layout collapses to 0.
+    measure(el, 0);
+    h.resize(0);
+    dispatch(h.window, { type: "fontScale", value: 1.25 });
+    await h.frame();
+    expect(el.dataset.userExpanded).toBe("1");
+
+    // Visible again: prompt stays expanded instead of re-collapsing.
+    measure(el, 240);
+    h.resize(400);
+    await h.frame();
+    toggle(el, true);
+  });
+
+  it("moves focus without scrolling on Show more and scrolls nearest only on Show less", async () => {
+    const h = transcript();
+    dispatch(h.window, { type: "userMessage", text: "Line\n".repeat(20) });
+    const el = h.prompt();
+    measure(el, 400);
+    await h.frame();
+    const focusCalls: Array<unknown> = [];
+    const scrollCalls: Array<unknown> = [];
+    const origFocus = h.window.HTMLElement.prototype.focus;
+    vi.spyOn(h.window.HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, opts?: FocusOptions) {
+      focusCalls.push(opts);
+      return origFocus.call(this, opts);
+    });
+    vi.spyOn(h.window.HTMLElement.prototype, "scrollIntoView").mockImplementation((arg?: unknown) => {
+      scrollCalls.push(arg);
+    });
+
+    click(h.window, toggle(el, false));
+    expect(focusCalls.at(-1)).toEqual({ preventScroll: true });
+    expect(scrollCalls).toHaveLength(0);
+
+    click(h.window, toggle(el, true));
+    expect(focusCalls.at(-1)).toEqual({ preventScroll: true });
+    expect(scrollCalls).toEqual([{ block: "nearest", inline: "nearest" }]);
+  });
+
+  it("coalesces multiple scheduled user previews into a single animation frame", async () => {
+    const h = transcript();
+    const rafSpy = vi.spyOn(h.window, "requestAnimationFrame");
+    dispatch(h.window, { type: "userMessage", text: "Prompt A\n".repeat(10) });
+    dispatch(h.window, { type: "userMessage", text: "Prompt B\n".repeat(10) });
+    dispatch(h.window, { type: "userMessage", text: "Prompt C\n".repeat(10) });
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    for (const el of h.doc.querySelectorAll<HTMLElement>("#messages .msg.user")) measure(el, 200);
+    await h.frame();
+    expect(h.doc.querySelectorAll("#messages .msg.user.collapsible")).toHaveLength(3);
+  });
 });
 
 it("clamps to five native lines and reveals a tabbable button on focus, hover or touch", () => {
   const css = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
-  expect(css).toMatch(/\.msg\.user \.body\s*\{\s*--user-preview-lines: 5;\s*line-height: 1\.45;/);
+  expect(css).toMatch(/\.msg\.user \.msg-bubble\s*\{[^}]*--user-preview-lines: 5;/s);
+  expect(css).toMatch(/\.msg\.user \.body\s*\{\s*line-height: 1\.45;/);
   expect(css).toContain("max-height: var(--user-preview-max-height, calc(var(--user-preview-lines) * 1lh))");
   expect(css).toMatch(/\.msg-chips \+ \.msg-expand-btn\s*\{\s*top: calc\(8px \+ var\(--user-preview-lines, 5\) \* var\(--user-preview-lh, 19px\) - 2px\);/);
   expect(css).toMatch(/\.msg\.user\.collapsible \.msg-expand-btn\s*\{\s*display: block;\s*opacity: 0;\s*pointer-events: none;/);

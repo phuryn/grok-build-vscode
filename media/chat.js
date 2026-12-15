@@ -14179,17 +14179,23 @@
 
   function measureUserPreview(contentParent) {
     const body = contentParent.querySelector(".body");
+    if (!body) return null;
+    const scrollHeight = body.scrollHeight;
+    // Hidden containers (maximized file panel, hidden sidebar webview) report 0px;
+    // skip updating so explicit dataset.userExpanded survives until visible again.
+    if (scrollHeight === 0 && (body.textContent || "").trim().length > 0) return null;
     const style = getComputedStyle(body);
     // Both values are layout pixels under body zoom. scrollHeight includes
     // wrapped text and Markdown blocks even when max-height clips the body.
     const measured = parseFloat(style.lineHeight);
     const lineHeight = Number.isFinite(measured) ? measured : parseFloat(style.fontSize) * 1.45 || 20;
-    const needsCollapse = shouldCollapseUserMessage(body.scrollHeight, lineHeight,
+    const needsCollapse = shouldCollapseUserMessage(scrollHeight, lineHeight,
       USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES);
     return { body, lineHeight, needsCollapse };
   }
 
   function syncUserMessageCollapsible(el, contentParent, preview = measureUserPreview(contentParent)) {
+    if (!preview) return null;
     const { body, lineHeight, needsCollapse } = preview;
     if (!needsCollapse) delete el.dataset.userExpanded;
     const expanded = el.dataset.userExpanded === "1";
@@ -14222,20 +14228,33 @@
     button.onclick = () => {
       if (expanded) delete el.dataset.userExpanded;
       else el.dataset.userExpanded = "1";
-      syncUserMessageCollapsible(el, contentParent)?.focus();
+      const next = syncUserMessageCollapsible(el, contentParent);
+      if (next) {
+        next.focus({ preventScroll: true });
+        if (expanded && typeof next.scrollIntoView === "function") {
+          next.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      }
     };
     contentParent.appendChild(button);
     return button;
   }
 
-  const pendingUserPreviews = new Set();
+  const pendingUserPreviews = new Map();
+  let pendingUserPreviewFrame = 0;
+  function flushPendingUserPreviews() {
+    pendingUserPreviewFrame = 0;
+    const entries = [...pendingUserPreviews.entries()].filter(([el]) => el.isConnected);
+    pendingUserPreviews.clear();
+    if (!entries.length) return;
+    // Read every height before changing any bubble to avoid interleaved reflows.
+    const previews = entries.map(([, contentParent]) => measureUserPreview(contentParent));
+    entries.forEach(([el, contentParent], i) => syncUserMessageCollapsible(el, contentParent, previews[i]));
+  }
   function scheduleUserMessageCollapsible(el, contentParent) {
-    if (pendingUserPreviews.has(el)) return;
-    pendingUserPreviews.add(el);
-    requestAnimationFrame(() => {
-      pendingUserPreviews.delete(el);
-      if (el.isConnected) syncUserMessageCollapsible(el, contentParent);
-    });
+    pendingUserPreviews.set(el, contentParent);
+    if (pendingUserPreviewFrame) return;
+    pendingUserPreviewFrame = requestAnimationFrame(flushPendingUserPreviews);
   }
 
   function syncAllUserMessagesCollapsible() {
@@ -19786,7 +19805,7 @@ ${fullText}`
     const w = messagesEl.clientWidth;
     if (w !== lastScrollportWidth) {
       lastScrollportWidth = w;
-      syncAllUserMessagesCollapsible();
+      if (w > 0) syncAllUserMessagesCollapsible();
     }
     const h = messagesEl.clientHeight;
     if (h === lastScrollportHeight) return;

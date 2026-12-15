@@ -238,6 +238,40 @@ it("reports an oversized differing middle even when the entire snapshot fits in 
   }
 });
 
+it("does not invert openDiff window bounds when an insertion or deletion exceeds 1,600 lines", async () => {
+  for (const mode of ["insert", "delete"] as const) {
+    const h = harness();
+    try {
+      Object.assign(h.window, { GrokWebviewHelpers: { computeLineDiff } });
+      await settle();
+      const prefix = Array.from({ length: 1_000 }, (_, i) => "pre " + (i + 1));
+      const inserted = Array.from({ length: 1_700 }, (_, i) => "ins " + (i + 1));
+      const tail = Array.from({ length: 2_000 }, (_, i) => "tail " + (i + 1));
+      const shorter = [...prefix, ...tail];
+      const longer = [...prefix, ...inserted, ...tail];
+      const [before, after] = mode === "insert" ? [shorter, longer] : [longer, shorter];
+      const snapshot = {
+        id: `/before/giant-${mode}.md`,
+        title: `Proposed giant-${mode}.md`,
+        line: 2_600,
+        before: before.join("\n"),
+        after: after.join("\n"),
+      };
+      expect(h.panel.openDiff(snapshot, h.scopes.a.id)).toEqual({ ok: true });
+      const region = h.document.querySelector(".gfp-viewer-body .gfp-diff-region")!;
+      // Both sides of the window [2300, 3900) must stay non-empty: oldEnd/newEnd must never drop below start (2300).
+      if (mode === "insert") {
+        expect(region.querySelectorAll(".tdl-del")).toHaveLength(700);
+      } else {
+        expect(region.querySelectorAll(".tdl-add")).toHaveLength(700);
+      }
+    } finally {
+      h.panel.destroy();
+      await h.window.happyDOM.close();
+    }
+  }
+});
+
 function click(window: Window, target: Element | null) {
   expect(target).toBeTruthy();
   target!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));

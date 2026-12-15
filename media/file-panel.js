@@ -2226,7 +2226,7 @@
         let shared = 0;
         while (shared < omitted && shared < Math.min(oldLines.length, newLines.length)
           && oldLines[oldLines.length - 1 - shared] === newLines[newLines.length - 1 - shared]) shared++;
-        if (shared === omitted) {
+        if (shared === omitted && oldLines.length - shared >= start && newLines.length - shared >= start) {
           oldEnd = oldLines.length - shared;
           newEnd = newLines.length - shared;
         }
