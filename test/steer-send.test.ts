@@ -143,7 +143,7 @@ describe("steerSend carries attachments", () => {
       await sidebar.maybeFlushQueuedSends(session); // The ordinary end-of-turn flush wins the race.
       return { outcome: backend.provider === "muse" ? "refused" : "failed" };
     });
-    await sidebar.steerSend("send this once", session, undefined, undefined, true);
+    await sidebar.steerSend("send this once", session, { clientId: "phone" }, undefined, true);
     expect(sidebar.handleSend).toHaveBeenCalledOnce();
     await sidebar.maybeFlushQueuedSends(session);
     expect(request).toHaveBeenCalledOnce();
@@ -305,6 +305,100 @@ describe("steerSend carries attachments", () => {
     await pending;
     expect(echoes()).toHaveLength(1);
     expect(session.interjectionCount).toBe(1);
+  });
+
+  // Keep the prompt lifecycle, error handling and finally flush real.
+  function runTurn(sidebar: any, session: Session, client: AcpClient) {
+    session.hasHistory = true;
+    for (const method of ["reportActivation", "reportRemoteMessage", "cancelPendingStarPrompt", "startTurnDiffBaseline",
+      "noteSessionActivity", "maybeAskToAddProject", "scheduleStarPrompt", "noteLiveTurnEnded", "setProviderNeedsLogin",
+      "maybeGenerateTitle", "postSessionName", "settleUnavailablePlanTurn", "recoverAuthAndResend"]) sidebar[method] = vi.fn();
+    sidebar.setStatus = (s: Session, status: Session["status"]) => { s.status = status; };
+    sidebar.handleSend = vi.fn(async (_text, _bare, s, _origin, claim) => finishQueuedSendCommit(s, claim, true));
+    sidebar.postLocal = (msg: HostMsg) => sidebar.posted.push(msg);
+    return sidebar.runPreparedPrompt(session, client, "first", [{ type: "text", text: "first" }], { origin: "local" });
+  }
+
+  it.each(["preparation", "retention", "before flush", "after flush", "unsupported", "accepted", "uncertain"])(
+    "honors Stop while a steer is pending (%s)", async point => {
+      const sidebar = makeSidebar();
+      const { session, request, client } = attachBackend(sidebar, new CodexBackend());
+      let finish!: () => void;
+      request.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ stopReason: "cancelled" }); }));
+      const main = runTurn(sidebar, session, client);
+      const token = session.turnToken!;
+      const chip = makeImageChip(stagingPng(), 1, "image/png");
+      session.queuedSends = enqueueQueuedSend([], "correction", [chip]);
+      if (point === "preparation" || point === "retention") {
+        sidebar.retainUploadedFilesForSession.mockImplementationOnce(async () => {
+          token.stopRequested = true;
+          finish();
+          await main;
+          if (point === "retention") throw new Error("storage unavailable");
+        });
+      }
+      request.mockImplementationOnce(async (_method, _params, onResolve, _timeout, dispatched) => {
+        dispatched!();
+        token.stopRequested = true;
+        if (point === "after flush") { finish(); await main; }
+        if (point === "unsupported") throw { code: -32601 };
+        if (point === "uncertain") throw new Error("transport closed");
+        const answer = { outcome: point === "accepted" ? "injected" : "failed" };
+        onResolve!(answer);
+        return answer;
+      });
+      await sidebar.steerSend("correction", session, undefined, [chip], true);
+      finish();
+      await main;
+      await sidebar.maybeFlushQueuedSends(session);
+      expect(sidebar.handleSend).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledTimes(["preparation", "retention"].includes(point) ? 1 : 2);
+      expect(session.queuedSends).toEqual([]);
+      const deliveredOrUncertain = point === "accepted" || point === "uncertain";
+      expect(sidebar.posted.filter((m: HostMsg) => m.type === "restoreComposer")).toEqual(deliveredOrUncertain ? [] : [
+        { type: "restoreComposer", sessionId: "s1", text: "correction", chips: [chip] },
+      ]);
+      expect(sidebar.posted.filter((m: HostMsg) => m.type === "userMessage" && m.steer)).toHaveLength(deliveredOrUncertain ? 1 : 0);
+    },
+  );
+
+  it.each(["refused", "received", "cancelled"])("settles an Antigravity replacement once (%s)", async outcome => {
+    const sidebar = makeSidebar();
+    const { session, request, client } = attachBackend(sidebar, new AgyBackend());
+    const complete = vi.fn();
+    client.on("promptComplete", complete);
+    Object.assign(client, { steering: { supported: true, acceptsContent: false } });
+    let finish!: () => void;
+    let settle!: () => void;
+    request.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ stopReason: "end_turn" }); }));
+    request.mockImplementationOnce((_method, _params, _onResolve, _timeout, dispatched) => {
+      dispatched!();
+      return new Promise((resolve, reject) => {
+        settle = () => outcome === "cancelled" ? resolve({ stopReason: "cancelled" })
+          : reject({ code: -32603, message: "replacement failed" });
+      });
+    });
+    const main = runTurn(sidebar, session, client);
+    const steer = sidebar.steerSend("switch", session);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    finish();
+    if (outcome !== "refused") (client as any).handleSessionUpdate({
+      sessionUpdate: "user_message_chunk", content: { type: "text", text: "switch" },
+    }, undefined, "s1");
+    const frames = (type: HostMsg["type"]) => sidebar.posted.filter((m: HostMsg) => m.type === type);
+    expect(frames("userMessage").map((m: any) => m.text)).toEqual(outcome === "refused" ? ["first"] : ["first", "switch"]);
+    settle();
+    await Promise.all([steer, main]);
+    expect(complete).toHaveBeenCalledTimes(outcome === "received" ? 0 : 1);
+    expect(frames("agentError")).toHaveLength(outcome === "received" ? 1 : 0);
+    expect(frames("agentEnd")).toHaveLength(outcome === "received" ? 0 : 1);
+    if (outcome === "cancelled") expect(frames("agentEnd")[0].stopped).toBe(true);
+    expect(frames("userMessage")).toHaveLength(outcome === "refused" ? 1 : 2);
+    expect(sidebar.reportRequester).toHaveBeenCalledTimes(outcome === "refused" ? 1 : 0);
+    expect(sidebar.handleSend.mock.calls.map(([text]: string[]) => text)).toEqual(outcome === "refused" ? ["switch"] : []);
+    expect(sidebar.recoverAuthAndResend).not.toHaveBeenCalled();
+    expect(session.queuedSends).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("does not count a delayed acknowledgement in the next turn", async () => {
@@ -475,11 +569,10 @@ describe("steerSend carries attachments", () => {
   it("does not re-meter a from-queue steer the adapter refused in-band", async () => {
     const sidebar = makeSidebar();
     const { session, request } = attachBackend(sidebar, new CodexBackend(), true, true, { outcome: "failed" });
-    // The shape that bills twice: text queued from the phone (so the relay has
-    // already metered it), then steered, then refused by the adapter.
+    // The phone's Steer, after queueSend, has already passed through the relay.
     session.queuedSends = enqueueQueuedSend([], "use tabs, not spaces", []);
     session.queuedSendRequiresRelay = true;
-    await sidebar.steerSend("use tabs, not spaces", session, undefined, undefined, true);
+    await sidebar.steerSend("use tabs, not spaces", session, { clientId: "phone" }, undefined, true);
     expect(request).toHaveBeenCalledTimes(1);
     expect(session.queuedSends).toEqual([{ text: "use tabs, not spaces", chips: [] }]);
     // Left set, the eventual flush asks the phone to submit it again as a fresh
@@ -508,7 +601,7 @@ describe("steerSend carries attachments", () => {
       // metered the `steerSend` that followed, so the text is paid for once.
       session.queuedSendRequiresRelay = true;
       sidebar.maybeFlushQueuedSends = vi.fn(async () => {});
-      await sidebar.steerSend("one correction", session, undefined, undefined, true);
+      await sidebar.steerSend("one correction", session, { clientId: "phone" }, undefined, true);
       expect(request).not.toHaveBeenCalled();
       expect(session.queuedSends).toEqual([{ text: "one correction", chips: [] }]);
       // The flag is the whole defect: a flush with it standing goes back out as
@@ -541,6 +634,59 @@ describe("steerSend carries attachments", () => {
     expect(sidebar.posted.find((m: HostMsg) => m.type === "userMessage")).toMatchObject({
       chips: [expect.objectContaining({ id: chip.id })],
     });
+  });
+
+  it.each(["image", "retention", "unsupported", "desk"])("keeps the correct relay requirement on %s fallback", async cause => {
+    const sidebar = makeSidebar();
+    const { session, request, client } = attachBackend(sidebar, new CodexBackend());
+    session.status = "working";
+    const chips = [makeImageChip(stagingPng(), 1, "image/png")];
+    if (cause === "image") vi.spyOn(client, "honorsInterjectContent").mockReturnValue(false);
+    if (cause === "retention") sidebar.retainUploadedFilesForSession.mockRejectedValueOnce(new Error("storage unavailable"));
+    if (cause === "unsupported") request.mockRejectedValueOnce({ code: -32601 });
+    if (cause === "desk") request.mockResolvedValueOnce({ outcome: "failed" });
+    session.queuedSendRequiresRelay = true;
+    session.queuedSends = enqueueQueuedSend([], "keep", chips);
+    await sidebar.steerSend("keep", session, cause === "desk" ? undefined : { clientId: "phone" }, chips, true);
+    expect(session.queuedSends).toEqual([{ text: "keep", chips }]);
+    expect(session.queuedSendRequiresRelay).toBe(cause === "desk");
+    sidebar.remoteClients = { clientsForActiveValue: () => [] };
+    sidebar.handleSend = vi.fn();
+    session.turnToken = undefined;
+    session.status = "done";
+    await sidebar.maybeFlushQueuedSends(session);
+    expect(sidebar.handleSend).toHaveBeenCalledTimes(cause === "desk" ? 0 : 1);
+  });
+
+  it.each(["reset", "different", "deleted", "disposed"])("does not paint an uncertain write after %s", async change => {
+    const sidebar = makeSidebar();
+    const { session, request, client } = attachBackend(sidebar, new CodexBackend());
+    sidebar.pendingConfirms = new Map();
+    sidebar.postLocal = vi.fn();
+    request.mockImplementationOnce(async (_method, _params, _onResolve, _timeout, dispatched) => {
+      dispatched!();
+      if (change === "different") session.activeSessionId = "s2";
+      if (change === "deleted") session.deleted = true;
+      if (change === "disposed") sidebar.pool.delete(session);
+      if (change !== "deleted" && change !== "different") {
+        sidebar.detachClient(session);
+        if (change === "reset") session.buffer = [];
+        client.emit("exit", 1);
+      }
+      throw new Error("transport closed");
+    });
+    const chip = makeExplicitChip("/old", "old");
+    session.queuedSends = enqueueQueuedSend([], "old", [chip]);
+    await sidebar.steerSend("old", session, undefined, [chip], true);
+    expect(request).toHaveBeenCalledOnce();
+    expect(client.listenerCount("exit")).toBe(0);
+    if (change === "reset" || change === "disposed") expect(session.client).toBeUndefined();
+    expect(sidebar.posted.map((m: HostMsg) => m.type)).toEqual(["queuedSends"]);
+    expect(sidebar.postLocal).not.toHaveBeenCalled();
+    expect(session.queuedSends).toEqual([]);
+    expect(session.restoredChips).toEqual([]);
+    expect(sidebar.reportRequester).toHaveBeenCalledWith(undefined, "warning", expect.stringContaining("could not confirm delivery"));
+    expect(sidebar.reportRequester.mock.calls[0][2]).not.toMatch(/still visible|restored/i);
   });
 
   it("omits content on a text-only steer so the legacy wire stays byte-identical", async () => {

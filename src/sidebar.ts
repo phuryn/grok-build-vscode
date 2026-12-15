@@ -7045,6 +7045,7 @@ Only continue if you trust this code.`,
     requester?: RemoteRequester,
     requestedChips?: FileChip[],
     fromQueue = false,
+    tab?: EditorChatTab,
   ): Promise<void> {
     const authored = text ?? "";
     // A stale tap cannot become a composer send, even after the queue drained.
@@ -7069,7 +7070,9 @@ Only continue if you trust this code.`,
       return;
     }
 
-    const relayFlag = session.queuedSendRequiresRelay;
+    // Only a remote Steer has already admitted this block through the relay.
+    // A desk tap still owes the queue's original admission on any fallback.
+    const needsRelay = !requester && session.queuedSendRequiresRelay;
     let contributions: QueuedSendEntry[];
     let fromComposer = false;
     if (fromQueue) {
@@ -7093,11 +7096,25 @@ Only continue if you trust this code.`,
       }
     }
 
-    const putBackOnQueue = (restoreRelayFlag = relayFlag): void => {
+    const client = session.client;
+    const { gen, activeSessionId, buffer, turnToken: steerTurn } = session;
+    const current = () => gen === session.gen && session.client === client && !session.deleted
+      && client.sessionId === activeSessionId && session.activeSessionId === activeSessionId && session.buffer === buffer;
+    const displayText = queuedSendsText(contributions);
+    const attached = contributions.flatMap(item => item.chips);
+    const handBack = () => this.restoreComposerFor(session, requester, displayText, attached, false, tab);
+    // Stop can outlive the token's slot in the session. The renderer already
+    // saw the claim empty the queue, so only this call can return the draft.
+    const restoreIfStopped = (): boolean => {
+      if (!steerTurn?.stopRequested) return false;
+      if (current()) handBack();
+      return true;
+    };
+    const putBackOnQueue = (): void => {
       if (fromQueue) {
         session.queuedSends = [...contributions, ...session.queuedSends];
         // A co-attached view can set its own flag while we await the adapter.
-        if (restoreRelayFlag) session.queuedSendRequiresRelay = true;
+        if (needsRelay) session.queuedSendRequiresRelay = true;
         session.queuedSendDispatch = undefined;
       } else {
         for (const item of contributions) {
@@ -7115,9 +7132,7 @@ Only continue if you trust this code.`,
       }
     };
 
-    const client = session.client;
-    const gen = session.gen;
-    const steerTurn = session.turnToken;
+    if (restoreIfStopped()) return;
     const promptDeps = {
       readFile: (p: string) => fs.readFileSync(p, "utf8"),
       extName: (p: string) => path.extname(p),
@@ -7129,6 +7144,7 @@ Only continue if you trust this code.`,
       for (const chip of item.chips) {
         if (chip.hidden || !isImageChip(chip)) continue;
         const read = await this.readImageChip(chip, session, gen);
+        if (restoreIfStopped()) return;
         if (read === "gone") {
           putBackOnComposer();
           return;
@@ -7164,7 +7180,7 @@ Only continue if you trust this code.`,
     // moved since this turn started, and ambient snippets would be repeated.
     const slashCommand = matchProviderSlashCommand(
       session.provider,
-      queuedSendsText(contributions) || authored,
+      displayText || authored,
       client.availableCommands.map((c) => c.name),
     );
     const built = builtContributions.length === 1
@@ -7177,7 +7193,6 @@ Only continue if you trust this code.`,
       )
       : buildQueuedPromptWithImages(builtContributions, [], promptDeps, slashCommand != null);
 
-    const attached = contributions.flatMap(item => item.chips);
     const pastedText = this.readPastedTextContext(session, attached);
     if (pastedText === undefined) {
       putBackOnComposer();
@@ -7186,14 +7201,17 @@ Only continue if you trust this code.`,
     try {
       await this.retainUploadedFilesForSession(session, attached);
     } catch {
+      if (restoreIfStopped()) return;
       putBackOnQueue();
       this.reportRequester(requester, "warning", "Could not save your attachments for this chat. Your message is still queued.");
       return;
     }
+    if (restoreIfStopped()) return;
     if (gen !== session.gen || session.client !== client) {
       putBackOnComposer();
       return;
     }
+    if (!current()) return;
     // The turn ended before the steer landed — while attachments were being
     // read, or, on a phone, while `steerSend` was still crossing the relay.
     // The backends disagree about what an idle steer means and only one of
@@ -7206,19 +7224,17 @@ Only continue if you trust this code.`,
     // `turnInFlight` and not `status`: only the token can tell "working"
     // from "was working and never settled".
     if (!this.turnInFlight(session) || session.turnToken !== steerTurn) {
-      // The relay already admitted this steer. Keep any later append's own flag.
-      putBackOnQueue(false);
+      putBackOnQueue();
       void this.maybeFlushQueuedSends(session);
       return;
     }
 
-    const displayText = queuedSendsText(contributions);
     const echo = () => this.emit(session, {
       type: "userMessage", text: displayText, chips: attached, steer: true,
     });
     let acknowledged = false;
     const acknowledge = () => {
-      if (acknowledged || gen !== session.gen || session.client !== client) return;
+      if (acknowledged || !current()) return;
       acknowledged = true;
       if (session.turnToken === steerTurn) session.interjectionCount += 1;
       echo();
@@ -7228,26 +7244,37 @@ Only continue if you trust this code.`,
       ? { ...block, text: appendPastedTextContext(block.text, pastedText) } : block);
 
     let dispatched = false;
+    // A real process exit rejects outstanding requests and emits exit in the
+    // same stack. Return the claim BEFORE the renderer recovers its own direct
+    // send on exit. restoreComposer settles that wait, too. Intentional teardown
+    // invalidates the generation first.
+    const onExit = () => {
+      if (!acknowledged && current()) handBack();
+    };
     let result: Awaited<ReturnType<AcpClient["interject"]>>;
     try {
-      result = await client.interject(rpcText, acknowledge, images.length ? content : undefined, () => { dispatched = true; });
+      result = await client.interject(rpcText, acknowledge, images.length ? content : undefined, () => {
+        dispatched = true;
+        client.prependOnceListener("exit", onExit);
+      });
     } catch (error: any) {
       // A transport loss after the write is ambiguous. A JSON-RPC rejection
-      // or a failed write is definite. Neither terminates the running reply.
+      // or a failed write before receipt is definite.
       if (acknowledged) return;
       if (dispatched && typeof error?.code !== "number") {
-        if (session.activeSessionId === client.sessionId) echo();
-        this.reportRequester(requester, "warning", "The agent could not confirm delivery. Your message is still visible in the conversation.");
+        if (current()) echo();
+        this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the conversation before sending again.");
         return;
       }
       result = "failed";
+    } finally {
+      if (dispatched) client.off("exit", onExit);
     }
 
-    if (result !== "ok" && acknowledged) return;
+    if (!current()) return;
     if (result !== "ok") {
-      // Preserve the existing relay fallback for a missing capability.
-      // An explicit refusal already passed through the relay as a steer.
-      putBackOnQueue(result === "unsupported" && session.provider !== "muse" && relayFlag);
+      if (acknowledged || restoreIfStopped()) return;
+      putBackOnQueue();
       // A delayed refusal can arrive after the ordinary end-of-turn flush.
       if (!this.turnInFlight(session)) void this.maybeFlushQueuedSends(session);
     }
@@ -7274,7 +7301,6 @@ Only continue if you trust this code.`,
       return;
     }
 
-    if (gen !== session.gen || session.client !== client) return;
     acknowledge();
     this.reportActivation("activation_first_message_sent");
     this.host.appendLine(
@@ -7988,7 +8014,7 @@ Only continue if you trust this code.`,
           const previous = this.editorDrafts.get(session);
           const existing = previous?.text ?? "";
           this.editorDrafts.set(session, {
-            text: draft && existing.includes(text) ? existing : [existing.trim(), text].filter(Boolean).join("\n\n"),
+            text: draft && existing.includes(text) ? existing : [existing, text].filter(Boolean).join("\n\n"),
             chips: restoreQueuedChips(previous?.chips ?? [], [{ text, chips: chips ?? [] }]),
           });
           this.persistEditorChat(tab);
@@ -15940,7 +15966,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (session.hasHistory && (msg.text.trim() || msg.chips?.length || session.chips.length)) {
           this.reportRemoteMessage(session, origin);
         }
-        await this.steerSend(msg.text, session, requester, msg.chips, msg.fromQueue === true);
+        await this.steerSend(msg.text, session, requester, msg.chips, msg.fromQueue === true, tab);
         break;
       case "turnFeedback":
         await this.handleTurnFeedback(msg.rating, session, requester);
@@ -22823,6 +22849,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // and only whoever holds it may end this one.
     this.cancelPendingStarPrompt(session);
     const turn = beginTurn(session);
+    const initialInterjections = session.interjectionCount;
     onStarted?.();
     this.startTurnDiffBaseline(session, turn);
     this.setStatus(session, "working");
@@ -22933,7 +22960,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // ~/.grok/auth.json across the pool + sibling `grok login`); transparently
       // reload the process and resend before surfacing the error (see method doc).
       // One approval admits one handoff attempt, even if its prompt fails.
-      const recovered = !agentMessage && (pastedText
+      // Replaying the original prompt after an accepted replacement would
+      // send superseded instructions and omit the correction.
+      const replaced = client.ownsSteeringQueue && session.interjectionCount !== initialInterjections;
+      const recovered = !agentMessage && !replaced && (pastedText
         ? await this.recoverAuthAndResend(session, e, text, sentChips, promptBlocks, pastedText)
         : await this.recoverAuthAndResend(session, e, text, sentChips, promptBlocks));
       if (recovered) return;

@@ -1216,15 +1216,17 @@ export class AcpClient extends EventEmitter {
       let dispatched = false;
       // Replacement prompts can run for the rest of the turn. An exact live
       // echo lets the host show the correction before that long RPC returns.
-      const receipt = onQueued && { text, accept: onQueued };
+      let received = false;
+      const receipt = { text, accept: () => { received = true; onQueued?.(); } };
       const reply = this.request(call.method, call.params, undefined, undefined, () => {
         dispatched = true;
-        if (receipt) (turn.receipts ??= new Set()).add(receipt);
+        (turn.receipts ??= new Set()).add(receipt);
         onDispatched?.();
       });
       if (dispatched) {
         turn.latest = reply.catch(error => {
-          if (typeof error?.code === "number") return previous;
+          // Once echoed, the replacement owns the turn, including its failure.
+          if (!received && typeof error?.code === "number") return previous;
           throw error;
         });
         // The original prompt may still be waiting when this request fails.
@@ -1235,10 +1237,10 @@ export class AcpClient extends EventEmitter {
       } catch (error) {
         // A JSON-RPC refusal leaves the previous prompt responsible for the
         // turn. A disconnect has unknown delivery and must never resend it.
-        if (dispatched && typeof (error as any)?.code !== "number") throw error;
+        if (received || (dispatched && typeof (error as any)?.code !== "number")) throw error;
         return "failed";
       } finally {
-        if (receipt) turn.receipts?.delete(receipt);
+        turn.receipts?.delete(receipt);
       }
     }
     try {

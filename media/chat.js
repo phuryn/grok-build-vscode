@@ -25161,8 +25161,12 @@ ${fullText}`
       case "restoreComposer": {
         const returningWaitingSend = IS_REMOTE && msg.waitingSend;
         if (IS_REMOTE && !returningWaitingSend && !msg.draft) {
+          // A direct steer can leave after session but before sessionName
+          // binds the composer. Retire that wait before exit can return it again.
           const pending = msg.submissionId ? findRemoteSend(msg.submissionId) : remoteSendWaits().find(item =>
-            msg.text === item.text && (!msg.sessionId || msg.sessionId === item.sessionId));
+            msg.text === item.text && (!msg.sessionId || msg.sessionId === item.sessionId ||
+              (item.kind === "steerSend" && !item.sessionId && msg.sessionId === state.contextSelectionSessionId &&
+                sameChipIds(msg.chips, item.chipIds))));
           if (pending) {
             finishRemoteSendWait(pending);
             if (pending.kind === "send") unpaintRemoteSend(pending.submissionId, pending.composerId === composerSessionId);
@@ -25212,11 +25216,11 @@ ${fullText}`
         // typed is the user's, and silently destroying it would be the same
         // class of bug as the one Edit exists to fix. A hand-back keeps what is
         // there byte for byte (trailing spaces can be a Markdown line break).
-        const existing = msg.handedBack ? input.value : input.value.trim();
+        const existing = input.value;
         // A parked draft (`draft`) is skipped only when the composer already
         // holds it; anything else typed during the load is kept beside it.
-        if ((!msg.handedBack || msg.text) && (!msg.draft || !input.value.includes(msg.text || ""))) {
-          input.value = existing ? existing + "\n\n" + (msg.text || "") : (msg.text || "");
+        if (msg.text && (!msg.draft || !existing.includes(msg.text))) {
+          input.value = existing ? existing + "\n\n" + msg.text : msg.text;
         }
         if (msg.chips) {
           const merged = new Map(composerRestoredChips.map((chip) => [chip.id, chip]));

@@ -5,10 +5,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RemoteClientState } from "../src/remote-client-state";
-import { Session, sessionUiSnapshot } from "../src/session";
+import { beginTurn, Session, sessionUiSnapshot } from "../src/session";
+import { makeExplicitChip } from "../src/chips";
 import type { HostMsg } from "../src/protocol";
 import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
-import { bootWebview, click, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch, press } from "./webview-harness";
 import * as agyLifecycle from "../src/agy-cli-lifecycle";
 
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
@@ -265,6 +266,71 @@ function onboardings(sidebar: any): HostMsg[] {
 }
 
 describe("startSession bounded spawn retry", () => {
+  it.each([true, false])("recovers a dispatched correction once on real client exit (queued=%s)", async queued => {
+    const sidebar = makeSidebar("/repo");
+    const session = sidebar.focused;
+    const client = await sidebar.startSession(undefined, session);
+    const h = bootWebview({ remote: true, beforeScripts(win) {
+      (win as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
+    } });
+    try {
+      sidebar.remoteClients.ready("viewer");
+      sidebar.remoteClients.setActive("viewer", session);
+      sidebar.sendRemoteSession = (_: Session, msg: HostMsg) => dispatch(h.window, msg);
+      sidebar.sendRemoteClient = (_: string, msg: HostMsg) => dispatch(h.window, msg);
+      sidebar.retainUploadedFilesForSession = vi.fn();
+      sidebar.refreshImplicitChip = () => sidebar.postChips(session);
+      sidebar.reportRequester = vi.fn();
+      sidebar.showDeskTurnAlert = vi.fn();
+      sidebar.setStatus = (s: Session, status: Session["status"]) => { s.status = status; };
+      session.status = "working";
+      beginTurn(session);
+      const chip = makeExplicitChip("/a.ts", "a.ts");
+      session.chips = [chip];
+      dispatch(h.window, { type: "initialState", cwd: "/repo", steerByDefault: !queued,
+        capabilities: { remoteSteering: true, queueSendChips: true } });
+      dispatch(h.window, { type: "session", sessionId: client.sessionId, models: [] });
+      dispatch(h.window, { type: "sessionName", sessionId: client.sessionId, name: "test", cwd: "/repo" });
+      dispatch(h.window, { type: "commandsUpdate", commands: [], steeringOwner: "grok" });
+      dispatch(h.window, { type: "agentStart" });
+      dispatch(h.window, { type: "chips", chips: [chip] });
+      const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+      input.value = "keep";
+      click(h.window, h.doc.getElementById("send-btn")!);
+      if (queued) {
+        await sidebar.onMessage(h.posted.find(m => m.type === "queueSend"), "remote", "viewer");
+        press(h.window, h.doc.querySelector(".queued-steer")!);
+      }
+      const steer = h.posted.find(m => m.type === "steerSend")!;
+      expect(steer).toMatchObject({ text: "keep", chips: [chip] });
+      expect(!!steer.fromQueue).toBe(queued);
+      input.value = "later";
+      client.availableCommands = [];
+      let reject!: (error: Error) => void;
+      client.interject = vi.fn((_text, _accept, _content, dispatched) => {
+        dispatched();
+        return new Promise((_resolve, fail) => { reject = fail; });
+      });
+      const pending = sidebar.onMessage(steer, "remote", "viewer");
+      await vi.waitFor(() => expect(client.interject).toHaveBeenCalledOnce());
+      reject(new Error("transport closed"));
+      client.emit("exit", 1);
+      await pending;
+      expect(!!session.client).toBe(false);
+      expect(session.queuedSends).toEqual([]);
+      expect(input.value).toBe("later\n\nkeep");
+      expect(h.doc.querySelectorAll("#attachments > *")).toHaveLength(1);
+      expect(h.doc.getElementById("attachments")?.textContent).toContain("a.ts");
+      expect(h.doc.querySelector(".user[data-steer]")).toBeNull();
+      expect(session.buffer.some((m: HostMsg) => m.type === "userMessage" || m.type === "restoreComposer")).toBe(false);
+      expect(sidebar.posted.some((m: HostMsg) => m.type === "restoreComposer")).toBe(false);
+      expect(sidebar.reportRequester).toHaveBeenCalledWith(expect.objectContaining({ clientId: "viewer" }),
+        "warning", expect.stringContaining("could not confirm delivery"));
+    } finally {
+      h.window.close();
+    }
+  });
+
   it.each(["replacement", "detach", "Stop"])("retires DeepSeek permissions on %s before a new client reuses their ids", async cause => {
     const sidebar = makeSidebar("/repo");
     const session = sidebar.focused;

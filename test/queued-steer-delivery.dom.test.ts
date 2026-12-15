@@ -5,17 +5,22 @@ import { CodexBackend } from "../src/codex-backend";
 import { parseRemoteWebviewMsg } from "../src/remote-frames";
 import { beginTurn, Session, sessionSteeringStateMessage } from "../src/session";
 import { replayHost } from "./sidebar-replay-harness";
-import { bootWebview, dispatch, press, type Harness } from "./webview-harness";
+import { bootWebview, click, dispatch, press, type Harness } from "./webview-harness";
 
 const views: Harness[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const view of views.splice(0)) view.window.close();
 });
 
 // Drive the actual button, then deliver every action it posted. Calling just
 // sidebar.steerSend misses any command that follows it from the same press.
-function runningCodex(outcome: "injected" | "failed" | "startedNewTurn" | "unsupported" | "rejected" = "injected", delayed = false) {
-  const view = bootWebview({ remote: true, ready: false });
+function runningCodex(outcome: "injected" | "failed" | "startedNewTurn" | "unsupported" | "rejected" = "injected", delayed = false,
+  surface: "remote" | "vscode" | "desktop" = "remote", connected = false) {
+  const view = bootWebview({ remote: surface === "remote", vscode: surface === "vscode", ready: false,
+    beforeScripts(win) {
+      if (connected) (win as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
+    } });
   views.push(view);
   const backend = new CodexBackend();
   const client = new AcpClient({ cliPath: "unused", cwd: process.cwd(), backend, log: vi.fn() });
@@ -26,6 +31,7 @@ function runningCodex(outcome: "injected" | "failed" | "startedNewTurn" | "unsup
   Object.assign(client, {
     steering: backend.steeringCapabilities({ _meta: { steering: { supported: true } } }),
     writeLine: ({ id, method, params }: any) => {
+      if (method === "session/cancel") return true;
       expect(method).toBe("_session/steering");
       calls.push(params.prompt[0]?.text);
       const reply = outcome === "unsupported" ? { error: { code: -32601, message: "Method not found" } }
@@ -43,25 +49,28 @@ function runningCodex(outcome: "injected" | "failed" | "startedNewTurn" | "unsup
   session.client = client;
   session.status = "working";
   beginTurn(session);
-  const { sidebar, remote } = replayHost(session);
+  const { sidebar, remote, editor, local, tab } = replayHost(session);
   Object.assign(sidebar, {
     pool: new Set([session]), pendingAttach: new Set(), reportRequester: vi.fn(),
+    refreshImplicitChip: () => sidebar.postChips(session),
     reportActivation: vi.fn(), reportRemoteMessage: vi.fn(), retainUploadedFilesForSession: vi.fn(),
   });
   for (const frame of [
-    { ...sidebar.buildInitialStateMsg(), steerByDefault: false },
+    { ...sidebar.buildInitialStateMsg(), capabilities: { remoteSteering: true, queueSendChips: true }, steerByDefault: false },
     sidebar.providerStateMessage(),
     { type: "session", sessionId: client.sessionId, provider: "codex", models: [] },
     sessionSteeringStateMessage(session),
     { type: "agentStart" }, { type: "setBusy", value: true, locked: false },
   ]) dispatch(view.window, frame);
   const send = (message: object) => {
+    if (surface !== "remote") return sidebar.onMessage(message, "local", undefined, surface === "desktop" ? tab : undefined);
     const parsed = parseRemoteWebviewMsg(message);
     expect(parsed).not.toBeNull();
     return sidebar.onMessage(parsed, "remote", "viewer");
   };
+  const frames = surface === "remote" ? remote : surface === "desktop" ? editor : local;
   const drain = () => {
-    for (const frame of remote.splice(0)) dispatch(view.window, frame);
+    for (const frame of frames.splice(0)) dispatch(view.window, frame);
   };
   const enqueue = (text: string) => send({ type: "queueSend", text });
   const pressSteer = () => {
@@ -79,10 +88,134 @@ function runningCodex(outcome: "injected" | "failed" | "startedNewTurn" | "unsup
   };
   const queued = () => session.queuedSends.map(entry => entry.text);
   const visible = () => view.doc.querySelector(".queued-text")?.textContent;
-  return { view, sidebar, session, send, drain, enqueue, tap, pressSteer, queued, visible, calls, written, answer: () => answer() };
+  return { view, sidebar, session, send, drain, enqueue, tap, pressSteer, queued, visible, calls, written, answer: () => answer(),
+    frames, local, editor, remote };
 }
 
 describe("Steer from the queued block", () => {
+  it.each(["remote", "vscode", "desktop"] as const)("returns a claimed correction only to the %s composer on Stop", async surface => {
+    const h = runningCodex("failed", true, surface, true);
+    const { window, doc, posted } = h.view;
+    const chip = makeExplicitChip("/a.ts", "a.ts");
+    h.session.chips = [chip];
+    await h.send({ type: "queueSend", text: "hold", chips: [chip] });
+    h.drain();
+    const pending = h.send(h.pressSteer()[0]);
+    await h.written;
+    h.drain();
+    expect(h.visible()).toBeUndefined();
+    const write = vi.spyOn(h.session.client as any, "writeLine");
+    vi.useFakeTimers();
+    h.sidebar.recoverUnansweredCancel = vi.fn();
+    posted.length = 0;
+    click(window, doc.getElementById("send-btn")!);
+    expect(posted).toEqual([{ type: "cancel" }]);
+    await h.send(posted[0]);
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({ method: "session/cancel" }));
+    expect(h.session.turnToken?.stopRequested).toBe(true);
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "new draft  ";
+    await h.sidebar.onMessage({ type: "queueSend", text: "later" }, "remote", "viewer");
+    h.answer();
+    await pending;
+    expect(h.frames).toContainEqual({ type: "restoreComposer", text: "hold", sessionId: h.session.activeSessionId, chips: [chip] });
+    h.drain();
+    expect([...h.local, ...h.editor, ...h.remote].some(m => m.type === "restoreComposer")).toBe(false);
+    expect(input.value).toBe("new draft  \n\nhold");
+    expect(doc.getElementById("attachments")?.textContent).toContain("a.ts");
+    expect(h.sidebar.composerChipsForSend(h.session, [chip])).toEqual([chip]);
+    expect(h.visible()).toBe("later");
+    expect(h.session.queuedSendRequiresRelay).toBe(true);
+    expect(doc.querySelector(".user[data-steer]")).toBeNull();
+    // The correction settled, but the original prompt has yet to answer Stop.
+    vi.advanceTimersByTime(10_000);
+    expect(h.sidebar.recoverUnansweredCancel).toHaveBeenCalledWith(h.session, h.session.turnToken);
+  });
+
+  it("hands a stopped direct steer back once while preparing the attachment", async () => {
+    const h = runningCodex("injected", false, "remote", true);
+    const { window, doc, posted } = h.view;
+    const chip = makeExplicitChip("/a.ts", "a.ts");
+    h.session.chips = [chip];
+    dispatch(window, { type: "chips", chips: [chip] });
+    dispatch(window, { type: "steerByDefault", value: true });
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "direct";
+    click(window, doc.getElementById("send-btn")!);
+    const steer = posted.find(m => m.type === "steerSend")!;
+    expect(steer.submissionId).toBeTruthy();
+    h.sidebar.retainUploadedFilesForSession.mockImplementationOnce(async () => {
+      await h.send({ type: "cancel" });
+    });
+    h.sidebar.armCancelRecovery = vi.fn();
+    await h.send(steer);
+    h.drain();
+    expect(h.session.turnToken?.stopRequested).toBe(true);
+    expect(h.calls).toEqual([]);
+    expect(h.queued()).toEqual([]);
+    expect(input.value).toBe("direct");
+    expect(doc.querySelectorAll("#attachments > *")).toHaveLength(1);
+    expect(doc.getElementById("attachments")?.textContent).toContain("a.ts");
+    dispatch(window, { type: "exit", code: 1 });
+    expect(input.value).toBe("direct");
+    expect(doc.querySelector(".user[data-steer]")).toBeNull();
+  });
+
+  it("keeps a late hand-back with the original conversation after navigating away", async () => {
+    const h = runningCodex("failed", true);
+    const { window, doc } = h.view;
+    const focus = (sessionId: string) => dispatch(window, { type: "sessionName", sessionId, name: sessionId, cwd: "/repo" });
+    const id = h.session.activeSessionId!;
+    focus(id);
+    const chip = makeExplicitChip("/a.ts", "a.ts");
+    h.session.chips = [chip];
+    await h.send({ type: "queueSend", text: "", chips: [chip] });
+    h.drain();
+    const pending = h.send(h.pressSteer()[0]);
+    await h.written;
+    h.drain();
+    h.sidebar.armCancelRecovery = vi.fn();
+    await h.send({ type: "cancel" });
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "working draft";
+    focus("other");
+    input.value = "unrelated";
+    h.answer();
+    await pending;
+    h.drain();
+    expect(input.value).toBe("unrelated");
+    expect(doc.getElementById("attachments")?.textContent).not.toContain("a.ts");
+    focus(id);
+    expect(input.value).toBe("working draft");
+    expect(doc.getElementById("attachments")?.textContent).toContain("a.ts");
+    expect(h.queued()).toEqual([]);
+  });
+
+  it("settles an unconfirmed direct write once while the same client is attached", async () => {
+    const h = runningCodex("injected", false, "remote", true);
+    const { window, doc, posted } = h.view;
+    dispatch(window, { type: "sessionName", sessionId: h.session.activeSessionId, name: "test", cwd: "/repo" });
+    dispatch(window, { type: "steerByDefault", value: true });
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "check delivery";
+    click(window, doc.getElementById("send-btn")!);
+    const client = h.session.client!;
+    vi.spyOn(client, "interject").mockImplementationOnce(async (_text, _accept, _content, dispatched) => {
+      dispatched!();
+      throw new Error("transport closed");
+    });
+    await h.send(posted.find(m => m.type === "steerSend")!);
+    h.drain();
+    expect(h.sidebar.reportRequester).toHaveBeenCalledWith(expect.objectContaining({ clientId: "viewer" }),
+      "warning", expect.stringContaining("could not confirm delivery"));
+    dispatch(window, { type: "exit", code: 1 });
+    expect(input.value).toBe("");
+    expect(doc.querySelectorAll(".user[data-steer]")).toHaveLength(1);
+    expect(h.queued()).toEqual([]);
+    expect(h.session.interjectionCount).toBe(0);
+    expect(client.listenerCount("exit")).toBe(0);
+  });
+
   it("injects the displayed correction once into the running Codex turn", async () => {
     const h = runningCodex();
     for (const message of await h.tap()) await h.send(message);
