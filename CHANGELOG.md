@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.17.41 — 2026-12-16
+
+### Added
+
+- **Long prompts and diffs are easier to scan.** **Show more** expands long prompts and inline diffs, and **View all** expands long tool output in the browser. Large file diffs keep the changes in view. **Show changed files** starts on for every coding setup.
+
+### Changed
+
+- **Steer by default is shared by the desk and linked devices.** It starts on wherever you haven't set it. Chat shows whether a correction was taken or queued and pins it when the agent takes it. Antigravity pins it at handoff. If you stop after handoff before delivery is confirmed, the bubble says “Gemini may not have seen this correction.” and offers **Use in composer**. Queued messages and photos can send after you leave, and **Stop** keeps unsent work available to edit or send. Reasoning effort follows the selected model in a simpler picker. New Antigravity chats use Auto where offered, otherwise Default, which asks before running commands. Your saved mode still takes priority.
+
+### Fixed
+
+- **Pick up the right chat on your phone or in a browser.** A fresh tab opens the machine's latest chat. A returning tab restores its own chat without flashing another, follows it if it continued elsewhere, and waits for the host to confirm the conversation before sending. If restore fails, the page shows the current chat and returns your draft. Provider usage returns on reconnect, and the phone keyboard keeps the composer controls in reach.
+
 ## 4.17.40 — 2026-12-13
 
 ### Added
