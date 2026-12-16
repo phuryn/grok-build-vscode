@@ -283,6 +283,8 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
   const value = msg as Record<string, unknown>;
   if (typeof value.type !== "string" || !WEBVIEW_TYPE_SET.has(value.type)) return null;
   switch (value.type) {
+    case "setSteerByDefault":
+      return typeof value.value === "boolean" ? { type: "setSteerByDefault", value: value.value } : null;
     case "openProjectImport":
     case "addImportedProjects":
     case "dismissProjectImport":

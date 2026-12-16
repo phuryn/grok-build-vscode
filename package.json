@@ -499,7 +499,7 @@
         },
         "grok.steerByDefault": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "markdownDescription": "%configuration.grok.steerByDefault.markdownDescription%"
         },
         "grok.pinLiveWorkflows": {

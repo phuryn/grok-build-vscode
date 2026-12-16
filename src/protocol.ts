@@ -281,6 +281,8 @@ export type HostUiCapabilities = {
   remoteRewind?: boolean;
   /** Backend steering is wired on this host. Absent/false hides remote Steer. */
   remoteSteering?: boolean;
+  /** This remote connection can change the host's Steer by default setting. */
+  remoteSteerByDefault?: boolean;
   /**
    * `newSession.draftId` is answered with `composerDraftSession`. Absent/false
    * = the client binds a New's composer on the first identity frame instead.

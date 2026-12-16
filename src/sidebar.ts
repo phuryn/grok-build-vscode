@@ -395,7 +395,7 @@ import { RemoteUplink } from "./remote-uplink";
 import { RemoteClientState, serializesRemoteSessionTransition } from "./remote-client-state";
 import { RemotePcmIngress, acceptRemotePcm } from "./remote-voice";
 import { SessionRequestState } from "./session-request-state";
-import { allowFromRemote, capabilitiesForRemote, allowRemoteRepoTarget, allowRemoteWorktreeAction, bracketRemoteSnapshot, mayDeliverRemoteHostMsg, remoteRequiresBoundSession, repoScopeFor, repoSessionsMessageForRemote, sessionCwdBelongsToRepo, sessionForRequest, shouldAdoptDeskSession, transformHostMsgForRemote, type MediaInlineDeps, type MsgOrigin, type RemoteTier } from "./remote-policy";
+import { allowFromRemote, capabilitiesForRemote, allowRemoteRepoTarget, allowRemoteSteerPreference, allowRemoteWorktreeAction, bracketRemoteSnapshot, mayDeliverRemoteHostMsg, remoteRequiresBoundSession, repoScopeFor, repoSessionsMessageForRemote, sessionCwdBelongsToRepo, sessionForRequest, shouldAdoptDeskSession, transformHostMsgForRemote, type MediaInlineDeps, type MsgOrigin, type RemoteTier } from "./remote-policy";
 import {
   listRemoteProjectDir,
   projectFileContentForWire,
@@ -4107,10 +4107,12 @@ export class GrokSidebar {
         });
       }
       if (e.affectsConfiguration("grok.steerByDefault")) {
-        this.post({
+        const message: HostMsg = {
           type: "steerByDefault",
-          value: this.host.getConfiguration("grok").get<boolean>("steerByDefault", false),
-        });
+          value: this.host.getConfiguration("grok").get<boolean>("steerByDefault", true),
+        };
+        this.post(message);
+        void this.settingsEditor?.webview.postMessage(message);
       }
       // The only path by which the VS Code settings TAB reaches the chat
       // webview: these toggles post a setter, config changes, and the host
@@ -17068,10 +17070,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (typeof msg.value === "boolean") await this.host.getConfiguration("grok")
           .update("expandCommandOutputs", msg.value, "global");
         break;
-      case "setSteerByDefault":
-        await this.host.getConfiguration("grok")
-          .update("steerByDefault", !!msg.value, "global");
+      case "setSteerByDefault": {
+        const cfg = this.host.getConfiguration("grok");
+        if (typeof msg.value === "boolean") {
+          await cfg.update("steerByDefault", msg.value, configWriteTarget(cfg.inspect?.("steerByDefault")));
+        }
         break;
+      }
       case "setShowTurnDiffSummary":
       case "setExpandDiffCard": {
         const cfg = this.host.getConfiguration("grok");
@@ -21275,7 +21280,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           // never content, paths, or free text. The builder allowlists every key.
           showThinking: cfg.get<boolean>("showThinking", false),
           expandToolDetails: cfg.get<boolean>("expandCommandOutputs", false),
-          steerByDefault: cfg.get<boolean>("steerByDefault", false),
+          steerByDefault: cfg.get<boolean>("steerByDefault", true),
           chatFontScale: Math.round(this.chatFontScale() * 100),
           readRepliesAloud: cfg.get<boolean>("readRepliesAloud", false),
           soundNotifications: cfg.get<boolean>("soundNotifications", false),
@@ -24567,7 +24572,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       extVersion: this.context.extensionVersion,
       showThinking: cfg.get("showThinking", false),
       expandCommandOutputs: cfg.get("expandCommandOutputs", false),
-      steerByDefault: cfg.get("steerByDefault", false),
+      steerByDefault: cfg.get("steerByDefault", true),
       expandDiffCard: cfg.get("expandDiffCard", false),
       showTurnDiffSummary: showTurnDiffSummary(cfg),
       showTurnDuration: cfg.get("showTurnDuration", false),
@@ -28525,6 +28530,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
       this.remoteClients.ready(clientId);
+      if (m.type === "setSteerByDefault" && !allowRemoteSteerPreference(this.uplink?.hasQueueSubmit(clientId))) {
+        this.sendRemoteClient(clientId, {
+          type: "error", text: "AFK Pilot: setSteerByDefault failed — Refresh this page to change the setting.",
+        });
+        return;
+      }
       if (this.uplink?.queueDeliveryAvailable &&
           ((m.type === "queueSend" && !m.undoRemovalId) || m.type === "steerSend" ||
             (m.type === "send" && m.queuedSendId && !this.uplink.hasQueueSubmit(clientId)))) {
@@ -29382,7 +29393,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
         showThinking: cfg.get("showThinking", false),
         expandCommandOutputs: cfg.get("expandCommandOutputs", false),
-        steerByDefault: cfg.get("steerByDefault", false),
+        steerByDefault: cfg.get("steerByDefault", true),
         expandDiffCard: cfg.get("expandDiffCard", false),
         showTurnDiffSummary: showTurnDiffSummary(cfg),
         showTurnDuration: cfg.get("showTurnDuration", false),
@@ -29501,6 +29512,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (msg.type === "expandDiffCard") surface.update({ expandDiffCard: msg.value });
         if (msg.type === "showTurnDiffSummary") surface.update({ showTurnDiffSummary: msg.value });
         if (msg.type === "showTurnDuration") surface.update({ showTurnDuration: msg.value });
+        if (msg.type === "steerByDefault") surface.update({ steerByDefault: msg.value });
         if (msg.type === "deskAlerts") surface.update({ deskAlerts: msg.value });
         if (msg.type === "voiceConfigured") {
           surface.update({ voiceConfigured: !!msg.value, voiceBackendState: msg.backendState,

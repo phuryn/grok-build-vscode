@@ -733,11 +733,15 @@
       id: "steerByDefault",
       category: "general",
       title: l10n("Steer by default"),
-      description: l10n("Send straight into the running turn instead of queueing until it finishes. Steering does not cancel work in progress."),
+      describe: (s, env) => env?.isRemote && env.hostCaps?.remoteSteerByDefault !== true
+        ? l10n("Send messages into the running turn when the agent can steer. Change this setting on the linked computer.")
+        : l10n("Send messages into the running turn when the agent can steer. This setting is shared with linked devices."),
       kind: "toggle",
-      defaultValue: false,
-      visible: (s, env) => !env || env.steerSupported !== false,
-      get: (s) => !!(s && s.steerByDefault),
+      defaultValue: true,
+      visible: (s, env) => !!env?.isRemote || env?.steerSupported !== false,
+      enabled: (s, env) => !env?.isRemote || env.hostCaps?.remoteSteerByDefault === true,
+      get: (s) => s?.steerByDefault ?? true,
+      hostConfirmed: true,
       message: (value) => ({ type: "setSteerByDefault", value }),
     },
     {
@@ -1846,8 +1850,8 @@
     return true;
   }
 
-  function rowEnabled(row, snapshot) {
-    if (typeof row.enabled === "function") return !!row.enabled(snapshot);
+  function rowEnabled(row, snapshot, env) {
+    if (typeof row.enabled === "function") return !!row.enabled(snapshot, env);
     return true;
   }
 
@@ -1955,20 +1959,20 @@
       isRestorableKind(row) &&
       row.defaultValue !== undefined &&
       rowVisible(row, snapshot, env) &&
-      rowEnabled(row, snapshot));
+      rowEnabled(row, snapshot, env));
   }
 
   // restoreTargets already checked the initial state. Hiding changed files
   // disables expansion without clearing it, so a reset must still write Off.
-  function canApplyRestore(row, snapshot) {
-    return row.id === "expandDiffCard" || rowEnabled(row, snapshot);
+  function canApplyRestore(row, snapshot, env) {
+    return row.id === "expandDiffCard" || rowEnabled(row, snapshot, env);
   }
 
   function restoreChanges(categoryId, snapshot, env) {
     let next = snapshot;
     const out = [];
     for (const row of restoreTargets(categoryId, snapshot, env)) {
-      if (!canApplyRestore(row, next)) continue;
+      if (!canApplyRestore(row, next, env)) continue;
       if (rowValue(row, next) === row.defaultValue) continue;
       out.push(row);
       next = applyValue(row, row.defaultValue, next);
@@ -2102,7 +2106,7 @@
       appPurpose: "knowledge",
       showThinking: false,
       expandCommandOutputs: false,
-      steerByDefault: false,
+      steerByDefault: true,
       fontScale: 1,
       soundNotifications: false,
       processingSound: false,
@@ -3493,7 +3497,7 @@
       pending.textContent = snapshot.pendingPreferences[row.id] + " — pending";
       el.appendChild(pending);
     }
-    const enabled = rowEnabled(row, snapshot);
+    const enabled = rowEnabled(row, snapshot, env);
     if (!enabled) el.classList.add("is-disabled");
     const title = document.createElement("div");
     title.className = "settings-row-copy";
@@ -3560,6 +3564,11 @@
     if (row.kind === "toggle") {
       control.innerHTML = switchMarkup(!!value, !enabled);
       if (row.id === "autoCompactEnabled") control.firstElementChild.setAttribute("aria-label", row.title);
+      if (row.id === "steerByDefault") {
+        desc.id = "settings-steer-description";
+        control.firstElementChild.setAttribute("aria-label", row.title);
+        control.firstElementChild.setAttribute("aria-describedby", desc.id);
+      }
     } else if (row.kind === "select") {
       const select = document.createElement("select");
       select.className = "settings-select";
@@ -3769,12 +3778,12 @@
     }
 
     function commit(row, value) {
-      const previous = snapshot;
-      snapshot = applyValue(row, value, snapshot);
-      const message = rowMessage(row, value, snapshot);
-      const localOnly = isLocalOnly(row, previous, env);
+      const next = applyValue(row, value, snapshot);
+      const message = rowMessage(row, value, next);
+      const localOnly = isLocalOnly(row, snapshot, env);
+      if (!row.hostConfirmed) snapshot = next;
       if (apply) {
-        const applied = apply(row.id, value, localOnly ? null : message, snapshot);
+        const applied = apply(row.id, value, localOnly ? null : message, next);
         if (applied && applied.pending) snapshot = applied.snapshot;
       }
       else if (message && !localOnly) post(message);
@@ -3808,7 +3817,7 @@
       const targets = pendingRestore || [];
       pendingRestore = null;
       for (const row of targets) {
-        if (!canApplyRestore(row, snapshot)) continue;
+        if (!canApplyRestore(row, snapshot, env)) continue;
         const current = rowValue(row, snapshot);
         if (current === row.defaultValue) continue;
         commit(row, row.defaultValue);

@@ -54,6 +54,7 @@ describe("Enter while busy queues instead of cancelling (#37)", () => {
     const { window, posted, doc } = bootWebview();
     const input = $(doc, "input") as HTMLTextAreaElement;
 
+    dispatch(window, { type: "steerByDefault", value: false });
     dispatch(window, { type: "setBusy", value: true }); // stoppable turn in flight
     input.value = "continue";
     pressEnter(window, input);
@@ -123,6 +124,7 @@ describe("Enter while busy queues instead of cancelling (#37)", () => {
   it("clicking the button while busy WITH typed text queues — text present never cancels (Claude model)", () => {
     const { window, posted, doc } = bootWebview();
     const input = $(doc, "input") as HTMLTextAreaElement;
+    dispatch(window, { type: "steerByDefault", value: false });
     dispatch(window, { type: "setBusy", value: true });
 
     input.value = "follow-up";
@@ -670,8 +672,6 @@ describe("queued-block actions survive mid-stream reflow (#52)", () => {
   });
 });
 
-// grok.steerByDefault (#52): flips send-while-busy from "wait for the turn" to
-// "go in now". False by default — today's queueing behavior is the safe one.
 describe("Steer by default — skip the queue (#52)", () => {
   const typeAndEnter = (window: any, doc: Document, text: string) => {
     const input = $(doc, "input") as HTMLTextAreaElement;
@@ -679,17 +679,17 @@ describe("Steer by default — skip the queue (#52)", () => {
     pressEnter(window, input);
   };
 
-  it("queues by default — the setting is off unless asked for", () => {
+  it("queues when the setting is explicitly off", () => {
     const { window, doc, posted } = bootWebview();
+    dispatch(window, { type: "steerByDefault", value: false });
     dispatch(window, { type: "agentStart" });
     typeAndEnter(window, doc, "follow-up");
     expect(types(posted)).toContain("queueSend");
     expect(types(posted)).not.toContain("steerSend");
   });
 
-  it("steers instead of queueing when enabled", () => {
+  it("steers by default before receiving the host preference", () => {
     const { window, doc, posted } = bootWebview();
-    dispatch(window, { type: "steerByDefault", value: true });
     dispatch(window, { type: "agentStart" });
     typeAndEnter(window, doc, "use async instead");
     expect(types(posted)).toContain("steerSend");

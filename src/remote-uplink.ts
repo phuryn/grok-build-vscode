@@ -422,7 +422,9 @@ export class RemoteUplink {
   private queueClientMessage(clientId: string, msg: HostMsg): HostMsg {
     if (!this.queueDeliveryAvailable || !QUEUE_CLIENT_MESSAGES.has(msg.type)) return msg;
     if (this.hasQueueSubmit(clientId)) {
-      if (msg.type === "initialState") return { ...msg, capabilities: { ...msg.capabilities, queueSubmit: true } };
+      if (msg.type === "initialState") {
+        return { ...msg, capabilities: { ...msg.capabilities, queueSubmit: true, remoteSteerByDefault: true } };
+      }
     } else {
       if (msg.type === "initialState") return { ...msg, steerByDefault: false };
       if (msg.type === "steeringState") return { ...msg, supported: false };

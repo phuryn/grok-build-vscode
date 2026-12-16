@@ -1432,7 +1432,7 @@ describe("sidebar session_start wiring", () => {
         soundNotifications: false,
         showThinking: false,
         expandToolDetails: false,
-        steerByDefault: false,
+        steerByDefault: true,
         model: "grok-4.5",
         effort: "ultra",
         sessionOrigin: "local",

@@ -12,7 +12,7 @@ function phone(queueSubmit = true) {
   } });
   views.push(view);
   const post = (msg: object) => dispatch(view.window, msg as any);
-  post({ type: "initialState", capabilities: { queueSendChips: true, remoteSteering: true,
+  post({ type: "initialState", steerByDefault: false, capabilities: { queueSendChips: true, remoteSteering: true,
     ...(queueSubmit ? { queueSubmit: true } : {}) } });
   post({ type: "session", sessionId: "current", provider: "codex", models: [] });
   post({ type: "sessions", activeId: "current", entries: [], offset: 0, total: 0, query: "" });

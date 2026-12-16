@@ -71,7 +71,7 @@
   "configuration.grok.openConversationIn.enumDescriptions.lastUsed": "在最近使用的聊天界面中打开。",
   "configuration.grok.openConversationIn.enumDescriptions.sidebar": "始终在聊天侧栏中打开。",
   "configuration.grok.openConversationIn.enumDescriptions.editor": "如果会话已在编辑器标签页中打开，则显示该标签页。否则，使用最近使用的聊天标签页，或在活动编辑器组旁打开新标签页。",
-  "configuration.grok.steerByDefault.markdownDescription": "直接发送到正在运行的回合，而不是排队。关闭（默认）：agent 工作时发送的消息会等待，并在回合结束时作为一条提示发出——你仍可以用待发消息上的 **引导**按钮随时插话。开启：在其工作时发送会**跳过队列**并立即注入该回合，agent 会在回答中途改变方向。引导永远不会取消回合，也不会丢弃进行中的工具调用——它不是停止。它携带你的文本和随消息附上的文件，但不携带环境中的编辑器选区。**Grok**、**OpenAI Codex** 和 **Claude Code** 接受回合中途的纠正；**Muse Code** 不接受，其消息总是回退到队列。图片是唯一可能被拒绝的东西：较旧的 Grok Build CLI 会忽略图片，因此带图片的消息会整体排队，而不是丢掉图片发送。也可以在设置 → **常规 → 默认引导**中随时切换。",
+  "configuration.grok.steerByDefault.markdownDescription": "当 agent 支持引导时，将消息直接发送到正在运行的回合。关闭此选项后，消息会排队等待回合结束。你仍然可以对待发消息使用 **引导**。此设置与已关联的设备共享。",
   "configuration.grok.pinLiveWorkflows.markdownDescription": "在消息框上方显示进行中的 workflow。关闭则在每个 workflow 开始的位置显示。在手机或浏览器上这是每台设备各自的偏好，此设置不适用。",
   "configuration.grok.promptNav.markdownDescription": "在消息框上方显示 **上一条提示**按钮：跳回你正在阅读的那条提示之前的提示并高亮它，不用滚动就能找到你问过什么。在手机或浏览器上这是每台设备各自的偏好，此设置不适用。",
   "configuration.grok.soundNotifications.markdownDescription": "当 agent 完成一个回合或遇到错误时播放短音——完成时是上行的提示音，错误时是较低的音。默认关闭。**只在 AFK Pilot 面板未获得焦点时播放**（你已切到编辑器或其他窗口），因此你盯着看时不会响，离开时才会提醒你。也可以在设置 → **通知 → 声音通知**中随时切换。",

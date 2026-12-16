@@ -80,8 +80,17 @@ describe("RemoteUplink client identity and targeted sends", () => {
       }
       const [fresh, stale] = ws.sent.slice(1).map((raw: string) => JSON.parse(raw));
       expect(fresh.msgs[0].capabilities.queueSubmit).toBe(true);
+      expect(fresh.msgs[0].capabilities.remoteSteerByDefault).toBe(true);
       expect(stale.msgs[0].capabilities.queueSubmit).toBeUndefined();
+      expect(stale.msgs[0].capabilities.remoteSteerByDefault).toBeUndefined();
       expect(stale.msgs[0].steerByDefault).toBe(false);
+      uplink.broadcast({ type: "steerByDefault", value: true });
+      const updates = ws.sent.slice(-2).map((raw: string) => JSON.parse(raw));
+      expect(updates).toHaveLength(2);
+      expect(updates).toEqual(expect.arrayContaining([
+        { t: "host-to", clientIds: ["fresh"], msg: { type: "steerByDefault", value: true } },
+        { t: "host-to", clientIds: ["stale"], msg: { type: "steerByDefault", value: false } },
+      ]));
       expect(uplink.queueDeliveryAvailable).toBe(true);
       ws.emit("close", 1006);
       expect(uplink.queueDeliveryAvailable).toBe(false);

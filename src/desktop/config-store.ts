@@ -43,7 +43,7 @@ export const CONFIG_DEFAULTS: Readonly<Record<string, unknown>> = {
   "grok.showTurnDiffSummary": false,
   "grok.expandDiffCard": false,
   "grok.showTurnDuration": false,
-  "grok.steerByDefault": false,
+  "grok.steerByDefault": true,
   "grok.promptNav": true,
   "grok.autoCompactEnabled": false,
   "grok.autoCompactAt": 300_000,

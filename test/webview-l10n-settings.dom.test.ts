@@ -352,13 +352,13 @@ it("leaves the search field in place while an input method is composing", () => 
 });
 
 it("finds a Settings row by both its English and translated description", () => {
-  const description = "Send straight into the running turn instead of queueing until it finishes. Steering does not cancel work in progress.";
+  const description = "Send messages into the running turn when the agent can steer. This setting is shared with linked devices.";
   const h = boot({ ...pseudo, [description]: "⟦Localized steering description⟧" }, 480);
   const category = h.find<HTMLSelectElement>("#settings-category");
   expect(category.hidden).toBe(false);
   expect(category.getAttribute("aria-label")).toBe("⟦Settings category⟧");
   expect(category.selectedOptions[0].textContent).toBe("⟦General⟧");
-  for (const query of ["cancel work in progress", "Localized steering description"]) {
+  for (const query of ["when the agent can steer", "Localized steering description"]) {
     h.input(h.find("#settings-search"), query);
     expect(h.find('[data-id="steerByDefault"] .settings-row-desc').textContent).toBe("⟦Localized steering description⟧");
   }

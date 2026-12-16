@@ -260,7 +260,7 @@ describe("remote-policy classification tables", () => {
     expect(INBOUND_DISPOSITION.remoteVoiceChunk).toBe("propose");
     expect(INBOUND_DISPOSITION.remoteVoiceStop).toBe("propose");
     expect(INBOUND_DISPOSITION.moveView).toBe("host-local");
-    for (const type of ["setShowThinking", "setExpandCommandOutputs"] as const) {
+    for (const type of ["setShowThinking", "setExpandCommandOutputs", "setSteerByDefault"] as const) {
       expect(INBOUND_DISPOSITION[type]).toBe("propose");
       expect(allowFromRemote(type, "read-only")).toBe(false);
       expect(allowFromRemote(type, "propose")).toBe(true);

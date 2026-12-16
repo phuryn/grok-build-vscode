@@ -77,7 +77,7 @@ app.on("window-all-closed", () => app.quit());
 const initialState = (capabilities) => ({
   type: "initialState",
   effort: "", cwd: "/work/project", useCtrlEnter: false, extVersion: "3.17.2",
-  showThinking: false, expandCommandOutputs: false, steerByDefault: false,
+  showThinking: false, expandCommandOutputs: false, steerByDefault: true,
   soundNotifications: false, processingSound: false, inputNeededSound: false, readRepliesAloud: false,
   appPurpose: "knowledge", hostKind: "extension", hostName: "Pawel-Desk",
   capabilities: { uploadFile: true, remoteVoice: true, ...capabilities },

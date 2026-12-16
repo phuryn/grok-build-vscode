@@ -530,10 +530,10 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   remoteVoiceStart: "propose",
   remoteVoiceChunk: "propose",
   remoteVoiceStop: "propose",
-  // Thinking and tool detail are shared host preferences.
+  // Thinking, tool detail and steering are shared host preferences.
   setShowThinking: "propose",
   setExpandCommandOutputs: "propose",
-  setSteerByDefault: "host-local",
+  setSteerByDefault: "propose",
   setPromptNav: "host-local",
   setAutoCompact: "full",
   setMuseSetting: "host-local",
@@ -872,6 +872,11 @@ export function allowFromRemote(
     default:
       return false; // control | host-local
   }
+}
+
+/** Only pages that can use queue delivery may write this shared setting. */
+export function allowRemoteSteerPreference(queueSubmit: boolean | undefined): boolean {
+  return queueSubmit === true;
 }
 
 /** Cwd-bearing remote messages may only name a catalog the host discovered.

@@ -236,7 +236,7 @@ describe.each([false, true])("focus and live capability (remote=%s)", remote => 
     expect(row()).not.toBeNull();
     const capable = sessionSteeringStateMessage(session);
     dispatch(view.window, { ...capable, supported: false });
-    expect(row()).toBeNull();
+    expect(!!row()).toBe(remote);
     dispatch(view.window, capable);
     expect(row()).not.toBeNull();
   });

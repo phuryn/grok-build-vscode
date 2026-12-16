@@ -1154,7 +1154,7 @@
     // grok.steerByDefault (persisted, global): when true a message sent while
     // grok is working SKIPS the queue and is interjected into the running turn.
     // False = today's behavior (queue, with an on-demand Steer button).
-    steerByDefault: false,
+    steerByDefault: true,
     // grok.soundNotifications (persisted, global): when true a short synth tone
     // plays on turn completion / error, but only when the Grok panel isn't
     // focused (#59). Off by default. Host posts the value on init + config change.
@@ -3946,9 +3946,6 @@
         state.expandCommandOutputs = !!value;
         state.toolExpandOverride = null;
         applyExpandCommandOutputs();
-        break;
-      case "steerByDefault":
-        state.steerByDefault = !!value;
         break;
       case "chatFontScale":
         if (CLIENT_OWNS_FONT_SCALE) setClientFontScale(Number(value) / 100);
@@ -26931,12 +26928,9 @@ ${fullText}`
         }
         break;
       case "steerUnavailable":
-        // This CLI can't interject (#52). Latch the button off — the queue,
-        // which already holds the text, is the fallback. Also force the policy
-        // off, so a steerByDefault user silently gets queueing rather than a
-        // failed send on every message.
+        // This CLI can't interject (#52). Latch steering off for this session
+        // and keep the shared preference for conversations that can steer.
         state.steerSupported = false;
-        state.steerByDefault = false;
         renderQueuedBlocks();
         break;
       case "feedbackAvailability":

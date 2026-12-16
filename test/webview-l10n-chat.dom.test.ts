@@ -193,6 +193,7 @@ describe("chat panel pseudo-locale", () => {
     click(window, element(doc, "#gear-btn"));
     expect(posted).toContainEqual({ type: "setEffort", level: "high" });
 
+    dispatch(window, { type: "steerByDefault", value: false });
     dispatch(window, { type: "setBusy", value: true });
     expect(send.title).toBe(pseudo("Stop"));
     expectLocalized(toolbar);
