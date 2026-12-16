@@ -27121,6 +27121,7 @@ ${fullText}`
           }
         break;
       case "error":
+        if (state.railTransition?.kind === "new" && msg.resumeFailed?.id) break;
         {
           const openingId = window.__grokRestoringSessionId?.() || state.railTransition?.sessionId;
           if (msg.sessionId && openingId && msg.sessionId !== openingId) break;

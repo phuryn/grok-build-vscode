@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HostMsg } from "../src/protocol";
 import { REMOTE_HISTORY_USER_LIMIT } from "../src/remote-policy";
 import { Session } from "../src/session";
+import { GrokSidebar } from "../src/sidebar";
 import { replayHost } from "./sidebar-replay-harness";
 
 const steering = {
@@ -41,6 +42,62 @@ function checkReplay(frames: HostMsg[], beforeBusy: HostMsg["type"][], expectedB
     expect(types.lastIndexOf(type)).toBeLessThan(types.indexOf("setBusy"));
   }
 }
+
+describe("remote opening snapshot", () => {
+  it("suggests the latest free chat or binds a fresh tab to its own chat", () => {
+    const { sidebar, clients, session } = setup();
+    const cwd = process.cwd();
+    sidebar.remoteSessionFor = (GrokSidebar.prototype as any).remoteSessionFor;
+    sidebar.sessionCwdsForRepo = () => [cwd];
+    sidebar.uiSnapshot = () => [];
+    sidebar.buildRecentSessions = () => ({ entries: [
+      { id: "chat", cwd, updatedAt: 2 },
+      { id: "older", cwd, updatedAt: 1 },
+    ] });
+
+    clients.ready("second");
+    const snapshot = (id: string) => sidebar.buildRemoteSnapshot(id) as HostMsg[];
+    expect(snapshot("second")[0]).toMatchObject({
+      restoreSession: { id: "older", cwd, repoCwd: cwd },
+    });
+    const older = new Session();
+    older.activeSessionId = "older";
+    clients.setActive("second", older);
+    clients.ready("third");
+    const frames = snapshot("third");
+    expect(frames[0]).not.toHaveProperty("restoreSession");
+    expect(frames.some(message => message.type === "session")).toBe(false);
+    expect(clients.active("third")).toBeInstanceOf(Session);
+    expect(clients.active("third")?.activeSessionId).toBeUndefined();
+    expect(clients.active("viewer")).toBe(session);
+    expect(clients.active("second")).toBe(older);
+  });
+
+  it("omits a held continuation from the fallback restore hint", () => {
+    const { sidebar, clients, session } = setup();
+    sidebar.state.get = (key: string, fallback: unknown) => key === "grok.sessionMeta"
+      ? { chat: { continuedIn: { id: "continued", title: "Continued" } } }
+      : fallback;
+    const initial = () => sidebar.buildRemoteSnapshot("viewer")[0];
+    expect(initial()).toMatchObject({ restoreSession: { id: "continued", repoCwd: "" } });
+    const continued = new Session();
+    continued.activeSessionId = "continued";
+    clients.ready("other");
+    clients.setActive("other", continued);
+    expect(initial()).not.toHaveProperty("restoreSession");
+
+    clients.deleteClient("viewer");
+    sidebar.remoteSessionFor = (GrokSidebar.prototype as any).remoteSessionFor;
+    sidebar.sessionCwdsForRepo = () => [process.cwd()];
+    sidebar.uiSnapshot = () => [];
+    clients.ready("fresh");
+    const frames: HostMsg[] = sidebar.buildRemoteSnapshot("fresh");
+    expect(frames[0]).not.toHaveProperty("restoreSession");
+    expect(frames.some(message => message.type === "session")).toBe(false);
+    expect(clients.active("fresh")).not.toBe(session);
+    expect(clients.active("other")).toBe(continued);
+  });
+});
 
 describe("live state after replay without a buffered handshake", () => {
   it("only sends the reconnect readiness signal after the session and catalogs", () => {

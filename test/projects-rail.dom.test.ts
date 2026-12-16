@@ -254,6 +254,28 @@ describe("projects rail", () => {
     window.close();
   });
 
+  it("keeps a New draft when the previous open is refused", () => {
+    const { doc, window, posted } = boot();
+    const cwd = "/work/alpha";
+    dispatch(window, { ...sessionsFrame([row("a", cwd, "A"), row("b", cwd, "B")]), activeId: "a" });
+    dispatch(window, { type: "session", sessionId: "a", models: [] });
+    dispatch(window, { type: "setBusy", value: false });
+    click(window, doc.querySelector('#projects-rail [data-session-id="b"]')!);
+    expect(posted).toContainEqual(expect.objectContaining({ type: "resumeSession", id: "b" }));
+    click(window, doc.querySelector(".rail-repo .rail-action-btn")!);
+    expect(posted).toContainEqual(expect.objectContaining({ type: "newSession" }));
+
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "for my new chat";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    dispatch(window, { type: "error", text: "Could not restore B", resumeFailed: { id: "b" } });
+    expect(input.value).toBe("for my new chat");
+    dispatch(window, { type: "sessionName", sessionId: "new", name: "New chat", cwd });
+    dispatch(window, { ...sessionsFrame([row("new", cwd, "New chat")]), activeId: "new" });
+    expect(input.value).toBe("for my new chat");
+    window.close();
+  });
+
   it.each([true, false])("holds Enter in the target draft during a busy rail switch (queueSubmit %s)", upgraded => {
     const { doc, window, posted } = boot();
     dispatch(window, { type: "initialState", capabilities: { queueSendChips: true, ...(upgraded ? { queueSubmit: true } : {}) } });

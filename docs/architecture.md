@@ -502,8 +502,9 @@ Both coding choices show the summary, including when there is no saved visibilit
 The remote Settings overlay can change both choices.
 
 A linked tab restores its own conversation. A fresh tab uses the host's recent
-conversation suggestion when available. Automatic restores follow continuation
-links to the newest chat. An explicit history selection can still open the
+conversation suggestion when available. The host skips suggestions held by
+other tabs. Automatic restores follow continuation links to the newest chat.
+An explicit history selection can still open the
 source for reading. The host replays a warm source buffer or its saved
 Markdown preview without starting a provider. Active Antigravity cloud sign-in
 frames are visible across linked views of the machine.

@@ -15838,10 +15838,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // remembers its own conversation never reaches here (it resumes), and a
     // deliberate New session still replaces this one.
     const deskSession = this.focused;
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const continuation = deskSession.activeSessionId && latestContinuationId(overrides, deskSession.activeSessionId);
     const canAdoptDesk = shouldAdoptDeskSession(
       this.sessionCwd(deskSession),
-      this.sessionCwdsForRepo(cwd, this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})),
-      this.remoteClients.isActiveValueVisible(deskSession),
+      this.sessionCwdsForRepo(cwd, overrides),
+      this.remoteClients.isActiveValueVisible(deskSession) ||
+        !!(continuation && this.otherRemoteSessionOwner(clientId, continuation)),
       pathsEqual,
     );
     if (canAdoptDesk) {
@@ -27601,13 +27604,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     ]);
   }
 
+  private otherRemoteSessionOwner(clientId: string, id: string): string | undefined {
+    return this.remoteClients.clients().find(ownerId =>
+      ownerId !== clientId && this.remoteClients.active(ownerId)?.activeSessionId === id);
+  }
+
   private findRemoteResumeTarget(clientId: string, id: string, sessionCwd?: string): RemoteResumeTarget {
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const selectedCwd = this.adoptRepoForRemoteSession(clientId, sessionCwd, overrides);
     const allowedCwds = this.sessionCwdsForRepo(selectedCwd, overrides);
-    const conflictingOwner = this.remoteClients.clients().find((ownerId) =>
-      ownerId !== clientId && this.remoteClients.active(ownerId)?.activeSessionId === id
-    );
+    const conflictingOwner = this.otherRemoteSessionOwner(clientId, id);
     if (conflictingOwner) {
       const session = this.remoteClients.active(conflictingOwner);
       if (session) return { kind: "conflict", selectedCwd, ownerId: conflictingOwner, session };
@@ -29242,12 +29248,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const latest = demoted ? undefined : recent.entries?.find(entry =>
       !overrides[entry.id]?.continuedIn &&
+      !this.otherRemoteSessionOwner(clientId, entry.id) &&
       !!authorizedListCwd(entry.projectCwd ?? entry.cwd, authorized, pathsEqual) &&
       !!authorizedListCwd(entry.cwd, authorized, pathsEqual));
     const continuation = !latest && session?.activeSessionId && latestContinuationId(overrides, session.activeSessionId);
     const newest = latest && latest.id !== session?.activeSessionId
       ? { id: latest.id, cwd: latest.cwd, repoCwd: latest.projectCwd ?? latest.cwd }
-      : continuation ? { id: continuation, repoCwd: "" } : undefined;
+      : continuation && !this.otherRemoteSessionOwner(clientId, continuation)
+        ? { id: continuation, repoCwd: "" } : undefined;
     const initial = this.messageForRemote({ ...this.buildInitialStateMsg(session), cwd: listCwd ?? "",
       ...(newest ? { restoreSession: newest } : {}) });
     const sessionCwd = session ? this.sessionCwd(session) : "";
