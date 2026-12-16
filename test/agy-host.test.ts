@@ -57,6 +57,7 @@ function host(opts: { connected?: boolean; experimental?: boolean; method?: "goo
   sidebar.captureRemoteRequester = () => ({ clientId: "phone", tabToken: "tab" });
   sidebar.sendRemoteRequester = vi.fn();
   sidebar.sendRemoteClient = vi.fn();
+  sidebar.broadcastRemoteDevice = vi.fn((message: HostMsg) => sidebar.sendRemoteClient("phone", message));
   sidebar.remoteClients = { active: () => session, cwd: () => home, detachedActiveValues: () => [], clients: () => [], tabToken: () => undefined, cwdIfPresent: () => undefined };
   sidebar.locateProvider = vi.fn(() => FAKE);
   sidebar.installedAgyCli = vi.fn(() => FAKE);
@@ -106,7 +107,8 @@ function host(opts: { connected?: boolean; experimental?: boolean; method?: "goo
 
 const row = (sidebar: any) => GrokSidebar.prototype["providerStateMessage"].call(sidebar).providers.find((p: any) => p.id === "agy");
 const frames = (spy: any) => spy.mock.calls.map(([message]: any[]) => message);
-const deviceFrames = (sidebar: any) => frames(sidebar.post).filter((m: any) => m.type === "onboarding" && m.device).map((m: any) => m.device);
+const deviceFrames = (sidebar: any) => [...frames(sidebar.post), ...frames(sidebar.postLocal)]
+  .filter((m: any) => m.type === "onboarding" && m.device).map((m: any) => m.device);
 const choices = (sidebar: any) => frames(sidebar.postLocal).filter((m: any) => m.type === "onboarding" && m.agyChoice);
 
 beforeEach(() => {

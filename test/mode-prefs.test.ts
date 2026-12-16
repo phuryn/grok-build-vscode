@@ -47,14 +47,20 @@ describe("remembered mode preference (#25)", () => {
       const auto = signIn === "google with Auto";
       const offered = ["agent", "acceptEdits", "plan", "yolo", ...(auto ? ["auto"] : [])];
       const cases: [ModeId | undefined, string][] = [
-        [undefined, auto ? "auto" : fallback], ["agent", "agent"], ["yolo", "yolo"],
+        [undefined, auto ? "auto" : "agent"], ["agent", "agent"], ["yolo", "yolo"],
         ["acceptEdits", "acceptEdits"], ["auto", auto ? "auto" : "agent"],
       ];
       for (const [remembered, expected] of cases) {
-        expect(resolvedAgyDefaultMode(remembered, remembered, cohort, signIn !== "api-key", offered)).toBe(expected);
+        expect(resolvedAgyDefaultMode(remembered, signIn !== "api-key", offered)).toBe(expected);
       }
     });
   }
+
+  it("uses the offered Antigravity modes when the live list arrives", () => {
+    expect(resolvedAgyDefaultMode(undefined, false, ["agent", "yolo"])).toBe("agent");
+    expect(resolvedAgyDefaultMode(undefined, false, ["agent", "auto"])).toBe("auto");
+    expect(resolvedAgyDefaultMode("yolo", true, ["agent", "auto", "yolo"])).toBe("yolo");
+  });
 
   it("keeps one mode per agent and never keeps Plan", () => {
     let prefs = withRememberedMode(undefined, "agy", "auto");

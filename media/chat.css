@@ -4574,6 +4574,7 @@ html.desk-page-unfocused .composer-card:focus-within {
    pointer events) until the user scrolls away from the bottom. The experimental
    Previous-prompt circle (#150) shares the chrome and the reveal so the two
    cannot drift apart, and differs only in shape and in where it sits. */
+:root { --float-ctl-h: 26px; }
 .scroll-bottom-btn,
 .prompt-prev-btn {
   position: absolute;
@@ -4586,7 +4587,6 @@ html.desk-page-unfocused .composer-card:focus-within {
      mistake. It was one: the pill was sized by its padding and the circle by
      its width, so they agreed on nothing and drifted by 3px on the desk and
      2px on touch. Everything shape-specific below is derived from it. */
-  --float-ctl-h: 26px;
   height: var(--float-ctl-h);
   border-radius: calc(var(--float-ctl-h) / 2);
   /* Mobile WebKit and Chrome paint their default tap highlight over the BORDER
@@ -4616,21 +4616,11 @@ html.desk-page-unfocused .composer-card:focus-within {
   padding: 0 11px 0 9px;
 }
 .scroll-bottom-btn.visible { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
-/* RIGHT edge, not the left. It first sat on the left because the prompts are
-   `align-self: flex-end` at 77% and so never reach that side — true of the
-   bubbles, and the wrong element to have measured. What the circle actually
-   floats over is the last message's `.msg-actions` row, and that row defaults
-   to `flex-start`: an agent reply keeps Copy and the thumbs on the LEFT, which
-   is what the circle covered.
-
-   Both sides carry such a row, so the choice is about WHEN. The agent's is
-   there whenever a conversation is sitting finished — the resting state, and
-   the state someone reaches for this control in. `.msg.user .msg-actions` is
-   `flex-end`, so the right is only occupied in the moment between sending and
-   the first token arriving. Transient beats permanent.
-
-   Bottom rather than top because it is tapped repeatedly and the thumb is down
-   here; the mark on the prompt is what serves the eye up there. */
+/* Keep the jump in thumb reach. Reserve its height when the last prompt
+   has an action row on the same side of the transcript. */
+body:has(.prompt-prev-btn.visible) #messages.stick-to-bottom:has(> .msg.user:last-child) {
+  padding-bottom: calc(var(--float-ctl-h) + var(--pad) + var(--gap));
+}
 .prompt-prev-btn {
   right: var(--pad);
   transform: translateY(4px);
@@ -5162,7 +5152,6 @@ textarea#input {
 .effort-strip-segments {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); gap: 2px;
   margin: 6px -2px 0; padding: 2px; border-radius: 8px;
-  border: 1px solid var(--vscode-contrastBorder, var(--vscode-editorWidget-border));
 }
 .effort-strip-stop {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
@@ -7140,8 +7129,7 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
    desk browser does not, and 26px there keeps the pair from shouting over a
    transcript. This query is the only thing that separates those two worlds. */
 @media (hover: none), (pointer: coarse) {
-  .scroll-bottom-btn,
-  .prompt-prev-btn { --float-ctl-h: 36px; }
+  :root { --float-ctl-h: 36px; }
   .scroll-bottom-btn { padding: 0 16px 0 13px; font-size: 13px; }
   .scroll-bottom-btn svg { width: 18px; height: 18px; }
   .prompt-prev-btn svg { width: 19px; height: 19px; }

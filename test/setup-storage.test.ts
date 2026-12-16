@@ -81,10 +81,10 @@ for (const phone of [false, true]) for (const purpose of ["coding", "worktrees"]
         expect(persisted("expandDiffCard")).toBe(!expand);
         expect(persisted("showTurnDiffSummary")).toBeUndefined();
         expect.soft(view.window.localStorage.getItem("grok.remote.expandDiffCard")).toBe(String(expand));
-        expect(view.window.localStorage.getItem("grok.remote.showTurnDiffSummary")).toBe(String(expand));
+        expect(view.window.localStorage.getItem("grok.remote.showTurnDiffSummary")).toBe("true");
       } else {
         expect.soft(persisted("expandDiffCard")).toBe(expand);
-        expect(persisted("showTurnDiffSummary")).toBe(expand);
+        expect(persisted("showTurnDiffSummary")).toBe(true);
       }
     } finally { view.window.close(); }
   });
@@ -101,7 +101,13 @@ it.each([false, true])("saves a chosen coding preset on first send (phone=%s)", 
       { clientId: "phone" }, { type: "chatSetupComplete", expandDiffCard: false });
   }
   expect(persisted("expandDiffCard")).toBe(phone ? undefined : false);
-  expect(persisted("showTurnDiffSummary")).toBe(phone ? undefined : false);
+  expect(persisted("showTurnDiffSummary")).toBe(phone ? undefined : true);
+});
+
+it("defaults to showing changed files for coding with a collapsed card", () => {
+  const { host, config } = setup();
+  config.setValue("grok.expandDiffCard", false);
+  expect(host.buildInitialStateMsg().showTurnDiffSummary).toBe(true);
 });
 
 it.each(["skipped", "knowledge"])("preserves both saved choices for %s", async kind => {

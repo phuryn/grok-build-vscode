@@ -3211,7 +3211,7 @@
   }
 
   function turnDiffSummaryEnabled() {
-    return isCodingPurpose() && (state.showTurnDiffSummary ?? state.expandDiffCard);
+    return isCodingPurpose() && (state.showTurnDiffSummary ?? true);
   }
 
   /** Hide by purpose without losing cards from completed turns. */
@@ -3894,7 +3894,7 @@
       desktopTray: state.desktopTray !== false,
       promptNav: !!state.promptNav,
       autoCompactSettings: state.autoCompactSettings,
-      showTurnDiffSummary: state.showTurnDiffSummary ?? state.expandDiffCard,
+      showTurnDiffSummary: state.showTurnDiffSummary ?? true,
       expandDiffCard: !!state.expandDiffCard,
       showTurnDuration: state.showTurnDuration,
       turnDurationAvailable: state.turnDurationAvailable,
@@ -12344,13 +12344,13 @@
           </div></div></div>` : ""}
       </div>
       <div class="chat-setup-preview-reply">${escapeHtml(l10n("Updated retries. 9 tests pass."))}</div>
-      ${files ? `<div class="turn-diff-summary expanded">
+      <div class="turn-diff-summary${files ? " expanded" : ""}">
         <div class="turn-diff-summary-header"><span class="turn-diff-summary-chevron">${ICON.chevronRight}</span>
           <span class="turn-diff-summary-title">${escapeHtml(l10n("Changed 1 file"))}</span> · ${makeDiffStat(1, 1).outerHTML}</div>
-        <div class="turn-diff-summary-list"><div class="turn-diff-file">
+        ${files ? `<div class="turn-diff-summary-list"><div class="turn-diff-file">
           <span class="turn-diff-file-status is-m"></span><span>retries.ts</span>${makeDiffStat(1, 1).outerHTML}
-        </div></div>
-      </div>` : ""}`;
+        </div></div>` : ""}
+      </div>`;
     if (files) sample.querySelector(".turn-diff-file-status").textContent = "M";
     if (tools) {
       const result = computeLineDiff("retries: 1,", "retries: 3,");
@@ -12463,7 +12463,7 @@
       <fieldset class="chat-setup-detail question-block" hidden>
         <legend class="question-text" id="chat-setup-detail-title" tabindex="-1">${escapeHtml(l10n("Step {0} of {1}: How much detail?", 2, 2))}</legend>
         <div class="question-options">
-          ${option("detail", "summary", l10n("Summary"), canSetHostDetail ? l10n("One line per step.") : l10n("Hide the changed files summary."), detail === "summary", true)}
+          ${option("detail", "summary", l10n("Summary"), canSetHostDetail ? l10n("One line per step.") : l10n("Show a summary of file changes at the end of each turn."), detail === "summary", true)}
           ${option("detail", "everything", canSetHostDetail ? l10n("Everything") : l10n("Changed files"),
             canSetHostDetail ? l10n("Thinking, tool output, changed files.") : l10n("Show the list of changed files."), detail === "everything")}
         </div>
@@ -24911,7 +24911,7 @@ ${fullText}`
         chatSetupReported.clear();
         if (IS_REMOTE && typeof msg.expandDiffCard === "boolean") {
           // A preselected preset still needs explicit device-local keys.
-          applySettingsChange("showTurnDiffSummary", msg.expandDiffCard);
+          applySettingsChange("showTurnDiffSummary", true);
           applySettingsChange("expandDiffCard", msg.expandDiffCard);
           refreshSettingsOverlay();
         }
@@ -25697,7 +25697,12 @@ ${fullText}`
         // (re-focus, an editor tab or pane binding, a model-list refresh, the
         // first send) and follows only the first one with its stored count.
         const sameConversation = !!msg.sessionId && state.contextSelectionSessionId === msg.sessionId;
-        if (!sameConversation || state.currentModelId !== msg.currentModelId || state.activeProvider !== shownProvider(msg.provider)) state.nextEffort = null;
+        const provider = shownProvider(msg.provider);
+        const usageChanged = !sameConversation || state.currentModelId !== msg.currentModelId || state.activeProvider !== provider;
+        if (usageChanged) {
+          state.nextEffort = null;
+          state.subscriptionWindows = [];
+        }
         if (!sameConversation) {
           dismissQueueUndo();
           state.contextWindowSelection = undefined;
@@ -25706,9 +25711,9 @@ ${fullText}`
         if (goalSessionId !== msg.sessionId) renderSessionGoal(null);
         goalSessionId = msg.sessionId;
 
-        state.subscriptionWindows = [];
         state.currentModelId = msg.currentModelId;
-        state.activeProvider = shownProvider(msg.provider);
+        state.activeProvider = provider;
+        if (usageChanged && !contextPopover.hidden) renderContextPopover();
         state.museAgentMessaging = msg.museAgentMessaging === true;
         state.activeProviderNamed = typeof msg.provider === "string" && !!msg.provider;
         if (IS_REMOTE && state.activeProviderNamed) storeRemotePref(REMOTE_AGENT_KEY, state.activeProvider);
@@ -27052,6 +27057,10 @@ ${fullText}`
           }
         break;
       case "error":
+        if (msg.sessionId) {
+          const currentId = state.contextSelectionSessionId || state.activeSessionId;
+          if (currentId && msg.sessionId !== currentId) break;
+        }
         if (IS_REMOTE) recoverRemoteSendError(msg);
         if (state.modelCatalogPending) setModelCatalogPending(false);
         // The host refused to restore a specific conversation, and named it.

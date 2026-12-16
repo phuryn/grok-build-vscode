@@ -777,6 +777,15 @@ describe("independent diff-card expansion", () => {
     if (foot) expect(foot.hidden).toBe(!open);
   }
 
+  it.each([false, true])("shows a collapsed card by default for coding (remote=%s)", remote => {
+    const h = bootWebview({ remote });
+    dispatch(h.window, { type: "initialState", appPurpose: "coding" });
+    turn(h, "first");
+    dispatch(h.window, { type: "agentEnd" });
+    expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(false);
+    expectOpen(h.doc.querySelector(".turn-diff-summary")!, false);
+  });
+
   it("starts header-only and preserves a manual toggle through late repaint and repeated turn end", () => {
     const h = bootWebview();
     (h.window as any).__grokDeskFilePanel = { canShowChanges: () => true, showChanges: () => true };

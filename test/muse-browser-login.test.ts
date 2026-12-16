@@ -8,6 +8,26 @@ vi.mock("../src/device-login-run", async importOriginal => ({
 }));
 
 describe("sign-in browser ownership", () => {
+  it("shares the current Antigravity code prompt with the machine's other views", async () => {
+    vi.stubEnv("GROK_CLOUD_ENVIRONMENT", "1");
+    try {
+      const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+        providerConnectionState: { agy: true }, prepareAgyCli: vi.fn(),
+        host: { appendLine: vi.fn() }, remoteClients: { tabToken: () => "tab" },
+        deviceLogins: new Map(), deviceLoginPreflightShown: new Set(["agy"]),
+        beginDeviceLoginWork: vi.fn(() => 1), post: vi.fn(), postLocal: vi.fn(),
+        broadcastRemoteDevice: vi.fn(), sendRemoteClient: vi.fn(),
+      });
+      await sidebar.startDeviceLogin("agy", "/fake/cli", "phone", { remote: true });
+      vi.mocked(runDeviceLogin).mock.calls.at(-1)![2].onPrompt({
+        url: "https://accounts.google.com/o/oauth2/auth", needsCode: true,
+      });
+      expect(sidebar.broadcastRemoteDevice).toHaveBeenLastCalledWith(expect.objectContaining({
+        type: "onboarding", provider: "agy", device: expect.objectContaining({ status: "waiting", needsCode: true }),
+      }));
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it.each([
     ["muse", false, false], ["muse", true, false],
     ["claude", false, false], ["claude", true, false],

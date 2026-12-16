@@ -221,6 +221,21 @@ function hostHarness(provider: Session["provider"] = "grok") {
 }
 
 describe("host subscription lifecycle", () => {
+  it("requests a current reading on remote connect when a live Antigravity session has none", async () => {
+    const { sidebar, session, read } = hostHarness("agy");
+    sidebar.authorizedSessionCwds = () => ["/proj"];
+    sidebar.sessionCwd = () => "/proj";
+    sidebar.startModelRefresh = vi.fn();
+    sidebar.dropRemoteVoice = vi.fn();
+    sidebar.restorePersistedDraft = vi.fn();
+    sidebar.restoreStrandedDraft = vi.fn();
+    sidebar.handleRemoteClientReady("phone");
+    await vi.waitFor(() => expect(sidebar.sendRemoteSession).toHaveBeenLastCalledWith(session, {
+      type: "subscriptionUsage", windows: windows(), hideWhenEmpty: true,
+    }));
+    sidebar.handleRemoteClientReady("phone");
+    expect(read).toHaveBeenCalledOnce();
+  });
   it("keeps Antigravity windows per session and clears them when the binding expires", async () => {
     const { sidebar, session, read } = hostHarness("agy");
     let credential: string | undefined = "agy:fake-google-account";

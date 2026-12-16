@@ -143,7 +143,6 @@ export interface SessionTurnToken {
   queueOrder?: Map<QueuedSendEntry, number>;
   corrections?: Set<{
     chips: FileChip[];
-    publish?: () => void;
     close: () => void;
   }>;
 }

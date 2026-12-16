@@ -17,6 +17,17 @@ export type ProviderContinuation = {
   parent: { id: string; title: string }; name: string; file: string; prompt: string; keepSource?: boolean;
 };
 
+export function latestContinuationId(overrides: SessionMetaOverrides, id: string): string | undefined {
+  const seen = new Set([id]);
+  let latest = id;
+  for (let next = overrides[latest]?.continuedIn?.id; next; next = overrides[latest]?.continuedIn?.id) {
+    if (seen.has(next)) return;
+    seen.add(next);
+    latest = next;
+  }
+  if (latest !== id) return latest;
+}
+
 export function continuationName(title: string, names: Iterable<string>): string {
   const numbered = /^(.*?) ([2-9]|[1-9]\d+)$/.exec(title.trim());
   const base = numbered?.[1] || title.trim();
@@ -162,6 +173,9 @@ export async function writeContinuationTranscript(storage: string, source: Sourc
   await mkdir(dir, { recursive: true, mode: 0o700 });
   try {
     await writeFile(file, contents, { mode: 0o600, flag: "wx" });
+    if (native && replay.trim() !== header.trim()) {
+      await writeFile(path.join(dir, "preview.md"), replay, { mode: 0o600, flag: "wx" });
+    }
   } catch (error) {
     await removeContinuationTranscript(storage, file).catch(() => {});
     throw error;
@@ -183,9 +197,16 @@ export function isContinuationTranscript(storage: string, file: string): boolean
   return !rest.length && /^[a-f0-9-]{36}$/.test(folder) && /^transcript\.(jsonl|md)$/.test(name);
 }
 
+export async function readContinuationPreview(storage: string, file: string): Promise<string | undefined> {
+  if (!isContinuationTranscript(storage, file)) return;
+  const preview = file.endsWith(".md") ? file : path.join(path.dirname(file), "preview.md");
+  return readFile(preview, "utf8").catch(() => undefined);
+}
+
 export async function removeContinuationTranscript(storage: string, file: string): Promise<void> {
   if (!isContinuationTranscript(storage, file)) return;
   const folder = path.dirname(file);
+  await unlink(path.join(folder, "preview.md")).catch(error => { if (error.code !== "ENOENT") throw error; });
   await unlink(file).catch(error => { if (error.code !== "ENOENT") throw error; });
   await rmdir(folder).catch(error => { if (error.code !== "ENOENT") throw error; });
 }

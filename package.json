@@ -469,7 +469,7 @@
         },
         "grok.showTurnDiffSummary": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "markdownDescription": "%configuration.grok.showTurnDiffSummary.markdownDescription%"
         },
         "grok.expandDiffCard": {

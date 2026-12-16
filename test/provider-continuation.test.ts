@@ -179,11 +179,32 @@ describe("provider picker host continuation", () => {
     expect(source.buffer.some((m: HostMsg) => m.type === "userMessage" && m.text === "one more thing")).toBe(false);
   });
 
+  it("reopens a finished source without starting its provider", async () => {
+    meta["source-id"].continuedIn = { id: "target-id", title: "Next conversation" };
+    source.client = undefined;
+    host.remoteClients = { active: () => source, clients: () => ["phone"] };
+    host.findRemoteResumeTarget = () => ({ kind: "disk", provider: "muse", selectedCwd: dir, actualCwd: source.cwd });
+    host.noticeMissingDesktopWorktree = async () => false;
+    host.parkRemoteSession = vi.fn();
+    host.dropRemoteVoice = vi.fn();
+    host.remoteClients.setActive = vi.fn();
+    host.bindSessionLoad = vi.fn();
+    host.sendRemoteClient = vi.fn();
+    host.focusRemoteSession = vi.fn();
+    host.startSession = vi.fn(async () => {});
+    host.markRead = vi.fn();
+    host.sendRemoteSessionList = vi.fn();
+    await host.openRemoteSessionReserved("phone", "source-id", {});
+    expect(host.startSession).not.toHaveBeenCalled();
+    expect(host.focusRemoteSession).toHaveBeenCalledWith("phone", source, true);
+    expect(source.buffer).toEqual([hello, reply]);
+  });
+
   it("asks the sidebar to carry its typed text when the command palette continues its chat", async () => {
     await host.switchModel("sonnet", source, undefined, "claude");
     expect(host.postLocal).toHaveBeenCalledWith({ type: "continuationCarry" });
     expect(host.postLocal.mock.invocationCallOrder[0]).toBeLessThan(host.startSession.mock.invocationCallOrder[0]);
-    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3" } });
+    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3", latestId: "target-id" } });
   });
 
   it("leaves a phone's typed text to the phone", async () => {
@@ -199,7 +220,7 @@ describe("provider picker host continuation", () => {
     expect(target.provider).toBe("claude");
     expect(target.worktree).toEqual(source.worktree);
     expect(source.buffer).toEqual(original);
-    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3" } });
+    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3", latestId: "target-id" } });
     expect(host.sessionContinuationLinks("target-id")).toEqual({ continuedFrom: { id: "source-id", title: "Fix login" } });
     expect(meta["target-id"]).toMatchObject({ customName: "Fix login 3", providerCwd: source.cwd, sourceGitRoot: dir,
       continuationModel: "sonnet", worktreeLabel: "login", promptHandoff: expect.stringContaining("Fix the login") });
@@ -223,7 +244,7 @@ describe("provider picker host continuation", () => {
     expect(meta["target-id"]).toBeUndefined();
     expect(meta["second-id"]).toMatchObject({ customName: "Fix login 3", continuationFile: file, promptHandoff: prompt,
       continuedFrom: { id: "source-id", title: "Fix login" }, continuationModel: "gpt" });
-    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "second-id", title: "Fix login 3" } });
+    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "second-id", title: "Fix login 3", latestId: "second-id" } });
     expect(await fs.readFile(file!, "utf8")).toContain("I found the broken redirect.");
   });
 
@@ -287,7 +308,7 @@ describe("provider picker host continuation", () => {
     // The view held Send for the new chat; the warning gives it back and says why.
     expect(host.postLocal).toHaveBeenCalledWith({ type: "hostNotice", level: "warning", text: "The new chat did not start." });
     expect(meta["target-id"]).toEqual(before["target-id"]);
-    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3" } });
+    expect(host.sessionContinuationLinks("source-id")).toEqual({ continuedIn: { id: "target-id", title: "Fix login 3", latestId: "target-id" } });
     await expect(fs.stat(meta["target-id"].continuationFile!)).resolves.toBeTruthy();
   });
 

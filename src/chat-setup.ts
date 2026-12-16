@@ -73,7 +73,7 @@ export function chatSetupChanges(
   // value already matches. Other detail preferences stay put unless changed.
   if (access.local) {
     const expand = answer.detail === "everything";
-    changes.push({ type: "setExpandDiffCard", value: expand }, { type: "setShowTurnDiffSummary", value: expand });
+    changes.push({ type: "setExpandDiffCard", value: expand }, { type: "setShowTurnDiffSummary", value: true });
   }
   return changes;
 }

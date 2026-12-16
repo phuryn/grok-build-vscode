@@ -13,7 +13,7 @@ describe("turn boundaries", () => {
         };
         const answer = { reason: "done" as const, purpose, detail, detailChanged: false, purposeChanged: false };
         expect(chatSetupChanges(answer, prefs, { local: true, worktrees: true })).toContainEqual(
-          { type: "setShowTurnDiffSummary", value: expand });
+          { type: "setShowTurnDiffSummary", value: true });
       });
     }
   }
@@ -45,7 +45,7 @@ describe("turn boundaries", () => {
     };
     return { ...view, send, edit, cards: () => view.doc.querySelectorAll(".turn-diff-summary") };
   }
-  it("uses the expand preference when unset and never paints a moving card", () => {
+  it("keeps the expanded preference and never paints a moving card", () => {
     const h = turn(true);
     try {
       h.edit("alpha");
@@ -58,13 +58,16 @@ describe("turn boundaries", () => {
       expect(h.cards()[0].querySelector(".turn-diff-summary-title")?.textContent).toBe("Changed 2 files");
     } finally { h.window.close(); }
   });
-  it("keeps the card hidden for Summary when unset", () => {
+  it("shows a collapsed card for Summary and can hide it", () => {
     const h = turn(false);
     try {
       h.edit("alpha");
       h.send({ type: "agentEnd" });
-      expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(true);
       const card = h.cards()[0];
+      expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(false);
+      expect(card.querySelector(".turn-diff-summary-header")?.getAttribute("aria-expanded")).toBe("false");
+      h.send({ type: "showTurnDiffSummary", value: false });
+      expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(true);
       h.send({ type: "showTurnDiffSummary", value: true });
       expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(false);
       expect(h.cards()[0]).toBe(card);

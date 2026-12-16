@@ -917,10 +917,12 @@ describe("settings overlay (chat.js)", () => {
       showTurnDiffSummary: "setShowTurnDiffSummary",
       expandDiffCard: "setExpandDiffCard",
     };
-    for (const [id, type] of Object.entries(switches)) {
+    for (const [id, type] of Object.entries(switches).filter(([id]) => id !== "showTurnDiffSummary")) {
       click(h.window, overlay.querySelector(`[data-id="${id}"] .settings-switch`)!);
       expect(h.posted).toContainEqual({ type, value: true });
     }
+    click(h.window, overlay.querySelector('[data-id="showTurnDiffSummary"] .settings-switch')!);
+    expect(h.posted).toContainEqual({ type: "setShowTurnDiffSummary", value: false });
     const select = overlay.querySelector<HTMLSelectElement>('[data-id="appPurpose"] select')!;
     select.value = "knowledge";
     select.dispatchEvent(new h.window.Event("change", { bubbles: true }));
@@ -2367,7 +2369,7 @@ describe("settings restore skips disabled rows", () => {
     expect(root.querySelector('[data-id="voiceKeyterms"]')!.textContent).toContain("useEffect");
   });
 
-  it.each([true, undefined])("restores both changed-files preferences from Everything (visibility=%s)", showTurnDiffSummary => {
+  it.each([true, undefined])("restores the collapsed default from Everything (visibility=%s)", showTurnDiffSummary => {
     const window = new Window({ url: "https://localhost/" });
     (window as unknown as { eval: (src: string) => void }).eval(settingsSrc);
     const api = (window as unknown as { GrokSettings: ReturnType<typeof loadSettings> }).GrokSettings;
@@ -2383,10 +2385,10 @@ describe("settings restore skips disabled rows", () => {
       .dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
     click(".settings-restore");
     const confirmation = root.querySelector(".settings-restore-confirm")!.textContent;
-    expect(confirmation).toContain("Show changed files → Off");
+    expect(confirmation).not.toContain("Show changed files");
     expect(confirmation).toContain("Expand diff card → Off");
     click(".settings-restore-confirm-go");
-    expect(posted).toContainEqual({ type: "setShowTurnDiffSummary", value: false });
+    expect(posted).not.toContainEqual(expect.objectContaining({ type: "setShowTurnDiffSummary" }));
     expect(posted).toContainEqual({ type: "setExpandDiffCard", value: false });
     window.close();
   });
@@ -3986,9 +3988,11 @@ describe("Expand diff card across settings surfaces", () => {
       post: (m: unknown) => sent.push(m),
     });
     const toggle = () => w.document.querySelector('[data-id="expandDiffCard"] .settings-switch') as any;
+    expect(toggle().disabled).toBe(false);
+    (w.document.querySelector('[data-id="showTurnDiffSummary"] .settings-switch') as any).click();
+    expect(sent).toContainEqual({ type: "setShowTurnDiffSummary", value: false });
     expect(toggle().disabled).toBe(true);
     (w.document.querySelector('[data-id="showTurnDiffSummary"] .settings-switch') as any).click();
-    expect(sent).toContainEqual({ type: "setShowTurnDiffSummary", value: true });
     expect(toggle().disabled).toBe(false);
     toggle().click();
     expect(sent).toContainEqual({ type: "setExpandDiffCard", value: true });
@@ -4004,6 +4008,8 @@ describe("Expand diff card across settings surfaces", () => {
     ] } });
     dispatch(h.window, { type: "agentEnd" });
     openSettings(h);
+    expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(false);
+    click(h.window, h.doc.querySelector('[data-id="showTurnDiffSummary"] .settings-switch')!);
     expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(true);
     click(h.window, h.doc.querySelector('[data-id="showTurnDiffSummary"] .settings-switch')!);
     expect(h.doc.body.classList.contains("hide-turn-diff-summary")).toBe(false);

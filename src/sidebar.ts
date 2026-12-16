@@ -19,7 +19,7 @@ import { AgyBackend, agyAcpCommand, agyProfile, agyProfileDir, agySessionsFor, l
 import { FIRST_PROMPT_EDIT } from "./fork-points";
 import { buildAgyForkHandoff } from "./agy-fork";
 import { AGY_HANDOFF_MARKER } from "./agy-handoff";
-import { continuationName, continuationPrompt, isContinuationTranscript, removeContinuationLinks, removeContinuationTranscript, removeWorktreeTranscript, saveWorktreeTranscript, writeContinuationTranscript, type ProviderContinuation } from "./provider-continuation";
+import { continuationName, continuationPrompt, isContinuationTranscript, latestContinuationId, readContinuationPreview, removeContinuationLinks, removeContinuationTranscript, removeWorktreeTranscript, saveWorktreeTranscript, writeContinuationTranscript, type ProviderContinuation } from "./provider-continuation";
 import { restoreAgySkillShortcuts } from "./agy-skills";
 import { installAgyCli, readAgyCliVersion, updateAgyCliOnUpgrade } from "./agy-cli-lifecycle";
 import { AgyUsageMeter } from "./agy-usage";
@@ -900,11 +900,9 @@ interface SessionsListOptions {
 }
 
 type GrokSessionsListOptions = Omit<SessionsListOptions, "providerCursor">;
-// A package default is not an explicit choice. Unconfigured installations
-// follow expansion, including when the user changes it in another window.
 function showTurnDiffSummary(cfg: HostConfiguration): boolean {
   const choice = cfg.inspect?.<boolean>("showTurnDiffSummary");
-  return choice?.workspaceFolderValue ?? choice?.workspaceValue ?? choice?.globalValue ?? cfg.get("expandDiffCard", false);
+  return choice?.workspaceFolderValue ?? choice?.workspaceValue ?? choice?.globalValue ?? true;
 }
 
 type GrokSessionsListMessage = Extract<HostMsg, { type: "sessions" }>;
@@ -2899,6 +2897,7 @@ export class GrokSidebar {
     if (provider === "agy") await this.prepareAgyCli(cliPath);
     if (!this.hasProviderConsent(provider)) return;
     const displayName = providerDisplayName(provider);
+    const isCloud = isCloudEnvironment();
     // The entry is created before the runner so `send` reads the CURRENT
     // client off it: a phone that visits the vendor's code page and comes
     // back has reconnected under a fresh clientId, and the re-tap path below
@@ -2926,21 +2925,16 @@ export class GrokSidebar {
           device = { ...device, note: entry.note };
         }
         entry.last = device;
-        const message: HostMsg = {
-          type: "onboarding",
-          state: providerLoginState(provider),
-          platform: process.platform,
-          provider,
-          launched: true,
-          device,
-        };
-        if (entry.clientId) this.sendRemoteClient(entry.clientId, message);
+        const message = this.providerLoginMessage(provider, device);
+        if (provider === "agy" && isCloud) {
+          this.postLocal(message);
+          this.broadcastRemoteDevice(message);
+        } else if (entry.clientId) this.sendRemoteClient(entry.clientId, message);
         else this.post(message);
       },
     };
     const send = entry.send;
 
-    const isCloud = isCloudEnvironment();
     const unavailable = deviceLoginUnavailable(provider, { isCloud });
     // Antigravity has no login command: it signs in over ACP (`runAgySignIn`).
     const plan: DeviceLoginPlan | undefined = provider === "agy" ? { args: [] } : deviceLoginPlan(provider);
@@ -3110,6 +3104,12 @@ export class GrokSidebar {
         this.deviceLogins.set(provider, entry as typeof entry & { handle: DeviceLoginHandle });
       }
     }
+  }
+
+  private providerLoginMessage(provider: AcpProvider, device?: Extract<HostMsg, { type: "onboarding" }>["device"]): HostMsg {
+    return { type: "onboarding", state: providerLoginState(provider), platform: process.platform,
+      provider, ...(device ? { launched: true, device } : {}),
+      ...(provider === "agy" && isCloudEnvironment() ? { deviceWide: true } : {}) };
   }
 
   /**
@@ -3943,7 +3943,13 @@ export class GrokSidebar {
    */
   private sessionIdentityFrame(session: Session): HostMsg | undefined {
     const client = session.client;
-    if (!client?.sessionId) return undefined;
+    if (!client?.sessionId) {
+      const id = session.activeSessionId;
+      if (id && this.continuationMeta(id)?.continuedIn) {
+        return { type: "session", sessionId: id, models: [], currentModelId: undefined, provider: session.provider, worktree: !!session.worktree };
+      }
+      return;
+    }
     return {
       type: "session",
       sessionId: client.sessionId,
@@ -5714,7 +5720,7 @@ See design doc for the full state machine diagram.`;
   /** The session's own catalog takes precedence over the startup preview. */
   private agyStartMode(offered?: readonly string[], method = this.agyMethod()) {
     const own = rememberedMode(this.state.get<ModePrefs>(MODE_PREFS_KEY), "agy");
-    return resolvedAgyDefaultMode(this.rememberedModeForProvider("agy"), own, this.defaultModeCohort, method === "google", offered);
+    return resolvedAgyDefaultMode(own, method === "google", offered);
   }
 
   /** Muse reports its mode; other providers combine CLI state with host flags. */
@@ -7330,9 +7336,7 @@ Only continue if you trust this code.`,
     let acknowledged = false;
     let closed = false;
     const valid = () => current() && session.turnToken === steerTurn;
-    // Each admitted contribution has its own slot, even for identical text.
-    // Publish confirmations in author order, without serializing RPC waits.
-    const op: { chips: FileChip[]; publish?: () => void; close: () => void } = {
+    const op = {
       chips: attached,
       close: () => {
         if (closed) return;
@@ -7349,13 +7353,8 @@ Only continue if you trust this code.`,
         finish();
       },
     };
-    const finish = (publish = () => {}) => {
-      op.publish ??= publish;
-      for (const head of operations) {
-        if (!head.publish) break;
-        operations.delete(head);
-        head.publish();
-      }
+    const finish = () => {
+      operations.delete(op);
       if (valid()) this.emitQueuedSends(session);
     };
     const acknowledge = () => {
@@ -7363,10 +7362,9 @@ Only continue if you trust this code.`,
       acknowledged = true;
       client.off("exit", op.close);
       session.interjectionCount += 1;
-      finish(() => {
-        if (valid()) this.emit(session, { type: "userMessage", text: displayText, chips: attached, steer: true,
-          ...(entries ? { contributionIds: entries.flatMap(item => item.submissionId ? [item.submissionId] : []) } : {}) });
-      });
+      this.emit(session, { type: "userMessage", text: displayText, chips: attached, steer: true,
+        ...(entries ? { contributionIds: entries.flatMap(item => item.submissionId ? [item.submissionId] : []) } : {}) });
+      finish();
     };
     operations.add(op);
     client.prependOnceListener("exit", op.close);
@@ -11220,7 +11218,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           const session = live.get(entry.id);
           // An empty live session is not repository history; selecting a repo
           // with no history should still make a new session.
-          return !session || session.hasHistory;
+          return !this.continuationMeta(entry.id)?.continuedIn && (!session || session.hasHistory);
         }))
       : undefined;
     if (newest) {
@@ -14188,6 +14186,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (!opts.silent) this.emit(target, { type: "error", text: this.l10n("This worktree is being removed.") });
       return undefined;
     }
+    if (resumeId && this.continuationMeta(resumeId)?.continuedIn) {
+      await this.prepareReadOnlyContinuation(target, resumeId);
+      if (target === this.focused) this.rehydrateWebviewFromFocused();
+      const tab = this.editorChatFor(target);
+      if (tab?.ready) this.replayEditorChat(tab);
+      return undefined;
+    }
     // An EMPTY conversation pinned to a provider that cannot answer just moves
     // to one that can, silently. There is nothing to preserve — no history, no
     // model choice worth defending — and the alternative is what the owner hit:
@@ -15641,7 +15646,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (!this.deviceLogins.has("agy")) {
             await this.startDeviceLogin("agy", cliPath, agyRequester?.clientId, { remote: !!agyRequester, agyProfile: agyHistory });
           } else {
-            this.emit(session, { type: "error", text: "Antigravity sign-in is already in progress. Finish it, then try again." });
+            this.emit(session, { type: "error", sessionId: resumeId,
+              text: "Antigravity sign-in is already in progress. Finish it, then try again." });
           }
         } else {
           const reason = agyMethod === "api-key" ? "Google rejected this API key."
@@ -17529,13 +17535,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         running.handle.cancel();
         // Back to the plain sign-in panel, with no code and no failure. The
         // person cancelled; telling them it failed would be a small lie.
-        const message: HostMsg = {
-          type: "onboarding",
-          state: providerLoginState(provider),
-          platform: process.platform,
-          provider,
-        };
-        if (clientId) this.sendRemoteClient(clientId, message);
+        const message = this.providerLoginMessage(provider);
+        if (provider === "agy" && isCloudEnvironment()) {
+          this.postLocal(message);
+          this.broadcastRemoteDevice(message);
+        } else if (clientId) this.sendRemoteClient(clientId, message);
         else this.post(message);
         break;
       }
@@ -19898,12 +19902,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private sessionContinuationLinks(id: string): Pick<Extract<HostMsg, { type: "sessionName" }>, "continuedFrom" | "continuedIn"> {
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const entry = overrides[id];
+    const latestId = entry?.continuedIn && latestContinuationId(overrides, id);
     const titled = (link: NonNullable<typeof entry.continuedFrom>) => ({
       id: link.id, title: overrides[link.id]?.customName?.trim() || link.title,
     });
     return {
       ...(entry?.continuedFrom ? { continuedFrom: titled(entry.continuedFrom) } : {}),
-      ...(entry?.continuedIn ? { continuedIn: titled(entry.continuedIn) } : {}),
+      ...(entry?.continuedIn ? { continuedIn: { ...titled(entry.continuedIn), ...(latestId ? { latestId } : {}) } } : {}),
     };
   }
 
@@ -27348,12 +27353,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.sendRemoteClient(clientId, msg);
     }
     if (notifyCatalog) this.postRepoCatalog();
-    this.sendRemoteClient(clientId, this.buildSessionsList(cwd, undefined, this.remoteActiveSessionId(clientId)));
     // `clearMessages` above drops the client's latched name, and this path builds
     // its own targeted list instead of going through postSessionsList — so the
     // name has to be re-announced here or the header loses its rename affordance
     // until something unrelated refreshes it.
-    this.postSessionName(session);
+    const catalog = this.buildSessionsList(cwd, undefined, this.remoteActiveSessionId(clientId));
+    const continued = !!this.continuationMeta(session.activeSessionId)?.continuedIn;
+    if (continued) this.postSessionName(session);
+    this.sendRemoteClient(clientId, catalog);
+    if (!continued) this.postSessionName(session);
     this.sendRemoteClient(clientId, { type: "setBusy", ...rehydrateBusyChrome(session) });
     this.restorePersistedDraft(session, { clientId });
   }
@@ -27671,6 +27679,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return owner.cwd;
   }
 
+  private async prepareReadOnlyContinuation(session: Session, id: string): Promise<void> {
+    session.hasHistory = true;
+    session.activeSessionId = id;
+    session.priming = false;
+    if (session.buffer.length) return;
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const child = overrides[id]?.continuedIn?.id;
+    const file = child ? overrides[child]?.continuationFile : undefined;
+    if (!file) return;
+    const text = await readContinuationPreview(this.context.globalStorageUri.fsPath, file);
+    if (text && session.activeSessionId === id && !session.buffer.length) {
+      session.buffer.push({ type: "messageChunk", text }, { type: "agentEnd" });
+    }
+  }
+
   private async openRemoteSessionReserved(
     clientId: string,
     id: string,
@@ -27798,6 +27821,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // start so a failed spawn cannot later look "stranded" and be handed to
     // whichever provider just signed in.
     session.hasHistory = true;
+    if (overrides[id]?.continuedIn) {
+      await this.prepareReadOnlyContinuation(session, id);
+      if (this.remoteClients.active(clientId) === session) this.focusRemoteSession(clientId, session, notifyCatalog);
+      return;
+    }
     this.sendRemoteClient(clientId, { type: "clearMessages" });
     await this.startSession(id, session, "ensure", clock, { agyRemoteClientId: clientId });
     this.markRead(session);
@@ -28634,6 +28662,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (session.client && !session.needsProvider) {
       this.restorePersistedDraft(session);
       this.restoreStrandedDraft(session);
+      if (session.subscriptionUsage && !session.subscriptionUsage.snapshot().length) {
+        void this.refreshSubscriptionUsage(session, true);
+      }
     }
     // A tab attached to a session with no live process would sit on "Starting"
     // forever — nothing ever emits `initialized`, and the first send would
@@ -28642,7 +28673,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // own history). Deferred: the caller sends this client's snapshot
     // synchronously right after we return, and the start's frames must land
     // after it, not race it.
-    if (!session.client) {
+    if (!session.client && !this.continuationMeta(session.activeSessionId)?.continuedIn) {
       // Enqueue on the tab tail immediately so a following send waits. The
       // 0-delay stays inside the action so the snapshot posted after we
       // return still lands first.
@@ -29143,7 +29174,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Catalog is already open-folder-filtered on desktop; still the sole source.
     const entries = this.localRepoCatalogEntries();
     // Never put a closed cwd on the wire (choke point rejects it); empty = unbound.
-    const initial = this.messageForRemote({ ...this.buildInitialStateMsg(session), cwd: listCwd ?? "" });
+    const recent = this.buildRecentSessions(authorized);
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const latest = demoted ? undefined : recent.entries?.find(entry =>
+      !overrides[entry.id]?.continuedIn &&
+      !!authorizedListCwd(entry.projectCwd ?? entry.cwd, authorized, pathsEqual) &&
+      !!authorizedListCwd(entry.cwd, authorized, pathsEqual));
+    const continuation = !latest && session?.activeSessionId && latestContinuationId(overrides, session.activeSessionId);
+    const newest = latest && latest.id !== session?.activeSessionId
+      ? { id: latest.id, cwd: latest.cwd, repoCwd: latest.projectCwd ?? latest.cwd }
+      : continuation ? { id: continuation, repoCwd: "" } : undefined;
+    const initial = this.messageForRemote({ ...this.buildInitialStateMsg(session), cwd: listCwd ?? "",
+      ...(newest ? { restoreSession: newest } : {}) });
     const sessionCwd = session ? this.sessionCwd(session) : "";
     const sessionCwdOk = !!session && !!authorizedListCwd(sessionCwd, authorized, pathsEqual);
     if (sessionCwdOk && session?.provider === "deepseek") void session.client?.refreshCommands?.();
@@ -29151,6 +29193,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     snap.push(initial);
     if (this.cloudHostUpdate) snap.push(this.cloudHostUpdate.snapshot);
     snap.push(this.providerStateMessage());
+    const agyLogin = this.deviceLogins?.get("agy")?.last;
+    if (isCloudEnvironment() && agyLogin) snap.push(this.providerLoginMessage("agy", agyLogin));
     if (this.remoteCanImportProjects(clientId)) {
       const offer = this.projectImport?.currentMessage();
       if (offer) snap.push(offer);
@@ -29217,14 +29261,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     // Scrubbed selected/active; entries are the open-folder catalog only.
     snap.push(this.buildRemoteReposMsg(clientId, entries));
-    // buildSessionsList re-checks authorization (empty list if listCwd missing).
-    snap.push(
-      this.buildSessionsList(
-        listCwd ?? "",
-        undefined,
-        sessionCwdOk ? this.remoteActiveSessionId(clientId) : null,
-      ),
-    );
+    const catalog = this.buildSessionsList(listCwd ?? "", undefined, sessionCwdOk ? this.remoteActiveSessionId(clientId) : null);
+    const continued = !!(session?.activeSessionId && overrides[session.activeSessionId]?.continuedIn);
+    if (!continued) snap.push(catalog);
     if (demoted) {
       const supersededId = this.remoteClients.supersededSessionId(clientId);
       snap.push({
@@ -29249,12 +29288,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const missing = this.desktopWorktreeMissing?.get(session);
       if (missing) snap.push(missing);
     }
+    // The title can redirect a restore before the catalog confirms its identity.
+    if (continued) snap.push(catalog);
     // Pins belong in the snapshot, not behind a `ready` handler: `ready` from a
     // remote is answered HERE and never reaches onMessage's switch, so anything
     // pushed from there would simply never arrive on a fresh tab or a reconnect.
     // buildPinnedSessions filters to the live authorized set.
     snap.push({ type: "pinnedSessions", ...this.buildPinnedSessions(), pinRequests: true });
-    snap.push({ type: "recentSessions", ...this.buildRecentSessions(authorized) });
+    snap.push({ type: "recentSessions", ...recent });
     // A remote may flush a waiting send on setBusy. Its session identity must be ready first.
     if (!demoted && session && sessionCwdOk) snap.push({ type: "setBusy", ...rehydrateBusyChrome(session) });
     const out: HostMsg[] = [];

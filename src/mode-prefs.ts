@@ -108,14 +108,12 @@ export function resolvedMuseDefaultMode(remembered: string | undefined, cohort: 
   return isMuseDefaultMode(mode) && !(sandboxUnavailable && mode === "onRequest") ? mode : "agent";
 }
 
-export function resolvedAgyDefaultMode(remembered: string | undefined, own: ModeId | undefined,
-  cohort: DefaultModeCohort, google: boolean, offered?: readonly string[]): "agent" | "auto" | "acceptEdits" | "yolo" {
-  const hasAuto = google && (!offered || offered.includes("auto"));
-  const mode = resolvedDefaultMode("agy", remembered, cohort, hasAuto ? "auto" : undefined);
-  if (mode === "auto") return hasAuto ? "auto" : "agent";
-  // Keep the shared Auto accept preference's existing mapping to native Auto.
-  if (mode === "yolo" && hasAuto && own !== "yolo") return "auto";
-  return (mode === "yolo" || mode === "acceptEdits") && (!offered || offered.includes(mode)) ? mode : "agent";
+export function resolvedAgyDefaultMode(own: ModeId | undefined, google: boolean,
+  offered?: readonly string[]): "agent" | "auto" | "acceptEdits" | "yolo" {
+  const hasAuto = offered ? offered.includes("auto") : google;
+  if (own === "auto") return hasAuto ? "auto" : "agent";
+  if ((own === "yolo" || own === "acceptEdits") && (!offered || offered.includes(own))) return own;
+  return own === "agent" || !hasAuto ? "agent" : "auto";
 }
 
 export function usesClientAutoAccept(provider: string): boolean {

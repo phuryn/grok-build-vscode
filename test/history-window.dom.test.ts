@@ -1,6 +1,6 @@
 // Open-path history window (#102). A long replay renders only the last N
 // counted user turns; earlier turns prepend on demand. Live sessions stay whole.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { bootWebview, click, dispatch } from "./webview-harness";
 
 function setHistoryWindow(window: Window, n: number) {
@@ -108,7 +108,7 @@ describe("history window on open (#102)", () => {
     expect(api(window).__grokHistory.prefixRemaining()).toBe(0);
   });
 
-  it("find expands unrendered history before searching", () => {
+  it("find expands unrendered history before searching", async () => {
     const { window, doc } = bootWebview();
     setHistoryWindow(window, 4);
     replayTurns(window, 10, (i) => ({
@@ -119,7 +119,7 @@ describe("history window on open (#102)", () => {
     const find = api(window).__grokFind;
     find.open();
     find.setQuery("EARLY_NEEDLE_TOKEN");
-    expect(find.matchCount()).toBe(1);
+    await vi.waitFor(() => expect(find.matchCount()).toBe(1));
     expect(api(window).__grokHistory.prefixRemaining()).toBe(0);
     expect(userBodies(doc)[0]).toContain("EARLY_NEEDLE_TOKEN");
   });

@@ -19,12 +19,12 @@ function setup(surface: string, expand: boolean, show?: boolean) {
   const host = {
     type: "initialState", appPurpose: "coding", cwd: "/demo",
     expandDiffCard: phone ? !expand : expand,
-    ...(phone ? { showTurnDiffSummary: !(show ?? expand) } : show === undefined ? {} : { showTurnDiffSummary: show }),
+    ...(phone ? { showTurnDiffSummary: !(show ?? true) } : show === undefined ? {} : { showTurnDiffSummary: show }),
   };
   send(host);
   // Only the browser's own settings apply on the phone, even after reconnect.
   if (phone) {
-    send({ type: "showTurnDiffSummary", value: !(show ?? expand) });
+    send({ type: "showTurnDiffSummary", value: !(show ?? true) });
     send({ type: "expandDiffCard", value: !expand });
     send(host);
   }
@@ -52,7 +52,7 @@ describe.each(["vscode", "desktop", "phone"])("Completed edit summary on %s", su
       const { send, edit, visible } = setup(surface, expand, show);
       edit("a");
       send({ type: "agentEnd" });
-      const count = (show ?? expand) ? 1 : 0;
+      const count = (show ?? true) ? 1 : 0;
       expect(visible()).toHaveLength(count);
       if (count) expect(visible()[0].querySelector(".turn-diff-summary-header")?.getAttribute("aria-expanded")).toBe(String(expand));
     });

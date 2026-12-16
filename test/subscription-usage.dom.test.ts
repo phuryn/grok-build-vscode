@@ -29,6 +29,22 @@ const started = (h: ReturnType<typeof bootWebview>, provider: string) => {
 };
 
 describe("subscription usage in the context popover", () => {
+  it("keeps a connect snapshot through a model catalog refresh for the same conversation", () => {
+    const h = bootWebview({ remote: true });
+    const identity = { type: "session", sessionId: "first", provider: "agy", currentModelId: "gemini-4-neon", models: [] };
+    const usage = { type: "subscriptionUsage", hideWhenEmpty: true, windows: [windowUsage] };
+    dispatch(h.window, identity);
+    dispatch(h.window, usage);
+    const pop = open(h);
+    dispatch(h.window, { ...identity, models: [{ modelId: "gemini-4-neon", name: "Gemini 4 Neon" }] });
+    expect(pop.querySelector('.subscription-usage [role="meter"]')).not.toBeNull();
+    dispatch(h.window, { ...identity, sessionId: "different" });
+    expect(pop.querySelector('.subscription-usage [role="meter"]')).toBeNull();
+    dispatch(h.window, usage);
+    dispatch(h.window, { ...usage, windows: [] });
+    expect(pop.querySelector('.subscription-usage [role="meter"]')).toBeNull();
+  });
+
   it("uses the existing meter only when a frame that opts out of the empty state has data", () => {
     const h = bootWebview({ remote: true });
     started(h, "agy");

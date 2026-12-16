@@ -21,7 +21,7 @@ const off = { showThinking: false, expandCommandOutputs: false, expandDiffCard: 
 const prefs = { appPurpose: "coding" as const, worktreesEnabled: false, ...off };
 const summary = [
   { type: "setExpandDiffCard", value: false },
-  { type: "setShowTurnDiffSummary", value: false },
+  { type: "setShowTurnDiffSummary", value: true },
 ];
 const unchanged: ChatSetupAnswer = {
   reason: "done", purpose: "coding", detail: "summary", purposeChanged: false, detailChanged: false,

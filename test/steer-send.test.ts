@@ -426,10 +426,11 @@ describe("steerSend carries attachments", () => {
     }, undefined, "s1");
     const messages = () => sidebar.posted.filter((m: any) => m.steer).map((m: any) => m.text);
     echo("two");
-    expect(messages()).toEqual([]);
+    // The second correction reached the provider first, while the first is still pending.
+    expect(messages()).toEqual(["two"]);
     echo("one");
     if (order !== "latest refused") echo("two");
-    expect(messages()).toEqual(order === "latest refused" ? ["one", "two"] : ["one", "two", "two"]);
+    expect(messages()).toEqual(order === "latest refused" ? ["two", "one"] : ["two", "one", "two"]);
     if (order === "older rejects") {
       replies[0].reject(new Error("timeout"));
       replies[1].reject(new Error("obsolete"));
@@ -449,6 +450,29 @@ describe("steerSend carries attachments", () => {
     expect(sidebar.posted.filter((m: any) => m.type === "agentError")).toHaveLength(0);
     expect(client.listenerCount("exit")).toBe(0);
   });
+
+  it.each([grokBackend, new ClaudeBackend(), new CodexBackend(), new MuseBackend()])(
+    "publishes the measured steering receipt while an earlier RPC is still pending (%s)", async backend => {
+      const sidebar = makeSidebar();
+      const { session, request } = attachBackend(sidebar, backend);
+      const receipts: ((result: any) => void)[] = [];
+      request.mockImplementation((_method, _params, onResolve, _timeout, dispatched) => new Promise(resolve => {
+        dispatched?.();
+        receipts.push(result => { onResolve?.(result); resolve(result); });
+      }));
+      const first = sidebar.steerSend("earlier", session);
+      const second = sidebar.steerSend("taken", session);
+      await vi.waitFor(() => expect(receipts).toHaveLength(2));
+      receipts[1](backend.provider === "grok" ? { result: true } : { outcome: "injected" });
+      expect(sidebar.posted.filter((m: HostMsg) => m.type === "userMessage")).toEqual([
+        { type: "userMessage", text: "taken", chips: [], steer: true },
+      ]);
+      session.turnToken!.stopRequested = true;
+      for (const op of session.turnToken!.corrections ?? []) op.close();
+      receipts[0](backend.provider === "grok" ? { result: true } : { outcome: "injected" });
+      await Promise.all([first, second]);
+      expect(sidebar.posted.filter((m: HostMsg) => m.type === "restoreComposer").map((m: any) => m.text)).toEqual(["earlier"]);
+    });
 
   it.each([true, false])("restores refused direct corrections in authored order before later entries (reverse=%s)", async reverse => {
     const sidebar = makeSidebar();

@@ -47,6 +47,26 @@ function onboarding(h: Harness, extra: Record<string, unknown>) {
 }
 
 describe("a phone with nothing connected", () => {
+  it("shows a machine sign-in started from another conversation", () => {
+    const h = boot({ remote: true });
+    dispatch(h.window, { type: "session", sessionId: "muse-chat", provider: "muse", models: [] });
+    dispatch(h.window, { type: "userMessage", text: "Working in Muse" });
+    onboarding(h, { state: "agy-login", provider: "agy", deviceWide: true,
+      device: { status: "waiting", needsCode: true, url: "https://accounts.google.com/o/oauth2/auth" } });
+    expect(h.doc.querySelector(".connect-wizard-body .onb-code-input")).not.toBeNull();
+    expect(h.doc.querySelector("#messages")!.textContent).toContain("Working in Muse");
+  });
+
+  it("keeps an error from a previous conversation out of the visible transcript", () => {
+    const h = boot({ remote: true });
+    const error = { type: "error", sessionId: "agy-chat", text: "Antigravity could not start." };
+    dispatch(h.window, { type: "session", sessionId: "muse-chat", provider: "muse", models: [] });
+    dispatch(h.window, error);
+    expect(h.doc.querySelector(".msg.error")).toBeNull();
+    dispatch(h.window, { type: "session", sessionId: "agy-chat", provider: "agy", models: [] });
+    dispatch(h.window, error);
+    expect(h.doc.querySelector(".msg.error")?.textContent).toContain(error.text);
+  });
   it("keeps the Muse device URL and code visible in a desk wizard", () => {
     const h = boot({ remote: false });
     dispatch(h.window, { type: "providerState", providers: [{ id: "muse", connected: false }] });

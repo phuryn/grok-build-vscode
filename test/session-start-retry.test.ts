@@ -1494,8 +1494,8 @@ describe("startSession bounded spawn retry", () => {
   });
 
   it.each([
-    ["google", "existing", false, "agent"], ["google", "new", false, "yolo"],
-    ["api-key", "existing", false, "agent"], ["api-key", "new", false, "yolo"],
+    ["google", "existing", false, "agent"], ["google", "new", false, "agent"],
+    ["api-key", "existing", false, "agent"], ["api-key", "new", false, "agent"],
   ] as const)("shows and starts %s %s with Auto offered=%s in %s", async (method, cohort, auto, expected) => {
     const sidebar = googleAgySidebar();
     sidebar.installedAgyCli.mockReturnValue("fake agy");
@@ -1510,13 +1510,15 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.state.get("grok.defaultModeByProvider")).toBeUndefined();
   });
 
-  it("starts an Antigravity key chat set to Auto accept in Auto accept, since a key brings no Auto", async () => {
+  it("keeps a Bypass permissions choice made specifically for Antigravity", async () => {
     const sidebar = googleAgySidebar();
     await sidebar.state.update("grok.agySignInMethod", "api-key");
     sidebar.host.getConfiguration.mockReturnValue({
       get: (key: string, fallback: unknown) => key === "defaultMode" ? "yolo" : fallback,
       inspect: () => undefined, update: vi.fn(async () => {}),
     });
+    expect(sidebar.displayMode(sidebar.focused)).toBe("agent");
+    await sidebar.state.update("grok.defaultModeByProvider", { agy: "yolo" });
     expect(sidebar.displayMode(sidebar.focused)).toBe("yolo");
   });
 
@@ -1550,8 +1552,7 @@ describe("startSession bounded spawn retry", () => {
     expect(next.autoApprove).toBe(false);
   });
 
-  // The shared setting holds Claude's Auto too; it must not start Antigravity in its own.
-  it("starts an Antigravity never set in Agent mode after Auto was picked in Claude", async () => {
+  it("starts Antigravity in its offered Auto mode after Auto was picked in Claude", async () => {
     const sidebar = googleAgySidebar();
     sidebar.installedAgyCli.mockReturnValue("fake agy");
     sidebar.host.getConfiguration.mockReturnValue({
@@ -1559,10 +1560,10 @@ describe("startSession bounded spawn retry", () => {
       inspect: () => undefined, update: vi.fn(async () => {}),
     });
     await sidebar.state.update("grok.defaultModeByProvider", { claude: "auto" });
-    expect(sidebar.displayMode(sidebar.focused)).toBe("agent");
+    expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
     const client = await sidebar.startSession();
-    expect(client.currentModeId).toBe("agent");
-    expect(sidebar.displayMode(sidebar.focused)).toBe("agent");
+    expect(client.currentModeId).toBe("auto");
+    expect(sidebar.displayMode(sidebar.focused)).toBe("auto");
   });
 
   // ...and the reverse: Antigravity's Auto never becomes the shared Auto that starts Claude in its own.

@@ -445,9 +445,10 @@ export type HostMsg =
       & import("./remote-files").RemoteProjectFileWire)
   | ({ type: "providerConfigWriteResult"; requestId?: string; provider: "grok" | "codex" | "claude"; relPath: string }
       & ({ ok: true; stamp: { mtimeMs: number; size: number } } | { ok: false; reason: string }))
-  | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Absent on older hosts means pinned. */ pinLiveWorkflows?: boolean; /** Absent means follow expandDiffCard. */ showTurnDiffSummary?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
+  | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Absent on older hosts means pinned. */ pinLiveWorkflows?: boolean; /** Defaults to visible for Coding. */ showTurnDiffSummary?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
       /** Present while this computer still offers first-chat setup. */
       chatSetup?: { worktreesEnabled: boolean; worktreesAvailable: boolean; required?: true; reportActivity?: true };
+      restoreSession?: { id: string; cwd?: string; repoCwd: string };
       /** Present on hosts that accept the remote worktree switch. */
       worktreesEnabled?: boolean;
       /** VS Code language id for command View all, from the host shell dialect.
@@ -749,7 +750,7 @@ export type HostMsg =
   // another project's name, it presents one project's conversation as another's.
   // Optional and additive: a client that never sees it keeps its old fallback.
   | { type: "sessionName"; sessionId: string; name: string; cwd: string; repoCwd?: string; turnForkSupported?: boolean;
-      hasHistory?: true; continuedFrom?: { id: string; title: string }; continuedIn?: { id: string; title: string } }
+      hasHistory?: true; continuedFrom?: { id: string; title: string }; continuedIn?: { id: string; title: string; latestId?: string } }
   | { type: "sessionGoal"; sessionId: string; goal: SessionGoal | null }
   | { type: "composerDraftSession"; draftId: string; sessionId: string }
   | { type: "contextWindowSelection"; selection: ContextWindowSelection }
@@ -1021,6 +1022,7 @@ export type HostMsg =
       reason?: string;
       provider?: AcpProvider;
       launched?: boolean;
+      deviceWide?: true;
       /** Antigravity: this frame answers a Connect press with the choice of how
        *  to sign in, so the connect dialog opens on it. Additive. */
       agyChoice?: true;
@@ -1060,7 +1062,7 @@ export type HostMsg =
   // "interrupted-send" is a send abandoned after its userMessage echo.
   // "session-superseded" is a tab that lost (or failed to restore) a
   // conversation another tab now holds — see resumeSession.claim.
-  | { type: "error"; text: string; resumeFailed?: { id: string }; code?: HostErrorCode; submissionId?: string; deliveryRefused?: true }
+  | { type: "error"; text: string; sessionId?: string; resumeFailed?: { id: string }; code?: HostErrorCode; submissionId?: string; deliveryRefused?: true }
   | { type: "hostNotice"; level: "info" | "warning"; text: string }
   // The command palette's Pick Model continues the sidebar's chat in another agent: the sidebar carries
   // its typed text into the new chat, as its own picker does. Local only.
