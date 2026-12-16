@@ -32,6 +32,10 @@ function makeSidebar(): any {
   sidebar.pool = new Set([sidebar.focused]);
   sidebar.pendingAttach = new Set();
   sidebar.posted = [] as HostMsg[];
+  sidebar.postLocal = (msg: HostMsg) => sidebar.posted.push(msg);
+  sidebar.resolveRemoteRequester = (r: any) => r.clientId;
+  sidebar.remoteClients = { active: () => sidebar.focused };
+  sidebar.sendRemoteClient = (_id: string, msg: HostMsg) => sidebar.posted.push(msg);
   sidebar.emit = (_session: Session, message: HostMsg) => {
     sidebar.posted.push(message);
   };
@@ -175,7 +179,8 @@ describe("steerSend carries attachments", () => {
     expect(request).toHaveBeenCalledOnce();
     expect(session.interjectionCount).toBe(0);
     expect(session.queuedSends).toEqual([]);
-    expect(sidebar.posted).toContainEqual(expect.objectContaining({ type: "userMessage", text: "still visible", steer: true }));
+    expect(sidebar.posted).not.toContainEqual(expect.objectContaining({ type: "userMessage" }));
+    expect(sidebar.posted).toContainEqual(expect.objectContaining({ type: "restoreComposer", text: "still visible" }));
     expect(sidebar.reportRequester).toHaveBeenCalledWith(undefined, "warning", expect.stringContaining("could not confirm delivery"));
   });
 
@@ -354,11 +359,11 @@ describe("steerSend carries attachments", () => {
       expect(sidebar.handleSend).not.toHaveBeenCalled();
       expect(request).toHaveBeenCalledTimes(["preparation", "retention"].includes(point) ? 1 : 2);
       expect(session.queuedSends).toEqual([]);
-      const deliveredOrUncertain = point === "accepted" || point === "uncertain";
-      expect(sidebar.posted.filter((m: HostMsg) => m.type === "restoreComposer")).toEqual(deliveredOrUncertain ? [] : [
+      const delivered = point === "accepted";
+      expect(sidebar.posted.filter((m: HostMsg) => m.type === "restoreComposer")).toEqual(delivered ? [] : [
         { type: "restoreComposer", sessionId: "s1", text: "correction", chips: [chip] },
       ]);
-      expect(sidebar.posted.filter((m: HostMsg) => m.type === "userMessage" && m.steer)).toHaveLength(deliveredOrUncertain ? 1 : 0);
+      expect(sidebar.posted.filter((m: HostMsg) => m.type === "userMessage" && m.steer)).toHaveLength(delivered ? 1 : 0);
     },
   );
 
@@ -401,6 +406,132 @@ describe("steerSend carries attachments", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["older rejects", "latest first", "latest refused"])("finishes only the surviving replacement (%s)", async order => {
+    const sidebar = makeSidebar();
+    const { session, request, client } = attachBackend(sidebar, new AgyBackend());
+    Object.assign(client, { steering: { supported: true, acceptsContent: false } });
+    const replies: any[] = [];
+    request.mockImplementation((_m, _p, _r, _t, dispatch) => new Promise((resolve, reject) => {
+      dispatch?.();
+      replies.push({ resolve, reject });
+    }));
+    const done = { stopReason: "end_turn" };
+    const main = runTurn(sidebar, session, client);
+    const a = sidebar.steerSend("one", session);
+    const b = sidebar.steerSend("two", session);
+    const c = sidebar.steerSend("two", session);
+    await vi.waitFor(() => expect(replies).toHaveLength(4));
+    const echo = (text: string) => (client as any).handleSessionUpdate({
+      sessionUpdate: "user_message_chunk", content: { type: "text", text },
+    }, undefined, "s1");
+    const messages = () => sidebar.posted.filter((m: any) => m.steer).map((m: any) => m.text);
+    echo("two");
+    expect(messages()).toEqual([]);
+    echo("one");
+    if (order !== "latest refused") echo("two");
+    expect(messages()).toEqual(order === "latest refused" ? ["one", "two"] : ["one", "two", "two"]);
+    if (order === "older rejects") {
+      replies[0].reject(new Error("timeout"));
+      replies[1].reject(new Error("obsolete"));
+      await a;
+      expect(session.turnToken).toBeDefined();
+    }
+    if (order === "latest refused") {
+      replies[3].reject({ code: -32603 });
+      await c;
+      expect(session.turnToken).toBeDefined();
+      replies[2].resolve(done);
+    } else replies[3].resolve(done);
+    await vi.waitFor(() => expect(session.turnToken).toBeUndefined());
+    replies.forEach(r => r.resolve(done));
+    await Promise.all([main, a, b, c]);
+    expect(sidebar.posted.filter((m: any) => m.type === "agentEnd")).toHaveLength(1);
+    expect(sidebar.posted.filter((m: any) => m.type === "agentError")).toHaveLength(0);
+    expect(client.listenerCount("exit")).toBe(0);
+  });
+
+  it.each([true, false])("restores refused direct corrections in authored order before later entries (reverse=%s)", async reverse => {
+    const sidebar = makeSidebar();
+    const { session, request } = attachBackend(sidebar, new CodexBackend());
+    const replies: (() => void)[] = [];
+    session.queuedSends = enqueueQueuedSend([], "prior", []);
+    request.mockImplementation((_m,_p,_r,_t,dispatch) => new Promise(resolve => {
+      dispatch?.();
+      replies.push(() => resolve({outcome:"failed"}));
+    }));
+    const first = sidebar.steerSend("one",session);
+    const second = sidebar.steerSend("two",session);
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    session.queuedSends = enqueueQueuedSend(session.queuedSends, "last", []);
+    if (reverse) replies.reverse();
+    replies.forEach(r => r());
+    await Promise.all([first,second]);
+    expect(session.queuedSends.map(q => q.text)).toEqual(["prior","one","two","last"]);
+  });
+
+  it.each([new MuseBackend(), new CodexBackend(), new ClaudeBackend(), grokBackend])(
+    "retires a separate steering RPC on terminal reply (%s)", async backend => {
+      const sidebar = makeSidebar();
+      const { session, client } = attachBackend(sidebar, backend);
+      const writes: any[] = [];
+      const acp = client as any;
+      acp.request = (AcpClient.prototype as any).request;
+      acp.writeLine = (frame: any) => { writes.push(frame); return true; };
+      const main = runTurn(sidebar, session, client);
+      const pending = sidebar.steerSend("uncertain", session);
+      await vi.waitFor(() => expect(writes).toHaveLength(2));
+      const reply = (id: number, result: any) => acp.onLine(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      reply(writes[0].id, { stopReason: "end_turn" });
+      await main;
+      const outstanding = acp.pending.size;
+      reply(writes[1].id, { outcome: "injected" });
+      await pending;
+      expect(outstanding).toBe(0);
+      expect(client.listenerCount("exit")).toBe(0);
+      expect(sidebar.posted.filter((m: any) => m.type === "restoreComposer").map((m: any) => m.text)).toEqual(["uncertain"]);
+      expect(sidebar.posted.filter((m: any) => m.type === "userMessage" && m.steer)).toEqual([]);
+    },
+  );
+
+  it("retires every outstanding request when the last prompt finishes first", async () => {
+    const sidebar = makeSidebar();
+    const { session, client } = attachBackend(sidebar,new AgyBackend());
+    const writes: any[] = [];
+    Object.assign(client, {
+      steering:{supported:true, acceptsContent:true}, request:(AcpClient.prototype as any).request,
+      writeLine:(v:any) => {writes.push(v);return true;},
+    });
+    const main = runTurn(sidebar, session, client);
+    const a = sidebar.steerSend("first change", session);
+    const b = sidebar.steerSend("last change", session);
+    await vi.waitFor(() => expect(writes).toHaveLength(3));
+    const reply = (id:number) => (client as any).onLine(JSON.stringify({jsonrpc:"2.0",id,result:{stopReason:"end_turn"}}));
+    reply(writes[2].id);
+    await Promise.all([main,a,b]);
+    expect((client as any).pending.size).toBe(0);
+    expect(client.listenerCount("exit")).toBe(0);
+    expect(sidebar.posted.filter((m:any)=>m.type==="restoreComposer").map((m:any)=>m.text)).toEqual(["first change"]);
+    expect(sidebar.posted.filter((m:any)=>m.type==="userMessage").map((m:any)=>m.text)).toEqual(["first","last change"]);
+    reply(writes[1].id);
+    reply(writes[0].id);
+    expect(sidebar.posted.filter((m:any)=>m.type==="agentEnd")).toHaveLength(1);
+  });
+
+  it("serializes preparation but not the receipt wait", async () => {
+    const sidebar = makeSidebar();
+    const { session, request } = attachBackend(sidebar, new MuseBackend());
+    let release!: () => void;
+    sidebar.retainUploadedFilesForSession.mockImplementationOnce(() => new Promise<void>(r => { release = r; }));
+    const first = sidebar.steerSend("first", session);
+    const second = sidebar.steerSend("second", session);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(request).not.toHaveBeenCalled();
+    release();
+    await Promise.all([first, second]);
+    expect(request.mock.calls.map(([, p]) => p.prompt[0].text)).toEqual(["first", "second"]);
+  });
+
   it("does not count a delayed acknowledgement in the next turn", async () => {
     const sidebar = makeSidebar();
     const { session, request } = attachBackend(sidebar, new CodexBackend());
@@ -411,6 +542,7 @@ describe("steerSend carries attachments", () => {
     await sidebar.steerSend("original", session);
     expect(session.interjectionCount).toBe(0);
     expect(session.queuedSends).toEqual([]);
+    expect(sidebar.posted.some((m: HostMsg) => m.type === "userMessage")).toBe(false);
   });
 
   it.each([grokBackend, new CodexBackend(), new ClaudeBackend()])(

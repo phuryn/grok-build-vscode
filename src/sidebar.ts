@@ -145,6 +145,7 @@ import {
   sessionHasWorkInFlight,
   sessionReadyForPrompt,
   sessionUiSnapshot,
+  sessionQueueSnapshot,
   sessionGoalMessage,
   sessionPickerModes,
   canChooseMuseAutoReview,
@@ -335,7 +336,6 @@ import {
   allQueuedChips,
   chipsForQueueSend,
   claimQueuedSendDispatch,
-  cloneChipForQueue,
   dequeueQueuedSends,
   enqueueQueuedSend,
   explicitVisibleChips,
@@ -7040,7 +7040,7 @@ Only continue if you trust this code.`,
   }
 
   private emitQueuedSends(session: Session): void {
-    this.emit(session, queuedSendsMessage(session.queuedSends, session.queuedSendPaused));
+    this.emit(session, sessionQueueSnapshot(session));
   }
 
   // Cancel delivery only. The queue, its attachments and its ID stay put.
@@ -7160,22 +7160,16 @@ Only continue if you trust this code.`,
     // A desk tap still owes the queue's original admission on any fallback.
     const needsRelay = !requester && session.queuedSendRequiresRelay;
     let contributions: QueuedSendEntry[];
-    let fromComposer = false;
     if (fromQueue) {
-      contributions = session.queuedSends.map((item) => ({
-        text: item.text,
-        chips: item.chips.map(cloneChipForQueue),
-      }));
+      contributions = session.queuedSends;
       session.queuedSends = [];
       session.queuedSendDispatch = undefined;
       session.queuedSendRequiresRelay = false;
-      this.emitQueuedSends(session);
     } else {
       const chips = this.composerChipsForSend(session, requestedChips);
       if (!authored.trim() && !chips.length) return;
       contributions = [{ text: authored, chips }];
       if (chips.length) {
-        fromComposer = true;
         this.consumeComposerChips(session, chips);
         if (session === this.focused) this.refreshImplicitChip(true);
         else this.postChips(session);
@@ -7196,204 +7190,231 @@ Only continue if you trust this code.`,
       if (current()) handBack();
       return true;
     };
-    const putBackOnQueue = (): void => {
-      if (fromQueue) {
-        session.queuedSends = [...contributions, ...session.queuedSends];
-        // A co-attached view can set its own flag while we await the adapter.
-        if (needsRelay) session.queuedSendRequiresRelay = true;
-        session.queuedSendDispatch = undefined;
-      } else {
-        for (const item of contributions) {
-          session.queuedSends = enqueueQueuedSend(session.queuedSends, item.text, item.chips);
-        }
+    // The queue may receive appends or several out-of-order refusals.
+    // Order by the particular entries, never by their (possibly equal) text.
+    const order = steerTurn && (steerTurn.queueOrder ??= new Map());
+    if (order) {
+      for (const entry of [...session.queuedSends, ...contributions]) {
+        if (!order.has(entry)) order.set(entry, order.size);
       }
+    }
+    const putBackOnQueue = (): void => {
+      session.queuedSendDispatch = undefined;
+      if (fromQueue && needsRelay) session.queuedSendRequiresRelay = true;
+      const rank = (entry: QueuedSendEntry) => order?.get(entry) ?? Infinity;
+      session.queuedSends = [...contributions, ...session.queuedSends].sort((a,b) => rank(a) - rank(b));
       this.emitQueuedSends(session);
     };
-    const putBackOnComposer = (): void => {
-      if (fromQueue) return putBackOnQueue();
-      if (fromComposer) {
-        session.chips = restoreQueuedChips(session.chips, contributions);
-        if (session === this.focused) this.refreshImplicitChip(true);
-        else this.postChips(session);
-      }
-    };
-
-    if (restoreIfStopped()) return;
-    const promptDeps = {
-      readFile: (p: string) => fs.readFileSync(p, "utf8"),
-      extName: (p: string) => path.extname(p),
-    };
-
-    const builtContributions: QueuedPromptContribution[] = [];
-    for (const item of contributions) {
-      const itemImages: PromptImageInput[] = [];
-      for (const chip of item.chips) {
-        if (chip.hidden || !isImageChip(chip)) continue;
-        const read = await this.readImageChip(chip, session, gen);
-        if (restoreIfStopped()) return;
-        if (read === "gone") {
-          putBackOnComposer();
-          return;
-        }
-        if (read === "failed") {
-          putBackOnComposer();
-          return;
-        }
-        itemImages.push(read);
-      }
-      builtContributions.push({ text: item.text, chips: item.chips, images: itemImages });
-    }
-    if (gen !== session.gen || session.client !== client) {
-      putBackOnComposer();
-      return;
-    }
-
-    const images = builtContributions.flatMap((item) => item.images);
-    if (images.length && !client.honorsInterjectContent()) {
-      // 0.2.x / unverified: interject still works, but `content` is ignored
-      // and the pixels would vanish. Queue the whole item instead.
-      putBackOnQueue();
-      if (!this.turnInFlight(session)) void this.maybeFlushQueuedSends(session);
-      this.reportRequester(
-        requester,
-        "warning",
-        "This agent cannot steer attachments mid-turn — your message was queued instead. It will send when the turn finishes.",
-      );
-      return;
-    }
-
-    // A steer should carry only its authored contribution: the editor may have
-    // moved since this turn started, and ambient snippets would be repeated.
-    const slashCommand = matchProviderSlashCommand(
-      session.provider,
-      displayText || authored,
-      client.availableCommands.map((c) => c.name),
-    );
-    const built = builtContributions.length === 1
-      ? buildPromptWithImages(
-        builtContributions[0].text,
-        builtContributions[0].chips,
-        builtContributions[0].images,
-        promptDeps,
-        slashCommand != null,
-      )
-      : buildQueuedPromptWithImages(builtContributions, [], promptDeps, slashCommand != null);
-
-    const pastedText = this.readPastedTextContext(session, attached);
-    if (pastedText === undefined) {
-      putBackOnComposer();
-      return;
-    }
-    try {
-      await this.retainUploadedFilesForSession(session, attached);
-    } catch {
-      if (restoreIfStopped()) return;
-      putBackOnQueue();
-      this.reportRequester(requester, "warning", "Could not save your attachments for this chat. Your message is still queued.");
-      return;
-    }
-    if (restoreIfStopped()) return;
-    if (gen !== session.gen || session.client !== client) {
-      putBackOnComposer();
-      return;
-    }
-    if (!current()) return;
-    // The turn ended before the steer landed — while attachments were being
-    // read, or, on a phone, while `steerSend` was still crossing the relay.
-    // The backends disagree about what an idle steer means and only one of
-    // them is harmless: grok buffers it, but codex-acp’s
-    // `performSteeringRequest` documents "otherwise starts a new turn", and a
-    // turn the host never began paints no Stop and ends no busy state — the
-    // agent works on while the chat looks finished. The queue is what Steer
-    // was offering to skip, so it is the honest home for the text; flushing
-    // it sends the ordinary tracked turn the user was going to get anyway.
-    // `turnInFlight` and not `status`: only the token can tell "working"
-    // from "was working and never settled".
-    if (!this.turnInFlight(session) || session.turnToken !== steerTurn) {
+    if (!steerTurn) {
       putBackOnQueue();
       void this.maybeFlushQueuedSends(session);
       return;
     }
-
-    const echo = () => this.emit(session, {
-      type: "userMessage", text: displayText, chips: attached, steer: true,
-    });
-    let acknowledged = false;
-    const acknowledge = () => {
-      if (acknowledged || !current()) return;
-      acknowledged = true;
-      if (session.turnToken === steerTurn) session.interjectionCount += 1;
-      echo();
-    };
-    const rpcText = images.length ? displayText : appendPastedTextContext(built.text, pastedText);
-    const content = built.blocks.map((block, index) => index === 0 && block.type === "text"
-      ? { ...block, text: appendPastedTextContext(block.text, pastedText) } : block);
-
+    const previous = steerTurn.preparation;
+    let release!: () => void;
+    steerTurn.preparation = new Promise<void>(resolve => { release = resolve; });
+    const operations = steerTurn.corrections ??= new Set();
     let dispatched = false;
-    // A real process exit rejects outstanding requests and emits exit in the
-    // same stack. Return the claim BEFORE the renderer recovers its own direct
-    // send on exit. restoreComposer settles that wait, too. Intentional teardown
-    // invalidates the generation first.
-    const onExit = () => {
-      if (!acknowledged && current()) handBack();
+    let retireReceipt: (() => void) | undefined;
+    let acknowledged = false;
+    let closed = false;
+    const valid = () => current() && session.turnToken === steerTurn;
+    // Each admitted contribution has its own slot, even for identical text.
+    // Publish confirmations in author order, without serializing RPC waits.
+    const op: { chips: FileChip[]; publish?: () => void; close: () => void } = {
+      chips: attached,
+      close: () => {
+        if (closed) return;
+        closed = true;
+        retireReceipt?.();
+        client.off("exit", op.close);
+        if (!acknowledged && dispatched) {
+          this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the conversation before sending again.");
+        }
+        if (!acknowledged && current()) {
+          if (dispatched || steerTurn.stopRequested) handBack();
+          else putBackOnQueue();
+        }
+        finish();
+      },
     };
-    let result: Awaited<ReturnType<AcpClient["interject"]>>;
-    try {
-      result = await client.interject(rpcText, acknowledge, images.length ? content : undefined, () => {
-        dispatched = true;
-        client.prependOnceListener("exit", onExit);
+    const finish = (publish = () => {}) => {
+      op.publish ??= publish;
+      for (const head of operations) {
+        if (!head.publish) break;
+        operations.delete(head);
+        head.publish();
+      }
+      if (valid()) this.emitQueuedSends(session);
+    };
+    const acknowledge = () => {
+      if (closed || acknowledged || !valid()) return;
+      acknowledged = true;
+      client.off("exit", op.close);
+      session.interjectionCount += 1;
+      finish(() => {
+        if (valid()) this.emit(session, { type: "userMessage", text: displayText, chips: attached, steer: true });
       });
-    } catch (error: any) {
-      // A transport loss after the write is ambiguous. A JSON-RPC rejection
-      // or a failed write before receipt is definite.
-      if (acknowledged) return;
-      if (dispatched && typeof error?.code !== "number") {
-        if (current()) echo();
-        this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the conversation before sending again.");
+    };
+    operations.add(op);
+    client.prependOnceListener("exit", op.close);
+    this.emitQueuedSends(session);
+    try {
+      if (previous) await previous;
+      if (closed || !current() || restoreIfStopped()) return;
+      const promptDeps = {
+        readFile: (p: string) => fs.readFileSync(p, "utf8"),
+        extName: (p: string) => path.extname(p),
+      };
+
+      const builtContributions: QueuedPromptContribution[] = [];
+      for (const item of contributions) {
+        const itemImages: PromptImageInput[] = [];
+        for (const chip of item.chips) {
+          if (chip.hidden || !isImageChip(chip)) continue;
+          const read = await this.readImageChip(chip, session, gen);
+          if (closed || !current() || restoreIfStopped()) return;
+          if (read === "gone") return;
+          if (read === "failed") {
+            if (fromQueue) { putBackOnQueue(); this.pauseQueuedSends(session); }
+            else handBack();
+            return;
+          }
+          itemImages.push(read);
+        }
+        builtContributions.push({ text: item.text, chips: item.chips, images: itemImages });
+      }
+      if (!current()) return;
+
+      const images = builtContributions.flatMap((item) => item.images);
+      if (images.length && !client.honorsInterjectContent()) {
+        // 0.2.x / unverified: interject still works, but `content` is ignored
+        // and the pixels would vanish. Queue the whole item instead.
+        putBackOnQueue();
+        if (!this.turnInFlight(session)) void this.maybeFlushQueuedSends(session);
+        this.reportRequester(
+          requester,
+          "warning",
+          "This agent cannot steer attachments mid-turn — your message was queued instead. It will send when the turn finishes.",
+        );
         return;
       }
-      result = "failed";
+
+      // A steer should carry only its authored contribution: the editor may have
+      // moved since this turn started, and ambient snippets would be repeated.
+      const slashCommand = matchProviderSlashCommand(
+        session.provider,
+        displayText || authored,
+        client.availableCommands.map((c) => c.name),
+      );
+      const built = builtContributions.length === 1
+        ? buildPromptWithImages(
+          builtContributions[0].text,
+          builtContributions[0].chips,
+          builtContributions[0].images,
+          promptDeps,
+          slashCommand != null,
+        )
+        : buildQueuedPromptWithImages(builtContributions, [], promptDeps, slashCommand != null);
+
+      const pastedText = this.readPastedTextContext(session, attached);
+      if (pastedText === undefined) {
+        handBack();
+        return;
+      }
+      try {
+        await this.retainUploadedFilesForSession(session, attached);
+      } catch {
+        if (closed || !current() || restoreIfStopped()) return;
+        putBackOnQueue();
+        this.reportRequester(requester, "warning", "Could not save your attachments for this chat. Your message is still queued.");
+        return;
+      }
+      if (closed || !current() || restoreIfStopped()) return;
+      // The turn ended before the steer landed — while attachments were being
+      // read, or, on a phone, while `steerSend` was still crossing the relay.
+      // The backends disagree about what an idle steer means and only one of
+      // them is harmless: grok buffers it, but codex-acp’s
+      // `performSteeringRequest` documents "otherwise starts a new turn", and a
+      // turn the host never began paints no Stop and ends no busy state — the
+      // agent works on while the chat looks finished. The queue is what Steer
+      // was offering to skip, so it is the honest home for the text; flushing
+      // it sends the ordinary tracked turn the user was going to get anyway.
+      // `turnInFlight` and not `status`: only the token can tell "working"
+      // from "was working and never settled".
+      if (!this.turnInFlight(session) || session.turnToken !== steerTurn) {
+        putBackOnQueue();
+        void this.maybeFlushQueuedSends(session);
+        return;
+      }
+
+      const rpcText = images.length ? displayText : appendPastedTextContext(built.text, pastedText);
+      const content = built.blocks.map((block, index) => index === 0 && block.type === "text"
+        ? { ...block, text: appendPastedTextContext(block.text, pastedText) } : block);
+
+      let result: Awaited<ReturnType<AcpClient["interject"]>>;
+      try {
+        const receipt = client.interject(rpcText, acknowledge, images.length ? content : undefined, retire => {
+          dispatched = true;
+          retireReceipt = retire;
+        });
+        release();
+        result = await receipt;
+      } catch (error: any) {
+        // A transport loss after the write is ambiguous. A JSON-RPC rejection
+        // or a failed write before receipt is definite.
+        if (acknowledged || closed) return;
+        if (dispatched && typeof error?.code !== "number") {
+          if (current()) handBack();
+          this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the conversation before sending again.");
+          return;
+        }
+        result = "failed";
+      }
+
+      if (closed || !current()) return;
+      if (result !== "ok") {
+        if (acknowledged || restoreIfStopped()) return;
+        putBackOnQueue();
+        // A delayed refusal can arrive after the ordinary end-of-turn flush.
+        if (!this.turnInFlight(session)) void this.maybeFlushQueuedSends(session);
+      }
+      if (result === "unsupported") {
+        // A content-only refusal must not disable text steering.
+        const steering = sessionSteeringStateMessage(session);
+        if (!steering.supported) this.emit(session, { type: "steerUnavailable" });
+        this.emit(session, steering);
+        this.reportRequester(
+          requester,
+          "warning",
+          session.provider === "grok"
+            ? "Steering needs a newer Grok Build CLI — your message was queued instead. Update via Settings → About."
+            : "This agent cannot steer mid-turn — your message was queued instead. It will send when the turn finishes.",
+        );
+        return;
+      }
+      if (result === "failed") {
+        this.reportRequester(
+          requester,
+          "warning",
+          "The agent could not take that correction mid-turn — your message was queued instead. It will send when the turn finishes.",
+        );
+        return;
+      }
+
+      acknowledge();
+      this.reportActivation("activation_first_message_sent");
+      this.host.appendLine(
+        images.length
+          ? `[steer] interjected ${rpcText.length} chars + ${images.length} image(s) into the running turn`
+          : `[steer] interjected ${rpcText.length} chars into the running turn`,
+      );
     } finally {
-      if (dispatched) client.off("exit", onExit);
+      release();
+      client.off("exit", op.close);
+      if (!closed && !acknowledged) finish();
+      closed = true;
     }
-
-    if (!current()) return;
-    if (result !== "ok") {
-      if (acknowledged || restoreIfStopped()) return;
-      putBackOnQueue();
-      // A delayed refusal can arrive after the ordinary end-of-turn flush.
-      if (!this.turnInFlight(session)) void this.maybeFlushQueuedSends(session);
-    }
-    if (result === "unsupported") {
-      // A content-only refusal must not disable text steering.
-      const steering = sessionSteeringStateMessage(session);
-      if (!steering.supported) this.emit(session, { type: "steerUnavailable" });
-      this.emit(session, steering);
-      this.reportRequester(
-        requester,
-        "warning",
-        session.provider === "grok"
-          ? "Steering needs a newer Grok Build CLI — your message was queued instead. Update via Settings → About."
-          : "This agent cannot steer mid-turn — your message was queued instead. It will send when the turn finishes.",
-      );
-      return;
-    }
-    if (result === "failed") {
-      this.reportRequester(
-        requester,
-        "warning",
-        "The agent could not take that correction mid-turn — your message was queued instead. It will send when the turn finishes.",
-      );
-      return;
-    }
-
-    acknowledge();
-    this.reportActivation("activation_first_message_sent");
-    this.host.appendLine(
-      images.length
-        ? `[steer] interjected ${rpcText.length} chars + ${images.length} image(s) into the running turn`
-        : `[steer] interjected ${rpcText.length} chars into the running turn`,
-    );
   }
 
   private refreshFeedbackAvailability(session: Session): void {
@@ -8089,7 +8110,7 @@ Only continue if you trust this code.`,
     draft = false,
     tab?: EditorChatTab,
   ): void {
-    if (!text && !chips?.length) return;
+    if (!text && !chips) return;
 
     const message: HostMsg = { type: "restoreComposer", text, sessionId: session.activeSessionId || undefined,
       ...(chips ? { chips } : {}), ...(draft ? { draft: true } : {}) };
@@ -14162,7 +14183,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // do) would leave the fresh session reporting a turn in flight and diverting
     // every send into the queue. A restart has always been the cure for a wedged
     // session; it stays the cure.
-    session.turnToken = undefined;
+    if (session.turnToken) endTurn(session, session.turnToken);
     // Stop any in-progress voice capture so listening never carries across a
     // new/resumed/restarted session (covers New Session, history resume, and
     // model/effort restarts — all of which route through here).
@@ -15774,12 +15795,72 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const requester = origin === "remote" && clientId
       ? this.captureRemoteRequester(clientId)
       : undefined;
-    const attachmentOwner: AttachmentOwner = tab ? () => session : () => this.attachmentOwner(origin, clientId);
+    // Some global actions arrive before there is an active conversation.
+    const ownerGeneration = session?.gen;
+    const ownerClient = session?.client;
+    const ownerId = session?.activeSessionId;
+    const binding = tab?.binding;
+    const attachmentOwner: AttachmentOwner = () => {
+      if (!session || session.gen !== ownerGeneration || session.deleted || session.client !== ownerClient ||
+          (ownerId && session.activeSessionId !== ownerId)) return;
+      if (tab && (tab.binding !== binding || tab.session !== session || this.editorChatFor(session) !== tab)) return;
+      if (requester && this.attachmentOwner(origin, clientId) !== session) return;
+      return session;
+    };
     const replyLocal = (message: HostMsg) => {
       if (!tab) this.postLocal(message);
       else if (this.editorChatFor(session) === tab) this.emitEditorSession(session, message);
     };
-    const trackAttachment = (operation: Promise<unknown>) => this.trackAttach(operation, tab ? session : undefined);
+    const composer = tab ?? requester?.tabToken ?? clientId ?? session;
+    const trackAttachment = async (stage: () => Promise<unknown>) => {
+      const tasks = session.staging.get(composer) ?? [];
+      // File order determines image numbers. Only writes in this conversation
+      // serialize. Never discover another tab's chips by diffing across writes.
+      const prior = [...session.staging.values()].flat();
+      const task = (async () => {
+        if (prior.length) await Promise.allSettled(prior);
+        if (!attachmentOwner()) return [];
+        const before = new Set(session.chips.map(c => c.id));
+        await stage();
+        return session.chips.filter(c => !before.has(c.id) && !isImplicitChip(c));
+      })();
+      tasks.push(task);
+      session.staging.set(composer, tasks);
+      try {
+        const added = await task;
+        if (!added.length && msg.type === "pasteImage" && attachmentOwner()) {
+          this.emit(session, { type: "chips", chips: session.chips, failedPreviewId: msg.previewId,
+            attachmentWarning: "Image not attached. Try selecting it again." });
+        }
+      } finally {
+        tasks.splice(tasks.indexOf(task), 1);
+        if (!tasks.length) session.staging.delete(composer);
+      }
+    };
+    if ((msg.type === "send" && !msg.bare && !msg.queuedSendId) ||
+        (msg.type === "queueSend" && !msg.undoRemovalId) || (msg.type === "steerSend" && !msg.fromQueue)) {
+      const waiting = session.staging?.get(composer)?.slice();
+      if (waiting?.length) {
+        const turn = session.turnToken;
+        const prior = msg.chips ?? this.composerChipsForSend(session);
+        const results = await Promise.allSettled(waiting);
+        if (!attachmentOwner() || results.some(r => r.status === "rejected" || !r.value.length)
+            || turn?.stopRequested || (msg.type === "steerSend" && session.turnToken !== turn)) {
+          if (!session.deleted && session.activeSessionId === ownerId)
+            this.restoreComposerFor(session, requester, msg.text, undefined, false, tab);
+          return;
+        }
+        msg = { ...msg, chips: [...prior, ...results.flatMap(r => r.status === "fulfilled" ? r.value : [])] };
+      }
+      // Legacy clients may repeat removed ids. Only an explicit request
+      // requires the full selection still to be present at admission.
+      if (msg.requireChips && msg.chips?.length && this.composerChipsForSend(session, msg.chips).length !== msg.chips.length) {
+        this.restoreComposerFor(session, requester, msg.text, this.composerChipsForSend(session, msg.chips), false, tab);
+        this.emit(session, { type: "chips", chips: session.chips,
+          attachmentWarning: "Not sent. An attachment is missing. Add it again." });
+        return;
+      }
+    }
     const messageCwd = origin === "remote" && clientId
       ? this.remoteClients.cwd(clientId)
       : tab ? this.sessionCwd(session) : this.workspaceRoot();
@@ -15956,7 +16037,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const restoreSend = () => {
           if (queuedSendCommit || restored) return;
           restored = true;
-          this.restoreComposerFor(session, requester, msg.text, undefined, false, tab);
+          // An image-only send still has a pending submission to settle.
+          this.restoreComposerFor(session, requester, msg.text, msg.text ? undefined : [], false, tab);
         };
         try {
           // A phone can take over a running turn: its send may be queued before
@@ -15993,8 +16075,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (cancelled) cancelled.stopRequested = true;
         this.pauseQueuedSends(session);
         this.clearPendingHumanRequests(session);
-        await session.client?.cancel("user Stop click");
         if (cancelled) this.armCancelRecovery(session, cancelled);
+        await session.client?.cancel("user Stop click");
         break;
       }
       case "queueSend": {
@@ -16035,6 +16117,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           // would flush remote text through the unmetered local branch).
           if (origin === "remote") s.queuedSendRequiresRelay = true;
           s.queuedSends = enqueueQueuedSend(s.queuedSends, text, chips);
+          if (s.turnToken?.stopRequested) s.queuedSendPaused = true;
           this.consumeComposerChips(s, chips);
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
@@ -16400,11 +16483,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // still posts a path from drag-drop. Missing path is a no-op (forged
         // handle already refused at the Electron gate).
         if (typeof msg.path === "string" && msg.path.length > 0) {
-          await trackAttachment(this.addDroppedFile(msg.path, msg.shift, attachmentOwner));
+          await trackAttachment(() => this.addDroppedFile(msg.path!, msg.shift, attachmentOwner));
         }
         break;
       case "pasteImage":
-        await trackAttachment(this.addPastedImage(
+        await trackAttachment(() => this.addPastedImage(
           msg.data,
           msg.mimeType,
           attachmentOwner,
@@ -16414,7 +16497,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ));
         break;
       case "uploadFile":
-        await trackAttachment(this.addUploadedFile(
+        await trackAttachment(() => this.addUploadedFile(
           msg.name,
           msg.data,
           attachmentOwner,
@@ -16425,7 +16508,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "pasteText":
         if (isPasteTextId(msg.pasteId)) {
           try {
-            await trackAttachment(this.addPastedText(msg.text, attachmentOwner, requester));
+            await trackAttachment(() => this.addPastedText(msg.text, attachmentOwner, requester));
           } finally {
             const reply: HostMsg = { type: "pasteTextSettled", pasteId: msg.pasteId };
             if (requester) this.sendRemoteRequester(requester, reply);
@@ -17409,7 +17492,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.clearAllSessions(msg.cwd, origin, clientId);
         break;
       case "pickFile":
-        await trackAttachment(tab ? this.pickFileFromComputer(attachmentOwner, tab) : this.pickFileFromComputer());
+        await trackAttachment(() => this.pickFileFromComputer(attachmentOwner, tab));
         break;
       case "mentionQuery": {
         // Answer from the TTL-cached index; a failed build degrades to an empty
@@ -17477,7 +17560,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           // Stale/garbage catalog entries remain a no-op, as before.
           break;
         }
-        await trackAttachment(this.addDroppedFile(abs, false, attachmentOwner));
+        await trackAttachment(() => this.addDroppedFile(abs, false, attachmentOwner));
         break;
       }
       case "readProviderConfig":
@@ -20591,6 +20674,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async pickFileFromComputer(owner?: AttachmentOwner, tab?: EditorChatTab): Promise<void> {
+    const target = this.focused;
+    const gen = target.gen;
+    owner ??= () => target.gen === gen && !target.deleted ? target : undefined;
     const picked = await this.host.showOpenDialog({
       canSelectFiles: true,
       canSelectFolders: false,
@@ -20607,9 +20693,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         void this.host.showErrorMessage(`AFK Pilot: could not attach ${path.basename(filePath)} — ${(e as Error).message}`);
       }
     }
-    if (!tab) this.revealAndFocusComposer();
-    else {
-      const session = owner?.();
+    if (!tab && owner() === this.focused) this.revealAndFocusComposer();
+    else if (tab) {
+      const session = owner();
       if (session && this.editorChatFor(session) === tab) this.emitEditorSession(session, { type: "focusInput" });
     }
   }
@@ -22353,7 +22439,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return fs.readFileSync(file, "utf8");
       });
     } catch {
-      this.emit(session, { type: "agentError", text: "Could not read pasted text. Remove the attachment and paste it again." });
+      const text = "Could not read pasted text. Remove the attachment and paste it again.";
+      this.emit(session, session.turnToken ? { type: "chips", chips: session.chips, attachmentWarning: text }
+        : { type: "agentError", text });
       return undefined;
     }
   }
@@ -22404,13 +22492,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     owner: AttachmentOwner = () => this.focused,
     previewId?: string,
   ): Promise<Session | undefined> {
-    if (owner()?.provider === "deepseek") throw new Error("DeepSeek does not accept image attachments on this ACP route.");
+    const target = owner();
+    const generation = target?.gen;
+    if (target?.provider === "deepseek") throw new Error("DeepSeek does not accept image attachments on this ACP route.");
     const dir = this.imageStagingDir();
     await fs.promises.mkdir(dir, { recursive: true });
     const absPath = path.join(dir, `image-${randomUUID()}${extFromMime(mimeType)}`);
     await fs.promises.writeFile(absPath, bytes);
     const session = owner();
-    if (!session) {
+    if (!session || target !== session || session.gen !== generation) {
       // The asking tab left while this was writing. Delivering it anywhere else
       // would put its image in someone else's conversation; the staged copy is
       // left for the seven-day sweep rather than deleted, in case the write
@@ -22430,6 +22520,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...session.chips,
       ...session.restoredChips,
       ...session.queuedSends.flatMap((item) => item.chips),
+      ...Array.from(session.turnToken?.corrections ?? []).flatMap(op => op.chips),
       ...(session.removedQueue && Date.now() < session.removedQueue.expires ? allQueuedChips(session.removedQueue.items) : []),
     ]);
     session.imageIndexHighWater = allocated.highWater;
@@ -22461,7 +22552,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
       const session = await this.stageImageAttachment(bytes, mimeType, undefined, owner, previewId);
-      if (!tab && session === this.focused) this.revealAndFocusComposer();
+      if (!tab && !requester && session === this.focused) this.revealAndFocusComposer();
     } catch (e) {
       this.host.appendLine(`[image] paste failed: ${(e as Error).message}`);
       this.reportRequester(requester, "error", `AFK Pilot: could not attach the pasted image — ${(e as Error).message}`);
@@ -22471,8 +22562,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   /** Copy an on-disk raster image into staging as a vision attachment, keeping
    *  the workspace-relative origin so the prompt tag can carry the real file
    *  identity. Three outcomes, and they are not interchangeable: the owning
-   *  session when it attached, `false` when the file should stay a plain path
-   *  chip (oversized, or unreadable as a regular file), and `undefined` when the
+   *  session when it attached, `false` for an empty, oversized or non-regular file, and `undefined` when the
    *  asking tab left — which must drop the attachment rather than degrade it to
    *  a path chip in someone else's conversation. */
   private async importImageFromDisk(
@@ -22482,6 +22572,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const stat = await fs.promises.stat(srcPath);
     if (!stat.isFile() || stat.size === 0 || stat.size > MAX_VISION_IMAGE_BYTES) return false;
     const bytes = await fs.promises.readFile(srcPath);
+    if (!bytes.length || bytes.length > MAX_VISION_IMAGE_BYTES) return false;
     return this.stageImageAttachment(bytes, mimeFromPath(srcPath), srcPath, owner);
   }
 
@@ -22500,18 +22591,29 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
     }
-    if (!fs.existsSync(absPath)) return;
     if (!shiftHeld && isVisionImagePath(absPath)) {
+      // Only Shift explicitly asks for a path. A failed image import must
+      // not look like a successful attachment without any pixels.
+      const target = owner();
+      if (!target) return;
+      const generation = target.gen;
+      const sameOwner = () => owner() === target && target.gen === generation ? target : undefined;
       try {
-        const imported = await this.importImageFromDisk(absPath, owner);
-        if (imported === undefined) return undefined; // tab gone — not a path chip either
-        if (imported) return imported;
+        const imported = await this.importImageFromDisk(absPath, sameOwner);
+        if (imported !== false) return imported;
       } catch (e) {
         this.host.appendLine(`[image] import failed for ${absPath}: ${(e as Error).message}`);
       }
-      // Oversized / unreadable-as-image → fall through to a plain path chip,
-      // the pre-vision behavior (grok decides how to consume the path).
+      if (sameOwner()) {
+        const reason = target.provider === "deepseek"
+          ? "DeepSeek does not accept image attachments on this ACP route."
+          : "Choose a readable image up to 20 MiB and try again.";
+        this.emit(target, { type: "chips", chips: target.chips,
+          attachmentWarning: `${path.basename(absPath)} wasn’t attached. ${reason}` });
+      }
+      return;
     }
+    if (!fs.existsSync(absPath)) return;
     const session = owner();
     if (!session) return undefined; // asking tab gone — drop, never redirect
     const relPath = normalizeRelPath(path.relative(this.sessionCwd(session), absPath));
@@ -22567,7 +22669,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  the process is the honest reading of what the user asked for. */
   private armCancelRecovery(session: Session, token: SessionTurnToken): void {
     const gen = session.gen;
-    setTimeout(() => {
+    clearTimeout(token.cancelTimer);
+    token.cancelTimer = setTimeout(() => {
       if (gen !== session.gen) return; // already restarted or replaced
       if (session.turnToken !== token) return; // the cancel was honoured
       void this.recoverUnansweredCancel(session, token);
@@ -22596,6 +22699,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       type: "agentError",
       text: "Stopped. The agent didn't answer the stop request, so its process is being restarted. This conversation is intact.",
     });
+    endTurn(session, token);
     const client = await this.startSession(session.activeSessionId, session);
     // Another restart can overtake this one while it is starting. Then the
     // session belongs to that one, and nothing here has anything to say about
@@ -22645,6 +22749,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (!text.trim() && !chips.length) return;
     session.queuedSendDispatch = undefined;
     session.queuedSends = enqueueQueuedSend(session.queuedSends, text, chips);
+    if (session.turnToken?.stopRequested) session.queuedSendPaused = true;
     if (chips.length) {
       this.consumeComposerChips(session, chips);
       if (session === this.focused) this.refreshImplicitChip(true);
@@ -22819,7 +22924,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (chip.hidden || !isImageChip(chip)) continue;
           const read = await this.readImageChip(chip, session, gen);
           if (read === "gone") return;
-          if (read === "failed") return;
+          if (read === "failed") { this.pauseQueuedSends(session); return; }
           itemImages.push(read);
         }
         contributions.push({ text: item.text, chips: item.chips, images: itemImages });
@@ -24503,12 +24608,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     gen: number,
   ): Promise<PromptImageInput | "failed" | "gone"> {
     if (session.provider === "deepseek") {
-      this.emit(session, { type: "agentError", text: "DeepSeek does not accept image attachments on this ACP route. Remove the image to send this message." });
+      const text = "DeepSeek does not accept image attachments on this ACP route. Remove the image to send this message.";
+      this.emit(session, session.turnToken ? { type: "chips", chips: session.chips, attachmentWarning: text }
+        : { type: "agentError", text });
       return "failed";
     }
     try {
       const bytes = await fs.promises.readFile(chip.path);
-      if (bytes.length === 0) throw new Error("file is empty");
+      if (!bytes.length || bytes.length > MAX_VISION_IMAGE_BYTES) throw new Error("invalid image size");
       return {
         index: chip.imageIndex!,
         mimeType: chip.mimeType ?? "image/png",
@@ -24518,10 +24625,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       };
     } catch (e) {
       if (gen !== session.gen) return "gone";
-      this.emit(session, {
-        type: "agentError",
-        text: `Could not read ${chip.relPath} (${(e as Error).message}). Remove the attachment and try again.`,
-      });
+      this.emit(session, { type: "chips", chips: session.chips,
+        attachmentWarning: `Image #${chip.imageIndex} could not be read. Not sent. Retry or remove the image.` });
       return "failed";
     }
   }
@@ -24564,7 +24669,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (message.type === "media" && message.path && message.src && !message.src.startsWith("data:")) {
       return { ...message, src: webview.asWebviewUri(Uri.file(message.path)) };
     }
-    if ((message.type === "userMessage" || message.type === "restoreComposer") && message.chips) {
+    if ((message.type === "userMessage" || message.type === "restoreComposer" ||
+         (message.type === "chips" && message.attachmentWarning)) && message.chips) {
       return { ...message, chips: message.chips.map((chip) => isImageChip(chip)
         ? { ...chip, ...(fs.existsSync(chip.path)
           ? { previewSrc: webview.asWebviewUri(Uri.file(chip.path)), fullId: this.registerFullImage(chip.path) }
@@ -26138,7 +26244,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.clearPendingHumanRequests(session);
     this.drainPendingConfirms(session);
     session.client = undefined;
-    session.turnToken = undefined;
+    if (session.turnToken) endTurn(session, session.turnToken);
     // ITS COMMANDS GO WITH IT.
     //
     // A terminal is a child of the extension, not of the agent, so it outlives

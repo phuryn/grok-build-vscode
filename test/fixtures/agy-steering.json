@@ -1,0 +1,16 @@
+{
+  "provider": "agy",
+  "minimumVersion": "1.5.30",
+  "requires": "agentCapabilities.promptCapabilities.image === true",
+  "prompt": "Run a background wait for 60 seconds. Acknowledge the start. Keep it running through my corrections. After the wait, report each marker and the top and bottom colors of each image, in order.",
+  "corrections": [
+    { "text": "Remember marker ALPHA.", "images": [] },
+    { "text": "Remember marker BRAVO and both photos.", "images": ["portrait-red.jpg", "portrait-blue.jpg"] },
+    { "text": "Remember marker CHARLIE.", "images": [] }
+  ],
+  "expected": {
+    "markers": ["ALPHA", "BRAVO", "CHARLIE"],
+    "colors": [["red", "green"], ["blue", "green"]],
+    "footers": 1
+  }
+}

@@ -574,6 +574,11 @@
   const messagesEl = $("messages");
   const input = $("input");
   const sendBtn = $("send-btn");
+  const draftStop = document.createElement("button");
+  draftStop.type = "button";
+  draftStop.className = "send stop";
+  draftStop.hidden = true;
+  sendBtn.before(draftStop);
   const micBtn = $("mic-btn");
   const inputHighlight = $("input-highlight");
   const newBtn = $("new-btn");
@@ -8593,6 +8598,8 @@
 
   function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false) {
     if (composerSessionId === sessionId) return;
+    for (const settle of imageWaits.values()) settle();
+    document.querySelectorAll(".attachment-warning").forEach(row => row.remove());
     dismissQueueUndo();
     if (IS_REMOTE) {
       for (const pending of remoteSendWaits()) {
@@ -13196,6 +13203,7 @@
     state.pendingCommandDetails = [];
     state.toolExpandOverride = null; // the Expand/Collapse All latch is per-session; a swap/restore starts clean (the replay buffer re-applies it for a warm re-focus)
     state.turnAgentActionsEl = null;
+    clearWorkingRow();
     state.turn = newTurn();
     state.activeAgentEl = null;
     state.activeAgentRaw = "";
@@ -13242,6 +13250,7 @@
     // The send queue is HOST-owned per session — do NOT post a clear here.
     // Standalone clears drop the queue immediately. A snapshot swaps the
     // painted block when queuedSends arrives, or drops it at commit end.
+    document.querySelector(".steer-pending")?.remove();
     const wrap = state.queuedWrapEl;
     if (wrap && !(inAtomicCommit && wrap.parentElement === messagesEl && wrap.getAttribute(PENDING_CLEAR_ATTR) === "1")) {
       wrap.remove();
@@ -14658,6 +14667,7 @@
   function finishTurn() {
     commitAgentTurn();
     const turn = state.turn;
+    clearWorkingRow();
     if (turn.finished) return;
     if (turn.detached) {
       for (const group of turn.detached) closeToolGroup(group);
@@ -19598,7 +19608,11 @@ ${fullText}`
     // Not while replaying: a restored mid-turn indicator would count from the
     // restore rather than from the send, and understating a 20-minute wait as
     // "3s" is worse than showing nothing.
-    if (!state.replaying) armWaitElapsed(el);
+    if (!state.replaying) {
+      clearWorkingRow();
+      el._waitStart = state.turn.startedAt;
+      armWaitElapsed(el);
+    }
     scrollToBottom();
   }
 
@@ -19740,30 +19754,45 @@ ${fullText}`
     onFindPreferenceChange();
   }
 
-  // True when *something* already tells the user grok is mid-work or awaiting
-  // them: a waiting indicator, a running tool group, streaming agent text, a
-  // visible thinking block (only counts when traces are shown — hidden ones are
-  // display:none), or an open permission/question/plan card.
-  function turnHasVisibleActivity() {
-    return !!(
-      state.grokkingEl ||
-      state.thinkingIndicatorEl ||
-      state.activeToolGroupEl ||
-      (state.activeAgentEl && (state.activeAgentRaw || "").trim()) ||
-      (effectiveShowThinking() && state.activeThoughtEl) ||
-      liveTranscriptQueryAll(".card:not(.resolved)")[0]
-    );
+  function clearWorkingRow() {
+    const row = state.turn.working;
+    if (!row) return;
+    clearWaitElapsed(row);
+    row.remove();
+    state.turn.working = null;
   }
 
-  // Guarantee a live turn never looks idle: while the user's turn is in flight
-  // (busy, not the locked priming window, not replaying), at least one progress
-  // affordance — Grokking / Tools / Thinking — must be on screen. If a step left
-  // nothing visible, stand in with the generic "Grokking…"; the next real chunk
-  // replaces it. Called after each mid-turn event the agent emits.
+  function turnHasVisibleActivity() {
+    return state.grokkingEl || state.thinkingIndicatorEl ||
+      (state.activeToolGroupEl && !state.activeToolGroupEl._calls.every(toolFinished)) ||
+      (state.activeAgentEl && (state.activeAgentRaw || "").trim()) ||
+      (effectiveShowThinking() && state.activeThoughtEl);
+  }
+
+  // Narration and tool groups can sit unchanged for hours. Once the first
+  // response replaces the opening spinner, keep a quiet, stable time row.
   function ensureActivityIndicator() {
-    if (!state.busy || state.busyLocked || state.replaying) return;
-    if (turnHasVisibleActivity()) return;
-    showGrokking();
+    if (state.replaying || state.historyHydrating) return;
+    const turn = state.turn;
+    if (!state.busy || state.busyLocked || turn.finished || workflowPin ||
+        liveTranscriptQueryAll(".card:not(.resolved):not(.plan-history)")[0] ||
+        liveTranscriptQueryAll(".run-progress-row").some(row => row._waitTimer)) {
+      clearWorkingRow();
+      if (turn.startedAt != null) hideGrokking();
+      return;
+    }
+    if (!turnHasVisibleActivity() && !turn.working) showGrokking();
+    if (state.grokkingEl || turn.startedAt == null) return;
+    if (!turn.working) {
+      const row = document.createElement("div");
+      row.className = "turn-working";
+      row.textContent = l10n("Working");
+      row._waitStart = turn.startedAt;
+      appendTranscriptChild(row);
+      armWaitElapsed(row, "turn-elapsed");
+      turn.working = row;
+      scrollToBottom();
+    } else appendTranscriptChild(turn.working);
   }
 
   // Follow streaming output only while the user is pinned to the bottom. Once
@@ -21752,6 +21781,63 @@ ${fullText}`
     };
   }
 
+  // A file that never became a chip can be reselected independently. Keep
+  // the warning outside both the transcript and the re-rendered chip list.
+  function attachmentWarning(name, reason, retry) {
+    const row = document.createElement("div");
+    row.className = "attachment-warning";
+    row.setAttribute("role", "alert");
+    const label = document.createElement("span");
+    label.textContent = name ? l10n("{0} wasn’t attached. {1}", name, reason) : reason;
+    row.appendChild(label);
+    if (retry) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = l10n("Retry");
+      button.onclick = () => { row.remove(); retry(); };
+      row.appendChild(button);
+    }
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.textContent = "×";
+    dismiss.setAttribute("aria-label", l10n("Dismiss"));
+    dismiss.onclick = () => row.remove();
+    row.appendChild(dismiss);
+    attachmentsEl.before(row);
+  }
+
+  const imageWaits = new Map();
+  function beginImageRead() {
+    state.pendingPaste++;
+    updateSendButton();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      state.pendingPaste--;
+      updateSendButton();
+    };
+  }
+  function waitForImageChip(id, name, retry) {
+    if (!id || !state.hostCaps?.imageReceipts) return;
+    const finish = beginImageRead();
+    const timeout = setTimeout(() => {
+      imageWaits.get(id)?.();
+      attachmentWarning(name, l10n("Check your attachments before sending."));
+    }, 30000);
+    imageWaits.set(id, warning => {
+      clearTimeout(timeout);
+      imageWaits.delete(id);
+      finish();
+      if (warning) attachmentWarning(name, warning, retry);
+    });
+  }
+  if (IS_REMOTE) {
+    window.grokAttachmentWarning = attachmentWarning;
+    window.grokBeginImageRead = beginImageRead;
+    window.grokWaitForImageChip = waitForImageChip;
+  }
+
   function renderChips() {
     chipsEl.innerHTML = "";
     attachmentsEl.innerHTML = "";
@@ -22067,10 +22153,12 @@ ${fullText}`
     //    Typed text signals send-intent, so neither click nor Enter may cancel
     //    (#37 — a "send" that lands as Stop kills the running tools).
     //  - busy + empty composer: stop icon, click → cancel grok mid-stream.
-    //    The only cancel affordance, mirroring Claude Code's model.
+    // Keep an explicit Stop beside Queue while the primary action holds a draft.
     let stop = false;
     let initializing = false;
+    let canStopWithDraft = false;
     if (worktreeRequest) {
+      draftStop.hidden = true;
       sendBtn.classList.remove("stop", "initializing");
       sendBtn.disabled = true;
       return;
@@ -22121,9 +22209,16 @@ ${fullText}`
       sendBtn.title = name + (state.startupStatus.stage === "updating" ? " is updating" : " is still starting");
       initializing = true;
       sendBtn.disabled = true;
+    } else if (state.pendingPaste && !pendingTextPastes.size && (!state.busy || composerHasSendIntent(input.value, state.chips))) {
+      sendBtn.innerHTML = ICON.spinner;
+      sendBtn.title = l10n("Attaching image…");
+      canStopWithDraft = state.busy && !state.busyLocked;
+      initializing = true;
+      sendBtn.disabled = true;
     } else if (pendingTextPastes.size) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = "Attaching pasted text…";
+      canStopWithDraft = state.busy && !state.busyLocked;
       initializing = true;
       sendBtn.disabled = true;
     } else if (!state.busy) {
@@ -22140,6 +22235,7 @@ ${fullText}`
       initializing = true;
       sendBtn.disabled = true;
     } else if (composerHasSendIntent(input.value, state.chips)) {
+      canStopWithDraft = true;
       sendBtn.innerHTML = ICON.arrowUp;
       sendBtn.title = state.activeProviderNamed
         ? l10n("Queue — sends when {0} finishes", agentName())
@@ -22153,6 +22249,12 @@ ${fullText}`
     }
     sendBtn.classList.toggle("initializing", initializing);
     sendBtn.classList.toggle("stop", stop);
+    if (canStopWithDraft && !draftStop.firstChild) {
+      draftStop.innerHTML = ICON.square;
+      draftStop.title = l10n("Stop");
+      draftStop.setAttribute("aria-label", draftStop.title);
+    }
+    draftStop.hidden = !canStopWithDraft;
   }
 
   // Queue whatever is staged for send-at-turn-end. Returns true if something was
@@ -22163,7 +22265,7 @@ ${fullText}`
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
     if (continuationCarry) return true;
     if (composerClosed()) return true;
-    if (state.pendingPaste > 0) return true;
+    if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
     const t = input.value.trim();
     const chips = explicitVisibleChips(state.chips);
     if (!composerHasSendIntent(t, state.chips)) return false;
@@ -22405,6 +22507,22 @@ ${fullText}`
     return true;
   }
 
+  function stopRunningTurn() {
+    if (!state.busy || state.busyLocked || composerClosed()) return;
+    // Older hosts clear on Stop. Copy their block ahead of any newer draft.
+    if (state.sendQueue.length && !state.queueId) {
+      input.value = [queuedSendsText(state.sendQueue), input.value].filter(Boolean).join("\n\n");
+      state.sendQueue = [];
+      state.queuedSubmissionPending = false;
+      state.queuedSubmissionRejected = false;
+      renderQueuedBlocks();
+      vscode.postMessage({ type: "clearQueuedSends", restore: true });
+      renderInputHighlight();
+      updateSendButton();
+    }
+    vscode.postMessage({ type: "cancel" });
+  }
+
   function sendOrStop(event) {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
@@ -22439,19 +22557,7 @@ ${fullText}`
     if (state.busy) {
       // Typed text signals send-intent — queue it; text present never cancels.
       if (queueFromComposer()) return;
-      if (state.busyLocked) return; // locked startup window has no cancel
-      // Stop leaves the block on the host as Not sent. A legacy host
-      // needs the original local copy and clear before cancellation.
-      if (state.sendQueue.length && !state.queueId) {
-        input.value = queuedSendsText(state.sendQueue);
-        state.sendQueue = [];
-        state.queuedSubmissionPending = false;
-        state.queuedSubmissionRejected = false;
-        renderQueuedBlocks();
-        vscode.postMessage({ type: "clearQueuedSends", restore: true });
-        renderInputHighlight();
-      }
-      vscode.postMessage({ type: "cancel" });
+      stopRunningTurn();
       return;
     }
     // A clipboard image is still being read — its pasteImage post hasn't
@@ -22535,7 +22641,9 @@ ${fullText}`
     if (IS_REMOTE) trackRemoteSend(sendWait, "send", submissionId, text, visibleChips);
     else sendWait.text = text;
     handedBackFrom = null;
+    if (state.hostCaps?.imageReceipts) requestedChips ??= explicitVisibleChips(visibleChips);
     vscode.postMessage({ type: "send", text,
+      ...(state.hostCaps?.imageReceipts && requestedChips?.length ? { requireChips: true } : {}),
       ...(requestedChips ? { chips: requestedChips } : {}),
       ...(submissionId ? { submissionId } : {}) });
   }
@@ -23366,6 +23474,7 @@ ${fullText}`
     const steer = state.steerByDefault && state.steerSupported && steerableProvider() && state.busy && !state.busyLocked;
     const msg = { type: steer ? "steerSend" : "queueSend", text };
     if (steer ? attachments.length : state.hostCaps?.queueSendChips) msg.chips = attachments;
+    if (msg.chips?.length && state.hostCaps?.imageReceipts) msg.requireChips = true;
     if (IS_REMOTE && hostWait.snapshot()) {
       msg.submissionId = newRemoteTabToken();
       const pending = { op: hostWait.begin({ label: "Sending your message", success: "Message queued.", failure: "Couldn't send your message." }) };
@@ -25350,7 +25459,12 @@ ${fullText}`
           // "Sending…" line (owner-hit 2026-12-06 17:20).
           if (!state.busyLocked) state.busy = false;
         }
-        if (!IS_REMOTE && !msg.draft && sendWait && sendWait.text === msg.text) { sendWait.cancel(); sendWait = null; }
+        if (!IS_REMOTE && !msg.draft && sendWait && sendWait.text === msg.text) {
+          // A desk image-only submission has no optimistic text bubble.
+          if (!msg.text && !liveTurnInFlight && !state.busyLocked) state.busy = false;
+          sendWait.cancel();
+          sendWait = null;
+        }
         // The relay page's hand-back from a tab with no conversation to restore:
         // see switchComposerDraft for what the mark is for.
         if (msg.followTab) handedBackFrom = composerSessionId;
@@ -25804,6 +25918,10 @@ ${fullText}`
         setMic("error");
         break;
       case "chips":
+        for (const chip of msg.chips) imageWaits.get(chip.previewId)?.();
+        if (msg.failedPreviewId && imageWaits.has(msg.failedPreviewId)) {
+          imageWaits.get(msg.failedPreviewId)(msg.attachmentWarning);
+        } else if (msg.attachmentWarning && !msg.failedPreviewId) attachmentWarning("", msg.attachmentWarning);
         state.chips = composerRestoredChips.length
           ? [...msg.chips.filter((chip) => !composerRestoredChips.some((c) => c.id === chip.id)), ...composerRestoredChips]
           : msg.chips;
@@ -25913,6 +26031,7 @@ ${fullText}`
         if (state.turn.finished) state.turn = newTurn();
         if (!state.replaying) state.turnRating = 0;
         state.ttsTurnText = "";
+        state.turn.startedAt = state.replaying ? undefined : Date.now();
         showGrokking();
         // Busy is event-sourced through the session buffer so a re-focus lands
         // on the true state: agentStart marks a turn in flight (a live send
@@ -26569,6 +26688,10 @@ ${fullText}`
         speakCompletedTurn();
         break;
       case "exit":
+        clearWorkflowPin();
+        for (const row of liveTranscriptQueryAll(".run-progress-row")) clearWaitElapsed(row);
+        for (const settle of imageWaits.values()) settle(l10n("Check your attachments before sending."));
+        document.querySelector(".steer-pending")?.remove();
         chatSetupSessionId = null;
         if (chatSetupCard) renderWelcomeTip();
         if (IS_REMOTE && !state.replaying) {
@@ -26607,6 +26730,25 @@ ${fullText}`
         // re-focus like everything else, so queued blocks survive session swaps.
         // Prefer additive `queued` (text + chips); `items` is the text-only fallback.
         if (msg.refusedClearId && queueUndo?.id === msg.refusedClearId) dismissQueueUndo();
+        if (Number.isFinite(msg.turnElapsedMs) && msg.turnElapsedMs >= 0 && !state.historyHydrating) {
+          state.turn.startedAt = Date.now() - msg.turnElapsedMs;
+          const row = state.grokkingEl || state.turn.working;
+          if (row && !state.replaying) {
+            row._waitStart = state.turn.startedAt;
+            armWaitElapsed(row, row === state.grokkingEl ? undefined : "turn-elapsed");
+          }
+          ensureActivityIndicator();
+        }
+        let pendingCorrection = document.querySelector(".steer-pending");
+        if (msg.pendingCorrections > 0) {
+          if (!pendingCorrection) {
+            pendingCorrection = document.createElement("div");
+            pendingCorrection.className = "steer-pending";
+            pendingCorrection.setAttribute("role", "status");
+            document.getElementById("attachments").before(pendingCorrection);
+          }
+          pendingCorrection.textContent = l10n("Sending correction…");
+        } else pendingCorrection?.remove();
         state.queuePaused = !!msg.paused;
         state.queueId = msg.queueId;
         state.sendQueue = normalizeQueuedSends(msg);
@@ -26726,6 +26868,10 @@ ${fullText}`
         state.busy = !!msg.value;
         if (!contextPopover.hidden) renderContextPopover();
         state.busyLocked = !!msg.locked;
+        if (state.busyLocked || !state.busy) {
+          clearWorkingRow();
+          if (state.turn.startedAt != null) hideGrokking();
+        } else if (state.turn.startedAt != null) ensureActivityIndicator();
         if (!state.busy && !state.replaying) {
           state.repoSwitchPending = false;
           renderRepoChip();
@@ -27282,7 +27428,9 @@ ${fullText}`
     // working — never a dead frame while a turn is unfinished (esp. with thinking
     // traces hidden). The turn-end boundary (promptComplete) is excluded so the
     // stand-in doesn't flash between it and agentEnd.
-    if (TURN_PROGRESS_MSGS.has(msg.type)) ensureActivityIndicator();
+    if (TURN_PROGRESS_MSGS.has(msg.type) || (msg.type === "userMessage" && msg.steer) ||
+        ["permissionRequest", "permissionResolved", "questionRequest", "questionResolved",
+          "planResolved", "exitPlanRequest", "runProgress"].includes(msg.type)) ensureActivityIndicator();
     if (find.open && (
       TURN_PROGRESS_MSGS.has(msg.type) ||
       msg.type === "userMessage" ||
@@ -27317,6 +27465,7 @@ ${fullText}`
   // ---------- wire ----------
 
   sendBtn.onclick = sendOrStop;
+  draftStop.onclick = () => { if (!draftStop.hidden) stopRunningTurn(); };
   updateSendButton();
   if (micBtn) {
     micBtn.onclick = (e) => { e.stopPropagation(); toggleMic(); };
@@ -28511,22 +28660,38 @@ ${fullText}`
       addError("DeepSeek does not accept image attachments on this ACP route.");
       return;
     }
-    for (const blob of blobs) {
-      state.pendingPaste += 1;
-      const reader = new FileReader();
-      const settle = () => { state.pendingPaste = Math.max(0, state.pendingPaste - 1); };
-      reader.onerror = settle;
-      reader.onload = () => {
-        const dataUrl = String(reader.result || "");
+    const owner = composerSessionId;
+    const connection = window.afkpilotHostLink?.connection;
+    const current = () => owner === composerSessionId && connection === window.afkpilotHostLink?.connection;
+    const read = async blob => {
+      const name = blob.name || l10n("Clipboard image");
+      const finish = beginImageRead();
+      try {
+        if (blob.size > 20 * 1024 * 1024) throw Error();
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reader.onabort = reject;
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.readAsDataURL(blob);
+        });
+        if (!current()) return;
         const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-        if (m) {
-          const previewId = newRemoteTabToken();
-          rememberImagePreview(previewId, dataUrl);
-          vscode.postMessage({ type: "pasteImage", mimeType: m[1], data: m[2], previewId });
-        }
-        settle();
-      };
-      reader.readAsDataURL(blob);
+        if (!m) throw Error();
+        const previewId = newRemoteTabToken();
+        rememberImagePreview(previewId, dataUrl);
+        waitForImageChip(previewId, name);
+        vscode.postMessage({ type: "pasteImage", mimeType: m[1], data: m[2], previewId });
+      } catch {
+        if (current()) attachmentWarning(name, l10n("Try pasting it again."));
+      } finally { finish(); }
+    };
+    if (blobs.length) {
+      const finish = beginImageRead();
+      void (async () => {
+        try {
+          for (const blob of blobs) if (current()) await read(blob);
+        } finally { finish(); }
+      })();
     }
   });
 

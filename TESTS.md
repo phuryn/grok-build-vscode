@@ -1,5 +1,11 @@
 # Test Design
 
+## Long turns and image steering
+
+Run `npm test -- --maxWorkers=4 backend-steering steer-send queued-steer-delivery queue-controls effort-queue image-attach image-delivery steering-replay session-start-retry plan-native-verdict exit-empty-session wait-elapsed turn-progress turn-segments` from the extension. These tests use scripted replies. The image matrix stages the two portrait JPEGs captured from a synthetic browser selection and checks the content blocks byte for byte. It covers plain text, one image, mixed text and image, and two through four images with Send, Queue and Steer. It also checks refusal or queue fallback where appropriate.
+
+For a separate, authorized Antigravity check use [the keyless scenario](test/fixtures/agy-steering.json). Record the advertised version and image capability first. Start the prompt and use explicit Steer for each correction while the job runs, without waiting for the preceding RPC to finish. Attach the files from the same directory in list order. Record dispatch and confirmation times separately. Compare the transcript, reported colors, tool completion and single footer with the expected values. In a separate run press Stop between corrections and check that undelivered work remains editable. The fixture itself makes no requests.
+
 Run `npm run test:desktop` on an interactive desktop for the Electron suite.
 The split-view test opens fixture conversations in the main window and a
 native pane, checks both renderer sandbox preferences, and captures the

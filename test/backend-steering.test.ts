@@ -5,6 +5,20 @@ import { grokBackend } from "../src/grok-backend";
 import { CodexBackend } from "../src/codex-backend";
 import { ClaudeBackend } from "../src/claude-backend";
 
+import { AgyBackend } from "../src/agy-backend";
+
+it.each([
+  ["1.5.29", true, false], ["1.5.30", true, true], ["1.6.0", true, true], ["2.0.0", true, true],
+  ["1.5.30", false, false], ["1.5.30", "true", false], ["1.5.31", undefined, false],
+  ["1.5.30-dev", true, false], ["1.5.31oops", true, false], ["1.06.1", true, false],
+  [undefined, true, false], [1.6, true, false], ["1.4.99", true, false],
+])("gates Antigravity images independently of text on %j / %j", (version, image, expected) => {
+  const b = new AgyBackend();
+  const caps = b.steeringCapabilities({ agentInfo: { version }, agentCapabilities: { promptCapabilities: { image } } });
+  expect(caps.acceptsContent).toBe(expected);
+  if (typeof version === "string" && version.startsWith("1.5.")) expect(caps.supported).toBe(true);
+});
+
 const advertised = { _meta: { steering: { supported: true } } };
 const verifiedGrok = { grokVersion: "1.0.5", grokVersionVerified: true };
 const content: PromptContentBlock[] = [

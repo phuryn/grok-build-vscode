@@ -123,6 +123,14 @@ export interface SessionTurnToken {
   waitingMs: number;
   durationMs?: number;
   stopRequested?: boolean;
+  cancelTimer?: ReturnType<typeof setTimeout>;
+  preparation?: Promise<void>;
+  queueOrder?: Map<QueuedSendEntry, number>;
+  corrections?: Set<{
+    chips: FileChip[];
+    publish?: () => void;
+    close: () => void;
+  }>;
 }
 
 /**
@@ -137,6 +145,9 @@ export interface SessionTurnToken {
  * singletons it replaces 1:1).
  */
 export class Session {
+  /** Serialize writes within one composer. A submission takes the pending
+   * prefix only, never another tab's or a later selection's files. */
+  readonly staging = new Map<object | string, Promise<FileChip[]>[]>();
   codexModeChange?: Promise<boolean>;
   /** Provider is fixed once the first user turn enters history. */
   provider: AcpProvider = "grok";
@@ -561,6 +572,8 @@ export function setTurnWaiting(session: Session, waiting: boolean, now = perform
  *  caller must not emit a second end for it. */
 export function endTurn(session: Session, token: SessionTurnToken, now = performance.now()): boolean {
   if (session.turnToken !== token) return false;
+  clearTimeout(token.cancelTimer);
+  for (const op of [...token.corrections ?? []]) op.close();
   const workedUntil = token.waitingSince ?? now;
   token.durationMs = Math.max(0, Math.floor(workedUntil - token.startedAt - token.waitingMs));
   session.turnToken = undefined;
@@ -881,10 +894,19 @@ export function sessionUiSnapshot(
     });
   }
   messages.push({ type: "chips", chips });
-  messages.push(queuedSendsMessage(session.queuedSends, session.queuedSendPaused));
+  const queue = sessionQueueSnapshot(session);
+  // A duration survives different clocks on the host and the viewing device.
+  if (session.turnToken) queue.turnElapsedMs = Math.max(0, Math.floor(performance.now() - session.turnToken.startedAt));
+  messages.push(queue);
   // Only a waiting card needs replaying: the focus switch has just cleared the transcript.
   if (session.agentMessages.snapshot().length) messages.push(agentMessageInboxFrame(session));
   return messages;
+}
+
+export function sessionQueueSnapshot(session: Session): Extract<HostMsg, { type: "queuedSends" }> {
+  const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused);
+  const pending = session.turnToken?.corrections?.size;
+  return pending ? { ...snapshot, pendingCorrections: pending } : snapshot;
 }
 
 export function startupStatusMessage(session: Session): Extract<HostMsg, { type: "startupStatus" }> {

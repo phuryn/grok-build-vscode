@@ -2658,7 +2658,8 @@ body.turn-busy .queued-steer:hover {
 .msg.agent:hover .msg-actions,
 .msg-actions:focus-within,
 .msg-actions:focus-visible { opacity: 1; }
-.msg-actions.has-rating { opacity: 1; }
+.msg-actions.has-rating,
+body.show-turn-duration .msg-actions:has(.msg-duration) { opacity: 1; }
 /* Touch has no hover, so this row's resting state is its PERMANENT state —
    the rename pencil has the same problem, and must exist without a gesture.
 
@@ -2786,6 +2787,8 @@ body.thinking-hidden .msg.thinking { display: none; }
    metrics ÔÇö editor font size, 16px leading icon @0.85, gap 7px, flush-left ÔÇö
    so they read as siblings of the tool rows, and all animate with the same
    three blinking dots (.blink-dots) as a running tool. */
+.turn-working,
+.steer-pending,
 .thinking-indicator,
 .grokking {
   display: inline-flex;
@@ -2814,11 +2817,12 @@ body.thinking-hidden .msg.thinking { display: none; }
    .grokking-label: that label paints its text transparent to clip the shimmer
    gradient, and a number that shimmers reads as decoration rather than data.
    Tabular figures keep the row from twitching as the digits change. */
+.turn-elapsed,
 .grokking-elapsed {
   font-variant-numeric: tabular-nums;
   font-size: 0.92em;
-  opacity: 0.75;
 }
+.grokking-elapsed { opacity: 0.75; }
 
 /* Waiting-for-response shimmer: while grok works, the indicator labels sweep a
    brighter band leftÔćĺright (gradient clipped to the glyphs), so the waiting
@@ -5424,6 +5428,31 @@ textarea#input {
   padding: 8px 8px 0;
 }
 .attachments:empty { display: none; }
+.steer-pending, .attachment-warning {
+  padding: 4px 8px;
+  font-size: var(--vscode-font-size);
+}
+.attachment-warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
+}
+.attachment-warning > span { flex: 1; overflow-wrap: anywhere; }
+.attachment-warning button {
+  color: var(--vscode-foreground);
+  background: transparent;
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+}
+.attachment-warning button:hover { background: var(--vscode-toolbar-hoverBackground); }
+@media (pointer: coarse) {
+  .attachment-warning button, .attachment-preview, .attachment-remove {
+    min-height: 36px;
+    min-width: 36px;
+  }
+}
 .attachment {
   display: inline-flex;
   align-items: center;
@@ -5596,6 +5625,7 @@ textarea#input {
   border-radius: 5px;
   cursor: pointer;
 }
+.send[hidden] { display: none; }
 .send:hover { background: var(--vscode-button-hoverBackground); }
 .send:disabled { opacity: 0.4; cursor: default; }
 /* Stop mode: same button position, different look. Subtle so it doesn't shout. */

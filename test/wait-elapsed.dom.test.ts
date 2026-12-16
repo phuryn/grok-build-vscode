@@ -71,6 +71,69 @@ describe("the waiting indicator counts how long it has been waiting (#126)", () 
     expect(counter(h.doc)!.parentElement!.className).toBe("grokking");
   });
 
+  it("keeps one clock through silence, a correction, completed tools and Stop", () => {
+    const h = bootWaiting();
+    const send = (frame: any) => dispatch(h.window, frame);
+    send({ type: "messageChunk", text: "The command is running." });
+    h.advance(24_000);
+    const clock = () => [...h.doc.querySelectorAll(".turn-elapsed, .grokking-elapsed")].map(e => e.textContent);
+    expect(clock()).toEqual(["· 24s"]);
+    send({ type: "userMessage", steer: true, chips: [], text: "Use both" });
+    send({ type: "toolCall", call: { toolCallId: "t", title: "Check", kind: "read" } });
+    send({ type: "toolCallUpdate", call: { toolCallId: "t", status: "completed" } });
+    h.advance(3660_000);
+    expect(clock()).toEqual(["· 1h 1m"]);
+    send({ type: "agentEnd", stopped: true, meta: {} });
+    expect(clock()).toEqual([]);
+  });
+
+  it("defers a running snapshot until the startup lock clears", () => {
+    const h = bootWaiting();
+    dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")).toBeNull();
+    dispatch(h.window, { type: "queuedSends", items: [], turnElapsedMs: 65_000 });
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")).toBeNull();
+    dispatch(h.window, { type: "setBusy", value: true, locked: false });
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")?.textContent).toBe("· 1m 5s");
+  });
+
+  it("keeps a background tool and a single clock through three corrections", () => {
+    const h = bootWaiting();
+    const send = (frame: any) => dispatch(h.window, frame);
+    send({ type: "toolCall", call: { toolCallId: "job", title: "Check layouts", kind: "execute", status: "in_progress" } });
+    for (const text of ["First", "Second", "Third"]) {
+      send({ type: "userMessage", steer: true, text, chips: [] });
+      h.advance(5_000);
+    }
+    expect(h.doc.querySelectorAll(".turn-elapsed,.grokking-elapsed")).toHaveLength(1);
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")?.textContent).toBe("· 15s");
+    expect(h.doc.querySelector("#messages")?.textContent).toContain("Running command");
+    send({ type: "toolCallUpdate", call: { toolCallId: "job", status: "completed" } });
+    send({ type: "agentEnd", meta: {} });
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")).toBeNull();
+  });
+
+  it("restores real elapsed time from a running snapshot only", () => {
+    const h = bootWaiting();
+    dispatch(h.window, { type: "messageChunk", text: "Checking" });
+    dispatch(h.window, { type: "queuedSends", items: [], turnElapsedMs: 480_000 });
+    h.advance(4000);
+    expect(h.doc.querySelector(".turn-elapsed")?.textContent).toBe("· 8m 4s");
+    dispatch(h.window, { type: "exit", code: 1 });
+    expect(h.doc.querySelector(".turn-elapsed")).toBeNull();
+  });
+
+  it("yields to a decision and resumes one clock when resolved", () => {
+    const h = bootWaiting();
+    dispatch(h.window, { type:"messageChunk", text:"Checking" });
+    dispatch(h.window, { type:"permissionRequest", req:{id:5,toolCall:{toolCallId:"file",kind:"edit",title:"Edit"},
+      options:[{optionId:"ok",name:"Allow",kind:"allow_once"}]} });
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")).toBeNull();
+    h.advance(5000);
+    dispatch(h.window, { type:"permissionResolved",requestId:5,optionId:"ok",kind:"allow_once" });
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")?.textContent).toBe("· 5s");
+  });
+
   it("goes away with the indicator when content finally arrives, and stops its timer", () => {
     const h = bootWaiting();
     h.advance(25_000);

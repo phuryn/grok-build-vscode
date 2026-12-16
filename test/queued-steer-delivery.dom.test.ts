@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AcpClient } from "../src/acp";
-import { makeExplicitChip } from "../src/chips";
+import { makeImageChip, makeExplicitChip } from "../src/chips";
 import { CodexBackend } from "../src/codex-backend";
 import { parseRemoteWebviewMsg } from "../src/remote-frames";
 import { beginTurn, Session, sessionSteeringStateMessage } from "../src/session";
@@ -51,7 +51,7 @@ function runningCodex(outcome: "injected" | "failed" | "startedNewTurn" | "unsup
   beginTurn(session);
   const { sidebar, remote, editor, local, tab } = replayHost(session);
   Object.assign(sidebar, {
-    pool: new Set([session]), pendingAttach: new Set(), reportRequester: vi.fn(),
+    remoteMediaDeps: { readFile: () => undefined }, pool: new Set([session]), pendingAttach: new Set(), reportRequester: vi.fn(),
     refreshImplicitChip: () => sidebar.postChips(session),
     reportActivation: vi.fn(), reportRemoteMessage: vi.fn(), retainUploadedFilesForSession: vi.fn(),
   });
@@ -93,6 +93,93 @@ function runningCodex(outcome: "injected" | "failed" | "startedNewTurn" | "unsup
 }
 
 describe("Steer from the queued block", () => {
+  it("reports an unreadable dropped photo beside the running composer", async () => {
+    const h = runningCodex("injected", false, "vscode");
+    await h.send({ type: "dropFile", path: "/nonexistent-synthetic/absent.png", shift: false });
+    h.drain();
+    expect(h.view.doc.querySelector(".attachment-warning")?.textContent).toContain("absent.png");
+    expect(h.session.turnToken).toBeDefined();
+    expect(h.session.chips).toEqual([]);
+  });
+
+  it("fences an in-progress paste on Stop before the cancel RPC resolves", async () => {
+    const h = runningCodex();
+    let finish!: () => void;
+    let cancelled!: () => void;
+    h.session.client!.cancel = vi.fn(() => new Promise<boolean>(r => { cancelled = () => r(true); }));
+    const chip = makeImageChip("/fixture.png", 1, "image/png");
+    h.sidebar.addPastedImage = async () => {
+      await new Promise<void>(r => { finish = r; });
+      h.session.chips.push(chip);
+    };
+    const paste = h.send({ type: "pasteImage", data: "AQID", mimeType: "image/png" });
+    const sending = h.send({ type: "steerSend", text: "revise", chips: [] });
+    const stop = h.send({ type: "cancel" });
+    await Promise.resolve();
+    finish();
+    await Promise.all([paste, sending]);
+    expect(h.calls).toEqual([]);
+    expect(h.session.chips).toEqual([chip]);
+    expect(h.frames.filter(f => f.type === "restoreComposer" && f.text === "revise")).toHaveLength(1);
+    cancelled();
+    await stop;
+    clearTimeout(h.session.turnToken?.cancelTimer);
+  });
+
+  it.each(["send", "queueSend", "steerSend"])("never drops missing attachments from a %s", async type => {
+    const h = runningCodex();
+    h.sidebar.handleSend = vi.fn();
+    await h.send({ type, text:"retain",requireChips:true,chips:[{id:"gone"}] });
+    expect(h.sidebar.handleSend).not.toHaveBeenCalled();
+    expect(h.queued()).toEqual([]);
+    expect(h.calls).toEqual([]);
+    expect(h.frames.some(frame => frame.type === "restoreComposer" && frame.text === "retain")).toBe(true);
+    expect(h.frames.some(frame => frame.type === "chips" && frame.attachmentWarning)).toBe(true);
+  });
+
+  it.each(["send", "queueSend", "steerSend"])("binds a pending paste to %s even with an empty chip snapshot", async type => {
+    const h = runningCodex();
+    const chip = makeImageChip("/fixture.png", 9, "image/png");
+    let finish!: () => void;
+    h.sidebar.addPastedImage = vi.fn(async () => {
+      await new Promise<void>(r => { finish = r; });
+      h.session.chips.push(chip);
+    });
+    h.sidebar.readImageChip = vi.fn(async () => ({ index: 9, data: "AQID", mimeType: "image/png" }));
+    h.sidebar.handleSend = vi.fn();
+    const paste = h.send({ type: "pasteImage", data: "AQID", mimeType: "image/png" });
+    const sending = h.send({ type, text: "keep", chips: [] });
+    await Promise.resolve();
+    finish();
+    await Promise.all([paste, sending]);
+    if (type === "send") expect(h.sidebar.handleSend.mock.calls[0][7]).toEqual([chip]);
+    else if (type === "queueSend") expect(h.session.queuedSends[0].chips).toEqual([chip]);
+    else expect(h.sidebar.readImageChip).toHaveBeenCalledOnce();
+  });
+
+  it.each(["switch","restart"])("does not retarget a remote staging operation on %s", async change => {
+    const h = runningCodex();
+    let owner!: () => Session | undefined;
+    h.sidebar.addPastedImage = vi.fn(async (_d, _t, get) => { owner = get; });
+    await h.send({ type: "pasteImage", data: "AQID", mimeType: "image/png" });
+    if (change === "restart") h.session.gen++;
+    else h.sidebar.remoteClients.setActive("viewer", new Session());
+    expect(owner()).toBeUndefined();
+  });
+
+  it("keeps the running reply and the unreadable chip available for retry", async () => {
+    const h = runningCodex();
+    const chip = makeImageChip("/missing-synthetic.png", 12, "image/png");
+    h.session.chips = [chip];
+    await h.send({ type: "steerSend", text: "question", chips: [chip] });
+    expect(h.frames.some(frame => frame.type === "agentError")).toBe(false);
+    h.drain();
+    expect(h.view.doc.querySelector(".attachment-warning")?.textContent).toContain("Image #12");
+    expect(h.view.doc.querySelector<HTMLTextAreaElement>("#input")?.value).toBe("question");
+    expect(h.view.doc.querySelector("#send-btn")?.classList.contains("stop")).toBe(false);
+    expect(h.calls).toEqual([]);
+  });
+
   it.each(["remote", "vscode", "desktop"] as const)("returns a claimed correction only to the %s composer on Stop", async surface => {
     const h = runningCodex("failed", true, surface, true);
     const { window, doc, posted } = h.view;
@@ -104,6 +191,7 @@ describe("Steer from the queued block", () => {
     await h.written;
     h.drain();
     expect(h.visible()).toBeUndefined();
+    expect(doc.querySelector(".steer-pending")?.textContent).toContain("Sending correction");
     const write = vi.spyOn(h.session.client as any, "writeLine");
     vi.useFakeTimers();
     h.sidebar.recoverUnansweredCancel = vi.fn();
@@ -201,7 +289,7 @@ describe("Steer from the queued block", () => {
     click(window, doc.getElementById("send-btn")!);
     const client = h.session.client!;
     vi.spyOn(client, "interject").mockImplementationOnce(async (_text, _accept, _content, dispatched) => {
-      dispatched!();
+      dispatched!(vi.fn());
       throw new Error("transport closed");
     });
     await h.send(posted.find(m => m.type === "steerSend")!);
@@ -209,8 +297,8 @@ describe("Steer from the queued block", () => {
     expect(h.sidebar.reportRequester).toHaveBeenCalledWith(expect.objectContaining({ clientId: "viewer" }),
       "warning", expect.stringContaining("could not confirm delivery"));
     dispatch(window, { type: "exit", code: 1 });
-    expect(input.value).toBe("");
-    expect(doc.querySelectorAll(".user[data-steer]")).toHaveLength(1);
+    expect(input.value).toBe("check delivery");
+    expect(doc.querySelectorAll(".user[data-steer]")).toHaveLength(0);
     expect(h.queued()).toEqual([]);
     expect(h.session.interjectionCount).toBe(0);
     expect(client.listenerCount("exit")).toBe(0);

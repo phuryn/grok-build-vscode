@@ -365,6 +365,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         ...(value.queuedSendId !== undefined ? { queuedSendId: value.queuedSendId } : {}),
         ...(value.submissionId !== undefined ? { submissionId: value.submissionId } : {}),
         ...(chips?.type === "queueSend" ? { chips: chips.chips } : {}),
+        ...(value.requireChips === true ? { requireChips: true } : {}),
       };
     }
     case "remotePreferences":
@@ -551,7 +552,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         // caller-supplied path over this boundary.
         chips.push({ id, path: "", relPath: "", hidden: false });
       }
-      return { type: "queueSend", text: value.text, chips };
+      return { type: "queueSend", text: value.text, chips, ...(value.requireChips === true ? { requireChips: true } : {}) };
     }
     case "clearQueuedSends":
       if (value.restore !== undefined && typeof value.restore !== "boolean") return null;
@@ -573,7 +574,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         if (typeof id !== "string" || !id || id.length > 512) return null;
         chips.push({ id, path: "", relPath: "", hidden: false });
       }
-      return { type: "steerSend", text: value.text, chips, ...fromQueue };
+      return { type: "steerSend", text: value.text, chips, ...fromQueue, ...(value.requireChips === true ? { requireChips: true } : {}) };
     }
     case "runAgentMessage":
     case "dismissAgentMessage":

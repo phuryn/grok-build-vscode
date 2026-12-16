@@ -838,7 +838,13 @@ export class AgyBackend implements AcpBackend<"agy"> {
     const supported = major > 1 || (major === 1 && minor >= 5);
     // On an unverified version print mode could send /usage as a prompt.
     this.printUsageAvailable = major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 8)));
-    return { supported, acceptsContent: false };
+    const version = init?.agentInfo?.version;
+    const acceptsContent = supported && typeof version === "string"
+      && /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version)
+      && [major, minor, patch].every(Number.isSafeInteger)
+      && (major > 1 || minor > 5 || patch >= 30)
+      && init?.agentCapabilities?.promptCapabilities?.image === true;
+    return { supported, acceptsContent };
   }
   readonly ownsSteeringQueue = true;
   readonly nativeCompactCommand = true;

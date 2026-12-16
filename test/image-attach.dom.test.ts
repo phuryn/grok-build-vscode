@@ -29,6 +29,63 @@ function pngFile(window: any): any {
 }
 
 describe("composer paste handler", () => {
+  it.each([{}, { vscode:true }, { remote:true }])("stops with a draft without sending, clearing or losing it (%j)", surface => {
+    const { doc, window, posted } = bootWebview(surface);
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    const primary = doc.getElementById("send-btn")!;
+    const stop = () => doc.querySelector<HTMLButtonElement>(".send.stop:not([hidden])");
+    const frame = (msg: any) => dispatch(window, msg);
+    frame({ type: "initialState", capabilities: { queueSendChips:true, imageReceipts:true } });
+    frame({ type: "agentStart" });
+    frame({ type: "messageChunk", text: "Working on it." });
+    expect(stop()).toBe(primary);
+    input.value = "Keep this draft";
+    input.dispatchEvent(new window.Event("input", { bubbles:true }) as unknown as Event);
+    const chip = { id:"image:one", path:"/a.png", relPath:"a.png", imageIndex:1, mimeType:"image/png" };
+    frame({ type:"chips", chips:[chip], attachmentWarning:"Choose another photo." });
+    frame({ type:"queuedSends", items:["earlier"], queueId:"q1" });
+    expect(stop()?.title).toBe("Stop");
+    expect(stop()).not.toBe(primary);
+    expect(primary.title).toContain("Queue");
+    posted.length = 0;
+    click(window, stop()!);
+    expect(posted.filter(m => ["send","queueSend","steerSend","cancel","clearQueuedSends","removeChip"].includes(m.type)))
+      .toEqual([{type:"cancel"}]);
+    frame({ type:"agentEnd", stopped:true, meta:{}, durationMs:3050 });
+    expect(stop()).toBeNull();
+    expect(input.value).toBe("Keep this draft");
+    expect(doc.querySelector(".attachment-remove")).not.toBeNull();
+    expect(doc.querySelector(".msg-duration")?.textContent).toContain("Stopped");
+    window.close();
+  });
+
+  it("preserves both a legacy queue and a newer draft when stopping", () => {
+    const { doc, window, posted } = bootWebview({remote:true});
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    dispatch(window, { type:"setBusy", value:true });
+    dispatch(window, { type:"queuedSends", items:["earlier"] });
+    input.value = "later  ";
+    input.dispatchEvent(new window.Event("input", { bubbles:true }) as unknown as Event);
+    click(window, doc.querySelector(".send.stop:not([hidden])")!);
+    expect(input.value).toBe("earlier\n\nlater  ");
+    expect(posted.filter(m => m.type === "clearQueuedSends" || m.type === "cancel"))
+      .toEqual([{type:"clearQueuedSends",restore:true},{type:"cancel"}]);
+    window.close();
+  });
+
+  it("unlocks the desk after an image-only send is handed back before the turn starts", () => {
+    const { doc, window } = bootWebview({vscode:true});
+    dispatch(window, {type:"initialState",capabilities:{imageReceipts:true}});
+    const chip = { id:"image:one", path:"/a.png", relPath:"a.png", imageIndex:1, mimeType:"image/png" };
+    dispatch(window, {type:"chips",chips:[chip]});
+    const button = doc.getElementById("send-btn")!;
+    click(window, button);
+    dispatch(window, {type:"restoreComposer",text:"",chips:[]});
+    expect(button.title).toBe("Send");
+    expect(doc.querySelector(".attachment-remove")).not.toBeNull();
+    window.close();
+  });
+
   it("posts pasteImage for a clipboard image and suppresses the default paste", async () => {
     const { window, doc, posted } = bootWebview();
     const input = doc.getElementById("input")!;
@@ -97,6 +154,26 @@ describe("composer paste handler", () => {
     });
     click(window, sendBtn);
     expect(posted.filter((m) => m.type === "send")).toHaveLength(1);
+  });
+
+  it("waits for both host receipts and identifies the failed file without dropping the other", async () => {
+    const { window, doc, posted } = bootWebview();
+    dispatch(window, { type: "initialState", capabilities: { imageReceipts: true, queueSendChips: true } });
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "Read these";
+    input.dispatchEvent(pasteEvent(window, [pngFile(window), pngFile(window)].map(file => ({ kind:"file", type:"image/png", file }))));
+    const pastes = () => posted.filter(m => m.type === "pasteImage");
+    await vi.waitFor(() => expect(pastes()).toHaveLength(2));
+    const chip = { id:"image:one", path:"/a.png", relPath:"a.png", imageIndex:1,
+      mimeType:"image/png", previewId:pastes()[0].previewId };
+    dispatch(window, { type:"chips", chips:[chip] });
+    click(window, doc.getElementById("send-btn")!);
+    expect(posted.some(m => m.type === "send")).toBe(false);
+    dispatch(window, { type:"chips", chips:[chip], failedPreviewId:pastes()[1].previewId, attachmentWarning:"Try again." });
+    expect(doc.querySelector(".attachment-warning[role=alert]")?.textContent).toContain("clip.png");
+    expect(input.value).toBe("Read these");
+    click(window, doc.getElementById("send-btn")!);
+    expect(posted.find(m => m.type === "send")).toMatchObject({ text:"Read these", requireChips:true, chips:[chip] });
   });
 
   it("send carries only the text — chips are host-owned state", () => {

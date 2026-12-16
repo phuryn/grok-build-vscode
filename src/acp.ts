@@ -275,6 +275,7 @@ type Pending = {
   onResolve?: (value: any) => void;
   method?: string;
   isPrompt?: boolean;
+  promptOwner?: object;
   startedAt?: number;
   lastActivityAt?: number;
   armTimer?: () => void;
@@ -1096,24 +1097,39 @@ export class AcpClient extends EventEmitter {
     if (this.ownsSteeringQueue) this.replaceablePrompt = turn;
     this.lastPromptShowedOutput = false;
     try {
-      let reply = this.request("session/prompt", {
+      const reply = this.request("session/prompt", {
         sessionId: this.sessionId,
         prompt,
       }, undefined, undefined, handoff && this.privateAgyFork ? () => { this.agyHandoffDispatched = true; } : undefined);
       turn.latest = reply;
       for (;;) {
-        // A steering prompt hands back the preceding response before its own
-        // turn finishes. Only the latest dispatched prompt can close it.
-        raw = await reply;
-        if (turn.latest === reply) break;
-        reply = turn.latest;
+        // Wake on dispatch as well as settlement. A superseded RPC need
+        // never answer. Only an explicit refusal delegates back to it.
+        const candidate: Promise<any> = turn.latest;
+        if (!this.ownsSteeringQueue) { raw = await candidate; break; }
+        const changed = new Promise<void>(resolve => { turn.wake = resolve; });
+        try {
+          raw = await Promise.race([candidate, changed]);
+        } catch (error) {
+          if (candidate === turn.latest) throw error;
+        }
+        if (candidate === turn.latest) break;
       }
     } catch (error) {
       this.endTurn("failed");
       throw error;
     } finally {
       if (manualCompact) this.manualCompactPrompt = false;
-      if (this.replaceablePrompt === turn) this.replaceablePrompt = undefined;
+      if (this.replaceablePrompt === turn) {
+        this.replaceablePrompt = undefined;
+        turn.receipts?.clear();
+        for (const [id, pending] of this.pending) {
+          if (pending.promptOwner !== turn) continue;
+          this.pending.delete(id);
+          clearTimeout(pending.timer);
+          pending.reject(new Error("Superseded prompt"));
+        }
+      }
     }
     const result = this.backend.normalizePromptResult(raw);
     this.lastPromptStopReason = result?.stopReason;
@@ -1200,7 +1216,7 @@ export class AcpClient extends EventEmitter {
     text: string,
     onQueued?: () => void,
     content?: readonly PromptContentBlock[],
-    onDispatched?: () => void,
+    onDispatched?: (retire: () => void) => void,
   ): Promise<"ok" | "unsupported" | "failed"> {
     if (!this.supportsInterject()) return "unsupported";
     if (content?.some((block) => block.type === "image") && !this.honorsInterjectContent()) {
@@ -1217,14 +1233,27 @@ export class AcpClient extends EventEmitter {
       // Replacement prompts can run for the rest of the turn. An exact live
       // echo lets the host show the correction before that long RPC returns.
       let received = false;
-      const receipt = { text, accept: () => { received = true; onQueued?.(); } };
-      const reply = this.request(call.method, call.params, undefined, undefined, () => {
+      const accept = () => {
+        if (received || this.replaceablePrompt !== turn) return;
+        received = true;
+        turn.receipts?.delete(receipt);
+        onQueued?.();
+      };
+      const receipt = { text, accept, promptText: content?.[0]?.type === "text" ? content[0].text : text };
+      const reply = this.request(call.method, call.params, result => {
+        if (this.backend.steerDelivered(result) && result.stopReason !== "cancelled") accept();
+      }, undefined, retire => {
         dispatched = true;
         (turn.receipts ??= new Set()).add(receipt);
-        onDispatched?.();
+        onDispatched?.(retire);
       });
       if (dispatched) {
-        turn.latest = reply.catch(error => {
+        turn.wake?.();
+        turn.latest = reply.then(result => {
+          if (!this.backend.steerDelivered(result) && !received) return previous;
+          if (result?.stopReason !== "cancelled") accept();
+          return result;
+        }, error => {
           // Once echoed, the replacement owns the turn, including its failure.
           if (!received && typeof error?.code === "number") return previous;
           throw error;
@@ -1233,7 +1262,9 @@ export class AcpClient extends EventEmitter {
         void turn.latest.catch(() => {});
       }
       try {
-        return this.backend.steerDelivered(await reply) ? "ok" : "failed";
+        const result = await reply;
+        if (result?.stopReason === "cancelled" && !received) throw new Error("Cancelled before confirmation");
+        return received || this.backend.steerDelivered(result) ? "ok" : "failed";
       } catch (error) {
         // A JSON-RPC refusal leaves the previous prompt responsible for the
         // turn. A disconnect has unknown delivery and must never resend it.
@@ -1755,7 +1786,7 @@ export class AcpClient extends EventEmitter {
     params: any,
     onResolve?: (value: any) => void,
     timeoutMs?: number,
-    onDispatched?: () => void,
+    onDispatched?: (retire: () => void) => void,
   ): Promise<any> {
     if (this.opts.signal?.aborted) return Promise.reject(this.opts.signal.reason);
     const id = this.nextId++;
@@ -1767,6 +1798,7 @@ export class AcpClient extends EventEmitter {
         onResolve,
         method,
         isPrompt: method === "session/prompt",
+        promptOwner: method === "session/prompt" ? this.replaceablePrompt : undefined,
         startedAt: now,
         lastActivityAt: now,
       };
@@ -1776,7 +1808,6 @@ export class AcpClient extends EventEmitter {
         reject(new Error(`Grok process is not running (${method})`));
         return;
       }
-      onDispatched?.();
       // Tracked on the pending entry so the response/exit paths can clear it.
       // session/prompt uses idle+absolute policy (#117); other methods keep a
       // fixed cap. A live timer must not outlive the request.
@@ -1805,6 +1836,12 @@ export class AcpClient extends EventEmitter {
       };
       entry.armTimer = arm;
       arm();
+      // Retire only this local wait. There is no wire cancellation or retry.
+      onDispatched?.(() => {
+        if (!this.pending.delete(id)) return;
+        clearTimeout(entry.timer);
+        reject(new Error("Turn ended before confirmation"));
+      });
     });
   }
 
@@ -1889,7 +1926,8 @@ export class AcpClient extends EventEmitter {
 
   private replaceablePrompt?: {
     latest?: Promise<any>;
-    receipts?: Set<{ text: string; accept: () => void }>;
+    wake?: () => void;
+    receipts?: Set<{ text: string; promptText: string; accept: () => void }>;
   };
 
   private handleSessionUpdate(u: any, meta?: any, sessionId?: string): void {
@@ -1915,7 +1953,7 @@ export class AcpClient extends EventEmitter {
       const receipts = this.replaceablePrompt.receipts;
       if (receipts && !this.loadingSessionId && sessionId === this.sessionId) {
         for (const receipt of receipts) {
-          if (receipt.text !== u.content?.text) continue;
+          if (receipt.text !== u.content?.text && receipt.promptText !== u.content?.text) continue;
           receipts.delete(receipt);
           receipt.accept();
           break;

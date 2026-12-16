@@ -100,6 +100,7 @@ export const HOST_CAPABILITIES = {
   // webview must not post `queueSend.chips` (a v2.0.4 host would ignore them
   // and silently drop the files). Field presence, not a version check.
   queueSendChips: true,
+  imageReceipts: true,
   removeRestoredChip: true,
   nextTurnEffort: true,
   // Read-only project file browse for AFK Pilot (phone/browser). Field presence
@@ -411,6 +412,8 @@ export type HostUiCapabilities = {
    * and would ignore extra `chips` / `queued` keys.
    */
   queueSendChips?: boolean;
+  /** Paste replies carry preview ids. A submission may require all requested chips. */
+  imageReceipts?: boolean;
   /** removeChip can release a private restore without affecting the shared draft. */
   removeRestoredChip?: boolean;
   /** A busy setEffort can be saved without touching the running prompt. */
@@ -764,7 +767,7 @@ export type HostMsg =
   | { type: "voiceSubmit"; text: string }
   | { type: "voiceTranscript"; text: string; send?: boolean }
   | { type: "voiceError" }
-  | { type: "chips"; chips: FileChip[] }
+  | { type: "chips"; chips: FileChip[]; attachmentWarning?: string; failedPreviewId?: string }
   | { type: "pasteTextSettled"; pasteId: string }
   | { type: "commandsUpdate"; commands: unknown[]; steeringOwner?: "muse" | "agy" }
   // Reply to the webview's `mentionQuery` (the composer's `@` file popover):
@@ -1213,7 +1216,7 @@ export type HostMsg =
   // `items` stays string[] so an older webview still renders text. `queued` is
   // additive: same contributions plus per-item chips. A client that never sees
   // it keeps today's text-only block.
-  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; paused?: true; refusedClearId?: string }
+  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; paused?: true; pendingCorrections?: number; turnElapsedMs?: number; refusedClearId?: string }
   | { type: "agentMessageInbox"; cards: AgentMessageCard[] }
   // A remote queued prompt is ready to run. The browser echoes this as an
   // ordinary send carrying the same host-issued id, so relay quota/rate metering
@@ -1260,7 +1263,7 @@ export type WebviewMsg =
   | { type: "ready"; tabToken?: string; projectImport?: true }
   // Browser-owned remote preferences reported for session_start telemetry.
   | { type: "remotePreferences"; fontScale: number; readRepliesAloud: boolean; summarizeRepliesAloud?: boolean; usesTouch: boolean }
-  | { type: "send"; text: string; chips?: FileChip[]; bare?: boolean; queuedSendId?: string; submissionId?: string }
+  | { type: "send"; text: string; chips?: FileChip[]; requireChips?: true; bare?: boolean; queuedSendId?: string; submissionId?: string }
   // `cwd` names the project to start in, for a client that can SEE which project
   // it is asking for — the VS Code rail's per-project "+". Optional and additive:
   // omitted, the host starts in its own scope exactly as before. The host
@@ -1699,7 +1702,7 @@ export type WebviewMsg =
   // `chips` is additive (capabilities.queueSendChips). `text` stays required so
   // an image-only queue is `{ text: "", chips }` — a v2.0.4 host still accepts
   // the type and no-ops on empty text rather than dropping an unknown message.
-  | { type: "queueSend"; text: string; chips?: FileChip[]; undoRemovalId?: string }
+  | { type: "queueSend"; text: string; chips?: FileChip[]; requireChips?: true; undoRemovalId?: string }
   // Old webviews: `index: 0` is the pending block (every host entry). Chip-aware
   // clients use `clearQueuedSends` for that block; a live host therefore treats
   // this message as the pre-split meaning.
@@ -1713,7 +1716,7 @@ export type WebviewMsg =
   // the whole item without losing it. `chips` is additive (same as queueSend).
   // `fromQueue` claims the displayed block by joined text and ordered chip
   // ids. Only the host consumes it. Direct composer sends omit the flag.
-  | { type: "steerSend"; text: string; chips?: FileChip[]; fromQueue?: boolean }
+  | { type: "steerSend"; text: string; chips?: FileChip[]; requireChips?: true; fromQueue?: boolean }
   /**
    * Rate the agent turn that just finished in this process. `rating` 0 clears.
    * No bubble index: the host does not reconstruct CLI `turn_number`.

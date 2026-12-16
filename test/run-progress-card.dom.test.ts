@@ -30,9 +30,23 @@ const agent = (h: Harness) => pin(h).querySelector(".workflow-agent")!;
 const activity = (h: Harness) => agent(h).querySelector(".workflow-agent-activity")!.textContent;
 const expand = (h: Harness) => click(h.window, pin(h).querySelector(".workflow-pin-toggle")!);
 const hidden = (el: Element | null) => !!el?.hasAttribute("hidden");
-const outputRuns = JSON.parse(readFileSync(new URL("fixtures/workflow-output.json", import.meta.url), "utf8")).runs;
+const outputRuns: typeof import("./fixtures/workflow-output.json")["runs"] =
+  JSON.parse(readFileSync(new URL("fixtures/workflow-output.json", import.meta.url), "utf8")).runs;
 
 describe("workflow output", () => {
+  it("uses the live workflow clock alone and removes its pin on exit", () => {
+    const h = boot();
+    dispatch(h.window, { type:"userMessage", text:"Inspect", chips:[] });
+    dispatch(h.window, { type:"agentStart" });
+    dispatch(h.window, { type:"messageChunk", text:"Working on it" });
+    send(h);
+    expect(pin(h).querySelector(".run-progress-elapsed")!.textContent).toBe("12:08");
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")).toBeNull();
+    dispatch(h.window, { type:"exit", code:1 });
+    expect(pin(h)).toBeNull();
+    expect(card(h)).not.toBeNull();
+  });
+
   it.each(['42', 'true', '["machine"]', '{"status":"ok","path":"scratch/a.md"}',
     '{"one":"alpha","summary":"done","two":"beta"}', '{"html":"<script>bad()</script>","fence":"```"}'])
     ("renders a JSON result as fenced code: %s", result_summary => {
