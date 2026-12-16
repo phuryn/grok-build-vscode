@@ -22701,15 +22701,14 @@ ${fullText}`
     return id ? remoteSendWaits().find(pending => pending.submissionId === id) : undefined;
   }
 
-  const unconfirmedQueueSends = new Map();
+  const unconfirmedQueueSends = new Set();
   function confirmQueueSubmit(id, delivered, quiet = false) {
     const pending = findRemoteSend(id);
-    if (pending?.kind === "queueSubmit" && pending.sessionId === state.activeSessionId) {
+    if (pending?.kind === "queueSubmit") {
       if (delivered && !quiet) pending.op.success = "Message sent.";
       finishRemoteSendWait(pending, !quiet);
     }
-    if (unconfirmedQueueSends.has(id) && unconfirmedQueueSends.get(id) === state.activeSessionId) {
-      unconfirmedQueueSends.delete(id);
+    if (unconfirmedQueueSends.delete(id)) {
       if (!quiet) hostWait.showReturnedSend(delivered
         ? "The conversation shows that the message was sent."
         : "The queue shows that the message was received.");
@@ -22771,7 +22770,7 @@ ${fullText}`
   function recoverRemoteSend(pending, uncertain, defer = false, carryOnBind = false) {
     finishRemoteSendWait(pending);
     if (uncertain && pending.kind === "queueSubmit") {
-      unconfirmedQueueSends.set(pending.submissionId, pending.sessionId);
+      unconfirmedQueueSends.add(pending.submissionId);
       if (unconfirmedQueueSends.size > 32) unconfirmedQueueSends.delete(unconfirmedQueueSends.keys().next().value);
     }
     if (pending.kind === "send") unpaintRemoteSend(pending.submissionId, pending.composerId === composerSessionId);
@@ -27122,11 +27121,9 @@ ${fullText}`
           }
         break;
       case "error":
-        if (msg.sessionId) {
-          const opening = state.railTransition;
-          const displayedId = window.__grokRestoringSessionId?.() ||
-            (opening ? opening.sessionId : state.contextSelectionSessionId || state.activeSessionId);
-          if (msg.sessionId !== displayedId) break;
+        {
+          const openingId = window.__grokRestoringSessionId?.() || state.railTransition?.sessionId;
+          if (msg.sessionId && openingId && msg.sessionId !== openingId) break;
         }
         if (IS_REMOTE) recoverRemoteSendError(msg);
         if (state.modelCatalogPending) setModelCatalogPending(false);

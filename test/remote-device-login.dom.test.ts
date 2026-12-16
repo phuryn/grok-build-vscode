@@ -57,13 +57,15 @@ describe("a phone with nothing connected", () => {
     expect(h.doc.querySelector("#messages")!.textContent).toContain("Working in Muse");
   });
 
-  it("keeps an error from a previous conversation out of the visible transcript", () => {
+  it("keeps an error for a different conversation out of a phone restore", () => {
     const h = boot({ remote: true });
+    let restoring = "muse-chat";
+    Object.assign(h.window, { __grokRestoringSessionId: () => restoring });
     const error = { type: "error", sessionId: "agy-chat", text: "Antigravity could not start." };
     dispatch(h.window, { type: "session", sessionId: "muse-chat", provider: "muse", models: [] });
     dispatch(h.window, error);
     expect(h.doc.querySelector(".msg.error")).toBeNull();
-    dispatch(h.window, { type: "session", sessionId: "agy-chat", provider: "agy", models: [] });
+    restoring = "agy-chat";
     dispatch(h.window, error);
     expect(h.doc.querySelector(".msg.error")?.textContent).toContain(error.text);
   });

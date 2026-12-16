@@ -3204,6 +3204,35 @@ describe("a click the host is opening", () => {
   });
 });
 
+describe("desk conversation open failures", () => {
+  it.each(["startup reopen", "Projects rail", "editor tab", "split pane", "Antigravity retry"])(
+    "shows the scoped error after a %s", surface => {
+      const { doc, window } = bootWebview({ vscode: surface !== "split pane", beforeScripts(win) {
+        if (surface === "editor tab" || surface === "split pane") win.document.body.dataset.editorChat = "true";
+        if (surface === "split pane") Object.assign(win, { grokDesktopShell: true });
+      } });
+      try {
+        if (surface !== "startup reopen") {
+          dispatch(window, { type: "session", sessionId: "previous", models: [] });
+          dispatch(window, { ...sessionsFrame([]), activeId: "previous" });
+        }
+        if (surface === "startup reopen" || surface === "Projects rail") {
+          dispatch(window, { type: "sessionOpening", sessionId: "requested" });
+        }
+        dispatch(window, { type: "clearMessages" });
+        if (surface === "editor tab" || surface === "Antigravity retry") {
+          dispatch(window, { type: "sessionName", sessionId: "requested", name: "Requested" });
+        }
+        const text = "Could not open the requested conversation.";
+        dispatch(window, { type: "error", sessionId: "requested", text });
+        expect(doc.querySelector(".msg.error")?.textContent).toContain(text);
+      } finally {
+        window.close();
+      }
+    },
+  );
+});
+
 // Recent uses the host?s authorized rows, including folders outside Projects.
 describe("Recent from the host", () => {
   afterEach(() => { vi.useRealTimers(); });

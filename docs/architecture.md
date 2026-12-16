@@ -209,8 +209,9 @@ the superseded card, here pointing at the new chat, and disables rewind, edit an
 fork. The host's send path refuses a send into it and hands the text back, so an
 older client cannot write there either.
 Restoring an editor conversation keeps that conversation's identity and loads
-the read-only preview without starting its agent. A start error that names a
-conversation belongs to the view opening or displaying that conversation.
+the read-only preview without starting its agent. The renderer suppresses a
+conversation-scoped start error only while opening or restoring a different
+conversation.
 Picking another agent's row asks in a dialog before it opens the new chat.
 `provider-continuation.ts` saves the available native post-compaction record or the
 rendered buffer in global storage. The ACP prompt prepends a private text block

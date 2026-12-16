@@ -61,6 +61,33 @@ it.each([false, true])("settles a replayed correction without the queue frame (l
   expect(p.view.posted.filter(msg => msg.type === "queueSubmit")).toHaveLength(1);
 });
 
+it.each([
+  ["agy", { type: "steerPreview", correctionId: "correction-1" }],
+  ["claude", { type: "userMessage", steer: true }],
+])("confirms a replayed %s correction before the active conversation is rebound", (provider, receipt) => {
+  const p = phone(true, provider);
+  p.post({ type: "steerByDefault", value: true });
+  const timers = vi.spyOn(p.view.window, "setTimeout");
+  const correction = p.submit("Keep the timeout at four seconds.");
+  expect(correction).toMatchObject({ type: "queueSubmit", sessionId: "current", steerNow: true });
+  const timer = timers.mock.calls.findIndex(([, delay]) => delay === 60000);
+  expect(timer).toBeGreaterThanOrEqual(0);
+  const clearTimer = vi.spyOn(p.view.window, "clearTimeout");
+  p.post({ type: "sessions", activeId: null, entries: [], offset: 0, total: 0, query: "" });
+  p.post({ type: "clearMessages" });
+  p.post({ type: "session", sessionId: "current", provider, models: [] });
+  p.post({ type: "historyReplay", active: true });
+  p.post({ type: "historyBatch", messages: [{ ...receipt, text: correction.text, chips: [],
+    contributionIds: [correction.submissionId] }] });
+  p.post({ type: "historyReplay", active: false });
+  expect(p.view.doc.querySelector("#messages")?.textContent).toContain(correction.text);
+  const cancelled = clearTimer.mock.calls.some(([id]) => id === timers.mock.results[timer].value);
+  if (!cancelled) (timers.mock.calls[timer][0] as () => void)();
+  p.post({ type: "sessionName", sessionId: "current", name: "Current", cwd: "/demo" });
+  expect.soft(cancelled).toBe(true);
+  expect(p.input.value).toBe("");
+});
+
 it.each([true, false])("keeps the new chat draft and blocks queue actions until the tab binds (queueSubmit %s)", upgraded => {
   const p = phone(upgraded);
   p.post({ type: "queuedSends", queueId: "revision", items: ["previous"],
