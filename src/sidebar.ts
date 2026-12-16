@@ -857,6 +857,17 @@ type ProjectsRailMessage = WebviewMsg
  *  is gone and the attachment must be dropped — never redirected. */
 type AttachmentOwner = () => Session | undefined;
 
+/** Snapshot only the writes already started by this composer. A multi-file
+ * picker may have published some of their ids before the user pressed Send. */
+async function stagedSelection(waiting: Promise<FileChip[]>[], prior: FileChip[]): Promise<FileChip[] | undefined> {
+  const chips = new Map(prior.map(chip => [chip.id, chip]));
+  for (const result of await Promise.allSettled(waiting)) {
+    if (result.status === "rejected" || !result.value.length) return;
+    for (const chip of result.value) chips.set(chip.id, chip);
+  }
+  return [...chips.values()];
+}
+
 interface RemoteBrowserPreferences {
   fontScale: number;
   readRepliesAloud: boolean;
@@ -15839,18 +15850,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     };
     if ((msg.type === "send" && !msg.bare && !msg.queuedSendId) ||
         (msg.type === "queueSend" && !msg.undoRemovalId) || (msg.type === "steerSend" && !msg.fromQueue)) {
-      const waiting = session.staging?.get(composer)?.slice();
+      const waiting = session.staging?.get(composer);
       if (waiting?.length) {
         const turn = session.turnToken;
         const prior = msg.chips ?? this.composerChipsForSend(session);
-        const results = await Promise.allSettled(waiting);
-        if (!attachmentOwner() || results.some(r => r.status === "rejected" || !r.value.length)
+        const chips = await stagedSelection(waiting, prior);
+        if (!attachmentOwner() || !chips
             || turn?.stopRequested || (msg.type === "steerSend" && session.turnToken !== turn)) {
-          if (!session.deleted && session.activeSessionId === ownerId)
-            this.restoreComposerFor(session, requester, msg.text, undefined, false, tab);
+          // A new conversation can acquire its first id during the write.
+          // Shared chips are still live. Return private ones, or [] to settle an image-only send.
+          if (!session.deleted && (ownerId ? session.activeSessionId === ownerId : session.gen === ownerGeneration)) {
+            this.restoreComposerFor(session, requester, msg.text, chipsForQueueSend(session.restoredChips, prior), false, tab);
+          }
           return;
         }
-        msg = { ...msg, chips: [...prior, ...results.flatMap(r => r.status === "fulfilled" ? r.value : [])] };
+        msg = { ...msg, chips };
       }
       // Legacy clients may repeat removed ids. Only an explicit request
       // requires the full selection still to be present at admission.
@@ -16058,7 +16072,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (this.supportsManagedWorktrees()
           && (origin === "local" || (requester && remoteBound
             && allowRemoteWorktreeAction(msg, this.canCreateRemoteWorktree())))) {
-          await this.onDesktopWorktree(msg, session, tab, requester);
+          await this.onDesktopWorktree(msg, session, composer, tab, requester);
         }
         break;
       case "newSession": {
@@ -23804,7 +23818,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async onDesktopWorktree(
-    msg: DesktopWorktreeAction, session: Session, tab?: EditorChatTab, requester?: RemoteRequester,
+    msg: DesktopWorktreeAction, session: Session, composer: object | string, tab?: EditorChatTab, requester?: RemoteRequester,
   ): Promise<void> {
     const id = msg.sessionId;
     const remoteOwner = () => {
@@ -23892,7 +23906,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     let started = false;
     let failure: unknown;
     try {
+      let requested = sending ? msg.chips : undefined;
       if (sending) {
+        const waiting = session.staging.get(composer);
+        if (waiting?.length) {
+          requested = await stagedSelection(waiting, requested ?? this.composerChipsForSend(session));
+          if (!canStart()) return;
+          if (!requested) throw new Error(this.l10n("Check your attachments before sending."));
+        }
         if (this.chatSetupInFlight) await this.chatSetupInFlight;
         if (!this.managedWorktreePreferences().enabled) {
           throw new Error(this.l10n("Worktrees are unavailable for this conversation right now."));
@@ -23904,7 +23925,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       await Promise.allSettled([...this.pendingAttach, ...(this.editorPendingAttach?.get(session) ?? [])]);
       if (!canStart()) return;
-      const chips = sending ? this.composerChipsForSend(session, msg.chips) : [];
+      const chips = sending ? this.composerChipsForSend(session, requested) : [];
+      if (requested && chips.length !== requested.length) {
+        throw new Error(this.l10n("Check your attachments before sending."));
+      }
       const mode = sending && session.client ? this.displayMode(session) : undefined;
       const modelId = session.client?.currentModelId;
       const { provider, deepseekHarness } = session;
@@ -24718,6 +24742,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  the mode picker on reconnect. */
   private static readonly TRANSIENT_TYPES = new Set([
     "startupStatus",
+    "chips", // The live selection comes from sessionUiSnapshot. Warnings are one-shot.
     "steeringState",
     "agentMessageInbox",
     // A start's guess at its model; the `session` frame that follows is the record.

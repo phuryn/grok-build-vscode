@@ -1,4 +1,4 @@
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,93 @@ it("hands back an unreadable image-only send before the agent starts", async () 
   expect(h.client.prompt).not.toHaveBeenCalled();
   expect(h.remote).toContainEqual(expect.objectContaining({type:"restoreComposer", text:"", chips:[]}));
   expect(h.session.chips).toEqual([chip]);
+});
+
+describe("attachment admission", () => {
+  it("replays live chips without repeating an old warning on desk or phone", () => {
+    const { sidebar, session, local, remote } = effortHost();
+    sidebar.usableProviders = () => [session.provider];
+    sidebar.localPreviewChips = () => session.chips;
+    sidebar.emit(session, { type: "chips", chips: [], attachmentWarning: "Try again" });
+    for (const frames of [local, remote]) {
+      expect(frames).toContainEqual(expect.objectContaining({ attachmentWarning: "Try again" }));
+      frames.length = 0;
+    }
+    session.chips = [makeImageChip(join(storage, "new.png"), 1, "image/png")];
+    sidebar.rehydrateWebviewFromFocused();
+    sidebar.sendRemoteHistorySnapshot(session);
+    for (const frames of [local, remote]) {
+      expect(frames.filter(m => m.type === "chips")).toEqual([
+        expect.objectContaining({ chips: [expect.objectContaining({ id: session.chips[0].id })] }),
+      ]);
+    }
+  });
+
+  it.each(["send", "queueSend", "steerSend"])("includes each photo once during a multi-select on %s", async type => {
+    const { sidebar, session, client, local, blocksReceived } = effortHost(undefined, type !== "send");
+    sidebar.context = { globalStorageUri: { fsPath: storage } };
+    sidebar.revealAndFocusComposer = vi.fn();
+    sidebar.host.showOpenDialog = async () => ["red", "blue"].map(c => join(__dirname, "fixtures", `portrait-${c}.jpg`));
+    sidebar.localPreviewChips = () => session.chips.slice();
+    Object.assign(client, {
+      steering: { supported: true, acceptsContent: true },
+      request: async (_method: string, params: any, _resolve: unknown, _timeout: unknown, write: () => void) => {
+        write();
+        blocksReceived.push(...params.prompt);
+        return { outcome: "injected" };
+      },
+    });
+    const importImage = sidebar.importImageFromDisk.bind(sidebar);
+    let resume!: () => void;
+    sidebar.importImageFromDisk = async (path: string, owner: unknown) => {
+      if (path.endsWith("blue.jpg")) await new Promise<void>(resolve => { resume = resolve; });
+      return importImage(path, owner);
+    };
+    const picking = sidebar.onMessage({ type: "pickFile" }, "local");
+    await vi.waitFor(() => expect(resume).toBeDefined());
+    const first = local.find(m => m.type === "chips");
+    expect(first?.chips).toHaveLength(1);
+    const sending = sidebar.onMessage({ type, text: "Compare", chips: first!.chips, requireChips: true }, "local");
+    resume();
+    await Promise.all([picking, sending]);
+    const images = type === "queueSend"
+      ? session.queuedSends.flatMap(q => q.chips.map(c => readFileSync(c.path).toString("base64")))
+      : blocksReceived.filter(b => b.type === "image").map(b => b.data);
+    expect(images).toEqual(pair);
+    expect(session.chips).toEqual([]);
+    expect(local.some(m => m.type === "restoreComposer")).toBe(false);
+  });
+
+  it.each(["", "keep this text"])("returns a failed send with a pending disk read (%s)", async text => {
+    const { sidebar, session, local, client } = effortHost(undefined, false);
+    if (text) {
+      session.hasHistory = false;
+      session.activeSessionId = undefined;
+    }
+    const chip = makeImageChip(join(__dirname, "fixtures", "portrait-blue.jpg"), 1, "image/jpeg");
+    session.chips = [chip];
+    const missing = sidebar.onMessage({ type: "dropFile", path: join(storage, "missing.jpg"), shift: false }, "local");
+    const sending = sidebar.onMessage({ type: "send", text, chips: [chip], requireChips: true }, "local");
+    session.activeSessionId = client.sessionId;
+    await Promise.all([missing, sending]);
+    expect(local.filter(m => m.type === "restoreComposer")).toEqual([
+      { type: "restoreComposer", text, chips: [], sessionId: client.sessionId },
+    ]);
+    expect(session.chips).toEqual([chip]);
+    expect(client.prompt).not.toHaveBeenCalled();
+  });
+
+  it("never pastes a failed draft into a replacement conversation", async () => {
+    const { sidebar, session, local, client } = effortHost(undefined, false);
+    session.activeSessionId = undefined;
+    const missing = sidebar.onMessage({ type: "dropFile", path: join(storage, "missing.jpg"), shift: false }, "local");
+    const sending = sidebar.onMessage({ type: "send", text: "private draft" }, "local");
+    session.gen++;
+    session.activeSessionId = "different";
+    await Promise.all([missing, sending]);
+    expect(local.some(m => m.type === "restoreComposer")).toBe(false);
+    expect(client.prompt).not.toHaveBeenCalled();
+  });
 });
 
 it("reserves the image number through a delayed refusal", async () => {

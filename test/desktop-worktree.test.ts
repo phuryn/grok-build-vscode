@@ -7,6 +7,7 @@ import { INTERNAL_PROVIDERS } from "../src/acp-backend";
 import { GrokSidebar } from "../src/sidebar";
 import { ManagedWorktrees } from "../src/managed-worktrees";
 import { Session } from "../src/session";
+import { makeImageChip } from "../src/chips";
 import { pathsEqual } from "../src/worktree";
 import { saveWorktreeTranscript } from "../src/provider-continuation";
 import type { HostMsg, WebviewMsg } from "../src/protocol";
@@ -374,6 +375,38 @@ describe("desktop managed worktree routing", () => {
     sidebar.view = { webview };
     sidebar.isAuthorizedCwd = (candidate: string) => pathsEqual(candidate, cwd);
     expect(sidebar.desktopFilePanelScope(webview).root).toBe(cwd);
+  });
+
+  it.each(["ready", "failed", "cancelled"])("attachment admission for a first worktree prompt (%s)", async outcome => {
+    const { sidebar, source, messages } = await desktop();
+    const photo = makeImageChip(path.join(__dirname, "fixtures", "portrait-blue.jpg"), 1, "image/jpeg");
+    let finish!: () => void;
+    sidebar.addDroppedFile = async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      if (outcome !== "failed") source.chips.push(photo);
+    };
+    const attaching = sidebar.onAdmittedMessage({ type: "dropFile", path: photo.path, shift: false }, "local");
+    const sending = sidebar.onAdmittedMessage({
+      type: "desktopWorktree", action: "send", sessionId: "source", text: "Describe this",
+    }, "local");
+    // Let all other startup checks finish while the disk read is still pending.
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (outcome === "cancelled") {
+      await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "cancel", sessionId: "source" }, "local");
+    }
+    finish();
+    await Promise.all([attaching, sending]);
+    if (outcome === "ready") {
+      expect(sidebar.handleSend).toHaveBeenCalledOnce();
+      expect(sidebar.handleSend.mock.calls[0][7]).toEqual([photo]);
+      expect(messages.at(-1)).toMatchObject({ state: "done", sent: true });
+    } else {
+      expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
+      expect(sidebar.handleSend).not.toHaveBeenCalled();
+      expect(sidebar.focused).toBe(source);
+      expect(messages.at(-1)).toMatchObject({ state: outcome === "failed" ? "failed" : "done" });
+      expect(messages.at(-1)).not.toHaveProperty("sent");
+    }
   });
 
   it("remembers a project choice and refuses a remote or a stale composer request", async () => {
