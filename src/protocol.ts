@@ -926,7 +926,9 @@ export type HostMsg =
   /** `steer` marks a mid-turn interjection (#52). It paints a user bubble but is
    *  NOT a prompt and gets no rewind point, so the bubble must not consume a
    *  rewind index — see refreshUserRewindButtons. */
-  | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string }
+  | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string;
+      correctionId?: string; steerUncertain?: true }
+  | ({ type: "steerPreview"; correctionId: string } & ({ text: string; chips: FileChip[]; remove?: never } | { remove: true }))
   | { type: "agentStart" }
   | { type: "thoughtChunk"; text: string }
   | { type: "messageChunk"; text: string; messageId?: string; forkPoint?: string }
@@ -1797,7 +1799,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   contextWindowSelection: true, initialized: true, cliUpdating: true, startupStatus: true, session: true, sessionTarget: true, sessionName: true, sessionGoal: true, composerDraftSession: true, modelChanged: true,
   modeChanged: true, openModePopover: true, voiceState: true, voiceConfigured: true,
   voicePartial: true, voiceSubmit: true, voiceTranscript: true, voiceError: true,
-  chips: true, pasteTextSettled: true, commandsUpdate: true, mentionResults: true, projectDirListing: true, projectFileContent: true, projectFileWriteResult: true, gitStatusResult: true, gitFileDiffResult: true, turnFileDiffResult: true, turnDiffBaseline: true, gitRunResult: true, userMessage: true, agentStart: true,
+  chips: true, pasteTextSettled: true, commandsUpdate: true, mentionResults: true, projectDirListing: true, projectFileContent: true, projectFileWriteResult: true, gitStatusResult: true, gitFileDiffResult: true, turnFileDiffResult: true, turnDiffBaseline: true, gitRunResult: true, userMessage: true, steerPreview: true, agentStart: true,
   providerConfigContent: true, providerConfigWriteResult: true,
   thoughtChunk: true, messageChunk: true, forkPointsCleared: true, media: true, userMessageChunk: true,
   historyReplay: true, historyBatch: true, permissionHistoryQueue: true, planHistoryQueue: true,

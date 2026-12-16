@@ -1153,6 +1153,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   turnDiffBaseline: "mirror",
   gitRunResult: "mirror",
   userMessage: "mirror",
+  steerPreview: "mirror",
   agentStart: "mirror",
   thoughtChunk: "mirror",
   messageChunk: "mirror",
@@ -1402,6 +1403,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   turnDiffBaseline: "scope",
   gitRunResult: "message-cwd",
   userMessage: "scope",
+  steerPreview: "scope",
   agentStart: "scope",
   thoughtChunk: "scope",
   messageChunk: "scope",
@@ -1802,6 +1804,9 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
       ...msg,
       ...(msg.chips ? { chips: msg.chips.map((chip) => inlineChipPreviewForRemote(chip, deps)) } : {}),
     };
+  }
+  if (msg.type === "steerPreview" && !msg.remove) {
+    return { ...msg, chips: msg.chips.map((chip) => inlineChipPreviewForRemote(chip, deps)) };
   }
   if (msg.type === "queuedSends" && msg.queued) {
     return {

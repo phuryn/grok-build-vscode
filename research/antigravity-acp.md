@@ -41,6 +41,12 @@ On 2026-12-11, agy 1.5.29 on Windows offered `default`, `accept-edits`, `auto`, 
 
 The 1.5.8 command list included `goal`, `compact`, `schedule`, `browser`, `plan`, `grill-me`, `teamwork`, `learn`, `boost`, `agy-customizations`, `antigravity-guide`, `run-workflow` and `swarm`. ACP treats `/usage` as prompt text.
 
+## Steering and Stop
+
+The host uses the preceding prompt's `end_turn` to place a correction while Antigravity is still working. Consecutive corrections follow the prompt RPC order. A successful response settles its correction. A refusal or Stop before the handoff returns the draft. Stop after the handoff leaves the correction in place and adds a note about delivery. **Use in composer** adds the text to any draft already there. Attachments stay on the original bubble.
+
+On 1.5.32 with Gemini 4 Neon, Stop could discard a correction after the preceding prompt had handed off. Output after that handoff was ambiguous too. A saved correction could exist before the first new output, and a chunk from the previous answer could arrive before the correction was saved. The host therefore treats a handoff as the place to show the correction. Reading the history in place can replay old updates onto the active connection even after a local timeout.
+
 ## Usage meter
 
 `AgyUsageMeter` runs the default profile's `agy -p /usage` as a bounded subprocess, starting at the measured CLI version 1.5.8. The meter disables CLI self-update for this invocation. It reads the CLI's own Google sign-in and displays only for Google chats in that same profile. Key and older-profile chats omit quota windows. The measured output was four tab-separated percentage and UTC reset rows, for the Gemini and Claude/GPT weekly and five-hour windows. The CLI exited zero and created no conversation. Key usage is tracked in AI Studio and print mode exits 2 for that sign-in. Failed, empty or malformed output produces no quota windows. In-flight reads are shared and the normal usage cache is per session and memory-only. It does not read or hash credential files. AFK sign-in changes invalidate the cached readings.

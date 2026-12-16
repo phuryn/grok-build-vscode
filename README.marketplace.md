@@ -219,6 +219,8 @@ Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code
 
 <img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/queue_steer.webp" width="440" alt="A Grok turn with a subagent still running and a queued message offering Steer">
 
+An Antigravity correction appears in the conversation at the handoff. If you stop before delivery is confirmed, the bubble stays with a note. **Use in composer** adds the correction text to your draft.
+
 </details>
 
 <details>

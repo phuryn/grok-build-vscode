@@ -143,6 +143,8 @@ export interface SessionTurnToken {
   queueOrder?: Map<QueuedSendEntry, number>;
   corrections?: Set<{
     chips: FileChip[];
+    handedOff?: boolean;
+    restore?: () => void;
     close: () => void;
   }>;
 }
@@ -913,7 +915,10 @@ export function sessionUiSnapshot(
 
 export function sessionQueueSnapshot(session: Session, includeIds = false): Extract<HostMsg, { type: "queuedSends" }> {
   const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused, includeIds);
-  const pending = session.turnToken?.corrections?.size;
+  let pending = 0;
+  for (const correction of session.turnToken?.corrections ?? []) {
+    if (!correction.handedOff && !correction.restore) pending++;
+  }
   return pending ? { ...snapshot, pendingCorrections: pending } : snapshot;
 }
 

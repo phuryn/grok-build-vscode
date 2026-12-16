@@ -11,7 +11,7 @@ import type { HostMsg } from "../src/protocol";
 import { REMOTE_HISTORY_BYTE_LIMIT } from "../src/remote-policy";
 import { beginTurn, Session, sessionSteeringStateMessage } from "../src/session";
 import { replayHost } from "./sidebar-replay-harness";
-import { bootWebview, dispatch, openAppSettings, press, type Harness } from "./webview-harness";
+import { bootWebview, click, dispatch, openAppSettings, press, type Harness } from "./webview-harness";
 
 // Use the real backend capability rules, sidebar snapshots and chat.js. Supply
 // the initialize result without launching a CLI, and deliver frames in memory.
@@ -58,6 +58,34 @@ function openView(remote: boolean) {
 function play(view: Harness, frames: HostMsg[]) {
   for (const frame of frames) dispatch(view.window, frame);
 }
+
+it.each([false, true])("keeps an uncertain Antigravity correction in place and offers a composer-only action (remote=%s)", async remote => {
+  const view = openView(remote);
+  const session = conversation("agy", 1);
+  const preview = { type: "steerPreview", correctionId: "correction-1", text: "Leave the timeout alone." } as unknown as HostMsg;
+  const final = { ...preview, type: "userMessage", steer: true, steerUncertain: true } as HostMsg;
+  play(view, session.buffer);
+  play(view, [{ type: "agentStart" }, preview, { type: "messageChunk", text: "I will keep the timeout." }]);
+  await vi.waitFor(() => expect(Array.from(view.doc.querySelectorAll("#messages .msg .body")).map(el => el.textContent?.trim()))
+    .toEqual(["prompt 1", "Leave the timeout alone.", "I will keep the timeout."]));
+  expect(view.doc.querySelector(".steer-uncertain-note")).toBeNull();
+  play(view, [final, { type: "agentEnd", stopped: true }]);
+  expect(view.doc.querySelectorAll('[data-correction-id="correction-1"]')).toHaveLength(1);
+  expect(view.doc.querySelector(".steer-uncertain-note")?.textContent).toBe("Gemini may not have seen this correction.");
+  const input = view.doc.getElementById("input") as HTMLTextAreaElement;
+  input.value = "Existing draft";
+  view.posted.length = 0;
+  click(view.window, view.doc.querySelector(".steer-use-draft")!);
+  expect(input.value).toBe("Existing draft\n\nLeave the timeout alone.");
+  expect(view.posted.some(frame => ["send", "steerSend", "queueSubmit"].includes(frame.type))).toBe(false);
+
+  const reconnected = openView(remote);
+  session.buffer.push({ type: "agentStart" }, final, { type: "messageChunk", text: "I will keep the timeout." }, { type: "agentEnd", stopped: true });
+  const { sidebar } = replayHost(session);
+  play(reconnected, remote ? sidebar.buildRemoteSnapshot("viewer") : session.buffer);
+  expect(reconnected.doc.querySelectorAll('[data-correction-id="correction-1"]')).toHaveLength(1);
+  expect(reconnected.doc.querySelector(".steer-uncertain-note")?.textContent).toContain("Gemini");
+});
 
 function batch(frames: HostMsg[]) {
   const history = frames.find(m => m.type === "historyBatch");

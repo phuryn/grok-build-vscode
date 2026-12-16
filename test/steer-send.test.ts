@@ -281,7 +281,7 @@ describe("steerSend carries attachments", () => {
     expect(sidebar.posted.map((m: HostMsg) => m.type)).not.toContain("userMessage");
   });
 
-  it("shows a replacement prompt once when the agent echoes it, before the next reply finishes", async () => {
+  it("ignores replacement echoes and shows the correction once on a successful reply", async () => {
     const sidebar = makeSidebar();
     const { session, client, request } = attachBackend(sidebar, new AgyBackend());
     const acp = client as any;
@@ -304,11 +304,11 @@ describe("steerSend carries attachments", () => {
     expect(echoes()).toEqual([]);
     chunk("s1", "keep this visible");
     chunk("s1", "keep this visible");
-    expect(echoes()).toEqual([{ type: "userMessage", text: "keep this visible", chips: [], steer: true }]);
-    expect(session.interjectionCount).toBe(1);
+    expect(echoes()).toEqual([]);
+    expect(session.interjectionCount).toBe(0);
     finish();
     await pending;
-    expect(echoes()).toHaveLength(1);
+    expect(echoes()).toEqual([{ type: "userMessage", text: "keep this visible", chips: [], steer: true }]);
     expect(session.interjectionCount).toBe(1);
   });
 
@@ -323,6 +323,88 @@ describe("steerSend carries attachments", () => {
     sidebar.postLocal = (msg: HostMsg) => sidebar.posted.push(msg);
     return sidebar.runPreparedPrompt(session, client, "first", [{ type: "text", text: "first" }], { origin: "local" });
   }
+
+  it.each(["normal", "refused", "early stop", "late stop", "two corrections", "refused first", "two refusals"])(
+    "settles Antigravity correction handoffs (%s)", async scenario => {
+      const sidebar = makeSidebar();
+      const { session, client } = attachBackend(sidebar, new AgyBackend());
+      sidebar.sendRemoteSession = vi.fn();
+      sidebar.emitEditorSession = vi.fn();
+      sidebar.mirrorToProjectsRail = vi.fn();
+      sidebar.emit = (s: Session, frame: HostMsg) => {
+        sidebar.posted.push(frame);
+        (GrokSidebar.prototype as any).emit.call(sidebar, s, frame);
+      };
+      const acp = client as any;
+      acp.steering = { supported: true, acceptsContent: true };
+      acp.request = (AcpClient.prototype as any).request;
+      const writes: any[] = [];
+      acp.writeLine = (frame: any) => { writes.push(frame); return true; };
+      client.on("messageChunk", (text: string) => sidebar.emit(session, { type: "messageChunk", text }));
+      const receive = (wire: object) => acp.onLine(JSON.stringify({ jsonrpc: "2.0", ...wire }));
+      const reply = (index: number, stopReason: string) => receive({ id: writes[index].id, result: { stopReason } });
+      const refuse = (index: number) => receive({ id: writes[index].id, error: { code: -32602, message: "invalid input" } });
+      const frames = (type: string) => sidebar.posted.filter((m: any) => m.type === type);
+      const main = runTurn(sidebar, session, client);
+      const corrections = [sidebar.steerSend("first correction", session)];
+      const two = scenario === "two corrections" || scenario === "refused first" || scenario === "two refusals";
+      if (scenario === "two corrections") corrections.push(sidebar.steerSend("first correction", session));
+      if (scenario === "refused first" || scenario === "two refusals") corrections.push(sidebar.steerSend("second correction", session));
+      await vi.waitFor(() => expect(writes).toHaveLength(two ? 3 : 2));
+      if (scenario === "refused first") {
+        refuse(1);
+        await corrections[0];
+      }
+      if (scenario === "two refusals") {
+        refuse(2);
+        await corrections[1];
+        expect(frames("restoreComposer")).toEqual([]);
+        refuse(1);
+        reply(0, "end_turn");
+      } else if (scenario === "early stop") {
+        session.turnToken!.stopRequested = true;
+        reply(0, "cancelled");
+        reply(1, "cancelled");
+      } else {
+        reply(0, "end_turn");
+        receive({ method: "session/update", params: { sessionId: "s1", update: {
+          sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Another chunk" },
+        } } });
+        if (scenario === "two corrections") reply(1, "end_turn");
+        if (scenario === "late stop" || two) session.turnToken!.stopRequested = true;
+        const latest = two ? 2 : 1;
+        if (scenario === "refused") refuse(latest);
+        else reply(latest, scenario === "normal" ? "end_turn" : "cancelled");
+      }
+      await Promise.all([main, ...corrections]);
+
+      const previews = frames("steerPreview").filter((m: any) => !m.remove);
+      if (scenario === "early stop" || scenario === "two refusals") expect(previews).toEqual([]);
+      else {
+        expect(previews.map((m: any) => m.text)).toEqual(scenario === "refused first" ? ["second correction"]
+          : scenario === "two corrections" ? ["first correction", "first correction"] : ["first correction"]);
+        expect(sidebar.posted.indexOf(previews[0])).toBeLessThan(sidebar.posted.indexOf(frames("messageChunk")[0]));
+        expect(new Set(previews.map((m: any) => m.correctionId)).size).toBe(previews.length);
+        expect(sidebar.posted.slice(sidebar.posted.indexOf(previews.at(-1)) + 1)
+          .find((m: any) => m.type === "queuedSends")?.pendingCorrections).toBeUndefined();
+      }
+      const restored = scenario === "early stop" || scenario === "refused" || scenario === "refused first" || scenario === "two refusals";
+      expect(frames("restoreComposer").map((m: any) => m.text)).toEqual(scenario === "two refusals" ? ["first correction", "second correction"]
+        : restored ? ["first correction"] : []);
+      const final = frames("userMessage").filter((m: any) => m.steer);
+      if (scenario === "early stop" || scenario === "refused" || scenario === "two refusals") expect(final).toEqual([]);
+      else {
+        expect(final.map((m: any) => !!m.steerUncertain)).toEqual(scenario === "normal" ? [false]
+          : scenario === "two corrections" ? [false, true] : [true]);
+        expect(final.map((m: any) => m.correctionId)).toEqual(previews.map((m: any) => m.correctionId));
+      }
+      if (scenario === "refused") expect(frames("steerPreview").at(-1)).toMatchObject({ remove: true });
+      expect(session.buffer.some(frame => frame.type === "steerPreview" || frame.type === "restoreComposer")).toBe(false);
+      if (final.length) expect(session.buffer.indexOf(final[0])).toBeLessThan(session.buffer.indexOf(frames("messageChunk")[0]));
+      if (!restored) expect(sidebar.reportRequester).not.toHaveBeenCalled();
+      expect(sidebar.handleSend).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["preparation", "retention", "before flush", "after flush", "unsupported", "accepted", "uncertain"])(
     "honors Stop while a steer is pending (%s)", async point => {
@@ -367,7 +449,7 @@ describe("steerSend carries attachments", () => {
     },
   );
 
-  it.each(["refused", "received", "cancelled"])("settles an Antigravity replacement once (%s)", async outcome => {
+  it.each(["refused", "refused after echo", "cancelled"])("settles an Antigravity replacement once (%s)", async outcome => {
     const sidebar = makeSidebar();
     const { session, request, client } = attachBackend(sidebar, new AgyBackend());
     const complete = vi.fn();
@@ -391,16 +473,17 @@ describe("steerSend carries attachments", () => {
       sessionUpdate: "user_message_chunk", content: { type: "text", text: "switch" },
     }, undefined, "s1");
     const frames = (type: HostMsg["type"]) => sidebar.posted.filter((m: HostMsg) => m.type === type);
-    expect(frames("userMessage").map((m: any) => m.text)).toEqual(outcome === "refused" ? ["first"] : ["first", "switch"]);
+    expect(frames("userMessage").map((m: any) => m.text)).toEqual(["first"]);
     settle();
     await Promise.all([steer, main]);
-    expect(complete).toHaveBeenCalledTimes(outcome === "received" ? 0 : 1);
-    expect(frames("agentError")).toHaveLength(outcome === "received" ? 1 : 0);
-    expect(frames("agentEnd")).toHaveLength(outcome === "received" ? 0 : 1);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(frames("agentError")).toHaveLength(0);
+    expect(frames("agentEnd")).toHaveLength(1);
     if (outcome === "cancelled") expect(frames("agentEnd")[0].stopped).toBe(true);
-    expect(frames("userMessage")).toHaveLength(outcome === "refused" ? 1 : 2);
-    expect(sidebar.reportRequester).toHaveBeenCalledTimes(outcome === "refused" ? 1 : 0);
-    expect(sidebar.handleSend.mock.calls.map(([text]: string[]) => text)).toEqual(outcome === "refused" ? ["switch"] : []);
+    expect(frames("userMessage")).toHaveLength(1);
+    expect(sidebar.reportRequester).toHaveBeenCalledTimes(outcome === "cancelled" ? 1 : 0);
+    expect(frames("restoreComposer").map((m: any) => m.text)).toEqual(["switch"]);
+    expect(sidebar.handleSend).not.toHaveBeenCalled();
     expect(sidebar.recoverAuthAndResend).not.toHaveBeenCalled();
     expect(session.queuedSends).toEqual([]);
     expect(request).toHaveBeenCalledTimes(2);
@@ -421,16 +504,6 @@ describe("steerSend carries attachments", () => {
     const b = sidebar.steerSend("two", session);
     const c = sidebar.steerSend("two", session);
     await vi.waitFor(() => expect(replies).toHaveLength(4));
-    const echo = (text: string) => (client as any).handleSessionUpdate({
-      sessionUpdate: "user_message_chunk", content: { type: "text", text },
-    }, undefined, "s1");
-    const messages = () => sidebar.posted.filter((m: any) => m.steer).map((m: any) => m.text);
-    echo("two");
-    // The second correction reached the provider first, while the first is still pending.
-    expect(messages()).toEqual(["two"]);
-    echo("one");
-    if (order !== "latest refused") echo("two");
-    expect(messages()).toEqual(order === "latest refused" ? ["two", "one"] : ["two", "one", "two"]);
     if (order === "older rejects") {
       replies[0].reject(new Error("timeout"));
       replies[1].reject(new Error("obsolete"));

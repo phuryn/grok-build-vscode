@@ -2660,6 +2660,9 @@ body.turn-busy .queued-steer:hover, .queued-resume:hover {
 .msg-actions:focus-visible { opacity: 1; }
 .msg-actions.has-rating,
 body.show-turn-duration .msg-actions:has(.msg-duration) { opacity: 1; }
+.msg-actions.steer-uncertain-actions { flex-wrap: wrap; opacity: 1; }
+.steer-uncertain-note { flex-basis: 100%; text-align: end; }
+.msg-action-btn.steer-use-draft { width: auto; padding-inline: var(--pad); font-size: inherit; }
 /* Touch has no hover, so this row's resting state is its PERMANENT state —
    the rename pencil has the same problem, and must exist without a gesture.
 

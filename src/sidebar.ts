@@ -7335,11 +7335,14 @@ Only continue if you trust this code.`,
     let retireReceipt: (() => void) | undefined;
     let acknowledged = false;
     let closed = false;
+    const replacement = session.provider === "agy";
+    let correctionId: string | undefined;
     const valid = () => current() && session.turnToken === steerTurn;
-    const op = {
+    const op: { chips: FileChip[]; handedOff?: boolean; restore?: () => void; close: () => void } = {
       chips: attached,
       close: () => {
         if (closed) return;
+        if (correctionId && valid()) acknowledge(true);
         closed = true;
         retireReceipt?.();
         client.off("exit", op.close);
@@ -7347,24 +7350,42 @@ Only continue if you trust this code.`,
           this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the conversation before sending again.");
         }
         if (!acknowledged && current()) {
+          if (replacement && (dispatched || steerTurn.stopRequested)) {
+            finish(retainForReview);
+            return;
+          }
           if (dispatched || steerTurn.stopRequested) retainForReview();
           else putBackOnQueue();
         }
         finish();
       },
     };
-    const finish = () => {
-      operations.delete(op);
+    const finish = (restore?: () => void) => {
+      if (restore) op.restore = restore;
+      else operations.delete(op);
+      for (const ready of operations) {
+        if (!ready.restore) break;
+        operations.delete(ready);
+        ready.restore();
+      }
       if (valid()) this.emitQueuedSends(session);
     };
-    const acknowledge = () => {
+    const acknowledge = (uncertain = false) => {
       if (closed || acknowledged || !valid()) return;
       acknowledged = true;
       client.off("exit", op.close);
       session.interjectionCount += 1;
       this.emit(session, { type: "userMessage", text: displayText, chips: attached, steer: true,
+        ...(correctionId ? { correctionId } : {}), ...(uncertain ? { steerUncertain: true } : {}),
         ...(entries ? { contributionIds: entries.flatMap(item => item.submissionId ? [item.submissionId] : []) } : {}) });
       finish();
+    };
+    const handoff = () => {
+      if (!valid() || closed || acknowledged || correctionId || steerTurn.stopRequested) return;
+      correctionId = randomUUID();
+      op.handedOff = true;
+      this.emit(session, { type: "steerPreview", correctionId, text: displayText, chips: attached });
+      this.emitQueuedSends(session);
     };
     operations.add(op);
     client.prependOnceListener("exit", op.close);
@@ -7478,10 +7499,10 @@ Only continue if you trust this code.`,
 
       let result: Awaited<ReturnType<AcpClient["interject"]>>;
       try {
-        const receipt = client.interject(rpcText, acknowledge, images.length ? content : undefined, retire => {
+        const receipt = client.interject(rpcText, () => acknowledge(), images.length ? content : undefined, retire => {
           dispatched = true;
           retireReceipt = retire;
-        });
+        }, replacement ? handoff : undefined);
         release();
         result = await receipt;
       } catch (error: any) {
@@ -7489,6 +7510,7 @@ Only continue if you trust this code.`,
         // or a failed write before receipt is definite.
         if (acknowledged || closed) return;
         if (dispatched && typeof error?.code !== "number") {
+          if (replacement) { op.close(); return; }
           if (current()) retainForReview();
           this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the conversation before sending again.");
           return;
@@ -7497,6 +7519,12 @@ Only continue if you trust this code.`,
       }
 
       if (closed || !current()) return;
+      if (replacement && dispatched && result === "failed" && !acknowledged) {
+        if (correctionId) this.emit(session, { type: "steerPreview", correctionId, remove: true });
+        finish(retainForReview);
+        closed = true;
+        return;
+      }
       if (result !== "ok") {
         if (acknowledged || restoreIfStopped()) return;
         putBackOnQueue();
@@ -24916,6 +24944,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return { ...message, src: webview.asWebviewUri(Uri.file(message.path)) };
     }
     if ((message.type === "userMessage" || message.type === "restoreComposer" ||
+         (message.type === "steerPreview" && !message.remove) ||
          (message.type === "chips" && message.attachmentWarning)) && message.chips) {
       return { ...message, chips: message.chips.map((chip) => isImageChip(chip)
         ? { ...chip, ...(fs.existsSync(chip.path)
@@ -25720,7 +25749,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       || message.type === "permissionRequest")) this.pendingTurnDiffCaptures.delete(session.turnToken);
     if (session.suppressContent && GrokSidebar.SUPPRESS_TYPES.has(message.type)) return;
     if (message.type === "clearMessages") session.buffer = [];
-    else if (!GrokSidebar.TRANSIENT_TYPES.has(message.type)) session.buffer.push(message);
+    else if ((message.type === "userMessage" && message.correctionId) || (message.type === "steerPreview" && message.remove)) {
+      const index = session.buffer.findIndex(frame => frame.type === "steerPreview" && frame.correctionId === message.correctionId);
+      if (message.type === "userMessage") {
+        if (index >= 0) session.buffer[index] = message;
+        else session.buffer.push(message);
+      } else if (index >= 0) session.buffer.splice(index, 1);
+    } else if (!GrokSidebar.TRANSIENT_TYPES.has(message.type)) session.buffer.push(message);
     if (message.type === "runProgress") this.cloudHostUpdate?.considerApply();
     // Muse's command list is replayed from the session snapshot (museCommandSnapshot), not from the buffer.
     if (session.provider === "muse" && message.type === "commandsUpdate" && session.buffer.at(-1) === message) session.buffer.pop();

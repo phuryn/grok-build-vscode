@@ -12818,7 +12818,7 @@
   }
 
   const REPLAY_HOLD_TYPES = new Set([
-    "userMessage", "agentStart", "turnDiffBaseline", "thoughtChunk", "messageChunk", "media",
+    "userMessage", "steerPreview", "agentStart", "turnDiffBaseline", "thoughtChunk", "messageChunk", "media",
     "forkPointsCleared",
     "userMessageChunk", "historyBatch", "toolCall", "toolCallUpdate",
     "permissionRequest", "permissionOptions", "permissionResolved", "agentMessageInbox",
@@ -14547,6 +14547,29 @@
     retireLiveTurnFeedback(state.turnAgentActionsEl);
     state.turnAgentActionsEl = null;
     state.turnRating = 0;
+  }
+
+  function steerBubble(correctionId) {
+    if (!correctionId) return undefined;
+    return liveTranscriptQueryAll(".msg[data-correction-id]").find(el => el.dataset.correctionId === correctionId);
+  }
+
+  function showUncertainSteer(bubble, text) {
+    const actions = bubble.querySelector(".msg-actions");
+    if (!actions || actions.classList.contains("steer-uncertain-actions")) return;
+    actions.classList.add("steer-uncertain-actions");
+    const note = document.createElement("span");
+    note.className = "steer-uncertain-note";
+    note.textContent = l10n("Gemini may not have seen this correction.");
+    actions.prepend(note);
+    if (!text) return;
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "msg-action-btn steer-use-draft";
+    action.textContent = l10n("Use in composer");
+    const sessionId = state.activeSessionId;
+    action.onclick = () => handleHostMessage({ type: "restoreComposer", sessionId, text, draft: true });
+    actions.insertBefore(action, actions.querySelector(".msg-timestamp"));
   }
 
   function addForkAction(actions, messageId, edit = false) {
@@ -22671,15 +22694,15 @@ ${fullText}`
   }
 
   const unconfirmedQueueSends = new Map();
-  function confirmQueueSubmit(id, delivered) {
+  function confirmQueueSubmit(id, delivered, quiet = false) {
     const pending = findRemoteSend(id);
     if (pending?.kind === "queueSubmit" && pending.sessionId === state.activeSessionId) {
-      if (delivered) pending.op.success = "Message sent.";
-      finishRemoteSendWait(pending, true);
+      if (delivered && !quiet) pending.op.success = "Message sent.";
+      finishRemoteSendWait(pending, !quiet);
     }
     if (unconfirmedQueueSends.has(id) && unconfirmedQueueSends.get(id) === state.activeSessionId) {
       unconfirmedQueueSends.delete(id);
-      hostWait.showReturnedSend(delivered
+      if (!quiet) hostWait.showReturnedSend(delivered
         ? "The conversation shows that the message was sent."
         : "The queue shows that the message was received.");
     }
@@ -22690,6 +22713,17 @@ ${fullText}`
       chipIds: visibleChipIds(chips), sessionId: state.activeSessionId, composerId: composerSessionId });
     if (hostWait.snapshot()) {
       pending.timer = setTimeout(() => recoverRemoteSend(pending, true), 60000);
+    }
+  }
+
+  function settleMirroredQueueSend(msg, kind, quiet) {
+    for (const pending of queuedWaits) {
+      if (pending.kind !== kind || pending.sessionId !== state.activeSessionId) continue;
+      if (msg.submissionId ? msg.submissionId !== pending.submissionId
+        : msg.text !== pending.text || !sameChipIds(msg.chips, pending.chipIds)) continue;
+      if (!quiet) pending.op.success = "Message sent.";
+      finishRemoteSendWait(pending, !quiet);
+      break;
     }
   }
 
@@ -26066,9 +26100,27 @@ ${fullText}`
         mentionPopover.hidden = false;
         break;
       }
-      case "userMessage":
+      case "steerPreview": {
+        const existing = steerBubble(msg.correctionId);
+        if (msg.remove) {
+          existing?.remove();
+          const index = state.exportEvents.findIndex(frame => frame.correctionId === msg.correctionId);
+          if (index >= 0) state.exportEvents.splice(index, 1);
+        } else if (!existing) {
+          settleMirroredQueueSend(msg, "steerSend", true);
+          state.skipUserBubble = false;
+          splitAgentSegment();
+          const body = addMessage("user", msg.text, msg.chips, { steer: true });
+          body.closest(".msg").dataset.correctionId = msg.correctionId;
+          if (!state.historyHydrating) state.exportEvents.push({ ...msg, type: "userMessage", steer: true });
+          if (find.open) scheduleFindSearch();
+          ensureActivityIndicator();
+        }
+        break;
+      }
+      case "userMessage": {
         if (Array.isArray(msg.contributionIds)) {
-          for (const id of msg.contributionIds) confirmQueueSubmit(id, true);
+          for (const id of msg.contributionIds) confirmQueueSubmit(id, true, msg.steerUncertain);
         }
         // The host's echo of our own submission is its acknowledgement, whatever
         // a reset in between did to the pending-submission fields.
@@ -26076,18 +26128,7 @@ ${fullText}`
           ? msg.submissionId === sendWait.submissionId
           : msg.text === sendWait.text && sameChipIds(msg.chips, sendWait.chipIds))) {
           finishRemoteSendWait(sendWait, true);
-        } else {
-          const kind = msg.steer ? "steerSend" : "queueSend";
-          for (const pending of queuedWaits) {
-            if (pending.kind === kind && pending.sessionId === state.activeSessionId &&
-                (msg.submissionId ? msg.submissionId === pending.submissionId
-                  : msg.text === pending.text && sameChipIds(msg.chips, pending.chipIds))) {
-              pending.op.success = "Message sent.";
-              finishRemoteSendWait(pending, true);
-              break;
-            }
-          }
-        }
+        } else settleMirroredQueueSend(msg, msg.steer ? "steerSend" : "queueSend", msg.steerUncertain);
         // Live send, including a buffer rebuild inside historyReplay. A prior
         // hidden turn's skip ends here — this event is never hidden.
         state.skipUserBubble = false;
@@ -26109,10 +26150,22 @@ ${fullText}`
           state.pendingSubmissionChipIds = [];
           renderQueuedBlocks();
         }
-        beginPrompt(msg.steer);
-        const prompt = addMessage("user", msg.text, msg.chips || [], { steer: msg.steer, forkBefore: msg.forkBefore });
-        if (!prompt.classList.contains("agent-message-turn")) forceScrollToBottom(); // the person's own send (#16)
+        let bubble = steerBubble(msg.correctionId);
+        if (bubble) {
+          if (!bubble.dataset.steerSettled) state.interjectionCount += 1;
+        } else {
+          beginPrompt(msg.steer);
+          const prompt = addMessage("user", msg.text, msg.chips || [], { steer: msg.steer, forkBefore: msg.forkBefore });
+          bubble = prompt.closest(".msg");
+          if (!prompt.classList.contains("agent-message-turn")) forceScrollToBottom(); // the person's own send (#16)
+        }
+        if (msg.correctionId) {
+          bubble.dataset.correctionId = msg.correctionId;
+          bubble.dataset.steerSettled = "1";
+        }
+        if (msg.steerUncertain) showUncertainSteer(bubble, msg.text);
         break;
+      }
       case "turnDiffBaseline":
         state.turn.baseline = { turnId: msg.turnId, cwd: msg.cwd };
         break;
@@ -27545,7 +27598,10 @@ ${fullText}`
       scheduleFindSearch();
     }
     if (!state.historyHydrating && shouldRecordExportEvent(msg)) {
-      state.exportEvents.push(msg);
+      const position = msg.type === "userMessage" && msg.correctionId
+        ? state.exportEvents.findIndex(frame => frame.correctionId === msg.correctionId) : -1;
+      if (position >= 0) state.exportEvents[position] = msg;
+      else state.exportEvents.push(msg);
     }
   }
 
