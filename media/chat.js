@@ -26610,7 +26610,7 @@ ${fullText}`
         // nothing real. welcomeVisible is the empty-transcript flag — it stays
         // true until any conversation content (or an error) calls clearWelcome.
         if (!(msg.code === 0 && state.welcomeVisible)) {
-          addError(`Grok exited (code ${msg.code}). Send a message to restart this session, or start a new one.`);
+          addError(`${agentName(true)} exited (code ${msg.code}). Send a message to restart this session, or start a new one.`);
         }
         // Only a legacy host discards its queue on exit.
         if (IS_REMOTE && state.sendQueue.length && !state.queueId) {

@@ -23,6 +23,7 @@ describe("clean exit on an empty session is not an error", () => {
 
   it("keeps the banner for code 0 once the session has content", () => {
     const { window, doc } = bootWebview();
+    dispatch(window, { type: "session", sessionId: "chat", provider: "grok" });
     dispatch(window, { type: "userMessage", text: "hello" });
     dispatch(window, { type: "exit", code: 0 });
     expect(exitBanner(doc)).toEqual([
@@ -30,11 +31,28 @@ describe("clean exit on an empty session is not an error", () => {
     ]);
   });
 
-  it("keeps the banner for a non-zero exit on an empty transcript", () => {
+  it("keeps the banner without guessing a name before the host identifies the agent", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "exit", code: 1 });
     expect(exitBanner(doc)).toEqual([
-      "Grok exited (code 1). Send a message to restart this session, or start a new one.",
+      "The agent exited (code 1). Send a message to restart this session, or start a new one.",
+    ]);
+  });
+
+  it.each([
+    ["codex", "Codex"],
+    ["grok", "Grok"],
+    ["claude", "Claude"],
+    ["agy", "Antigravity"],
+    ["muse", "Muse Code"],
+    ["deepseek", "DeepSeek"],
+  ])("names the active agent on exit for %s", (provider, name) => {
+    const { window, doc } = bootWebview({ remote: true });
+    dispatch(window, { type: "providerState", providers: [{ id: provider, connected: true }] });
+    dispatch(window, { type: "session", sessionId: "chat", provider });
+    dispatch(window, { type: "exit", code: 1 });
+    expect(exitBanner(doc)).toEqual([
+      `${name} exited (code 1). Send a message to restart this session, or start a new one.`,
     ]);
   });
 
