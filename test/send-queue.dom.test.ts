@@ -333,8 +333,8 @@ describe("queued blocks — host-owned per session (#37)", () => {
     seedQueue(window, ["fix the test\n\nand rerun"]);
 
     input.value = "half-typed draft";
-    const editBtn = doc.querySelector('.queued-action[title^="Edit"]') as HTMLElement;
-    press(window, editBtn);
+    const editBtn = doc.querySelector('.queued-text') as HTMLElement;
+    click(window, editBtn);
 
     expect(posted.find((p) => p.type === "clearQueuedSends")).toEqual({
       type: "clearQueuedSends",
@@ -354,7 +354,7 @@ describe("queued blocks — host-owned per session (#37)", () => {
     seedQueue(window, ["drop me"]);
 
     const removeBtn = doc.querySelector('.queued-action[title="Remove from queue"]') as HTMLElement;
-    press(window, removeBtn);
+    click(window, removeBtn);
 
     expect(posted.find((p) => p.type === "clearQueuedSends")).toEqual({ type: "clearQueuedSends" });
   });
@@ -656,7 +656,7 @@ describe("Steer — submit into the running turn (#52)", () => {
 // steering mid-stream was a coin flip (fine during a tool call — nothing
 // reflows then). The actions bind pointerdown, which fires on press.
 describe("queued-block actions survive mid-stream reflow (#52)", () => {
-  it("Steer/Edit/Remove act on pointerdown, not click", () => {
+  it("mouse Steer acts on pointerdown, not click", () => {
     const { window, doc, posted } = bootWebview();
     dispatch(window, { type: "agentStart" });
     seedQueue(window, ["steer me"]);

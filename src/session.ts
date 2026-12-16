@@ -425,6 +425,15 @@ export class Session {
    */
   turnToken: SessionTurnToken | undefined = undefined;
 
+  /** A preference chosen during a prompt belongs to the next ordinary send
+   * on this exact client, including when a queue drains in the background. */
+  nextEffort?: {
+    client: AcpClient; gen: number; sessionId: string; provider: AcpProvider; modelId: string;
+    level: string; saved: Promise<void>; applying?: Promise<void>;
+  };
+  /** An idle selection superseding a deferred one during send preflight. */
+  replacingEffort?: Promise<void>;
+
   /**
    * Sends admitted on this conversation and not finished yet, counted from
    * before their first await. Covers the reads, staging and session waits a
@@ -462,6 +471,12 @@ export class Session {
    * snapshots, so it survives focus switches and flushes even while backgrounded.
    */
   queuedSends: QueuedSendEntry[] = [];
+  /** Stop or failure disables delivery until Edit or Remove empties the block. */
+  queuedSendPaused = false;
+  removedQueue?: {
+    id: string; items: QueuedSendEntry[]; relay: boolean; paused: boolean; turn?: SessionTurnToken;
+    sessionId?: string; gen: number; expires: number;
+  };
   readonly agentMessages = new AgentMessageInbox();
 
   /**
@@ -715,7 +730,7 @@ export function beginQueuedSendCommit(
   session: Session,
   text: string,
 ): { text: string; items: QueuedSendEntry[] } | undefined {
-  if (session.queuedSendCommit) return undefined;
+  if (session.queuedSendPaused || session.queuedSendCommit) return undefined;
   const split = takeQueuedSendsPrefix(session.queuedSends, text);
   if (!split) return undefined;
   const claim = { text, items: split.prefix };
@@ -740,6 +755,12 @@ export function finishQueuedSendCommit(
   }));
   if (!session.queuedSends.length) session.queuedSendRequiresRelay = false;
   return true;
+}
+
+export function effortTargetMatches(session: Session, choice: NonNullable<Session["nextEffort"]>): boolean {
+  const { client, sessionId, gen, provider, modelId } = choice;
+  return session.client === client && session.gen === gen && session.activeSessionId === sessionId
+    && client.sessionId === sessionId && client.provider === provider && session.provider === provider && client.currentModelId === modelId;
 }
 
 /** The same choices and restrictions feed live UI updates and reconnects. */
@@ -835,7 +856,9 @@ export function sessionUiSnapshot(
   if (session.client?.currentModelId) {
     // The level rides with the model, as on the live frame; without it the view
     // fell back to the model's default level until a later frame corrected it.
-    messages.push({ type: "modelChanged", modelId: session.client.currentModelId, effort: session.client.currentReasoningEffort ?? "" });
+    const pending = session.nextEffort;
+    messages.push({ type: "modelChanged", modelId: session.client.currentModelId, effort: session.client.currentReasoningEffort ?? "",
+      ...(pending && effortTargetMatches(session, pending) ? { nextEffort: pending.level } : {}) });
   }
   if (session.client?.provider === "grok") messages.push({ type: "contextWindowSelection", selection: session.client.contextWindowSelection });
   messages.push(sessionModeMessage(session, modeId));
@@ -858,7 +881,7 @@ export function sessionUiSnapshot(
     });
   }
   messages.push({ type: "chips", chips });
-  messages.push(queuedSendsMessage(session.queuedSends));
+  messages.push(queuedSendsMessage(session.queuedSends, session.queuedSendPaused));
   // Only a waiting card needs replaying: the focus switch has just cleared the transcript.
   if (session.agentMessages.snapshot().length) messages.push(agentMessageInboxFrame(session));
   return messages;

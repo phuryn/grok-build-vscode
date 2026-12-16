@@ -2531,7 +2531,9 @@ a.onb-action.onb-secondary:hover {
 .msg.user.queued .msg-bubble {
   background: transparent;
   border: 1px dashed var(--vscode-editorWidget-border, var(--vscode-input-border, #555));
-  opacity: 0.9;
+}
+body:has(.prompt-prev-btn.visible) .queued-msgs {
+  padding-inline-end: calc(44px + var(--pad));
 }
 .queued-hdr {
   display: flex;
@@ -2547,8 +2549,11 @@ a.onb-action.onb-secondary:hover {
   color: var(--vscode-descriptionForeground);
 }
 .queued-tag svg { width: 12px; height: 12px; display: block; }
-.queued-actions { display: inline-flex; gap: 2px; }
+.queued-actions { display: inline-flex; gap: 4px; }
 .queued-action {
+  min-width: 24px;
+  min-height: 24px;
+  justify-content: center;
   background: transparent;
   border: none;
   color: var(--vscode-descriptionForeground);
@@ -2569,9 +2574,10 @@ a.onb-action.onb-secondary:hover {
 .queued-steer { display: none; }
 body.turn-busy .queued-steer {
   display: inline-flex;
-  gap: 3px;
-  padding: 2px 6px;
-  font-size: 11px;
+  gap: 4px;
+  padding: 2px 8px;
+  background: var(--vscode-toolbar-hoverBackground);
+  font-size: 12px;
   font-family: inherit;
   border: 1px solid var(--vscode-contrastBorder, transparent);
   color: var(--vscode-foreground);
@@ -2580,14 +2586,47 @@ body.turn-busy .queued-steer:hover {
   background: var(--vscode-button-secondaryBackground, var(--vscode-toolbar-hoverBackground));
 }
 .queued-text {
-  font-style: italic;
-  color: var(--vscode-descriptionForeground);
-  white-space: pre-wrap;
-  word-wrap: break-word;
+  /* Keep the actions within reach even for a long queued prompt. */
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  width: 100%;
+  min-height: 24px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+  font: inherit;
+  color: var(--vscode-foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.queued-text:hover { text-decoration: underline; }
+.queue-undo {
+  text-align: center;
+  font-size: 12px;
+  color: var(--vscode-foreground);
+}
+.queue-undo button {
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+  min-height: 24px;
+}
+.queue-undo button:hover { text-decoration: underline; }
+.queued-action:focus-visible, .queued-text:focus-visible, .queue-undo button:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
+}
+@media (hover: none), (pointer: coarse), (max-width: 480px) {
+  .queued-action, .queued-text, .queue-undo button { min-height: 36px; }
+  .queued-remove { width: 36px; }
+  .queued-action svg { width: 18px; height: 18px; }
+  body.turn-busy .queued-steer, .queue-undo { font-size: 13px; }
 }
 .msg.agent {
   background: transparent;

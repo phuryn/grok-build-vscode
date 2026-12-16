@@ -153,6 +153,7 @@ import {
   startupStatusMessage,
   sessionModeMessage,
   setTurnWaiting,
+  effortTargetMatches,
   turnIsInFlight,
   turnWasStopped,
 } from "./session";
@@ -173,7 +174,7 @@ import { DEEPSEEK_API_KEY_SECRET, deepseekKey, validDeepSeekKey, isDeepSeekCrede
 import { locateDeepSeek, installManagedDeepSeek, DEEPSEEK_VERSION } from "./deepseek-managed-installer";
 import { MediaRef, adapterCompactSignal, adapterContextOccupancy, agentTimestampMsFromMeta, autoCompactStartedNote, childStreamFromRoute, commandOutputForToolCall, commandOutputFromLiveTerminal, contextUsedFromCompactNotification, enforceCompleteSessionCost, errorDetail, gateZeroTokenMeta, isAuthErrorText, isCredentialError, isIncompatibleAgentError, isResumeNotFound, isRateLimitError, isSubagentLifecycleUpdate, occupancyFromAdapterTurn, parseSessionInfoContext, permissionOutcomeFor, promptErrorText, rateLimitNoticeText, sessionInfoCacheFresh, sumUsage, summarizeBackgroundCommand, usageIsRealMeasurement, type UpdateRoute } from "./acp-dispatch";
 import { createMcpPrepareState, prepareMcpToolCall } from "./mcp-tool";
-import { CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
+import { HIDDEN_EFFORTS, CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
 import { supportsApprovalModeSwitching } from "./acp-backend";
 import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT,
   museDefaultModes, resolvedMuseDefaultMode, resolvedAgyDefaultMode, type MuseDefaultMode } from "./mode-prefs";
@@ -340,6 +341,7 @@ import {
   explicitVisibleChips,
   matchesQueuedSteer,
   queuedFlushText,
+  queueSnapshotId,
   queuedSendsMessage,
   queuedSendsText,
   restoreQueuedChips,
@@ -1108,6 +1110,7 @@ export class GrokSidebar {
   /** The model/effort change the picker last committed, while it is still
    *  landing — see trackPickerChange. */
   private pickerChange?: Promise<void>;
+  private effortWrites?: Promise<void>;
   /** What ends a wait on it early — see releasePickerWaits. */
   private pickerRelease?: () => void;
   /** Cached findFiles snapshot for the `@` popover (no open-editor merge).
@@ -5245,6 +5248,9 @@ export class GrokSidebar {
     // Ignore switches fired during session startup. The webview disables the
     // control while busy; this is the backstop for a click already in flight.
     if (!client || session.priming) return;
+    // The command palette can bypass the picker's Grok lock. Never start a
+    // restart or discard a deferred choice while its prompt is still running.
+    if (turnIsInFlight(session) && (session.provider === "grok" || session.nextEffort)) return;
     if (provider !== session.provider) {
       if (!this.connectedProviders().includes(provider)) {
         this.reportRequester(requester, "warning", `${providerDisplayName(provider)} is not connected.`);
@@ -5281,7 +5287,14 @@ export class GrokSidebar {
       // The model being left keeps the level it ran at, so coming back to it
       // brings that level back even when nobody picked it by hand.
       const leaving = client.currentModelId;
-      const leavingLevel = client.currentReasoningEffort;
+      const pending = session.nextEffort;
+      const leavingLevel = pending && effortTargetMatches(session, pending) ? pending.level : client.currentReasoningEffort;
+      // modelChanged retires the choice when we actually leave its model.
+      if (pending) {
+        await (pending.applying ?? pending.saved);
+        if (client !== session.client || id !== session.activeSessionId || turnIsInFlight(session)
+          || (session.nextEffort && session.nextEffort !== pending)) return;
+      }
       await client.setModel(modelId, this.rememberedEffortForModel(provider, modelId));
       if (!session.fromRoutine) {
         if (leaving && leavingLevel) await this.rememberModelEffort(provider, leaving, leavingLevel);
@@ -5437,10 +5450,33 @@ export class GrokSidebar {
     }
   }
 
-  /** Apply a reasoning-effort change: live where the CLI honors one, by restart
-   *  where it does not. Reached from the picker's own `setEffort`, and from a
-   *  `setModel` that carries a level because the picker's close changed both.
-   *
+  private async applyNextEffort(session: Session, choice: NonNullable<Session["nextEffort"]>): Promise<void> {
+    await choice.saved;
+    if (session.nextEffort !== choice) return;
+    if (turnIsInFlight(session) || session.forkInFlight) {
+      choice.applying = undefined;
+      return;
+    }
+    if (!effortTargetMatches(session, choice)) {
+      session.nextEffort = undefined;
+      return;
+    }
+    const { client, level, modelId } = choice;
+    const supported = !session.priming && !this.providerNeedsLogin?.[session.provider]
+      && client.currentModelSupportsEffort()
+      && client.availableModels.find(m => m.modelId === modelId)?.reasoningEfforts?.includes(level);
+    const accepted = supported && await client.setReasoningEffort(level).catch(() => false);
+    if (session.nextEffort !== choice) return;
+    session.nextEffort = undefined;
+    if (!effortTargetMatches(session, choice)) return;
+    this.emit(session, { type: "modelChanged", modelId, effort: client.currentReasoningEffort ?? "", nextEffort: "" });
+    if (!accepted || level !== client.currentReasoningEffort) {
+      this.emit(session, { type: "hostNotice", level: "warning",
+        text: this.l10n("The agent did not confirm the requested effort for this message.") });
+    }
+  }
+
+  /** Idle changes apply live where supported and retain their restart flow.
    *  Deliberately NOT acknowledged back to the renderer. The chip sets the
    *  level optimistically and reconciles on the next `initialState` —
    *  exactly as the effort dots did before it. Emitting `initialState` as
@@ -5457,8 +5493,36 @@ export class GrokSidebar {
     origin: MsgOrigin,
     clientId: string | undefined,
     requester: RemoteRequester | undefined,
+    nextTurn?: Extract<WebviewMsg, { type: "setEffort" }>["nextTurn"],
   ): Promise<void> {
-    if (session.priming) return; // ignore changes fired mid-session-start (see switchModel)
+    if (session.priming || this.providerNeedsLogin?.[session.provider]) return;
+    const { client, provider, gen, activeSessionId: sessionId } = session;
+    const modelId = client?.currentModelId;
+    if (nextTurn || turnIsInFlight(session)) {
+      if (!sessionId || !client || client.sessionId !== sessionId || client.provider !== provider || !modelId || !newLevel || HIDDEN_EFFORTS.has(newLevel)
+        || (nextTurn && (nextTurn.sessionId !== sessionId || nextTurn.provider !== provider || nextTurn.modelId !== modelId))
+        || !client.currentModelSupportsEffort()
+        || !client.availableModels.find(m => m.modelId === modelId)?.reasoningEfforts?.includes(newLevel)) return;
+      // Register before yielding. The preference maps are read/modify/write,
+      // and a slower earlier save must not overwrite a later choice.
+      const saved = (this.effortWrites ?? Promise.resolve())
+        .then(() => this.rememberProviderEffort(provider, newLevel, modelId))
+        .catch(() => {
+          if (session.client !== client || session.activeSessionId !== sessionId || session.gen !== gen) return;
+          this.emit(session, { type: "hostNotice", level: "warning", text: this.l10n("Could not save the effort preference.") });
+        });
+      this.effortWrites = saved;
+      session.nextEffort = { client, gen, sessionId, provider, modelId, level: newLevel, saved };
+      await saved;
+      return;
+    }
+    const pending = session.nextEffort;
+    if (pending) {
+      session.nextEffort = undefined;
+      await (pending.applying ?? pending.saved);
+      if (session.gen !== gen || session.client !== client || session.activeSessionId !== sessionId
+        || session.provider !== provider || client?.currentModelId !== modelId || session.nextEffort || turnIsInFlight(session)) return;
+    }
 
     // Live effort switch — no restart — when the CLI honors per-session
     // effort (grok ≥ the build advertising models[]._meta.supportsReasoningEffort
@@ -6969,14 +7033,23 @@ Only continue if you trust this code.`,
    */
   private queuedSendReadyText(session: Session): string | undefined {
     // Same readiness as handleSend — client without sessionId is still priming.
-    if (session.forkInFlight || !sessionReadyForPrompt(session)) return undefined;
+    if (session.queuedSendPaused || session.forkInFlight || !sessionReadyForPrompt(session)) return undefined;
     if (session.status === "working" || session.status === "needs-you") return undefined;
     // `""` is a ready image-only queue; `undefined` is "do not flush".
     return queuedFlushText(session.queuedSends);
   }
 
   private emitQueuedSends(session: Session): void {
-    this.emit(session, queuedSendsMessage(session.queuedSends));
+    this.emit(session, queuedSendsMessage(session.queuedSends, session.queuedSendPaused));
+  }
+
+  // Cancel delivery only. The queue, its attachments and its ID stay put.
+  private pauseQueuedSends(session: Session): void {
+    if (!session.queuedSends.length || session.queuedSendPaused) return;
+    session.queuedSendDispatch = undefined;
+    session.queuedSendCommit = undefined;
+    session.queuedSendPaused = true;
+    this.emitQueuedSends(session);
   }
 
   private async maybeFlushQueuedSends(session: Session): Promise<void> {
@@ -7062,7 +7135,7 @@ Only continue if you trust this code.`,
   ): Promise<void> {
     const authored = text ?? "";
     // A stale tap cannot become a composer send, even after the queue drained.
-    if (fromQueue && (session.queuedSendCommit || !matchesQueuedSteer(session.queuedSends, authored, requestedChips))) return;
+    if (fromQueue && (session.queuedSendPaused || session.queuedSendCommit || !matchesQueuedSteer(session.queuedSends, authored, requestedChips))) return;
 
     if (!session.client || !session.activeSessionId || !sessionReadyForPrompt(session) || this.pendingPromptHandoff(session)) {
       // Queue until the first turn has taken the handoff, or if there is no turn to steer.
@@ -7075,7 +7148,7 @@ Only continue if you trust this code.`,
       if (!authored.trim() && !chips.length) return;
       session.queuedSends = enqueueQueuedSend(session.queuedSends, authored, chips);
       if (chips.length) {
-        session.chips = consumeChips(session.chips, chips);
+        this.consumeComposerChips(session, chips);
         if (session === this.focused) this.refreshImplicitChip(true);
         else this.postChips(session);
       }
@@ -7103,7 +7176,7 @@ Only continue if you trust this code.`,
       contributions = [{ text: authored, chips }];
       if (chips.length) {
         fromComposer = true;
-        session.chips = consumeChips(session.chips, chips);
+        this.consumeComposerChips(session, chips);
         if (session === this.focused) this.refreshImplicitChip(true);
         else this.postChips(session);
       }
@@ -7374,6 +7447,7 @@ Only continue if you trust this code.`,
     // would refuse to answer the card still on the reader's screen, leaving
     // that agent blocked with no way back short of restarting the session.
     if (!turnIsInFlight(session)) {
+      if (kind === "error") this.pauseQueuedSends(session);
       this.clearPendingHumanRequests(session);
       if (turn && kind) this.showDeskTurnAlert(session, turn, kind);
     }
@@ -7761,6 +7835,7 @@ Only continue if you trust this code.`,
               // Take its queue now, without yielding after clearing the guard.
               const items = session.queuedSends;
               session.queuedSends = [];
+              session.queuedSendPaused = false;
               session.queuedSendDispatch = undefined;
               session.queuedSendCommit = undefined;
               session.queuedSendRequiresRelay = false;
@@ -8014,9 +8089,10 @@ Only continue if you trust this code.`,
     draft = false,
     tab?: EditorChatTab,
   ): void {
-    if (!text && (!chips || !chips.length)) return;
-    
-    const message: HostMsg = { type: "restoreComposer", text, sessionId: session.activeSessionId || undefined, ...(chips ? { chips } : {}), ...(draft ? { draft: true } : {}) };
+    if (!text && !chips?.length) return;
+
+    const message: HostMsg = { type: "restoreComposer", text, sessionId: session.activeSessionId || undefined,
+      ...(chips ? { chips } : {}), ...(draft ? { draft: true } : {}) };
     const retainChips = () => {
       if (chips) session.restoredChips = restoreQueuedChips(session.restoredChips, [{ text, chips }]);
     };
@@ -11294,6 +11370,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const queued = session.queuedSends;
     if (queued.length) {
       session.queuedSends = [];
+      session.queuedSendPaused = false;
       session.queuedSendRequiresRelay = false;
       if (!tab.ready) {
         const draft = this.editorDrafts.get(session);
@@ -14557,6 +14634,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     client.on("modelChanged", (id) => {
       if (gen !== session.gen) return;
+      if (session.nextEffort && session.nextEffort.modelId !== id) session.nextEffort = undefined;
       this.emit(session, { type: "modelChanged", modelId: id, effort: client.currentReasoningEffort ?? "" });
       if (compactAt !== undefined && client.autoCompactThreshold?.() !== undefined) this.emit(session, { type: "contextUsage" });
       if (session.provider === "deepseek") this.emit(session, sessionModeMessage(session, this.displayMode(session)));
@@ -15086,25 +15164,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         return;
       }
+      this.pauseQueuedSends(session);
       this.emit(session, { type: "exit", code });
-      if (session.queuedSends.length) {
-        session.queuedSendDispatch = undefined;
-        session.queuedSendCommit = undefined;
-        session.queuedSends = [];
-        session.queuedSendRequiresRelay = false;
-        this.emitQueuedSends(session);
-      }
       this.setStatus(session, "error");
       if (session.turnToken) this.showDeskTurnAlert(session, session.turnToken, "error");
-      this.pool.delete(session); // the process is gone; it's no longer a live pool member
+      // The process is gone. A conversation with queued work still owns it.
+      if (!session.queuedSends.length) this.pool.delete(session);
       // Drop the dead client too (and bump gen so its other in-flight handlers
       // bail): `handleSend`/`ensureClient` prefer `session.client`, so leaving
       // it set routed every post-crash send into a dead pipe instead of
       // respawning.
       // Ends the turn too: a process that dies mid-turn may never settle its
       // `prompt()`, and the send path tests for a turn in flight BEFORE it
-      // respawns — so the next send would be diverted into a queue this handler
-      // has just emptied. The turn died with the process.
+      // respawns. The turn died with the process.
       this.detachClient(session);
       void client.dispose();
     });
@@ -15394,6 +15466,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // A draft this conversation lost to a provider sign-out comes back with
       // it, before the queue flushes — the composer is where it was typed.
       this.restorePersistedDraft(session);
+      if (session.queuedSends.length) this.emitQueuedSends(session);
       if (gen === session.gen) void this.maybeFlushQueuedSends(session);
       // A spontaneous death during startup detaches the pipe (see the exit
       // handler) without failing any awaited step. Returning the dead client
@@ -15918,12 +15991,32 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "cancel": {
         const cancelled = session.turnToken;
         if (cancelled) cancelled.stopRequested = true;
+        this.pauseQueuedSends(session);
         this.clearPendingHumanRequests(session);
         await session.client?.cancel("user Stop click");
         if (cancelled) this.armCancelRecovery(session, cancelled);
         break;
       }
       case "queueSend": {
+        if (msg.undoRemovalId !== undefined) {
+          const removed = session.removedQueue;
+          if (!removed || removed.id !== msg.undoRemovalId || removed.gen !== session.gen
+            || removed.sessionId !== session.activeSessionId || Date.now() >= removed.expires) return;
+          session.removedQueue = undefined;
+          if (removed.paused || (removed.turn && removed.turn === session.turnToken && !removed.turn.stopRequested)) {
+            session.queuedSendDispatch = undefined;
+            session.queuedSendCommit = undefined;
+            session.queuedSends = [...removed.items, ...session.queuedSends];
+            session.queuedSendPaused ||= removed.paused;
+            session.queuedSendRequiresRelay ||= removed.relay || origin === "remote";
+            this.emitQueuedSends(session);
+          } else {
+            // The turn ended (possibly while Undo crossed the wire). Only
+            // the requesting view gets the draft. Never drain it on Undo.
+            this.restoreComposerFor(session, requester, queuedSendsText(removed.items), restoreQueuedChips([], removed.items), false, tab);
+          }
+          return;
+        }
         // Host-owned per-session queue (#37): each contribution keeps the chips
         // snapshotted here (image numbers already stamped at attach), then the
         // flush sends them as one combined prompt with per-item tags. The
@@ -15942,7 +16035,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           // would flush remote text through the unmetered local branch).
           if (origin === "remote") s.queuedSendRequiresRelay = true;
           s.queuedSends = enqueueQueuedSend(s.queuedSends, text, chips);
-          s.chips = consumeChips(s.chips, chips);
+          this.consumeComposerChips(s, chips);
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
           this.emitQueuedSends(s);
@@ -15968,7 +16061,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             s.chips = restoreQueuedChips(s.chips, result.removed);
           }
           s.queuedSends = result.rest;
-          if (!s.queuedSends.length) s.queuedSendRequiresRelay = false;
+          if (!s.queuedSends.length) {
+            s.queuedSendPaused = false;
+            s.queuedSendRequiresRelay = false;
+          }
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
           this.emitQueuedSends(s);
@@ -16143,20 +16239,32 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "clearQueuedSends": {
-        // Posted by the webview's Stop/Edit/Remove flows. Stop and Edit set
-        // `restore: true` so queued chips return to the composer; Remove omits
-        // it and discards them. A halt must not auto-fire queued sends into
-        // the cancelled turn's wake — this runs BEFORE cancel on that path.
+        // Edit and Remove target the displayed snapshot. Older clients also
+        // clear before Stop, having already copied the text themselves.
         const s = session;
+        // A targeted Edit needs a conversation to receive the draft.
+        // During startup leave it in the queue, where it is still recoverable.
+        const unboundEdit = msg.queueId && msg.restore && !s.activeSessionId;
+        if (msg.queueId !== undefined && (unboundEdit || msg.queueId !== queueSnapshotId(s.queuedSends))) {
+          this.emit(s, { ...queuedSendsMessage(s.queuedSends, s.queuedSendPaused), refusedClearId: msg.queueId });
+          if (unboundEdit) this.reportRequester(requester, "warning", "Wait for the session to start before editing the queued message.");
+          return;
+        }
         if (s.queuedSends.length) {
+          if (msg.queueId && !msg.restore) {
+            const id = msg.queueId;
+            s.removedQueue = { id, items: s.queuedSends, paused: s.queuedSendPaused, relay: s.queuedSendRequiresRelay, turn: s.turnToken,
+              sessionId: s.activeSessionId, gen: s.gen, expires: Date.now() + 6000 };
+            setTimeout(() => {
+              if (s.removedQueue?.id === id) s.removedQueue = undefined;
+            }, 6000).unref();
+          }
           s.queuedSendDispatch = undefined;
           s.queuedSendCommit = undefined;
-          const items = s.queuedSends;
+          if (msg.restore) s.chips = restoreQueuedChips(s.chips, s.queuedSends);
           s.queuedSends = [];
+          s.queuedSendPaused = false;
           s.queuedSendRequiresRelay = false;
-          if (msg.restore) {
-            s.chips = restoreQueuedChips(s.chips, items);
-          }
           if (s === this.focused) this.refreshImplicitChip(true);
           else this.postChips(s);
           this.emitQueuedSends(s);
@@ -16175,6 +16283,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "removeChip": {
+        if (msg.restoredOnly) {
+          // A targeted restore is private to the draft that received it.
+          // Do not unlink a file or change what other composers see.
+          session.restoredChips = removeChip(session.restoredChips, msg.id);
+          break;
+        }
         // A removed image chip's staged file has no other reference — reclaim
         // it now instead of leaving multi-MB orphans until the weekly sweep.
         const removed = session.chips.find((c) => c.id === msg.id);
@@ -16374,6 +16488,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           : this.providerForRequestedModel(msg.modelId, session.provider);
         const continuing = provider !== session.provider && (session.hasHistory || this.pendingPromptHandoff(session) || this.continuationMeta(session.activeSessionId)?.continuationFile);
         if (!continuing && session.provider === "grok" && (session.priming || turnIsInFlight(session) || session.client?.contextWindowSelection?.changing)) break;
+        // A stale picker close carries the other model's level. It cannot
+        // replace a choice for the current model while switching is blocked.
+        if (!continuing && session.nextEffort && turnIsInFlight(session)) break;
         const { effort } = msg;
         // One close, one message, and at most ONE restart. The level is
         // remembered BEFORE the switch, against the provider the switch aims
@@ -16383,7 +16500,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // the target offers it, so the level must be re-stated to settle a
         // disagreement between the two.
         //
-        // Comparing the session id is the whole guard, and it is load-bearing:
+        // Check the actual model too: a refused or superseded switch can
+        // return without changing the session id. Keep the restart guard:
         // `startSession` clears `hasHistory`, so a Summarize & Restart leaves
         // a session that HOLDS the summary looking empty. Running the effort
         // path over that read it as empty, deleted it on disk, and restarted
@@ -16393,10 +16511,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // Everything stays inside trackPickerChange: it must set `pickerChange`
         // before this handler yields, or a `send` posted behind it sees none.
         await this.trackPickerChange((async () => {
-          const before = session.activeSessionId;
+          const { activeSessionId: before, client } = session;
           if (typeof effort === "string") await this.rememberProviderEffort(provider, effort, msg.modelId || undefined);
           await this.switchModel(msg.modelId, session, requester, provider);
-          if (!continuing && typeof effort === "string" && session.activeSessionId === before) {
+          if (!continuing && typeof effort === "string" && session.activeSessionId === before
+            && session.client === client && session.provider === provider && client?.currentModelId === msg.modelId) {
             await this.applyEffort(effort, session, origin, clientId, requester);
           }
         })(), tab ? session : undefined);
@@ -16498,9 +16617,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "cancelCodexInstall":
         this.codexInstallAbort?.abort(new Error("Installation cancelled."));
         break;
-      case "setEffort":
-        await this.trackPickerChange(this.applyEffort(msg.level, session, origin, clientId, requester), tab ? session : undefined);
+      case "setEffort": {
+        const replacing = (session.nextEffort || session.replacingEffort) && !msg.nextTurn && !turnIsInFlight(session);
+        const change = this.applyEffort(msg.level, session, origin, clientId, requester, msg.nextTurn);
+        const tracked = this.trackPickerChange(change, tab ? session : undefined);
+        if (replacing) {
+          // A drain might already be past its initial picker wait. Share the
+          // bounded wait so an idle restart question cannot hold a send.
+          const wait = this.pickerFor(session)!;
+          session.replacingEffort = wait;
+          void wait.then(() => {
+            if (session.replacingEffort === wait) session.replacingEffort = undefined;
+          });
+        }
+        await tracked;
         break;
+      }
       case "addToProjects":
         await this.addToProjects(msg.cwd, origin);
         break;
@@ -22296,7 +22428,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       : undefined;
     const allocated = allocateImageIndex(session.imageIndexHighWater, [
       ...session.chips,
+      ...session.restoredChips,
       ...session.queuedSends.flatMap((item) => item.chips),
+      ...(session.removedQueue && Date.now() < session.removedQueue.expires ? allQueuedChips(session.removedQueue.items) : []),
     ]);
     session.imageIndexHighWater = allocated.highWater;
     session.chips.push(makeImageChip(absPath, allocated.index, mimeType, originRelPath, previewId));
@@ -22512,7 +22646,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.queuedSendDispatch = undefined;
     session.queuedSends = enqueueQueuedSend(session.queuedSends, text, chips);
     if (chips.length) {
-      session.chips = consumeChips(session.chips, chips);
+      this.consumeComposerChips(session, chips);
       if (session === this.focused) this.refreshImplicitChip(true);
       else this.postChips(session);
     }
@@ -22582,8 +22716,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // handling (message ordering), but its RPC or its restart can still be
     // mid-flight. Settle the in-flight set BEFORE anything reads this session's
     // readiness, so a restart the picker triggered is one waitForSessionStart
-    // below can see. One-shot snapshot on purpose: a change posted after this
-    // send belongs to the next turn.
+    // below can see. Busy effort choices also have a final check at prompt
+    // admission, since their save may cross the end of the previous turn.
     // One promise, not a set: a second commit supersedes the first, and it was
     // posted after it. Optional because handleSend runs against hand-built
     // instances in the suite that never ran a constructor.
@@ -22762,6 +22896,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
 
+    // A selection may have arrived during preflight, or its save may still
+    // be in flight. Join one adapter write across competing sends. A steer
+    // (including a replacement prompt) never takes this path.
+    while (!bare && !turnIsInFlight(session) && !session.forkInFlight) {
+      if (queuedSendCommit && session.queuedSendCommit !== queuedSendCommit) return;
+      const choice = session.nextEffort;
+      if (session.replacingEffort) await session.replacingEffort;
+      else if (choice) await (choice.applying ??= this.applyNextEffort(session, choice));
+      else break;
+      if (gen !== session.gen || session.client !== client) {
+        onPreflightFailure?.();
+        return;
+      }
+    }
+
     // COMMIT-POINT re-check: that was the last await before this send turns
     // into a prompt — everything from here through setStatus("working") is
     // synchronous. Without this, two views' sends could both pass the entry
@@ -22789,7 +22938,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // the user's eye-off choice and no-op-diffing against the live editor.
       // Consume by id, not wholesale: a chip staged after the snapshot (while
       // images were pre-reading) belongs to the next turn and must survive.
-      session.chips = consumeChips(session.chips, chips);
+      this.consumeComposerChips(session, chips);
       if (session === this.focused) this.refreshImplicitChip(true);
       else this.postChips(session);
     }
@@ -23706,8 +23855,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // keeping the text would invite a second send.
         const unconfirmed = msg.action === "send" && result === "opening" && !controller.signal.aborted;
         if (msg.action === "send" && !unconfirmed) {
-          session.chips = consumeChips(session.chips, chips);
-          session.restoredChips = consumeChips(session.restoredChips, chips);
+          this.consumeComposerChips(session, chips);
           this.editorDrafts?.delete(session);
           if (tab) this.persistEditorChat(tab);
           this.postChips(session);
@@ -24376,6 +24524,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       });
       return "failed";
     }
+  }
+
+  private consumeComposerChips(session: Session, chips: FileChip[]): void {
+    session.chips = consumeChips(session.chips, chips);
+    session.restoredChips = consumeChips(session.restoredChips, chips);
   }
 
   private composerChipsForSend(session: Session, requested?: FileChip[]): FileChip[] {
@@ -25976,6 +26129,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  fire-and-forget, or awaited. */
   private detachClient(session: Session): AcpClient | undefined {
     const client = session.client;
+    session.nextEffort = undefined;
+    session.replacingEffort = undefined;
+    session.removedQueue = undefined;
     if (session.startup) this.setStartupStage(session, null);
     session.gen++;
     this.clearAgentMessages(session);
@@ -27489,7 +27645,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // instead, so this restart lands in BOTH views.
     const held = this.editorSessions().find(s => s.activeSessionId === id) ?? this.remoteClients.clients()
       .map((clientId) => this.remoteClients.active(clientId))
-      .find((s): s is Session => !!s && s.activeSessionId === id);
+      .find((s): s is Session => !!s && s.activeSessionId === id)
+      ?? [...this.pool].find(s => s.activeSessionId === id && s.queuedSends.length > 0);
     if (held) {
       // Keep the host-owned cwd on the held object. A forged resumeSession.cwd
       // must not re-home an existing process or widen desktopAuthRoots.

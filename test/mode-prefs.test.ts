@@ -360,7 +360,10 @@ describe("effort picker persistence", () => {
   it("applies the model BEFORE the effort when one close of the picker changed both", async () => {
     const { sidebar, session, values } = picker("codex");
     const order: string[] = [];
-    sidebar.switchModel = vi.fn(async () => { order.push("model"); });
+    sidebar.switchModel = vi.fn(async (modelId: string) => {
+      order.push("model");
+      session.client!.currentModelId = modelId;
+    });
     vi.mocked(session.client!.setReasoningEffort)
       .mockImplementation(async () => { order.push("effort"); return true; });
 

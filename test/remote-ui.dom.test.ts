@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { openAppSettings, bootWebview, click, dispatch, press } from "./webview-harness";
+import { openAppSettings, bootWebview, click, dispatch } from "./webview-harness";
 
 const sidebarSrc = readFileSync(new URL("../src/sidebar.ts", import.meta.url), "utf8");
 
@@ -623,7 +623,7 @@ describe("AFK Pilot shared webview controls", () => {
     expect(doc.querySelector(".msg.queued .queued-tag")?.textContent).toBe("Not sent");
     expect(doc.getElementById("send-btn")!.classList.contains("stop")).toBe(false);
 
-    press(window, doc.querySelector('.msg.queued .queued-action[title^="Edit"]')!);
+    click(window, doc.querySelector('.msg.queued .queued-text')!);
     expect(input.value).toBe("do not lose this typed prompt");
     expect(doc.querySelector(".msg.queued")).toBeNull();
   });
@@ -839,7 +839,8 @@ describe("AFK Pilot shared webview controls", () => {
     expect(doc.querySelector(".msg.queued .queued-tag")?.textContent).toBe("Not sent");
     expect(doc.querySelector(".msg.queued .queued-tag")?.getAttribute("title"))
       .toMatch(/rejected.*edit.*retry/i);
-    expect(doc.querySelectorAll(".msg.queued .queued-action")).toHaveLength(2);
+    expect(doc.querySelectorAll(".msg.queued .queued-action")).toHaveLength(1);
+    expect(doc.querySelector("button.queued-text")).toBeTruthy();
     expect(doc.querySelector(".queued-steer")).toBeNull(); // No host capability advertised.
     expect(doc.getElementById("send-btn")!.classList.contains("stop")).toBe(false);
   });

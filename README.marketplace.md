@@ -211,7 +211,9 @@ While a device is linked or a local agent turn is in flight, the extension also 
 <details>
 <summary><strong>Queue or steer</strong> — type while the agent works, without ever interrupting it</summary>
 
-A message you send mid-turn **never cancels** anything. By default it **queues** — a pending block at the end of the chat (Edit / Remove), sent the moment the turn ends; type more and it merges into the same message. Hit **Steer** on it to redirect the agent *now* instead: the text goes straight into the running turn without losing the tool work in flight. Prefer that always? Turn on **Steer by default** (Settings).
+A message you send mid-turn **never cancels** anything. By default it **queues** at the end of the chat. Further messages join the same block and send together when the turn finishes. If you stop the turn or it fails, the block stays visible as **Not sent**. Edit or remove it before queuing more. Tap the text or **Edit attachments** to bring it back to the composer. **×** removes the block immediately. Choose **Undo** within five seconds to put it back. If the turn has ended, it comes back as a draft. With an older host, removing a message discards its attachments. **Undo text** recovers only the text.
+
+Hit **Steer** to redirect the agent *now* without losing the tool work in flight. Prefer that always? Turn on **Steer by default** (Settings).
 
 Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code CLI that offers it); on DeepSeek the Steer button never appears and anything you send while it works simply queues. A steer carries your text and the files you attached to that message — images included, where that agent accepts them; where it doesn't, the whole message is queued rather than sent without its pixels, and the chat tells you so. What it leaves out is the ambient editor selection: the running turn already has the version it started with.
 
@@ -398,14 +400,16 @@ Type `/imagine <prompt>` (or `/imagine-video <prompt>`) and the result renders *
 
 Click the model chip in the composer once the models have loaded. Most model changes within a provider apply live. Pick another connected provider in an idle conversation to open a linked chat in the same worktree, on the desk or from your phone. Your next message gives the new provider the earlier transcript and a short excerpt. Use **Continued from** and **Continued in** to move between the chats. The earlier chat stays open to read: in place of its composer, a card opens the new chat. Picking another provider in an empty chat switches it in place.
 
-Pin a favorite model from its row. The next time you open the picker, pinned models appear first, across your connected agents.
+Pin a favorite model from its row. A shortcut appears immediately at the top of the picker. The model stays in its original list too. Unpin it from either row.
 
 </details>
 
 <details>
 <summary><strong>Reasoning effort</strong> — trade tokens for depth</summary>
 
-Click the composer model chip, choose a labelled effort level, then close the picker to apply it. The available levels follow the selected model, and each model remembers the last level you chose. On recent CLIs it applies **live** to the running session. Older ones restart, with an optional *Summarize & Restart* that carries context forward.
+Click the composer model chip to choose a reasoning effort. Each model remembers its own level. During a reply, choose a supported level for the **next turn**, including a queued message. The choice saves immediately and leaves the current reply alone. If the agent cannot apply it to the next message, you’ll see a warning.
+
+When the agent is idle, close the picker to apply your choice. Recent CLIs support live changes. Older ones may need a restart, with an optional *Summarize & Restart* that carries context forward.
 
 </details>
 

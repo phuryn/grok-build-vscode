@@ -241,6 +241,8 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isMuseDefaultMode(raw.modeId)) return null;
       break;
     case "removeChip":
+      if (!isString(raw.id) || (raw.restoredOnly !== undefined && raw.restoredOnly !== true)) return null;
+      break;
     case "toggleChip":
       if (!isString(raw.id)) return null;
       break;
@@ -276,6 +278,10 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "setEffort":
       if (!isString(raw.level)) return null;
+      if (raw.nextTurn !== undefined) {
+        const target = raw.nextTurn as Record<string, unknown>;
+        if (!target || !isString(target.sessionId) || !isString(target.provider) || !isString(target.modelId)) return null;
+      }
       break;
     case "moveView":
       if (raw.location !== "panel" && raw.location !== "sidebar" && raw.location !== "auxiliarybar") {
@@ -555,6 +561,8 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!opt(raw.cancel, isBoolean)) return null;
       break;
     case "queueSend":
+      if (raw.undoRemovalId !== undefined && (!isString(raw.undoRemovalId)
+        || raw.text !== "" || !Array.isArray(raw.chips) || raw.chips.length !== 0)) return null;
       if (!isString(raw.text)) return null;
       if (raw.chips !== undefined && !Array.isArray(raw.chips)) return null;
       break;
@@ -564,6 +572,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!opt(raw.fromQueue, isBoolean)) return null;
       break;
     case "clearQueuedSends":
+      if (!opt(raw.queueId, isString)) return null;
       if (!opt(raw.restore, isBoolean)) return null;
       break;
     case "turnFeedback":

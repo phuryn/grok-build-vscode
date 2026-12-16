@@ -129,7 +129,7 @@ describe("sessionUiSnapshot", () => {
       { type: "planModeAvailability", available: true, reason: undefined, recheckable: false },
       { type: "feedbackAvailability", available: false },
       { type: "chips", chips: session.chips },
-      { type: "queuedSends", items: ["queued for B"], queued: [{ text: "queued for B" }] },
+      { type: "queuedSends", queueId: expect.any(String), items: ["queued for B"], queued: [{ text: "queued for B" }] },
     ]);
   });
 

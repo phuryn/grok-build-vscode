@@ -168,9 +168,15 @@ describe("composer chip", () => {
     expect(efforts(h)).toEqual([{ type: "setEffort", level: "xhigh" }]);
   });
 
-  it("disables all segments and Reset while the picker is locked", () => {
+  it.each(["priming", "login", "unbound", "older host"])("locks supported levels and Reset during %s", reason => {
     const h = boot();
-    dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    dispatch(h.window, { type: "initialState", capabilities: reason === "older host" ? {} : { nextTurnEffort: true } });
+    dispatch(h.window, { type: "session", provider: "grok", sessionId: reason === "unbound" ? undefined : "bound",
+      currentModelId: "grok-build", models: models.map(m => ({ ...m, supportsReasoningEffort: true })) });
+    if (reason === "login") dispatch(h.window, { type: "providerState", providers: [
+      { id: "grok", connected: true, needsLogin: true }, { id: "codex", connected: true },
+    ] });
+    dispatch(h.window, { type: "setBusy", value: true, locked: reason === "priming" });
     open(h);
     const segments = [...effortGroup(h).querySelectorAll<HTMLButtonElement>("button")];
     expect(segments).toHaveLength(4);

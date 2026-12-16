@@ -136,7 +136,9 @@ describe("native plan verdict orchestration", () => {
     expect(retire).toBeGreaterThan(interject);
     expect(exitHandler).not.toContain("queueInFlightPlanCommentsOnExit");
     expect(exitHandler).not.toContain("restoreComposer");
-    expect(exitHandler).toContain("session.queuedSends = []");
+    // An unexpected exit pauses ordinary drafts without replaying pending plan feedback.
+    expect(exitHandler).toContain("this.pauseQueuedSends(session)");
+    expect(exitHandler).not.toContain("session.queuedSends = []");
     expect(handleExitPlan).toContain("resolveCard()");
     expect(handleExitPlan).toContain("session.interjectionCount += 1");
     expect(session).not.toMatch(/pendingPlanComments|queuedPlanCommentRecoveries/);

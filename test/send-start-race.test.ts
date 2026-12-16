@@ -357,7 +357,7 @@ describe("send vs concurrent startSession", () => {
     expect(promptControl.calls).toBe(0);
     expect(sidebar.posted.some((m: HostMsg) => m.type === "userMessage")).toBe(false);
     expect(sidebar.posted.filter((m: HostMsg) => m.type === "queuedSends")).toEqual([
-      { type: "queuedSends", items: ["from the phone"], queued: [{ text: "from the phone" }] },
+      { type: "queuedSends", queueId: expect.any(String), items: ["from the phone"], queued: [{ text: "from the phone" }] },
     ]);
   });
 

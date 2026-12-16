@@ -80,12 +80,12 @@ describe("queuedSendsMessage is additive", () => {
   it("keeps items: string[] and adds queued entries", () => {
     const image = img("a");
     expect(queuedSendsMessage([{ text: "hi", chips: [] }])).toEqual({
-      type: "queuedSends",
+      type: "queuedSends", queueId: expect.any(String),
       items: ["hi"],
       queued: [{ text: "hi" }],
     });
     expect(queuedSendsMessage([{ text: "see", chips: [image] }])).toEqual({
-      type: "queuedSends",
+      type: "queuedSends", queueId: expect.any(String),
       items: ["see"],
       queued: [{ text: "see", chips: [image] }],
     });
@@ -94,7 +94,7 @@ describe("queuedSendsMessage is additive", () => {
   it("keeps an image-only contribution as empty text plus chips", () => {
     const image = img("a");
     expect(queuedSendsMessage([{ text: "", chips: [image] }])).toEqual({
-      type: "queuedSends",
+      type: "queuedSends", queueId: expect.any(String),
       items: [""],
       queued: [{ text: "", chips: [image] }],
     });

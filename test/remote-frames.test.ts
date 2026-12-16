@@ -223,6 +223,21 @@ describe("parseRelayFrame", () => {
     expect(parseRelayFrame(wrap({ type: "notAWebviewMessage" }))).toBeNull();
   });
 
+  it("keeps Undo separate from submissions and validates the deferred effort target", () => {
+    const wrap = (msg: unknown) => JSON.stringify({ t: "msg", clientId: "c1", msg });
+    const queueId = "01234567-89ab-cdef-0123-456789abcdef";
+    const undo = { type: "queueSend", undoRemovalId: queueId, text: "", chips: [] };
+    const pick = { type: "setEffort", level: "low", nextTurn: { sessionId: "s", provider: "codex", modelId: "m" } };
+    for (const msg of [undo, { type: "clearQueuedSends", queueId }, pick]) {
+      expect(parseRelayFrame(wrap(msg))).toEqual({ t: "msg", clientId: "c1", msg });
+    }
+    for (const msg of [{ ...undo, text: "new" }, { ...undo, chips: [{ id: "extra" }] },
+      { ...undo, undoRemovalId: 42 }, { type: "clearQueuedSends", queueId: "bad" },
+      { ...pick, nextTurn: null }, { ...pick, nextTurn: { ...pick.nextTurn, sessionId: 12 } }]) {
+      expect(parseRelayFrame(wrap(msg))).toBeNull();
+    }
+  });
+
   it("validates queued-send identity on remote send frames", () => {
     const wrap = (msg: unknown) => JSON.stringify({ t: "msg", clientId: "c1", msg });
     expect(parseRelayFrame(wrap({
