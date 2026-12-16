@@ -68,6 +68,13 @@ describe("dsh filesystem skill catalog", () => {
     put("project/sub/.dsh/skills/inner.md", "inner");
     expect((await discover()).map(s => s.name)).toEqual(["inner"]);
     fs.rmSync(path.join(root, "project/.git")); fs.rmSync(path.join(root, "project/sub/.git"), { recursive: true });
+    // A checkout above the test's temporary tree is outside this fixture.
+    vi.spyOn(fsp, "stat").mockImplementation(async file => {
+      if (!String(file).startsWith(root + path.sep) && path.basename(String(file)) === ".git") {
+        throw Object.assign(new Error("not found"), { code: "ENOENT" });
+      }
+      return fs.promises.stat(file);
+    });
     expect((await discover()).map(s => s.name)).toEqual(["inner"]);
   });
   it("resolves symlinked bundles to their instruction file", async () => {

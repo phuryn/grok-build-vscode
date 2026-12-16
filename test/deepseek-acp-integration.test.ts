@@ -41,6 +41,8 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
   }
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "deepseek-fake-"));
+    // Keep skill discovery inside this project even when the temp folder is in a checkout.
+    fs.mkdirSync(path.join(root, ".git"));
     const cli = deepseekRuntimePaths(root).cli;
     fs.mkdirSync(path.dirname(cli), { recursive: true });
     fs.copyFileSync(path.join(__dirname, "fixtures/fake-deepseek-acp.cjs"), cli);

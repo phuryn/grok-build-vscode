@@ -232,6 +232,28 @@ describe("projects rail", () => {
     expect(doc.getElementById("session-head-title")?.textContent).toBe(kept.displayName);
   });
 
+  it("keeps Stop live during a switch and queues again after a refused resume", () => {
+    const { doc, window, posted } = boot();
+    const current = { ...sessionsFrame([row("a", "/work/alpha", "A"), row("b", "/work/alpha", "B")]), activeId: "a" };
+    dispatch(window, { type: "initialState", capabilities: { queueSubmit: true } });
+    dispatch(window, current);
+    dispatch(window, { type: "agentStart" });
+    click(window, doc.querySelector('#projects-rail [data-session-id="b"]')!);
+    const stop = doc.getElementById("send-btn") as HTMLButtonElement;
+    expect(stop.disabled).toBe(false);
+    expect(stop.classList.contains("stop")).toBe(true);
+    click(window, stop);
+    expect(posted.filter(m => m.type === "cancel")).toHaveLength(1);
+    dispatch(window, { type: "error", text: "Could not restore", resumeFailed: { id: "b" } });
+    dispatch(window, current);
+    dispatch(window, { type: "agentStart" });
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "still here";
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(posted).toContainEqual(expect.objectContaining({ type: "queueSubmit", sessionId: "a", text: "still here" }));
+    window.close();
+  });
+
   it.each([true, false])("holds Enter in the target draft during a busy rail switch (queueSubmit %s)", upgraded => {
     const { doc, window, posted } = boot();
     dispatch(window, { type: "initialState", capabilities: { queueSendChips: true, ...(upgraded ? { queueSubmit: true } : {}) } });

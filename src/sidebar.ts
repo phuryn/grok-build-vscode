@@ -5023,7 +5023,7 @@ export class GrokSidebar {
     // Opening a second bracket here would hold all transcript and turn frames.
     if (!session.replaying) send({ type: "historyReplay", active: false });
     this.refreshImplicitChip(false, session);
-    for (const message of sessionUiSnapshot(session, this.displayMode(session), this.localPreviewChips(session, webview))) send(message);
+    for (const message of this.uiSnapshot(session, this.localPreviewChips(session, webview))) send(message);
     for (const pending of this.pendingConfirms?.values() ?? []) {
       if (pending.session === session) send(pending.request);
     }
@@ -7087,8 +7087,6 @@ Only continue if you trust this code.`,
           this.pauseQueuedSends(session);
           return false;
         }
-        // A submission can arrive before startup creates the provider client.
-        target.client ??= session.client;
       }
       return true;
     } catch {
@@ -7102,8 +7100,31 @@ Only continue if you trust this code.`,
       .filter(id => !this.uplink?.queueDeliveryAvailable || this.uplink.hasQueueSubmit(id));
   }
 
+  private canResumeQueuedSends(session: Session): boolean {
+    const id = session.activeSessionId;
+    if (!session.queuedSendPaused || !id || session.deleted || session.priming
+        || !session.queuedSends.some(item => item.submissionId)
+        || session.queuedSends.some(item => item.submissionId && session.queueDestinations.get(item)?.sessionId !== id)
+        || this.continuationMeta(id)?.continuedIn) return false;
+    const cwd = this.sessionCwd(session);
+    return (!session.client || (session.client.sessionId === id && this.pool.has(session)))
+      && (!session.worktree?.managedId || defaultFs.existsSync(cwd))
+      && cwdIsAuthorized(cwd, this.authorizedSessionCwds(), pathsEqual);
+  }
+
+  private queueSnapshot(session: Session, includeIds = this.uplink?.queueDeliveryAvailable) {
+    const queue = sessionQueueSnapshot(session, includeIds);
+    if (this.canResumeQueuedSends(session)) queue.canResume = true;
+    return queue;
+  }
+
+  private uiSnapshot(session: Session, localChips?: FileChip[]) {
+    return sessionUiSnapshot(session, this.displayMode(session), localChips ?? session.chips,
+      this.queueSnapshot(session, localChips ? false : this.uplink?.queueDeliveryAvailable));
+  }
+
   private emitQueuedSends(session: Session): void {
-    this.emit(session, sessionQueueSnapshot(session, this.uplink?.queueDeliveryAvailable));
+    this.emit(session, this.queueSnapshot(session));
   }
 
   // Cancel delivery only. The queue, its attachments and its ID stay put.
@@ -14400,7 +14421,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       session.firstUserMessageForTitle = undefined;
     }
     session.priming = true;
-    session.primingResumeId = resumeId;
     session.compactUsageArmed = false;
     session.adapterCompactThisTurn = false;
     session.adapterTurnCallUsed = [];
@@ -16197,11 +16217,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           refuse("Refresh this page to queue messages.");
           break;
         }
-        const currentId = session.activeSessionId ?? (session.priming ? session.primingResumeId : undefined);
-        if (msg.sessionId !== currentId || (session.client?.sessionId && msg.sessionId !== session.client.sessionId)
+        if (!sessionReadyForPrompt(session) || !this.pool.has(session)
+            || msg.sessionId !== session.activeSessionId || msg.sessionId !== session.client?.sessionId
             || session.deleted || this.continuationMeta(msg.sessionId)?.continuedIn
             || !cwdIsAuthorized(this.sessionCwd(session), this.authorizedSessionCwds(), pathsEqual)) {
-          refuse("This conversation changed. Check it before sending again.");
+          refuse("This conversation changed or is still starting. Check it before sending again.");
           break;
         }
         if (session.acceptedQueueSubmissions.has(msg.submissionId)
@@ -16214,7 +16234,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           refuse("An attachment is missing. Add it again before sending.");
           break;
         }
-        const destination = { ...this.queueDestination(session), sessionId: msg.sessionId };
+        const destination = this.queueDestination(session);
         if (session.hasHistory) this.reportRemoteMessage(session, origin);
         session.queuedSends = enqueueQueuedSend(session.queuedSends, msg.text, chips, { submissionId: msg.submissionId });
         if (session.turnToken?.stopRequested || session.status === "error") session.queuedSendPaused = true;
@@ -16235,10 +16255,38 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       case "resumeQueuedSends": {
         if (origin === "remote" && (!clientId || !this.uplink?.hasQueueSubmit(clientId))) break;
-        if (!session.queuedSendPaused || msg.queueId !== queueSnapshotId(session.queuedSends)
-            || !session.queuedSends.some(item => item.submissionId)) break;
-        // Give a later Stop its own revision even if the contents stay the same.
-        session.queuedSends = session.queuedSends.slice();
+        if (!session.queuedSendPaused || msg.queueId !== queueSnapshotId(session.queuedSends)) {
+          this.emitQueuedSends(session);
+          break;
+        }
+        // Consume this revision even if the request fails or startup takes time.
+        const items = session.queuedSends = session.queuedSends.slice();
+        const refuse = (text: string) => {
+          this.emitQueuedSends(session);
+          if (requester) this.sendRemoteRequester(requester, { type: "error", text });
+          else replyLocal({ type: "error", text });
+        };
+        if (!this.canResumeQueuedSends(session)) {
+          refuse("Cannot send these queued messages in this conversation.");
+          break;
+        }
+        if (!session.client) {
+          // Keep the block paused through startup, including its automatic flush.
+          await this.ensureClient(session, session.provider === "agy" ? clientId : undefined);
+          if (!session.queuedSendPaused || session.queuedSends !== items) break;
+          if (!session.client && !session.priming && !session.activeSessionId && !session.deleted
+              && session.gen === ownerGeneration + 1) session.activeSessionId = ownerId;
+          if (!session.client || !this.canResumeQueuedSends(session)) {
+            refuse("Could not restart this conversation. Your messages are still paused.");
+            break;
+          }
+        }
+        // Explicit Send follows the current mode and process. Automatic delivery
+        // still checks the destination captured when the message was queued.
+        const destination = this.queueDestination(session);
+        for (const item of items) {
+          if (item.submissionId) session.queueDestinations.set(item, destination);
+        }
         session.queuedSendPaused = false;
         if (session.status === "error") this.setStatus(session, "idle");
         this.emitQueuedSends(session);
@@ -16502,7 +16550,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const unboundEdit = msg.queueId && msg.restore && !s.activeSessionId;
         const privateEdit = msg.restore && !!requester && !!clientId && this.uplink?.hasQueueSubmit?.(clientId);
         if (msg.queueId !== undefined && (unboundEdit || msg.queueId !== queueSnapshotId(s.queuedSends))) {
-          this.emit(s, { ...sessionQueueSnapshot(s, this.uplink?.queueDeliveryAvailable), refusedClearId: msg.queueId });
+          this.emit(s, { ...this.queueSnapshot(s), refusedClearId: msg.queueId });
           if (unboundEdit) this.reportRequester(requester, "warning", "Wait for the session to start before editing the queued message.");
           else if (privateEdit) this.reportRequester(requester, "warning", "The queue changed before the edit. Check the queued messages before sending.");
           return;
@@ -24780,11 +24828,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       void wv.postMessage(this.localizeHistoryMessage(m, wv));
     }
     void wv.postMessage({ type: "historyReplay", active: false });
-    for (const m of sessionUiSnapshot(
-      session,
-      this.displayMode(session),
-      this.localPreviewChips(session, wv),
-    )) {
+    for (const m of this.uiSnapshot(session, this.localPreviewChips(session, wv))) {
       void wv.postMessage(m);
     }
     this.postMode();
@@ -25153,7 +25197,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const snapshot: HostMsg[] = [
       ...(identity ? [identity] : []),
       ...bracketRemoteSnapshot(session.buffer),
-      ...sessionUiSnapshot(session, this.displayMode(session), session.chips, this.uplink?.queueDeliveryAvailable),
+      ...this.uiSnapshot(session),
       { type: "setBusy", ...rehydrateBusyChrome(session) },
     ];
     for (const clientId of clientIds) {
@@ -26026,11 +26070,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       wv.postMessage({ type: "historyReplay", active: true });
       for (const m of session.buffer) wv.postMessage(this.localizeHistoryMessage(m, wv));
       wv.postMessage({ type: "historyReplay", active: false });
-      for (const m of sessionUiSnapshot(
-        session,
-        this.displayMode(session),
-        this.localPreviewChips(session, wv),
-      )) wv.postMessage(m);
+      for (const m of this.uiSnapshot(session, this.localPreviewChips(session, wv))) wv.postMessage(m);
     }
     // Remote clients don't share the webview, so replay the same clear + buffer
     // to them over the uplink — otherwise re-focusing a session that's still
@@ -26045,7 +26085,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         { type: "clearMessages" },
         ...(identity ? [identity] : []),
         ...bracketRemoteSnapshot(session.buffer),
-        ...sessionUiSnapshot(session, this.displayMode(session), session.chips, this.uplink?.queueDeliveryAvailable),
+        ...this.uiSnapshot(session),
       ];
       for (const m of replay) {
         this.sendRemoteSession(session, m);
@@ -27299,7 +27339,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.refreshWorkflowCompletions(session);
     if (session.provider === "deepseek") void session.client?.refreshCommands?.();
     for (const msg of bracketRemoteSnapshot(session.buffer)) this.sendRemoteClient(clientId, msg);
-    for (const msg of sessionUiSnapshot(session, this.displayMode(session), session.chips, this.uplink?.queueDeliveryAvailable)) {
+    for (const msg of this.uiSnapshot(session)) {
       this.sendRemoteClient(clientId, msg);
     }
     if (notifyCatalog) this.postRepoCatalog();
@@ -29138,7 +29178,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       snap.push(...bracketRemoteSnapshot(session.buffer));
     }
     if (session && sessionCwdOk) {
-      snap.push(...sessionUiSnapshot(session, this.displayMode(session), session.chips, this.uplink?.queueDeliveryAvailable));
+      snap.push(...this.uiSnapshot(session));
     }
     const usesLegacyQueue = session && sessionCwdOk && session.queuedSendRequiresRelay
       && !session.queuedSends.some(item => item.submissionId) && this.legacyQueueClients(session).includes(clientId);

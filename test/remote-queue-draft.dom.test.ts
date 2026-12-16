@@ -45,6 +45,7 @@ it.each([true, false])("keeps the new chat draft and blocks queue actions until 
   expect(p.view.posted.filter(msg => ["queueSubmit", "queueSend", "steerSend", "steerQueued", "cancel"].includes(msg.type))).toEqual([]);
   expect(p.input.value).toBe("only for the new conversation");
   expect((p.view.doc.getElementById("send-btn") as HTMLButtonElement).disabled).toBe(true);
+  expect((p.view.doc.getElementById("send-btn")!.previousElementSibling as HTMLButtonElement).hidden).toBe(false);
   p.post({ type: "sessionName", sessionId: "next", name: "New chat", cwd: "/demo" });
   p.post({ type: "sessions", activeId: "next", entries: [{ id: "next", cwd: "/demo", displayName: "New chat" }],
     offset: 0, total: 1, query: "" });
@@ -52,6 +53,43 @@ it.each([true, false])("keeps the new chat draft and blocks queue actions until 
   expect(p.submit(p.input.value)).toMatchObject(upgraded
     ? { type: "queueSubmit", sessionId: "next", text: "only for the new conversation" }
     : { type: "queueSend", text: "only for the new conversation" });
+});
+
+it.each(["refused", "reused"])("restores Stop and follow-ups after a %s New", result => {
+  const p = phone();
+  const catalog = (activeId: string) => p.post({ type: "sessions", activeId, offset: 0, total: 2, query: "",
+    entries: ["current", "empty"].map(id => ({ id, cwd: "/demo", displayName: id })) });
+  catalog("current");
+  click(p.view.window, p.view.doc.getElementById("new-btn")!);
+  const request = p.view.posted.findLast(msg => msg.type === "newSession")!;
+  const id = result === "reused" ? "empty" : "current";
+  if (result === "refused") p.post({ type: "error", text: "Try again later" });
+  else p.post({ type: "composerDraftSession", draftId: request.draftId, sessionId: id });
+  catalog(id);
+  p.post({ type: "sessionName", sessionId: id, name: id, cwd: "/demo" });
+  p.post({ type: "agentStart" });
+  const stop = p.view.doc.getElementById("send-btn") as HTMLButtonElement;
+  expect(stop.classList.contains("stop")).toBe(true);
+  expect(stop.disabled).toBe(false);
+  expect(p.submit("follow-up")).toMatchObject({ type: "queueSubmit", sessionId: id, text: "follow-up" });
+});
+
+it.each(["lock", "startup"])("keeps Enter and voice in the composer during a %s", reason => {
+  for (const voice of [false, true]) {
+    const p = phone();
+    if (reason === "lock") p.post({ type: "setBusy", value: true, locked: true });
+    else p.post({ type: "startupStatus", provider: "codex", stage: "loading", startedAt: Date.now() });
+    if (voice) p.post({ type: "voiceSubmit", text: "hold this" });
+    else {
+      p.input.value = "hold this";
+      p.input.dispatchEvent(new p.view.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    }
+    expect(p.view.posted.filter(m => ["queueSubmit", "queueSend", "steerSend", "send", "cancel"].includes(m.type))).toEqual([]);
+    expect(p.input.value).toBe("hold this");
+    p.post({ type: "startupStatus", provider: "codex", stage: null });
+    p.post({ type: "setBusy", value: true, locked: false });
+    expect(p.submit(p.input.value)).toMatchObject({ type: "queueSubmit", text: "hold this" });
+  }
 });
 
 it.each(["no session", "updating"])("keeps a busy draft locally with %s", reason => {

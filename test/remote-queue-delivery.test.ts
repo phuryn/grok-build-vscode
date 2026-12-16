@@ -97,27 +97,100 @@ describe("remote queue delivery", () => {
     },
   );
 
-  it.each(["starting", "loading"])("holds a follow-up while %s and delivers once after joining the pool", async phase => {
+  it.each(["starting", "no client", "outside pool"])("returns a follow-up while %s", async phase => {
     const h = queueDeliveryHost();
     h.finish();
-    h.session.priming = true;
-    h.sidebar.pool.delete(h.session);
-    h.session.client = undefined;
-    if (phase === "loading") {
-      h.session.activeSessionId = undefined;
-      h.session.primingResumeId = h.sessionId;
-    }
+    if (phase === "starting") h.session.priming = true;
+    if (phase === "no client") h.session.client = undefined;
+    if (phase === "outside pool") h.sidebar.pool.delete(h.session);
     await h.submit("starting", "while starting");
-    expect(h.session.queuedSends).toMatchObject([{ submissionId: deliveryId("starting") }]);
-    expect(h.prompts).toEqual([]);
-    h.clients.detachClient("viewer");
-    h.session.activeSessionId = h.sessionId;
-    h.session.client = h.client;
-    h.session.priming = false;
-    h.sidebar.pool.add(h.session);
-    await h.sidebar.maybeFlushQueuedSends(h.session);
-    expect(h.prompts).toEqual(["high"]);
+    expect(h.remote).toContainEqual(expect.objectContaining({
+      type: "error", submissionId: deliveryId("starting"), deliveryRefused: true,
+    }));
     expect(h.session.queuedSends).toEqual([]);
+    expect(h.prompts).toEqual([]);
+  });
+
+  async function stopped() {
+    const h = queueDeliveryHost();
+    h.sidebar.armCancelRecovery = vi.fn();
+    await h.submit("first", "as written");
+    await h.receive({ type: "cancel" });
+    h.finish();
+    const resume = { type: "resumeQueuedSends", queueId: queueSnapshotId(h.session.queuedSends) };
+    return { ...h, resume };
+  }
+
+  it.each(["mode", "restart", "exit"])("explicit Send uses the current conversation after %s", async change => {
+    const h = await stopped();
+    if (change === "mode") h.session.autoApprove = true;
+    else {
+      h.session.gen++;
+      h.session.client = Object.create(h.client);
+      if (change === "exit") {
+        h.session.client = undefined;
+        h.session.status = "error";
+        h.sidebar.pool.delete(h.session);
+        h.sidebar.startSession.mockImplementation(async (id: string, session: Session) => {
+          expect(id).toBe(h.sessionId);
+          session.client = h.client;
+          h.sidebar.pool.add(session);
+          return h.client;
+        });
+      }
+    }
+    await h.receive(h.resume);
+    await vi.waitFor(() => expect(h.prompts).toEqual(["high"]));
+    expect(h.sidebar.startSession).toHaveBeenCalledTimes(change === "exit" ? 1 : 0);
+    expect(h.session.queuedSends).toEqual([]);
+  });
+
+  it.each(["deleted", "continued", "unauthorized", "different"])("withholds Send when the conversation is %s", async reason => {
+    const h = await stopped();
+    if (reason === "deleted") h.session.deleted = true;
+    if (reason === "continued") h.sidebar.continuationMeta = () => ({ continuedIn: { title: "Next" } });
+    if (reason === "unauthorized") h.sidebar.authorizedSessionCwds = () => [];
+    if (reason === "different") h.session.activeSessionId = "other";
+    const snapshot = h.sidebar.uiSnapshot(h.session).find((m: { type: string }) => m.type === "queuedSends");
+    expect(snapshot).toMatchObject({ paused: true });
+    expect(snapshot.canResume).toBeUndefined();
+    h.sidebar.emitQueuedSends(h.session);
+    expect(h.local.filter(m => m.type === "queuedSends").at(-1)?.canResume).toBeUndefined();
+    await h.receive(h.resume);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(h.remote).toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(h.prompts).toEqual([]);
+    expect(h.sidebar.startSession).not.toHaveBeenCalled();
+  });
+
+  it("keeps the paused block and reports a failed restart", async () => {
+    const h = await stopped();
+    h.session.client = undefined;
+    h.session.status = "error";
+    h.sidebar.startSession.mockImplementation(async () => {
+      h.session.gen++;
+      h.session.activeSessionId = undefined;
+    });
+    await h.receive(h.resume);
+    expect(h.session.activeSessionId).toBe(h.sessionId);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(h.session.queuedSends[0].text).toBe("as written");
+    expect(h.remote).toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(h.prompts).toEqual([]);
+  });
+
+  it("rechecks the destination after restarting before releasing any text", async () => {
+    const h = await stopped();
+    h.session.client = undefined;
+    h.sidebar.startSession.mockImplementation(async () => {
+      h.session.client = h.client;
+      h.sidebar.authorizedSessionCwds = () => [];
+      return h.client;
+    });
+    await h.receive(h.resume);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(h.prompts).toEqual([]);
+    expect(h.remote).toContainEqual(expect.objectContaining({ type: "error" }));
   });
 
   it("keeps a follow-up that arrives after Stop paused, even for direct Steer", async () => {

@@ -8239,7 +8239,7 @@
    * resume: the next ordinary catalog push clears it.
    */
   function noteHostIdentityKnown(sessionId) {
-    if (IS_REMOTE && state.busy && !state.railIdentityUnknown) updateSendButton();
+    if (IS_REMOTE && state.busy) updateSendButton();
     if (state.railTransition || !state.railIdentityUnknown) return;
     // The paint may have been abandoned by the watchdog, but the REQUEST is
     // still out there — resumes are serialised host-side, so a superseded one
@@ -8250,7 +8250,6 @@
     if (!railIdentitySatisfies(sessionId)) return;
     state.railIdentityUnknown = false;
     state.railExpectedIdentity = null;
-    updateSendButton();
     // Repaint. Each row's ⋯ menu is a closure that captured the gate value when
     // the row was BUILT, and the transition's own completion already
     // re-rendered before this ran — so without this the actions stay hidden
@@ -8711,7 +8710,6 @@
     if (composerSessionId === draftId) {
       composerSessionId = sessionId;
       composerLoadDraft = null;
-      updateSendButton();
     } else if (composerDrafts.has(draftId)) {
       const draft = composerDrafts.get(draftId);
       if (composerSessionId === sessionId) {
@@ -8834,6 +8832,7 @@
     // A New's pending draft stays bindable if the host creates it after all.
     composerExpectedSessionId = null;
     if (state.activeSessionId) switchComposerDraft(state.activeSessionId, false, true);
+    updateSendButton();
     syncFocusedRemoteHandoff();
     // historyReplay owns the veil while a transcript is materialising; leave
     // it up if we are mid-replay so aborting a superseded click cannot blank a
@@ -22235,7 +22234,7 @@ ${fullText}`
         newBtn.disabled = false;
         newBtn.title = l10n("New session");
       }
-    } else if (state.busyLocked || !queueTargetReady()) {
+    } else if (state.busyLocked) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = "Initializing…";
       initializing = true;
@@ -22248,7 +22247,7 @@ ${fullText}`
         : state.activeProviderNamed
         ? l10n("Queue — sends when {0} finishes", agentName())
         : l10n("Queue — sends when the agent finishes");
-      sendBtn.disabled = false;
+      sendBtn.disabled = !queueTargetReady();
     } else {
       if (!keepStopIcon) sendBtn.innerHTML = ICON.square;
       sendBtn.title = l10n("Stop");
@@ -22271,12 +22270,13 @@ ${fullText}`
   // turn into a cancel (#37). A composer holding only an attachment is send-intent.
   function queueFromComposer() {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
-    if (continuationCarry || !queueTargetReady()) return true;
+    if (continuationCarry) return true;
     if (composerClosed()) return true;
     if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
     const t = input.value.trim();
     const chips = explicitVisibleChips(state.chips);
     if (!composerHasSendIntent(t, state.chips)) return false;
+    if (!queueTargetReady()) return true;
     if (refuseUnsupportedComposerImages()) return true;
     const away = IS_REMOTE && !state.hostCaps?.queueSubmit && window.__grokHoldRemoteSend?.(t, visibleChipIds(chips));
     if (away) {
@@ -22533,6 +22533,7 @@ ${fullText}`
 
   function sendOrStop(event) {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
+    if (remoteQueueStarting()) return;
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
     // A model or effort the picker is still SHOWING belongs to this send. The
     // document's own click listener flushes on the way out, but it sits on the
@@ -23501,9 +23502,14 @@ ${fullText}`
     return IS_REMOTE && (window.__grokQueueSubmitAvailable?.() ?? state.hostCaps?.queueSubmit === true);
   }
 
+  function remoteQueueStarting() {
+    return IS_REMOTE && state.hostCaps?.queueSubmit && (state.busyLocked || state.startupStatus);
+  }
+
   function queueTargetReady() {
-    return !IS_REMOTE || (railIdlessActionsAllowed() && state.cloudHostUpdate?.state !== "updating" &&
-      (!composerSessionId || composerSessionId === state.activeSessionId) &&
+    // The separate rail identity check can outlive a refused switch or a reused empty chat.
+    return !IS_REMOTE || (!state.railTransition && state.cloudHostUpdate?.state !== "updating" &&
+      !remoteQueueStarting() &&
       (!state.hostCaps?.queueSubmit || !!state.activeSessionId));
   }
 
@@ -23577,7 +23583,7 @@ ${fullText}`
     let press;
     let suppressClick = false;
     const run = () => {
-      if (button.isConnected && !composerClosed() && queueTargetReady()) act();
+      if (button.isConnected && !composerClosed() && !(IS_REMOTE && state.railTransition)) act();
     };
     button.onpointerdown = (e) => {
       e.stopPropagation();
@@ -23714,7 +23720,9 @@ ${fullText}`
       resume.setAttribute("aria-label", resume.title);
       resume.innerHTML = `${ICON.arrowUp}<span>${escapeHtml(l10n("Send"))}</span>`;
       queueAction(resume, () => {
-        if (!IS_REMOTE || queueSubmitAvailable()) vscode.postMessage({ type: "resumeQueuedSends", queueId });
+        if ((IS_REMOTE && !queueSubmitAvailable()) || vscode.postMessage({ type: "resumeQueuedSends", queueId }) === false) {
+          hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
+        }
       });
       actions.appendChild(resume);
     }
@@ -25936,13 +25944,8 @@ ${fullText}`
           ? composeVoiceInsertion(state.voiceBefore, msg.text || "", state.voiceAfter).value
           : (msg.text || "");
         const t = composed.trim();
-        // A context-window change refuses sends, and it is not a busy turn,
-        // so nothing below would send or queue these words. Leave them in the
-        // composer as ordinary text, as a typed send meeting the same lock
-        // does, and end this insertion: the next utterance anchors afresh on
-        // whatever the composer holds then, corrections and the draft of a
-        // conversation opened meanwhile included.
-        if (t && !state.busy && state.contextWindowSelection?.changing) {
+        // Keep the words editable under the same startup and context locks as Enter.
+        if (t && (remoteQueueStarting() || (!state.busy && state.contextWindowSelection?.changing))) {
           input.value = composed;
           input.setSelectionRange(composed.length, composed.length);
           state.voiceLive = false;
