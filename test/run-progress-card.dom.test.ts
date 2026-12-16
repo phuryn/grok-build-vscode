@@ -255,10 +255,11 @@ describe("one live workflow surface", () => {
     expect(steps.map(step => step.querySelector(".workflow-state-marker")?.getAttribute("data-state"))).toEqual(states);
     expect(steps.every(step => step.querySelector(".workflow-state-marker")!.classList.contains("workflow-step-ring"))).toBe(true);
     expect(pin(h).querySelector(".workflow-phase-arrow")).toBeNull();
-    // Seven steps fold: the current one with a neighbour each side, the rest in "+4".
+    // The folded steps include a failure, so their label and marker carry it.
     const slots = [...pin(h).querySelector(".workflow-phases")!.children].filter(slot => !hidden(slot));
     expect(slots.map(slot => [slot.textContent, (slot as HTMLElement).dataset.track]))
-      .toEqual([["done", "none"], ["active", "done"], ["pending", "todo"], ["+4", "todo"]]);
+      .toEqual([["done", "none"], ["active", "done"], ["pending", "todo"], ["Failed: +4", "todo"]]);
+    expect(slots.at(-1)?.querySelector(".workflow-state-marker svg")).not.toBeNull();
     expect(h.window.getComputedStyle(steps[1].querySelector(".workflow-phase-label") as any).fontWeight).toBe("700");
     expect(steps[1].getAttribute("aria-current")).toBe("step");
     const rings = steps.map(step => step.querySelector(".workflow-step")!);
@@ -619,7 +620,7 @@ describe("the process on top, agents under their step", () => {
     { agent_id: "r2", label: "research:docs", phase: "Research", state: "running", tokens_used: 0 },
   ];
 
-  it("draws done, running, next and failed rings in their own band, the track green up to the step in progress", () => {
+  it("draws phase markers in their own band, with a triangle and text for a failed step", () => {
     const h = boot();
     send(h, { agents }); expand(h);
     const band = pin(h).querySelector(".workflow-steps")!;
@@ -634,7 +635,9 @@ describe("the process on top, agents under their step", () => {
     expect([...report.querySelectorAll(".workflow-phase")].map(s => s.querySelector(".workflow-step-ring")!.getAttribute("data-state")))
       .toEqual(["done", "failed", "pending", "pending"]);
     const css = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.workflow-step \.workflow-step-ring\[data-state="failed"\] \{[^}]*background: transparent/);
+    const failed = report.querySelector('.workflow-phase[data-state="failed"]')!;
+    expect(failed.querySelector(".workflow-step-ring svg")).not.toBeNull();
+    expect(failed.querySelector(".workflow-phase-label")?.textContent).toBe("Failed: Research");
     expect(css).toMatch(/\.workflow-phases \[data-track="done"\]::before \{ background: var\(--vscode-charts-green/);
   });
 

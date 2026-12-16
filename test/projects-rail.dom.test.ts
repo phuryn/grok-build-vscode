@@ -254,7 +254,7 @@ describe("projects rail", () => {
     window.close();
   });
 
-  it("keeps a New draft when the previous open is refused", () => {
+  it.each([{ resumeFailed: { id: "b" } }, { sessionId: "b" }])("keeps a New draft when the previous open is refused (%j)", scope => {
     const { doc, window, posted } = boot();
     const cwd = "/work/alpha";
     dispatch(window, { ...sessionsFrame([row("a", cwd, "A"), row("b", cwd, "B")]), activeId: "a" });
@@ -268,11 +268,39 @@ describe("projects rail", () => {
     const input = doc.getElementById("input") as HTMLTextAreaElement;
     input.value = "for my new chat";
     input.dispatchEvent(new window.Event("input", { bubbles: true }));
-    dispatch(window, { type: "error", text: "Could not restore B", resumeFailed: { id: "b" } });
+    dispatch(window, { type: "error", text: "Could not restore B", ...scope });
     expect(input.value).toBe("for my new chat");
     dispatch(window, { type: "sessionName", sessionId: "new", name: "New chat", cwd });
     dispatch(window, { ...sessionsFrame([row("new", cwd, "New chat")]), activeId: "new" });
     expect(input.value).toBe("for my new chat");
+    window.close();
+  });
+
+  it.each([
+    [{ resumeFailed: { id: "b" } }, true],
+    [{ sessionId: "b" }, true],
+    [{ resumeFailed: { id: "c" } }, false],
+    [{}, false],
+  ] as const)("keeps Send blocked for a newer rail click only when the error is for another conversation (%j)", (scope, stillOpening) => {
+    const { doc, window, posted } = boot();
+    const cwd = "/work/alpha";
+    dispatch(window, { ...sessionsFrame(["a", "b", "c"].map(id => row(id, cwd, id.toUpperCase()))), activeId: "a" });
+    dispatch(window, { type: "session", sessionId: "a", models: [] });
+    dispatch(window, { type: "setBusy", value: false });
+    click(window, doc.querySelector('#projects-rail [data-session-id="b"]')!);
+    click(window, doc.querySelector('#projects-rail [data-session-id="c"]')!);
+    expect(posted).toContainEqual(expect.objectContaining({ type: "resumeSession", id: "c" }));
+    dispatch(window, { type: "error", text: "Could not open conversation", ...scope });
+    const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+    input.value = "Wait for the conversation to open";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    expect(doc.querySelector<HTMLButtonElement>("#send-btn")!.disabled).toBe(stillOpening);
+    if (stillOpening) {
+      input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(posted.filter(m => m.type === "send")).toEqual([]);
+      dispatch(window, { type: "sessionName", sessionId: "c", name: "C", cwd });
+      expect(doc.querySelector<HTMLButtonElement>("#send-btn")!.disabled).toBe(false);
+    }
     window.close();
   });
 

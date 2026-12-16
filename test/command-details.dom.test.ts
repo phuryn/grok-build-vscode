@@ -6,7 +6,7 @@
 // with the tool-group header's chevron affordance. Outputs attach by
 // exact-command FIFO, with a standalone fallback row so output is never
 // dropped. Success is silent (exit 0 = just the output); failure gets an
-// [Error] marker + error tint; a kill is [Cancelled], not an error.
+// failure marker on the row and an Error label in its details.
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { bootWebview, dispatch, click } from "./webview-harness";
@@ -103,7 +103,7 @@ describe("command details (#41)", () => {
     expect(flat.classList.contains("expanded")).toBe(true);
   });
 
-  it("outputs attach FIFO when the same command runs twice in one batch; exit 1 is [Error]", () => {
+  it("outputs attach FIFO when the same command runs twice in one batch; exit 1 is labelled Error", () => {
     const { window, doc } = bootWebview();
     dispatch(window, exec("a", "npm test"));
     dispatch(window, exec("b", "npm test"));
@@ -121,14 +121,21 @@ describe("command details (#41)", () => {
     const details = [...doc.querySelectorAll(".tool-item .tool-item-details")];
     expect(details[0].querySelector(".tool-cmd-output")!.textContent).toBe("first run");
     expect(details[1].querySelector(".tool-cmd-output")!.textContent).toBe("second run");
-    const failedRow = details[1].querySelector(".cmd-out") as HTMLElement;
-    expect(failedRow.classList.contains("failed")).toBe(true);
-    expect(failedRow.querySelector(".cmd-out-marker")!.textContent).toBe("[Error] exit 1");
-    // The non-zero exit also rolls up to the ROW + GROUP (error at a glance,
-    // consistent with a status:"failed" tool); the exit-0 row stays clean.
-    expect(items[1].classList.contains("tool-failed")).toBe(true);
-    expect(items[0].classList.contains("tool-failed")).toBe(false);
-    expect((items[1].closest(".tool-group") as HTMLElement).classList.contains("has-error")).toBe(true);
+    const group = items[1].closest(".tool-group")!;
+    const header = group.querySelector(".tool-group-header")!;
+    expect(group.classList.contains("has-error")).toBe(false);
+    expect(header.querySelector(".tool-failure-marker")).toBeNull();
+    expect(header.textContent).toContain("Ran 2 commands (1 failed)");
+    expect((group.querySelector(".tool-group-body") as HTMLElement).hidden).toBe(true);
+    click(window, header);
+    expect(items[1].querySelector(".tool-item-label")?.textContent).toMatch(/^Failed: /);
+    expect(items[1].querySelector(".tool-failure-marker svg")).not.toBeNull();
+    expect(items[0].querySelector(".tool-failure-marker")).toBeNull();
+    expect((details[1] as HTMLElement).hidden).toBe(true);
+    click(window, items[1]);
+    expect((details[1] as HTMLElement).hidden).toBe(false);
+    expect(details[1].querySelector(".tool-error-label")?.textContent).toBe("Error");
+    expect(details[1].querySelector(".cmd-out-marker")?.textContent).toBe("exit 1");
   });
 
   it("a lone non-zero command flags its flattened row as failed (not just the OUT box)", () => {
@@ -137,8 +144,9 @@ describe("command details (#41)", () => {
     close(window); // 1 call → flattens to .tool-flat
     dispatch(window, out("node build.js", "boom", 1));
     const flat = doc.querySelector(".tool-flat") as HTMLElement;
-    expect(flat.classList.contains("tool-failed")).toBe(true);
-    expect(flat.querySelector(".cmd-out-marker")!.textContent).toBe("[Error] exit 1");
+    expect(flat.querySelector(".tool-label")?.textContent).toMatch(/^Failed: /);
+    expect(flat.querySelector(".tool-failure-marker svg")).not.toBeNull();
+    expect(flat.querySelector(".tool-error-label")?.textContent).toBe("Error");
   });
 
   it("an output with no matching row gets a standalone fallback row (never dropped)", () => {
@@ -580,7 +588,7 @@ ${command}` },
     expect(outFor("b")).toBe("Dell");
   });
 
-  it("a non-zero self-executed command shows [Error] exit N in its OUT box", () => {
+  it("a non-zero self-executed command shows Error and the exit code in its OUT box", () => {
     const { window, doc } = bootWebview();
     dispatch(window, exec("e", "(cd x ; git status)"));
     close(window);
@@ -588,7 +596,8 @@ ${command}` },
 
     const outRow = doc.querySelector(".cmd-out") as HTMLElement;
     expect(outRow.classList.contains("failed")).toBe(true);
-    expect(outRow.querySelector(".cmd-out-marker")!.textContent).toBe("[Error] exit 1");
+    expect(outRow.querySelector(".tool-error-label")?.textContent).toBe("Error");
+    expect(outRow.querySelector(".cmd-out-marker")!.textContent).toBe("exit 1");
     expect(outRow.querySelector(".tool-cmd-output")!.textContent).toContain("Missing closing");
   });
 
@@ -735,7 +744,7 @@ ${command}` },
     expect(outRow.querySelector(".tool-cmd-output")).toBeNull();
   });
 
-  it("a non-zero exit with no output shows only [Error], no (no output) filler", () => {
+  it("a non-zero exit with no output shows Error and the exit code without filler", () => {
     const { window, doc } = bootWebview();
     dispatch(window, exec("f", "false"));
     close(window);
@@ -743,7 +752,8 @@ ${command}` },
 
     const outRow = doc.querySelector(".cmd-out") as HTMLElement;
     expect(outRow.classList.contains("failed")).toBe(true);
-    expect(outRow.querySelector(".cmd-out-marker")!.textContent).toBe("[Error] exit 1");
+    expect(outRow.querySelector(".tool-error-label")?.textContent).toBe("Error");
+    expect(outRow.querySelector(".cmd-out-marker")!.textContent).toBe("exit 1");
     expect(outRow.querySelector(".tool-cmd-output")).toBeNull();
   });
 

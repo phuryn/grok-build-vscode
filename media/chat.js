@@ -4812,9 +4812,7 @@
           if (composerSessionId) composerDrafts.delete(composerSessionId);
           renderInputHighlight();
         }
-        worktreeRequest = undefined;
-        input.readOnly = false;
-        updateSendButton();
+        finishWorktreeRequest();
       }
       if (msg.state === "failed" && worktreeRecovery === msg.sessionId) {
         for (const button of worktreeNotice?.querySelectorAll("button") || []) button.disabled = false;
@@ -4840,6 +4838,22 @@
       worktreeBanner(text, msg.state !== "starting" || msg.cancellable ? [{ label: l10n("Cancel"), run: cancel }] : []);
     }
   }
+
+  function finishWorktreeRequest() {
+    worktreeRequest = undefined;
+    input.readOnly = false;
+    updateSendButton();
+  }
+
+  function recoverWorktreeRelayError(msg) {
+    if (msg.from !== "relay" || !msg.submissionId || msg.submissionId !== worktreeRequest?.submissionId) return false;
+    finishWorktreeRequest();
+    renderWhereChip();
+    addError(`AFK Pilot: desktopWorktree failed — ${msg.text}`, msg.code);
+    return true;
+  }
+
+  if (IS_REMOTE) window.__grokRecoverWorktreeRelayError = recoverWorktreeRelayError;
 
   function renderContinueDestinationPicker(dests, sessionId) {
     state.gearView = "continue";
@@ -7146,6 +7160,7 @@
 
   function railHistoryAnchor() {
     if (!railAvailable() || !document.body.classList.contains("has-rail")) return null;
+    if (compactSessionHead()) return document.querySelector("#session-head-actions .rail-menu-btn");
     return document.getElementById("session-history") || document.getElementById("session-head-main");
   }
 
@@ -7881,6 +7896,12 @@
     if (e.key === "Escape") {
       if (railIconPickerEl) { closeRailIconPicker(); return; }
       if (railColorPickerEl) { closeRailColorPicker(); return; }
+      if (!railMenuEl && !historyPopover.hidden && compactSessionHead()) {
+        e.preventDefault();
+        closePopovers();
+        railHistoryAnchor()?.focus({ preventScroll: true });
+        return;
+      }
       closeRailMenu();
     }
   });
@@ -7936,6 +7957,7 @@
     if (menuKey) btn.dataset.railMenuKey = menuKey;
     btn.onclick = (e) => {
       e.stopPropagation();
+      if (menuKey === "session-head" && compactSessionHead() && !historyPopover.hidden) closePopovers();
       openRailMenu(btn, typeof items === "function" ? items() : items, menuKey);
     };
     btn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); };
@@ -8852,6 +8874,7 @@
     if (!state.railTransition || state.railTransition.token !== token) return;
     clearRailTransitionTimer();
     state.railTransition = null;
+    updateSendButton();
     // Identity is confirmed. The veil continues only while the host is still
     // replaying history — otherwise a silent empty new-session would leave
     // "Loading conversation" up forever.
@@ -10229,10 +10252,7 @@
     };
   }
 
-  // History stays a dedicated control; New sits next to it on every surface
-  // (top-bar `#new-btn`, remote `#session-new`). Older remote pages omit the
-  // latter — inject it after History so current-project New is still there
-  // when the rail is closed (see railSessionMenuItems).
+  // Keep the dedicated New control available on headers with room for it.
   function ensureVisibleNewSession() {
     if (newBtn) {
       newBtn.hidden = false;
@@ -10250,6 +10270,11 @@
       if (!sessionNew.classList.contains("icon-btn")) sessionNew.classList.add("icon-btn");
       wireSessionNewButton(sessionNew);
     }
+  }
+
+  function compactSessionHead() {
+    const head = IS_REMOTE && $("session-head");
+    return !!head && getComputedStyle(head).getPropertyValue("--session-head-compact-actions").trim() === "1";
   }
 
   /** VS Code's compact top-bar overflow. Desktop and remote keep the richer
@@ -10329,12 +10354,27 @@
     // reads the conversation being LEFT while the host has already moved to the
     // one being opened. railSessionMenuItems disables the id-less actions for
     // that window rather than this call site withholding them.
-    if (!record) return;
-    menuSlot.appendChild(railMenuButton(
+    if (!record && !menuSlot.closest("#session-head")) return;
+    const menuButton = railMenuButton(
       "Session actions",
-      () => railSessionMenuItems(record, repo, true, { inlineRename: true, followsFocus: true }),
+      () => {
+        const compact = compactSessionHead();
+        const items = record
+          ? railSessionMenuItems(record, repo, true, { inlineRename: true, followsFocus: true, compactHeader: compact })
+          : [];
+        if (!compact) return items;
+        const edit = $("session-head-edit");
+        return [
+          { label: l10n("New session in this project"), icon: ICON.squarePen, onSelect: () => beginNewSession() },
+          { label: l10n("History"), icon: ICON.clock, onSelect: openHistoryPopover },
+          { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, onSelect: () => edit.click() },
+          ...(items.length ? [null, ...items] : []),
+        ];
+      },
       "session-head",
-    ));
+    );
+    menuButton.classList.toggle("session-head-empty-actions", !record);
+    menuSlot.appendChild(menuButton);
   }
 
   function renderSessionName() {
@@ -11055,7 +11095,7 @@
     // assumed the rail is on screen. It can be closed or minimised, and then
     // neither + is reachable — the top-bar New is the only one left. It is
     // also a different object: a new session in the CURRENT project, not
-    // "create one in the project I am pointing at". So New is top-bar only.
+    // "create one in the project I am pointing at".
     // Two places, not three: rail + (project-scoped, only while the rail is
     // open) and the top bar (current project, always). Rail rows must not
     // gain a copy — they already have + on the project head.
@@ -11137,7 +11177,7 @@
     });
     // A Recent conversation in a folder that is not one of your projects. The
     // host names the folder (`addableCwd`) only where it can add it.
-    if (s.addableCwd) items.push({
+    if (s.addableCwd && !opts?.compactHeader) items.push({
       label: l10n("Add to Projects"),
       icon: ICON.folder,
       onSelect: () => vscode.postMessage({ type: "addToProjects", cwd: s.addableCwd }),
@@ -11146,7 +11186,7 @@
     // will silently drop `toggleSessionPin`, so offering the control there gives
     // a control that does nothing — worse than not having one. The frame arrives
     // in every remote snapshot, empty included, so a capable host always says so.
-    if (state.pinnedSessionsKnown) {
+    if (state.pinnedSessionsKnown && !opts?.compactHeader) {
       items.push({
         label: isPinned ? l10n("Unpin conversation") : l10n("Pin conversation"),
         icon: ICON.pin,
@@ -15518,8 +15558,14 @@
     if (v === "Web search" || v === "Fetch") return "web";
     return "command";
   }
-  function summarizeTools(calls) {
+  function summarizeTools(calls, failedRows) {
     const n = { explore: 0, edit: 0, delete: 0, generate: 0, web: 0, command: 0, messaging: 0 };
+    const failed = {};
+    for (const row of failedRows) {
+      const cat = categorize(row._call);
+      failed[cat] = (failed[cat] || 0) + 1;
+    }
+    const failureCount = cat => failed[cat] ? " " + l10n("({0} failed)", formatCount(failed[cat])) : "";
     // Edits are counted by UNIQUE file path (grok emits one edit call per change,
     // so two edits to one file must read "Edited 1 file", not 2). Pathless edits
     // stay distinct via a synthetic key.
@@ -15531,12 +15577,12 @@
     }
     n.edit = editFiles.size;
     const parts = [];
-    if (n.explore) parts.push(`explored ${formatCount(n.explore)} item${n.explore === 1 ? "" : "s"}`);
-    if (n.edit) parts.push(`edited ${formatCount(n.edit)} file${n.edit === 1 ? "" : "s"}`);
-    if (n.delete) parts.push(`deleted ${formatCount(n.delete)} file${n.delete === 1 ? "" : "s"}`);
-    if (n.generate) parts.push(`generated ${formatCount(n.generate)} item${n.generate === 1 ? "" : "s"}`);
-    if (n.web) parts.push("searched web");
-    if (n.command) parts.push(`ran ${formatCount(n.command)} command${n.command === 1 ? "" : "s"}`);
+    if (n.explore) parts.push(`explored ${formatCount(n.explore)} item${n.explore === 1 ? "" : "s"}` + failureCount("explore"));
+    if (n.edit) parts.push(`edited ${formatCount(n.edit)} file${n.edit === 1 ? "" : "s"}` + failureCount("edit"));
+    if (n.delete) parts.push(`deleted ${formatCount(n.delete)} file${n.delete === 1 ? "" : "s"}` + failureCount("delete"));
+    if (n.generate) parts.push(`generated ${formatCount(n.generate)} item${n.generate === 1 ? "" : "s"}` + failureCount("generate"));
+    if (n.web) parts.push("searched web" + failureCount("web"));
+    if (n.command) parts.push(`ran ${formatCount(n.command)} command${n.command === 1 ? "" : "s"}` + failureCount("command"));
     return parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) : "Tool calls";
   }
 
@@ -15760,8 +15806,9 @@
   // does not), so title has to be painted wherever textContent is set.
   function applyToolLabel(el, call) {
     if (!el) return;
-    const full = toolLabel(call);
-    el.title = toolLabel(call, { full: true });
+    const failed = el.parentElement?.classList.contains("tool-failed") || el.classList.contains("subagent-tool-failed");
+    const full = failed ? l10n("Failed: {0}", toolLabel(call)) : toolLabel(call);
+    el.title = failed ? l10n("Failed: {0}", toolLabel(call, { full: true })) : toolLabel(call, { full: true });
     // Assigning textContent first is what keeps this idempotent across the
     // repaints that call it — it drops any link node an earlier pass appended.
     el.textContent = full;
@@ -15850,7 +15897,7 @@
 
   function showToolGroupSummary(el) {
     el.classList.remove("in-progress");
-    el.querySelector(".tool-group-label").textContent = summarizeTools(el._calls);
+    el.querySelector(".tool-group-label").textContent = summarizeTools(el._calls, el.querySelectorAll(".tool-item.tool-failed"));
     paintGroupDiffTotals(el); // replacing the label wipes the totals slot
   }
 
@@ -15890,10 +15937,12 @@
       }
       el.replaceWith(flat);
       flat._call = calls[0];
-      flat._turn = el.querySelector(".tool-item")?._turn;
+      const item = el.querySelector(".tool-item");
+      flat._turn = item?._turn;
       if (calls[0].toolCallId) state.toolItemsByToolCallId.set(calls[0].toolCallId, flat);
       const fail = calls[0].toolCallId && state.toolFailuresById.get(calls[0].toolCallId);
-      if (fail) applyToolFailure(flat, fail); // a single tool that failed carries its error
+      if (item?.classList.contains("tool-failed")) flagToolFailure(flat);
+      else if (fail) applyToolFailure(flat, fail);
     } else {
       showToolGroupSummary(el);
       // Settle the finished group to its effective expand state: the latch if
@@ -16054,10 +16103,8 @@
         after._userToggled = true;
         setGroupExpanded(after, group.classList.contains("expanded"));
       }
-      after.classList.toggle("has-error", !!after.querySelector(".tool-failed"));
     }
     group._calls = items.slice(0, index).map(el => el._call);
-    group.classList.toggle("has-error", !!body.querySelector(".tool-failed"));
     if (group._calls.length) closeToolGroup(group);
     else group.remove();
     if (wasRunning) state.activeToolGroupEl = after;
@@ -16540,24 +16587,16 @@ ${fullText}`
     body.className = "cmd-out-body";
     const output = typeof msg.output === "string" ? msg.output : "";
     const hasOutput = output.trim() !== "";
-    // Success is silent (exit 0 = just the output); failure gets an [Error]
-    // marker + error tint; a kill is not an error.
     if (msg.exitCode != null && msg.exitCode !== 0) {
       outRow.classList.add("failed");
+      details.querySelector(".tool-error-label")?.remove();
+      body.appendChild(toolErrorLabel());
       const mark = document.createElement("div");
       mark.className = "cmd-out-marker";
-      mark.textContent = `[Error] exit ${msg.exitCode}`;
+      mark.textContent = l10n("exit {0}", msg.exitCode);
       body.appendChild(mark);
-      // Roll the failure up to the ROW + GROUP so a non-zero command reads as an
-      // error at a glance — consistent with a status:"failed" tool (markToolFailed).
-      // The `[Error] exit N` above is the OUT-block detail; this is the summary
-      // signal. No extra `.tool-error` text — the OUT marker already carries it.
-      const row = details.closest && details.closest(".tool-item, .tool-flat");
-      if (row) {
-        row.classList.add("tool-failed");
-        const group = row.closest && row.closest(".tool-group");
-        if (group) group.classList.add("has-error");
-      }
+      const row = details.closest(".tool-item, .tool-flat");
+      if (row) flagToolFailure(row);
     } else if (commandOutputWasCancelled(msg)) {
       // Live kill. This host always states `cancelled` (true/false). Absence is
       // an older host, which never hydrated replay commandOutput, so null exit
@@ -17073,8 +17112,36 @@ ${fullText}`
     attachDiffPreviewToToolItem(call.toolCallId, diffs);
   }
 
-  // Render a tool failure on its row: the row goes error-colored and the reason
-  // (grok's "image reference not readable: …" etc.) shows beneath it. Idempotent.
+  const toolFailureIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M7.1 2.8a1 1 0 0 1 1.8 0l5.2 9a1 1 0 0 1-.9 1.5H2.8a1 1 0 0 1-.9-1.5zM8 6v2.8m0 2v.1"/></svg>';
+
+  function toolFailureMarker() {
+    const marker = document.createElement("span");
+    marker.className = "tool-failure-marker";
+    marker.setAttribute("aria-hidden", "true");
+    marker.innerHTML = toolFailureIcon;
+    return marker;
+  }
+
+  function toolErrorLabel() {
+    const label = document.createElement("div");
+    label.className = "tool-error-label";
+    label.textContent = l10n("Error");
+    return label;
+  }
+
+  function flagToolFailure(row) {
+    if (row.classList.contains("tool-failed")) return;
+    row.classList.add("tool-failed");
+    if (row._call) applyToolLabel(row.querySelector(".tool-item-label, .tool-label"), row._call);
+    else {
+      const label = row.querySelector(".tool-label");
+      if (label) label.textContent = l10n("Failed: {0}", label.textContent);
+    }
+    row.insertBefore(toolFailureMarker(), row.querySelector(".tool-item-details"));
+    const group = row.closest(".tool-group");
+    if (group && !group.classList.contains("in-progress")) showToolGroupSummary(group);
+  }
+
   function applyToolFailure(rowEl, message) {
     if (!rowEl || rowEl.classList.contains("tool-failed")) return;
     if (isMissingPathRead(rowEl._call, message)) {
@@ -17101,16 +17168,32 @@ ${fullText}`
       }
       return;
     }
-    rowEl.classList.add("tool-failed");
+    let details = rowEl.querySelector(".tool-item-details");
+    if (!details) {
+      details = document.createElement("div");
+      details.className = "tool-item-details";
+      details.hidden = !detailShouldExpand();
+      rowEl.appendChild(details);
+    }
+    if (!rowEl.classList.contains("has-details")) {
+      const chevron = document.createElement("span");
+      chevron.className = "tool-chevron";
+      chevron.setAttribute("aria-hidden", "true");
+      chevron.innerHTML = ICON.chevronRight;
+      rowEl.insertBefore(chevron, details);
+      details.classList.remove("tool-read-carrier");
+      wireCommandToggle(rowEl, details, "Show error");
+    }
+    flagToolFailure(rowEl);
     const err = document.createElement("div");
     err.className = "tool-error";
     err.textContent = message;
-    rowEl.appendChild(err);
+    if (!details.querySelector(".tool-error-label")) details.appendChild(toolErrorLabel());
+    details.appendChild(err);
   }
 
   // A failed command's output belongs in its OUT box, behind the row's
-  // chevron, like a successful one's. The line under the row then keeps a
-  // short reason: Claude reports a failed command with its whole output as
+  // chevron, with a short reason when Claude reports the whole output as
   // the failure text, and a long help page sat under a collapsed row.
   // Failures with no OUT box (media, reads, plain tools) keep their full text.
   function failToolRow(call, message, isMedia) {
@@ -17134,8 +17217,6 @@ ${fullText}`
     const item = state.toolItemsByToolCallId.get(toolCallId);
     if (item) {
       applyToolFailure(item, message);
-      const group = item.closest && item.closest(".tool-group");
-      if (group && item.classList.contains("tool-failed")) group.classList.add("has-error");
       scrollToBottom();
     }
   }
@@ -17678,8 +17759,10 @@ ${fullText}`
   function refreshSubagentCard(el) {
     const done = el.classList.contains("subagent-done");
     const background = el.classList.contains("subagent-background");
-    el.querySelector(".subagent-status").textContent = el.classList.contains("subagent-failed") ? "failed"
+    const status = el.querySelector(".subagent-status");
+    status.textContent = el.classList.contains("subagent-failed") ? "failed"
       : el.classList.contains("subagent-cancelled") ? "stopped" : done ? "done" : background ? "in background" : "running";
+    if (status.textContent === "failed") status.appendChild(toolFailureMarker());
     const ms = background ? undefined : done ? el._subagentDurationMs : el._liveStartedAt != null ? Date.now() - el._liveStartedAt : el._subagentDurationMs;
     const time = el.querySelector(".subagent-time");
     time.hidden = !Number.isFinite(ms);
@@ -17878,19 +17961,20 @@ ${fullText}`
     const label = toolLabel(call);
     if (label && label !== "tool") applyToolLabel(row, call);
     paintChildHook(row, call);
-    const status = String(call && call.status || "").toLowerCase();
-    if (status === "failed") row.classList.add("subagent-tool-failed");
   }
 
   function paintChildHook(row, call) {
-    if (!call?._meta?.afkPilotHook) return;
-    if (call.status === "in_progress") {
+    const hook = call?._meta?.afkPilotHook;
+    if (hook && call.status === "in_progress") {
       row.textContent = `Running ${call.tool}`;
       row.insertAdjacentHTML("beforeend", BLINK_DOTS);
     }
-    const failure = toolFailureText(call);
+    if (call?.status !== "failed") return;
+    row.classList.add("subagent-tool-failed");
+    applyToolLabel(row, call);
+    row.appendChild(toolFailureMarker());
+    const failure = hook && toolFailureText(call);
     if (failure) {
-      row.classList.add("subagent-tool-failed");
       const error = document.createElement("div");
       error.className = "tool-error";
       error.textContent = failure;
@@ -18254,8 +18338,10 @@ ${fullText}`
     if (!header) return;
     const u = record.update;
     const status = u.failed ? "failed" : u.cancelled ? "stopped" : u.done ? "done" : workflowLiveStatus(u);
-    header.querySelector(".delegation-status").textContent = status === "running" && record.receivedAt != null && Date.now() - record.receivedAt >= 120000
+    const label = header.querySelector(".delegation-status");
+    label.textContent = status === "running" && record.receivedAt != null && Date.now() - record.receivedAt >= 120000
       ? "no update for 2 min" : status;
+    if (status === "failed") label.appendChild(toolFailureMarker());
     const ms = workflowClock(record);
     const time = header.querySelector(".delegation-time");
     time.hidden = !Number.isFinite(ms);
@@ -18338,9 +18424,15 @@ ${fullText}`
 
   function workflowMarker(parent, state) {
     const marker = workflowText(parent, "workflow-state-marker", "", "span");
-    marker.dataset.state = state;
+    setWorkflowMarker(marker, state);
     marker.setAttribute("aria-hidden", "true");
     return marker;
+  }
+
+  function setWorkflowMarker(marker, state) {
+    if (marker.dataset.state === state) return;
+    marker.dataset.state = state;
+    marker.innerHTML = state === "failed" ? toolFailureIcon : "";
   }
 
   function workflowAgentState(state) {
@@ -18436,7 +18528,8 @@ ${fullText}`
       button.title = `${folded.length} more ${folded.length === 1 ? "step" : "steps"}: ${folded.map((s) => s.phase.title).join(", ")}`;
       button.setAttribute("aria-label", button.title);
       workflowMarker(button, state).classList.add("workflow-step-ring");
-      workflowText(button, "workflow-phase-label", `+${folded.length}${done ? " done" : ""}`, "span");
+      const label = `+${folded.length}${done ? " done" : ""}`;
+      workflowText(button, "workflow-phase-label", state === "failed" ? l10n("Failed: {0}", label) : label, "span");
       if (target) button.onclick = () => openWorkflowStep(button, record, target.key);
       return item;
     };
@@ -18547,7 +18640,7 @@ ${fullText}`
       if (group.rows.length) delete item.dataset.empty;
       else item.dataset.empty = "true";
       const head = item.querySelector(".workflow-group-head");
-      head.querySelector(".workflow-state-marker").dataset.state = group.state;
+      setWorkflowMarker(head.querySelector(".workflow-state-marker"), group.state);
       head.querySelector(".workflow-group-title").textContent = group.title;
       head.querySelector(".workflow-group-meta").textContent = workflowGroupMeta(record, group);
       const list = item.querySelector(".workflow-group-rows");
@@ -18595,7 +18688,7 @@ ${fullText}`
     const describe = (step) => `${step.phase.title}: ${step.current ? "current" : step.state === "unknown" ? "state unavailable" : step.state}`;
     for (const step of steps) {
       const dot = workflowText(dots, "workflow-dot workflow-state-marker", "", "span");
-      dot.dataset.state = step.state;
+      setWorkflowMarker(dot, step.state);
       if (step.phase.id) dot.dataset.phaseId = step.phase.id;
       dot.title = describe(step);
       dot.setAttribute("aria-label", dot.title);
@@ -18617,7 +18710,8 @@ ${fullText}`
         button.title = describe(step);
         button.setAttribute("aria-label", button.title);
         workflowMarker(button, step.state).classList.add("workflow-step-ring");
-        workflowText(button, "workflow-phase-label", step.phase.title, "span");
+        workflowText(button, "workflow-phase-label",
+          step.state === "failed" ? l10n("Failed: {0}", step.phase.title) : step.phase.title, "span");
         if (step.hasGroup) button.onclick = () => openWorkflowStep(button, record, step.key);
       }
       windowWorkflowSteps(strip, steps, record);
@@ -18627,7 +18721,7 @@ ${fullText}`
       for (const agent of u.agents) {
         const dot = workflowText(dots, "workflow-dot workflow-agent-dot workflow-state-marker", "", "span");
         const state = agent.state || "unknown";
-        dot.dataset.state = workflowAgentState(state);
+        setWorkflowMarker(dot, workflowAgentState(state));
         dot.title = `${workflowAgentName(agent)}: ${state}`;
         dot.setAttribute("aria-label", dot.title);
       }
@@ -18708,7 +18802,7 @@ ${fullText}`
           chevron.innerHTML = detail.hidden ? ICON.chevronRight : ICON.chevronDown;
         };
       }
-      row.querySelector(".workflow-state-marker").dataset.state = workflowAgentState(shownState(agent));
+      setWorkflowMarker(row.querySelector(".workflow-state-marker"), workflowAgentState(shownState(agent)));
       row.querySelector(".workflow-agent-name").textContent = stepOf[i] >= 0 ? workflowAgentNameInStep(agent) : workflowAgentName(agent);
       row.querySelector(".workflow-agent-state").textContent = [agent.state ? workflowAgentStateLabel(shownState(agent)) : "",
         agent.tokensUsed > 0 ? `${compactTokens(agent.tokensUsed)} tokens` : ""].filter(Boolean).join(" · ");
@@ -22254,6 +22348,11 @@ ${fullText}`
       canStopWithDraft = state.busy && !state.busyLocked;
       initializing = true;
       sendBtn.disabled = true;
+    } else if (!state.busy && state.railTransition?.kind === "resume") {
+      sendBtn.innerHTML = ICON.spinner;
+      sendBtn.title = l10n("Opening the conversation…");
+      initializing = true;
+      sendBtn.disabled = true;
     } else if (!state.busy) {
       sendBtn.innerHTML = ICON.arrowUp;
       sendBtn.title = l10n("Send");
@@ -22609,6 +22708,7 @@ ${fullText}`
   }
 
   function submitMessage(text, dictated = false) {
+    if (state.railTransition?.kind === "resume") return;
     // A chip can have been pasted before switching provider. Refuse while the
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
@@ -22632,12 +22732,19 @@ ${fullText}`
     if (!worktreeRecovery) clearWorktreeNotice();
     if (startsWorktree && (!setupPurpose || setupPurpose === "worktrees")) {
       if (dictated) stopVoiceForManualSend();
-      worktreeRequest = { sessionId: where.sessionId };
+      const submissionId = IS_REMOTE ? newRemoteTabToken() : null;
+      worktreeRequest = { sessionId: where.sessionId, submissionId };
       input.readOnly = true;
       renderWhereChip();
       updateSendButton();
-      vscode.postMessage({ type: "desktopWorktree", action: "send", sessionId: where.sessionId, text,
+      const posted = vscode.postMessage({ type: "desktopWorktree", action: "send", sessionId: where.sessionId, text,
+        ...(submissionId ? { submissionId } : {}),
         ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}) });
+      if (IS_REMOTE && posted === false) {
+        finishWorktreeRequest();
+        renderWhereChip();
+        addError(l10n("AFK Pilot: desktopWorktree failed — Your message could not be sent."));
+      }
       return;
     }
     sendComposerText(text, state.chips.filter((c) => !c.hidden),
@@ -27121,11 +27228,15 @@ ${fullText}`
           }
         break;
       case "error":
-        if (state.railTransition?.kind === "new" && msg.resumeFailed?.id) break;
         {
-          const openingId = window.__grokRestoringSessionId?.() || state.railTransition?.sessionId;
-          if (msg.sessionId && openingId && msg.sessionId !== openingId) break;
+          const transition = state.railTransition;
+          const restoringId = window.__grokRestoringSessionId?.();
+          const openingId = transition?.kind === "new" ? transition.resolvedSessionId
+            : transition?.sessionId || restoringId;
+          const failedId = msg.sessionId || msg.resumeFailed?.id;
+          if (failedId && (transition || restoringId) && failedId !== openingId) break;
         }
+        if (IS_REMOTE && recoverWorktreeRelayError(msg)) break;
         if (IS_REMOTE) recoverRemoteSendError(msg);
         if (state.modelCatalogPending) setModelCatalogPending(false);
         // The host refused to restore a specific conversation, and named it.
@@ -27178,12 +27289,7 @@ ${fullText}`
             break;
           }
         }
-        // A generic error cannot be attributed to a specific rail transition
-        // (the frame carries no request id). An error from a superseded resume
-        // therefore aborts whatever is currently in flight — worst case the
-        // highlight backs out early and the real confirmation re-establishes
-        // it (a flicker, not work loss). Leaving a stranded highlight forever
-        // would be worse.
+        // An unscoped error can still be the current open's only refusal.
         if (state.railTransition) abortRailTransition();
         endContinuationCarry();
         if (!msg.submissionId && state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {
@@ -27206,7 +27312,8 @@ ${fullText}`
           else state.rejectedSubmissionText = [state.rejectedSubmissionText, text].filter(Boolean).join("\n\n");
           renderQueuedBlocks();
         }
-        addError(msg.text, msg.code);
+        if (msg.restoreFallback) addError(l10n("Couldn't reopen your last conversation. Showing the current one."), msg.code);
+        else addError(msg.text, msg.code);
         break;
       case "continuationCarry":
         beginContinuationCarry(); // The command palette picked another agent for this chat.
@@ -29128,17 +29235,13 @@ ${fullText}`
     if (document.hidden) closePopovers();
   });
 
-  // Focus the input the moment the panel opens — the caret should already be
-  // blinking in the box before the first click (matches Claude Code / Codex).
-  // The webview is rebuilt on every re-show (no retainContextWhenHidden), so
-  // the boot-time focus covers "reopened" too; the window-focus hook covers
-  // clicking back into a panel that stayed alive.
+  // Focus the composer when the user reaches the panel. In VS Code, a view
+  // built by Reload Window can be visible while the terminal has focus (#245).
   // Desktop launch always claims the composer on the first focused-window
   // event (Chromium otherwise lands on the first tabbable — rail search /
   // history). Later window-focus only claims when it landed on <body> — a
   // click that focused a real control keeps it, and a reconnect/resync must
-  // not steal. VS Code never takes this launch shot: focus belongs to the
-  // editor the user was already in.
+  // not steal.
   // applyChatZoom first: a stored desktop/remote scale must be on the body
   // before focus, or the first layout is at 1 and focus scrolls the overflow.
   // preventScroll: a taller-than-window first frame must not stick html.
@@ -29155,7 +29258,7 @@ ${fullText}`
     const el = document.activeElement;
     if (!el || el === document.body) input.focus({ preventScroll: true });
   });
-  input.focus({ preventScroll: true });
+  if (IS_DESKTOP_CLIENT || IS_REMOTE || document.hasFocus()) input.focus({ preventScroll: true });
   if (IS_DESKTOP_CLIENT) resetDocumentScroll();
 
   if (IS_REMOTE) {

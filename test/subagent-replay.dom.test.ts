@@ -104,7 +104,7 @@ describe("composer-agent mixed 10-tools + 5-subagents session (real wire replay)
     const card = doc.querySelector(".subagent-card")! as HTMLElement;
     expect(card.classList.contains("subagent-done")).toBe(true);
     expect(card.classList.contains("subagent-failed")).toBe(true);
-    // Visible on the row itself (red via .subagent-failed CSS), no expand needed.
+    expect(card.querySelector(".subagent-status .tool-failure-marker svg")).not.toBeNull();
     expect((card.querySelector(".subagent-status") as HTMLElement).textContent).toBe("failed");
     expect((card.querySelector(".subagent-result") as HTMLElement).textContent).toContain("tool crashed");
   });

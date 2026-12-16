@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   /* Effort scale: chart hues, cool to warm. */
   --e1: #4ec9b0;
   --e2: #3794ff;
@@ -3017,16 +3017,6 @@ body.thinking-hidden .msg.thinking { display: none; }
   background: var(--vscode-textBlockQuote-background, rgba(55, 148, 255, 0.08));
   border-radius: 0 6px 6px 0;
 }
-/* A failed subagent reads as failed at a glance ÔÇö red left border + red
-   label/marker ÔÇö matching how a failed tool call (.tool-failed) signals. */
-.subagent-card.subagent-failed {
-  border-left-color: var(--vscode-errorForeground);
-}
-.subagent-card.subagent-failed .subagent-label,
-.subagent-card.subagent-failed .subagent-badge,
-.subagent-card.subagent-failed .subagent-time {
-  color: var(--vscode-errorForeground);
-}
 /* A cancelled subagent was a user stop, not a failure ÔÇö reads muted, not red
    (mirrors the command path's grey [Cancelled] marker). */
 .subagent-card.subagent-cancelled .subagent-time {
@@ -3077,7 +3067,6 @@ body.thinking-hidden .msg.thinking { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.subagent-card .subagent-tool-failed { color: var(--vscode-errorForeground); }
 .subagent-card .subagent-thoughts-toggle {
   background: none;
   border: 0;
@@ -3118,13 +3107,6 @@ body.thinking-hidden .msg.thinking { display: none; }
   border-left: 2px solid var(--vscode-charts-blue, #3794ff);
   background: var(--run-progress-fill);
   border-radius: 0 6px 6px 0;
-}
-.run-progress-card.run-progress-failed {
-  border-left-color: var(--vscode-errorForeground);
-}
-.run-progress-card.run-progress-failed .run-progress-kind,
-.run-progress-card.run-progress-failed .run-progress-phase {
-  color: var(--vscode-errorForeground);
 }
 .run-progress-card.run-progress-cancelled .run-progress-phase {
   opacity: 0.7;
@@ -3290,11 +3272,6 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 28%, transparent);
 }
 .workflow-step .workflow-step-ring[data-state="active"]::after { display: none; }
-/* Failed is a red RING here, as in the design; the small markers fill it. */
-.workflow-step .workflow-step-ring[data-state="failed"] {
-  background: transparent;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--vscode-errorForeground) 28%, transparent);
-}
 .workflow-step .workflow-step-ring[data-state="cancelled"]::after, .workflow-step .workflow-step-ring[data-state="stopped"]::after { top: 4px; width: 10px; }
 .workflow-step-more .workflow-step-ring:not([data-state="done"]) { border-style: dashed; }
 .workflow-phase-label {
@@ -3308,7 +3285,6 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .workflow-phase[data-state="complete"] .workflow-step, .workflow-phase[data-state="completed"] .workflow-step,
 .workflow-step-more[data-state="done"] .workflow-step { color: var(--vscode-foreground); }
 .workflow-phase[data-state="active"] .workflow-phase-label { font-weight: 700; }
-.workflow-phase[data-state="failed"] .workflow-step { color: var(--vscode-errorForeground); font-weight: 700; }
 .workflow-phase[data-state="cancelled"] .workflow-phase-label,
 .workflow-phase[data-state="stopped"] .workflow-phase-label { text-decoration: line-through; }
 /* Agents under their step; a finished one folds to its count, time and tokens. */
@@ -3405,7 +3381,8 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
   background: var(--vscode-charts-blue, #3794ff);
   border-radius: 50%;
 }
-.workflow-state-marker[data-state="failed"] { background: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }
+.workflow-state-marker[data-state="failed"] { border-color: transparent; }
+.workflow-state-marker[data-state="failed"] svg { display: block; width: 100%; height: 100%; }
 .workflow-state-marker[data-state="cancelled"]::after, .workflow-state-marker[data-state="stopped"]::after {
   content: "";
   position: absolute;
@@ -3503,7 +3480,6 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .delegation-section-label { margin-top: 10px; font-size: .88em; opacity: .7; }
 .subagent-stream::before { content: "Activity"; font-size: .88em; opacity: .7; }
 .delegation-result .msg-actions { opacity: 1; }
-.subagent-failed .delegation-status, .run-progress-failed .delegation-status { color: var(--vscode-errorForeground); }
 @media (hover: none), (pointer: coarse) {
   .delegation-header, .workflow-card .run-progress-btn { min-height: 36px; }
 }
@@ -3818,7 +3794,7 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .command-view-all { margin-top: 3px; }
 .cmd-out-marker {
   font-size: 0.88em;
-  color: var(--vscode-errorForeground);
+  color: var(--vscode-descriptionForeground);
   margin-bottom: 3px;
 }
 .cmd-out-marker.muted { color: var(--vscode-descriptionForeground); }
@@ -3826,8 +3802,6 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
    text) instead of an empty "(no output)" pre. */
 .cmd-out-marker.ok { color: var(--vscode-descriptionForeground); }
 .cmd-out-marker.ok::first-letter { color: var(--vscode-charts-green, #4ec9b0); }
-.cmd-out.failed .cmd-io-tag,
-.cmd-out.failed .tool-cmd-output { color: var(--vscode-errorForeground); }
 
 /* Inline edit-diff palette ÔÇö Codex's exact green/red (they read well in both
    themes and match the Codex panel a lot of users run side-by-side). Dark is the
@@ -4159,15 +4133,22 @@ body.hide-turn-diff-summary .turn-diff-summary { display: none; }
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-/* Failed tool call ÔÇö the row goes error-colored and shows grok's reason. */
-.tool-flat.tool-failed,
-.tool-item.tool-failed { color: var(--vscode-errorForeground); }
-.tool-flat.tool-failed .tool-icon,
-.tool-item.tool-failed .tool-icon { opacity: 1; }
-.tool-group.has-error .tool-group-header .tool-icon { color: var(--vscode-errorForeground); opacity: 1; }
-.tool-error {
-  flex-basis: 100%;
+.tool-failure-marker {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  color: var(--vscode-descriptionForeground);
+  vertical-align: middle;
+}
+.tool-failure-marker svg { width: 12px; height: 12px; }
+.delegation-status .tool-failure-marker,
+.subagent-tool .tool-failure-marker { margin-inline-start: 4px; }
+.tool-error-label {
   color: var(--vscode-errorForeground);
+  color: color-mix(in srgb, var(--vscode-errorForeground) 90%, var(--vscode-foreground));
+  font-size: 0.88em;
+}
+.tool-error {
   font-size: 11px;
   margin-top: 2px;
   white-space: pre-wrap;

@@ -7,7 +7,7 @@
 // own title), and that all of this works on resumed sessions where the wire form
 // carries only a leading-verb title and no `kind`.
 import { describe, it, expect } from "vitest";
-import { bootWebview, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch } from "./webview-harness";
 import { normalizeCodexUpdate } from "../src/codex-backend";
 import { createMcpPrepareState, prepareMcpToolCall } from "../src/mcp-tool";
 // @ts-expect-error — plain JS module, no types
@@ -527,29 +527,35 @@ describe("tool-row category icons", () => {
   });
 });
 
-// A failed tool call (e.g. `image_to_video failed: image reference not readable`)
-// used to be dropped silently — grok just looked like it gave up. Now the row goes
-// error-colored and shows the reason.
 describe("failed tool calls surface the reason", () => {
-  it("a single failed tool shows error styling + the reason on its flat row", () => {
+  it("a single failed tool marks its flat row and puts its reason in the details", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "v1", title: "image_to_video", kind: "fetch" }));
     dispatch(window, FAIL("v1", 'image reference not readable: ["/x/1.jpg"]') as any);
     close(window); // single → flat
     const flat = doc.querySelector(".tool-flat")!;
-    expect(flat.classList.contains("tool-failed")).toBe(true);
+    expect(flat.querySelector(".tool-label")?.textContent).toMatch(/^Failed: /);
+    expect(flat.querySelector(".tool-failure-marker svg")).not.toBeNull();
+    const details = flat.querySelector(".tool-item-details") as HTMLElement;
+    expect(details.hidden).toBe(true);
+    click(window, flat);
+    expect(details.hidden).toBe(false);
+    expect(details.querySelector(".tool-error-label")?.textContent).toBe("Error");
     expect(flat.querySelector(".tool-error")!.textContent).toContain("image reference not readable");
   });
 
-  it("a failed tool inside a group marks the row and flags the group", () => {
+  it("a failed tool inside a group marks the row and counts the failure in the summary", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "r1", kind: "read", rawInput: { path: "/a" } }));
     dispatch(window, tc({ toolCallId: "e1", kind: "execute", rawInput: { command: "bad" } }));
     dispatch(window, FAIL("e1", "command not found: bad") as any);
     close(window); // multiple → group
     const group = doc.querySelector(".tool-group")!;
-    expect(group.classList.contains("has-error")).toBe(true);
+    expect(group.querySelector(".tool-group-label")?.textContent).toContain("ran 1 command (1 failed)");
+    expect(group.querySelector(".tool-group-header .tool-failure-marker")).toBeNull();
     const failed = group.querySelector(".tool-item.tool-failed")!;
+    expect(failed.querySelector(".tool-item-label")?.textContent).toMatch(/^Failed: /);
+    expect(failed.querySelector(".tool-failure-marker svg")).not.toBeNull();
     expect(failed.querySelector(".tool-error")!.textContent).toContain("command not found");
   });
 

@@ -29,7 +29,8 @@ it.each([[false, false], [false, true], [true, false], [true, true]])(
   expect(h.posted.filter(msg => ["send", "desktopWorktree", "completeChatSetup"].includes(msg.type))).toEqual([
     expect.objectContaining({ type: "completeChatSetup", reason: "sent", purpose: "worktrees", purposeChanged: false,
       ...(!chosen ? { skipped: true } : {}) }),
-    { type: "desktopWorktree", action: "send", sessionId: "chat", text: "Review the checkout" },
+    { type: "desktopWorktree", action: "send", sessionId: "chat", text: "Review the checkout",
+      ...(remote ? { submissionId: expect.any(String) } : {}) },
   ]);
   const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
   expect(input.value).toBe("Review the checkout");
@@ -55,7 +56,8 @@ it.each([false, true])("holds a dictated first prompt before it creates a worktr
   click(h.window, h.doc.getElementById("send-btn")!);
   expect(h.posted.filter(({ type }) => ["send", "completeChatSetup", "desktopWorktree"].includes(type))).toEqual([
     expect.objectContaining({ type: "completeChatSetup", purpose: "worktrees" }),
-    { type: "desktopWorktree", action: "send", sessionId: "chat", text: "Review the checkout" },
+    { type: "desktopWorktree", action: "send", sessionId: "chat", text: "Review the checkout",
+      ...(remote ? { submissionId: expect.any(String) } : {}) },
   ]);
 });
 
@@ -288,7 +290,8 @@ it("sends and cancels using the advertised remote Where choice, and shows the mi
   const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
   input.value = "First worktree message";
   click(h.window, h.doc.querySelector("#send-btn")!);
-  expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "send", sessionId: "chat", text: input.value });
+  expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "send", sessionId: "chat", text: input.value,
+    submissionId: expect.any(String) });
   expect(h.posted.some(msg => msg.type === "send")).toBe(false);
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
   click(h.window, h.doc.querySelector(".session-context-banner button")!);
@@ -302,4 +305,26 @@ it("sends and cancels using the advertised remote Where choice, and shows the mi
   expect(actions.map(button => button.textContent)).toEqual(["Recreate the folder from the branch", "Continue in the project folder"]);
   click(h.window, actions[1]);
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "useProject", sessionId: "chat" });
+});
+
+it.each(["The frame was refused.", "Device offline."])("keeps the first worktree draft editable after a relay refusal: %s", reason => {
+  const h = openDesktop(true);
+  dispatch(h.window, { ...options, remoteOptions: true });
+  click(h.window, h.doc.querySelector("#where-btn")!);
+  click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.textContent === "New worktree")!);
+  const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+  const send = h.doc.querySelector<HTMLButtonElement>("#send-btn")!;
+  input.value = "First worktree message";
+  click(h.window, send);
+  expect(input.readOnly).toBe(true);
+  const submissionId = h.posted.find(msg => msg.type === "desktopWorktree" && msg.action === "send")?.submissionId;
+  expect(h.posted.some(msg => msg.type === "send")).toBe(false);
+  expect(typeof submissionId).toBe("string");
+  dispatch(h.window, { type: "error", from: "relay", submissionId: "another-request", text: reason });
+  expect(input.readOnly).toBe(true);
+  dispatch(h.window, { type: "error", from: "relay", submissionId, text: reason });
+  expect(input.readOnly).toBe(false);
+  expect(input.value).toBe("First worktree message");
+  expect(send.disabled).toBe(false);
+  expect(h.doc.querySelector(".msg.error:last-child")?.textContent).toContain("AFK Pilot: desktopWorktree failed — " + reason);
 });

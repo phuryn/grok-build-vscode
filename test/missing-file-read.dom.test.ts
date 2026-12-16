@@ -63,13 +63,14 @@ describe.each(shapes)("missing path read/list: $provider", shape => {
     } finally { h.window.happyDOM.abort(); }
   });
 
-  it.each(["Permission denied (os error 13)", "EIO: I/O error", "No such file or directory; permission denied reading another file"])("keeps %s red", message => {
+  it.each(["Permission denied (os error 13)", "EIO: I/O error", "No such file or directory; permission denied reading another file"])("marks %s as a failed read", message => {
     const h = bootWebview();
     try {
       dispatch(h.window, { type: "toolCall", call: { toolCallId: "read", ...shape.start } } as any);
       dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "read", status: "failed", ...shape.failure(message) } } as any);
       expect(h.doc.querySelector(".tool-item.tool-failed .tool-error")?.textContent).toBe(message);
-      expect(h.doc.querySelector(".tool-group.has-error")).not.toBeNull();
+      expect(h.doc.querySelector(".tool-item.tool-failed .tool-failure-marker svg")).not.toBeNull();
+      expect(h.doc.querySelector(".tool-item.tool-failed .tool-error-label")?.textContent).toBe("Error");
     } finally { h.window.happyDOM.abort(); }
   });
 });

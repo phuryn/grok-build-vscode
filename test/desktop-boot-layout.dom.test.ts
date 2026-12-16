@@ -172,6 +172,14 @@ describe("desktop composer focus border follows the keyboard", () => {
   const tick = (w: Window) => new Promise<void>(resolve => (w as unknown as { setTimeout: typeof setTimeout }).setTimeout(() => resolve(), 5));
   const unfocused = (doc: Document) => doc.documentElement.classList.contains("desk-page-unfocused");
 
+  it("waits for VS Code to focus the view before focusing its composer", () => {
+    const { window, doc, focus } = bootWithFocus(false, false);
+    expect(doc.activeElement).toBe(doc.body);
+    focus.has = true;
+    window.dispatchEvent(new window.Event("focus"));
+    expect(doc.activeElement).toBe(doc.getElementById("input"));
+  });
+
   it("marks a desktop chat whose page does not have the keyboard, and clears it when it does", async () => {
     // A pane opened beside the chat you are typing in boots without the keyboard.
     const { window, doc, focus } = bootWithFocus(true, false);
