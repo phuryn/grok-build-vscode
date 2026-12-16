@@ -1747,8 +1747,16 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
     const id = `dequeue-read-failure-session-${suffix}`;
     const first = "keep the charged prompt";
     const second = "and keep this appended part";
+    const combined = `${first}\n\n${second}`;
     const posts: Array<{ msg: any; clientIds?: string[] }> = [];
     hooks.onPost((_dest: string, msg: any, clientIds?: string[]) => posts.push({ msg, clientIds }));
+    const messages = () => posts.filter(post => post.clientIds?.includes(clientId)).map(post => post.msg);
+    const dispatches = () => messages().filter(msg => msg.type === "submitQueuedSend");
+    const waitUntil = async (ready: () => boolean) => {
+      const deadline = Date.now() + 5_000;
+      while (!ready() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+      assert.ok(ready(), JSON.stringify(posts));
+    };
     const model = hooks.seedRemoteQueuedDispatch(clientId, id, repoB, first, [{
       id: "missing-image",
       path: path.join(repoB, `missing-${suffix}.png`),
@@ -1757,46 +1765,49 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
       imageIndex: 1,
       mimeType: "image/png",
     }]);
-    const dispatch = posts.find((post) =>
-      post.clientIds?.includes(clientId) &&
-      post.msg?.type === "submitQueuedSend"
-    )?.msg;
+    const dispatch = dispatches()[0];
     assert.ok(dispatch?.id, JSON.stringify(posts));
 
     hooks.fromRemote({ type: "send", text: first, queuedSendId: dispatch.id }, clientId);
     hooks.fromRemote({ type: "queueSend", text: second }, clientId);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    const paused = () => messages().find(msg => msg.type === "queuedSends" && msg.paused === true);
+    await waitUntil(() => !!paused());
 
     assert.strictEqual(model.promptCount(), 0, "the unreadable image must bail before model prompt");
     assert.deepStrictEqual(model.queuedSends(), [first, second]);
-    assert.ok(posts.some((post) =>
-      post.msg?.type === "agentError" &&
-      post.msg.text?.includes("Could not read missing.png")
-    ), JSON.stringify(posts));
+    const retained = paused();
+    assert.deepStrictEqual(retained.items, [first, second]);
+    assert.strictEqual(retained.queued[0].chips[0].id, "missing-image");
+    // The composer must identify the blocked image without ending the turn.
+    assert.deepStrictEqual(messages().filter(msg => msg.type === "chips" && msg.attachmentWarning)
+      .map(msg => msg.attachmentWarning), ["Image #1 could not be read. Not sent. Retry or remove the image."]);
+    assert.ok(!messages().some(msg => msg.type === "agentError" || msg.type === "agentEnd"), JSON.stringify(posts));
+    assert.strictEqual(dispatches().length, 1);
 
     // Chips live on the queued item, not the composer. Edit restores them so
     // the user can drop the bad attachment; Remove-from-composer must not
     // silently strip a snapshotted queued chip.
     hooks.fromRemote({ type: "clearQueuedSends", restore: true }, clientId);
+    await waitUntil(() => messages().some(msg => msg.type === "chips" && msg.chips[0]?.id === "missing-image"));
     hooks.fromRemote({ type: "removeChip", id: "missing-image" }, clientId);
-    hooks.fromRemote({ type: "queueSend", text: `${first}\n\n${second}` }, clientId);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    hooks.fromRemote({ type: "queueSend", text: combined }, clientId);
     // Known limitation: this retained retry is a fresh relay submission, so it
     // is metered again. Pin that behavior until the queue can represent an
     // already-metered prefix separately from newly appended text.
-    const retryDispatch = [...posts].reverse().find((post) =>
-      post.clientIds?.includes(clientId) &&
-      post.msg?.type === "submitQueuedSend" &&
-      post.msg.id !== dispatch.id
-    )?.msg;
+    await waitUntil(() => dispatches().length >= 2);
+    assert.strictEqual(dispatches().length, 2);
+    const retryDispatch = dispatches()[1];
     assert.ok(retryDispatch?.id, JSON.stringify(posts));
+    assert.notStrictEqual(retryDispatch.id, dispatch.id);
+    assert.strictEqual(retryDispatch.text, combined);
     hooks.fromRemote({
       type: "send",
-      text: `${first}\n\n${second}`,
+      text: combined,
       queuedSendId: retryDispatch.id,
     }, clientId);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitUntil(() => model.promptCount() > 0);
     assert.strictEqual(model.promptCount(), 1, "removing the bad chip must deliver the retained prompt");
+    assert.deepStrictEqual(model.lastPromptBlocks(), [{ type: "text", text: combined }]);
     assert.deepStrictEqual(model.queuedSends(), []);
     hooks.remoteClientLeft(clientId);
   });
