@@ -107,7 +107,7 @@ export type RelayFrame =
   | { t: "peer-message"; from: string; id: string; envelope: string }
   | { t: "peer-unavailable"; id: string }
   | { t: "self"; deviceId: string }
-  | { t: "client-ready"; clientId: string; tabToken?: string; e2e?: E2eOffer; projectImport?: true }
+  | { t: "client-ready"; clientId: string; tabToken?: string; e2e?: E2eOffer; projectImport?: true; queueSubmit?: boolean }
   | { t: "client-left"; clientId: string }
   | { t: "msg"; clientId: string; msg: WebviewMsg | SealedWebviewMsg }
   | { t: "clients"; count: number };
@@ -176,6 +176,7 @@ export function parseRelayFrame(raw: string): RelayFrame | null {
         ...(f.tabToken !== undefined ? { tabToken: f.tabToken } : {}),
         ...(e2e ? { e2e } : {}),
         ...(f.projectImport === true ? { projectImport: true } : {}),
+        ...(typeof f.queueSubmit === "boolean" ? { queueSubmit: f.queueSubmit } : {}),
       };
     }
     case "client-left":
@@ -534,6 +535,24 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         data: value.data,
         ...(value.previewId !== undefined ? { previewId: value.previewId } : {}),
       };
+    case "queueSubmit": {
+      const { text, chipIds, submissionId, sessionId, steerNow } = value;
+      if (typeof text !== "string" || typeof sessionId !== "string" || !sessionId ||
+          typeof submissionId !== "string" || !REMOTE_SUBMISSION_ID_RE.test(submissionId) ||
+          (steerNow !== undefined && steerNow !== true) || !Array.isArray(chipIds) ||
+          !chipIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) ||
+          new Set(chipIds).size !== chipIds.length || (!text.trim() && !chipIds.length)) return null;
+      return { type: "queueSubmit", text, chipIds, submissionId, sessionId, ...(steerNow ? { steerNow } : {}) };
+    }
+    case "steerQueued": {
+      const { queueRevision, contributionIds } = value;
+      if (Object.keys(value).some(key => key !== "type" && key !== "queueRevision" && key !== "contributionIds") ||
+          typeof queueRevision !== "string" || !REMOTE_SUBMISSION_ID_RE.test(queueRevision) ||
+          !Array.isArray(contributionIds) || !contributionIds.length ||
+          !contributionIds.every(id => typeof id === "string" && REMOTE_SUBMISSION_ID_RE.test(id)) ||
+          new Set(contributionIds).size !== contributionIds.length) return null;
+      return { type: "steerQueued", queueRevision, contributionIds };
+    }
     case "queueSend": {
       if (value.undoRemovalId !== undefined) {
         return typeof value.undoRemovalId === "string" && REMOTE_TAB_TOKEN_RE.test(value.undoRemovalId)

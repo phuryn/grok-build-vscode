@@ -6,7 +6,7 @@ import type { HostMsg, QueuedSend } from "./protocol";
 export type { QueuedSend };
 
 /** Session storage: chips always present (empty array if none). */
-export type QueuedSendEntry = { text: string; chips: FileChip[] };
+export type QueuedSendEntry = { text: string; chips: FileChip[]; submissionId?: string; legacy?: true };
 
 /** Persistable copy of a composer chip: drop webview-only preview fields. */
 export function cloneChipForQueue(chip: FileChip): FileChip {
@@ -53,8 +53,9 @@ export function enqueueQueuedSend(
   items: readonly QueuedSendEntry[],
   text: string,
   chips: readonly FileChip[],
+  source?: Pick<QueuedSendEntry, "submissionId" | "legacy">,
 ): QueuedSendEntry[] {
-  return [...items, { text, chips: chips.map(cloneChipForQueue) }];
+  return [...items, { text, chips: chips.map(cloneChipForQueue), ...source }];
 }
 
 export function queuedSendsText(items: readonly QueuedSendEntry[]): string {
@@ -96,6 +97,28 @@ export function claimQueuedSendDispatch(
 // Mutations replace the queue array. Replaying a snapshot must preserve
 // its identity, even when two successive queues have identical text.
 const queueIds = new WeakMap<readonly QueuedSendEntry[], string>();
+const contributionIds = new WeakMap<QueuedSendEntry, string>();
+
+export function queueContributionId(entry: QueuedSendEntry): string {
+  if (entry.submissionId) return entry.submissionId;
+  let id = contributionIds.get(entry);
+  if (!id) {
+    id = randomUUID();
+    contributionIds.set(entry, id);
+  }
+  return id;
+}
+
+export function resolveQueuedSteer(
+  items: readonly QueuedSendEntry[], revision: string, ids: readonly string[],
+): QueuedSendEntry[] | undefined {
+  if (revision !== queueSnapshotId(items) || !ids.length) return undefined;
+  const wanted = new Set(ids);
+  const selected = items.filter(item => wanted.has(queueContributionId(item)));
+  if (selected.length !== ids.length || selected.some(item => item.legacy)) return undefined;
+  return selected;
+}
+
 export function queueSnapshotId(items: readonly QueuedSendEntry[]): string {
   let id = queueIds.get(items);
   if (!id) {
@@ -109,17 +132,20 @@ export function queueSnapshotId(items: readonly QueuedSendEntry[]): string {
 export function queuedSendsMessage(
   items: readonly QueuedSendEntry[],
   paused = false,
+  includeIds = false,
 ): Extract<HostMsg, { type: "queuedSends" }> {
   return {
     type: "queuedSends",
     ...(paused && items.length ? { paused: true } : {}),
     ...(items.length ? { queueId: queueSnapshotId(items) } : {}),
     items: items.map((item) => item.text),
-    queued: items.map((item) =>
-      item.chips.length > 0
-        ? { text: item.text, chips: item.chips }
-        : { text: item.text },
-    ),
+    queued: items.map(item => ({
+      text: item.text,
+      ...(item.chips.length ? { chips: item.chips } : {}),
+      ...(includeIds || item.submissionId ? { id: queueContributionId(item) } : {}),
+      ...(item.submissionId ? { admitted: true } : {}),
+      ...(includeIds && item.legacy ? { legacy: true } : {}),
+    })),
   };
 }
 

@@ -457,7 +457,10 @@ it.each(["with text", "alone", "after completion"])("restores a removed photo %s
     await receive(restore);
     await receive(clear);
     drain();
-    expect(session.queuedSends).toEqual([{ text, chips: [photo] }, { text: "added during Undo", chips: [] }]);
+    expect(session.queuedSends).toEqual([
+      { text, chips: [photo], legacy: true },
+      { text: "added during Undo", chips: [], legacy: true },
+    ]);
     expect(input.value).toBe("later draft");
     expect(session.chips).toEqual([file]);
     expect(h.prompts).toEqual([]);

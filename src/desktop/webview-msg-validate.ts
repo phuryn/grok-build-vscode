@@ -40,6 +40,7 @@ import { ROUTINE_PROMPT_MAX } from "../routines";
 import { isInternalProvider } from "../acp-backend";
 import { isModelPinId } from "../model-pins";
 import { isManagedWorktreeId } from "../managed-worktrees";
+import { parseRemoteWebviewMsg } from "../remote-frames";
 
 /** Generous next to {@link ROUTINE_PROMPT_MAX}: this gate rejects the absurd,
  *  and validateRoutine does the real trimming once past the boundary. */
@@ -560,6 +561,9 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "remoteVoiceStop":
       if (!opt(raw.cancel, isBoolean)) return null;
       break;
+    case "queueSubmit":
+    case "steerQueued":
+      return parseRemoteWebviewMsg(raw);
     case "queueSend":
       if (raw.undoRemovalId !== undefined && (!isString(raw.undoRemovalId)
         || raw.text !== "" || !Array.isArray(raw.chips) || raw.chips.length !== 0)) return null;

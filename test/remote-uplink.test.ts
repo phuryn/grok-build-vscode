@@ -67,6 +67,34 @@ function makeUplink(overrides: Partial<ConstructorParameters<typeof RemoteUplink
 describe("RemoteUplink client identity and targeted sends", () => {
   beforeEach(() => { wsMock.sockets.length = 0; });
 
+  it("advertises queue delivery only to an offering tab on the current uplink", async () => {
+    vi.useFakeTimers();
+    const initial = { type: "initialState", capabilities: { queueSendChips: true }, steerByDefault: true } as HostMsg;
+    const uplink = makeUplink({ snapshot: () => [initial] });
+    try {
+      uplink.start();
+      const ws = wsMock.sockets[0];
+      ws.emit("open");
+      for (const [clientId, queueSubmit] of [["fresh", true], ["stale", false]]) {
+        ws.emit("message", JSON.stringify({ t: "client-ready", clientId, queueSubmit }));
+      }
+      const [fresh, stale] = ws.sent.slice(1).map((raw: string) => JSON.parse(raw));
+      expect(fresh.msgs[0].capabilities.queueSubmit).toBe(true);
+      expect(stale.msgs[0].capabilities.queueSubmit).toBeUndefined();
+      expect(stale.msgs[0].steerByDefault).toBe(false);
+      expect(uplink.queueDeliveryAvailable).toBe(true);
+      ws.emit("close", 1006);
+      expect(uplink.queueDeliveryAvailable).toBe(false);
+      expect(uplink.hasQueueSubmit("fresh")).toBe(false);
+      await vi.advanceTimersByTimeAsync(10000);
+      const rollback = wsMock.sockets[1];
+      rollback.emit("open");
+      rollback.emit("message", JSON.stringify({ t: "client-ready", clientId: "fresh" }));
+      expect(JSON.parse(rollback.sent.at(-1)).msgs).toEqual([initial]);
+      expect(uplink.queueDeliveryAvailable).toBe(false);
+    } finally { uplink.dispose(); vi.useRealTimers(); }
+  });
+
   it("catches up and updates only the unscoped import subscriber, even after it selects a project", () => {
     const notification: HostMsg = {
       type: "projectImportOffer",

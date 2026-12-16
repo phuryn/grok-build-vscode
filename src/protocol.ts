@@ -412,6 +412,7 @@ export type HostUiCapabilities = {
    * and would ignore extra `chips` / `queued` keys.
    */
   queueSendChips?: boolean;
+  queueSubmit?: true;
   /** Paste replies carry preview ids. A submission may require all requested chips. */
   imageReceipts?: boolean;
   /** removeChip can release a private restore without affecting the shared draft. */
@@ -424,6 +425,9 @@ export type HostUiCapabilities = {
 export type QueuedSend = {
   text: string;
   chips?: FileChip[];
+  id?: string;
+  admitted?: true;
+  legacy?: true;
 };
 
 type ProjectImportRow = import("./project-import").ProjectImportCandidate & { id: string };
@@ -919,7 +923,7 @@ export type HostMsg =
   /** `steer` marks a mid-turn interjection (#52). It paints a user bubble but is
    *  NOT a prompt and gets no rewind point, so the bubble must not consume a
    *  rewind index — see refreshUserRewindButtons. */
-  | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; forkBefore?: string }
+  | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string }
   | { type: "agentStart" }
   | { type: "thoughtChunk"; text: string }
   | { type: "messageChunk"; text: string; messageId?: string; forkPoint?: string }
@@ -1054,7 +1058,7 @@ export type HostMsg =
   // "interrupted-send" is a send abandoned after its userMessage echo.
   // "session-superseded" is a tab that lost (or failed to restore) a
   // conversation another tab now holds — see resumeSession.claim.
-  | { type: "error"; text: string; resumeFailed?: { id: string }; code?: HostErrorCode }
+  | { type: "error"; text: string; resumeFailed?: { id: string }; code?: HostErrorCode; submissionId?: string; deliveryRefused?: true }
   | { type: "hostNotice"; level: "info" | "warning"; text: string }
   // The command palette's Pick Model continues the sidebar's chat in another agent: the sidebar carries
   // its typed text into the new chat, as its own picker does. Local only.
@@ -1703,6 +1707,8 @@ export type WebviewMsg =
   // an image-only queue is `{ text: "", chips }` — a v2.0.4 host still accepts
   // the type and no-ops on empty text rather than dropping an unknown message.
   | { type: "queueSend"; text: string; chips?: FileChip[]; requireChips?: true; undoRemovalId?: string }
+  | { type: "queueSubmit"; text: string; chipIds: string[]; submissionId: string; sessionId: string; steerNow?: true }
+  | { type: "steerQueued"; queueRevision: string; contributionIds: string[] }
   // Old webviews: `index: 0` is the pending block (every host entry). Chip-aware
   // clients use `clearQueuedSends` for that block; a live host therefore treats
   // this message as the pre-split meaning.
@@ -1834,7 +1840,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   pasteImage: true, pasteText: true, uploadFile: true, voiceStart: true,
   voiceStop: true, setVoiceBackend: true, configureOpenAiVoice: true, remoteVoiceStart: true, remoteVoiceChunk: true,
   configureGoogleVoice: true,
-  remoteVoiceStop: true, queueSend: true, dequeueSend: true, clearQueuedSends: true,
+  remoteVoiceStop: true, queueSend: true, queueSubmit: true, steerQueued: true, dequeueSend: true, clearQueuedSends: true,
   steerSend: true, turnFeedback: true, forkSession: true, forkAtReply: true,
   newWorktreeSession: true, applyWorktree: true, removeWorktree: true,
   listManagedWorktrees: true, setManagedWorktrees: true, removeManagedWorktree: true, openWorktreeTrust: true,

@@ -335,7 +335,7 @@ describe("startSession bounded spawn retry", () => {
       await open(id);
       expect(active()).toBe(session);
       expect(session.queuedSends).toBe(original);
-      expect(original).toEqual([{ text: "keep me", chips: [chip] }]);
+      expect(original).toEqual([{ text: "keep me", chips: [chip], ...(remote ? { legacy: true } : {}) }]);
       expect(sidebar.queuedSendReadyText(session)).toBeUndefined();
       expect(frames.some(m => m.type === "submitQueuedSend" || m.type === "restoreComposer")).toBe(false);
       expect(h.doc.querySelectorAll(".msg.queued")).toHaveLength(1);

@@ -22270,7 +22270,7 @@ ${fullText}`
     const chips = explicitVisibleChips(state.chips);
     if (!composerHasSendIntent(t, state.chips)) return false;
     if (refuseUnsupportedComposerImages()) return true;
-    const away = IS_REMOTE && window.__grokHoldRemoteSend?.(t, visibleChipIds(chips));
+    const away = IS_REMOTE && !state.hostCaps?.queueSubmit && window.__grokHoldRemoteSend?.(t, visibleChipIds(chips));
     if (away) {
       if (away === "held") {
         stopVoiceForManualSend();
@@ -22288,7 +22288,7 @@ ${fullText}`
       return true;
     }
     stopVoiceForManualSend();
-    queueOutgoing(t, chips);
+    if (!queueOutgoing(t, chips)) return true;
     input.value = "";
     setComposerRestoredChips([]);
     renderInputHighlight(); // also flips the busy button back to Stop (empty composer)
@@ -22664,6 +22664,21 @@ ${fullText}`
     return id ? remoteSendWaits().find(pending => pending.submissionId === id) : undefined;
   }
 
+  const unconfirmedQueueSends = new Map();
+  function confirmQueueSubmit(id, delivered) {
+    const pending = findRemoteSend(id);
+    if (pending?.kind === "queueSubmit" && pending.sessionId === state.activeSessionId) {
+      if (delivered) pending.op.success = "Message sent.";
+      finishRemoteSendWait(pending, true);
+    }
+    if (unconfirmedQueueSends.has(id) && unconfirmedQueueSends.get(id) === state.activeSessionId) {
+      unconfirmedQueueSends.delete(id);
+      hostWait.showReturnedSend(delivered
+        ? "The conversation shows that the message was sent."
+        : "The queue shows that the message was received.");
+    }
+  }
+
   function trackRemoteSend(pending, kind, submissionId, text, chips) {
     Object.assign(pending, { kind, submissionId, text, chips: explicitVisibleChips(chips),
       chipIds: visibleChipIds(chips), sessionId: state.activeSessionId, composerId: composerSessionId });
@@ -22707,6 +22722,10 @@ ${fullText}`
 
   function recoverRemoteSend(pending, uncertain, defer = false, carryOnBind = false) {
     finishRemoteSendWait(pending);
+    if (uncertain && pending.kind === "queueSubmit") {
+      unconfirmedQueueSends.set(pending.submissionId, pending.sessionId);
+      if (unconfirmedQueueSends.size > 32) unconfirmedQueueSends.delete(unconfirmedQueueSends.keys().next().value);
+    }
     if (pending.kind === "send") unpaintRemoteSend(pending.submissionId, pending.composerId === composerSessionId);
     const followTab = (carryOnBind || !rememberedRemoteSession) && pending.composerId === composerSessionId;
     const sessionId = pending.composerId === composerSessionId ? undefined : pending.composerId;
@@ -22733,7 +22752,7 @@ ${fullText}`
   function recoverRemoteSendError(msg) {
     const pending = findRemoteSend(msg.submissionId);
     if (pending) {
-      recoverRemoteSend(pending, msg.from !== "relay");
+      recoverRemoteSend(pending, msg.deliveryUnconfirmed === true || (msg.from !== "relay" && msg.deliveryRefused !== true));
       return;
     }
     if (msg.submissionId || msg.from === "relay" || state.replaying) return;
@@ -22753,6 +22772,7 @@ ${fullText}`
 
   if (IS_REMOTE) {
     window.__grokSendWaitingMessage = (text, newConversation, chipIds) => {
+      if (queueSubmitAvailable() || state.hostCaps?.queueSubmit) return false;
       if (composerClosed() || state.railTransition || continuationCarry ||
           (newConversation && !transcriptHasNoTurns(true))) return false;
       // A host before per-entry queues (queueSendChips) joins follow-ups into
@@ -23468,10 +23488,37 @@ ${fullText}`
   // can't interject, and (defensively) not being busy at all. Any of those fall
   // back to the queue, which is the safe home for the text either way.
   // Attachments use the backend's steering content (same encoder as a send).
+  function queueSubmitAvailable() {
+    return IS_REMOTE && (window.__grokQueueSubmitAvailable?.() ?? state.hostCaps?.queueSubmit === true);
+  }
+
   function queueOutgoing(text, chips) {
-    if (composerClosed()) return;
+    if (composerClosed()) return false;
     const attachments = Array.isArray(chips) ? chips : explicitVisibleChips(state.chips);
     const steer = state.steerByDefault && state.steerSupported && steerableProvider() && state.busy && !state.busyLocked;
+    if (queueSubmitAvailable()) {
+      if (!state.activeSessionId) {
+        hostWait.showReturnedSend("Wait for the conversation to start, then send again.");
+        return false;
+      }
+      const chipIds = visibleChipIds(attachments);
+      if ([...queuedWaits].some(pending => pending.kind === "queueSubmit" &&
+          pending.sessionId === state.activeSessionId && chipIds.some(id => pending.chipIds.includes(id)))) return false;
+      const submissionId = newRemoteTabToken();
+      if (!submissionId) return false;
+      const pending = { op: hostWait.begin({ label: "Sending your message", success: "Message queued.", failure: "Couldn't send your message." }) };
+      trackRemoteSend(pending, "queueSubmit", submissionId, text, attachments);
+      queuedWaits.add(pending);
+      if (vscode.postMessage({ type: "queueSubmit", text, chipIds,
+        submissionId, sessionId: state.activeSessionId, ...(steer ? { steerNow: true } : {}) }) !== false) return true;
+      finishRemoteSendWait(pending);
+      hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
+      return false;
+    }
+    if (IS_REMOTE && state.hostCaps?.queueSubmit) {
+      hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
+      return false;
+    }
     const msg = { type: steer ? "steerSend" : "queueSend", text };
     if (steer ? attachments.length : state.hostCaps?.queueSendChips) msg.chips = attachments;
     if (msg.chips?.length && state.hostCaps?.imageReceipts) msg.requireChips = true;
@@ -23482,6 +23529,7 @@ ${fullText}`
       queuedWaits.add(pending);
     }
     vscode.postMessage(msg);
+    return true;
   }
 
   /** Does the host's queue hold `text` as a WHOLE contribution?
@@ -23651,7 +23699,12 @@ ${fullText}`
       if (composerSessionId && state.contextSelectionSessionId && composerSessionId !== state.contextSelectionSessionId) return;
       const focusUndo = document.activeElement === rmBtn;
       // Copy before clearing. No reply can write into a later conversation.
-      if (editing) editQueuedText(editable);
+      if (editing) {
+        editQueuedText(editable);
+        if (queueSubmitAvailable() && chips.length) {
+          setComposerRestoredChips([...new Map([...composerRestoredChips, ...chips].map(chip => [chip.id, chip])).values()]);
+        }
+      }
       if (rejected) {
         state.rejectedSubmissionText = "";
       } else {
@@ -23688,7 +23741,11 @@ ${fullText}`
     // item queued rather than a silent drop.
     // A local "Not sent" block can cover a different queue on the host.
     // Its Edit and Remove actions are local, and it has no queue to claim.
-    if (!paused && !rejected && state.steerSupported && steerableProvider()) {
+    const contributionIds = state.sendQueue.map(item => item.id);
+    const canSteerQueue = !IS_REMOTE || (queueSubmitAvailable()
+      ? state.sendQueue.every(item => item.id && !item.legacy)
+      : !state.hostCaps?.queueSubmit && !state.sendQueue.some(item => item.admitted));
+    if (!paused && !rejected && canSteerQueue && state.steerSupported && steerableProvider()) {
       const steerBtn = document.createElement("button");
       steerBtn.className = "queued-action queued-steer";
       steerBtn.title = state.activeProviderNamed
@@ -23697,6 +23754,12 @@ ${fullText}`
       steerBtn.innerHTML = `${ICON.cornerDownRight}<span>${escapeHtml(l10n("Steer"))}</span>`;
       steerBtn.type = "button";
       queueAction(steerBtn, () => {
+        if (queueSubmitAvailable()) {
+          vscode.postMessage({ type: "steerQueued", queueRevision: queueId,
+            contributionIds });
+          return;
+        }
+        if (IS_REMOTE && state.hostCaps?.queueSubmit) return;
         // Every remoteSteering host consumes fromQueue itself. A separate
         // clear could erase a refusal, or work added by another view.
         const msg = { type: "steerSend", text, fromQueue: true };
@@ -24850,6 +24913,7 @@ ${fullText}`
         // free to receive, so the strip can say what is happening without a
         // `git status` riding on every flap of a phone's radio.
         if (!msg.link) break;
+        if (state.hostCaps?.queueSubmit && state.sendQueue.length) renderQueuedBlocks();
         const searchConnection = msg.link.reachable && msg.link.restored ? msg.link.connection : null;
         if (recentRailSearchConnection !== searchConnection) {
           recentRailSearchConnection = searchConnection;
@@ -25839,8 +25903,7 @@ ${fullText}`
         if (state.voiceDiscarded || worktreeRequest) break;
         // The webview is the submission boundary for local and remote voice.
         // In AFK Pilot this makes the spoken prompt cross the relay as the same
-        // send/queueSend frame as typed input, so relay metering and busy-turn
-        // queueing apply before the host can prompt the agent.
+        // submission as typed input, including while a turn is running.
         reanchorMuseInsertion();
         const composed = state.voiceInsertionActive
           ? composeVoiceInsertion(state.voiceBefore, msg.text || "", state.voiceAfter).value
@@ -25881,10 +25944,13 @@ ${fullText}`
             break;
           }
           if (state.busy) {
-            const away = IS_REMOTE && window.__grokHoldRemoteSend?.(t, visibleChipIds(explicitVisibleChips(state.chips)));
+            const away = IS_REMOTE && !state.hostCaps?.queueSubmit &&
+              window.__grokHoldRemoteSend?.(t, visibleChipIds(explicitVisibleChips(state.chips)));
             if (away === "keep") {
               handleHostMessage({ type: "restoreComposer", text: t, handedBack: true, waitingSend: true }, false);
-            } else if (!away) queueOutgoing(t);
+            } else if (!away && !queueOutgoing(t)) {
+              handleHostMessage({ type: "restoreComposer", text: t, handedBack: true, waitingSend: true }, false);
+            }
           } else if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(t)) {
             clearSentComposer(true);
             sendContextWindowCommand(t);
@@ -25971,6 +26037,9 @@ ${fullText}`
         break;
       }
       case "userMessage":
+        if (Array.isArray(msg.contributionIds)) {
+          for (const id of msg.contributionIds) confirmQueueSubmit(id, true);
+        }
         // The host's echo of our own submission is its acknowledgement, whatever
         // a reset in between did to the pending-submission fields.
         if (IS_REMOTE && sendWait && !msg.steer && (msg.submissionId
@@ -26752,9 +26821,12 @@ ${fullText}`
         state.queuePaused = !!msg.paused;
         state.queueId = msg.queueId;
         state.sendQueue = normalizeQueuedSends(msg);
+        for (const item of state.sendQueue) {
+          if (item.admitted && item.id) confirmQueueSubmit(item.id, false);
+        }
         const remaining = state.sendQueue.slice();
         for (const pending of queuedWaits) {
-          if (pending.sessionId !== state.activeSessionId) continue;
+          if (pending.kind === "queueSubmit" || pending.sessionId !== state.activeSessionId) continue;
           const at = remaining.findIndex(entry => entry.text === pending.text && sameChipIds(entry.chips, pending.chipIds));
           if (at >= 0) {
             remaining.splice(at, 1);
@@ -26803,10 +26875,8 @@ ${fullText}`
         renderQueuedBlocks();
         break;
       case "submitQueuedSend":
-        // Remote dequeue boundary: echo the host-owned text through the browser
-        // as the exact ordinary send frame the relay meters. Do not optimistically
-        // enter busy state — an over-quota relay bounces `error` and never
-        // forwards the frame, so the queued block stays pending and usable.
+        // Legacy dequeue asks the browser to echo the host's delivery frame.
+        // Keep the queued block editable until the host confirms delivery.
         if (
           IS_REMOTE &&
           typeof msg.id === "string" &&

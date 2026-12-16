@@ -22,6 +22,21 @@ import {
  *  the absence of a Session, so it isn't in this union. */
 export type SessionStatus = "idle" | "working" | "needs-you" | "done" | "error";
 
+export interface QueuedSendCommit {
+  text: string;
+  items: QueuedSendEntry[];
+  canDispatch?: () => boolean;
+}
+
+export interface QueueDestination {
+  client: AcpClient | undefined;
+  gen: number;
+  sessionId: string | undefined;
+  cwd: string;
+  mode: string;
+  provider: AcpProvider;
+}
+
 export interface PendingPermissionOption {
   optionId: string;
   kind: string;
@@ -482,6 +497,9 @@ export class Session {
    * snapshots, so it survives focus switches and flushes even while backgrounded.
    */
   queuedSends: QueuedSendEntry[] = [];
+  readonly queueDestinations = new WeakMap<QueuedSendEntry, QueueDestination>();
+  readonly acceptedQueueSubmissions = new Set<string>();
+  queueModeChanges = 0;
   /** Stop or failure disables delivery until Edit or Remove empties the block. */
   queuedSendPaused = false;
   removedQueue?: {
@@ -493,7 +511,7 @@ export class Session {
   /**
    * Remote-only dequeue handshake. While set, the host has asked the owning
    * browser to echo this claimed submission through the relay, but has not
-   * positively acknowledged its metered frame yet.
+   * received the browser's delivery frame yet.
    */
   queuedSendDispatch?: { id: string; text: string };
 
@@ -506,20 +524,13 @@ export class Session {
    * Restoring on a rejected prompt result can also execute a partially accepted
    * prompt twice. Do not widen this window without an ACP acceptance signal or
    * an explicit retained-prefix state plus a proven never-executed classifier. */
-  queuedSendCommit?: { text: string; items: QueuedSendEntry[] };
+  queuedSendCommit?: QueuedSendCommit;
 
   /** Recently accepted dequeue ids. Delayed outbox copies are ignored even
    * after the active dispatch has been retired. Bounded per live session. */
   completedQueuedSendIds: string[] = [];
 
-  /** True when this queue originated in AFK Pilot and therefore must return
-   * through the relay's metered `send` path, even across a disconnected tab.
-   *
-   * Known limitation: if the relay accepts a dequeue but local preflight
-   * (for example, reading an attachment) fails, retrying the retained queue is
-   * metered again. Avoid changing this until the queue can distinguish an
-   * already-metered prefix from newly appended, unmetered text; conflating the
-   * two risks duplicate delivery or work loss. */
+  /** The legacy delivery path waits for a connected tab's `send` echo. */
   queuedSendRequiresRelay = false;
 
   /**
@@ -742,30 +753,28 @@ export function sessionHasWorkInFlight(session: Session): boolean {
 export function beginQueuedSendCommit(
   session: Session,
   text: string,
-): { text: string; items: QueuedSendEntry[] } | undefined {
+  items = takeQueuedSendsPrefix(session.queuedSends, text)?.prefix,
+  canDispatch?: () => boolean,
+): QueuedSendCommit | undefined {
   if (session.queuedSendPaused || session.queuedSendCommit) return undefined;
-  const split = takeQueuedSendsPrefix(session.queuedSends, text);
-  if (!split) return undefined;
-  const claim = { text, items: split.prefix };
+  if (!items?.length) return undefined;
+  const claim = { text, items, canDispatch };
   session.queuedSendCommit = claim;
   return claim;
 }
 
 export function finishQueuedSendCommit(
   session: Session,
-  claim: { text: string; items: QueuedSendEntry[] },
+  claim: QueuedSendCommit,
   committed: boolean,
 ): boolean {
   if (session.queuedSendCommit !== claim) return false;
   session.queuedSendCommit = undefined;
   if (!committed) return false;
 
-  const split = takeQueuedSendsPrefix(session.queuedSends, claim.text);
-  if (!split) return false;
-  session.queuedSends = split.rest.map((item) => ({
-    text: item.text,
-    chips: item.chips ?? [],
-  }));
+  const claimed = new Set(claim.items);
+  if (claim.items.some(item => !session.queuedSends.includes(item))) return false;
+  session.queuedSends = session.queuedSends.filter(item => !claimed.has(item));
   if (!session.queuedSends.length) session.queuedSendRequiresRelay = false;
   return true;
 }
@@ -857,6 +866,7 @@ export function sessionUiSnapshot(
   session: Session,
   modeId: string,
   chips: FileChip[] = session.chips,
+  includeQueueIds = false,
 ): HostMsg[] {
   const messages: HostMsg[] = [];
   messages.push(startupStatusMessage(session));
@@ -894,7 +904,7 @@ export function sessionUiSnapshot(
     });
   }
   messages.push({ type: "chips", chips });
-  const queue = sessionQueueSnapshot(session);
+  const queue = sessionQueueSnapshot(session, includeQueueIds);
   // A duration survives different clocks on the host and the viewing device.
   if (session.turnToken) queue.turnElapsedMs = Math.max(0, Math.floor(performance.now() - session.turnToken.startedAt));
   messages.push(queue);
@@ -903,8 +913,8 @@ export function sessionUiSnapshot(
   return messages;
 }
 
-export function sessionQueueSnapshot(session: Session): Extract<HostMsg, { type: "queuedSends" }> {
-  const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused);
+export function sessionQueueSnapshot(session: Session, includeIds = false): Extract<HostMsg, { type: "queuedSends" }> {
+  const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused, includeIds);
   const pending = session.turnToken?.corrections?.size;
   return pending ? { ...snapshot, pendingCorrections: pending } : snapshot;
 }

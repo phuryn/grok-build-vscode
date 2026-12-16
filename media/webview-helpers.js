@@ -213,7 +213,7 @@
       "clearAllSessions", "pickFile", "mentionQuery", "addMentionFile", "listProjectDir", "readProjectFile", "writeProjectFile", "gitStatus", "gitFileDiff", "turnFileDiff", "turnFileOpenDiff", "gitRun", "pasteImage", "pasteText", "uploadFile", "voiceStart", "voiceStop",
       "remoteVoiceStart", "remoteVoiceChunk", "remoteVoiceStop", "setVoiceBackend", "configureOpenAiVoice",
       "configureGoogleVoice",
-    "queueSend", "dequeueSend", "clearQueuedSends", "steerSend", "turnFeedback", "forkSession", "forkAtReply", "setSteerByDefault", "setPromptNav", "setAutoCompact", "setPinLiveWorkflows", "setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration",
+    "queueSend", "queueSubmit", "dequeueSend", "clearQueuedSends", "steerSend", "steerQueued", "turnFeedback", "forkSession", "forkAtReply", "setSteerByDefault", "setPromptNav", "setAutoCompact", "setPinLiveWorkflows", "setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration",
     "setSoundNotifications", "setProcessingSound", "setInputNeededSound", "setReadRepliesAloud", "setSummarizeRepliesAloud", "setVoiceSendPhrase", "setVoiceKeyterms", "setTelemetryEnabled", "setThumbsFeedback", "setDesktopTray", "summarizeSpeech", "requestImageFull", "requestImageOriginal", "composerFocus",
     "newWorktreeSession", "applyWorktree", "removeWorktree", "rewindSession", "editLastMessage", "uiConfirmAnswer", "workflowControl", "refreshContextDetails",
     "stopDelegatedWork",
@@ -253,6 +253,9 @@
       return msg.queued.map((entry) => ({
         text: typeof entry?.text === "string" ? entry.text : String(entry || ""),
         chips: Array.isArray(entry?.chips) ? entry.chips : [],
+        ...(typeof entry?.id === "string" ? { id: entry.id } : {}),
+        ...(entry?.legacy === true ? { legacy: true } : {}),
+        ...(entry?.admitted === true ? { admitted: true } : {}),
       }));
     }
     const items = msg && Array.isArray(msg.items) ? msg.items : [];

@@ -168,11 +168,15 @@ type E2eSession = ReturnType<typeof deriveHostSession> & {
   sent: number;
 };
 
-type ClientTransport = { projectImport?: true } & (
+type ClientTransport = { projectImport?: true; queueSubmit?: boolean } & (
   | { mode: "legacy" }
   | { mode: "blocked" }
   | { mode: "pending"; deliveries: Array<{ target: RemoteDeliveryTarget; msg: HostMsg }> }
   | { mode: "encrypted"; session: E2eSession });
+
+const QUEUE_CLIENT_MESSAGES = new Set<HostMsg["type"]>([
+  "initialState", "initialized", "steeringState", "commandsUpdate", "steerByDefault",
+]);
 
 function sealForClient(session: E2eSession, msg: HostMsg): SealedHostMsg {
   const n = ++session.sent;
@@ -198,12 +202,17 @@ export class RemoteUplink {
   private workingTimer?: NodeJS.Timeout;
   private reconnectRoster?: { expected: number; clientIds: Set<string> };
   private readonly clientTransports = new Map<string, ClientTransport>();
+  queueDeliveryAvailable = false;
   private peer?: RemotePeerConnection;
 
   get peerConnection(): RemotePeerConnection | undefined { return this.peer; }
 
   hasProjectImport(clientId: string): boolean {
     return this.clientTransports.get(clientId)?.projectImport === true;
+  }
+
+  hasQueueSubmit(clientId: string): boolean {
+    return this.clientTransports.get(clientId)?.queueSubmit === true;
   }
 
   constructor(private readonly opts: RemoteUplinkOptions) {}
@@ -399,16 +408,34 @@ export class RemoteUplink {
     const legacy: string[] = [];
     for (const id of clientIds) {
       const client = this.clientTransports.get(id);
-      if (client?.mode === "encrypted") frames.push(hostToFrame([id], sealForClient(client.session, msg)));
-      else if (!client || client.mode === "legacy") legacy.push(id);
+      const delivery = this.queueClientMessage(id, msg);
+      if (client?.mode === "encrypted") frames.push(hostToFrame([id], sealForClient(client.session, delivery)));
+      else if (!client || client.mode === "legacy") {
+        if (delivery === msg) legacy.push(id);
+        else frames.push(hostToFrame([id], delivery));
+      }
     }
     if (legacy.length) frames.push(hostToFrame(legacy, msg));
     return frames;
   }
 
+  private queueClientMessage(clientId: string, msg: HostMsg): HostMsg {
+    if (!this.queueDeliveryAvailable || !QUEUE_CLIENT_MESSAGES.has(msg.type)) return msg;
+    if (this.hasQueueSubmit(clientId)) {
+      if (msg.type === "initialState") return { ...msg, capabilities: { ...msg.capabilities, queueSubmit: true } };
+    } else {
+      if (msg.type === "initialState") return { ...msg, steerByDefault: false };
+      if (msg.type === "steeringState") return { ...msg, supported: false };
+      if (msg.type === "initialized") return { ...msg, info: { ...msg.info, steeringSupported: false } };
+      if (msg.type === "commandsUpdate" && msg.steeringOwner) return { ...msg, steeringOwner: undefined };
+      if (msg.type === "steerByDefault") return { ...msg, value: false };
+    }
+    return msg;
+  }
+
   private broadcastFrames(msg: HostMsg): UplinkFrame[] {
     const ready: string[] = [];
-    let requiresTargeting = false;
+    let requiresTargeting = this.queueDeliveryAvailable && QUEUE_CLIENT_MESSAGES.has(msg.type);
     for (const [id, client] of this.clientTransports) {
       if (client.mode !== "legacy") requiresTargeting = true;
       if (client.mode === "legacy" || client.mode === "encrypted") ready.push(id);
@@ -418,6 +445,7 @@ export class RemoteUplink {
 
   dispose(): void {
     this.disposed = true;
+    this.queueDeliveryAvailable = false;
     this.peer?.close();
     this.peer = undefined;
     this.clientTransports.clear();
@@ -471,10 +499,10 @@ export class RemoteUplink {
     return kept;
   }
 
-  private sendSnapshot(ws: WebSocket, clientId: string, tabToken?: string, offer?: E2eOffer, projectImport?: true): void {
+  private sendSnapshot(ws: WebSocket, clientId: string, tabToken?: string, offer?: E2eOffer, projectImport?: true, queueSubmit?: boolean): void {
     const previous = this.clientTransports.get(clientId);
-    const pending: Extract<ClientTransport, { mode: "pending" }> = { mode: "pending", deliveries: [], projectImport };
-    this.clientTransports.set(clientId, offer ? pending : { mode: "legacy", projectImport });
+    const pending: Extract<ClientTransport, { mode: "pending" }> = { mode: "pending", deliveries: [], projectImport, queueSubmit };
+    this.clientTransports.set(clientId, offer ? pending : { mode: "legacy", projectImport, queueSubmit });
     try {
       let session: E2eSession | undefined;
       if (offer) {
@@ -483,7 +511,8 @@ export class RemoteUplink {
           : { ...deriveHostSession(createKeyPair(), offer.key), clientPublicKey: offer.key, received: 0, sent: 0 };
       }
       this.opts.onClientReady?.(clientId, tabToken);
-      const msgs = this.authorizedSnapshot(clientId, this.opts.snapshot(clientId));
+      const msgs = this.authorizedSnapshot(clientId, this.opts.snapshot(clientId))
+        .map(msg => this.queueClientMessage(clientId, msg));
       if (!session) {
         ws.send(JSON.stringify(snapshotFrame(clientId, msgs)));
         return;
@@ -493,7 +522,7 @@ export class RemoteUplink {
         { type: "e2eAccept", v: 1, key, k },
         ...msgs.map((msg) => sealForClient(session, msg)),
       ])));
-      this.clientTransports.set(clientId, { mode: "encrypted", session, projectImport });
+      this.clientTransports.set(clientId, { mode: "encrypted", session, projectImport, queueSubmit });
     } catch {
       if (offer) this.clientTransports.set(clientId, { mode: "blocked" });
       this.opts.log("[remote] could not send client snapshot");
@@ -583,7 +612,8 @@ export class RemoteUplink {
           this.opts.onStatusChanged?.();
           return;
         case "client-ready":
-          this.sendSnapshot(ws, frame.clientId, frame.tabToken, frame.e2e, frame.projectImport);
+          if (frame.queueSubmit !== undefined) this.queueDeliveryAvailable = true;
+          this.sendSnapshot(ws, frame.clientId, frame.tabToken, frame.e2e, frame.projectImport, frame.queueSubmit);
           if (this.reconnectRoster) {
             this.reconnectRoster.clientIds.add(frame.clientId);
             this.finishRosterIfComplete();
@@ -619,6 +649,7 @@ export class RemoteUplink {
     ws.on("close", (code) => {
       if (this.disposed || this.ws !== ws) return;
       this.ws = undefined;
+      this.queueDeliveryAvailable = false;
       peer?.close();
       this.peer = undefined;
       // Rekey on the next uplink. Until its roster is replayed, surviving
