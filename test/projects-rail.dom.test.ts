@@ -232,6 +232,26 @@ describe("projects rail", () => {
     expect(doc.getElementById("session-head-title")?.textContent).toBe(kept.displayName);
   });
 
+  it.each([true, false])("holds Enter in the target draft during a busy rail switch (queueSubmit %s)", upgraded => {
+    const { doc, window, posted } = boot();
+    dispatch(window, { type: "initialState", capabilities: { queueSendChips: true, ...(upgraded ? { queueSubmit: true } : {}) } });
+    dispatch(window, { ...sessionsFrame([row("a", "/work/alpha", "A"), row("b", "/work/alpha", "B")]), activeId: "a" });
+    dispatch(window, { type: "agentStart" });
+    click(window, doc.querySelector('#projects-rail [data-session-id="b"]')!);
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "for B";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    const enter = () => input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    enter();
+    expect(posted.filter(m => ["queueSubmit", "queueSend", "steerSend", "send"].includes(m.type))).toEqual([]);
+    expect(input.value).toBe("for B");
+    dispatch(window, { type: "sessionName", sessionId: "b", name: "B", cwd: "/work/alpha" });
+    enter();
+    expect(posted).toContainEqual(expect.objectContaining(upgraded
+      ? { type: "queueSubmit", sessionId: "b", text: "for B" } : { type: "queueSend", text: "for B" }));
+    window.close();
+  });
+
   it("keeps the pending rail target while the empty session being left is removed", () => {
     const { doc, window } = boot();
     dispatch(window, { ...sessionsFrame([

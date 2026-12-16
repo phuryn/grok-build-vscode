@@ -213,7 +213,7 @@
       "clearAllSessions", "pickFile", "mentionQuery", "addMentionFile", "listProjectDir", "readProjectFile", "writeProjectFile", "gitStatus", "gitFileDiff", "turnFileDiff", "turnFileOpenDiff", "gitRun", "pasteImage", "pasteText", "uploadFile", "voiceStart", "voiceStop",
       "remoteVoiceStart", "remoteVoiceChunk", "remoteVoiceStop", "setVoiceBackend", "configureOpenAiVoice",
       "configureGoogleVoice",
-    "queueSend", "queueSubmit", "dequeueSend", "clearQueuedSends", "steerSend", "steerQueued", "turnFeedback", "forkSession", "forkAtReply", "setSteerByDefault", "setPromptNav", "setAutoCompact", "setPinLiveWorkflows", "setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration",
+    "queueSend", "queueSubmit", "dequeueSend", "clearQueuedSends", "steerSend", "steerQueued", "resumeQueuedSends", "turnFeedback", "forkSession", "forkAtReply", "setSteerByDefault", "setPromptNav", "setAutoCompact", "setPinLiveWorkflows", "setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration",
     "setSoundNotifications", "setProcessingSound", "setInputNeededSound", "setReadRepliesAloud", "setSummarizeRepliesAloud", "setVoiceSendPhrase", "setVoiceKeyterms", "setTelemetryEnabled", "setThumbsFeedback", "setDesktopTray", "summarizeSpeech", "requestImageFull", "requestImageOriginal", "composerFocus",
     "newWorktreeSession", "applyWorktree", "removeWorktree", "rewindSession", "editLastMessage", "uiConfirmAnswer", "workflowControl", "refreshContextDetails",
     "stopDelegatedWork",

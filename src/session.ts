@@ -237,6 +237,8 @@ export class Session {
   /** True for the session-start window (spawn → newSession/load). Model/effort
    * changes that would race startup are ignored; the webview also locks busy. */
   priming = false;
+  /** While loading, activeSessionId can be empty until the provider confirms the conversation. */
+  primingResumeId?: string;
   startup?: { stage: "updating" | "starting" | "opening" | "loading"; startedAt: number; detail?: string; messageCount?: number };
   agentTitle?: string;
 
@@ -500,7 +502,7 @@ export class Session {
   readonly queueDestinations = new WeakMap<QueuedSendEntry, QueueDestination>();
   readonly acceptedQueueSubmissions = new Set<string>();
   queueModeChanges = 0;
-  /** Stop or failure disables delivery until Edit or Remove empties the block. */
+  /** Stop or failure holds this block until it is resumed, edited or removed. */
   queuedSendPaused = false;
   removedQueue?: {
     id: string; items: QueuedSendEntry[]; relay: boolean; paused: boolean; turn?: SessionTurnToken;
@@ -915,6 +917,7 @@ export function sessionUiSnapshot(
 
 export function sessionQueueSnapshot(session: Session, includeIds = false): Extract<HostMsg, { type: "queuedSends" }> {
   const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused, includeIds);
+  if (snapshot.paused && session.queuedSends.some(item => item.submissionId)) snapshot.canResume = true;
   const pending = session.turnToken?.corrections?.size;
   return pending ? { ...snapshot, pendingCorrections: pending } : snapshot;
 }

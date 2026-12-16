@@ -544,6 +544,9 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
           new Set(chipIds).size !== chipIds.length || (!text.trim() && !chipIds.length)) return null;
       return { type: "queueSubmit", text, chipIds, submissionId, sessionId, ...(steerNow ? { steerNow } : {}) };
     }
+    case "resumeQueuedSends":
+      return Object.keys(value).length === 2 && typeof value.queueId === "string" && REMOTE_TAB_TOKEN_RE.test(value.queueId)
+        ? { type: "resumeQueuedSends", queueId: value.queueId } : null;
     case "steerQueued": {
       const { queueRevision, contributionIds } = value;
       if (Object.keys(value).some(key => key !== "type" && key !== "queueRevision" && key !== "contributionIds") ||

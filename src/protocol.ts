@@ -1220,7 +1220,7 @@ export type HostMsg =
   // `items` stays string[] so an older webview still renders text. `queued` is
   // additive: same contributions plus per-item chips. A client that never sees
   // it keeps today's text-only block.
-  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; paused?: true; pendingCorrections?: number; turnElapsedMs?: number; refusedClearId?: string }
+  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; paused?: true; canResume?: true; pendingCorrections?: number; turnElapsedMs?: number; refusedClearId?: string }
   | { type: "agentMessageInbox"; cards: AgentMessageCard[] }
   // A remote queued prompt is ready to run. The browser echoes this as an
   // ordinary send carrying the same host-issued id, so relay quota/rate metering
@@ -1709,6 +1709,7 @@ export type WebviewMsg =
   | { type: "queueSend"; text: string; chips?: FileChip[]; requireChips?: true; undoRemovalId?: string }
   | { type: "queueSubmit"; text: string; chipIds: string[]; submissionId: string; sessionId: string; steerNow?: true }
   | { type: "steerQueued"; queueRevision: string; contributionIds: string[] }
+  | { type: "resumeQueuedSends"; queueId: string }
   // Old webviews: `index: 0` is the pending block (every host entry). Chip-aware
   // clients use `clearQueuedSends` for that block; a live host therefore treats
   // this message as the pre-split meaning.
@@ -1840,7 +1841,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   pasteImage: true, pasteText: true, uploadFile: true, voiceStart: true,
   voiceStop: true, setVoiceBackend: true, configureOpenAiVoice: true, remoteVoiceStart: true, remoteVoiceChunk: true,
   configureGoogleVoice: true,
-  remoteVoiceStop: true, queueSend: true, queueSubmit: true, steerQueued: true, dequeueSend: true, clearQueuedSends: true,
+  remoteVoiceStop: true, queueSend: true, queueSubmit: true, steerQueued: true, resumeQueuedSends: true, dequeueSend: true, clearQueuedSends: true,
   steerSend: true, turnFeedback: true, forkSession: true, forkAtReply: true,
   newWorktreeSession: true, applyWorktree: true, removeWorktree: true,
   listManagedWorktrees: true, setManagedWorktrees: true, removeManagedWorktree: true, openWorktreeTrust: true,

@@ -2,9 +2,151 @@ import { describe, expect, it, vi } from "vitest";
 import { makeImageChip } from "../src/chips";
 import { queueSnapshotId } from "../src/queued-send";
 import { parseRemoteWebviewMsg } from "../src/remote-frames";
+import { Session } from "../src/session";
 import { deliveryId, queueDeliveryHost, type QueueHost } from "./remote-queue-fixture";
 
 describe("remote queue delivery", () => {
+  it("checks a submission and queued Steer against the new binding after a transition", async () => {
+    const h = queueDeliveryHost();
+    await h.submit("existing", "for this turn");
+    const steer = vi.spyOn(h.client, "interject").mockResolvedValue("ok");
+    const next = new Session();
+    next.activeSessionId = "next";
+    const transition = h.clients.runSessionTransition("viewer", "next", async id => { h.clients.setActive(id, next); });
+    h.sidebar.handleRemoteMessage("viewer", { type: "steerQueued", queueRevision: queueSnapshotId(h.session.queuedSends),
+      contributionIds: [deliveryId("existing")] });
+    h.sidebar.handleRemoteMessage("viewer", { type: "queueSubmit", submissionId: deliveryId("stale"),
+      text: "wrong tab", chipIds: [], sessionId: h.sessionId });
+    await transition;
+    await vi.waitFor(() => expect(h.remote).toContainEqual(expect.objectContaining({
+      type: "error", submissionId: deliveryId("stale"), deliveryRefused: true,
+    })));
+    expect(steer).not.toHaveBeenCalled();
+    expect(h.session.queuedSends.map(item => item.text)).toEqual(["for this turn"]);
+    expect(next.queuedSends).toEqual([]);
+  });
+
+  it("keeps later appends paused until the current block is sent once with its photo", async () => {
+    const h = queueDeliveryHost();
+    const photo = makeImageChip("/fixture/photo.png", 1, "image/png");
+    h.session.chips = [photo];
+    h.sidebar.readImageChip = vi.fn(async () => ({ index: 1, mimeType: "image/png", data: "AQID" }));
+    h.sidebar.armCancelRecovery = vi.fn();
+    await h.submit("first", "keep this", [photo.id]);
+    await h.receive({ type: "cancel" });
+    const stale = { type: "resumeQueuedSends", queueId: queueSnapshotId(h.session.queuedSends) };
+    await h.submit("later", "and this");
+    h.finish();
+    await h.receive(stale);
+    expect(h.session.queuedSendPaused).toBe(true);
+    const resume = { type: "resumeQueuedSends", queueId: queueSnapshotId(h.session.queuedSends) };
+    expect(parseRemoteWebviewMsg({ ...resume, text: "changed" })).toBeNull();
+    expect(parseRemoteWebviewMsg({ ...resume, chipIds: [] })).toBeNull();
+    await h.receive(resume);
+    await h.receive(resume);
+    await vi.waitFor(() => expect(h.prompts).toEqual(["high"]));
+    expect(h.blocksReceived.filter(b => b.type === "image")).toHaveLength(1);
+    expect(h.blocksReceived.find(b => b.type === "text").text).toMatch(/keep this[\s\S]*and this/);
+    expect(h.session.queuedSends).toEqual([]);
+  });
+
+  it("pauses a late arrival on an errored turn and lets Send release it", async () => {
+    const h = queueDeliveryHost();
+    h.finish();
+    h.session.status = "error";
+    await h.submit("late", "follow-up");
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(h.prompts).toEqual([]);
+    await h.receive({ type: "resumeQueuedSends", queueId: queueSnapshotId(h.session.queuedSends) });
+    await vi.waitFor(() => expect(h.prompts).toEqual(["high"]));
+  });
+
+  it("a paused queue still requires the current tab capability, workspace and revision", async () => {
+    const h = queueDeliveryHost();
+    h.sidebar.armCancelRecovery = vi.fn();
+    await h.submit("first", "keep this");
+    await h.receive({ type: "cancel" });
+    h.finish();
+    const resume = { type: "resumeQueuedSends", queueId: queueSnapshotId(h.session.queuedSends) };
+    h.disableQueueSubmit();
+    await h.receive(resume);
+    expect(h.session.queuedSendPaused).toBe(true);
+    h.sidebar.uplink.queueDeliveryAvailable = true;
+    h.sidebar.authorizedSessionCwds = () => [];
+    await h.receive(resume);
+    await h.receive({ type: "cancel" });
+    h.sidebar.authorizedSessionCwds = () => [process.cwd()];
+    await h.receive(resume);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(h.prompts).toEqual([]);
+    expect(h.session.queuedSends.map(item => item.text)).toEqual(["keep this"]);
+  });
+
+  it.each(["deleted", "workspace", "attachment", "update", "other provider session"])(
+    "returns a correlated refusal for %s", async reason => {
+      const h = queueDeliveryHost();
+      if (reason === "deleted") h.session.deleted = true;
+      if (reason === "workspace") h.sidebar.authorizedSessionCwds = () => [];
+      if (reason === "update") h.sidebar.cloudHostUpdate = { admitting: false };
+      if (reason === "other provider session") Object.assign(h.client, { sessionId: "other" });
+      await h.submit("refused", "keep my draft", reason === "attachment" ? ["missing"] : []);
+      expect(h.remote).toContainEqual(expect.objectContaining({
+        type: "error", submissionId: deliveryId("refused"), deliveryRefused: true,
+      }));
+      expect(h.session.queuedSends).toEqual([]);
+    },
+  );
+
+  it.each(["starting", "loading"])("holds a follow-up while %s and delivers once after joining the pool", async phase => {
+    const h = queueDeliveryHost();
+    h.finish();
+    h.session.priming = true;
+    h.sidebar.pool.delete(h.session);
+    h.session.client = undefined;
+    if (phase === "loading") {
+      h.session.activeSessionId = undefined;
+      h.session.primingResumeId = h.sessionId;
+    }
+    await h.submit("starting", "while starting");
+    expect(h.session.queuedSends).toMatchObject([{ submissionId: deliveryId("starting") }]);
+    expect(h.prompts).toEqual([]);
+    h.clients.detachClient("viewer");
+    h.session.activeSessionId = h.sessionId;
+    h.session.client = h.client;
+    h.session.priming = false;
+    h.sidebar.pool.add(h.session);
+    await h.sidebar.maybeFlushQueuedSends(h.session);
+    expect(h.prompts).toEqual(["high"]);
+    expect(h.session.queuedSends).toEqual([]);
+  });
+
+  it("keeps a follow-up that arrives after Stop paused, even for direct Steer", async () => {
+    const h = queueDeliveryHost();
+    h.sidebar.armCancelRecovery = vi.fn();
+    const steer = vi.spyOn(h.client, "interject");
+    await h.receive({ type: "cancel" });
+    await h.submit("stopping", "wait for me", [], true);
+    h.finish();
+    await h.sidebar.maybeFlushQueuedSends(h.session);
+    expect(h.session.queuedSends).toMatchObject([{ submissionId: deliveryId("stopping") }]);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(steer).not.toHaveBeenCalled();
+    expect(h.prompts).toEqual([]);
+  });
+
+  it("accepts a follow-up behind a legacy entry and delivers only the admitted text offline", async () => {
+    const h = queueDeliveryHost();
+    h.disableQueueSubmit();
+    await h.receive({ type: "queueSend", text: "legacy" });
+    h.sidebar.uplink.queueDeliveryAvailable = true;
+    await h.submit("later", "deliver this");
+    h.clients.detachClient("viewer");
+    h.finish();
+    await h.sidebar.maybeFlushQueuedSends(h.session);
+    expect(h.blocksReceived).toContainEqual(expect.objectContaining({ type: "text", text: "deliver this" }));
+    expect(h.session.queuedSends).toMatchObject([{ text: "legacy", legacy: true }]);
+  });
+
   it("sends two attached photos and later local and remote text once into the background conversation", async () => {
     const h = queueDeliveryHost();
     const a = makeImageChip("/fixture/photo-a.png", 1, "image/png");

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { queueDeliveryHost } from "./remote-queue-fixture";
 import { bootWebview, click, dispatch, press, type Harness } from "./webview-harness";
+import { parseRemoteWebviewMsg } from "../src/remote-frames";
 
 const views: Harness[] = [];
 afterEach(() => { for (const view of views.splice(0)) view.window.close(); });
@@ -26,6 +27,95 @@ function phone(queueSubmit = true) {
   };
   return { view, input, submit, post };
 }
+
+const photo = { id: "image-one", path: "/fixture/one.png", relPath: "one.png", imageIndex: 1, mimeType: "image/png" };
+
+it.each([true, false])("keeps the new chat draft and blocks queue actions until the tab binds (queueSubmit %s)", upgraded => {
+  const p = phone(upgraded);
+  p.post({ type: "queuedSends", queueId: "revision", items: ["previous"],
+    queued: [{ text: "previous", id: "selected", ...(upgraded ? { admitted: true } : {}) }] });
+  const steer = p.view.doc.querySelector(".queued-steer")!;
+  click(p.view.window, p.view.doc.getElementById("new-btn")!);
+  expect(p.view.posted.some(msg => msg.type === "newSession")).toBe(true);
+  // New clears busy, but the old conversation can still report a running turn.
+  p.post({ type: "agentStart" });
+  p.submit("only for the new conversation");
+  p.input.dispatchEvent(new p.view.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  press(p.view.window, steer);
+  expect(p.view.posted.filter(msg => ["queueSubmit", "queueSend", "steerSend", "steerQueued", "cancel"].includes(msg.type))).toEqual([]);
+  expect(p.input.value).toBe("only for the new conversation");
+  expect((p.view.doc.getElementById("send-btn") as HTMLButtonElement).disabled).toBe(true);
+  p.post({ type: "sessionName", sessionId: "next", name: "New chat", cwd: "/demo" });
+  p.post({ type: "sessions", activeId: "next", entries: [{ id: "next", cwd: "/demo", displayName: "New chat" }],
+    offset: 0, total: 1, query: "" });
+  p.post({ type: "agentStart" });
+  expect(p.submit(p.input.value)).toMatchObject(upgraded
+    ? { type: "queueSubmit", sessionId: "next", text: "only for the new conversation" }
+    : { type: "queueSend", text: "only for the new conversation" });
+});
+
+it.each(["no session", "updating"])("keeps a busy draft locally with %s", reason => {
+  const p = phone();
+  if (reason === "no session") p.post({ type: "sessions", activeId: null, entries: [], offset: 0, total: 0, query: "" });
+  else p.post({ type: "cloudHostUpdateState", state: "updating", installed: "1.0.0", latest: "2.0.0" });
+  expect(p.submit("keep this")).toBeUndefined();
+  expect(p.input.value).toBe("keep this");
+});
+
+it("retries a returned photo still on the host with one valid attachment id", () => {
+  const p = phone();
+  p.post({ type: "chips", chips: [photo] });
+  const first = p.submit("look here");
+  p.post({ type: "error", from: "relay", submissionId: first.submissionId, text: "Try again later" });
+  expect(p.input.value).toBe("look here");
+  const retry = p.submit(p.input.value);
+  expect(retry.chipIds).toEqual([photo.id]);
+  expect(parseRemoteWebviewMsg(retry)).toEqual(retry);
+});
+
+it("a voice follow-up consumes a restored photo only once", () => {
+  const p = phone();
+  p.post({ type: "restoreComposer", text: "", chips: [photo] });
+  p.post({ type: "voiceSubmit", text: "dictated" });
+  const first = p.view.posted.find(msg => msg.type === "queueSubmit")!;
+  expect(first).toMatchObject({ text: "dictated", chipIds: [photo.id] });
+  p.post({ type: "chips", chips: [] });
+  p.post({ type: "queuedSends", items: ["dictated"], queued: [{ text: "dictated", id: first.submissionId, admitted: true }] });
+  expect(p.submit("next")).toMatchObject({ text: "next", chipIds: [] });
+});
+
+it("keeps a dictated follow-up editable while the conversation is changing", () => {
+  const p = phone();
+  click(p.view.window, p.view.doc.getElementById("new-btn")!);
+  p.post({ type: "agentStart" });
+  p.post({ type: "voiceSubmit", text: "dictated for the new conversation" });
+  expect(p.view.posted.filter(msg => ["queueSubmit", "queueSend", "steerSend"].includes(msg.type))).toEqual([]);
+  expect(p.input.value).toBe("dictated for the new conversation");
+});
+
+it("Send on a stopped block releases the host snapshot without sending the draft", async () => {
+  const h = queueDeliveryHost();
+  h.sidebar.armCancelRecovery = vi.fn();
+  await h.submit("first", "as written");
+  await h.receive({ type: "cancel" });
+  h.finish();
+  const p = phone();
+  p.post({ type: "setBusy", value: false });
+  const block = h.remote.filter(msg => msg.type === "queuedSends").at(-1)!;
+  expect(block.paused).toBe(true);
+  p.post({ ...block, canResume: undefined });
+  expect(p.view.doc.querySelector(".queued-resume")).toBeNull();
+  p.post(block);
+  p.input.value = "unsent draft";
+  click(p.view.window, p.view.doc.querySelector(".queued-resume")!);
+  const resume = p.view.posted.at(-1);
+  expect(resume).toEqual({ type: "resumeQueuedSends", queueId: block.queueId });
+  expect(p.input.value).toBe("unsent draft");
+  await h.receive(resume);
+  await vi.waitFor(() => expect(h.prompts).toEqual(["high"]));
+  expect(h.session.queuedSends).toEqual([]);
+  expect(p.view.posted.filter(msg => ["send", "queueSubmit", "queueSend"].includes(msg.type))).toEqual([]);
+});
 
 it("returns a legacy queue refusal to the old page with an editable draft and refresh copy", async () => {
   const h = queueDeliveryHost();

@@ -563,6 +563,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "queueSubmit":
     case "steerQueued":
+    case "resumeQueuedSends":
       return parseRemoteWebviewMsg(raw);
     case "queueSend":
       if (raw.undoRemovalId !== undefined && (!isString(raw.undoRemovalId)

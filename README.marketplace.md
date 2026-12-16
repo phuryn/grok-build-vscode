@@ -211,7 +211,7 @@ While a device is linked or a local agent turn is in flight, the extension also 
 <details>
 <summary><strong>Queue or steer</strong> — type while the agent works, without ever interrupting it</summary>
 
-A message you send mid-turn **never cancels** anything. By default it **queues** at the end of the chat. Further messages join the same block and send together when the turn finishes. If you stop the turn or it fails, the block stays visible as **Not sent**. Edit or remove it before queuing more. Tap the text or **Edit attachments** to bring it back to the composer. **×** removes the block immediately. Choose **Undo** within five seconds to put it back. If the turn has ended, it comes back as a draft. With an older host, removing a message discards its attachments. **Undo text** recovers only the text.
+A message you send mid-turn **never cancels** anything. By default it **queues** at the end of the chat. Further messages join the same block and send together when the turn finishes. If you stop the turn or it fails, the block stays visible as **Not sent**. Further messages you queue join the paused block. When **Send** appears on the block, choose it to send the messages and attachments as written. Tap the text or **Edit attachments** to bring it back to the composer. **×** removes the block immediately. Choose **Undo** within five seconds to put it back. If the turn has ended, it comes back as a draft unless it was paused. With an older host, removing a message discards its attachments. **Undo text** recovers only the text.
 
 Hit **Steer** to redirect the agent *now* without losing the tool work in flight. Prefer that always? Turn on **Steer by default** (Settings).
 

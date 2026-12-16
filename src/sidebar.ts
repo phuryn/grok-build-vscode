@@ -5064,7 +5064,7 @@ export class GrokSidebar {
     "completeChatSetup", "chatSetupActivity",
     "desktopWorktree",
     "resumeSession", "newSession", "newWorktreeSession", "applyWorktree", "removeWorktree",
-    "send", "queueSend", "dequeueSend", "clearQueuedSends", "steerSend", "cancel",
+    "send", "queueSend", "dequeueSend", "clearQueuedSends", "resumeQueuedSends", "steerSend", "cancel",
     "permissionAnswer", "runAgentMessage", "dismissAgentMessage", "questionAnswer", "questionCancel", "exitPlanAnswer", "uiConfirmAnswer",
     "setContextWindow", "refreshContextDetails", "refreshSubscriptionUsage",
     "setModel", "setEffort", "pickModel", "toggleModelPin", "setMode", "setDeepSeekHarness",
@@ -7087,6 +7087,8 @@ Only continue if you trust this code.`,
           this.pauseQueuedSends(session);
           return false;
         }
+        // A submission can arrive before startup creates the provider client.
+        target.client ??= session.client;
       }
       return true;
     } catch {
@@ -7125,6 +7127,10 @@ Only continue if you trust this code.`,
     const items = session.queuedSends.some(item => item.submissionId)
       ? session.queuedSends.filter(item => !item.legacy)
       : undefined;
+    if (items && session.status === "error") {
+      this.pauseQueuedSends(session);
+      return;
+    }
     const combined = items ? queuedFlushText(items) : this.queuedSendReadyText(session);
     if (combined === undefined) return;
     if (session.queuedSendRequiresRelay && !items) {
@@ -14394,6 +14400,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       session.firstUserMessageForTitle = undefined;
     }
     session.priming = true;
+    session.primingResumeId = resumeId;
     session.compactUsageArmed = false;
     session.adapterCompactThisTurn = false;
     session.adapterTurnCallUsed = [];
@@ -16190,11 +16197,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           refuse("Refresh this page to queue messages.");
           break;
         }
-        if (!sessionReadyForPrompt(session) || msg.sessionId !== session.activeSessionId
-            || msg.sessionId !== session.client?.sessionId || !this.pool.has(session)
-            || session.deleted || session.turnToken?.stopRequested || this.continuationMeta(msg.sessionId)?.continuedIn
+        const currentId = session.activeSessionId ?? (session.priming ? session.primingResumeId : undefined);
+        if (msg.sessionId !== currentId || (session.client?.sessionId && msg.sessionId !== session.client.sessionId)
+            || session.deleted || this.continuationMeta(msg.sessionId)?.continuedIn
             || !cwdIsAuthorized(this.sessionCwd(session), this.authorizedSessionCwds(), pathsEqual)) {
-          refuse("This conversation changed or is still starting. Check it before sending again.");
+          refuse("This conversation changed. Check it before sending again.");
           break;
         }
         if (session.acceptedQueueSubmissions.has(msg.submissionId)
@@ -16202,18 +16209,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           this.emitQueuedSends(session);
           break;
         }
-        if (session.queuedSends.some(item => item.legacy)) {
-          refuse("Send or edit the existing queued messages before adding another.");
-          break;
-        }
         const chips = this.composerChipsForSend(session, msg.chipIds.map(id => ({ id })));
         if (chips.length !== msg.chipIds.length) {
           refuse("An attachment is missing. Add it again before sending.");
           break;
         }
-        const destination = this.queueDestination(session);
+        const destination = { ...this.queueDestination(session), sessionId: msg.sessionId };
         if (session.hasHistory) this.reportRemoteMessage(session, origin);
         session.queuedSends = enqueueQueuedSend(session.queuedSends, msg.text, chips, { submissionId: msg.submissionId });
+        if (session.turnToken?.stopRequested || session.status === "error") session.queuedSendPaused = true;
         const entry = session.queuedSends.at(-1)!;
         session.queueDestinations.set(entry, destination);
         session.acceptedQueueSubmissions.add(msg.submissionId);
@@ -16224,9 +16228,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (session === this.focused) this.refreshImplicitChip(true);
         else this.postChips(session);
         this.emitQueuedSends(session);
-        if (msg.steerNow && this.turnInFlight(session)) {
+        if (msg.steerNow && !session.queuedSendPaused && this.turnInFlight(session)) {
           await this.steerSend("", session, requester, undefined, true, undefined, [entry]);
         } else void this.maybeFlushQueuedSends(session);
+        break;
+      }
+      case "resumeQueuedSends": {
+        if (origin === "remote" && (!clientId || !this.uplink?.hasQueueSubmit(clientId))) break;
+        if (!session.queuedSendPaused || msg.queueId !== queueSnapshotId(session.queuedSends)
+            || !session.queuedSends.some(item => item.submissionId)) break;
+        // Give a later Stop its own revision even if the contents stay the same.
+        session.queuedSends = session.queuedSends.slice();
+        session.queuedSendPaused = false;
+        if (session.status === "error") this.setStatus(session, "idle");
+        this.emitQueuedSends(session);
+        void this.maybeFlushQueuedSends(session);
         break;
       }
       case "steerQueued": {
@@ -28504,7 +28520,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             m.type === "resumeSession" ? m.id : undefined,
             transition,
           )
-        : m.type === "send"
+        : m.type === "send" || m.type === "queueSubmit" || m.type === "steerQueued" || m.type === "resumeQueuedSends"
           ? this.remoteClients.runAfterSessionTransition(
               clientId,
               (currentClientId) => this.onMessage(m, "remote", currentClientId),

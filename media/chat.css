@@ -2572,7 +2572,7 @@ body:has(.prompt-prev-btn.visible) .queued-msgs {
    on <body> by updateSendButton. Carries a label because, unlike Edit/Remove, it
    sends: an unlabeled icon here would be a scary thing to click blind. */
 .queued-steer { display: none; }
-body.turn-busy .queued-steer {
+body.turn-busy .queued-steer, .queued-resume {
   display: inline-flex;
   gap: 4px;
   padding: 2px 8px;
@@ -2582,7 +2582,7 @@ body.turn-busy .queued-steer {
   border: 1px solid var(--vscode-contrastBorder, transparent);
   color: var(--vscode-foreground);
 }
-body.turn-busy .queued-steer:hover {
+body.turn-busy .queued-steer:hover, .queued-resume:hover {
   background: var(--vscode-button-secondaryBackground, var(--vscode-toolbar-hoverBackground));
 }
 .queued-text {
@@ -2623,10 +2623,10 @@ body.turn-busy .queued-steer:hover {
   outline-offset: -2px;
 }
 @media (hover: none), (pointer: coarse), (max-width: 480px) {
-  .queued-action, .queued-text, .queue-undo button { min-height: 36px; }
-  .queued-remove { width: 36px; }
+  .queued-actions .queued-action, .queued-text, .queue-undo button { min-height: 44px; }
+  .queued-remove { width: 44px; }
   .queued-action svg { width: 18px; height: 18px; }
-  body.turn-busy .queued-steer, .queue-undo { font-size: 13px; }
+  body.turn-busy .queued-steer, .queued-resume, .queue-undo { font-size: 13px; }
 }
 .msg.agent {
   background: transparent;

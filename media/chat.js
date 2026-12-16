@@ -5491,6 +5491,7 @@
   function receiveCloudHostUpdate(msg) {
     if (!IS_REMOTE) return;
     state.cloudHostUpdate = msg;
+    updateSendButton();
     if (msg.state === "updating") {
       if (!cloudUpdateRequest) cloudUpdateRequest = { installed: msg.installed, latest: msg.latest };
       if (!cloudUpdateRequest.started) cloudUpdateRequest.started = Date.now();
@@ -8238,6 +8239,7 @@
    * resume: the next ordinary catalog push clears it.
    */
   function noteHostIdentityKnown(sessionId) {
+    if (IS_REMOTE && state.busy && !state.railIdentityUnknown) updateSendButton();
     if (state.railTransition || !state.railIdentityUnknown) return;
     // The paint may have been abandoned by the watchdog, but the REQUEST is
     // still out there — resumes are serialised host-side, so a superseded one
@@ -8248,6 +8250,7 @@
     if (!railIdentitySatisfies(sessionId)) return;
     state.railIdentityUnknown = false;
     state.railExpectedIdentity = null;
+    updateSendButton();
     // Repaint. Each row's ⋯ menu is a closure that captured the gate value when
     // the row was BUILT, and the transition's own completion already
     // re-rendered before this ran — so without this the actions stay hidden
@@ -8566,9 +8569,9 @@
 
   function setComposerRestoredChips(chips) {
     if (!composerRestoredChips.length && !chips.length) return;
-    const oldIds = new Set(composerRestoredChips.map((chip) => chip.id));
+    const replacedIds = new Set([...composerRestoredChips, ...chips].map((chip) => chip.id));
     composerRestoredChips = chips;
-    state.chips = [...state.chips.filter((chip) => !oldIds.has(chip.id)), ...chips];
+    state.chips = [...state.chips.filter((chip) => !replacedIds.has(chip.id)), ...chips];
     renderChips();
     updateSendButton();
   }
@@ -8708,6 +8711,7 @@
     if (composerSessionId === draftId) {
       composerSessionId = sessionId;
       composerLoadDraft = null;
+      updateSendButton();
     } else if (composerDrafts.has(draftId)) {
       const draft = composerDrafts.get(draftId);
       if (composerSessionId === sessionId) {
@@ -8748,6 +8752,7 @@
     // while we still do not know what the host is on. Only an identity frame
     // clears this. Fail closed.
     state.railIdentityUnknown = true;
+    updateSendButton();
     // Newest request wins: a superseded one may still land, but it no longer
     // answers the question we are asking.
     state.railExpectedIdentity = fields.kind === "resume"
@@ -13258,6 +13263,7 @@
     state.sendQueue = [];
     state.queueId = undefined;
     state.queuePaused = false;
+    state.queueCanResume = false;
     state.queuedWrapEl = null;
     state.queuedSubmissionPending = false;
     state.queuedSubmissionRejected = false;
@@ -22229,7 +22235,7 @@ ${fullText}`
         newBtn.disabled = false;
         newBtn.title = l10n("New session");
       }
-    } else if (state.busyLocked) {
+    } else if (state.busyLocked || !queueTargetReady()) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = "Initializing…";
       initializing = true;
@@ -22237,7 +22243,9 @@ ${fullText}`
     } else if (composerHasSendIntent(input.value, state.chips)) {
       canStopWithDraft = true;
       sendBtn.innerHTML = ICON.arrowUp;
-      sendBtn.title = state.activeProviderNamed
+      sendBtn.title = state.queuePaused && state.sendQueue.length
+        ? l10n("Add to paused queue")
+        : state.activeProviderNamed
         ? l10n("Queue — sends when {0} finishes", agentName())
         : l10n("Queue — sends when the agent finishes");
       sendBtn.disabled = false;
@@ -22263,7 +22271,7 @@ ${fullText}`
   // turn into a cancel (#37). A composer holding only an attachment is send-intent.
   function queueFromComposer() {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
-    if (continuationCarry) return true;
+    if (continuationCarry || !queueTargetReady()) return true;
     if (composerClosed()) return true;
     if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
     const t = input.value.trim();
@@ -22772,19 +22780,20 @@ ${fullText}`
 
   if (IS_REMOTE) {
     window.__grokSendWaitingMessage = (text, newConversation, chipIds) => {
-      if (queueSubmitAvailable() || state.hostCaps?.queueSubmit) return false;
       if (composerClosed() || state.railTransition || continuationCarry ||
           (newConversation && !transcriptHasNoTurns(true))) return false;
       // A host before per-entry queues (queueSendChips) joins follow-ups into
       // one entry and drops queued attachments: hand those back instead.
-      if (state.busy && (state.busyLocked || newConversation || !state.hostCaps?.queueSendChips)) return false;
+      if (state.busy && (state.busyLocked || newConversation || !state.hostCaps?.queueSendChips ||
+          queueSubmitAvailable() || state.hostCaps?.queueSubmit)) return false;
       const availableChips = explicitVisibleChips(state.chips);
       const chips = chipIds.map(id => availableChips.find(chip => String(chip.id) === id));
       if (chips.some(chip => !chip)) return false;
       // The phone came back while this conversation's turn still runs: the
       // follow-up joins the host's queue, as if typed while connected.
-      if (state.busy) queueOutgoing(text, chips);
-      else {
+      if (state.busy) {
+        if (!queueOutgoing(text, chips)) return false;
+      } else {
         if (chatSetupOffer?.required !== true) finishChatSetup("sent");
         sendComposerText(text, chips, chips);
       }
@@ -23492,8 +23501,14 @@ ${fullText}`
     return IS_REMOTE && (window.__grokQueueSubmitAvailable?.() ?? state.hostCaps?.queueSubmit === true);
   }
 
+  function queueTargetReady() {
+    return !IS_REMOTE || (railIdlessActionsAllowed() && state.cloudHostUpdate?.state !== "updating" &&
+      (!composerSessionId || composerSessionId === state.activeSessionId) &&
+      (!state.hostCaps?.queueSubmit || !!state.activeSessionId));
+  }
+
   function queueOutgoing(text, chips) {
-    if (composerClosed()) return false;
+    if (composerClosed() || !queueTargetReady()) return false;
     const attachments = Array.isArray(chips) ? chips : explicitVisibleChips(state.chips);
     const steer = state.steerByDefault && state.steerSupported && steerableProvider() && state.busy && !state.busyLocked;
     if (queueSubmitAvailable()) {
@@ -23501,7 +23516,7 @@ ${fullText}`
         hostWait.showReturnedSend("Wait for the conversation to start, then send again.");
         return false;
       }
-      const chipIds = visibleChipIds(attachments);
+      const chipIds = [...new Set(visibleChipIds(attachments))];
       if ([...queuedWaits].some(pending => pending.kind === "queueSubmit" &&
           pending.sessionId === state.activeSessionId && chipIds.some(id => pending.chipIds.includes(id)))) return false;
       const submissionId = newRemoteTabToken();
@@ -23510,7 +23525,7 @@ ${fullText}`
       trackRemoteSend(pending, "queueSubmit", submissionId, text, attachments);
       queuedWaits.add(pending);
       if (vscode.postMessage({ type: "queueSubmit", text, chipIds,
-        submissionId, sessionId: state.activeSessionId, ...(steer ? { steerNow: true } : {}) }) !== false) return true;
+        submissionId, sessionId: state.activeSessionId, ...(steer && !state.queuePaused ? { steerNow: true } : {}) }) !== false) return true;
       finishRemoteSendWait(pending);
       hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
       return false;
@@ -23562,7 +23577,7 @@ ${fullText}`
     let press;
     let suppressClick = false;
     const run = () => {
-      if (button.isConnected && !composerClosed()) act();
+      if (button.isConnected && !composerClosed() && queueTargetReady()) act();
     };
     button.onpointerdown = (e) => {
       e.stopPropagation();
@@ -23683,7 +23698,7 @@ ${fullText}`
     tag.className = "queued-tag";
     const paused = !rejected && state.queuePaused;
     tag.innerHTML = `${ICON.clock}<span>${escapeHtml(paused || state.queuedSubmissionRejected || rejected ? l10n("Not sent") : l10n("Queued"))}</span>`;
-    tag.title = paused ? l10n("Edit — back to the composer") : state.queuedSubmissionRejected || rejected
+    tag.title = paused ? l10n("Not sent") : state.queuedSubmissionRejected || rejected
       ? l10n("The relay rejected this prompt. Edit it to retry, or remove it.")
       : state.activeProviderNamed
         ? l10n("Sends when {0} finishes", agentName())
@@ -23691,6 +23706,18 @@ ${fullText}`
     const actions = document.createElement("span");
     actions.className = "queued-actions";
     const queueId = rejected ? undefined : state.queueId;
+    if (paused && queueId && state.queueCanResume && (!IS_REMOTE || state.hostCaps?.queueSubmit)) {
+      const resume = document.createElement("button");
+      resume.type = "button";
+      resume.className = "queued-action queued-resume";
+      resume.title = l10n("Send queued messages");
+      resume.setAttribute("aria-label", resume.title);
+      resume.innerHTML = `${ICON.arrowUp}<span>${escapeHtml(l10n("Send"))}</span>`;
+      queueAction(resume, () => {
+        if (!IS_REMOTE || queueSubmitAvailable()) vscode.postMessage({ type: "resumeQueuedSends", queueId });
+      });
+      actions.appendChild(resume);
+    }
     // Multiple attachment-only contributions join with blank separators.
     // Preserve the wire text for Steer, but keep the edit target visible.
     const editable = text.trim() ? text : "";
@@ -25944,13 +25971,11 @@ ${fullText}`
             break;
           }
           if (state.busy) {
-            const away = IS_REMOTE && !state.hostCaps?.queueSubmit &&
+            const away = IS_REMOTE && queueTargetReady() && !state.hostCaps?.queueSubmit &&
               window.__grokHoldRemoteSend?.(t, visibleChipIds(explicitVisibleChips(state.chips)));
-            if (away === "keep") {
+            if (away === "keep" || (!away && !queueOutgoing(t))) {
               handleHostMessage({ type: "restoreComposer", text: t, handedBack: true, waitingSend: true }, false);
-            } else if (!away && !queueOutgoing(t)) {
-              handleHostMessage({ type: "restoreComposer", text: t, handedBack: true, waitingSend: true }, false);
-            }
+            } else if (!away) setComposerRestoredChips([]);
           } else if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(t)) {
             clearSentComposer(true);
             sendContextWindowCommand(t);
@@ -26819,8 +26844,10 @@ ${fullText}`
           pendingCorrection.textContent = l10n("Sending correction…");
         } else pendingCorrection?.remove();
         state.queuePaused = !!msg.paused;
+        state.queueCanResume = !!msg.canResume;
         state.queueId = msg.queueId;
         state.sendQueue = normalizeQueuedSends(msg);
+        if (state.busy) updateSendButton();
         for (const item of state.sendQueue) {
           if (item.admitted && item.id) confirmQueueSubmit(item.id, false);
         }
