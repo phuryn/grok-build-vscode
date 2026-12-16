@@ -181,6 +181,7 @@ it("writes a standalone Settings change and mirrors the result to the desk and r
   sidebar.reaper = {};
   sidebar.settingsEditor = { webview: { postMessage: settingsPost } };
   sidebar.broadcastRemoteDevice = remotePost;
+  sidebar.watchConfiguration();
   sidebar.resolveWebviewView({ webview: { postMessage: deskPost, onDidReceiveMessage: vi.fn() } });
 
   await sidebar.onSettingsPanelMessage({ type: "setAutoCompact", key: "enabled", value: true });

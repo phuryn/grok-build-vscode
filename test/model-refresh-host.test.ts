@@ -84,7 +84,7 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function makeHost(connected: AcpProvider[], cache: Record<string, any> = {}) {
+function makeHost(connected: AcpProvider[], cache: Record<string, any> = {}, hostOverrides = {}) {
   const values: Record<string, any> = {
     "grok.providerConnections.v2": Object.fromEntries(connected.map(id => [id, true])),
     "grok.providerModelCache": cache,
@@ -98,10 +98,12 @@ function makeHost(connected: AcpProvider[], cache: Record<string, any> = {}) {
     appendLine: vi.fn(), workspaceRoot: () => dir, workspaceFolders: () => [dir],
     getConfiguration: () => ({ get: (_key: string, fallback?: any) => fallback, inspect: () => undefined }),
     registerTextDocumentContentProvider: () => ({ dispose() {} }),
+    onDidChangeConfiguration: () => ({ dispose() {} }),
     secrets: { get: async () => undefined },
     setContext: vi.fn(), showErrorMessage: vi.fn(), showInformationMessage: vi.fn(),
     showWarningMessage: vi.fn(), getActiveTextEditor: () => undefined,
     fs: { readFile: async () => Buffer.from(""), writeFile: async () => {}, createDirectory: async () => {} },
+    ...hostOverrides,
   };
   const s = new GrokSidebar(context as any, host as any) as any;
   hosts.push(s);
@@ -114,6 +116,31 @@ function makeHost(connected: AcpProvider[], cache: Record<string, any> = {}) {
   const models = (id: AcpProvider) => values["grok.providerModelCache"][id]?.models;
   return { s, values, updates, models, log: () => host.appendLine.mock.calls.map(([line]: any[]) => line).join("\n") };
 }
+
+it("broadcasts Steer changes before the sidebar view has ever opened", async () => {
+  let value = true;
+  const listeners = new Set<(event: { affectsConfiguration(key: string): boolean }) => void>();
+  const { s } = makeHost([], {}, {
+    getConfiguration: () => ({
+      get: (key: string, fallback: unknown) => key === "steerByDefault" ? value : fallback,
+      inspect: () => undefined,
+      update: async (key: string, next: boolean) => {
+        value = next;
+        for (const listener of listeners) listener({ affectsConfiguration: full => full === "grok." + key });
+      },
+    }),
+    onDidChangeConfiguration: (listener: (event: { affectsConfiguration(key: string): boolean }) => void) => {
+      listeners.add(listener);
+      return { dispose: () => listeners.delete(listener) };
+    },
+  });
+  const settings = vi.fn();
+  s.settingsEditor = { webview: { postMessage: settings } };
+  await s.onSettingsPanelMessage({ type: "setSteerByDefault", value: false });
+  expect(value).toBe(false);
+  expect.soft(s.post).toHaveBeenCalledWith({ type: "steerByDefault", value: false });
+  expect(settings).toHaveBeenCalledWith({ type: "steerByDefault", value: false });
+});
 const fresh = () => ({ models: [OLD], seenAt: Date.now() });
 const stale = (cliVersion?: string) => ({ models: [OLD], seenAt: Date.now() - DAY, ...(cliVersion ? { cliVersion } : {}) });
 const emptyChat = (provider: AcpProvider) => ({ provider, hasHistory: false, client: { sessionId: "open" } });

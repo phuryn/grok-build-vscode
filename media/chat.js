@@ -485,7 +485,12 @@
   /** Explicit user actions set `claim`. Reconnect restore MUST omit it. */
   function postResumeSession(id, cwd, opts) {
     const msg = { type: "resumeSession", id, cwd: cwd || undefined };
-    if (opts && opts.claim) msg.claim = true;
+    if (opts?.claim) {
+      if (state.railTransition?.kind !== "resume" || state.railTransition.sessionId !== id) {
+        startRailResumeTransition(id, cwd, state.selectedRepoCwd || state.cwd, opts.title);
+      }
+      msg.claim = true;
+    }
     vscode.postMessage(msg);
   }
 
@@ -13113,7 +13118,7 @@
       row.dataset.sessionId = link.id;
       row.dataset.cwd = cwd;
       row.textContent = label;
-      row.onclick = () => postResumeSession(link.id, cwd, { claim: true });
+      row.onclick = () => postResumeSession(link.id, cwd, { claim: true, title: link.title });
       const welcome = $("welcome");
       messagesEl.insertBefore(row, direction === "from" && welcome?.parentElement === messagesEl ? welcome.nextSibling : null);
     }
@@ -14567,8 +14572,11 @@
     action.type = "button";
     action.className = "msg-action-btn steer-use-draft";
     action.textContent = l10n("Use in composer");
-    const sessionId = state.activeSessionId;
-    action.onclick = () => handleHostMessage({ type: "restoreComposer", sessionId, text, draft: true });
+    action.onclick = () => {
+      if (!bubble.isConnected || bubble.hidden || isPendingClearNode(bubble) ||
+          composerClosed() || state.railTransition || identityRestoring()) return;
+      handleHostMessage({ type: "restoreComposer", text, draft: true });
+    };
     actions.insertBefore(action, actions.querySelector(".msg-timestamp"));
   }
 
@@ -17232,7 +17240,7 @@ ${fullText}`
       btn.type = "button";
       btn.className = "session-superseded-btn";
       btn.textContent = l10n("Open the new conversation");
-      btn.onclick = () => postResumeSession(continued.id, continued.cwd, { claim: true });
+      btn.onclick = () => postResumeSession(continued.id, continued.cwd, { claim: true, title: continued.title });
       el.append(title, body, btn);
       return;
     }
@@ -26106,7 +26114,11 @@ ${fullText}`
           existing?.remove();
           const index = state.exportEvents.findIndex(frame => frame.correctionId === msg.correctionId);
           if (index >= 0) state.exportEvents.splice(index, 1);
-        } else if (!existing) {
+        } else {
+          if (Array.isArray(msg.contributionIds)) {
+            for (const id of msg.contributionIds) confirmQueueSubmit(id, true, true);
+          }
+          if (existing) break;
           settleMirroredQueueSend(msg, "steerSend", true);
           state.skipUserBubble = false;
           splitAgentSegment();
@@ -27111,8 +27123,10 @@ ${fullText}`
         break;
       case "error":
         if (msg.sessionId) {
-          const currentId = state.contextSelectionSessionId || state.activeSessionId;
-          if (currentId && msg.sessionId !== currentId) break;
+          const opening = state.railTransition;
+          const displayedId = window.__grokRestoringSessionId?.() ||
+            (opening ? opening.sessionId : state.contextSelectionSessionId || state.activeSessionId);
+          if (msg.sessionId !== displayedId) break;
         }
         if (IS_REMOTE) recoverRemoteSendError(msg);
         if (state.modelCatalogPending) setModelCatalogPending(false);

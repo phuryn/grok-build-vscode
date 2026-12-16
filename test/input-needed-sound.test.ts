@@ -24,6 +24,7 @@ describe("input-needed sound host wiring", () => {
     sidebar.sendRemoteSession = vi.fn();
     sidebar.workspaceRoot = vi.fn(() => "/w");
     const postMessage = vi.fn();
+    sidebar.watchConfiguration();
     sidebar.resolveWebviewView({ webview: { postMessage, onDidReceiveMessage: vi.fn() } });
     return { sidebar, update, postMessage };
   }

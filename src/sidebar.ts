@@ -1172,6 +1172,7 @@ export class GrokSidebar {
   private static readonly MAX_REMOTE_PCM_BYTES = MAX_RECORDING_SECONDS * 16_000 * 2;
   private static readonly MAX_REMOTE_PCM_CHUNK_BYTES = 256 * 1024;
   private configWatcher?: HostDisposable;
+  private viewWatchers?: HostDisposable;
   // Remote uplink — outbound wss to the relay (REMOTE_RELAY_URL), active only
   // when a device token is stored (the "AFK Pilot: Link this device" / gear
   // sign-in flow). The taps in post()/emit() are no-ops when it's off, so the
@@ -1639,6 +1640,7 @@ export class GrokSidebar {
     this.startCloudHostUpdate();
     this.startRoutineScheduler();
     this.startWorkflowCompletionPolling();
+    this.watchConfiguration();
   }
 
   private startCloudHostUpdate(): void {
@@ -4064,10 +4066,13 @@ export class GrokSidebar {
         this.refreshKeepAwake();
       }, GrokSidebar.REAP_INTERVAL_MS);
     }
-    // Re-tell the webview whether voice is set up when the relevant settings
-    // change, so the mic button's "needs setup" hint updates without a reload.
-    this.configWatcher?.dispose();
-    const configChanges = this.host.onDidChangeConfiguration((e) => {
+    this.watchView(view);
+    this.applyTerminalShellPref();
+    void this.maybeStartUplink();
+  }
+
+  private watchConfiguration(): void {
+    this.configWatcher = this.host.onDidChangeConfiguration((e) => {
       if (this.host.canSwitchWorkspaceFolder && e.affectsConfiguration("grok.openConversationIn")) {
         this.postProjectsRailChatTarget();
       }
@@ -4228,6 +4233,10 @@ export class GrokSidebar {
         }
       }
     });
+  }
+
+  private watchView(view: HostWebviewView): void {
+    this.viewWatchers?.dispose();
     const authWatcher = this.host.createFileSystemWatcher(
       resolveGrokHome(process.env),
       "auth.json",
@@ -4254,9 +4263,7 @@ export class GrokSidebar {
       }
       this.postProjectsRailChatTarget();
     });
-    this.configWatcher = disposeAll(configChanges, authWatcher, ...(visibility ? [visibility] : []));
-    this.applyTerminalShellPref();
-    void this.maybeStartUplink();
+    this.viewWatchers = disposeAll(authWatcher, ...(visibility ? [visibility] : []));
   }
 
   noteChatPanelOpened(): void {
@@ -4818,6 +4825,7 @@ export class GrokSidebar {
     };
     let claim: Awaited<ReturnType<GrokSidebar["reserveBehindInFlightLoad"]>>;
     let started = false;
+    let readOnly = false;
     let failure: unknown;
     try {
       if (id && await this.noticeMissingDesktopWorktree(id, session)) {
@@ -4832,7 +4840,12 @@ export class GrokSidebar {
         this.bindSessionLoad(id, claim.reservation, session);
       }
       this.pool.add(session);
-      started = !!(await this.startSession(id, session, "ensure", undefined, { canReplace: current }));
+      if (id && this.continuationMeta(id)?.continuedIn) {
+        await this.prepareReadOnlyContinuation(session, id);
+        readOnly = true;
+      } else {
+        started = !!(await this.startSession(id, session, "ensure", undefined, { canReplace: current }));
+      }
     } catch (error) {
       failure = error;
       this.host.appendLine(`[editor-chat] restore failed: ${errorDetail(error)}`);
@@ -4841,12 +4854,17 @@ export class GrokSidebar {
       if (current()) {
         tab.restoring = undefined;
         tab.targetId = undefined;
-        if (started || !id) {
+        if (started || readOnly || !id) {
           if (!tab.promoted) {
             void tab.panel.webview.postMessage({ type: "editorChatRestoreBlocked", value: false });
             this.persistEditorChat(tab);
           }
-          postChrome({ type: "setBusy", ...(started ? rehydrateBusyChrome(session) : { value: false }) });
+          if (readOnly) {
+            if (!tab.promoted) this.replayEditorChat(tab);
+            else if (this.focused === session) this.rehydrateWebviewFromFocused();
+          } else {
+            postChrome({ type: "setBusy", ...(started ? rehydrateBusyChrome(session) : { value: false }) });
+          }
           if (tab.panel.visible || (tab.promoted && this.focused === session)) this.markRead(session);
           if (failure) postChrome({ type: "error", text: this.l10n("Could not complete the conversation action.") });
         } else {
@@ -4890,9 +4908,6 @@ export class GrokSidebar {
     });
     const config = this.host.onDidChangeConfiguration(event => {
       if (!tab.ready) return;
-      if (!this.configWatcher && VOICE_CONFIGURATION_KEYS.some(key => event.affectsConfiguration(key))) {
-        this.postEditorVoiceConfigured(tab);
-      }
       for (const type of ["soundNotifications", "inputNeededSound"] as const) {
         if (event.affectsConfiguration(`grok.${type}`)) {
           void panel.webview.postMessage({ type, value: this.host.getConfiguration("grok").get(type, false) });
@@ -7292,6 +7307,7 @@ Only continue if you trust this code.`,
       && client.sessionId === activeSessionId && session.activeSessionId === activeSessionId && session.buffer === buffer;
     const displayText = queuedSendsText(contributions);
     const attached = contributions.flatMap(item => item.chips);
+    const contributionIds = entries?.flatMap(item => item.submissionId ? [item.submissionId] : []);
     const handBack = () => this.restoreComposerFor(session, requester, displayText, attached, false, tab);
     // Stop can outlive the token's slot in the session. The renderer already
     // saw the claim empty the queue, so only this call can return the draft.
@@ -7360,15 +7376,27 @@ Only continue if you trust this code.`,
         finish();
       },
     };
-    const finish = (restore?: () => void) => {
-      if (restore) op.restore = restore;
-      else operations.delete(op);
+    const drainRestores = () => {
       for (const ready of operations) {
-        if (!ready.restore) break;
+        if (!ready.restore) {
+          if (ready.handedOff) continue;
+          break;
+        }
         operations.delete(ready);
         ready.restore();
       }
       if (valid()) this.emitQueuedSends(session);
+    };
+    const finish = (restore?: () => void) => {
+      if (restore) {
+        op.restore = () => {
+          if (current()) restore();
+          else if (!session.deleted) void this.rememberQueuedDraft(activeSessionId, displayText, attached, true);
+        };
+      } else {
+        operations.delete(op);
+      }
+      drainRestores();
     };
     const acknowledge = (uncertain = false) => {
       if (closed || acknowledged || !valid()) return;
@@ -7377,15 +7405,16 @@ Only continue if you trust this code.`,
       session.interjectionCount += 1;
       this.emit(session, { type: "userMessage", text: displayText, chips: attached, steer: true,
         ...(correctionId ? { correctionId } : {}), ...(uncertain ? { steerUncertain: true } : {}),
-        ...(entries ? { contributionIds: entries.flatMap(item => item.submissionId ? [item.submissionId] : []) } : {}) });
+        ...(contributionIds ? { contributionIds } : {}) });
       finish();
     };
     const handoff = () => {
       if (!valid() || closed || acknowledged || correctionId || steerTurn.stopRequested) return;
       correctionId = randomUUID();
       op.handedOff = true;
-      this.emit(session, { type: "steerPreview", correctionId, text: displayText, chips: attached });
-      this.emitQueuedSends(session);
+      this.emit(session, { type: "steerPreview", correctionId, text: displayText, chips: attached,
+        ...(contributionIds ? { contributionIds } : {}) });
+      drainRestores();
     };
     operations.add(op);
     client.prependOnceListener("exit", op.close);
@@ -13057,6 +13086,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     this.editorWatcher?.dispose();
     this.configWatcher?.dispose();
+    this.viewWatchers?.dispose();
     this.disposeProjectsRailView();
     this.terminalManager.disposeAll();
     this.stopVoiceInput();
@@ -14172,6 +14202,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const priorMs = clock.collapse("downgrade");
     const resolveMs = clock.totalMs() - priorMs;
     let approveGateMs = 0;
+    const emitStartError = (session: Session, text: string) => {
+      if (!opts.silent) this.emit(session, { type: "error", text, ...(resumeId ? { sessionId: resumeId } : {}) });
+    };
     // Desktop with no open folder: empty rail is valid — do not spawn grok
     // against process.cwd(). Unlock the baked "Starting" welcome; returning
     // silently here left first-run / last-project-removed on that spinner
@@ -14211,7 +14244,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (target.worktree?.managedId && this.managedWorktrees.isRemoving(target.worktree.path)) {
       target.priming = false;
       this.emit(target, { type: "setBusy", value: false });
-      if (!opts.silent) this.emit(target, { type: "error", text: this.l10n("This worktree is being removed.") });
+      emitStartError(target, this.l10n("This worktree is being removed."));
       return undefined;
     }
     if (resumeId && this.continuationMeta(resumeId)?.continuedIn) {
@@ -14498,7 +14531,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.pool.delete(session);
         session.priming = false;
         this.emit(session, { type: "setBusy", value: false });
-        this.emit(session, { type: "error", text: `Couldn't install the Antigravity CLI: ${errorDetail(error)}` });
+        emitStartError(session, `Couldn't install the Antigravity CLI: ${errorDetail(error)}`);
         return undefined;
       }
     }
@@ -15674,8 +15707,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (!this.deviceLogins.has("agy")) {
             await this.startDeviceLogin("agy", cliPath, agyRequester?.clientId, { remote: !!agyRequester, agyProfile: agyHistory });
           } else {
-            this.emit(session, { type: "error", sessionId: resumeId,
-              text: "Antigravity sign-in is already in progress. Finish it, then try again." });
+            emitStartError(session, "Antigravity sign-in is already in progress. Finish it, then try again.");
           }
         } else {
           const reason = agyMethod === "api-key" ? "Google rejected this API key."
@@ -15714,9 +15746,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // resume we performed on his behalf (2026-09-06). Onboarding and busy
       // state still flow; only the error TEXT is withheld, and the caller
       // reports it where the action actually happened.
-      const emitError = (text: string) => {
-        if (!opts.silent) this.emit(session, { type: "error", text });
-      };
       // No `403`/`forbidden` here: the CLI deliberately does NOT map 403 to an
       // auth failure (entitlement/policy, which sign-in can't fix — #58); a
       // startup error carrying that wording surfaces as a plain error below.
@@ -15762,7 +15791,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         // Pin unavailable, already attempted, or it didn't help — point the user at
         // the manual workaround instead of a bare timeout.
-        emitError(
+        emitStartError(session,
           `Failed to start Grok: ${msg}. This matches the Grok CLI 0.2.61–0.2.70 stdio ` +
           `regression (issue #22, fixed after 0.2.70). Workaround: run ` +
           `\`grok update --version ${GROK_STDIO_DOWNGRADE_TARGET}\` in a terminal, then start a new session.`,
@@ -15777,14 +15806,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // anything AND a query that died mid-resume, so it names both
         // possibilities and offers the action that settles it, rather than
         // picking one and being wrong half the time.
-        emitError(
+        emitStartError(session,
           `This conversation could not be opened. It may never have recorded `
           + `anything, or ${providerDisplayName(session.provider)} may not have `
           + `finished starting — try opening it again, and start a new `
           + `conversation if it stays this way.`,
         );
       } else {
-        emitError(`Failed to start ${providerDisplayName(session.provider)}: ${msg}`);
+        emitStartError(session, `Failed to start ${providerDisplayName(session.provider)}: ${msg}`);
       }
       return undefined;
     }
@@ -28434,7 +28463,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return owns(session.chips)
       || session.queuedSends.some((item) => owns(item.chips))
       || session.buffer.some((m) =>
-        m.type === "userMessage" ? owns(m.chips ?? [])
+        m.type === "userMessage" || (m.type === "steerPreview" && !m.remove) ? owns(m.chips ?? [])
           : m.type === "userMessageChunk" ? owns(m.images ?? []) : false);
   }
 

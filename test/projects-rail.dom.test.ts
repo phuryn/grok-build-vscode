@@ -3138,7 +3138,7 @@ describe("the project icon picker", () => {
 // another view started. The highlight stays, says "opening…" while it waits, and
 // only an identity frame or the host's `failed` ends it.
 describe("a click the host is opening", () => {
-  const bootClick = () => {
+  const bootClick = (named = false) => {
     const h = bootWebview({
       remote: true,
       beforeScripts: (w: any) => {
@@ -3151,12 +3151,25 @@ describe("a click the host is opening", () => {
       ...sessionsFrame([row("a1", "/work/alpha", "alpha one", 9), row("a2", "/work/alpha", "alpha two", 8)]),
       activeId: "a1",
     });
+    if (named) dispatch(h.window, { type: "session", sessionId: "a1", models: [] });
     const rows = () => h.doc.querySelectorAll(".rail-repo")[repoNames(h.doc).indexOf("alpha")].querySelectorAll(".rail-session");
     click(h.window, rows()[1] as HTMLElement);
     return { ...h, rows };
   };
   const activeName = (doc: Document) => doc.querySelector(".rail-session.active .rail-session-name")?.textContent;
   const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("shows a start error for the requested conversation and ignores a late error from the old one", () => {
+    const { doc, window } = bootClick(true);
+    dispatch(window, { type: "sessionOpening", sessionId: "a2", queued: true });
+    dispatch(window, { type: "clearMessages" });
+    dispatch(window, { type: "error", sessionId: "a1", text: "Old conversation failed" });
+    expect.soft(doc.querySelector(".msg.error")).toBeNull();
+    dispatch(window, { type: "error", sessionId: "a2", text: "Antigravity sign-in is already in progress." });
+    expect.soft(doc.querySelector(".msg.error")?.textContent).toContain("Antigravity sign-in is already in progress.");
+    expect.soft(doc.querySelector(".rail-session-opening")).toBeNull();
+    window.close();
+  });
 
   it("keeps the highlight past the give-up timer, says opening while queued, and lands", async () => {
     const { doc, window, posted } = bootClick();

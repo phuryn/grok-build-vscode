@@ -93,6 +93,36 @@ function batch(frames: HostMsg[]) {
   return history!.messages;
 }
 
+it.each([false, true])("uses a replayed correction in its own composer (remote=%s)", remote => {
+  const view = openView(remote);
+  const select = (sessionId: string) => play(view, [
+    { type: "sessionName", sessionId, name: sessionId, cwd: "/demo" },
+    { type: "sessions", activeId: sessionId, entries: [], dots: {} },
+  ]);
+  const input = view.doc.getElementById("input") as HTMLTextAreaElement;
+  select("Antigravity conversation");
+  select("Other conversation");
+  input.value = "Draft for the other conversation";
+
+  play(view, [
+    { type: "clearMessages" },
+    { type: "session", sessionId: "Antigravity conversation", provider: "agy", models: [] },
+    { type: "historyReplay", active: true },
+    { type: "userMessage", correctionId: "stopped", text: "Keep my first answer.", steer: true, steerUncertain: true },
+    { type: "historyReplay", active: false },
+  ]);
+  select("Antigravity conversation");
+  view.posted.length = 0;
+  const action = view.doc.querySelector(".steer-use-draft")!;
+  click(view.window, action);
+  expect.soft(input.value).toBe("Keep my first answer.");
+  play(view, [{ type: "clearMessages" }]);
+  select("Other conversation");
+  click(view.window, action);
+  expect.soft(input.value).toBe("Draft for the other conversation");
+  expect(view.posted.filter(frame => ["send", "steerSend", "queueSubmit"].includes(frame.type))).toEqual([]);
+});
+
 function checkQueue(view: Harness, provider: AcpProvider, supported = provider !== "deepseek", busy = true) {
   const { doc } = view;
   expect((doc.getElementById("input") as HTMLTextAreaElement).placeholder).toBe("Ask " + names[provider] + "…");

@@ -6,17 +6,18 @@ import { parseRemoteWebviewMsg } from "../src/remote-frames";
 const views: Harness[] = [];
 afterEach(() => { for (const view of views.splice(0)) view.window.close(); });
 
-function phone(queueSubmit = true) {
+function phone(queueSubmit = true, provider = "codex") {
   const view = bootWebview({ remote: true, ready: false, beforeScripts(win) {
     (win as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
   } });
   views.push(view);
   const post = (msg: object) => dispatch(view.window, msg as any);
-  post({ type: "initialState", steerByDefault: false, capabilities: { queueSendChips: true, remoteSteering: true,
+  post({ type: "initialState", steerByDefault: provider === "agy", capabilities: { queueSendChips: true, remoteSteering: true,
     ...(queueSubmit ? { queueSubmit: true } : {}) } });
-  post({ type: "session", sessionId: "current", provider: "codex", models: [] });
+  if (provider === "agy") post({ type: "providerState", providers: [{ id: provider, connected: true }] });
+  post({ type: "session", sessionId: "current", provider, models: [] });
   post({ type: "sessions", activeId: "current", entries: [], offset: 0, total: 0, query: "" });
-  post({ type: "steeringState", supported: true, provider: "codex" });
+  post({ type: "steeringState", supported: true, provider });
   post({ type: "agentStart" });
   const input = view.doc.getElementById("input") as HTMLTextAreaElement;
   const submit = (text: string) => {
@@ -29,6 +30,36 @@ function phone(queueSubmit = true) {
 }
 
 const photo = { id: "image-one", path: "/fixture/one.png", relPath: "one.png", imageIndex: 1, mimeType: "image/png" };
+
+it.each([false, true])("settles a replayed correction without the queue frame (later refusal=%s)", refused => {
+  const p = phone(true, "agy");
+  const timers = vi.spyOn(p.view.window, "setTimeout");
+  const first = p.submit("Keep the timeout at four seconds.");
+  expect(first).toMatchObject({ type: "queueSubmit", sessionId: "current", steerNow: true });
+  const timer = timers.mock.calls.findIndex(([, delay]) => delay === 60000);
+  expect(timer).toBeGreaterThanOrEqual(0);
+  const clearTimer = vi.spyOn(p.view.window, "clearTimeout");
+  const preview = { type: "steerPreview", correctionId: "correction-1", text: first.text, chips: [],
+    contributionIds: [first.submissionId] };
+  p.post({ type: "historyBatch", messages: [preview] });
+  p.post({ type: "queuedSends", items: [], queued: [] });
+  expect.soft(clearTimer).toHaveBeenCalledWith(timers.mock.results[timer].value);
+  expect(p.view.doc.querySelectorAll('[data-correction-id="correction-1"]')).toHaveLength(1);
+  expect(p.view.doc.body.textContent).not.toContain("Message sent.");
+  if (refused) {
+    p.post({ type: "steerPreview", correctionId: "correction-1", remove: true });
+    p.post({ type: "queuedSends", items: [first.text], paused: true,
+      queued: [{ text: first.text, id: first.submissionId, admitted: true }] });
+    expect(p.view.doc.querySelector(".queued-text")?.textContent).toBe(first.text);
+    expect(p.view.doc.querySelector('[data-correction-id="correction-1"]')).toBeNull();
+  }
+  for (const id of ["other", "current"]) {
+    p.post({ type: "sessionName", sessionId: id, name: id, cwd: "/demo" });
+  }
+  expect.soft(p.input.value).toBe("");
+  expect(p.view.doc.body.textContent).not.toContain("Delivery wasn’t confirmed");
+  expect(p.view.posted.filter(msg => msg.type === "queueSubmit")).toHaveLength(1);
+});
 
 it.each([true, false])("keeps the new chat draft and blocks queue actions until the tab binds (queueSubmit %s)", upgraded => {
   const p = phone(upgraded);

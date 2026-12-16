@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeExplicitChip, makeImageChip, makeImplicitChip } from "../src/chips";
 import type { HostMsg } from "../src/protocol";
 import { enqueueQueuedSend } from "../src/queued-send";
-import { beginTurn, finishQueuedSendCommit, Session, sessionUiSnapshot } from "../src/session";
+import { beginTurn, endTurn, finishQueuedSendCommit, Session, sessionUiSnapshot } from "../src/session";
 import { GrokSidebar } from "../src/sidebar";
 import { AcpClient } from "../src/acp";
 import type { AcpBackend } from "../src/acp-backend";
@@ -324,28 +324,78 @@ describe("steerSend carries attachments", () => {
     return sidebar.runPreparedPrompt(session, client, "first", [{ type: "text", text: "first" }], { origin: "local" });
   }
 
+  function startAgyTurn() {
+    const sidebar = makeSidebar();
+    const { session, client } = attachBackend(sidebar, new AgyBackend());
+    sidebar.sendRemoteSession = vi.fn();
+    sidebar.emitEditorSession = vi.fn();
+    sidebar.mirrorToProjectsRail = vi.fn();
+    sidebar.rememberQueuedDraft = vi.fn(async () => {});
+    sidebar.emit = (s: Session, frame: HostMsg) => {
+      sidebar.posted.push(frame);
+      (GrokSidebar.prototype as any).emit.call(sidebar, s, frame);
+    };
+    const acp = client as any;
+    acp.steering = { supported: true, acceptsContent: true };
+    acp.request = (AcpClient.prototype as any).request;
+    const writes: any[] = [];
+    acp.writeLine = (frame: any) => { writes.push(frame); return true; };
+    client.on("messageChunk", (text: string) => sidebar.emit(session, { type: "messageChunk", text }));
+    const receive = (wire: object) => acp.onLine(JSON.stringify({ jsonrpc: "2.0", ...wire }));
+    const reply = (index: number, stopReason: string) => receive({ id: writes[index].id, result: { stopReason } });
+    const refuse = (index: number) => receive({ id: writes[index].id, error: { code: -32602, message: "invalid input" } });
+    const frames = (type: string) => sidebar.posted.filter((m: any) => m.type === type);
+    const main = runTurn(sidebar, session, client);
+    return { sidebar, session, main, writes, frames, receive, reply, refuse };
+  }
+
+  it("names the admitted submissions on the pinned correction and returns them on refusal", async () => {
+    const { sidebar, session, main, writes, frames, reply, refuse } = startAgyTurn();
+    const entry = { text: "Keep it short", chips: [], submissionId: "phone-1" };
+    session.queuedSends = [entry];
+    sidebar.queueDestination = vi.fn();
+    const correction = sidebar.steerSend(entry.text, session, undefined, undefined, true, undefined, [entry]);
+    await vi.waitFor(() => expect(writes).toHaveLength(2));
+    reply(0, "end_turn");
+    expect.soft(frames("steerPreview")).toEqual([expect.objectContaining({ contributionIds: ["phone-1"] })]);
+    refuse(1);
+    await Promise.all([main, correction]);
+    expect(session.queuedSends).toEqual([entry]);
+    expect(session.queuedSendPaused).toBe(true);
+    expect(frames("steerPreview").at(-1)).toMatchObject({ remove: true });
+  });
+
+  it.each(["handed off", "handed off later", "cleared"])("settles a refused second correction when the first is %s", async first => {
+    const { sidebar, session, main, writes, frames, reply, refuse } = startAgyTurn();
+    const corrections = [sidebar.steerSend("first correction", session), sidebar.steerSend("second correction", session)];
+    await vi.waitFor(() => expect(writes).toHaveLength(3));
+    if (first === "handed off") reply(0, "end_turn");
+    refuse(2);
+    await corrections[1];
+    const restored = () => frames("restoreComposer").map((frame: any) => frame.text);
+    if (first === "cleared") {
+      expect(restored()).toEqual([]);
+      session.gen += 1;
+      session.buffer = [];
+      endTurn(session, session.turnToken!);
+      expect.soft(restored()).toEqual([]);
+      expect(sidebar.rememberQueuedDraft.mock.calls).toEqual([["s1", "second correction", [], true]]);
+      reply(0, "end_turn");
+    } else {
+      if (first === "handed off later") {
+        expect(restored()).toEqual([]);
+        reply(0, "end_turn");
+      }
+      expect.soft(restored()).toEqual(["second correction"]);
+    }
+    reply(1, "end_turn");
+    await Promise.all([main, ...corrections]);
+    expect(restored()).toEqual(first === "cleared" ? [] : ["second correction"]);
+  });
+
   it.each(["normal", "refused", "early stop", "late stop", "two corrections", "refused first", "two refusals"])(
     "settles Antigravity correction handoffs (%s)", async scenario => {
-      const sidebar = makeSidebar();
-      const { session, client } = attachBackend(sidebar, new AgyBackend());
-      sidebar.sendRemoteSession = vi.fn();
-      sidebar.emitEditorSession = vi.fn();
-      sidebar.mirrorToProjectsRail = vi.fn();
-      sidebar.emit = (s: Session, frame: HostMsg) => {
-        sidebar.posted.push(frame);
-        (GrokSidebar.prototype as any).emit.call(sidebar, s, frame);
-      };
-      const acp = client as any;
-      acp.steering = { supported: true, acceptsContent: true };
-      acp.request = (AcpClient.prototype as any).request;
-      const writes: any[] = [];
-      acp.writeLine = (frame: any) => { writes.push(frame); return true; };
-      client.on("messageChunk", (text: string) => sidebar.emit(session, { type: "messageChunk", text }));
-      const receive = (wire: object) => acp.onLine(JSON.stringify({ jsonrpc: "2.0", ...wire }));
-      const reply = (index: number, stopReason: string) => receive({ id: writes[index].id, result: { stopReason } });
-      const refuse = (index: number) => receive({ id: writes[index].id, error: { code: -32602, message: "invalid input" } });
-      const frames = (type: string) => sidebar.posted.filter((m: any) => m.type === type);
-      const main = runTurn(sidebar, session, client);
+      const { sidebar, session, main, writes, frames, receive, reply, refuse } = startAgyTurn();
       const corrections = [sidebar.steerSend("first correction", session)];
       const two = scenario === "two corrections" || scenario === "refused first" || scenario === "two refusals";
       if (scenario === "two corrections") corrections.push(sidebar.steerSend("first correction", session));

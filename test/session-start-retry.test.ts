@@ -1205,6 +1205,7 @@ describe("startSession bounded spawn retry", () => {
     expect(startControl.starts).toBe(1);
     const errors = startErrors(sidebar);
     expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ type: "error", sessionId: "resume-1" });
     expect(onboardings(sidebar)).toEqual([]);
   });
 
@@ -1404,6 +1405,15 @@ describe("startSession bounded spawn retry", () => {
     expect(await sidebar.startSession()).toBeDefined();
     expect(startControl.agyPrograms).toEqual(["cli"]);
     expect(install).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the requested conversation when Antigravity installation fails", async () => {
+    const sidebar = googleAgySidebar();
+    vi.spyOn(agyLifecycle, "installAgyCli").mockRejectedValueOnce(new Error("Disk full."));
+    expect(await sidebar.startSession("agy-history")).toBeUndefined();
+    expect(sidebar.posted).toContainEqual({
+      type: "error", sessionId: "agy-history", text: "Couldn't install the Antigravity CLI: Disk full.",
+    });
   });
 
   it("installs agy and opens saved server history directly with Google sign-in", async () => {

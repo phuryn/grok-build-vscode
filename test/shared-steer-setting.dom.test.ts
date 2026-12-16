@@ -40,7 +40,7 @@ function deskHost() {
   folders.push(folder);
   const file = join(folder, "prefs.json");
   const config = new ConfigStore(file);
-  const { sidebar, clients, session } = replayHost(new Session());
+  const { sidebar, clients, session, tab } = replayHost(new Session());
   sidebar.buildInitialStateMsg = GrokSidebar.prototype["buildInitialStateMsg"];
   Object.assign(sidebar, {
     host: {
@@ -58,7 +58,7 @@ function deskHost() {
     applyTerminalShellPref: vi.fn(), maybeStartUplink: vi.fn(),
     settingsEditor: { webview: { postMessage: vi.fn() } },
   });
-  return { sidebar, clients, session, config, file };
+  return { sidebar, clients, session, tab, config, file };
 }
 
 it.each([false, true])("shows the renderer default before receiving a setting (remote=%s)", remote => {
@@ -96,8 +96,8 @@ it.each([false, true])("shows a read-only switch with the older desk's value (%s
   expect(view.posted).not.toContainEqual(expect.objectContaining({ type: "setSteerByDefault" }));
 });
 
-it("writes from one phone and confirms the value on the desk, Settings tab and another phone", async () => {
-  const { sidebar, clients, config, file } = deskHost();
+it.each([true, false])("shares a phone's changes with the desk, Settings and another phone (sidebar opened=%s)", async opened => {
+  const { sidebar, clients, tab, config, file } = deskHost();
   const desk = openView(false);
   const phone = openView(true);
   const other = openView(true);
@@ -108,23 +108,32 @@ it("writes from one phone and confirms the value on the desk, Settings tab and a
     hasQueueSubmit: () => true,
     broadcastTo: (ids: string[], msg: HostMsg) => ids.forEach(id => dispatch(remoteViews.get(id)!.window, msg)),
   };
-  sidebar.resolveWebviewView({ webview: {
-    postMessage: (msg: HostMsg) => dispatch(desk.window, msg), onDidReceiveMessage: vi.fn(),
-  } });
+  sidebar.watchConfiguration();
+  const postToDesk = (msg: HostMsg) => dispatch(desk.window, msg);
+  if (opened) sidebar.resolveWebviewView({ webview: { postMessage: postToDesk, onDidReceiveMessage: vi.fn() } });
+  else {
+    sidebar.view = undefined;
+    vi.spyOn(tab.panel.webview, "postMessage").mockImplementation(msg => {
+      postToDesk(msg);
+      return 1;
+    });
+  }
   config.setValue(KEY, true);
   for (const view of [desk, phone, other]) showSettings(view, {
     ...sidebar.buildInitialStateMsg(), capabilities: { ...HOST_CAPABILITIES, queueSubmit: true, remoteSteerByDefault: true },
   });
   expect(setting(phone)?.disabled).toBe(false);
-  setting(phone)?.click();
-  expect(setting(phone)?.getAttribute("aria-checked")).toBe("true");
-  const request = parseRemoteWebviewMsg(phone.posted.find(msg => msg.type === "setSteerByDefault"));
-  expect(request).toEqual({ type: "setSteerByDefault", value: false });
-  sidebar.handleRemoteMessage("viewer", request);
-  await vi.waitFor(() => expect(new ConfigStore(file).getValue(KEY)).toBe(false));
-  for (const view of [desk, phone, other]) expect(setting(view)?.getAttribute("aria-checked")).toBe("false");
-  expect(sidebar.settingsEditor.webview.postMessage).toHaveBeenLastCalledWith({ type: "steerByDefault", value: false });
-  expect(sidebar.buildInitialStateMsg().steerByDefault).toBe(false);
+  for (const value of [false, true]) {
+    setting(phone)?.click();
+    expect(setting(phone)?.getAttribute("aria-checked")).toBe(String(!value));
+    const request = parseRemoteWebviewMsg(phone.posted.filter(msg => msg.type === "setSteerByDefault").at(-1));
+    expect(request).toEqual({ type: "setSteerByDefault", value });
+    sidebar.handleRemoteMessage("viewer", request);
+    await vi.waitFor(() => expect(new ConfigStore(file).getValue(KEY)).toBe(value));
+    for (const view of [desk, phone, other]) expect(setting(view)?.getAttribute("aria-checked")).toBe(String(value));
+    expect(sidebar.settingsEditor.webview.postMessage).toHaveBeenLastCalledWith({ type: "steerByDefault", value });
+    expect(sidebar.buildInitialStateMsg().steerByDefault).toBe(value);
+  }
 });
 
 it("updates the existing workspace value when it overrides the user setting", async () => {

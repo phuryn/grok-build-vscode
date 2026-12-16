@@ -928,7 +928,7 @@ export type HostMsg =
    *  rewind index — see refreshUserRewindButtons. */
   | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string;
       correctionId?: string; steerUncertain?: true }
-  | ({ type: "steerPreview"; correctionId: string } & ({ text: string; chips: FileChip[]; remove?: never } | { remove: true }))
+  | ({ type: "steerPreview"; correctionId: string } & ({ text: string; chips: FileChip[]; contributionIds?: string[]; remove?: never } | { remove: true }))
   | { type: "agentStart" }
   | { type: "thoughtChunk"; text: string }
   | { type: "messageChunk"; text: string; messageId?: string; forkPoint?: string }

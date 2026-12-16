@@ -7,6 +7,8 @@ import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 import { parseRelayFrame } from "../src/remote-frames";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
+import { makeImageChip } from "../src/chips";
+import type { HostMsg } from "../src/protocol";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -71,6 +73,34 @@ describe("original image delivery", () => {
     await h.onMessage({ type: "requestImageFull", fullId: "handle-1" }, "local");
     expect(h.renderFullImage).toHaveBeenCalledWith("/workspace/photo.jpg");
     expect(h.postLocal).toHaveBeenCalledWith({ type: "imageFull", fullId: "handle-1", src: "data:image/png;base64,cGl4ZWxz" });
+  });
+
+  it("serves a pinned correction's staged image while the asking conversation owns it", async () => {
+    const h = host();
+    delete h.isImagePathAuthorizedNow;
+    h.authorizedSessionCwds = () => ["/workspace"];
+    h.isAuthorizedCwd = () => true;
+    h.sessionCwd = () => "/workspace";
+    const { source, staging } = fixtureImage();
+    h.imageStagingDir = () => staging;
+    h.renderFullImage = vi.fn(async () => "data:image/png;base64,cGl4ZWxz");
+    const session = new Session();
+    session.provider = "agy";
+    const other = new Session();
+    h.focused = session;
+    h.remoteClients.active = () => session;
+    const preview: HostMsg = { type: "steerPreview", correctionId: "c1", text: "Check this", chips: [makeImageChip(source, 1, "image/png")] };
+    session.buffer.push(preview);
+    const { fullId } = h.localizeHistoryMessage(preview, { asWebviewUri: () => "vscode-resource:image" }).chips[0];
+    expect(fullId).toBeTruthy();
+
+    await h.onMessage({ type: "requestImageFull", fullId }, "remote", "phone");
+    expect.soft(h.sendRemoteRequester).toHaveBeenCalledWith({ clientId: "phone" }, { type: "imageFull", fullId, src: "data:image/png;base64,cGl4ZWxz" });
+    await h.onMessage({ type: "requestImageOriginal", fullId, requestId: 7 }, "local");
+    expect.soft(h.postLocal).toHaveBeenCalledWith({ type: "imageOriginal", fullId, requestId: 7, src: "data:image/png;base64,cGl4ZWxz" });
+    expect(h.isImagePathAuthorizedNow(source, other)).toBe(false);
+    session.buffer = [{ type: "steerPreview", correctionId: "c1", remove: true }];
+    expect(h.isImagePathAuthorizedNow(source, session)).toBe(false);
   });
 
   it.each(["requestImageFull", "requestImageOriginal"])("keeps unknown and revoked handles silent for %s", async (type) => {

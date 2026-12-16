@@ -156,6 +156,41 @@ function editorPanelState(panel: ReturnType<typeof panelFixture>) {
 }
 
 describe("VS Code conversation editor", () => {
+  it("restores a continued conversation under its own identity without starting an agent", async () => {
+    const original = setup();
+    const workspace = editorWorkspaceState();
+    original.controller.context.workspaceState = workspace;
+    await original.beside("one");
+    original.panels[0].receive({ type: "ready" });
+
+    const restored = setup();
+    restored.pool.delete(restored.first);
+    const { controller } = restored;
+    controller.context.workspaceState = workspace;
+    controller.newLocalSession = () => new Session();
+    controller.resolveLocalRepoTarget = (cwd: string) => ({ cwd });
+    controller.configureLocalResumeSession = (session: Session, _id: string, cwd: string) => {
+      session.cwd = cwd;
+      return true;
+    };
+    controller.bindSessionLoad = vi.fn();
+    controller.locateProvider = vi.fn();
+    controller.state.update("grok.sessionMeta", { one: { continuedIn: { id: "two", title: "Next conversation" } } });
+    const panel = panelFixture("one");
+    controller.restoreEditorConversation(panel, editorPanelState(original.panels[0]));
+    panel.receive({ type: "ready" });
+    await vi.waitFor(() => expect([...controller.editorChats][0].restoring).toBeUndefined());
+    const tab = [...controller.editorChats][0];
+    expect.soft(tab.session.activeSessionId).toBe("one");
+    expect.soft(restored.pool.has(tab.session)).toBe(true);
+    expect.soft(panel.webview.postMessage).toHaveBeenCalledWith({ type: "editorChatRestoreBlocked", value: false });
+    expect.soft(panel.webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: "sessionName", sessionId: "one", continuedIn: expect.objectContaining({ id: "two" }),
+    }));
+    expect.soft(panel.webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+    expect(controller.locateProvider).not.toHaveBeenCalled();
+  });
+
   it.each(["saved", "new", "missing", "failed load"])("restores a %s panel in place with its draft and starts only when shown", async scenario => {
     const firstWindow = setup();
     const workspace = editorWorkspaceState();

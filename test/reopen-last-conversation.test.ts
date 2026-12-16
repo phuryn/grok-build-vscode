@@ -40,6 +40,7 @@ function host(saved: Record<string, any> = {}) {
     appendLine: vi.fn(), workspaceRoot: () => dir, workspaceFolders: () => [dir],
     getConfiguration: () => ({ get: (_key: string, fallback?: any) => fallback, inspect: () => undefined }),
     registerTextDocumentContentProvider: () => ({ dispose() {} }),
+    onDidChangeConfiguration: () => ({ dispose() {} }),
     secrets: { get: async () => undefined },
     setContext: vi.fn(), showErrorMessage: vi.fn(), showInformationMessage: vi.fn(),
     showWarningMessage: vi.fn(), getActiveTextEditor: () => undefined,

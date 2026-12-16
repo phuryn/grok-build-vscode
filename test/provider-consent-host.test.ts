@@ -80,6 +80,7 @@ function coldHost(connected = false, cache?: any, saved?: Record<string, any>) {
     // Antigravity is offered only with its experimental setting on.
     getConfiguration: () => ({ get: (key: string, fallback?: any) => ["experimentalAntigravity", "experimentalDeepSeek"].includes(key) ? true : fallback, inspect: () => undefined }),
     registerTextDocumentContentProvider: () => ({ dispose() {} }),
+    onDidChangeConfiguration: () => ({ dispose() {} }),
     secrets: { get: async () => undefined },
     setContext: vi.fn(), showErrorMessage: vi.fn(), showInformationMessage: vi.fn(),
     showWarningMessage: vi.fn(), getActiveTextEditor: () => undefined,

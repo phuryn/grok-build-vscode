@@ -67,6 +67,28 @@ describe("a phone with nothing connected", () => {
     dispatch(h.window, error);
     expect(h.doc.querySelector(".msg.error")?.textContent).toContain(error.text);
   });
+
+  it("shows a desk start error for a continuation opened from the transcript", async () => {
+    const h = boot({ remote: false });
+    try {
+      dispatch(h.window, { type: "session", sessionId: "source", provider: "grok", models: [] });
+      dispatch(h.window, { type: "sessionName", sessionId: "source", cwd: "/w", name: "Old conversation",
+        continuedIn: { id: "agy-chat", title: "Antigravity conversation" } });
+      dispatch(h.window, { type: "userMessage", text: "The old conversation's prompt" });
+      click(h.window, h.doc.querySelector(".continuation-link.in")!);
+      expect(h.posted).toContainEqual({ type: "resumeSession", id: "agy-chat", cwd: "/w", claim: true });
+      dispatch(h.window, { type: "sessionOpening", sessionId: "agy-chat" });
+      dispatch(h.window, { type: "clearMessages" });
+      dispatch(h.window, { type: "setBusy", value: false });
+      const error = "Antigravity sign-in is already in progress. Finish it, then try again.";
+      dispatch(h.window, { type: "error", sessionId: "agy-chat", text: error });
+      expect(h.doc.querySelector(".msg.error")?.textContent).toContain(error);
+      expect(h.doc.querySelector("#messages")!.textContent).not.toContain("The old conversation's prompt");
+    } finally {
+      await h.window.happyDOM.close();
+    }
+  });
+
   it("keeps the Muse device URL and code visible in a desk wizard", () => {
     const h = boot({ remote: false });
     dispatch(h.window, { type: "providerState", providers: [{ id: "muse", connected: false }] });

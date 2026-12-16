@@ -99,7 +99,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
   it("pins the session-superseded error code so a takeover is not matched on copy", () => {
     expect(SESSION_SUPERSEDED_CODE).toBe("session-superseded");
     expect(chatSrc).toContain('const SESSION_SUPERSEDED_CODE = "session-superseded"');
-    expect(chatSrc).toContain("opts.claim");
+    expect(chatSrc).toContain("msg.claim = true");
     expect(chatSrc).toContain("Continue here");
   });
 
