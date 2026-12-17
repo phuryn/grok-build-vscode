@@ -9939,13 +9939,17 @@ Only continue if you trust this code.`,
   }
 
   private async selectLocalRepoForNew(cwd: string, onCreated?: (id: string) => void): Promise<void> {
-    const hit = this.resolveLocalRepoTarget(cwd);
-    if (!hit || (this.host.canSwitchWorkspaceFolder && !pathsEqual(hit.cwd, this.workspaceRoot()) &&
-      !this.host.setActiveWorkspaceFolder(hit.cwd))) {
-      this.postLocal({ type: "error", text: this.l10n("AFK Pilot: selectRepo failed — This project is no longer available.") });
-      return;
-    }
-    await this.newFocusedSession("local", hit.cwd, onCreated);
+    const start = async (workspaceSwitchHeld: boolean) => {
+      const hit = this.resolveLocalRepoTarget(cwd);
+      if (!hit || (this.host.canSwitchWorkspaceFolder && !pathsEqual(hit.cwd, this.workspaceRoot()) &&
+        !this.host.setActiveWorkspaceFolder(hit.cwd))) {
+        this.postLocal({ type: "error", text: this.l10n("AFK Pilot: selectRepo failed — This project is no longer available.") });
+        return;
+      }
+      await this.newFocusedSession("local", hit.cwd, onCreated, undefined, workspaceSwitchHeld);
+    };
+    if (this.host.canSwitchWorkspaceFolder) await this.localWorkspaceSwitchQueue.run(() => start(true));
+    else await start(false);
   }
 
   /**
@@ -27354,6 +27358,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   /** Start a brand-new session, keeping the current one alive in the background. */
   private async newFocusedSession(
     origin: MsgOrigin, requestedCwd?: string, onCreated?: (id: string) => void, spawn?: NewChatSpawn,
+    workspaceSwitchHeld = false,
   ): Promise<void> {
     // The answer to a CLI update belongs to the update, not to every
     // conversation opened afterwards. This lives in the two session
@@ -27406,7 +27411,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(this.focused, { type: "clearMessages" });
       await this.startSession(unused.id, this.focused, "ensure");
     } else if (unused) {
-      await this.openSession(unused.id, unused.cwd);
+      if (workspaceSwitchHeld) await this.openSession(unused.id, unused.cwd, true);
+      else await this.openSession(unused.id, unused.cwd);
       if (this.focused.activeSessionId === unused.id) opened = this.focused;
     } else {
       this.focused = this.newLocalSession();
@@ -27945,7 +27951,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * it instantly (lossless buffer replay — no reload). Otherwise park the current
    * session and load this one cold from grok's on-disk history into a fresh member.
    */
-  private async openSession(id: string, sessionCwd?: string): Promise<void> {
+  private async openSession(id: string, sessionCwd?: string, workspaceSwitchHeld = false): Promise<void> {
     // The user's open starts HERE, not in startSession. See the note there.
     const clock = new OpenClock();
     const seq = this.localOpenSeq = (this.localOpenSeq ?? 0) + 1;
@@ -27979,7 +27985,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // directly; calling switchLocalWorkspaceFolder here would wait on the
       // same queue and deadlock the resume transition.
       const open = () => this.openSessionReserved(id, sessionCwd, clock);
-      if (this.host.canSwitchWorkspaceFolder) {
+      if (this.host.canSwitchWorkspaceFolder && !workspaceSwitchHeld) {
         await this.localWorkspaceSwitchQueue.run(open);
       } else {
         await open();

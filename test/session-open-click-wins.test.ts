@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
+import { AsyncSerialQueue } from "../src/async-serial";
 import type { HostMsg } from "../src/protocol";
 
 const cwd = "/repo";
@@ -58,6 +59,30 @@ function holdLoad(sidebar: any, id: string, tabToken?: string) {
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+it("creates a desktop project New after the conversation opens already queued", async () => {
+  const sidebar = makeSidebar();
+  const queue = new AsyncSerialQueue();
+  sidebar.localWorkspaceSwitchQueue = queue;
+  sidebar.host.canSwitchWorkspaceFolder = true;
+  sidebar.host.setActiveWorkspaceFolder = vi.fn(() => true);
+  sidebar.resolveLocalRepoTarget = vi.fn(() => ({ cwd: "/new-project" }));
+  sidebar.workspaceRoot = () => cwd;
+  sidebar.newFocusedSession = vi.fn(async () => { sidebar.loads.push("new"); });
+  let release!: () => void;
+  const coldStart = new Promise<void>(resolve => { release = resolve; });
+  const switching = queue.run(() => coldStart);
+  const resume = sidebar.openSession("queued-chat", cwd);
+  await flush();
+  const create = sidebar.selectLocalRepoForNew("/new-project");
+  const beforeRelease = [...sidebar.loads];
+  release();
+  await Promise.all([switching, resume, create]);
+
+  expect(beforeRelease).toEqual([]);
+  expect(sidebar.loads).toEqual(["queued-chat", "new"]);
+  expect(sidebar.host.setActiveWorkspaceFolder).toHaveBeenCalledWith("/new-project");
+});
 
 describe("a click on a conversation another view is loading", () => {
   it("waits for that load and then opens the conversation, instead of being refused", async () => {

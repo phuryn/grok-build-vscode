@@ -442,7 +442,7 @@ describe.each(["desktop", "vscode", "remote"])("composer session drafts (%s)", (
     expect(input.value).toBe("new draft");
   });
 
-  it.each(["resume", "new"])("puts the composer back when a %s is refused, and keeps the clicked draft", kind => {
+  it.each(["resume", "new"])("restores the displayed composer and preserves both drafts when a %s is refused", kind => {
     const { window, input, focus, resume, newSession, bind } = setup();
     focus("b");
     input.value = "saved B";
@@ -451,13 +451,16 @@ describe.each(["desktop", "vscode", "remote"])("composer session drafts (%s)", (
     const draftId = kind === "new" ? newSession() : (resume("b"), undefined);
     input.value = kind === "new" ? "typed for New" : "saved B, edited";
     dispatch(window, { type: "error", text: "That conversation is no longer available." });
-    expect(input.value).toBe("A draft");
+    const restored = kind === "new" ? "A draft\n\ntyped for New" : "A draft";
+    expect(input.value).toBe(restored);
     focus("a"); // the host re-confirms the one it kept
-    expect(input.value).toBe("A draft");
+    expect(input.value).toBe(restored);
     if (kind === "new") {
-      bind(draftId, "new"); // the host created it after all
+      bind(draftId, "new"); // a late reply cannot take back the returned draft
       focus("new");
-      expect(input.value).toBe("typed for New");
+      expect(input.value).toBe("");
+      focus("a");
+      expect(input.value).toBe(restored);
     } else {
       focus("b");
       expect(input.value).toBe("saved B, edited");
@@ -632,13 +635,13 @@ describe("a send handed back while the host was away", () => {
     expect(input.value).toBe("Test");
   });
 
-  it("still parks a New's own typing when the New is refused and nothing was handed back", () => {
+  it("keeps typing in the composer when a New is refused and nothing was handed back", () => {
     const { window, doc, input, row, bindTo } = boot();
     bindTo("old", [row("old", 3)]);
     click(window, doc.getElementById("new-btn")!);
     input.value = "typed into the new chat";
     dispatch(window, { type: "error", text: "That didn't reach your machine. Nothing was changed." });
-    expect(input.value).toBe("");
+    expect(input.value).toBe("typed into the new chat");
   });
 
   it("parks typed text as before when nothing was handed back (a project picked elsewhere)", () => {

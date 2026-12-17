@@ -1181,8 +1181,12 @@ person tap it to open the keyboard. Starting in another project sends one
 `newSession` sequence. During a rail New, model, effort, mode, and placeholder
 stay visible until the new conversation is ready or the transition ends.
 Send, queue and steer wait for the rail's destination to be confirmed after
-New or resume. The draft stays editable, and an empty composer still offers
-Stop while the previous conversation is running.
+New or resume. The host can name a New before its catalog lists the row. The
+Send wait ends on that identity, a refusal, a lost or replaced host link, or
+the watchdog. The rail keeps its placeholder until the real row arrives or
+the transition ends. A refused or disconnected New merges its draft after any
+draft in the displayed conversation. The draft stays editable, and an empty
+composer still offers Stop while the previous conversation is running.
 The picker also exposes the host's advertised Add project options, including the
 native folder picker in the desktop app. The desktop's New adds the folder and
 opens a chat there. The desktop's Add project adds and selects the folder, and

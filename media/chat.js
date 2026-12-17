@@ -964,8 +964,8 @@
     railSelectedRowsKnown: false,
     // Renderer-local only. Drives the optimistic rail highlight + loading veil
     // while a resume/new click is in flight. NEVER written into activeSessionId
-    // (that stays host-confirmed), never remembered, never used by rename /
-    // delete / send / the session header. See railDisplayTarget.
+    // (that stays host-confirmed), never remembered, never used as the target
+    // for rename / delete / send / the session header. See railDisplayTarget.
     railTransition: null,
     // "We have asked the host to move and it has not told us where it landed."
     // Outlives railTransition deliberately — the watchdog and a stray error
@@ -8649,7 +8649,7 @@
     updateSendButton();
   }
 
-  function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false) {
+  function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false, keepNewDraft = false) {
     if (composerSessionId === sessionId) return;
     for (const settle of imageWaits.values()) settle();
     document.querySelectorAll(".attachment-warning").forEach(row => row.remove());
@@ -8676,6 +8676,7 @@
     // happened, whose draft would never bind.
     const carryHandBack = IS_REMOTE && (completingLoad || returningFromClick)
       && composerSessionId !== null && handedBackFrom === composerSessionId;
+    const carryDraft = carryHandBack || keepNewDraft;
     handedBackFrom = null;
     recalledPrompt = null;
     if (continuationCarry && sessionId && continuationCarry.from === composerSessionId) {
@@ -8702,14 +8703,16 @@
       && !composerLoadDraft.text && !composerLoadDraft.chips.length;
     if (composerSessionId !== null) {
       const previous = keepTyped ? composerLoadDraft : { text: input.value, chips: composerRestoredChips };
-      if (!carryHandBack && (previous.text || previous.chips.length)) composerDrafts.set(composerSessionId, {
+      if (!carryDraft && (previous.text || previous.chips.length)) composerDrafts.set(composerSessionId, {
         text: previous.text, chips: previous.chips,
       });
       else composerDrafts.delete(composerSessionId);
     }
-    if (keepTyped || carryHandBack) {
+    if (keepTyped || carryDraft) {
       const draft = composerDrafts.get(sessionId);
-      if (draft?.text && !input.value.includes(draft.text)) input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
+      if (draft?.text && (keepNewDraft ? input.value !== draft.text : !input.value.includes(draft.text))) {
+        input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
+      }
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
     } else if (composerSessionId !== null || pendingComposerDrafts.has(sessionId)) {
       const draft = composerDrafts.get(sessionId);
@@ -8744,6 +8747,7 @@
       // identity that can only be the conversation the New created binds it.
       if (!(state.hostCaps && state.hostCaps.composerDraftSession)
           && state.railExpectedIdentity?.kind === "new"
+          && (!state.railTransition || state.railTransition.resolvedSessionId === sessionId)
           && railIdentitySatisfies(sessionId)) {
         bindComposerDraft(composerSessionId, sessionId);
       }
@@ -8807,7 +8811,7 @@
       ? { kind: "resume", sessionId: fields.sessionId }
       : {
         kind: "new",
-        waitingForLegacyNew: IS_REMOTE && fields.phase === "switching-repo",
+        waitingForLegacyNew: fields.legacyNew,
         ignoredSessionId: null,
         previousSessionId: fields.previousSessionId || null,
         // A new conversation has no id until the host mints one, so the only
@@ -8823,6 +8827,7 @@
     updateSendButton();
     if (fields.kind === "new") {
       const draftId = newRemoteTabToken();
+      state.railTransition.draftId = draftId;
       const text = fields.carryDraft ? input.value : "";
       pendingComposerDrafts.add(draftId);
       switchComposerDraft(draftId);
@@ -8875,6 +8880,7 @@
       previousSessionId: previousSessionId || null,
       resolvedSessionId: null,
       phase: phase || "creating",
+      legacyNew: phase === "switching-repo",
       carryDraft,
       projectSelect,
     });
@@ -8889,18 +8895,28 @@
     const expected = state.railExpectedIdentity;
     if (cancelled && expected) expected.cancelled = true;
     releaseNewComposerHold();
-    if (!state.railTransition) {
-      if (cancelled && expected) updateSendButton();
-      return;
-    }
+    const t = state.railTransition;
+    if (!t) return;
     composerLoadDraft = null;
     clearRailTransitionTimer();
     state.railTransition = null;
+    if (t.legacyNew) window.__grokRailNewIntent = null;
+    if (t.kind === "new" && sameCwd(state.repoSwitchTarget, t.repoCwd)) {
+      state.repoSwitchTarget = "";
+      state.repoSwitchPending = false;
+      renderRepoChip();
+    }
     // The composer moved at the click. Put it back on the conversation the
-    // host still has, or Send would deliver the clicked one's draft there.
-    // A New's pending draft stays bindable if the host creates it after all.
+    // host still has. On refusal or disconnect the pending New has nowhere to
+    // park a draft, so carry it back. A timed-out New can still bind it later.
+    const keepNewDraft = cancelled && t.kind === "new" &&
+      (!t.resolvedSessionId || composerSessionId === t.draftId);
+    if (keepNewDraft) pendingComposerDrafts.delete(t.draftId);
     composerExpectedSessionId = null;
-    if (state.activeSessionId) switchComposerDraft(state.activeSessionId, false, true);
+    if (state.activeSessionId || keepNewDraft) {
+      switchComposerDraft(state.activeSessionId, false, true, keepNewDraft);
+      if (keepNewDraft) saveComposerDrafts();
+    }
     updateSendButton();
     syncFocusedRemoteHandoff();
     // historyReplay owns the veil while a transcript is materialising; leave
@@ -8929,15 +8945,28 @@
 
   // The legacy bridge emits this as it forwards the second leg. Its first leg
   // may have opened a real conversation whose final idle frame is still coming.
-  window.__grokLegacyRailNew = (activeId) => {
+  function beginLegacyRailNew(activeId) {
+    const t = state.railTransition;
     const expected = state.railExpectedIdentity;
-    if (!expected?.waitingForLegacyNew) return;
+    if (!t || !expected?.waitingForLegacyNew) return null;
     expected.waitingForLegacyNew = false;
     expected.ignoredSessionId = activeId || newComposerHold?.candidateId;
     if (newComposerHold) {
       newComposerHold.candidateId = null;
       newComposerHold.targeted = false;
     }
+    return t.draftId;
+  }
+  window.__grokLegacyRailNew = beginLegacyRailNew;
+
+  window.__grokConversationOpenRefused = (message) => {
+    const t = state.railTransition;
+    if (!t) return;
+    const matches = t.kind === "resume"
+      ? message.type === "resumeSession" && message.id === t.sessionId
+      : message.draftId === t.draftId || (message.type === "selectRepo" && message.newSession !== true &&
+        state.railExpectedIdentity.waitingForLegacyNew && sameCwd(message.cwd, t.repoCwd));
+    if (matches) abortRailTransition(true);
   };
 
   function releaseNewComposerHold() {
@@ -8960,8 +8989,8 @@
   }
 
   function composerWaitingForConversation() {
-    const expected = state.railExpectedIdentity;
-    return !!state.railTransition || !!expected && !expected.cancelled;
+    const t = state.railTransition;
+    return !!t && (t.kind === "resume" || !t.resolvedSessionId);
   }
 
   /** True when the selected-repo catalog (or a known preview) already lists id. */
@@ -8986,20 +9015,27 @@
       if (msg.sessionId === t.sessionId) completeRailTransition(t.token);
       return;
     }
-    // kind === "new": bind the real id only when it is not the conversation we
-    // left, and it lives in the project we asked to create in. Multi-tab:
-    // another tab's sessionName for a different id must not bind ours.
-    if (msg.sessionId === t.previousSessionId) return;
+    if (state.railExpectedIdentity.waitingForLegacyNew) return;
+    if (t.resolvedSessionId && msg.sessionId !== t.resolvedSessionId) return;
     if (t.projectSelect && msg.hasHistory === true) return;
     const msgCwd = msg.repoCwd || msg.cwd || "";
     if (msgCwd && t.repoCwd && !sameCwd(msgCwd, t.repoCwd)) return;
+    // The second leg of a legacy New can reuse an empty chat in that project.
+    // Its first leg's identity is still excluded by railIdentitySatisfies.
+    if (t.legacyNew && msg.hasHistory !== true && sameCwd(msgCwd, t.repoCwd)) {
+      state.railExpectedIdentity.knownIds.delete(msg.sessionId);
+    }
+    if (!railIdentitySatisfies(msg.sessionId)) return;
     t.resolvedSessionId = msg.sessionId;
+    if (pendingWelcomeReveal === "loading") pendingWelcomeReveal = "connected";
     // Keep the synthetic row until the catalog actually contains this id so a
     // "placeholder next to the real row" is impossible: either we show the
     // synthetic, or the catalog row, never both.
     if (railCatalogHasSession(t.resolvedSessionId, t.repoCwd)) {
       completeRailTransition(t.token);
     } else {
+      if (!state.replaying) setConversationLoading(false);
+      updateSendButton();
       renderRail();
     }
   }
@@ -9017,13 +9053,11 @@
       return;
     }
     // kind === "new"
-    if (!activeId || activeId === t.previousSessionId) return;
-    if (t.projectSelect && activeId !== t.resolvedSessionId) return;
-    if (!t.resolvedSessionId) t.resolvedSessionId = activeId;
+    if (!activeId || activeId !== t.resolvedSessionId) return;
     const list = Array.isArray(entries) ? entries : [];
     const present = list.some((e) => e && e.id === t.resolvedSessionId)
       || railCatalogHasSession(t.resolvedSessionId, t.repoCwd);
-    if (present && t.resolvedSessionId === activeId) {
+    if (present) {
       completeRailTransition(t.token);
     } else {
       renderRail();
@@ -12770,13 +12804,14 @@
   }
 
   function welcomeRevealKind() {
-    if (state.railTransition) return "loading";
+    if (state.railTransition) return composerWaitingForConversation() ? "loading" : "connected";
     if (state.onboardingMode === "no-project") return "no-project";
     return "starting";
   }
 
   function applyWelcomeRevealKind(kind) {
     if (kind === "loading") setConversationLoading(true);
+    else if (kind === "connected") setWelcomeStatus(state.cliVersion ? `Connected \u00b7 v${state.cliVersion}` : "Connected", false);
     else if (kind === "no-project") setWelcomeStatus("No project folder", false);
     else setWelcomeStatus("Starting", true);
   }
@@ -25297,14 +25332,12 @@ ${fullText}`
         }
         if (!msg.link.reachable || (cloudUpdateConnection !== null && cloudUpdateConnection !== msg.link.connection)) {
           forgetCloudHostUpdate();
+          if (state.railTransition || newComposerHold) abortRailTransition(true);
         }
         cloudUpdateConnection = msg.link.connection;
         renderStartupStatus();
         if (msg.link.reachable) onRemoteHostReachable(msg.link);
         else {
-          if (newComposerHold || state.railTransition?.kind === "new") {
-            abortRailTransition(true);
-          }
           noteRemoteFileDisconnect();
         }
         if (chatSetupOffer) renderWelcomeTip();
@@ -26164,12 +26197,12 @@ ${fullText}`
         if (continuationCarry && msg.sessionId && msg.sessionId !== continuationCarry.from
             && !continuationCarry.continues.includes(msg.continuedFrom?.id)) endContinuationCarry();
         // Host-confirmed identity only. Optimistic rail clicks never write here.
-        confirmComposerSession(msg.sessionId);
         state.activeSessionId = msg.sessionId;
         state.turnForkSessionId = msg.turnForkSupported === true ? msg.sessionId : null;
         document.body.classList.toggle("turn-fork-supported", turnForkAvailable());
         // May complete a resume (id match) or bind a new-session resolved id.
         noteRailTransitionSessionName(msg);
+        confirmComposerSession(msg.sessionId);
         // AFTER the note: a surviving transition means this frame was about a
         // different conversation. See noteHostIdentityKnown.
         noteHostIdentityKnown(msg.sessionId);
@@ -27441,6 +27474,10 @@ ${fullText}`
           }
         break;
       case "error":
+        if (IS_REMOTE && msg.controlNotice) {
+          addError(msg.text);
+          break;
+        }
         {
           const expected = state.railExpectedIdentity;
           const transition = state.railTransition || (expected?.cancelled ? null : expected);
@@ -27830,12 +27867,12 @@ ${fullText}`
           // cannot fire twice. Where nothing consumed it — the desktop — it is
           // still set, and this is the only place that acts on it.
           if (window.__grokRailNewIntent && sameCwd(window.__grokRailNewIntent, state.selectedRepoCwd)) {
-            window.__grokRailNewIntent = null;
             // Advance the optimistic new-transition (if any) before posting so
             // the placeholder stays in creating rather than looking stuck on
             // a switch that already completed.
             noteRailTransitionRepos(msg);
-            postNewSession();
+            window.__grokRailNewIntent = null;
+            if (beginLegacyRailNew(state.activeSessionId)) postNewSession();
           } else {
             noteRailTransitionRepos(msg);
           }
