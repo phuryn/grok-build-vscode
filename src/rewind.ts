@@ -18,7 +18,7 @@
 
 import { isPrimerText } from "./grok-primer";
 import { isHookRow } from "./grok-hooks";
-import { countsAsUserBubble, isInterjectionText } from "./plan-restore";
+import { countsAsUserBubble, isInterjectionText, truncateResolvedAfter } from "./plan-restore";
 import type { HostMsg } from "./protocol";
 import { unwrapExtResult } from "./worktree";
 
@@ -341,7 +341,7 @@ export function survivingUserMessagesAfterRewind(
  * rewind that only truncates the visible DOM would resurrect the discarded
  * turns the moment the user switched sessions and back.
  *
- * Keep everything before the first discarded prompt, using the same prompt
+ * Keep the transcript before the first discarded prompt, using the same prompt
  * boundaries as linked replay. Keep the whole buffer if no prompt was discarded.
  */
 export function truncateReplayBuffer(
@@ -350,7 +350,21 @@ export function truncateReplayBuffer(
 ): HostMsg[] {
   if (surviving < 0) return [];
   const firstDiscarded = replayUserBoundaries(buffer)[surviving];
-  return firstDiscarded ? buffer.slice(0, firstDiscarded.index) : buffer;
+  if (!firstDiscarded) return buffer;
+  return buffer.slice(0, firstDiscarded.index)
+    // Both surfaces bracket the rebuilt transcript. The cut may have removed
+    // the closing bracket from the original history load.
+    .filter(msg => msg.type !== "historyReplay")
+    .map(msg => {
+      // Reopened sessions queue cards before the first prompt.
+      if (msg.type === "permissionHistoryQueue") {
+        return { ...msg, permissions: truncateResolvedAfter(msg.permissions, surviving) };
+      }
+      if (msg.type === "planHistoryQueue") {
+        return { ...msg, plans: truncateResolvedAfter(msg.plans, surviving) };
+      }
+      return msg;
+    });
 }
 
 /**

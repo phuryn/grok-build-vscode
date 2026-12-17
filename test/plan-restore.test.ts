@@ -239,14 +239,13 @@ describe("truncateResolvedAfter (rewind must drop our own cards too)", () => {
     expect(truncateResolvedAfter(perms, 2).map((p) => p.title)).toEqual(["Run npm test"]);
   });
 
-  it("uses the shared history boundary for new plan, permission, and usage records", () => {
+  it("uses the prompt boundary even when the assistant update positions disagree", () => {
     const entries = [
-      { label: "kept", afterUserMessage: 9, afterHistoryEvent: 4 },
-      { label: "dropped", afterUserMessage: 1, afterHistoryEvent: 8 },
-      { label: "legacy", afterUserMessage: 2 },
+      { label: "dropped", afterUserMessage: 9, afterHistoryEvent: 4 },
+      { label: "kept", afterUserMessage: 1, afterHistoryEvent: 8 },
+      { label: "legacy", afterHistoryEvent: 10 },
     ];
-    expect(truncateResolvedAfter(entries, 3, 5).map((entry) => entry.label))
-      .toEqual(["kept", "legacy"]);
+    expect(truncateResolvedAfter(entries, 3)).toEqual([entries[1], entries[2]]);
   });
 });
 

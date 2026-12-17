@@ -92,7 +92,7 @@ export function planRestoreSource(saved: PlanEntry[] | undefined): "saved" | "di
 }
 
 /**
- * Drop persisted cards whose turn no longer exists after a rewind.
+ * Drop saved cards and usage entries whose turn no longer exists after a rewind.
  *
  * Plan and permission cards are the EXTENSION's own record — grok doesn't
  * replay either on `session/load`, so rewinding the conversation leaves them
@@ -104,23 +104,21 @@ export function planRestoreSource(saved: PlanEntry[] | undefined): "saved" | "di
  * `surviving` is the number of user messages left after the rewind. An entry
  * resolved during the Nth turn carries `afterUserMessage === N`, so entries
  * with a position ABOVE `surviving` belong to discarded turns.
+ * Live and replayed turns can have different update counts. `afterHistoryEvent`
+ * is for placement within a turn.
  *
  * Entries with no position (legacy, pre-`afterUserMessage`) are KEPT: we can't
  * tell which turn they belong to, and silently deleting a user's plan record on
  * a guess is worse than leaving one card at the bottom.
  */
-export function truncateResolvedAfter<T extends { afterUserMessage?: number; afterHistoryEvent?: number }>(
+export function truncateResolvedAfter<T>(
   entries: T[] | undefined,
   surviving: number,
-  survivingHistoryEvents?: number,
 ): T[] {
-  return (entries ?? []).filter(
-    (e) => (
-      survivingHistoryEvents !== undefined && e.afterHistoryEvent !== undefined
-        ? e.afterHistoryEvent <= survivingHistoryEvents
-        : e.afterUserMessage === undefined || e.afterUserMessage <= surviving
-    ),
-  );
+  return (entries ?? []).filter((entry) => {
+    if (!entry || typeof entry !== "object" || !("afterUserMessage" in entry)) return true;
+    return typeof entry.afterUserMessage !== "number" || entry.afterUserMessage <= surviving;
+  });
 }
 
 /** Append a resolved plan to the per-session log. `current` may be undefined

@@ -6544,13 +6544,9 @@ Only continue if you trust this code.`,
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const cur = overrides[sessionId];
     if (!cur) return;
-    const boundarySession = [...this.pool].find((session) => session.activeSessionId === sessionId);
-    const survivingHistoryEvents = boundarySession
-      ? historyEventCount(truncateReplayBuffer(boundarySession.buffer, surviving))
-      : undefined;
-    const plans = truncateResolvedAfter(cur.plans, surviving, survivingHistoryEvents);
-    const permissions = truncateResolvedAfter(cur.permissions, surviving, survivingHistoryEvents);
-    const usageLog = truncateResolvedAfter(cur.usageLog, surviving, survivingHistoryEvents);
+    const plans = truncateResolvedAfter(cur.plans, surviving);
+    const permissions = truncateResolvedAfter(cur.permissions, surviving);
+    const usageLog = truncateResolvedAfter(cur.usageLog, surviving);
     const droppedPlans = (cur.plans?.length ?? 0) - plans.length;
     const droppedPerms = (cur.permissions?.length ?? 0) - permissions.length;
     const droppedTurns = (cur.usageLog?.length ?? 0) - usageLog.length;
@@ -8253,8 +8249,8 @@ Only continue if you trust this code.`,
       );
       const resumeId = session.activeSessionId;
       const surviving = survivingUserMessagesAfterRewind(points, target);
-      await this.truncateSessionCardsAfterRewind(resumeId, surviving);
       this.applyRewindToView(session, surviving);
+      await this.truncateSessionCardsAfterRewind(resumeId, surviving);
       this.restoreComposerFor(session, requester, text, chips, false, tab);
       if (reportedFiles > 0) {
         this.reportRequester(
@@ -8523,8 +8519,8 @@ Only continue if you trust this code.`,
       // Same as Edit: our plan/permission cards are not grok's, so the rewind
       // doesn't touch them and a replay would resurrect them at the bottom.
       const surviving = survivingUserMessagesAfterRewind(points, target);
-      await this.truncateSessionCardsAfterRewind(resumeId, surviving);
       this.applyRewindToView(session, surviving);
+      await this.truncateSessionCardsAfterRewind(resumeId, surviving);
       // Rewind DISCARDS the message it targets, so hand its text back exactly
       // as Edit does — otherwise the button silently destroys what the user
       // wrote. After startSession, or the replay would clear it.

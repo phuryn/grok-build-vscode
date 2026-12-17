@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HostMsg } from "../src/protocol";
 import { REMOTE_HISTORY_USER_LIMIT } from "../src/remote-policy";
+import { historyEventCount, truncateReplayBuffer } from "../src/rewind";
 import { Session } from "../src/session";
+import type { SessionMetaOverride } from "../src/sessions";
 import { GrokSidebar } from "../src/sidebar";
 import { replayHost } from "./sidebar-replay-harness";
 import { bootWebview, click, dispatch } from "./webview-harness";
@@ -25,6 +27,50 @@ function setup() {
   session.buffer = Array.from({ length: REMOTE_HISTORY_USER_LIMIT + 1 }, (_, i) =>
     ({ type: "userMessage", text: String(i) }));
   return replayHost(session);
+}
+
+function reopenedGrokWithSavedCards() {
+  const host = setup();
+  const { session } = host;
+  const saved = {
+    plans: [
+      { text: "First plan", verdict: "approved", afterUserMessage: 1, afterHistoryEvent: 6 },
+      { text: "Third plan", verdict: "rejected", afterUserMessage: 3, afterHistoryEvent: 10 },
+    ],
+    permissions: [
+      { title: "First approval", outcome: "allowed", afterUserMessage: 1, afterHistoryEvent: 6 },
+      { title: "Third approval", outcome: "rejected", afterUserMessage: 3, afterHistoryEvent: 10 },
+    ],
+    usageLog: [
+      { afterUserMessage: 1, afterHistoryEvent: 6, usage: { inputTokens: 10 } },
+      { afterUserMessage: 3, afterHistoryEvent: 10, usage: { inputTokens: 30 } },
+    ],
+    lastPlanVerdict: "rejected",
+  } satisfies SessionMetaOverride;
+  session.provider = "grok";
+  session.status = "done";
+  session.hasHistory = true;
+  session.userMessageCount = 3;
+  session.buffer = [
+    { type: "permissionHistoryQueue", permissions: saved.permissions },
+    { type: "planHistoryQueue", plans: saved.plans },
+    { type: "historyReplay", active: true },
+    { type: "userMessageChunk", text: "Prompt 1", startsMessage: true },
+    { type: "thoughtChunk", text: "Thinking" },
+    { type: "toolCall", call: { toolCallId: "tool-1", title: "Check the workspace", kind: "read" } },
+    { type: "toolCallUpdate", call: { toolCallId: "tool-1", status: "completed" } },
+    { type: "messageChunk", text: "Reply 1" },
+    { type: "agentEnd" },
+    { type: "userMessageChunk", text: "Prompt 2", startsMessage: true },
+    { type: "messageChunk", text: "Reply 2" },
+    { type: "agentEnd" },
+    { type: "userMessageChunk", text: "Prompt 3", startsMessage: true },
+    { type: "messageChunk", text: "Reply 3" },
+    { type: "agentEnd" },
+    { type: "historyReplay", active: false },
+  ];
+  session.historyEventCount = historyEventCount(session.buffer);
+  return { ...host, saved };
 }
 
 function checkReplay(frames: HostMsg[], beforeBusy: HostMsg["type"][], expectedBusy: HostMsg = busy) {
@@ -150,6 +196,65 @@ describe("live state after replay without a buffered handshake", () => {
     });
   });
 
+  it("keeps saved plans, permissions and usage whose live positions exceed the reopened rewind cutoff", async () => {
+    const { sidebar, session, saved } = reopenedGrokWithSavedCards();
+    let meta: Record<string, SessionMetaOverride> = { chat: saved };
+    sidebar.pool = new Set([session]);
+    sidebar.state.get = (key: string, fallback: unknown) => key === "grok.sessionMeta" ? meta : fallback;
+    sidebar.state.update = async (key: string, next: typeof meta) => {
+      expect(key).toBe("grok.sessionMeta");
+      meta = next;
+    };
+    expect(historyEventCount(truncateReplayBuffer(session.buffer, 1))).toBe(4);
+
+    await sidebar.truncateSessionCardsAfterRewind("chat", 1);
+
+    expect(meta.chat).toMatchObject({
+      plans: [saved.plans[0]],
+      permissions: [saved.permissions[0]],
+      usageLog: [saved.usageLog[0]],
+      usage: { inputTokens: 10 },
+      lastPlanVerdict: "approved",
+    });
+  });
+
+  it("prunes the reopened card queues for the linked snapshot and desk replay at the cut", async () => {
+    const { sidebar, session, saved, remote, local } = reopenedGrokWithSavedCards();
+    const phone = bootWebview({ remote: true });
+    const desk = bootWebview({ vscode: true });
+    const transcript = (doc: Document) => Array.from(doc.querySelectorAll(
+      "#messages > .msg.user .body, #messages > .plan-history .plan-body, #messages > .perm-resolved .perm-resolved-what",
+    ), el => el.textContent?.trim());
+    const checkQueues = (frames: HostMsg[]) => {
+      expect.soft(frames.filter(m => m.type === "permissionHistoryQueue")).toEqual([
+        { type: "permissionHistoryQueue", permissions: [saved.permissions[0]] },
+      ]);
+      expect.soft(frames.filter(m => m.type === "planHistoryQueue")).toEqual([
+        { type: "planHistoryQueue", plans: [saved.plans[0]] },
+      ]);
+    };
+
+    try {
+      sidebar.applyRewindToView(session, 2);
+      const batch = remote.find(m => m.type === "historyBatch");
+      expect(batch).toBeDefined();
+      checkQueues(batch!.messages);
+      remote.forEach(frame => dispatch(phone.window, frame));
+
+      local.length = 0;
+      sidebar.rehydrateWebviewFromFocused();
+      checkQueues(local);
+      local.forEach(frame => dispatch(desk.window, frame));
+
+      for (const view of [phone, desk]) {
+        expect.soft(transcript(view.doc)).toEqual(["Prompt 1", "First plan", "First approval", "Prompt 2"]);
+      }
+    } finally {
+      await phone.window.happyDOM.close();
+      await desk.window.happyDOM.close();
+    }
+  });
+
   it.each([["editLastMessage", 4, false], ["rewindSession", 3, false], ["editLastMessage", 4, true],
     ["rewindSession", 3, true]] as const)(
     "replays only survivors after a phone %s targeting prompt %i in a reopened Grok chat (live suffix=%s)", async (type, target, mixed) => {
@@ -177,7 +282,9 @@ describe("live state after replay without a buffered handshake", () => {
         { type: "messageChunk", text: `Reply ${promptIndex}` },
         { type: "agentEnd" },
       ]);
-      sidebar.truncateSessionCardsAfterRewind = vi.fn();
+      sidebar.truncateSessionCardsAfterRewind = vi.fn(async () => {
+        expect(remote).toContainEqual(expect.objectContaining({ type: "historyBatch" }));
+      });
       sidebar.buildInitialStateMsg = () => ({ type: "initialState", capabilities: { remoteRewind: true, rewindConfirmation: true } });
       const h = bootWebview({ remote: true });
       const desk = bootWebview({ vscode: true });

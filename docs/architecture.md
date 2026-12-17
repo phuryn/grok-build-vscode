@@ -960,12 +960,13 @@ cancel, or synthetic lifecycle.
   ordinary Steer path and does not increment `Session.userMessageCount`; it has
   no prompt/rewind point, so counting it would inflate every later
   `afterUserMessage` position and make rewind discard surviving extension records.
-  Plan, permission, and usage persistence share `afterHistoryEvent`, a replay-stable
-  assistant/tool update boundary. It places native approvals before same-turn
-  implementation output. `afterInterjection` remains the secondary compatibility
-  boundary for comment/revision cycles, with array-order inference for older entries. The webview
-  keeps the raw CLI envelope for classification but strips it and `<user_query>`
-  from the displayed/copied comment.
+  Rewind uses `afterUserMessage` to prune saved plans, permissions, usage, and the
+  replay buffer's card queues. Live and replayed assistant/tool update counts can
+  differ. `afterHistoryEvent` positions cards within a turn, including native
+  approvals before implementation output. `afterInterjection` remains the secondary
+  compatibility boundary for comment/revision cycles, with array-order inference
+  for older entries. The webview keeps the raw CLI envelope for classification
+  but strips it and `<user_query>` from the displayed/copied comment.
   Grok, Codex and Claude execute permission cards replace the CLI’s offered `allow_always` with a
   host-owned grant for the literal program in every tokenized shell segment
   (`commandProgramsForGrant`). `Session.allowedCommandPrograms` is memory-only,
