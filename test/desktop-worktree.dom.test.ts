@@ -208,7 +208,8 @@ it.each(["vscode", "desktop", "phone"] as const)("shows Where on its own before 
   const h = surface === "vscode" ? bootWebview({ vscode: true }) : openDesktop(surface === "phone");
   if (surface === "vscode") {
     dispatch(h.window, { type: "appPurpose", value: "coding" });
-    dispatch(h.window, { type: "session", sessionId: "chat", provider: "grok", models: [] });
+    dispatch(h.window, { type: "session", sessionId: "chat", provider: "codex", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "chat", name: "New session", cwd: "/project" });
   }
   const where = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
   const frame = { ...options, remoteOptions: surface === "phone" };

@@ -1142,6 +1142,34 @@ try {
   await assertPromptNavigation(page, shot);
   await assertOriginalImageCopy(app, page, shot);
 
+  // The new-chat choices use the native window's composer and theme.
+  const fresh = "desk-screen-new";
+  await hostMsg(page, { type: "clearMessages" });
+  await hostMsg(page, { type: "initialState", cwd: workspace, capabilities: { newSessionInProject: true } });
+  await hostMsg(page, { type: "appPurpose", value: "coding" });
+  await hostMsg(page, { type: "repos", selectedCwd: workspace, activeCwd: workspace, entries: [
+    { cwd: workspace, label: "Field Notes", available: true, color: "green", icon: "rocket" },
+    { cwd: path.join(workspace, "reports"), label: "Reports", available: true },
+  ] });
+  await hostMsg(page, { type: "session", sessionId: fresh, provider: "grok", models: [] });
+  await hostMsg(page, { type: "sessionName", sessionId: fresh, cwd: workspace, name: "New session", newChat: true });
+  await hostMsg(page, { type: "sessions", activeId: fresh, entries: [{ id: fresh, cwd: workspace, numMessages: 0 }], dots: {} });
+  await hostMsg(page, { type: "setBusy", value: false });
+  await hostMsg(page, { type: "desktopWorktreeState", state: "options", sessionId: fresh,
+    canChoose: true, canContinue: false, where: "project", managed: false });
+  const choices = page.locator("#new-chat-top-row > button:visible");
+  await choices.last().waitFor();
+  assert.deepEqual(await choices.allTextContents(), ["Field Notes", "Project folder"]);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => {
+      localStorage.setItem("grok-desktop-theme", theme);
+      window.__grokRefreshDesktopTheme();
+    }, theme);
+    await shot(`new-chat-top-row-${theme}`);
+  }
+  await hostMsg(page, { type: "userMessage", text: "Start the chat" });
+  await page.locator("#new-chat-top-row").waitFor({ state: "hidden" });
+
   // The desktop app must have written a log somebody can actually retrieve.
   //
   // This runs the REAL startup path, which is the only thing that would have

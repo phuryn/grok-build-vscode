@@ -295,8 +295,11 @@ describe("New session in the rail", () => {
     click(h.window, trigger(h.doc));
     press(h, "Enter");
     expect(controls(h).map(({ type }) => type)).toEqual(["newSession"]);
+    dispatch(h.window, { type: "clearMessages" });
     dispatch(h.window, { type: "session", sessionId: "fresh", provider: "codex", models: [] });
     dispatch(h.window, { type: "sessionName", sessionId: "fresh", name: "New session", cwd: beta.cwd });
+    dispatch(h.window, { type: "sessions", activeId: "fresh", entries: [{ id: "fresh", cwd: beta.cwd }], dots: {} });
+    dispatch(h.window, { type: "setBusy", value: false });
     dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fresh", canChoose: true, where: "project" });
     const chip = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
     expect(chip.hidden).toBe(false);
