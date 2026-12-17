@@ -152,6 +152,9 @@ export class VoiceRecorder {
 
 }
 
+/** Upper bound for one batch speech-to-text request, so a stalled API cannot leave dictation on "transcribing" forever. */
+export const STT_REQUEST_TIMEOUT_MS = 60_000;
+
 /**
  * POST a recorded WAV to the selected Speech-to-Text API and return the transcript.
  * Throws a user-facing message on any failure (bad key, empty clip, HTTP error).
@@ -175,7 +178,7 @@ export async function transcribeAudio(
   form.append("file", new Blob([bytes], { type: "audio/wav" }), "recording.wav");
   if (backend === "openai") form.append("model", "gpt-4o-transcribe");
   log?.(`[voice] POST ${url} (${bytes.length} bytes)`);
-  const res = await fetch(url, { method: "POST", headers, body: form });
+  const res = await fetch(url, { method: "POST", headers, body: form, signal: AbortSignal.timeout(STT_REQUEST_TIMEOUT_MS) });
   const bodyText = await res.text();
   if (!res.ok) throw new Error(backend === "openai" ? classifyOpenAiSttError(res.status) : classifySttError(res.status, bodyText));
   let json: unknown;
