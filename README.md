@@ -144,7 +144,7 @@ _Click an agent to expand._
 
 - **Setup.** Onboarding installs the `grok` CLI with x.ai's installer and signs you in. Any X or Grok account tries it free, with usage limits; a SuperGrok or X Premium+ subscription or an xAI API key gives sustained use, and an API key adds the **grok-4.x** models and **grok-imagine**. After each AFK Pilot update the CLI is updated once, in place.
 - **Plan mode with a second lock.** Besides the CLI's own refusal to edit, AFK Pilot blocks workspace writes and commands that are not read-only until you approve the plan (see [How it works](#how-it-works)).
-- **Rewind and Edit.** Roll the conversation back to an earlier prompt and bring its text back to the composer. Use **Edit** on the latest prompt. Both actions undo Grok's file changes from the selected point.
+- **Rewind and Edit.** Roll the conversation back to an earlier prompt and bring its text back to the composer. Use **Edit** on the latest prompt. Both actions roll back Grok's file changes from the selected point; files it created may remain on disk.
 - **`/imagine` and `/imagine-video`.** Images and videos render inline and survive a resume (subscription only).
 - **Context window.** 256K or 500K for Grok 4.7, from the context popover or `/context-window 500k`. The usage meter reads your account.
 - **Connectors.** Apps you connect here, grok.com connectors that follow your account, and local ones from this machine's config files.
@@ -267,7 +267,7 @@ Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code
 
 <img src="docs/screenshots/queue_steer.webp" width="440" alt="A Grok turn with a subagent still running and a queued message offering Steer">
 
-Send waits while a conversation is reopening and, on supported hosts, until a new chat is ready. On a phone or browser, Queue and Steer wait for any conversation switch to finish. On a phone or browser, **New session** keeps the open conversation visible until the host opens the new one. If it cannot open, the conversation and your draft stay in place.
+Send waits while a conversation is reopening and, on supported hosts, until a new chat is ready. On a phone or browser, Queue and Steer wait for any conversation switch to finish. On a phone or browser, **New session** keeps the open conversation visible until the host starts the new one. If the host refuses it or is offline, the conversation and your draft stay in place.
 
 An Antigravity correction is pinned at handoff. Stop before handoff returns it with its attachments. Stop after handoff but before delivery is confirmed keeps the bubble with “Gemini may not have seen this correction.” **Use in composer** adds its text to your draft.
 
@@ -390,14 +390,14 @@ On **Claude Code**, **Codex**, **Muse Code** and **Antigravity** you can also br
 <details>
 <summary><strong>Rewind</strong> — roll the conversation (and files) back to an earlier point</summary>
 
-Choose **Rewind** on an earlier prompt you sent, then confirm to remove that message and everything after it and undo Grok's file changes from that point. The confirmation says how many later turns will be removed. **AFK Pilot: Rewind Conversation** picks the point from a list and asks only when files would change. **Edit** on the latest prompt asks before removing its reply and undoing the associated file changes. Both buttons return the prompt's text to the composer. On an up-to-date host, both work from a phone or browser even when the replay window omits earlier turns. An older host may refuse the action when it cannot match the displayed prompt to a restore point.
+Choose **Rewind** on an earlier prompt you sent, then confirm to remove that message and everything after it and roll back Grok's file changes from that point (files it created may remain on disk). The confirmation says how many later turns will be removed. **AFK Pilot: Rewind Conversation** picks the point from a list and asks only when files would change. **Edit** on the latest prompt asks before removing its reply and undoing the associated file changes. Both buttons return the prompt's text to the composer. On an up-to-date host, both work from a phone or browser even when the replay window omits earlier turns. An older host may refuse the action when it cannot match the displayed prompt to a restore point.
 
 </details>
 
 <details>
 <summary><strong>Worktree session</strong> — isolate code edits in a git worktree</summary>
 
-In **Settings → General → Coding**, turn on **Worktrees**. In a new chat for a Git project, use **Where**, beside the project above the message box, to pick **Project folder** or **New worktree**. **Where** has a dropdown chevron and disappears when the chat starts. AFK Pilot remembers the choice per project. The **AFK Pilot: New Worktree Session** command and the worktree tip select **New worktree** in the composer. The first send creates the checkout for the selected agent.
+In **Settings → General → Coding**, turn on **Worktrees**. In a new chat for a Git project, use **Where** above the message box (beside the project button on desktop and linked views) to pick **Project folder** or **New worktree**. **Where** has a dropdown chevron and disappears when the chat starts. AFK Pilot remembers the choice per project. The **AFK Pilot: New Worktree Session** command and the worktree tip select **New worktree** in the composer. The first send creates the checkout for the selected agent.
 
 The new branch starts from the project's current HEAD and defaults to an `afk/` prefix. AFK Pilot copies ignored files matched by `.worktreeinclude` at the project root, or ignored `.env` and `.env.*` files when there is no include file. Settings on the computer shows the sizes of AFK Pilot's worktrees and lets you remove a folder while keeping its branch. Merge the branch using your Git tools.
 

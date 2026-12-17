@@ -276,7 +276,7 @@ The wire format is the highest-value test surface: ACP changes break everything 
 
 - `parseRewindPoints` / `parseRewindExecute` pull the selectable restore targets + execute result out of the `_x.ai/rewind/*` payload shapes (tolerating the unsupported/malformed forms)
 - Target selection and the confirm-prompt and label formatters support the host's fallback prompt before reverting files.
-- The 12-prompt case drives the linked DOM and host together. It checks Rewind on an earlier prompt, Edit on the latest prompt, the rejected legacy request and the controls disabled after an ambiguous legacy truncation. `test/sidebar-session-replay.test.ts` checks that linked views receive only the surviving transcript and that reopened Grok chats retain plans and permissions by turn.
+- The 12-prompt case drives the linked DOM and host together. It checks Rewind on an earlier prompt, Edit on the latest prompt, the rejected legacy request and that Rewind is disabled after an ambiguous legacy truncation; `test/edit-resend.dom.test.ts` checks both controls there. `test/sidebar-session-replay.test.ts` checks that linked views receive only the surviving transcript and that reopened Grok chats retain plans and permissions by turn.
 
 ### `test/run-progress.test.ts` — Deep Research / Workflow / Goal progress, pure (P2-10)
 
@@ -687,7 +687,7 @@ posted.
 
 ### Voice backend coverage (in `npm test`)
 
-- `test/voice-batch.test.ts` checks that xAI and OpenAI batch requests use the 60-second abort deadline and reject when it fires.
+- `test/voice-batch.test.ts` checks that xAI and OpenAI batch requests pass `STT_REQUEST_TIMEOUT_MS` (60 seconds) as their deadline and reject on a simulated abort.
 - `test/stt-backend.test.ts` covers Auto and strict choices for every provider and backend availability combination, including Muse preference for Muse Code and the last fallback elsewhere. It also checks Google’s credential priority.
 - `test/muse-voice.test.ts` injects the CLI child and process-tree kill operations. It checks WAV bytes and the recording cap, stdout and stderr handling, empty output, asynchronous spawn failure, the elapsed deadline, Windows shim and credential environment, and deletion after success, failure, timeout, and cancellation.
 - `test/google-voice.test.ts` uses an in-process loopback WebSocket server with a fake key. It exercises the production adapter, setup acknowledgement, redaction, raw PCM, transcript revisions, final-only sending, Stop and Cancel, and HTTP and WebSocket rejection. It also checks WAV decoding for recorded clips.
