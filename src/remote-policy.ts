@@ -874,6 +874,11 @@ export function allowFromRemote(
   }
 }
 
+/** Selecting a project for New has the same access requirement as New itself. */
+export function allowRemoteNewInProject(msg: WebviewMsg, tier: RemoteTier): boolean {
+  return msg.type !== "selectRepo" || msg.newSession !== true || allowFromRemote("newSession", tier);
+}
+
 /** Only pages that can use queue delivery may write this shared setting. */
 export function allowRemoteSteerPreference(queueSubmit: boolean | undefined): boolean {
   return queueSubmit === true;

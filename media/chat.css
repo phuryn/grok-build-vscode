@@ -4860,6 +4860,12 @@ textarea#input {
 #mode-btn[hidden],
 .toolbar-btn[hidden] { display: none; }
 .toolbar-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
+#new-project-btn { align-self: flex-start; max-width: 100%; }
+#new-project-btn .model-chip-name { max-width: none; }
+#new-project-btn:disabled { cursor: default; }
+@media (hover: none), (pointer: coarse) {
+  #new-project-btn, .confirm-btn { min-height: 44px; }
+}
 /* Bar-icon primitive: every ICON-ONLY action in the top areas (and, via
    matching rules, the file-panel strip / viewer / rail chrome). Glyph 20×20
    on every surface; the hit box is invisible — no border, no background —
@@ -6843,18 +6849,10 @@ mjx-container[display="true"] {
 .confirm-btn.confirm-primary:hover {
   background: var(--vscode-button-hoverBackground);
 }
-/* WHITE, not the near-black this used to hardcode.
-
-   `errorForeground` is a FOREGROUND token being used as a background, so its
-   lightness is whatever a theme chose for error TEXT. The old `#1e1e1e` was
-   picked against the dark-theme fallback (#f48771, a pale salmon) and is
-   near-black on the dark reds light themes use: #1e1e1e on #A1260D is about
-   2.3:1, under the 4.5:1 floor for text. White on that same red is ~7.5:1,
-   and ~5:1 on the brighter #E51400 — passing everywhere instead of half the
-   themes. A destructive confirm is the last place to make someone squint. */
+/* Use the surface colour as ink on the theme's error text colour. */
 .confirm-btn.confirm-danger {
   background: var(--vscode-errorForeground, #f48771);
-  color: #ffffff;
+  color: var(--vscode-editor-background);
   border-color: transparent;
 }
 .confirm-btn.confirm-danger:hover {

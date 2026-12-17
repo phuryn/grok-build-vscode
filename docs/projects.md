@@ -183,10 +183,11 @@ received. Projects keeps the folder tree and filters its
 visible chats. Both tabs share the same search text. Clear it to close the
 field and restore the usual list.
 
-On desktop, phones and browsers, **New session** puts the last-used project
-first and orders the others by their newest chat. Type part of a project name
-or folder path to filter, and press Enter in the filter to start in the first
-available match.
+On desktop, phones and browsers, **New session** starts in the open
+conversation's project. The project button above the message box lets you
+switch before the first send. With no available open project or on an older
+host, choose from the project picker. Type a project name or folder path to
+filter, and press Enter to start in the first available match.
 
 In the desktop app, **Recent projects to add** and **New work in N projects**
 appear above the rail footer in either tab, there and on a phone or browser

@@ -61,7 +61,9 @@ re-arms pending prompt timers; closing the last request starts a fresh idle inte
 The independent absolute cap (24 hours by default) continues throughout. Turn
 completion, cancellation, and client teardown/replacement clear the wait.
 
-Host-owned Edit/Rewind confirmations are transient: neither `uiConfirmRequest`
+The view that invokes Edit or Rewind asks about the removed messages and any
+file changes. A confirmed request names its conversation. For older views,
+host-owned file confirmations are transient: neither `uiConfirmRequest`
 nor `uiConfirmResolved` is replayed. The first answer from the owning session
 consumes the decision and broadcasts `uiConfirmResolved`; teardown/replacement
 drains outstanding decisions as false. Resolution dismisses only the matching
@@ -202,7 +204,8 @@ chat using the selected provider, in the same view and worktree. The host infers
 owner of a cached model for older provider-blind requests. The additive `provider` field travels
 in session/history frames through `HostMsg` to the shared webview and browser client.
 The `providerContinuation` field on `providerState` enables cross-provider rows
-in existing chats. The host stores reciprocal IDs in `grok.sessionMeta` and
+in existing chats. The model picker and Pick Model command both ask before
+opening the new chat and making the current chat read-only. The host stores reciprocal IDs in `grok.sessionMeta` and
 publishes the links on `sessionName`. They use the existing `resumeSession` route.
 A chat that continued in another is read-only: the renderer swaps its composer for
 the superseded card, here pointing at the new chat, and disables rewind, edit and
@@ -1164,14 +1167,23 @@ Projects tree until the first `recentSessions` frame arrives, including an empty
 one. The switch then defaults to Recent below 900 px and to Projects on wider
 screens. VS Code defaults to Projects. The chat rail saves the choice in local storage and the
 VS Code rail saves it in webview state. Above both tabs, the desktop app and
-linked clients offer **New session**. It starts directly when the list contains
-a single, available project. The picker puts the last-used project first and
+linked clients offer **New session**. On a host advertising `newSessionInProject`,
+it starts in the open conversation's project. The empty chat's project button
+opens a switcher until the first send. With no available open project, New uses
+the picker, or starts directly if there is only one available project in the list.
+The picker puts the last-used project first and
 orders the rest by their newest chat in the selected list or project previews.
 Projects without available history data retain alphabetical order. The filter
 matches project names and paths, and Enter from the field starts in the first
 available match. Desk clients focus the field on open. Touch clients let the
-person tap it to open the keyboard. Starting uses the same `selectRepo` and
-`newSession` path as the project-row New. The picker also exposes the host's advertised Add project options, including the
+person tap it to open the keyboard. Starting in another project sends one
+`selectRepo` with the New intent. Older hosts use the `selectRepo` and
+`newSession` sequence. During a rail New, model, effort, mode, and placeholder
+stay visible until the new conversation is ready or the transition ends.
+Send, queue and steer wait for the rail's destination to be confirmed after
+New or resume. The draft stays editable, and an empty composer still offers
+Stop while the previous conversation is running.
+The picker also exposes the host's advertised Add project options, including the
 native folder picker in the desktop app. The desktop's New adds the folder and
 opens a chat there. The desktop's Add project adds and selects the folder, and
 opens a chat for the first project. Linked clients use the existing create and clone requests,

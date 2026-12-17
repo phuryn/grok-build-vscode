@@ -715,7 +715,12 @@ describe("Antigravity forks through the host and an ACP subprocess", () => {
     const buttons = webview.doc.querySelectorAll(".msg.agent .msg-fork-btn");
     expect(buttons).toHaveLength(2);
     expect(buttons[0].closest(".msg")?.textContent).toContain("First prompt");
-    click(webview.window, buttons[0]);
+    const confirmFork = async (button: Element) => {
+      click(webview.window, button);
+      click(webview.window, webview.doc.querySelector(".confirm-overlay .confirm-primary")!);
+      await Promise.resolve();
+    };
+    await confirmFork(buttons[0]);
     const clickedReply = webview.posted.at(-1) as Extract<WebviewMsg, { type: "forkAtReply" }>;
     expect(clickedReply).toMatchObject({ type: "forkAtReply", sessionId: parentId });
     const requester = where === "replay" ? { clientId: "phone" } : undefined;
@@ -752,9 +757,9 @@ describe("Antigravity forks through the host and an ACP subprocess", () => {
       sidebar.remoteClients.setActive("phone", parent);
       const edits = webview.doc.querySelectorAll(".msg.user .msg-fork-btn");
       expect(edits).toHaveLength(2);
-      click(webview.window, edits[0]);
+      await confirmFork(edits[0]);
       expect(webview.posted.at(-1)).toEqual({ type: "forkAtReply", sessionId: parentId, messageId: FIRST_PROMPT_EDIT, draft: "First prompt" });
-      click(webview.window, edits[1]);
+      await confirmFork(edits[1]);
       const clickedEdit = webview.posted.at(-1) as Extract<WebviewMsg, { type: "forkAtReply" }>;
       expect(clickedEdit).toEqual({ type: "forkAtReply", sessionId: parentId, messageId: edit.forkBefore, draft: "Second prompt" });
       await sidebar.forkFocusedSession(parent, requester, clickedEdit);

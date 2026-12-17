@@ -395,7 +395,7 @@ import { RemoteUplink } from "./remote-uplink";
 import { RemoteClientState, serializesRemoteSessionTransition } from "./remote-client-state";
 import { RemotePcmIngress, acceptRemotePcm } from "./remote-voice";
 import { SessionRequestState } from "./session-request-state";
-import { allowFromRemote, capabilitiesForRemote, allowRemoteRepoTarget, allowRemoteSteerPreference, allowRemoteWorktreeAction, bracketRemoteSnapshot, mayDeliverRemoteHostMsg, remoteRequiresBoundSession, repoScopeFor, repoSessionsMessageForRemote, sessionCwdBelongsToRepo, sessionForRequest, shouldAdoptDeskSession, transformHostMsgForRemote, type MediaInlineDeps, type MsgOrigin, type RemoteTier } from "./remote-policy";
+import { allowFromRemote, capabilitiesForRemote, allowRemoteNewInProject, allowRemoteRepoTarget, allowRemoteSteerPreference, allowRemoteWorktreeAction, bracketRemoteSnapshot, mayDeliverRemoteHostMsg, remoteRequiresBoundSession, repoScopeFor, repoSessionsMessageForRemote, sessionCwdBelongsToRepo, sessionForRequest, shouldAdoptDeskSession, transformHostMsgForRemote, type MediaInlineDeps, type MsgOrigin, type RemoteTier } from "./remote-policy";
 import {
   listRemoteProjectDir,
   projectFileContentForWire,
@@ -5257,7 +5257,17 @@ export class GrokSidebar {
     const picked = await this.host.showQuickPick(items, {
       placeHolder: session.hasHistory ? "Pick a model" : "Pick an agent and model",
     });
-    if (picked) await this.switchModel(picked.modelId, session, undefined, picked.provider);
+    if (!picked) return;
+    if (picked.provider !== session.provider && (session.hasHistory || this.pendingPromptHandoff(session) || session.client?.continuation)) {
+      const sessionId = session.activeSessionId;
+      const label = this.l10n("Continue");
+      const detail = session.hasHistory
+        ? this.l10n("{0} picks up this conversation in a new chat. This chat becomes read-only.").replace("{0}", providerDisplayName(picked.provider))
+        : this.l10n("Your draft moves to a new chat.");
+      const ok = await this.confirmHostExecute(this.l10n("Continue with {0}?").replace("{0}", picked.label), detail, label);
+      if (!ok || session.activeSessionId !== sessionId) return;
+    }
+    await this.switchModel(picked.modelId, session, undefined, picked.provider);
   }
 
   /**
@@ -8129,6 +8139,7 @@ Only continue if you trust this code.`,
     session: Session = this.focused,
     requester?: RemoteRequester,
     tab?: EditorChatTab,
+    confirmed = false,
   ): Promise<void> {
     if (!session.client || !session.activeSessionId) {
       return void this.reportRequester(requester, "warning", "Start a session before editing a message.");
@@ -8195,11 +8206,8 @@ Only continue if you trust this code.`,
         );
       }
 
-      // Confirm ONLY when the turn actually changed files on disk. Editing a
-      // chat-only turn is reversible in practice (the text comes straight back
-      // to the composer), so a modal there is pure friction. Reverting code is
-      // not reversible, so that one still asks.
-      if (anyFilesAfter(points, target)) {
+      // Older views have yet to warn about file changes.
+      if (!confirmed && anyFilesAfter(points, target)) {
         const ok = await this.confirmInChat(session, {
           title: "Edit this message?",
           body: editRewindConfirmMessage(target, true),
@@ -8366,6 +8374,7 @@ Only continue if you trust this code.`,
     session?: Session,
     requester?: RemoteRequester,
     tab?: EditorChatTab,
+    confirmed = false,
   ): Promise<void> {
     if (!session) {
       tab = this.lastEditorChat;
@@ -8466,11 +8475,8 @@ Only continue if you trust this code.`,
         target = pick.point;
       }
 
-      // Same rule as Edit: ask only when code on disk will be reverted. A
-      // conversation-only rewind hands the message back to the composer, so
-      // there is nothing unrecoverable to warn about.
       const revertsFiles = anyFilesAfter(points, target);
-      if (revertsFiles) {
+      if (!confirmed && revertsFiles) {
         const ok = await this.confirmInChat(session, {
           title: "Rewind past this message?",
           body: rewindConfirmMessage(target, "all"),
@@ -9932,6 +9938,16 @@ Only continue if you trust this code.`,
     this.postSessionsList();
   }
 
+  private async selectLocalRepoForNew(cwd: string, onCreated?: (id: string) => void): Promise<void> {
+    const hit = this.resolveLocalRepoTarget(cwd);
+    if (!hit || (this.host.canSwitchWorkspaceFolder && !pathsEqual(hit.cwd, this.workspaceRoot()) &&
+      !this.host.setActiveWorkspaceFolder(hit.cwd))) {
+      this.postLocal({ type: "error", text: this.l10n("AFK Pilot: selectRepo failed — This project is no longer available.") });
+      return;
+    }
+    await this.newFocusedSession("local", hit.cwd, onCreated);
+  }
+
   /**
    * Desktop multi-folder: switch the host's active folder for project browsing.
    * Reuses the host's active-folder path; session selection remains a separate
@@ -11246,10 +11262,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
-  private async selectRemoteRepo(clientId: string, cwd: string): Promise<void> {
+  private async selectRemoteRepo(clientId: string, cwd: string, startNew?: { onCreated?: (id: string) => void }): Promise<void> {
     // Same catalog the client was sent (open folders on desktop, full on VS Code).
     const hit = this.localRepoCatalogEntries().find((r) => pathsEqual(r.cwd, cwd));
-    if (!hit || !hit.available) return;
+    if (!hit || !hit.available) {
+      if (startNew) this.sendRemoteClient(clientId, {
+        type: "error", text: this.l10n("AFK Pilot: selectRepo failed — This project is no longer available."),
+      });
+      return;
+    }
+    if (startNew) {
+      this.parkRemoteSession(clientId);
+      this.remoteClients.select(clientId, hit.cwd);
+      this.sendRemoteRepoCatalog(clientId);
+      await this.newRemoteSession(clientId, true, startNew.onCreated);
+      return;
+    }
     if (this.remoteVoice.has(clientId)) void this.handleRemoteVoiceStop(clientId, true);
     this.parkRemoteSession(clientId);
     this.remoteClients.select(clientId, hit.cwd);
@@ -14497,9 +14525,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // calls startSession as its own retry, and a reset would let an entitlement
     // failure (#58) pay a full restart+resend cycle on every prompt. Only a clean
     // turn re-arms it.
-    // A new chat names its agent and model now, before the mode frame below, so
-    // the composer shows them (and that agent's mode names) through the start
-    // instead of the chat that was left. A reopened chat's model is the agent's to report.
+    // A new chat names its expected agent and model before startup.
+    // A reopened chat's model is the agent's to report.
     if (!resumeId) {
       const modelId = opts.modelId || this.providerDefaultForProject(this.sessionCwd(session), session.provider)
         || this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[session.provider]?.currentModelId || undefined;
@@ -16562,6 +16589,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         void this.host.openExternal(httpBaseFromRelayUrl(this.relayUrl()) + (msg.withHint ? "/?remoteHint=1" : ""));
         break;
       case "rewindSession":
+        if (this.refuseMismatchedSessionId(msg.sessionId, session, requester, tab)) break;
         await this.rewindFocusedSession(
           typeof msg.userBubbleIndex === "number" ? msg.userBubbleIndex : undefined,
           msg.text,
@@ -16573,6 +16601,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           session,
           requester,
           tab,
+          msg.confirmed === true && !!msg.sessionId && typeof msg.userBubbleIndex === "number",
         );
         break;
       case "uiConfirmAnswer": {
@@ -16591,7 +16620,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "editLastMessage":
-        await this.editLastMessage(msg.userBubbleIndex, msg.text, msg.totalUserBubbles, session, requester, tab);
+        if (this.refuseMismatchedSessionId(msg.sessionId, session, requester, tab)) break;
+        await this.editLastMessage(msg.userBubbleIndex, msg.text, msg.totalUserBubbles, session, requester, tab,
+          msg.confirmed === true && !!msg.sessionId);
         break;
       case "workflowControl":
         await this.controlWorkflow(msg.action, msg.displayName, session);
@@ -17745,7 +17776,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "selectRepo":
-        if (origin === "remote" && clientId) await this.selectRemoteRepo(clientId, msg.cwd);
+        if (msg.newSession === true) {
+          const onCreated = this.composerDraftReply(msg.draftId, requester);
+          if (origin === "remote" && clientId) await this.selectRemoteRepo(clientId, msg.cwd, { onCreated });
+          else await this.selectLocalRepoForNew(msg.cwd, onCreated);
+        } else if (origin === "remote" && clientId) await this.selectRemoteRepo(clientId, msg.cwd);
         else await this.selectRepo(msg.cwd);
         break;
       case "setRepoArchived":
@@ -24675,6 +24710,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Wire baseline + host-kind UI affordances (gear Move view / Show logs).
       capabilities: {
         ...HOST_CAPABILITIES,
+        rewindConfirmation: true,
+        newSessionInProject: true,
         remoteChatDetailSettings: true,
         railInteractionTelemetry: true,
         ...(this.canCreateRemoteWorktree() ? { remoteWorktreeManagement: true } : {}),
@@ -28552,6 +28589,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.host.appendLine(`[remote] dropped ${m.type} (not allowed from a remote client)`);
         return;
       }
+      if (!allowRemoteNewInProject(m, GrokSidebar.REMOTE_TIER)) {
+        this.sendRemoteClient(clientId, {
+          type: "error", text: this.l10n("AFK Pilot: selectRepo failed — This connection cannot start a new chat."),
+        });
+        return;
+      }
       // Import is a host-wide review of issued IDs, independent of the tab's
       // currently selected project or conversation.
       if (m.type === "openProjectImport" || m.type === "addImportedProjects"
@@ -28576,6 +28619,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           this.sendRemoteClient(clientId, {
             type: "repoSessions", cwd: m.cwd, entries: [], dots: {}, total: 0,
             error: "project-unavailable",
+          });
+        } else if (m.type === "selectRepo" && m.newSession === true) {
+          this.sendRemoteClient(clientId, {
+            type: "error", text: this.l10n("AFK Pilot: selectRepo failed — This project is no longer available."),
           });
         } else if (m.type === "resumeSession") {
           this.sendRemoteClient(clientId, {
@@ -28660,7 +28707,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         } else if (m.type === "setDeepSeekHarness" || (m.type === "setMode" && m.modeId === "autoReview")) {
           await this.onMessage(m, "remote", currentClientId);
         } else if (m.type === "selectRepo") {
-          await this.selectRemoteRepo(currentClientId, m.cwd);
+          if (m.newSession === true) {
+            await this.selectRemoteRepo(currentClientId, m.cwd, { onCreated: this.composerDraftReply(m.draftId, requester) });
+          } else await this.selectRemoteRepo(currentClientId, m.cwd);
         }
       };
       const operation = (serializesRemoteSessionTransition(m.type) || (m.type === "setMode" && m.modeId === "autoReview"))

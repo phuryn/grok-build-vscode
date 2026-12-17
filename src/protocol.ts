@@ -211,6 +211,8 @@ export type HostErrorCode =
 
 /** Host-kind affordances merged into `initialState.capabilities` at post time. */
 export type HostUiCapabilities = {
+  rewindConfirmation?: boolean;
+  newSessionInProject?: boolean;
   museNativeModes?: boolean;
   /** Desk-only fixed Muse installer. Absent/false hides the install button. */
   installMuse?: boolean;
@@ -1569,7 +1571,7 @@ export type WebviewMsg =
   // assuming it lives in the repo the tab happens to be in — pinning is offered
   // on every rail row, including other projects' conversations.
   | { type: "toggleSessionPin"; id: string; cwd?: string; pinned: boolean; requestId?: string }
-  | { type: "selectRepo"; cwd: string }
+  | { type: "selectRepo"; cwd: string; newSession?: true; draftId?: string }
   | { type: "toggleRepoPin"; cwd: string; pinned: boolean }
   | { type: "toggleModelPin"; provider: AcpProvider; modelId: string; pinned: boolean }
   // Where a project sits in the remote client's rail. Both answers are sent:
@@ -1751,10 +1753,10 @@ export type WebviewMsg =
    *  to the composer — rewind DISCARDS the message it targets, so without this
    *  the user silently loses what they wrote. Absent for the QuickPick path,
    *  which has no bubble to read. */
-  | { type: "rewindSession"; userBubbleIndex?: number; text?: string; totalUserBubbles?: number }
+  | { type: "rewindSession"; userBubbleIndex?: number; text?: string; totalUserBubbles?: number; confirmed?: true; sessionId?: string }
   /** Edit-and-resend (#56): rewind past this (latest) user message and hand its
    *  text back to the composer. `text` is the bubble's own cleaned copy text. */
-  | { type: "editLastMessage"; userBubbleIndex: number; text: string; chips?: FileChip[]; totalUserBubbles?: number }
+  | { type: "editLastMessage"; userBubbleIndex: number; text: string; chips?: FileChip[]; totalUserBubbles?: number; confirmed?: true; sessionId?: string }
   /** Reply to `uiConfirmRequest`. Answerable by whichever client was shown the
    *  dialog, remote included, since 2026-09-01: the confirm moved in-chat in
    *  2.0.0, so `host-local` here did not buy a more careful check — it meant a

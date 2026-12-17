@@ -6,6 +6,7 @@ import {
   REMOTE_REQUIRES_BOUND_SESSION,
   remoteRequiresBoundSession,
   allowFromRemote,
+  allowRemoteNewInProject,
   allowRemoteRepoTarget,
   allowRemoteWorktreeAction,
   bracketRemoteSnapshot,
@@ -38,6 +39,12 @@ const { countHistoryReplayCounters } = require("../media/webview-helpers.js") as
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
+  it("requires the New access level for a project selection carrying the New intent", () => {
+    const cwd = "/work/other";
+    expect(allowRemoteNewInProject({ type: "selectRepo", cwd }, "read-only")).toBe(true);
+    expect(allowRemoteNewInProject({ type: "selectRepo", cwd, newSession: true }, "read-only")).toBe(false);
+    expect(allowRemoteNewInProject({ type: "selectRepo", cwd, newSession: true }, "propose")).toBe(true);
+  });
   it("mirrors steering state only within the authorized session scope", () => {
     const message: HostMsg = {
       type: "steeringState", sessionId: "s", provider: "grok", supported: true, ownsQueue: false, acceptsContent: true,

@@ -224,6 +224,9 @@ describe("first-chat setup", () => {
     dispatch(h.window, { type: "session", sessionId: "next", provider: "grok", models: [] });
     dispatch(h.window, { type: "setBusy", value: false });
     expect(card(h)).toBeTruthy();
+    expect(h.doc.querySelector<HTMLButtonElement>("#send-btn")!.disabled).toBe(true);
+    dispatch(h.window, { type: "sessionName", sessionId: "next", name: "New session", cwd: "/work/repo" });
+    dispatch(h.window, { type: "sessions", activeId: "next", entries: [{ id: "next", cwd: "/work/repo", displayName: "New session" }], dots: {} });
     attempt();
     expect(activity(h)).toEqual(["shown", "send_held", "shown", "send_held"]);
     radio(h, "knowledge").click();

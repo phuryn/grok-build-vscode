@@ -1695,7 +1695,10 @@
     return l10n("{0} — Pick mode", meta.label);
   }
 
+  let newComposerHold = null;
+
   function updateModeBtn(modeId) {
+    if (newComposerHold) return;
     modeBtn.hidden = offeredModeIds().length === 0;
     renderDeepSeekHarness();
     const meta = modeMeta(modeId);
@@ -3290,6 +3293,9 @@
       if (opts.requestId !== undefined) overlay.dataset.confirmReqId = String(opts.requestId);
       const panel = document.createElement("div");
       panel.className = "confirm-panel";
+      panel.setAttribute("role", "alertdialog");
+      panel.setAttribute("aria-modal", "true");
+      panel.setAttribute("aria-label", opts.title);
       const title = document.createElement("div");
       title.className = "confirm-title";
       title.textContent = opts.title;
@@ -5186,14 +5192,15 @@
         if (!continues) { previewModel(m); return; }
         // Another agent opens a new chat, so it asks first rather than labelling
         // every row. The current agent stays in the composer until that chat binds.
+        const from = state.activeSessionId;
         closePopovers();
         uiConfirm({
           // A row standing in for a list still loading ("Codex default") is the agent itself.
           title: l10n("Continue with {0}?", m.modelId ? label : providerDisplayName(modelProvider)),
-          body: l10n("{0} picks up this conversation in a new chat. This one stays in your history.", providerDisplayName(modelProvider)),
+          body: l10n("{0} picks up this conversation in a new chat. This chat becomes read-only.", providerDisplayName(modelProvider)),
           confirmLabel: l10n("Continue"),
         }).then((ok) => {
-          if (!ok || modelSelectionLocked()) return;
+          if (!ok || state.activeSessionId !== from || modelSelectionLocked()) return;
           beginContinuationCarry();
           vscode.postMessage({ type: "setModel", modelId: m.modelId, provider: modelProvider });
         });
@@ -5971,6 +5978,7 @@
   }
 
   function modelSelectionLocked() {
+    if (newComposerHold) return true;
     if (state.activeProvider === "grok" && (state.busy || state.contextWindowSelection?.changing)) return true;
     return state.busy || !currentModel() || (state.providersKnown
       && !state.providers.some((p) => p.connected && !p.needsLogin));
@@ -6025,6 +6033,7 @@
   }
 
   function syncModelChip() {
+    if (newComposerHold) return;
     const unavailable = state.providersKnown && !state.providers.some((p) => p.connected && !p.needsLogin);
     const current = currentModel();
     const name = unavailable ? "Models unavailable" : current
@@ -7501,7 +7510,7 @@
    *  resize, which is usually the on-screen keyboard opening underneath a
    *  picker the user is working in. */
   function closeRailMenuOnly() {
-    if (railMenuEl?.dataset.anchorId === "new-session" || railMenuEl?.classList.contains("rail-menu-project-import")) {
+    if (railMenuEl?.matches(".rail-menu-project-picker, .rail-menu-project-import")) {
       railMenuAnchorEl?.setAttribute("aria-expanded", "false");
     }
     railMenuAnchorEl = null;
@@ -7518,21 +7527,23 @@
    *  picker so they never disagree about zoom/viewport edges). */
   function placeRailPopover(el, anchor, at) {
     const z = chatZoomFactor();
-    const newSession = el.dataset.anchorId === "new-session";
-    const vh = unzoomClientPx(newSession ? (window.visualViewport?.height || window.innerHeight) : window.innerHeight, z);
+    const projectPicker = el.classList.contains("rail-menu-project-picker");
+    const above = el.dataset.anchorId === "new-project";
+    const vh = unzoomClientPx(projectPicker ? (window.visualViewport?.height || window.innerHeight) : window.innerHeight, z);
     const vw = unzoomClientPx(window.innerWidth, z);
     // CSS is max-width: min(280px, 100vw - 16px). An inline max-width
     // overrides that, so the zoom-corrected calc must keep the 280px ceiling
     // and never let the 160px floor exceed the viewport (below 176px).
     const viewportCap = Math.max(0, vw - 16);
     const rect = anchor.getBoundingClientRect();
-    const maxW = newSession
+    const maxW = projectPicker
       ? Math.min(viewportCap, Math.max(260, unzoomClientPx(rect.width, z)))
       : Math.min(280, Math.max(Math.min(160, viewportCap), viewportCap));
     el.style.maxWidth = `${Math.round(maxW)}px`;
-    if (newSession) {
+    if (projectPicker) {
       el.style.width = el.style.maxWidth;
-      el.style.maxHeight = `${Math.max(0, Math.floor(vh - unzoomClientPx(rect.bottom, z) - 12))}px`;
+      const room = above ? unzoomClientPx(rect.top, z) : vh - unzoomClientPx(rect.bottom, z);
+      el.style.maxHeight = `${Math.max(0, Math.floor(room - 12))}px`;
     }
     // CSS also declares min-width: 190px, and a CSS minimum BEATS an inline
     // maximum — on a tiny zoomed viewport the menu would still overflow. Drop
@@ -7549,8 +7560,8 @@
     const anchorBottom = at ? anchorTop : unzoomClientPx(rect.bottom, z);
     const anchorRight = at ? unzoomClientPx(at.x, z) + menuW : unzoomClientPx(rect.right, z);
     let top = anchorBottom + gap;
-    if (!newSession && top + menuH > vh - 8) top = Math.max(8, anchorTop - menuH - gap);
-    let left = newSession ? unzoomClientPx(rect.left, z) : anchorRight - menuW;
+    if (above || (!projectPicker && top + menuH > vh - 8)) top = Math.max(8, anchorTop - menuH - gap);
+    let left = projectPicker ? unzoomClientPx(rect.left, z) : anchorRight - menuW;
     left = Math.max(8, Math.min(left, vw - menuW - 8));
     el.style.top = `${Math.round(top)}px`;
     el.style.left = `${Math.round(left)}px`;
@@ -7717,7 +7728,8 @@
     menu.className = "rail-menu";
     menu.dataset.anchorId = key || anchor.dataset.railMenuId;
     menu.setAttribute("role", "menu");
-    const pickingProject = key === "new-session";
+    const pickingProject = key === "new-session" || key === "new-project";
+    if (pickingProject) menu.classList.add("rail-menu-project-picker");
     const pickingImport = key === "add-project-wide" || key === "add-project-heading";
     const choices = pickingProject ? document.createElement("div") : menu;
     for (const item of items) {
@@ -7815,7 +7827,7 @@
 
   function addNewSessionFilter(menu, choices, anchor) {
     menu.setAttribute("role", "dialog");
-    menu.setAttribute("aria-label", l10n("New session"));
+    menu.setAttribute("aria-label", menu.dataset.anchorId === "new-project" ? l10n("Switch project") : l10n("New session"));
     anchor.setAttribute("aria-expanded", "true");
     choices.className = "rail-project-choices";
     const rows = [...choices.children];
@@ -7922,7 +7934,7 @@
      here removes a picker except the one case that must: the anchor is gone, a
      rebuild took the row away, and there is nothing left to point at. */
   function repositionNewSessionPicker() {
-    if (railMenuEl?.dataset.anchorId !== "new-session" || !railMenuAnchorEl?.isConnected) return false;
+    if (!railMenuEl?.classList.contains("rail-menu-project-picker") || !railMenuAnchorEl?.isConnected) return false;
     placeRailPopover(railMenuEl, railMenuAnchorEl);
     return true;
   }
@@ -8274,6 +8286,7 @@
     if (!railIdentitySatisfies(sessionId)) return;
     state.railIdentityUnknown = false;
     state.railExpectedIdentity = null;
+    updateSendButton();
     // Repaint. Each row's ⋯ menu is a closure that captured the gate value when
     // the row was BUILT, and the transition's own completion already
     // re-rendered before this ran — so without this the actions stay hidden
@@ -8300,6 +8313,7 @@
     if (!e) return true;
     if (!sessionId) return false;
     if (e.kind === "resume") return sessionId === e.sessionId;
+    if (e.waitingForLegacyNew || sessionId === e.ignoredSessionId) return false;
     // New: must be an id we had never seen when the request went out. A
     // superseded resume names a conversation that already existed, so it can no
     // longer masquerade as the one being created.
@@ -8518,8 +8532,12 @@
    *  rather than snapping back after ten seconds of a slow load. */
   function noteSessionOpening(msg) {
     const t = state.railTransition;
+    const expected = state.railExpectedIdentity;
+    if (msg?.failed && expected?.kind === "resume" && msg.sessionId === expected.sessionId) {
+      abortRailTransition(true);
+      return;
+    }
     if (!t || t.kind !== "resume" || !msg || t.sessionId !== msg.sessionId) return;
-    if (msg.failed) { abortRailTransition(); return; }
     clearRailTransitionTimer();
     const token = t.token;
     railTransitionTimer = setTimeout(() => {
@@ -8774,13 +8792,14 @@
     // while we still do not know what the host is on. Only an identity frame
     // clears this. Fail closed.
     state.railIdentityUnknown = true;
-    updateSendButton();
     // Newest request wins: a superseded one may still land, but it no longer
     // answers the question we are asking.
     state.railExpectedIdentity = fields.kind === "resume"
       ? { kind: "resume", sessionId: fields.sessionId }
       : {
         kind: "new",
+        waitingForLegacyNew: IS_REMOTE && fields.phase === "switching-repo",
+        ignoredSessionId: null,
         previousSessionId: fields.previousSessionId || null,
         // A new conversation has no id until the host mints one, so the only
         // honest correlation is "an id that did not exist when we asked".
@@ -8789,10 +8808,19 @@
         // as confirmation of a conversation the host had not created yet.
         knownIds: railKnownSessionIds(),
       };
+    if (fields.kind === "new" && (IS_REMOTE || IS_DESKTOP_CLIENT)) {
+      newComposerHold = { identity: state.railExpectedIdentity, candidateId: null, targeted: false };
+    } else releaseNewComposerHold();
+    updateSendButton();
     if (fields.kind === "new") {
       const draftId = newRemoteTabToken();
+      const text = fields.carryDraft ? input.value : "";
       pendingComposerDrafts.add(draftId);
       switchComposerDraft(draftId);
+      if (text) {
+        input.value = text;
+        renderInputHighlight();
+      }
       composerExpectedSessionId = null;
     } else {
       composerExpectedSessionId = fields.sessionId;
@@ -8816,7 +8844,7 @@
         const timedOut = state.railTransition;
         abortRailTransition();
         if (timedOut.kind === "resume") browserChat?.resumeTimedOut?.(timedOut.sessionId);
-      }
+      } else releaseNewComposerHold();
     }, ms);
     renderRail();
   }
@@ -8831,13 +8859,15 @@
     });
   }
 
-  function startRailNewTransition(repoCwd, phase, previousSessionId) {
+  function startRailNewTransition(repoCwd, phase, previousSessionId, carryDraft = false, projectSelect = false) {
     startRailTransition({
       kind: "new",
       repoCwd,
       previousSessionId: previousSessionId || null,
       resolvedSessionId: null,
       phase: phase || "creating",
+      carryDraft,
+      projectSelect,
     });
   }
 
@@ -8846,8 +8876,14 @@
    * host-owned and may still be the previous conversation, which is exactly
    * the state we want to fall back to when a click never confirms.
    */
-  function abortRailTransition() {
-    if (!state.railTransition) return;
+  function abortRailTransition(cancelled = false) {
+    const expected = state.railExpectedIdentity;
+    if (cancelled && expected) expected.cancelled = true;
+    releaseNewComposerHold();
+    if (!state.railTransition) {
+      if (cancelled && expected) updateSendButton();
+      return;
+    }
     composerLoadDraft = null;
     clearRailTransitionTimer();
     state.railTransition = null;
@@ -8872,7 +8908,7 @@
 
   function completeRailTransition(token) {
     if (!state.railTransition || state.railTransition.token !== token) return;
-    clearRailTransitionTimer();
+    if (!newComposerHold) clearRailTransitionTimer();
     state.railTransition = null;
     updateSendButton();
     // Identity is confirmed. The veil continues only while the host is still
@@ -8880,6 +8916,43 @@
     // "Loading conversation" up forever.
     if (!state.replaying) setConversationLoading(false);
     renderRail();
+  }
+
+  // The legacy bridge emits this as it forwards the second leg. Its first leg
+  // may have opened a real conversation whose final idle frame is still coming.
+  window.__grokLegacyRailNew = (activeId) => {
+    const expected = state.railExpectedIdentity;
+    if (!expected?.waitingForLegacyNew) return;
+    expected.waitingForLegacyNew = false;
+    expected.ignoredSessionId = activeId || newComposerHold?.candidateId;
+    if (newComposerHold) {
+      newComposerHold.candidateId = null;
+      newComposerHold.targeted = false;
+    }
+  };
+
+  function releaseNewComposerHold() {
+    if (!newComposerHold) return;
+    newComposerHold = null;
+    if (!state.railTransition) clearRailTransitionTimer();
+    syncProviderVoice();
+    updateModeBtn(state.currentModeId);
+    refreshModelControls();
+  }
+
+  function settleNewComposerHold() {
+    const hold = newComposerHold;
+    const identity = hold?.identity;
+    if (!identity || identity.waitingForLegacyNew) return;
+    // An idle frame can release the paint hold without confirming where Send belongs.
+    if (hold.targeted || !identity.ignoredSessionId ||
+        (hold.candidateId && hold.candidateId !== identity.previousSessionId &&
+          hold.candidateId !== identity.ignoredSessionId)) releaseNewComposerHold();
+  }
+
+  function composerWaitingForConversation() {
+    const expected = state.railExpectedIdentity;
+    return !!state.railTransition || !!expected && !expected.cancelled;
   }
 
   /** True when the selected-repo catalog (or a known preview) already lists id. */
@@ -8908,7 +8981,8 @@
     // left, and it lives in the project we asked to create in. Multi-tab:
     // another tab's sessionName for a different id must not bind ours.
     if (msg.sessionId === t.previousSessionId) return;
-    const msgCwd = msg.cwd || "";
+    if (t.projectSelect && msg.hasHistory === true) return;
+    const msgCwd = msg.repoCwd || msg.cwd || "";
     if (msgCwd && t.repoCwd && !sameCwd(msgCwd, t.repoCwd)) return;
     t.resolvedSessionId = msg.sessionId;
     // Keep the synthetic row until the catalog actually contains this id so a
@@ -8935,6 +9009,7 @@
     }
     // kind === "new"
     if (!activeId || activeId === t.previousSessionId) return;
+    if (t.projectSelect && activeId !== t.resolvedSessionId) return;
     if (!t.resolvedSessionId) t.resolvedSessionId = activeId;
     const list = Array.isArray(entries) ? entries : [];
     const present = list.some((e) => e && e.id === t.resolvedSessionId)
@@ -9546,7 +9621,7 @@
     const anchor = railPopoverAnchorFor(openMenuKey);
     if (anchor) {
       railMenuAnchorEl = anchor;
-      if (openMenuKey === "new-session" || railMenuEl?.classList.contains("rail-menu-project-import")) {
+      if (railMenuEl?.matches(".rail-menu-project-picker, .rail-menu-project-import")) {
         anchor.setAttribute("aria-expanded", "true");
       }
       // Re-place it. Keeping the menu open but leaving it at the old fixed
@@ -9673,11 +9748,16 @@
       button.appendChild(document.createTextNode(l10n("New session")));
       if (anchor) anchor.before(button);
       else root.prepend(button);
-      button.onclick = () => openNewSessionPicker(button);
+      button.onclick = () => {
+        const project = openConversationProject();
+        if (project) startRailSessionInProject(project, true);
+        else openNewSessionPicker(button);
+      };
     }
     const shortcut = state.repos.length === 1 && state.repos[0].available;
-    const hasMenu = !shortcut && (state.repos.some((repo) => repo.available) || canAddProjectFolder());
-    button.disabled = !shortcut && !hasMenu;
+    const currentProject = openConversationProject();
+    const hasMenu = !shortcut && !currentProject && (state.repos.some((repo) => repo.available) || canAddProjectFolder());
+    button.disabled = !shortcut && !currentProject && !hasMenu;
     if (hasMenu) {
       button.setAttribute("aria-haspopup", "dialog");
       button.setAttribute("aria-expanded", String(railMenuEl?.dataset.anchorId === "new-session"));
@@ -9686,6 +9766,51 @@
       button.removeAttribute("aria-haspopup");
       button.removeAttribute("aria-expanded");
     }
+  }
+
+  function openConversationProject() {
+    if (!state.hostCaps?.newSessionInProject || !state.activeSessionId || state.railIdentityUnknown) return;
+    const named = state.sessionName?.sessionId === state.activeSessionId ? state.sessionName : null;
+    const cwd = named?.repoCwd || named?.cwd || railConfirmedTarget()?.repoCwd;
+    return state.repos.find(repo => repo.available && sameCwd(repo.cwd, cwd));
+  }
+
+  function renderNewProjectSwitcher() {
+    let button = $("new-project-btn");
+    const named = state.sessionName;
+    const repo = state.hostCaps?.newSessionInProject && (IS_REMOTE || IS_DESKTOP_CLIENT) && railAvailable() &&
+      !editorChat && !state.busy && !state.railTransition && !identityRestoring() &&
+      named?.sessionId && named.sessionId === state.activeSessionId && !named.hasHistory &&
+      visibleUserBubbleCount() === 0 && openConversationProject();
+    if (!repo) {
+      if (button) button.hidden = true;
+      if (railMenuEl?.dataset.anchorId === "new-project") closeRailMenu();
+      return;
+    }
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.id = "new-project-btn";
+      button.className = "toolbar-btn";
+      button.dataset.railMenuKey = "new-project";
+      button.setAttribute("aria-haspopup", "dialog");
+      button.setAttribute("aria-expanded", "false");
+      input.closest(".composer-input-wrap").before(button);
+    }
+    const label = repo.label || cwdLeaf(repo.cwd);
+    const choices = railRepos().filter(other => other.available && !sameCwd(other.cwd, repo.cwd));
+    button.hidden = false;
+    button.disabled = choices.length === 0;
+    button.title = label;
+    button.setAttribute("aria-label", choices.length ? l10n("Switch project from {0}", label) : label);
+    button.innerHTML = `${ICON.folder}<span class="model-chip-name"></span>${choices.length ? ICON.chevronDown : ""}`;
+    button.querySelector(".model-chip-name").textContent = label;
+    button.onclick = () => openRailMenu(button, choices.map(other => ({
+      repo: other,
+      label: other.label || cwdLeaf(other.cwd),
+      icon: repoMarkHTML(other),
+      onSelect: () => { if (!state.busy) startRailSessionInProject(other, false, true); },
+    })), "new-project");
   }
 
   function openNewSessionPicker(anchor) {
@@ -10215,7 +10340,7 @@
     };
   }
 
-  function beginNewSession() {
+  function beginNewSession(carryDraft = false) {
     // Empty open set: New would reset the welcome to Starting and then the
     // host would refuse to spawn. Leave the empty-state card up.
     if (state.onboardingMode === "no-project") return;
@@ -10232,7 +10357,7 @@
     // Veil before the host-style reset so the click can unhide the welcome.
     // resetForNewSession marks the old nodes pending-clear, and a pending-clear
     // transcript must not grow an empty-state panel on top of it.
-    startRailNewTransition(repoCwd, "creating", previousSessionId);
+    startRailNewTransition(repoCwd, "creating", previousSessionId, carryDraft === true);
     resetForNewSession();
     postNewSession();
   }
@@ -11320,7 +11445,7 @@
     desktopRailResume = undefined;
     const alreadyOpening = state.railTransition?.kind === "resume" && state.railTransition.sessionId === s.id;
     if (msg.editor) {
-      if (alreadyOpening) abortRailTransition();
+      if (state.railExpectedIdentity?.kind === "resume" && state.railExpectedIdentity.sessionId === s.id) abortRailTransition(true);
     } else if (!alreadyOpening && railConfirmedTarget()?.id !== s.id) {
       prepareRailSessionResume(s, repo);
     }
@@ -11359,13 +11484,20 @@
     } else window.__grokCloseCompactProjects?.();
   }
 
-  function startRailSessionInProject(repo, closeDrawer = false) {
+  function startRailSessionInProject(repo, closeDrawer = false, carryDraft = false) {
     const current = state.repos.find((entry) => sameCwd(entry.cwd, repo.cwd));
-    if (!current?.available) return;
+    if (!current?.available || (carryDraft && state.railIdentityUnknown)) return;
     reportRailInteraction("new");
     if (closeDrawer) closeProjectsDrawer();
     if (sameCwd(current.cwd, state.selectedRepoCwd)) {
-      beginNewSession();
+      beginNewSession(carryDraft);
+      return;
+    }
+    if (state.hostCaps?.newSessionInProject) {
+      window.__grokRailNewIntent = null;
+      startRailNewTransition(current.cwd, "creating", state.activeSessionId, carryDraft, true);
+      renderNewProjectSwitcher();
+      selectRailRepo(current, { newSession: true, draftId: composerSessionId });
       return;
     }
     // Both New controls use the existing selectRepo → newSession handshake.
@@ -11374,7 +11506,7 @@
     selectRailRepo(current);
   }
 
-  function selectRailRepo(repo) {
+  function selectRailRepo(repo, intent) {
     state.repoSwitchPending = true;
     syncRecentRailSearch(true);
     if (recentRailSearch) renderRail();
@@ -11394,7 +11526,7 @@
     }
     renderRepoChip();
     forgetRememberedSessionByChoice();
-    vscode.postMessage({ type: "selectRepo", cwd: repo.cwd });
+    vscode.postMessage({ type: "selectRepo", cwd: repo.cwd, ...intent });
   }
 
   // ---------- messages ----------
@@ -14633,6 +14765,52 @@
       actions.insertBefore(btn, actions.querySelector(".msg-timestamp"));
     }
     btn.dataset.messageId = messageId;
+  }
+
+  function confirmMessageAction(bubble, message, question) {
+    const sessionId = state.activeSessionId;
+    if (state.railTransition || identityRestoring()) return;
+    if (document.querySelector(".confirm-overlay")) return;
+    uiConfirm(question).then(ok => {
+      if (!ok || sessionId !== state.activeSessionId || !bubble?.isConnected || isPendingClearNode(bubble) ||
+        state.railTransition || state.sessionSuperseded || identityRestoring()) return;
+      if (message.confirmed && (state.busy || visibleUserBubbleCount() !== message.totalUserBubbles)) return;
+      vscode.postMessage(message);
+    });
+  }
+
+  function requestMessageRewind(bubble, message) {
+    if (!state.hostCaps?.rewindConfirmation || !state.activeSessionId) {
+      vscode.postMessage(message);
+      return;
+    }
+    if (state.busy) return;
+    const edit = message.type === "editLastMessage";
+    confirmMessageAction(bubble, { ...message, confirmed: true, sessionId: state.activeSessionId }, {
+      title: edit ? l10n("Remove the reply and edit this message?") : l10n("Remove this message and everything after it?"),
+      body: l10n("The prompt returns to the composer. Grok will undo any file changes it made after that point."),
+      confirmLabel: edit ? l10n("Edit") : l10n("Rewind"),
+      danger: true,
+    });
+  }
+
+  function requestReplyFork(bubble, messageId) {
+    const edit = bubble?.classList.contains("user");
+    const first = messageId === "afk:first-prompt";
+    const agy = state.activeProvider === "agy";
+    const codex = state.activeProvider === "codex";
+    const body = first ? l10n("An empty chat opens with this prompt in the composer. The current chat stays as it is.")
+      : agy ? l10n("The current chat stays as it is. The new chat carries earlier turns as text. Images and non-command tool output stay here.")
+      : codex ? l10n("The current chat stays in history and its running agent stops.")
+      : l10n("The current chat stays as it is.");
+    confirmMessageAction(bubble, {
+      type: "forkAtReply", sessionId: state.activeSessionId, messageId,
+      ...(edit ? { draft: bubble._copyText || "" } : {}),
+    }, {
+      title: edit ? l10n("Edit in a new chat?") : l10n("Open a new chat from this reply?"),
+      body,
+      confirmLabel: l10n("Open new chat"),
+    });
   }
 
   function stripForkActions(frames, before = frames.length) {
@@ -19836,7 +20014,7 @@ ${fullText}`
   }
 
   function syncProviderVoice() {
-    input.placeholder = COMPOSER_PLACEHOLDER[composerAgent()] || COMPOSER_PLACEHOLDER_UNNAMED;
+    if (!newComposerHold) input.placeholder = COMPOSER_PLACEHOLDER[composerAgent()] || COMPOSER_PLACEHOLDER_UNNAMED;
     if (!state.grokkingEl) return;
     const label = state.grokkingEl.querySelector(".grokking-label");
     if (label) label.textContent = activityVerb();
@@ -22330,6 +22508,13 @@ ${fullText}`
         newBtn.disabled = true;
         newBtn.title = l10n("Add a project folder first");
       }
+    } else if (composerWaitingForConversation() &&
+        (!state.busy || state.busyLocked || composerHasSendIntent(input.value, state.chips))) {
+      sendBtn.innerHTML = ICON.spinner;
+      sendBtn.title = l10n("Opening the conversation…");
+      canStopWithDraft = state.busy && !state.busyLocked;
+      initializing = true;
+      sendBtn.disabled = true;
     } else if (state.startupStatus) {
       sendBtn.innerHTML = ICON.spinner;
       const name = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek" }[state.startupStatus.provider] || "Grok";
@@ -22346,11 +22531,6 @@ ${fullText}`
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = "Attaching pasted text…";
       canStopWithDraft = state.busy && !state.busyLocked;
-      initializing = true;
-      sendBtn.disabled = true;
-    } else if (!state.busy && state.railTransition?.kind === "resume") {
-      sendBtn.innerHTML = ICON.spinner;
-      sendBtn.title = l10n("Opening the conversation…");
       initializing = true;
       sendBtn.disabled = true;
     } else if (!state.busy) {
@@ -22662,6 +22842,10 @@ ${fullText}`
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
     if (remoteQueueStarting()) return;
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
+    if (composerWaitingForConversation()) {
+      if (!composerHasSendIntent(input.value, state.chips)) stopRunningTurn();
+      return;
+    }
     // A model or effort the picker is still SHOWING belongs to this send. The
     // document's own click listener flushes on the way out, but it sits on the
     // bubble phase -- this button's handler runs first, so without this line
@@ -22708,7 +22892,7 @@ ${fullText}`
   }
 
   function submitMessage(text, dictated = false) {
-    if (state.railTransition?.kind === "resume") return;
+    if (composerWaitingForConversation()) return;
     // A chip can have been pasted before switching provider. Refuse while the
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
@@ -22755,6 +22939,7 @@ ${fullText}`
   function sendComposerText(text, visibleChips, requestedChips) {
     agentErrorHandBack = null;
     state.busy = true;
+    renderNewProjectSwitcher();
     updateSendButton();
     state.activeAgentEl = null;
     state.activeAgentRaw = "";
@@ -22926,7 +23111,7 @@ ${fullText}`
 
   if (IS_REMOTE) {
     window.__grokSendWaitingMessage = (text, newConversation, chipIds) => {
-      if (composerClosed() || state.railTransition || continuationCarry ||
+      if (composerClosed() || composerWaitingForConversation() || continuationCarry ||
           (newConversation && !transcriptHasNoTurns(true))) return false;
       // A host before per-entry queues (queueSendChips) joins follow-ups into
       // one entry and drops queued attachments: hand those back instead.
@@ -23652,10 +23837,9 @@ ${fullText}`
   }
 
   function queueTargetReady() {
-    // The separate rail identity check can outlive a refused switch or a reused empty chat.
-    return !IS_REMOTE || (!state.railTransition && state.cloudHostUpdate?.state !== "updating" &&
+    return !composerWaitingForConversation() && (!IS_REMOTE || (state.cloudHostUpdate?.state !== "updating" &&
       !remoteQueueStarting() &&
-      (!state.hostCaps?.queueSubmit || !!state.activeSessionId));
+      (!state.hostCaps?.queueSubmit || !!state.activeSessionId)));
   }
 
   function queueOutgoing(text, chips) {
@@ -24965,7 +25149,7 @@ ${fullText}`
         break;
       case "initialState":
         state.useCtrlEnter = msg.useCtrlEnter;
-        state.effort = msg.effort || "";
+        if (!(IS_REMOTE && identityRestoring())) state.effort = msg.effort || "";
         // Existing initialState is the acknowledgement, including refusal or
         // cancelled restart. Do not replay session: it clears context details.
         if (currentModel() && effortLevelsForModel().includes(state.effort)) {
@@ -25106,7 +25290,12 @@ ${fullText}`
         cloudUpdateConnection = msg.link.connection;
         renderStartupStatus();
         if (msg.link.reachable) onRemoteHostReachable(msg.link);
-        else noteRemoteFileDisconnect();
+        else {
+          if (newComposerHold || state.railTransition?.kind === "new") {
+            abortRailTransition(true);
+          }
+          noteRemoteFileDisconnect();
+        }
         if (chatSetupOffer) renderWelcomeTip();
         break;
       case "moveViewHint":
@@ -25650,7 +25839,11 @@ ${fullText}`
         break;
       }
       case "composerDraftSession":
+        if (msg.draftId === composerSessionId && state.railExpectedIdentity?.kind === "new") {
+          state.railExpectedIdentity.knownIds.delete(msg.sessionId);
+        }
         if (!editorChat) bindComposerDraft(msg.draftId, msg.sessionId);
+        if (msg.sessionId === state.activeSessionId) noteHostIdentityKnown(msg.sessionId);
         break;
       case "restoreComposer": {
         const returningWaitingSend = IS_REMOTE && msg.waitingSend;
@@ -25837,6 +26030,7 @@ ${fullText}`
         break;
       }
       case "session": {
+        if (newComposerHold) newComposerHold.candidateId = msg.sessionId;
         chatSetupSessionId = msg.sessionId;
         // The question was about the conversation that was on screen.
         if (projectPromptFor && projectPromptFor.sessionId && msg.sessionId !== projectPromptFor.sessionId) removeProjectPrompt();
@@ -25907,10 +26101,9 @@ ${fullText}`
         break;
       }
       case "sessionTarget": {
-        // A new chat names its agent and model before the agent is up, so the
-        // footer shows the chat being opened, held, rather than the one left.
-        // The mode frame that follows then reads under this agent's names, and
-        // `session` replaces all of it with what the agent actually reports.
+        if (newComposerHold && !newComposerHold.identity.waitingForLegacyNew) newComposerHold.targeted = true;
+        // Seed the incoming agent and model ahead of its catalog. During New
+        // the composer paints them once startup settles.
         const provider = shownProvider(msg.provider);
         if (typeof msg.modelId === "string" && msg.modelId) {
           state.currentModelId = msg.modelId;
@@ -25937,6 +26130,9 @@ ${fullText}`
         if (goalSessionId && msg.sessionId === goalSessionId) renderSessionGoal(msg.goal);
         break;
       case "sessionName": {
+        if (newComposerHold && msg.hasHistory === true && !newComposerHold.targeted) {
+          newComposerHold.identity.ignoredSessionId = msg.sessionId;
+        }
         const prev = state.sessionName;
         const next = {
           sessionId: msg.sessionId,
@@ -26095,7 +26291,8 @@ ${fullText}`
           : (msg.text || "");
         const t = composed.trim();
         // Keep the words editable under the same startup and context locks as Enter.
-        if (t && (remoteQueueStarting() || (!state.busy && state.contextWindowSelection?.changing))) {
+        if (t && (composerWaitingForConversation() || remoteQueueStarting() ||
+            (!state.busy && state.contextWindowSelection?.changing))) {
           input.value = composed;
           input.setSelectionRange(composed.length, composed.length);
           state.voiceLive = false;
@@ -27136,6 +27333,7 @@ ${fullText}`
         // CLI work.
         if (!msg.value) { state.startupStatus = null; renderStartupStatus(); syncProviderVoice(); }
         state.busy = !!msg.value;
+        if (!state.busy) settleNewComposerHold();
         if (!contextPopover.hidden) renderContextPopover();
         state.busyLocked = !!msg.locked;
         if (state.busyLocked || !state.busy) {
@@ -27179,6 +27377,10 @@ ${fullText}`
         addSessionContextBanner();
         break;
       case "clearMessages":
+        if (newComposerHold) {
+          newComposerHold.targeted = false;
+          newComposerHold.candidateId = null;
+        }
         cancelPendingStarPrompt();
         state.commands = state.commands.filter(cmd => !cmd?._meta?.["afk/compact"] && !cmd?._meta?.["muse/skill"]);
         recalledPrompt = null;
@@ -27229,12 +27431,14 @@ ${fullText}`
         break;
       case "error":
         {
-          const transition = state.railTransition;
+          const expected = state.railExpectedIdentity;
+          const transition = state.railTransition || (expected?.cancelled ? null : expected);
           const restoringId = window.__grokRestoringSessionId?.();
-          const openingId = transition?.kind === "new" ? transition.resolvedSessionId
+          const openingId = transition?.kind === "new" ? transition.resolvedSessionId || newComposerHold?.candidateId
             : transition?.sessionId || restoringId;
           const failedId = msg.sessionId || msg.resumeFailed?.id;
-          if (failedId && (transition || restoringId) && failedId !== openingId) break;
+          if (failedId && (transition || restoringId || newComposerHold) &&
+            (failedId !== (openingId || newComposerHold?.candidateId) || failedId === (expected || newComposerHold?.identity)?.ignoredSessionId)) break;
         }
         if (IS_REMOTE && recoverWorktreeRelayError(msg)) break;
         if (IS_REMOTE) recoverRemoteSendError(msg);
@@ -27276,7 +27480,7 @@ ${fullText}`
               && state.railTransition.kind === "resume"
               && state.railTransition.sessionId === supersededId;
             const transitioningElsewhere = !!state.railTransition && !resumeToThis;
-            if (resumeToThis) abortRailTransition();
+            if (resumeToThis) abortRailTransition(true);
             if (!transitioningElsewhere) {
               // Deliberately no transcript error. The card IS the message, and
               // adding one printed the same sentence twice — once calmly where
@@ -27290,7 +27494,7 @@ ${fullText}`
           }
         }
         // An unscoped error can still be the current open's only refusal.
-        if (state.railTransition) abortRailTransition();
+        abortRailTransition(true);
         endContinuationCarry();
         if (!msg.submissionId && state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {
           state.queuedSubmissionPending = false;
@@ -27696,6 +27900,9 @@ ${fullText}`
         break;
     }
     if (SETTINGS_LIVE_MSGS.has(msg.type)) refreshSettingsOverlay();
+    if (["initialState", "sessionName", "setBusy", "sessions", "repos", "userMessage", "clearMessages", "hostLink", "error"].includes(msg.type)) {
+      renderNewProjectSwitcher();
+    }
     if (providerConfigPanel && ["initialState", "session", "sessionName", "setBusy", "agentStart", "agentEnd"].includes(msg.type)) {
       providerConfigPanel.refreshFileNotice();
     }
@@ -28712,7 +28919,7 @@ ${fullText}`
       if (!Number.isInteger(idx) || idx < 0) return;
       // Send the text too: rewind discards this message, so the host hands it
       // back to the composer exactly like Edit does (#56).
-      vscode.postMessage({
+      requestMessageRewind(msgEl, {
         type: "rewindSession",
         userBubbleIndex: idx,
         text: (msgEl && msgEl._copyText) || "",
@@ -28726,10 +28933,7 @@ ${fullText}`
       e.stopPropagation();
       const bubble = forkBtn.closest(".msg");
       if (!turnForkAvailable() || state.sessionSuperseded || state.replaying || isPendingClearNode(bubble)) return;
-      vscode.postMessage({
-        type: "forkAtReply", sessionId: state.activeSessionId, messageId: forkBtn.dataset.messageId,
-        ...(bubble?.classList.contains("user") ? { draft: bubble._copyText || "" } : {}),
-      });
+      requestReplyFork(bubble, forkBtn.dataset.messageId);
       return;
     }
     const msgEditBtn = e.target.closest(".msg-edit-btn");
@@ -28758,7 +28962,7 @@ ${fullText}`
       if (msgEl && msgEl._chips && msgEl._chips.length) {
         editMsg.chips = msgEl._chips;
       }
-      vscode.postMessage(editMsg);
+      requestMessageRewind(msgEl, editMsg);
       return;
     }
     closePopovers();

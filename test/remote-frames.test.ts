@@ -501,6 +501,17 @@ describe("parseRelayFrame", () => {
     }
   });
 
+  it("validates the New intent and its draft id without changing plain project selection", () => {
+    const cwd = "/work/other";
+    const msg = { type: "selectRepo", cwd };
+    const wrap = (msg: unknown) => JSON.stringify({ t: "msg", clientId: "c1", msg });
+    expect(parseRelayFrame(wrap(msg))).toEqual({ t: "msg", clientId: "c1", msg });
+    const start = { ...msg, newSession: true, draftId: "0123456789abcdef01234567" };
+    expect(parseRelayFrame(wrap(start))).toEqual({ t: "msg", clientId: "c1", msg: start });
+    expect(parseRelayFrame(wrap({ ...start, newSession: "true" }))).toBeNull();
+    expect(parseRelayFrame(wrap({ ...start, draftId: "../other" }))).toBeNull();
+  });
+
   it("drops malformed filesystem selectors and accepts a valid ready token", () => {
     const wrap = (msg: unknown) => JSON.stringify({ t: "msg", clientId: "c1", msg });
     expect(parseRelayFrame(wrap({ type: "selectRepo", cwd: {} }))).toBeNull();

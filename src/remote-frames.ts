@@ -406,8 +406,18 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         ? { type: "requestImageOriginal", fullId: value.fullId, requestId: value.requestId as number }
         : null;
     case "selectRepo":
+      if (!isRemoteCwd(value.cwd)) return null;
+      if (value.newSession === undefined) return { type: "selectRepo", cwd: value.cwd };
+      if (value.newSession !== true || (value.draftId !== undefined &&
+        (typeof value.draftId !== "string" || !REMOTE_TAB_TOKEN_RE.test(value.draftId)))) return null;
+      return { type: "selectRepo", cwd: value.cwd, newSession: true,
+        ...(value.draftId !== undefined ? { draftId: value.draftId } : {}) };
     case "clearAllSessions":
       return isRemoteCwd(value.cwd) ? msg as WebviewMsg : null;
+    case "editLastMessage":
+    case "rewindSession":
+      return value.confirmed === undefined || (value.confirmed === true && isRemoteSessionId(value.sessionId)
+        && Number.isSafeInteger(value.userBubbleIndex)) ? msg as WebviewMsg : null;
     case "toggleRepoPin":
       return isRemoteCwd(value.cwd) && typeof value.pinned === "boolean"
         ? msg as WebviewMsg

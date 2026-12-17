@@ -436,6 +436,9 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!opt(raw.cwd, isString)) return null;
       break;
     case "selectRepo":
+      if (!isString(raw.cwd) || (raw.newSession !== undefined && raw.newSession !== true) ||
+        !opt(raw.draftId, isString)) return null;
+      break;
     case "addToProjects":
       if (!isString(raw.cwd)) return null;
       break;
@@ -590,10 +593,12 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!opt(raw.userBubbleIndex, isNumber)) return null;
       if (!opt(raw.text, isString)) return null;
       if (!opt(raw.totalUserBubbles, isNumber)) return null;
+      if (raw.confirmed !== undefined && (raw.confirmed !== true || !isString(raw.sessionId) || !isNumber(raw.userBubbleIndex))) return null;
       break;
     case "editLastMessage":
       if (!isNumber(raw.userBubbleIndex) || !isString(raw.text)) return null;
       if (!opt(raw.totalUserBubbles, isNumber)) return null;
+      if (raw.confirmed !== undefined && (raw.confirmed !== true || !isString(raw.sessionId))) return null;
       break;
     case "uiConfirmAnswer":
       if (!isString(raw.id) || !isBoolean(raw.ok)) return null;

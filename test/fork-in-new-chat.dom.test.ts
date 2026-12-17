@@ -16,7 +16,7 @@ function forkButtons(h: Harness, role: string) {
   return [...h.doc.querySelectorAll<HTMLButtonElement>(`.msg.${role} .msg-fork-btn`)];
 }
 
-it.each(["claude", "codex", "agy"])("offers %s's whole fork and only the settled bubble actions", (provider) => {
+it.each(["claude", "codex", "agy"])("offers %s's whole fork and only the settled bubble actions", async (provider) => {
   const h = bootWebview({ vscode: true });
   announce(h, provider, true);
   click(h.window, openContinue(h)!);
@@ -45,7 +45,11 @@ it.each(["claude", "codex", "agy"])("offers %s's whole fork and only the settled
   expect(h.doc.querySelector(".msg.user[data-steer] .msg-fork-btn")).toBeNull();
   expect(h.doc.querySelector(".msg.queued .msg-fork-btn")).toBeNull();
   click(h.window, reply);
+  click(h.window, h.doc.querySelector(".confirm-primary")!);
+  await Promise.resolve();
   click(h.window, edit);
+  click(h.window, h.doc.querySelector(".confirm-primary")!);
+  await Promise.resolve();
   expect(h.posted.filter(m => m.type === "forkAtReply")).toEqual([
     { type: "forkAtReply", sessionId: "source", messageId: "end" },
     { type: "forkAtReply", sessionId: "source", messageId: "end", draft: "Second prompt" },
@@ -68,7 +72,7 @@ it.each(["claude", "codex", "grok", "agy"])("keeps %s on the older host's contro
   expect(h.posted.some(m => m.type === "forkAtReply")).toBe(false);
 });
 
-it("keeps phone reply points aligned as a replay window prepends older turns", () => {
+it("keeps phone reply points aligned as a replay window prepends older turns", async () => {
   const h = bootWebview({ remote: true, beforeScripts: w => { (w as any).__grokHistoryWindow = 1; } });
   dispatch(h.window, { type: "historyReplay", active: true });
   dispatch(h.window, { type: "historyBatch", messages: [
@@ -93,6 +97,8 @@ it("keeps phone reply points aligned as a replay window prepends older turns", (
   expect(forkButtons(h, "user").map(btn => btn.dataset.messageId)).toEqual(["end-1", "end-2"]);
   expect(forkButtons(h, "agent").map(btn => btn.dataset.messageId)).toEqual(["end-1", "end-2", "end-3"]);
   click(h.window, forkButtons(h, "user")[0]);
+  click(h.window, h.doc.querySelector(".confirm-primary")!);
+  await Promise.resolve();
   expect(h.posted).toContainEqual({ type: "forkAtReply", sessionId: "source", messageId: "end-1", draft: "Early prompt" });
   dispatch(h.window, { type: "forkPointsCleared" });
   expect(h.doc.querySelector(".msg-fork-btn")).toBeNull();

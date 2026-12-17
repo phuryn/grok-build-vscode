@@ -86,6 +86,17 @@ it("returns a tab's rewound prompt to that tab even when the sidebar shares its 
   expect(sidebar.postLocal).not.toHaveBeenCalledWith(expect.objectContaining({ type: "restoreComposer" }));
 });
 
+it.each(["editLastMessage", "rewindSession"] as const)("does not ask again for a confirmed %s even with changed files", async type => {
+  const { sidebar, session, original } = makeRewindSidebar(true);
+  sidebar.confirmInChat = vi.fn(async () => false);
+  await sidebar.onMessage({
+    type, userBubbleIndex: type === "rewindSession" ? 0 : 1, totalUserBubbles: 2, text: "Prompt",
+    confirmed: true, sessionId: session.activeSessionId,
+  }, "remote", "browser-view");
+  expect(sidebar.confirmInChat).not.toHaveBeenCalled();
+  expect(original.executeRewind).toHaveBeenCalledOnce();
+});
+
 it.each(["local", "remote"] as const)("Edit restores only host-recorded chips through the %s handler", async source => {
   const { sidebar, session, original } = makeRewindSidebar(false);
   const chip = { id: "recorded", path: "/repo/recorded.txt", relPath: "recorded.txt", kind: "file" as const };

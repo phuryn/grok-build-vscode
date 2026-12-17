@@ -53,7 +53,7 @@ describe("model picker provider marks and manage-providers", () => {
       expect($(h.doc, "gear-popover").hidden).toBe(true);
       expect(h.doc.querySelector(".confirm-overlay .confirm-title")?.textContent).toBe("Continue with Sonnet?");
       expect(h.doc.querySelector(".confirm-overlay .confirm-body")?.textContent)
-        .toBe("Claude picks up this conversation in a new chat. This one stays in your history.");
+        .toBe("Claude picks up this conversation in a new chat. This chat becomes read-only.");
       click(h.window, [...h.doc.querySelectorAll<HTMLButtonElement>(".confirm-overlay .confirm-btn")].find(el => el.textContent === "Cancel")!);
       await settle();
       expect(h.doc.querySelector(".confirm-overlay")).toBeNull();

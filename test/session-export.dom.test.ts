@@ -451,14 +451,10 @@ describe("message actions stay dimmed until hover or focus", () => {
     expect(hover![0]).not.toContain("color:");
   });
 
-  it("puts white on the destructive confirm, not near-black", () => {
-    // `errorForeground` is a FOREGROUND token used as a background, so its
-    // lightness is whatever the theme chose for error text. The old #1e1e1e
-    // suited the pale dark-theme fallback and was ~2.3:1 on the dark reds light
-    // themes use. White is ~7.5:1 there and ~5:1 on the brighter red.
+  it("uses the current theme's surface colour as ink on the destructive confirm", () => {
     const btn = css.match(/\.confirm-btn\.confirm-danger \{[^}]*\}/);
     expect(btn).toBeTruthy();
-    expect(btn![0]).toMatch(/color:\s*#ffffff/);
-    expect(btn![0]).not.toContain("#1e1e1e");
+    expect(btn![0]).toMatch(/color:\s*var\(--vscode-editor-background\)/);
+    expect(btn![0]).toMatch(/background:\s*var\(--vscode-errorForeground[,)]/);
   });
 });
