@@ -259,6 +259,18 @@ describe("the tail of the sign-in", () => {
     expect(h.doc.getElementById("welcome")!.hidden).toBe(false);
   });
 
+  // The welcome panel can be away for a moment (a notice, an opening chat) and
+  // come back saying Connected; the line would only repeat it.
+  it("stays quiet in a chat with no messages even while the welcome panel is away", () => {
+    const h = boot();
+    session(h, "grok");
+    providers(h, [lapsed("grok")]);
+    dispatch(h.window, { type: "planNotice", text: "Opening the project" } as any);
+    expect(h.doc.getElementById("welcome")!.hidden).toBe(true);
+    providers(h, [{ id: "grok", connected: true }]);
+    expect(notices(h).join("")).not.toContain("signed in again");
+  });
+
   // The card also goes away when the session moves to a provider that is fine.
   // Claiming that as a successful sign-in would congratulate the reader for
   // something nobody did, and the expired account is still expired.

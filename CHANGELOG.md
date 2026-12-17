@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **New session starts in the open conversation's project.** Switch projects above the message box before the first send. On phones, find **New session in this project**, **History** and **Rename** under **⋯**. Browser split panes keep the full header. On supported hosts, Edit, Rewind and branching from a reply ask before removing turns or opening a new chat.
+- **New session starts in the open conversation's project.** In a chat not started yet, switch projects above the message box before the first send. On phones, find **New session**, **History** and **Rename** under **⋯**. Browser split panes keep the full header. On supported hosts, Edit, Rewind and branching from a reply ask before removing turns or opening a new chat.
 
 ### Fixed
 

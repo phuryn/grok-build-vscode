@@ -17609,7 +17609,10 @@ ${fullText}`
     // An empty transcript is already telling the whole story through the
     // onboarding panel -- and `addPlanNotice` hides that panel to make room,
     // which would trade a confirmation for the connect UI itself.
-    if (state.welcomeVisible) return;
+    // Only under a message it answers: in a chat with none, the welcome panel
+    // says Connected, and it comes back when that chat finishes opening.
+    const transcript = historyPark || messagesEl;
+    if (state.welcomeVisible || ![...transcript.querySelectorAll(".msg")].some(el => !el.closest("[hidden]"))) return;
     addPlanNotice(providerDisplayName(provider) + " is signed in again.", ICON.check);
   }
 

@@ -1170,8 +1170,10 @@ one. The switch then defaults to Recent below 900 px and to Projects on wider
 screens. VS Code defaults to Projects. The chat rail saves the choice in local storage and the
 VS Code rail saves it in webview state. Above both tabs, the desktop app and
 linked clients offer **New session**. On a host advertising `newSessionInProject`,
-it starts in the open conversation's project. The empty chat's project button
-opens a switcher until the first send. With no available open project, New uses
+it starts in the open conversation's project. A chat not started yet (the host's
+`sessionName.newChat`: no turns, no name of its own, nothing handed over) shows a
+project button that opens a switcher until the first send. A named empty chat,
+such as an Antigravity fork waiting to hand over its conversation, keeps its project. With no available open project, New uses
 the picker, or starts directly if there is only one available project in the list.
 The picker puts the last-used project first and
 orders the rest by their newest chat in the selected list or project previews.
@@ -1292,7 +1294,7 @@ first added chat's conversation through the existing `resumeSession` action
 and releases the added socket after the host confirms the move. Below 900 px
 only the primary chat is visible and the hidden panes withdraw presence.
 Browser split panes retain the full session header. The compact phone header
-puts New session in this project, History and Rename under the session menu.
+puts New session, History and Rename under the session menu.
 
 Fresh full-device tabs can open the host's latest chat from its suggestion. With no available suggestion, a fresh tab chooses the current authorized workspace or another open folder. Reconnecting tabs revalidate restored selections and sessions before
 starting a provider; a closed selection is replaced with an open folder, or left
