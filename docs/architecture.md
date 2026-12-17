@@ -1185,6 +1185,8 @@ person tap it to open the keyboard. Starting in another project sends one
 `selectRepo` with the New intent. Older hosts use the `selectRepo` and
 `newSession` sequence. During a rail New, model, effort, mode, and placeholder
 stay visible until the new conversation is ready or the transition ends.
+On linked views, New holds the previous transcript until the host sends
+`clearMessages`, including when the new chat uses the same project.
 Send waits during resume until the host confirms the requested conversation.
 During New, Send waits when the host advertises `composerDraftSessionBound`
 and answers the view's draft id with `composerDraftSession` once the chat is

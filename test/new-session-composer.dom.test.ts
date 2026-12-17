@@ -78,6 +78,40 @@ it("holds the same-project model through a default announcement, then paints the
   await h.window.happyDOM.close();
 });
 
+it.each(["refusal", "disconnect", "acceptance"] as const)("keeps the active transcript until same-project New settles by %s", async outcome => {
+  const h = boot();
+  try {
+    h.frame({ type: "initialState", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    h.frame({ type: "userMessage", text: "Prompt in the open conversation" });
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    input.value = "Draft in the open conversation";
+    h.start();
+    const open = h.posted.find(msg => msg.type === "newSession")!;
+    const bubble = () => h.doc.querySelector<HTMLElement>(".msg.user");
+    // Let the clear's scheduled DOM work run while the host is still deciding.
+    await new Promise<void>(resolve => h.window.requestAnimationFrame(() => resolve()));
+    expect(bubble()?.textContent ?? "").toContain("Prompt in the open conversation");
+    expect(bubble()?.dataset.pendingClear).toBeUndefined();
+    input.value = "Typed while opening";
+    expect((h.doc.getElementById("send-btn") as HTMLButtonElement).disabled).toBe(true);
+    if (outcome === "acceptance") {
+      h.frame(clear);
+      h.frame(session("new", "codex", "sol"));
+      h.frame(name("new", "/a"));
+      h.frame({ type: "composerDraftSession", draftId: open.draftId, sessionId: "new" });
+      h.frame(idle);
+      expect(input.value).toBe("Typed while opening");
+    } else {
+      if (outcome === "refusal") (h.window as any).__grokConversationOpenRefused(open);
+      else h.frame({ type: "hostLink", link: { reachable: false, restored: false, connection: 1 } });
+      expect(bubble()?.hidden).toBe(false);
+      expect(input.value).toBe("Draft in the open conversation\n\nTyped while opening");
+    }
+    await new Promise<void>(resolve => h.window.requestAnimationFrame(() => resolve()));
+    expect(!!bubble()).toBe(outcome !== "acceptance");
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it("keeps confirmed effort during remote identity restore", async () => {
   const h = boot();
   h.doc.body.classList.add("identity-restoring");

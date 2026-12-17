@@ -10379,17 +10379,12 @@
       vscode.postMessage({ type: "newSession" });
       return;
     }
-    // Capture before reset — activeSessionId is host-confirmed and is the only
-    // honest "what we are leaving" for the identity frames that will confirm
-    // the new conversation (they must differ from previousSessionId).
     const previousSessionId = state.activeSessionId;
     const repoCwd = state.selectedRepoCwd || state.activeRepoCwd || "";
-    // Veil before the host-style reset so the click can unhide the welcome.
-    // resetForNewSession marks the old nodes pending-clear, and a pending-clear
-    // transcript must not grow an empty-state panel on top of it.
     startRailNewTransition(repoCwd, "creating", previousSessionId, carryDraft === true);
     forgetRememberedSessionByChoice();
-    resetForNewSession();
+    // Linked navigation can fail before the host's clearMessages arrives.
+    if (!IS_REMOTE) resetForNewSession();
     postNewSession();
   }
 
