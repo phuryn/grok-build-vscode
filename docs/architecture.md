@@ -64,8 +64,7 @@ completion, cancellation, and client teardown/replacement clear the wait.
 With `rewindConfirmation`, the view that invokes Grok Edit or Rewind asks
 about removed messages and file changes. The confirmation counts the later turns.
 A linked replay's `historyBatch.droppedUserBubbles` carries the omitted prefix
-so visible prompt positions still refer to the full conversation. Linked views
-can also edit earlier prompts where their positions are known. A confirmed
+so visible prompt positions still refer to the full conversation. A confirmed
 request names its conversation. For older views the host asks only when files would change. Host-owned
 file confirmations are transient: neither `uiConfirmRequest`
 nor `uiConfirmResolved` is replayed. The first answer from the owning session

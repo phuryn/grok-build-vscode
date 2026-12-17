@@ -88,7 +88,7 @@ it("returns a tab's rewound prompt to that tab even when the sidebar shares its 
   expect(sidebar.postLocal).not.toHaveBeenCalledWith(expect.objectContaining({ type: "restoreComposer" }));
 });
 
-it.each([["rewindSession", false, 2], ["editLastMessage", false, 2], ["editLastMessage", false, 11], ["rewindSession", true, 2]] as const)(
+it.each([["rewindSession", false, 2], ["editLastMessage", false, 11], ["rewindSession", true, 2]] as const)(
   "routes phone %s to the displayed prompt in a 12-prompt chat (older host: %s, target: %i)", async (type, legacy, target) => {
     const { sidebar, session, original, points } = makeRewindSidebar(false);
     for (let i = 2; i < 12; i++) points.push({ ...points[0], promptIndex: i, promptPreview: `message ${i}` });
@@ -115,6 +115,8 @@ it.each([["rewindSession", false, 2], ["editLastMessage", false, 2], ["editLastM
       dispatch(h.window, { type: "setBusy", value: false });
       const edit = type === "editLastMessage";
       expect(h.doc.querySelectorAll(".msg.user")).toHaveLength(10);
+      // One control per prompt on every surface: Edit only on the latest.
+      expect(h.doc.querySelectorAll(".msg.user .msg-edit-btn:not([hidden])")).toHaveLength(1);
       const bubble = h.doc.querySelectorAll(".msg.user")[target - 2];
       const action = bubble.querySelector(edit ? ".msg-edit-btn:not([hidden])" : ".msg-rewind-btn:not([hidden])");
       expect(action).toBeTruthy();

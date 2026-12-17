@@ -14891,7 +14891,6 @@
     // this session's CLI or it does not, and a control that always fails is
     // worse than an absent one.
     const capable = rewindCapableProvider();
-    const editEarlier = IS_REMOTE && state.hostCaps?.rewindConfirmation && state.droppedUserBubbles !== null;
     // A conversation another tab has taken is frozen: these act on it, so they
     // are disabled rather than merely dimmed. Visible, so the transcript still
     // reads normally, but genuinely unclickable.
@@ -14906,11 +14905,13 @@
         btn.hidden = !capable || users.length <= 1 || isLast;
         btn.disabled = frozen;
       }
-      // Linked views with confirmed positions can also edit an earlier prompt.
-      // Edit owns the tip on every surface.
+      // Edit is the exact complement: only the tip, which is the message a
+      // rewind can't remove and the one you most often want to retype (#56).
+      // An earlier prompt's Rewind already returns its text to the composer,
+      // so every surface keeps one control per prompt.
       const edit = el.querySelector(".msg-edit-btn");
       if (edit) {
-        edit.hidden = !capable || (!isLast && !editEarlier);
+        edit.hidden = !capable || !isLast;
         edit.disabled = frozen;
       }
     });
