@@ -13,6 +13,7 @@ function phone(queueSubmit = true, provider = "codex") {
   views.push(view);
   const post = (msg: object) => dispatch(view.window, msg as any);
   post({ type: "initialState", steerByDefault: provider === "agy", capabilities: { queueSendChips: true, remoteSteering: true,
+    composerDraftSession: true,
     ...(queueSubmit ? { queueSubmit: true } : {}) } });
   if (provider === "agy") post({ type: "providerState", providers: [{ id: provider, connected: true }] });
   post({ type: "session", sessionId: "current", provider, models: [] });
@@ -94,7 +95,7 @@ it.each([true, false])("keeps the new chat draft and blocks queue actions until 
     queued: [{ text: "previous", id: "selected", ...(upgraded ? { admitted: true } : {}) }] });
   const steer = p.view.doc.querySelector(".queued-steer")!;
   click(p.view.window, p.view.doc.getElementById("new-btn")!);
-  expect(p.view.posted.some(msg => msg.type === "newSession")).toBe(true);
+  const request = p.view.posted.findLast(msg => msg.type === "newSession")!;
   // New clears busy, but the old conversation can still report a running turn.
   p.post({ type: "agentStart" });
   p.submit("only for the new conversation");
@@ -107,6 +108,7 @@ it.each([true, false])("keeps the new chat draft and blocks queue actions until 
   p.post({ type: "sessionName", sessionId: "next", name: "New chat", cwd: "/demo" });
   p.post({ type: "sessions", activeId: "next", entries: [{ id: "next", cwd: "/demo", displayName: "New chat" }],
     offset: 0, total: 1, query: "" });
+  p.post({ type: "composerDraftSession", draftId: request.draftId, sessionId: "next" });
   p.post({ type: "agentStart" });
   expect(p.submit(p.input.value)).toMatchObject(upgraded
     ? { type: "queueSubmit", sessionId: "next", text: "only for the new conversation" }

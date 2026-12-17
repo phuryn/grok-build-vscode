@@ -62,7 +62,8 @@ function press(h: Harness, key: string) {
 
 describe("New session in the rail", () => {
   it.each(["desktop", "phone", "browser"] as const)("starts in the open project and switches before sending on %s", (surface) => {
-    const h = boot({ surface, selected: alpha.cwd, active: beta.cwd, caps: { newSessionInProject: true } });
+    const h = boot({ surface, selected: alpha.cwd, active: beta.cwd,
+      caps: { newSessionInProject: true, composerDraftSession: true } });
     dispatch(h.window, { type: "sessionName", sessionId: "open", name: "Open", cwd: beta.cwd, hasHistory: true });
     click(h.window, trigger(h.doc));
     expect(items(h.doc)).toHaveLength(0);
@@ -72,6 +73,7 @@ describe("New session in the rail", () => {
     dispatch(h.window, { type: "session", sessionId: "empty-beta", provider: "grok", models: [] });
     dispatch(h.window, { type: "sessionName", sessionId: "empty-beta", name: "New session", cwd: beta.cwd, hasHistory: false });
     dispatch(h.window, { type: "sessions", activeId: "empty-beta", entries: [{ id: "empty-beta", cwd: beta.cwd }], dots: {} });
+    dispatch(h.window, { type: "composerDraftSession", sessionId: "empty-beta", draftId: controls(h)[0].draftId });
     dispatch(h.window, { type: "setBusy", value: false });
     expect(controls(h)).toHaveLength(1);
     const switcher = h.doc.getElementById("new-project-btn")!;
@@ -90,6 +92,7 @@ describe("New session in the rail", () => {
     dispatch(h.window, { type: "session", sessionId: "empty-alpha", provider: "grok", models: [] });
     dispatch(h.window, { type: "sessionName", sessionId: "empty-alpha", name: "New session", cwd: alpha.cwd, hasHistory: false });
     dispatch(h.window, { type: "sessions", activeId: "empty-alpha", entries: [{ id: "empty-alpha", cwd: alpha.cwd }], dots: {} });
+    dispatch(h.window, { type: "composerDraftSession", sessionId: "empty-alpha", draftId: controls(h)[1].draftId });
     dispatch(h.window, { type: "setBusy", value: false });
     expect(switcher.textContent).toBe("Alpha");
     expect(input.value).toBe("First prompt");

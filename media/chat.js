@@ -1696,6 +1696,8 @@
   }
 
   let newComposerHold = null;
+  // The rail can finish painting before a capable host answers the New.
+  let pendingNewOpen = null;
 
   function updateModeBtn(modeId) {
     if (newComposerHold) return;
@@ -8285,6 +8287,12 @@
    */
   function noteHostIdentityKnown(sessionId) {
     if (IS_REMOTE && state.busy) updateSendButton();
+    const t = state.railTransition;
+    // An empty DeepSeek chat has no catalog row until its first prompt.
+    if (sessionId && t?.expectsDraftReply && t.boundSessionId === sessionId && state.activeProvider === "deepseek") {
+      if (pendingWelcomeReveal === "loading") pendingWelcomeReveal = null;
+      completeRailTransition(t.token);
+    }
     if (state.railTransition || !state.railIdentityUnknown) return;
     // The paint may have been abandoned by the watchdog, but the REQUEST is
     // still out there — resumes are serialised host-side, so a superseded one
@@ -8649,7 +8657,7 @@
     updateSendButton();
   }
 
-  function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false, keepNewDraft = false) {
+  function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false, keepOpenDraft = false) {
     if (composerSessionId === sessionId) return;
     for (const settle of imageWaits.values()) settle();
     document.querySelectorAll(".attachment-warning").forEach(row => row.remove());
@@ -8676,7 +8684,7 @@
     // happened, whose draft would never bind.
     const carryHandBack = IS_REMOTE && (completingLoad || returningFromClick)
       && composerSessionId !== null && handedBackFrom === composerSessionId;
-    const carryDraft = carryHandBack || keepNewDraft;
+    const carryDraft = carryHandBack || keepOpenDraft;
     handedBackFrom = null;
     recalledPrompt = null;
     if (continuationCarry && sessionId && continuationCarry.from === composerSessionId) {
@@ -8710,7 +8718,7 @@
     }
     if (keepTyped || carryDraft) {
       const draft = composerDrafts.get(sessionId);
-      if (draft?.text && (keepNewDraft ? input.value !== draft.text : !input.value.includes(draft.text))) {
+      if (draft?.text && (keepOpenDraft ? input.value !== draft.text : !input.value.includes(draft.text))) {
         input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
       }
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
@@ -8747,7 +8755,6 @@
       // identity that can only be the conversation the New created binds it.
       if (!(state.hostCaps && state.hostCaps.composerDraftSession)
           && state.railExpectedIdentity?.kind === "new"
-          && (!state.railTransition || state.railTransition.resolvedSessionId === sessionId)
           && railIdentitySatisfies(sessionId)) {
         bindComposerDraft(composerSessionId, sessionId);
       }
@@ -8762,6 +8769,12 @@
 
   function bindComposerDraft(draftId, sessionId) {
     if (!sessionId || !pendingComposerDrafts.delete(draftId)) return;
+    const settlesNew = pendingNewOpen && pendingNewOpen.draftId === draftId;
+    if (settlesNew) {
+      pendingNewOpen.boundSessionId = sessionId;
+      pendingNewOpen = null;
+      if (!state.railTransition && !newComposerHold) clearRailTransitionTimer();
+    }
     if (composerSessionId === draftId) {
       composerSessionId = sessionId;
       composerLoadDraft = null;
@@ -8774,6 +8787,7 @@
       } else composerDrafts.set(sessionId, draft);
     }
     composerDrafts.delete(draftId);
+    if (settlesNew) updateSendButton();
     syncFocusedRemoteHandoff();
   }
 
@@ -8796,7 +8810,10 @@
     if (state.sessionSuperseded) clearSessionSuperseded();
     clearRailTransitionTimer();
     const token = ++railTransitionSeq;
-    state.railTransition = { token, ...fields };
+    const previousRemembered = rememberedRemoteSession ||
+      (state.railTransition || pendingNewOpen)?.previousRemembered;
+    pendingNewOpen = null;
+    state.railTransition = { token, previousRemembered, ...fields };
     // Separate from the transition on purpose. The transition is a UI state and
     // gets torn down by the watchdog and by any uncorrelated error — neither of
     // which tells us anything about the HOST. It reassigns `focused` up front
@@ -8824,10 +8841,11 @@
     if (fields.kind === "new" && (IS_REMOTE || IS_DESKTOP_CLIENT)) {
       newComposerHold = { identity: state.railExpectedIdentity, candidateId: null, targeted: false };
     } else releaseNewComposerHold();
-    updateSendButton();
     if (fields.kind === "new") {
       const draftId = newRemoteTabToken();
       state.railTransition.draftId = draftId;
+      state.railTransition.expectsDraftReply = state.hostCaps?.composerDraftSession === true;
+      pendingNewOpen = state.railTransition;
       const text = fields.carryDraft ? input.value : "";
       pendingComposerDrafts.add(draftId);
       switchComposerDraft(draftId);
@@ -8840,6 +8858,7 @@
       composerExpectedSessionId = fields.sessionId;
       switchComposerDraft(fields.sessionId);
     }
+    updateSendButton();
     syncFocusedRemoteHandoff();
     // Highlight without a veil would claim conversation X while Y is still on
     // screen and fully actionable. Pair them so the click is visibly owned.
@@ -8854,11 +8873,8 @@
       : fields.kind === "new" ? RAIL_NEW_TRANSITION_TIMEOUT_MS : RAIL_TRANSITION_TIMEOUT_MS;
     railTransitionTimer = setTimeout(() => {
       railTransitionTimer = null;
-      if (state.railTransition && state.railTransition.token === token) {
-        const timedOut = state.railTransition;
-        abortRailTransition();
-        if (timedOut.kind === "resume") browserChat?.resumeTimedOut?.(timedOut.sessionId);
-      } else releaseNewComposerHold();
+      if (state.railTransition?.token === token || pendingNewOpen?.token === token) abortRailTransition();
+      else releaseNewComposerHold();
     }, ms);
     renderRail();
   }
@@ -8895,28 +8911,34 @@
     const expected = state.railExpectedIdentity;
     if (cancelled && expected) expected.cancelled = true;
     releaseNewComposerHold();
-    const t = state.railTransition;
+    const t = state.railTransition || pendingNewOpen;
     if (!t) return;
     composerLoadDraft = null;
     clearRailTransitionTimer();
     state.railTransition = null;
+    pendingNewOpen = null;
     if (t.legacyNew) window.__grokRailNewIntent = null;
     if (t.kind === "new" && sameCwd(state.repoSwitchTarget, t.repoCwd)) {
       state.repoSwitchTarget = "";
       state.repoSwitchPending = false;
       renderRepoChip();
     }
-    // The composer moved at the click. Put it back on the conversation the
-    // host still has. On refusal or disconnect the pending New has nowhere to
-    // park a draft, so carry it back. A timed-out New can still bind it later.
-    const keepNewDraft = cancelled && t.kind === "new" &&
-      (!t.resolvedSessionId || composerSessionId === t.draftId);
-    if (keepNewDraft) pendingComposerDrafts.delete(t.draftId);
+    // A New's pending draft has nowhere to stay, so what was typed comes back
+    // with the composer. A resume's draft belongs to that real conversation and
+    // stays with it, earlier draft included.
+    const keepOpenDraft = t.kind === "new"
+      && (composerSessionId === t.draftId || composerSessionId === t.boundSessionId);
+    if (t.kind === "new" && !t.expectsDraftReply) pendingComposerDrafts.delete(t.draftId);
     composerExpectedSessionId = null;
-    if (state.activeSessionId || keepNewDraft) {
-      switchComposerDraft(state.activeSessionId, false, true, keepNewDraft);
-      if (keepNewDraft) saveComposerDrafts();
+    if (state.activeSessionId || keepOpenDraft) {
+      switchComposerDraft(state.activeSessionId, false, true, keepOpenDraft);
+      if (keepOpenDraft) saveComposerDrafts();
     }
+    if (!rememberedRemoteSession && t.previousRemembered && t.previousRemembered.id === state.activeSessionId) {
+      saveRememberedRemoteSession(t.previousRemembered);
+    }
+    if (IS_REMOTE && keepOpenDraft && !rememberedRemoteSession) handedBackFrom = composerSessionId;
+    if (t.kind === "resume") browserChat?.resumeTimedOut?.(t.sessionId);
     updateSendButton();
     syncFocusedRemoteHandoff();
     // historyReplay owns the veil while a transcript is materialising; leave
@@ -8933,7 +8955,7 @@
 
   function completeRailTransition(token) {
     if (!state.railTransition || state.railTransition.token !== token) return;
-    if (!newComposerHold) clearRailTransitionTimer();
+    if (!newComposerHold && !pendingNewOpen) clearRailTransitionTimer();
     state.railTransition = null;
     updateSendButton();
     // Identity is confirmed. The veil continues only while the host is still
@@ -8946,7 +8968,7 @@
   // The legacy bridge emits this as it forwards the second leg. Its first leg
   // may have opened a real conversation whose final idle frame is still coming.
   function beginLegacyRailNew(activeId) {
-    const t = state.railTransition;
+    const t = state.railTransition || pendingNewOpen;
     const expected = state.railExpectedIdentity;
     if (!t || !expected?.waitingForLegacyNew) return null;
     expected.waitingForLegacyNew = false;
@@ -8960,19 +8982,19 @@
   window.__grokLegacyRailNew = beginLegacyRailNew;
 
   window.__grokConversationOpenRefused = (message) => {
-    const t = state.railTransition;
+    const t = state.railTransition || pendingNewOpen;
     if (!t) return;
     const matches = t.kind === "resume"
       ? message.type === "resumeSession" && message.id === t.sessionId
       : message.draftId === t.draftId || (message.type === "selectRepo" && message.newSession !== true &&
-        state.railExpectedIdentity.waitingForLegacyNew && sameCwd(message.cwd, t.repoCwd));
+        state.railExpectedIdentity?.waitingForLegacyNew && sameCwd(message.cwd, t.repoCwd));
     if (matches) abortRailTransition(true);
   };
 
   function releaseNewComposerHold() {
     if (!newComposerHold) return;
     newComposerHold = null;
-    if (!state.railTransition) clearRailTransitionTimer();
+    if (!state.railTransition && !pendingNewOpen) clearRailTransitionTimer();
     syncProviderVoice();
     updateModeBtn(state.currentModeId);
     refreshModelControls();
@@ -8989,8 +9011,7 @@
   }
 
   function composerWaitingForConversation() {
-    const t = state.railTransition;
-    return !!t && (t.kind === "resume" || !t.resolvedSessionId);
+    return state.railTransition?.kind === "resume" || pendingNewOpen?.expectsDraftReply === true;
   }
 
   /** True when the selected-repo catalog (or a known preview) already lists id. */
@@ -9016,26 +9037,18 @@
       return;
     }
     if (state.railExpectedIdentity.waitingForLegacyNew) return;
-    if (t.resolvedSessionId && msg.sessionId !== t.resolvedSessionId) return;
+    if (msg.sessionId === t.previousSessionId) return;
+    if (t.legacyNew && msg.sessionId === state.railExpectedIdentity.ignoredSessionId) return;
     if (t.projectSelect && msg.hasHistory === true) return;
     const msgCwd = msg.repoCwd || msg.cwd || "";
     if (msgCwd && t.repoCwd && !sameCwd(msgCwd, t.repoCwd)) return;
-    // The second leg of a legacy New can reuse an empty chat in that project.
-    // Its first leg's identity is still excluded by railIdentitySatisfies.
-    if (t.legacyNew && msg.hasHistory !== true && sameCwd(msgCwd, t.repoCwd)) {
-      state.railExpectedIdentity.knownIds.delete(msg.sessionId);
-    }
-    if (!railIdentitySatisfies(msg.sessionId)) return;
     t.resolvedSessionId = msg.sessionId;
-    if (pendingWelcomeReveal === "loading") pendingWelcomeReveal = "connected";
     // Keep the synthetic row until the catalog actually contains this id so a
     // "placeholder next to the real row" is impossible: either we show the
     // synthetic, or the catalog row, never both.
     if (railCatalogHasSession(t.resolvedSessionId, t.repoCwd)) {
       completeRailTransition(t.token);
     } else {
-      if (!state.replaying) setConversationLoading(false);
-      updateSendButton();
       renderRail();
     }
   }
@@ -9053,11 +9066,15 @@
       return;
     }
     // kind === "new"
-    if (!activeId || activeId !== t.resolvedSessionId) return;
+    const expected = state.railExpectedIdentity;
+    if (!activeId || activeId === t.previousSessionId) return;
+    if (t.legacyNew && (expected.waitingForLegacyNew || activeId === expected.ignoredSessionId)) return;
+    if (t.projectSelect && activeId !== t.resolvedSessionId) return;
+    if (!t.resolvedSessionId) t.resolvedSessionId = activeId;
     const list = Array.isArray(entries) ? entries : [];
     const present = list.some((e) => e && e.id === t.resolvedSessionId)
       || railCatalogHasSession(t.resolvedSessionId, t.repoCwd);
-    if (present) {
+    if (present && t.resolvedSessionId === activeId) {
       completeRailTransition(t.token);
     } else {
       renderRail();
@@ -10396,11 +10413,11 @@
     // the new conversation (they must differ from previousSessionId).
     const previousSessionId = state.activeSessionId;
     const repoCwd = state.selectedRepoCwd || state.activeRepoCwd || "";
-    forgetRememberedSessionByChoice();
     // Veil before the host-style reset so the click can unhide the welcome.
     // resetForNewSession marks the old nodes pending-clear, and a pending-clear
     // transcript must not grow an empty-state panel on top of it.
     startRailNewTransition(repoCwd, "creating", previousSessionId, carryDraft === true);
+    forgetRememberedSessionByChoice();
     resetForNewSession();
     postNewSession();
   }
@@ -12804,14 +12821,13 @@
   }
 
   function welcomeRevealKind() {
-    if (state.railTransition) return composerWaitingForConversation() ? "loading" : "connected";
+    if (state.railTransition) return "loading";
     if (state.onboardingMode === "no-project") return "no-project";
     return "starting";
   }
 
   function applyWelcomeRevealKind(kind) {
     if (kind === "loading") setConversationLoading(true);
-    else if (kind === "connected") setWelcomeStatus(state.cliVersion ? `Connected \u00b7 v${state.cliVersion}` : "Connected", false);
     else if (kind === "no-project") setWelcomeStatus("No project folder", false);
     else setWelcomeStatus("Starting", true);
   }
@@ -25332,7 +25348,7 @@ ${fullText}`
         }
         if (!msg.link.reachable || (cloudUpdateConnection !== null && cloudUpdateConnection !== msg.link.connection)) {
           forgetCloudHostUpdate();
-          if (state.railTransition || newComposerHold) abortRailTransition(true);
+          if (state.railTransition || pendingNewOpen || newComposerHold) abortRailTransition(true);
         }
         cloudUpdateConnection = msg.link.connection;
         renderStartupStatus();
@@ -25882,13 +25898,17 @@ ${fullText}`
         forceScrollToBottom();
         break;
       }
-      case "composerDraftSession":
-        if (msg.draftId === composerSessionId && state.railExpectedIdentity?.kind === "new") {
+      case "composerDraftSession": {
+        const ourNew = msg.sessionId && pendingNewOpen && pendingNewOpen.draftId === msg.draftId;
+        if (ourNew && state.railExpectedIdentity?.kind === "new") {
           state.railExpectedIdentity.knownIds.delete(msg.sessionId);
         }
         if (!editorChat) bindComposerDraft(msg.draftId, msg.sessionId);
-        if (msg.sessionId === state.activeSessionId) noteHostIdentityKnown(msg.sessionId);
+        if (ourNew && msg.sessionId === state.activeSessionId) {
+          noteHostIdentityKnown(msg.sessionId);
+        }
         break;
+      }
       case "restoreComposer": {
         const returningWaitingSend = IS_REMOTE && msg.waitingSend;
         if (IS_REMOTE && !returningWaitingSend && !msg.draft) {
@@ -26197,12 +26217,12 @@ ${fullText}`
         if (continuationCarry && msg.sessionId && msg.sessionId !== continuationCarry.from
             && !continuationCarry.continues.includes(msg.continuedFrom?.id)) endContinuationCarry();
         // Host-confirmed identity only. Optimistic rail clicks never write here.
+        confirmComposerSession(msg.sessionId);
         state.activeSessionId = msg.sessionId;
         state.turnForkSessionId = msg.turnForkSupported === true ? msg.sessionId : null;
         document.body.classList.toggle("turn-fork-supported", turnForkAvailable());
         // May complete a resume (id match) or bind a new-session resolved id.
         noteRailTransitionSessionName(msg);
-        confirmComposerSession(msg.sessionId);
         // AFTER the note: a surviving transition means this frame was about a
         // different conversation. See noteHostIdentityKnown.
         noteHostIdentityKnown(msg.sessionId);
@@ -27480,7 +27500,7 @@ ${fullText}`
         }
         {
           const expected = state.railExpectedIdentity;
-          const transition = state.railTransition || (expected?.cancelled ? null : expected);
+          const transition = state.railTransition || pendingNewOpen || (expected?.cancelled ? null : expected);
           const restoringId = window.__grokRestoringSessionId?.();
           const openingId = transition?.kind === "new" ? transition.resolvedSessionId || newComposerHold?.candidateId
             : transition?.sessionId || restoringId;
@@ -27527,7 +27547,7 @@ ${fullText}`
             const resumeToThis = state.railTransition
               && state.railTransition.kind === "resume"
               && state.railTransition.sessionId === supersededId;
-            const transitioningElsewhere = !!state.railTransition && !resumeToThis;
+            const transitioningElsewhere = !!(state.railTransition || pendingNewOpen) && !resumeToThis;
             if (resumeToThis) abortRailTransition(true);
             if (!transitioningElsewhere) {
               // Deliberately no transcript error. The card IS the message, and

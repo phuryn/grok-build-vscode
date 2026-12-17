@@ -8,8 +8,8 @@ const conversation = (id: string, cwd: string) => ({
 });
 const prompt = "Keep this draft for the destination.";
 
-function bootChat({ capable = true, watchdogMs, remote = false }: {
-  capable?: boolean; watchdogMs?: number; remote?: boolean;
+function bootChat({ capable = true, projectNew = capable, watchdogMs, remote = false }: {
+  capable?: boolean; projectNew?: boolean; watchdogMs?: number; remote?: boolean;
 } = {}) {
   const open = vi.fn();
   const h = bootWebview({
@@ -34,7 +34,7 @@ function bootChat({ capable = true, watchdogMs, remote = false }: {
     frame({ type: "sessionName", sessionId, cwd, name: sessionId.toUpperCase(), hasHistory });
   };
   frame({ type: "initialState", appPurpose: "coding", useCtrlEnter: false, capabilities: {
-    composerDraftSession: capable, newSessionInProject: capable, queueSendChips: true,
+    composerDraftSession: capable, newSessionInProject: projectNew, queueSendChips: true,
   } });
   repos(alpha.cwd);
   identify("a", alpha.cwd);
@@ -71,20 +71,19 @@ function bootChat({ capable = true, watchdogMs, remote = false }: {
   return { ...h, frame, repos, list, identify, button, input, requests, enter, typeDraft, expectWaiting, openB, link, newHere, newInBeta };
 }
 
-it.each(["current project", "other project on a capable host", "other project on an older host"])(
+it.each(["current project", "other project"])(
   "holds desktop Send through New in the %s",
   async path => {
     const sameProject = path === "current project";
-    const capable = path !== "other project on an older host";
-    const h = bootChat({ capable });
+    const h = bootChat();
     try {
       if (sameProject) h.newHere();
       else h.newInBeta();
       const cwd = sameProject ? alpha.cwd : beta.cwd;
       if (!sameProject) {
-        expect(h.posted.filter(msg => msg.type === "selectRepo")).toEqual([capable
-          ? { type: "selectRepo", cwd, newSession: true, draftId: expect.any(String) }
-          : { type: "selectRepo", cwd }]);
+        expect(h.posted.filter(msg => msg.type === "selectRepo")).toEqual([
+          { type: "selectRepo", cwd, newSession: true, draftId: expect.any(String) },
+        ]);
       }
       h.typeDraft();
       h.expectWaiting();
@@ -92,16 +91,15 @@ it.each(["current project", "other project on a capable host", "other project on
       h.frame({ type: "setBusy", value: false });
       h.expectWaiting();
       h.frame({ type: "clearMessages" });
-      if (capable) h.frame({ type: "sessionTarget", provider: "grok" });
+      h.frame({ type: "sessionTarget", provider: "grok" });
       h.frame({ type: "setBusy", value: true, locked: true });
       h.expectWaiting();
       h.identify("new", cwd);
       h.list("new", [conversation("new", cwd)]);
       h.frame({ type: "setBusy", value: false });
-      if (capable) {
-        const draft = h.posted.find(msg => msg.draftId && (msg.type === "selectRepo" || msg.type === "newSession"))!;
-        h.frame({ type: "composerDraftSession", draftId: draft.draftId, sessionId: "new" });
-      }
+      h.expectWaiting();
+      const draft = h.posted.find(msg => msg.draftId && (msg.type === "selectRepo" || msg.type === "newSession"))!;
+      h.frame({ type: "composerDraftSession", draftId: draft.draftId, sessionId: "new" });
       expect(h.button.disabled).toBe(false);
       expect(h.input.value).toBe(prompt);
       h.enter();
@@ -142,7 +140,55 @@ it("holds a dictated send in the destination draft during a rail open", async ()
   } finally { await h.window.happyDOM.close(); }
 });
 
-it("unlocks the displayed composer at the watchdog, even if an unacknowledged open can still answer late", async () => {
+it.each([true, false])("opens a listed empty chat with draft replies supported: %s", async capable => {
+  const h = bootChat({ capable, watchdogMs: capable ? undefined : 100 });
+  const empty = { ...conversation("empty", alpha.cwd), numMessages: 0 };
+  try {
+    h.list("a", [conversation("a", alpha.cwd), empty]);
+    click(h.window, h.doc.querySelector("#new-btn")!);
+    const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
+    expect(draftId).toBeTruthy();
+    h.typeDraft();
+    if (capable) {
+      h.expectWaiting();
+      h.frame({ type: "composerDraftSession", draftId: "another-tab", sessionId: "empty" });
+      h.expectWaiting();
+      h.identify("empty", alpha.cwd);
+      h.frame({ type: "setBusy", value: false });
+      h.expectWaiting();
+      h.frame({ type: "composerDraftSession", draftId, sessionId: "empty" });
+    }
+    expect(h.button.disabled).toBe(false);
+    if (!capable) {
+      h.identify("empty", alpha.cwd);
+      h.frame({ type: "setBusy", value: false });
+      await new Promise(resolve => setTimeout(resolve, 120));
+      expect(h.input.value).toBe(prompt);
+    }
+    h.enter();
+    expect(h.requests()).toEqual([{ type: "send", text: prompt }]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("keeps the typed New draft after its watchdog and leaves a late reply with an empty draft", async () => {
+  const h = bootChat({ watchdogMs: 20 });
+  try {
+    h.typeDraft("Draft for A");
+    h.newHere();
+    const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
+    h.typeDraft();
+    h.expectWaiting();
+    await vi.waitFor(() => expect(h.button.disabled).toBe(false));
+    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    h.identify("late", alpha.cwd);
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "late" });
+    expect(h.input.value).toBe("");
+    h.identify("a", alpha.cwd);
+    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("unlocks the displayed composer at the watchdog and keeps the resume's draft with its conversation", async () => {
   const h = bootChat({ watchdogMs: 5 });
   try {
     h.typeDraft("Draft for A");
@@ -151,6 +197,7 @@ it("unlocks the displayed composer at the watchdog, even if an unacknowledged op
     await vi.waitFor(() => expect(h.doc.querySelector(".rail-session.active")?.getAttribute("data-session-id")).toBe("a"));
     // A very slow host can still answer after this point. Let the displayed
     // conversation send again instead of waiting indefinitely for that answer.
+    // What was typed for B stays B's draft: B is a real conversation.
     expect(h.button.disabled).toBe(false);
     expect(h.input.value).toBe("Draft for A");
     expect(h.requests()).toEqual([]);
@@ -160,7 +207,7 @@ it("unlocks the displayed composer at the watchdog, even if an unacknowledged op
   } finally { await h.window.happyDOM.close(); }
 });
 
-it("sends the first DeepSeek prompt as soon as the host names the unlisted New", async () => {
+it.each([true, false])("sends the first DeepSeek prompt with the draft reply before the name: %s", async replyFirst => {
   const h = bootChat();
   try {
     h.frame({ type: "providerState", providers: [{ id: "deepseek", connected: true }] });
@@ -170,12 +217,14 @@ it("sends the first DeepSeek prompt as soon as the host names the unlisted New",
     h.expectWaiting();
     h.frame({ type: "clearMessages" });
     h.frame({ type: "sessionTarget", provider: "deepseek" });
-    h.identify("deepseek-new", alpha.cwd, "deepseek");
     const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
-    h.frame({ type: "composerDraftSession", sessionId: "deepseek-new", draftId });
-    h.list("deepseek-new"); // DeepSeek lists the chat after its first prompt.
+    const reply = () => h.frame({ type: "composerDraftSession", sessionId: "deepseek-new", draftId });
+    if (replyFirst) reply();
+    h.identify("deepseek-new", alpha.cwd, "deepseek");
+    if (!replyFirst) reply();
     h.frame({ type: "setBusy", value: false });
     expect(h.button.disabled).toBe(false);
+    expect(h.doc.querySelector<HTMLButtonElement>("#new-project-btn")?.hidden).toBe(false);
     h.enter();
     expect(h.requests()).toEqual([{ type: "send", text: prompt }]);
   } finally { await h.window.happyDOM.close(); }
@@ -198,8 +247,8 @@ it.each(["unreachable", "replaced"])("releases a phone resume when the host link
   } finally { await h.window.happyDOM.close(); }
 });
 
-it("holds through the legacy project selection and sends once the host names a reused empty chat", async () => {
-  const h = bootChat({ remote: true, capable: false });
+it("waits through the legacy project selection for the second leg's draft reply", async () => {
+  const h = bootChat({ remote: true, projectNew: false });
   try {
     const latest = conversation("latest", beta.cwd);
     const empty = { ...conversation("empty", beta.cwd), numMessages: 0 };
@@ -212,12 +261,15 @@ it("holds through the legacy project selection and sends once the host names a r
     h.repos(beta.cwd);
     h.identify("latest", beta.cwd, "grok", true);
     h.expectWaiting();
-    (h.window as unknown as { __grokLegacyRailNew(id: string): void }).__grokLegacyRailNew("latest");
+    const draftId = (h.window as unknown as { __grokLegacyRailNew(id: string): string }).__grokLegacyRailNew("latest");
+    expect(draftId).toBeTruthy();
     h.list("latest", [latest, empty]);
     h.expectWaiting();
     h.frame({ type: "clearMessages" });
     h.identify("empty", beta.cwd);
     h.frame({ type: "setBusy", value: false });
+    h.expectWaiting();
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "empty" });
     expect(h.button.disabled).toBe(false);
     expect(h.input.value).toBe(prompt);
     h.enter();
@@ -240,6 +292,24 @@ it.each(["refused", "disconnected"])("keeps both drafts when a New is %s", async
   } finally { await h.window.happyDOM.close(); }
 });
 
+it("remembers the displayed conversation again after a refused cross-project open", async () => {
+  const h = bootChat({ remote: true });
+  try {
+    h.link(true);
+    const storage = h.window.sessionStorage;
+    const key = Object.keys(storage).find(key => key.startsWith("grok.remote.tabSession:"))!;
+    const remembered = storage.getItem(key);
+    expect(remembered).toContain('"id":"a"');
+    const other = { ...conversation("other", beta.cwd), projectCwd: beta.cwd, updatedAt: Date.now() };
+    h.frame({ type: "recentSessions", entries: [other] });
+    click(h.window, h.doc.querySelector('#projects-rail [data-session-id="other"]')!);
+    expect(h.posted).toContainEqual(expect.objectContaining({ type: "resumeSession", id: "other", claim: true }));
+    expect(storage.getItem(key)).toBeNull();
+    h.frame({ type: "error", resumeFailed: { id: "other" }, text: "Could not restore the conversation." });
+    expect(storage.getItem(key)).toBe(remembered);
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it("keeps a named New's draft if the link drops before the draft id is bound", async () => {
   const h = bootChat({ remote: true });
   try {
@@ -248,6 +318,20 @@ it("keeps a named New's draft if the link drops before the draft id is bound", a
     h.typeDraft();
     h.expectWaiting();
     h.identify("unlisted", alpha.cwd);
+    h.expectWaiting();
+    h.link(false);
+    expect(h.input.value).toBe(prompt);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("keeps a bound New's draft if the link drops before the screen changes", async () => {
+  const h = bootChat({ remote: true });
+  try {
+    h.link(true);
+    h.newHere();
+    h.typeDraft();
+    const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "unlisted" });
     expect(h.button.disabled).toBe(false);
     h.link(false);
     expect(h.input.value).toBe(prompt);

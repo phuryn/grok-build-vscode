@@ -27401,7 +27401,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // A spawn names its agent and model; an empty chat on another agent is
     // not that chat.
     const unused = spawn ? undefined : this.findUnusedEmptySession(targetCwd, "local", leavingId);
-    if (unused) onCreated?.(unused.id);
     let opened = unused?.session;
     if (unused?.session?.client) {
       this.focusSession(unused.session);
@@ -27432,6 +27431,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (created.activeSessionId) onCreated?.(created.activeSessionId);
       if (spawn) await this.handSpawnDraft(created, spawn, "local");
     }
+    // Send can proceed as soon as the draft reply arrives. A catalog match
+    // alone does not mean that a reused conversation has finished opening.
+    if (unused && opened?.activeSessionId === unused.id) onCreated?.(unused.id);
     if (!spawn && origin === "local" && opened === this.focused) this.restoreClosedDesktopDraft(opened);
     await this.persistWorktreeBinding(this.focused);
     this.sweepEmptySessions(this.sessionCwd(this.focused));
@@ -27446,7 +27448,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.postSessionsList();
   }
 
-  private focusRemoteSession(clientId: string, session: Session, notifyCatalog = true): void {
+  private focusRemoteSession(
+    clientId: string, session: Session, notifyCatalog = true, onBound?: (id: string) => void,
+  ): void {
     const cwd = this.remoteClients.cwd(clientId);
     this.remoteClients.setActive(clientId, session);
     this.touch(session);
@@ -27462,6 +27466,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const msg of this.uiSnapshot(session)) {
       this.sendRemoteClient(clientId, msg);
     }
+    if (session.activeSessionId) onBound?.(session.activeSessionId);
     if (notifyCatalog) this.postRepoCatalog();
     // `clearMessages` above drops the client's latched name, and this path builds
     // its own targeted list instead of going through postSessionsList — so the
@@ -27496,15 +27501,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.parkRemoteSession(clientId);
     this.dropRemoteVoice(clientId);
     const unused = spawn ? undefined : this.findUnusedEmptySession(cwd, "remote", leavingId);
-    if (unused) onCreated?.(unused.id);
     if (unused?.session?.client) {
-      this.focusRemoteSession(clientId, unused.session, notifyCatalog);
+      this.focusRemoteSession(clientId, unused.session, notifyCatalog, onCreated);
       return;
     }
     if (unused?.session) {
       this.remoteClients.setActive(clientId, unused.session);
       this.emit(unused.session, { type: "clearMessages" });
       await this.startSession(unused.id, unused.session, "ensure");
+      if (unused.session.activeSessionId === unused.id) onCreated?.(unused.id);
       await this.persistWorktreeBinding(unused.session);
       this.sweepEmptySessions(this.sessionCwd(unused.session));
       if (notifyCatalog) this.postRepoCatalog();
@@ -27513,6 +27518,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (unused) {
       await this.openRemoteSession(clientId, unused.id, unused.cwd, notifyCatalog);
+      const currentClient = ownerTabToken ? this.remoteClients.clientForTabToken(ownerTabToken) : clientId;
+      if (currentClient && this.remoteClients.active(currentClient)?.activeSessionId === unused.id) onCreated?.(unused.id);
       return;
     }
     const session = new Session();

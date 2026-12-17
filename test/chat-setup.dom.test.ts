@@ -208,7 +208,7 @@ describe("first-chat setup", () => {
 
   it("reports a repeat only for a different empty chat and re-arms without fresh capabilities", () => {
     const h = bootWebview();
-    connected(h, { chatSetup: requiredOffer });
+    connected(h, { chatSetup: requiredOffer, capabilities: { composerDraftSession: true } });
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
     const attempt = () => {
       input.value = "Keep this";
@@ -221,12 +221,14 @@ describe("first-chat setup", () => {
     attempt();
     expect(activity(h)).toEqual(["shown", "send_held"]);
     click(h.window, h.doc.getElementById("new-btn")!);
+    const draftId = h.posted.findLast(msg => msg.type === "newSession")?.draftId;
     dispatch(h.window, { type: "session", sessionId: "next", provider: "grok", models: [] });
     dispatch(h.window, { type: "setBusy", value: false });
     expect(card(h)).toBeTruthy();
     expect(h.doc.querySelector<HTMLButtonElement>("#send-btn")!.disabled).toBe(true);
     dispatch(h.window, { type: "sessionName", sessionId: "next", name: "New session", cwd: "/work/repo" });
     dispatch(h.window, { type: "sessions", activeId: "next", entries: [{ id: "next", cwd: "/work/repo", displayName: "New session" }], dots: {} });
+    dispatch(h.window, { type: "composerDraftSession", sessionId: "next", draftId });
     attempt();
     expect(activity(h)).toEqual(["shown", "send_held", "shown", "send_held"]);
     radio(h, "knowledge").click();
