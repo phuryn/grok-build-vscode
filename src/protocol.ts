@@ -1439,7 +1439,7 @@ export type WebviewMsg =
   | { type: "openWorktreeTrust" }
   | ({ type: "desktopWorktree"; sessionId: string } & (
       | { action: "where"; where: "project" | "worktree" }
-      | { action: "send"; text: string; chips?: FileChip[] }
+      | { action: "send"; text: string; chips?: FileChip[]; submissionId?: string }
       | { action: "continue"; moveChanges: boolean }
       | { action: "cancel" | "preview" | "recreate" | "useProject" }
     ))
