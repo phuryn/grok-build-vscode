@@ -4,6 +4,7 @@
 // message (the CLI tip isn't a valid rewind target), Edit is shown ONLY there.
 // Between them every user message has a way back.
 import { describe, it, expect } from "vitest";
+import type { HostMsg } from "../src/protocol";
 import { bootWebview, dispatch, click } from "./webview-harness";
 
 const send = (window: any, text: string) =>
@@ -12,6 +13,85 @@ const send = (window: any, text: string) =>
 const userBubbles = (doc: Document) => [...doc.querySelectorAll(".msg.user:not(.queued)")];
 const editBtn = (el: Element) => el.querySelector(".msg-edit-btn") as HTMLButtonElement;
 const rewindBtn = (el: Element) => el.querySelector(".msg-rewind-btn") as HTMLButtonElement;
+
+describe("truncation from a legacy linked host", () => {
+  function linkedView() {
+    const h = bootWebview({ remote: true });
+    const post = (message: HostMsg) => dispatch(h.window, message);
+    const replay = (messages: HostMsg[]) => {
+      post({ type: "clearMessages" });
+      post({ type: "session", sessionId: "saved", provider: "grok", models: [] });
+      post({ type: "sessionName", sessionId: "saved", name: "Saved", cwd: "/repo" });
+      post({ type: "historyReplay", active: true });
+      post({ type: "historyBatch", messages });
+      post({ type: "historyReplay", active: false });
+      post({ type: "setBusy", value: false });
+    };
+    post({ type: "initialState", capabilities: { remoteRewind: true, rewindConfirmation: true } });
+    h.posted.length = 0;
+    return { ...h, post, replay };
+  }
+
+  const turns = (start: number, count: number): HostMsg[] => Array.from({ length: count }, (_, i): HostMsg[] => [
+    { type: "userMessageChunk", text: "Prompt ", startsMessage: true },
+    { type: "userMessageChunk", text: String(start + i) },
+    { type: "messageChunk", text: `Reply ${start + i}` },
+    { type: "agentEnd" },
+  ]).flat();
+
+  it.each([false, true])("cuts a complete short window and keeps actions available (buffered=%s)", async buffered => {
+    const h = linkedView();
+    try {
+      const notice = { type: "truncateMessages", surviving: 2 } as const;
+      const frames: HostMsg[] = [{ type: "setBusy", value: true, locked: true }, ...turns(1, 3)];
+      h.replay(buffered ? [...frames, notice] : frames);
+      if (!buffered) h.post(notice);
+      const users = userBubbles(h.doc);
+      expect(users.map(el => el.querySelector(".body")?.textContent)).toEqual(["Prompt 1", "Prompt 2"]);
+      expect(h.doc.getElementById("messages")?.textContent).not.toContain("Reply 3");
+      expect(users.map(el => rewindBtn(el).hidden)).toEqual([false, true]);
+      expect(users.map(el => editBtn(el).hidden)).toEqual([true, false]);
+      expect(rewindBtn(users[0]).disabled).toBe(false);
+      expect(editBtn(users[1]).disabled).toBe(false);
+      click(h.window, editBtn(users[1]));
+      click(h.window, h.doc.querySelector(".confirm-overlay .confirm-btn:last-child")!);
+      await Promise.resolve();
+      expect(h.posted).toContainEqual({ type: "editLastMessage", sessionId: "saved", text: "Prompt 2",
+        confirmed: true, userBubbleIndex: 1, totalUserBubbles: 2 });
+      expect(h.posted.filter(message => message.type === "ready")).toHaveLength(0);
+    } finally { await h.window.happyDOM.close(); }
+  });
+
+  it.each([[10, true], [10, false], [11, false], [4, false]] as const)(
+    "blocks actions after replaying %i prompts with an unknown start or a full window (live notice=%s)",
+    async (count, live) => {
+      const h = linkedView();
+      try {
+        const frames: HostMsg[] = count > 10
+          ? [{ type: "setBusy", value: true, locked: true }, ...turns(1, count)]
+          : turns(3, count);
+        const notice = { type: "truncateMessages", surviving: count } as const;
+        if (live) {
+          h.replay(frames);
+          h.post(notice);
+          h.post(notice);
+          expect(rewindBtn(userBubbles(h.doc)[0]).disabled).toBe(true);
+        }
+        h.replay([...frames, notice]);
+        const users = userBubbles(h.doc);
+        const rewind = rewindBtn(users[2]);
+        const edit = editBtn(users.at(-1)!);
+        expect(rewind.disabled).toBe(true);
+        expect(edit.disabled).toBe(true);
+        click(h.window, rewind);
+        click(h.window, edit);
+        expect(h.doc.querySelector(".confirm-overlay")).toBeNull();
+        expect(h.posted.filter(message => message.type === "rewindSession" || message.type === "editLastMessage")).toHaveLength(0);
+        expect(h.posted.filter(message => message.type === "ready")).toHaveLength(live ? 1 : 0);
+      } finally { await h.window.happyDOM.close(); }
+    },
+  );
+});
 
 describe("Edit on the latest user message (#56)", () => {
   it("shows Edit only on the newest message, exactly where Rewind is hidden", () => {

@@ -108,6 +108,22 @@ function replayBuffer(h: Harness, session: Session) {
   dispatch(h.window, { type: "historyReplay", active: false });
 }
 
+it("keeps Grok's reopened prompt count aligned with the desk through split hidden and visible turns", async () => {
+  const desk = view(80);
+  const { session } = await coldReplay(desk, client => {
+    user(client, "[grok-build-vscode "); user(client, "primer v4]"); answer(client, "primer reply");
+    user(client, "First "); user(client, "prompt"); answer(client, "first reply");
+    user(client, "The user sent a message "); user(client, "while you were working:\nsteer"); answer(client, "steer reply");
+    user(client, "<system-"); user(client, "reminder>maintenance"); answer(client, "hidden reply");
+    user(client, "[Plan rejected]"); user(client, "Second prompt"); answer(client, "second reply");
+    user(client, "Third prompt"); answer(client, "third reply");
+  });
+  const prompts = [...desk.doc.querySelectorAll(".msg.user:not([data-steer='1']) .body")].map(el => el.textContent);
+  expect(prompts).toEqual(["First prompt", "Second prompt", "Third prompt"]);
+  expect(session.userMessageCount).toBe(prompts.length);
+  expect(session.interjectionCount).toBe(1);
+});
+
 describe("workflow replay routing", () => {
   it.each([false, true])("anchors an early replay frame after its launch receipt (separate update=%s)", async separateUpdate => {
     const h = view(80);

@@ -3,6 +3,7 @@ import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
 import { bracketRemoteSnapshot } from "../src/remote-policy";
+import type { HostMsg } from "../src/protocol";
 import { bootWebview, click, dispatch } from "./webview-harness";
 import {
   historyEventCount,
@@ -108,7 +109,7 @@ it.each([["rewindSession", false, 2], ["editLastMessage", false, 11], ["rewindSe
       for (const frame of bracketRemoteSnapshot(session.buffer)) {
         dispatch(h.window, legacy && frame.type === "historyBatch" ? {
           type: "historyBatch",
-          messages: [...frame.messages, { type: "truncateMessages", surviving: 12 }],
+          messages: frame.messages,
         } : frame);
       }
       expect(h.posted.slice(beforeReplay).some(msg => msg.type === "ready")).toBe(false);
@@ -747,9 +748,9 @@ describe("survivingUserMessagesAfterRewind", () => {
 // to be cut at the same point the DOM is — otherwise switching sessions and back
 // resurrects every turn the rewind just discarded.
 describe("truncateReplayBuffer", () => {
-  const u = (steer?: boolean) => ({ type: "userMessage", ...(steer ? { steer: true } : {}) });
-  const a = { type: "agentEnd" };
-  const t = { type: "toolCall" };
+  const u = (steer?: boolean): HostMsg => ({ type: "userMessage", text: "prompt", ...(steer ? { steer: true } : {}) });
+  const a: HostMsg = { type: "agentEnd" };
+  const t: HostMsg = { type: "toolCall", call: {} };
 
   it("keeps everything before the first discarded user message", () => {
     const buf = [u(), a, u(), t, a, u(), a];
@@ -777,6 +778,24 @@ describe("truncateReplayBuffer", () => {
   it("keeps a steer that belongs to the last surviving turn", () => {
     const buf = [u(), a, u(), u(true), a, u(), a];
     expect(truncateReplayBuffer(buf, 2)).toEqual([u(), a, u(), u(true), a]);
+  });
+
+  it("cuts reopened chunk groups at the first discarded prompt in reopened and mixed history", () => {
+    const chunk = (text: string, startsMessage?: true): HostMsg => ({ type: "userMessageChunk", text, startsMessage });
+    const primer = [chunk("[grok-build-vscode "), chunk("primer v4]"), a];
+    const first = [chunk("first "), chunk("prompt"), chunk("The user sent a message ", true),
+      chunk("while you were working:\nsteer"), a];
+    const hidden = [chunk("<system-reminder>maintenance", true), chunk("[Plan approved]", true), a];
+    const second = [chunk("[Plan rejected]", true), chunk(" second prompt"), a];
+    const third = [chunk("third ", true), chunk("prompt"), a];
+    const reopened = [...primer, ...first, ...hidden, ...second, ...third];
+    expect(truncateReplayBuffer(reopened, 2)).toEqual([...primer, ...first, ...hidden, ...second]);
+    expect(truncateReplayBuffer(reopened, 0)).toEqual(primer);
+
+    const liveSteer = [u(true), a];
+    const mixed = [...reopened, ...liveSteer, u(), a, u(), a];
+    expect(truncateReplayBuffer(mixed, 3)).toEqual([...reopened, ...liveSteer]);
+    expect(truncateReplayBuffer(mixed, 4)).toEqual([...reopened, ...liveSteer, u(), a]);
   });
 
   it("does not mutate the input", () => {

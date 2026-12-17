@@ -1024,6 +1024,7 @@
     historyPrefix: [],
     historyPrefixUserCount: 0,
     droppedUserBubbles: 0,
+    legacyHistoryMayBeTrimmed: false,
     rewindNeedsReplay: false,
     historyPrefixPlans: [],
     historyPrefixPermissions: [],
@@ -12969,6 +12970,7 @@
   const HISTORY_WINDOW_USER_TURNS = 30;
   const HISTORY_PREPEND_USER_TURNS = 40;
   const HISTORY_PREPEND_PX = 720;
+  const LEGACY_REMOTE_HISTORY_USER_LIMIT = 10;
   let historyPark = null;
   let prependLock = 0;
 
@@ -13015,6 +13017,7 @@
     state.historyPrefix = [];
     state.historyPrefixUserCount = 0;
     state.droppedUserBubbles = 0;
+    state.legacyHistoryMayBeTrimmed = false;
     state.rewindNeedsReplay = false;
     state.historyPrefixPlans = [];
     state.historyPrefixPermissions = [];
@@ -13031,7 +13034,7 @@
     "permissionRequest", "permissionOptions", "permissionResolved", "agentMessageInbox",
     "exitPlanRequest", "planResolved", "questionRequest", "questionResolved", "planNotice",
     "subscriptionUsage",
-    "autoCompactNotice", "planBlocked", "promptComplete", "commandOutput",
+    "autoCompactNotice", "planBlocked", "promptComplete", "commandOutput", "truncateMessages",
     "agentReset", "agentError", "agentEnd", "exit", "sessionContext",
     "xaiNotification", "subagentUpdate", "childStream", "runProgress",
     "summarizing",
@@ -13068,6 +13071,18 @@
     state.droppedUserBubbles = !IS_REMOTE ? 0
       : Number.isSafeInteger(dropped) && dropped >= 0 ? dropped : null;
     state.rewindNeedsReplay = false;
+    if (state.droppedUserBubbles === null) {
+      const frames = flattenHistoryMessages(held);
+      const batch = held.find(m => m.type === "historyBatch");
+      const first = (batch ? flattenHistoryMessages([batch]) : frames)
+        .find(m => m.type !== "planHistoryQueue" && m.type !== "permissionHistoryQueue");
+      // Old hosts can also trim by bytes. A cut starts on a prompt, with only
+      // plan and permission queues carried over from before that prompt.
+      const mayHaveLostPrefix = first?.type === "userMessage" || first?.type === "userMessageChunk";
+      state.legacyHistoryMayBeTrimmed = mayHaveLostPrefix
+        || countHistoryReplayCounters(frames).userMsgCount >= LEGACY_REMOTE_HISTORY_USER_LIMIT;
+      state.rewindNeedsReplay = state.legacyHistoryMayBeTrimmed && frames.some(m => m.type === "truncateMessages");
+    }
     const split = splitHistoryWindow(held, historyWindowTurns());
     if (split.suffix.some((m) => m.type === "forkPointsCleared")) {
       split.prefix = stripForkActions(split.prefix);
@@ -25819,17 +25834,16 @@ ${fullText}`
         break;
       }
       case "truncateMessages": {
-        // Older hosts buffered this notice after cutting the transcript.
-        if (IS_REMOTE && state.replaying) break;
-        if (state.droppedUserBubbles === null) {
-          // A legacy replay may have started mid-conversation. An absolute
-          // survivor count cannot identify its surviving rows. Ask for the
-          // current window before the remaining buttons can send any ordinal.
-          if (!state.rewindNeedsReplay) {
-            state.rewindNeedsReplay = true;
-            refreshUserRewindButtons();
-            vscode.postMessage({ type: "ready" });
-          }
+        if (IS_REMOTE && state.replaying && state.droppedUserBubbles !== null) break;
+        if (state.droppedUserBubbles === null && (
+          state.legacyHistoryMayBeTrimmed || visibleUserBubbleCount() >= LEGACY_REMOTE_HISTORY_USER_LIMIT || state.rewindNeedsReplay
+        )) {
+          // A survivor count is absolute. Freeze indexed actions until a
+          // replay can establish the window's start, and ask only on live delivery.
+          if (state.rewindNeedsReplay) break;
+          state.rewindNeedsReplay = true;
+          refreshUserRewindButtons();
+          if (!state.replaying) vscode.postMessage({ type: "ready" });
           break;
         }
         // Rewind/edit: drop only the discarded turns instead of clearing the
@@ -25840,8 +25854,10 @@ ${fullText}`
         // lastElementChild is not a stale node we are about to drop.
         flushPendingTranscriptClear();
         const totalSurvivors = Math.max(0, Number(msg.surviving) || 0);
-        state.droppedUserBubbles = Math.min(state.droppedUserBubbles, totalSurvivors);
-        const surviving = totalSurvivors - state.droppedUserBubbles;
+        if (state.droppedUserBubbles !== null) {
+          state.droppedUserBubbles = Math.min(state.droppedUserBubbles, totalSurvivors);
+        }
+        const surviving = totalSurvivors - (state.droppedUserBubbles ?? 0);
         if (surviving < (state.historyPrefixUserCount || 0)) {
           const trimmed = splitHistoryWindow(state.historyPrefix, (state.historyPrefixUserCount || 0) - surviving);
           state.historyPrefix = trimmed.prefix;

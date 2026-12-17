@@ -18,8 +18,52 @@
 
 import { isPrimerText } from "./grok-primer";
 import { isHookRow } from "./grok-hooks";
+import { countsAsUserBubble, isInterjectionText } from "./plan-restore";
 import type { HostMsg } from "./protocol";
 import { unwrapExtResult } from "./worktree";
+
+export function replayUserMessageKind(text: string): "prompt" | "interjection" | "hidden" {
+  if (isPrimerText(text)) return "hidden";
+  if (isInterjectionText(text)) return "interjection";
+  return countsAsUserBubble(text) ? "prompt" : "hidden";
+}
+
+export type UserBoundary = { index: number; droppedUsers: number; droppedInterjections: number };
+
+/** Ordinary prompt starts in a replay buffer, including a mix of loaded and live turns. */
+export function replayUserBoundaries(buffer: readonly HostMsg[]): UserBoundary[] {
+  const boundaries: UserBoundary[] = [];
+  let droppedInterjections = 0;
+  const addUser = (index: number) => {
+    boundaries.push({ index, droppedUsers: boundaries.length, droppedInterjections });
+  };
+  let chunkStart = -1;
+  let chunkText = "";
+  const finishChunks = () => {
+    if (chunkStart >= 0) {
+      const kind = replayUserMessageKind(chunkText);
+      if (kind === "interjection") droppedInterjections++;
+      else if (kind === "prompt") addUser(chunkStart);
+    }
+    chunkStart = -1;
+    chunkText = "";
+  };
+  buffer.forEach((msg, index) => {
+    if (msg.type === "userMessageChunk") {
+      if (msg.startsMessage) finishChunks();
+      if (chunkStart < 0) chunkStart = index;
+      chunkText += msg.text;
+      return;
+    }
+    finishChunks();
+    if (msg.type === "userMessage") {
+      if (msg.steer === true) droppedInterjections++;
+      else addUser(index);
+    }
+  });
+  finishChunks();
+  return boundaries;
+}
 
 export function historyEventCount(messages: readonly HostMsg[]): number {
   return messages.reduce(
@@ -297,24 +341,16 @@ export function survivingUserMessagesAfterRewind(
  * rewind that only truncates the visible DOM would resurrect the discarded
  * turns the moment the user switched sessions and back.
  *
- * Counts `userMessage` entries, skipping steered ones — they render a bubble
- * but aren't prompts and have no rewind point, exactly as in the DOM. Keeps
- * everything up to (not including) the message that starts the first discarded
- * turn. A buffer with fewer user messages than `surviving` is returned intact.
+ * Keep everything before the first discarded prompt, using the same prompt
+ * boundaries as linked replay. Keep the whole buffer if no prompt was discarded.
  */
-export function truncateReplayBuffer<T extends { type: string; steer?: boolean }>(
-  buffer: T[],
+export function truncateReplayBuffer(
+  buffer: HostMsg[],
   surviving: number,
-): T[] {
+): HostMsg[] {
   if (surviving < 0) return [];
-  let seen = 0;
-  for (let i = 0; i < buffer.length; i++) {
-    const m = buffer[i];
-    if (m.type !== "userMessage" || m.steer) continue;
-    if (seen === surviving) return buffer.slice(0, i);
-    seen++;
-  }
-  return buffer;
+  const firstDiscarded = replayUserBoundaries(buffer)[surviving];
+  return firstDiscarded ? buffer.slice(0, firstDiscarded.index) : buffer;
 }
 
 /**

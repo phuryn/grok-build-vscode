@@ -12,51 +12,13 @@
 
 import type { HostMsg, HostUiCapabilities, WebviewMsg } from "./protocol";
 import { isImageChip, type FileChip } from "./chips";
-import { isPrimerText } from "./grok-primer";
 import { projectMcpServersMessageForRemote } from "./mcp";
-import { countsAsUserBubble, isInterjectionText } from "./plan-restore";
-import { historyEventCount } from "./rewind";
+import { historyEventCount, replayUserBoundaries, type UserBoundary } from "./rewind";
 import { cwdIsAuthorized } from "./workspace-auth";
 
 export const REMOTE_HISTORY_USER_LIMIT = 10;
 /** Keep reconnect history comfortably below the relay's 36 MiB WS ceiling. */
 export const REMOTE_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
-
-type UserBoundary = { index: number; droppedUsers: number; droppedInterjections: number };
-
-function remoteUserBoundaries(buffer: readonly HostMsg[]): UserBoundary[] {
-  const boundaries: UserBoundary[] = [];
-  let droppedInterjections = 0;
-  const addUser = (index: number) => {
-    boundaries.push({ index, droppedUsers: boundaries.length, droppedInterjections });
-  };
-  let chunkStart = -1;
-  let chunkText = "";
-  const finishChunks = () => {
-    if (chunkStart >= 0 && !isPrimerText(chunkText)) {
-      // The envelope is anchored, so hidden reminders and markers cannot match it.
-      if (isInterjectionText(chunkText)) droppedInterjections++;
-      else if (countsAsUserBubble(chunkText)) addUser(chunkStart);
-    }
-    chunkStart = -1;
-    chunkText = "";
-  };
-  buffer.forEach((msg, index) => {
-    if (msg.type === "userMessageChunk") {
-      if (msg.startsMessage) finishChunks();
-      if (chunkStart < 0) chunkStart = index;
-      chunkText += msg.text;
-      return;
-    }
-    finishChunks();
-    if (msg.type === "userMessage") {
-      if (msg.steer === true) droppedInterjections++;
-      else addUser(index);
-    }
-  });
-  finishChunks();
-  return boundaries;
-}
 
 type CounterPositioned = {
   afterUserMessage?: number;
@@ -138,7 +100,7 @@ function historyBatchBytes(messages: readonly HostMsg[], droppedUserBubbles: num
 /** Mark a reconnect snapshot as replayed UI state. The batch owns one outer
  * bracket pair, so buffered load-session brackets are removed before delivery. */
 export function bracketRemoteSnapshot(buffer: readonly HostMsg[]): HostMsg[] {
-  const boundaries = remoteUserBoundaries(buffer);
+  const boundaries = replayUserBoundaries(buffer);
   let start = boundaries.length > REMOTE_HISTORY_USER_LIMIT
     ? boundaries[boundaries.length - REMOTE_HISTORY_USER_LIMIT]
     : { index: 0, droppedUsers: 0, droppedInterjections: 0 };

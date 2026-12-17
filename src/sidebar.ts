@@ -554,6 +554,7 @@ import {
   resolveUserBubbleRewind,
   survivingUserMessagesAfterRewind,
   truncateReplayBuffer,
+  replayUserMessageKind,
   rewindConfirmMessage,
   selectableRewindPoints,
   userFacingRewindPoints,
@@ -14994,11 +14995,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           }
         } else fork = session.forkPoints.replayUser(messageId);
       }
+      const grok = session.provider === "grok";
+      if (grok && session.inUserMessage && session.buffer.at(-1)?.type !== "userMessageChunk") {
+        // The desk can consume the separating frame before rendering the held chunks.
+        fork = { startsMessage: true };
+      }
       if (fork.startsMessage) session.inUserMessage = false;
       // Older extension sessions contain a hidden primer user turn. Don't count
       // it toward plan positions, but forward it so the webview's matching
       // legacy pattern suppresses the primer bubble and grok's acknowledgement.
-      if (!session.inUserMessage && isPrimerText(text)) {
+      if (!grok && !session.inUserMessage && isPrimerText(text)) {
         session.inUserMessage = true;
         this.emit(session, {
           type: "userMessageChunk",
@@ -15017,13 +15023,23 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // landed at the END of the conversation on the next restore.
       if (!session.inUserMessage) {
         session.replayUserRaw = "";
-        session.replayUserCounted = countsAsUserBubble(text);
+        session.replayUserCounted = !grok && countsAsUserBubble(text);
         session.replayUserIsInterjection = false;
         if (session.replayUserCounted) session.userMessageCount += 1;
         session.inUserMessage = true;
       }
       session.replayUserRaw += text;
-      if (!session.replayUserIsInterjection && isInterjectionText(session.replayUserRaw)) {
+      if (grok) {
+        // A split primer, reminder, or verdict can change classification as
+        // more text arrives. Count the accumulated text as replay does.
+        const kind = replayUserMessageKind(session.replayUserRaw);
+        const counted = kind === "prompt";
+        const interjection = kind === "interjection";
+        session.userMessageCount += Number(counted) - Number(session.replayUserCounted);
+        session.interjectionCount += Number(interjection) - Number(session.replayUserIsInterjection);
+        session.replayUserCounted = counted;
+        session.replayUserIsInterjection = interjection;
+      } else if (!session.replayUserIsInterjection && isInterjectionText(session.replayUserRaw)) {
         session.replayUserIsInterjection = true;
         session.interjectionCount += 1;
         if (session.replayUserCounted) {

@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HostMsg } from "../src/protocol";
 import { REMOTE_HISTORY_USER_LIMIT } from "../src/remote-policy";
 import { Session } from "../src/session";
 import { GrokSidebar } from "../src/sidebar";
 import { replayHost } from "./sidebar-replay-harness";
+import { bootWebview, click, dispatch } from "./webview-harness";
 
 const steering = {
   type: "steeringState", provider: "codex", sessionId: "chat",
@@ -148,6 +149,83 @@ describe("live state after replay without a buffered handshake", () => {
       messages: Array.from({ length: 10 }, (_, i) => ({ type: "userMessage", text: `Prompt ${i + 1}` })),
     });
   });
+
+  it.each([["editLastMessage", 4, false], ["rewindSession", 3, false], ["editLastMessage", 4, true],
+    ["rewindSession", 3, true]] as const)(
+    "replays only survivors after a phone %s targeting prompt %i in a reopened Grok chat (live suffix=%s)", async (type, target, mixed) => {
+      const { sidebar, session, remote, local } = setup();
+      const primer = "[grok-build-vscode primer v4]";
+      const points = [primer, "Prompt 1", "Prompt 2", "Prompt 3", "Prompt 4"].map((promptPreview, promptIndex) => ({
+        promptIndex, promptPreview, hasFileChanges: false, numFileSnapshots: 0,
+      }));
+      const executeRewind = vi.fn(async ({ targetPromptIndex }: { targetPromptIndex: number }) => {
+        points.splice(targetPromptIndex);
+        return { success: true, targetPromptIndex, mode: "all", revertedFiles: [] };
+      });
+      Object.assign(session.client!, { listRewindPoints: async () => points.slice(), executeRewind });
+      session.provider = "grok";
+      session.hasHistory = true;
+      session.status = "done";
+      session.userMessageCount = points.length - 1;
+      session.buffer = points.flatMap(({ promptPreview, promptIndex }): HostMsg[] => [
+        ...(mixed && promptIndex >= 3 ? [{ type: "userMessage" as const, text: promptPreview }] : [
+          { type: "userMessageChunk" as const, text: promptPreview.slice(0, 3), startsMessage: true as const },
+          { type: "userMessageChunk" as const, text: promptPreview.slice(3) },
+        ]),
+        ...(promptIndex === 1 ? [{ type: "userMessageChunk" as const, startsMessage: true as const,
+          text: "The user sent a message while you were working:\nSteer" }] : []),
+        { type: "messageChunk", text: `Reply ${promptIndex}` },
+        { type: "agentEnd" },
+      ]);
+      sidebar.truncateSessionCardsAfterRewind = vi.fn();
+      sidebar.buildInitialStateMsg = () => ({ type: "initialState", capabilities: { remoteRewind: true, rewindConfirmation: true } });
+      const h = bootWebview({ remote: true });
+      const desk = bootWebview({ vscode: true });
+      const show = (frames: HostMsg[]) => frames.forEach(frame => dispatch(h.window, frame));
+      const prompts = (doc: Document) => [...doc.querySelectorAll(".msg.user:not([data-steer='1']) .body")].map(el => el.textContent);
+      const replayDesk = () => {
+        dispatch(desk.window, { type: "clearMessages" });
+        dispatch(desk.window, { type: "historyReplay", active: true });
+        for (const frame of session.buffer) dispatch(desk.window, frame);
+        dispatch(desk.window, { type: "historyReplay", active: false });
+      };
+      const request = async (action: "editLastMessage" | "rewindSession", expectedIndex: number, expectedCount: number) => {
+        const button = h.doc.querySelector(action === "editLastMessage" ? ".msg-edit-btn:not([hidden])" :
+          `.msg.user[data-user-bubble-index='${expectedIndex}'] .msg-rewind-btn:not([hidden])`);
+        expect(button).toBeTruthy();
+        click(h.window, button!);
+        click(h.window, h.doc.querySelector(".confirm-overlay .confirm-btn:last-child")!);
+        await Promise.resolve();
+        const message = h.posted.findLast(frame => frame.type === action);
+        expect(message).toMatchObject({ userBubbleIndex: expectedIndex, totalUserBubbles: expectedCount, confirmed: true });
+        await sidebar.onMessage(message, "remote", "viewer");
+      };
+      try {
+        show(sidebar.buildRemoteSnapshot("viewer"));
+        replayDesk();
+        expect(prompts(h.doc)).toEqual(["Prompt 1", "Prompt 2", "Prompt 3", "Prompt 4"]);
+        expect(prompts(desk.doc)).toEqual(prompts(h.doc));
+        await request(type, target - 1, 4);
+        expect(executeRewind).toHaveBeenLastCalledWith({ targetPromptIndex: target, mode: "all" });
+        expect(session.userMessageCount).toBe(target - 1);
+        expect(local).toContainEqual({ type: "truncateMessages", surviving: target - 1 });
+        expect(remote).toContainEqual({ type: "restoreComposer", sessionId: "chat", text: `Prompt ${target}` });
+        show(remote.splice(0));
+        expect(prompts(h.doc)).toEqual(points.slice(1).map(point => point.promptPreview));
+        for (const frame of local) dispatch(desk.window, frame);
+        expect(prompts(desk.doc)).toEqual(prompts(h.doc));
+        replayDesk();
+        expect(prompts(desk.doc)).toEqual(prompts(h.doc));
+        expect(h.doc.querySelector("#messages")?.textContent).not.toContain(`Reply ${target}`);
+        await request("rewindSession", 0, target - 1);
+        expect(executeRewind).toHaveBeenCalledTimes(2);
+        expect(executeRewind).toHaveBeenLastCalledWith({ targetPromptIndex: 1, mode: "all" });
+      } finally {
+        await h.window.happyDOM.close();
+        await desk.window.happyDOM.close();
+      }
+    },
+  );
 
   it("restores a targeted remote focus", () => {
     const { sidebar, session, remote } = setup();
