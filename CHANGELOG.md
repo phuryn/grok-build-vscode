@@ -4,15 +4,15 @@
 
 ### Changed
 
-- **A new chat's project and Where sit together above the message box.** The project button shows the project's own icon and colour, as the project list does. **Where** (Project folder or New worktree) moved up beside it from the bar below, and both go away once the chat starts. A worktree chat keeps its branch icon in the project list.
+- **A new chat's project and Where sit together above the message box.** The project button shows the project's own icon and colour, as the project list does. **Where** (Project folder or New worktree) moved up beside it from the bar below, and both go away once the chat starts. A managed worktree chat keeps its branch icon in the project list.
 
 ### Fixed
 
-- **Rewind and Edit from a phone or browser in a chat with more than 10 prompts.** They were refused with "restore points no longer line up". They now act on the prompt you tapped, and the question before a rewind says how many later turns it removes. After a rewind elsewhere, a linked view reloads the conversation before it offers Rewind again.
-- **New session on a phone or browser keeps the open conversation on screen until the computer starts the new one.** If the new chat cannot open, you stay where you were, with anything you typed.
+- **Rewind and Edit from a phone or browser in a chat with more than 10 prompts.** On an updated host, Rewind acts on the earlier prompt you tap and Edit acts on the latest prompt. The Rewind confirmation says how many later turns it removes. After a rewind, linked views receive the surviving transcript.
+- **New session on a phone or browser keeps the open conversation on screen until the host starts the new one.** If the new chat cannot open, you stay where you were, with anything you typed.
 - **DeepSeek setup on Windows waits for files Windows still holds.** Setup could fail at its last step with "operation not permitted" while another program still had one of the new files open. It now waits up to about 30 seconds and tries again.
-- **DeepSeek no longer reports a rejected API key for other errors.** Any "401" in an error's details counted as a rejected key, even a line number.
-- **Voice transcription and linking a phone give up instead of hanging (#242).** A stalled transcription stops after 60 seconds, and each linking request after 15. Thanks to ofri-peretz.
+- **DeepSeek distinguishes rejected API keys from unrelated prompt errors.** A bare "401" in an error's details, such as a line number, no longer triggers the rejected-key message.
+- **Batch voice transcription and linking a phone time out (#242).** A stalled xAI or OpenAI batch transcription request stops after 60 seconds. Each request to start a link or check for approval times out after 15 seconds. Thanks to ofri-peretz.
 
 ## 4.17.42 — 2026-12-17
 

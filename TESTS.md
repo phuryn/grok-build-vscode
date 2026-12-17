@@ -270,12 +270,13 @@ The wire format is the highest-value test surface: ACP changes break everything 
 - The host test also pauses checkout creation during desktop and phone navigation and verifies that the accepted first prompt reaches the checkout while the view stays on its new chat. The composer DOM test checks that a dictated send with Where set to New worktree completes first-chat setup before sending the worktree request.
 - `test/worktree-clear-history.test.ts` checks that **Clear all history** deletes Grok's and an agent adapter's conversations only in the project folder and keeps those in a managed worktree folder, which may be open in that worktree's own VS Code window.
 - `test/worktree-window-handoff.test.ts` uses real files to exercise the exclusive claim, cancellation before and after the destination claims, and cleanup after a late result.
-- `test/desktop-worktree.dom.test.ts`, `test/app-purpose.dom.test.ts` and `test/welcome-tips.dom.test.ts` exercise the shipped composer, recovery banner, continuation picker and worktree tip. `test/changes-view.dom.test.ts` drives the linked worktree marker, checkout and project Changes scopes, file links and push draft through the shared renderer. `test/remote-files.test.ts` and `test/remote-policy.test.ts` cover the checkout fence and remote message policy. VS Code Workspace Trust and native branch display require a real VS Code window.
+- `test/desktop-worktree.dom.test.ts`, `test/app-purpose.dom.test.ts` and `test/welcome-tips.dom.test.ts` exercise the shipped composer, recovery banner, continuation picker and worktree tip. `test/changes-view.dom.test.ts` drives the linked checkout and project Changes scopes, file links and push draft through the shared renderer. `test/remote-files.test.ts` and `test/remote-policy.test.ts` cover the checkout fence and remote message policy. VS Code Workspace Trust and native branch display require a real VS Code window.
 
-### `test/rewind.test.ts` — rewind helpers, pure (P2-9)
+### `test/rewind.test.ts` — rewind helpers and linked actions (P2-9)
 
 - `parseRewindPoints` / `parseRewindExecute` pull the selectable restore targets + execute result out of the `_x.ai/rewind/*` payload shapes (tolerating the unsupported/malformed forms)
-- Target selection and the confirm-prompt and label formatters support the host's fallback prompt before reverting files
+- Target selection and the confirm-prompt and label formatters support the host's fallback prompt before reverting files.
+- The 12-prompt case drives the linked DOM and host together. It checks Rewind on an earlier prompt, Edit on the latest prompt, the rejected legacy request and the controls disabled after an ambiguous legacy truncation. `test/sidebar-session-replay.test.ts` checks that linked views receive only the surviving transcript and that reopened Grok chats retain plans and permissions by turn.
 
 ### `test/run-progress.test.ts` — Deep Research / Workflow / Goal progress, pure (P2-10)
 
@@ -665,7 +666,10 @@ posted.
   workspace initialization and the archive capability signal.
 - **New session from the rail** uses `new-session-picker.dom.test.ts` for placement,
   recency ordering, filtering, touch focus, keyboard project routing, old-host data
-  and the advertised add options on each surface.
+  and the advertised add options on each surface. The checks cover the project's
+  icon and colour and the Where row. `new-session-composer.dom.test.ts` verifies
+  that a linked tab keeps its open transcript while New is pending and retains
+  the draft after refusal.
   `clone-and-enter.test.ts` drives the host's create, clone and folder-picker
   handlers and checks that a later chat navigation supersedes a pending open.
 
@@ -683,6 +687,7 @@ posted.
 
 ### Voice backend coverage (in `npm test`)
 
+- `test/voice-batch.test.ts` checks that xAI and OpenAI batch requests use the 60-second abort deadline and reject when it fires.
 - `test/stt-backend.test.ts` covers Auto and strict choices for every provider and backend availability combination, including Muse preference for Muse Code and the last fallback elsewhere. It also checks Google’s credential priority.
 - `test/muse-voice.test.ts` injects the CLI child and process-tree kill operations. It checks WAV bytes and the recording cap, stdout and stderr handling, empty output, asynchronous spawn failure, the elapsed deadline, Windows shim and credential environment, and deletion after success, failure, timeout, and cancellation.
 - `test/google-voice.test.ts` uses an in-process loopback WebSocket server with a fake key. It exercises the production adapter, setup acknowledgement, redaction, raw PCM, transcript revisions, final-only sending, Stop and Cancel, and HTTP and WebSocket rejection. It also checks WAV decoding for recorded clips.
