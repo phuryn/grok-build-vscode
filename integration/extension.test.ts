@@ -464,6 +464,8 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
       { type: "historyReplay", active: true },
       {
         type: "historyBatch",
+        // Nothing trimmed: the window starts at the first prompt.
+        droppedUserBubbles: 0,
         messages: [
           { type: "userMessageChunk", text: "loaded question" },
           { type: "messageChunk", text: "loaded answer" },
@@ -515,7 +517,7 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
       [
         { type: "session", sessionId: id, provider: "grok", currentModelId: undefined, models: [], worktree: false },
         { type: "historyReplay", active: true },
-        { type: "historyBatch", messages: [{ type: "messageChunk", text: "partial load" }] },
+        { type: "historyBatch", droppedUserBubbles: 0, messages: [{ type: "messageChunk", text: "partial load" }] },
         { type: "historyReplay", active: false },
         // The snapshot also says the conversation is no longer starting and restores live UI state.
         { type: "startupStatus", provider: "grok", stage: null, elapsedMs: 0 },

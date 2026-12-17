@@ -71,6 +71,8 @@ it("chooses Where using a composer chip and preserves a cancelled first message"
   expect(h.doc.getElementById("new-project-btn")).toBeNull();
   const getInput = () => h.doc.querySelector<HTMLTextAreaElement>("#input")!;
   expect(chip.textContent).toBe("Project folder");
+  // Both pickers in the row carry a chevron.
+  expect(chip.querySelectorAll("svg")).toHaveLength(2);
   click(h.window, chip);
   click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.textContent === "New worktree")!);
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "where", sessionId: "chat", where: "worktree" });

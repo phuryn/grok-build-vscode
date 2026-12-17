@@ -4665,7 +4665,8 @@
       return;
     }
     const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
-    whereBtn.innerHTML = `${options.where === "worktree" ? ICON.gitBranch : ICON.folder}<span class="btn-label">${escapeHtml(label)}</span>`;
+    // A chevron like the project button beside it: both open a choice.
+    whereBtn.innerHTML = `${options.where === "worktree" ? ICON.gitBranch : ICON.folder}<span class="btn-label">${escapeHtml(label)}</span>${ICON.chevronDown}`;
     whereBtn.setAttribute("aria-label", l10n("Where: {0}", label));
     whereBtn.title = l10n("Where");
   }
