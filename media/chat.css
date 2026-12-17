@@ -3213,8 +3213,7 @@ body.thinking-hidden .msg.thinking { display: none; }
   background: var(--vscode-button-secondaryHoverBackground, rgba(127, 127, 127, 0.35));
 }
 
-/* Workflows report evidence, never perpetual animation. The pin participates
-   in the same flex column as the transcript and composer on every host. */
+/* Background work shares the workflow card's chrome above the message box. */
 .workflow-pin {
   flex: 0 1 auto;
   min-height: 0;
@@ -3226,44 +3225,29 @@ body.thinking-hidden .msg.thinking { display: none; }
   padding: 0 0 var(--pad);
 }
 .workflow-pin.is-expanded { max-height: 45vh; }
-.workflow-pin-toggle {
-  min-width: 0;
-  text-align: left;
-  flex: none;
-  align-self: flex-start;
-  border: 0;
-  background: none;
-  color: var(--vscode-foreground);
-  font: inherit;
-  font-weight: 600;
-  padding: 4px 6px;
-  cursor: pointer;
-}
+.workflow-pin-card { display: flex; flex-direction: column; min-height: 0; margin: 0; }
+.workflow-pin-summary { flex: none; }
+.workflow-pin-summary .delegation-name { flex: 1 1 auto; }
+.workflow-pin.is-expanded .workflow-pin-summary .delegation-name { visibility: hidden; }
 .workflow-pin-runs { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-/* The pinned card's own numbers. `.run-progress-card` gives every progress
-   card a fill, a left accent rail and a radius at the transcript's tighter
-   density; a card sitting on top of the composer gets room to breathe. */
-.workflow-pin-run {
-  margin: 0 0 6px;
-  padding: 5px var(--run-progress-padding);
-  overflow: clip;
-  /* Composite the card tint over its surface once; the sticky header inherits
-     this opaque fill so scrolling text cannot show through or darken it. */
-  background: linear-gradient(var(--run-progress-fill), var(--run-progress-fill)), var(--vscode-sideBar-background);
+.workflow-pin-runs[hidden] { display: none; }
+/* Out-ranks .delegation-header's own border: 0, so every row gets its line. */
+.workflow-pin-runs > .workflow-pin-entry {
+  border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, var(--vscode-editorWidget-border)));
 }
-.workflow-pin-run:last-child { margin-bottom: 0; }
-.workflow-expanded[hidden], .workflow-dots[hidden], .workflow-phases[hidden], .workflow-roster[hidden], .workflow-agent-detail[hidden], .workflow-blocked[hidden], .workflow-chevron[hidden] { display: none; }
+.workflow-pin-alert { flex: none; font-size: .92em; color: var(--workflow-attention); }
+.workflow-pin[data-attention="waiting"] { --workflow-attention: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow)); }
+.workflow-pin[data-attention="failed"] { --workflow-attention: var(--vscode-errorForeground, var(--vscode-charts-red)); }
+.workflow-pin[data-attention]:not([data-attention=""]) .workflow-pin-card { border-left-color: var(--workflow-attention); }
+.workflow-expanded[hidden], .workflow-dots[hidden], .workflow-phases[hidden], .workflow-roster[hidden], .workflow-agent-detail[hidden], .workflow-chevron[hidden] { display: none; }
 .workflow-tool-marker[hidden] { display: none; }
-.workflow-card .run-progress-row,
-.workflow-pin-run .run-progress-row { flex-wrap: wrap; align-items: baseline; }
-.workflow-card .run-progress-title,
-.workflow-pin-run .run-progress-title {
+.workflow-card .run-progress-row { flex-wrap: wrap; align-items: baseline; }
+.workflow-card .run-progress-title {
   font-weight: 600;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.workflow-card .run-progress-phase,
-.workflow-pin-run .run-progress-phase { flex: 0 1 auto; overflow-wrap: anywhere; }
+.workflow-card .run-progress-phase { flex: 0 1 auto; overflow-wrap: anywhere; }
 .workflow-agent-activity { font-size: 0.9em; opacity: 0.8; }
 /* The process as one picture, in its own band under the header: rings on a
    track, never a row like the agent rows below it. Equal columns and no wrap,
@@ -3382,14 +3366,6 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .workflow-output-body > :first-child { margin-top: 0; }
 .workflow-output-body > :last-child { margin-bottom: 0; }
 .workflow-output-body pre { overflow-x: auto; }
-.workflow-pin-run > .workflow-heading {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0 calc(-1 * var(--run-progress-padding));
-  padding: 0 var(--run-progress-padding);
-  background: inherit;
-}
 .workflow-heading > .workflow-pin-toggle { display: flex; width: 100%; margin: 0; padding: 0; }
 .workflow-heading .run-progress-row { align-items: center; gap: 9px; }
 .workflow-chevron, .workflow-agent-chevron { display: inline-flex; flex: none; align-self: center; opacity: 0.7; }
@@ -3440,11 +3416,6 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .workflow-dots-more { font-size: 11px; line-height: 1; opacity: 0.6; }
 .workflow-trace { display: flex; align-items: center; gap: 7px; padding: 3px 0; background: none; border: 0; color: var(--vscode-descriptionForeground); }
 .workflow-trace-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workflow-pin-pref { margin-left: auto; flex: none; }
-/* The message copy button's recipe (.msg-action-btn): a ghost 28px target with
-   a 16px glyph. Pinned is said by the glyph's colour alone; a filled box read
-   heavier than every other icon in the conversation. */
-.workflow-pin-pref[aria-pressed="true"] { color: var(--vscode-charts-blue, #3794ff); }
 
 .workflow-report-toggle { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 9px; }
 /* The native disclosure triangle sits on the LEFT and is not our chevron; the
@@ -3520,12 +3491,50 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .delegation-header .delegation-time[hidden] + .delegation-chevron { margin-left: auto; }
 .delegation-header [hidden], .delegation-meta[hidden], .workflow-steps[hidden], .workflow-agents[hidden], .run-progress-actions[hidden] { display: none; }
 .workflow-card .delegation-header, .workflow-pin-run .delegation-header { flex-wrap: nowrap; gap: 6px; align-items: center; }
+.workflow-pin .delegation-header { padding-block: 4px; }
+.workflow-pin-entry .delegation-name {
+  flex: 1 1 auto;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.workflow-pin-entry .delegation-time { margin-left: 0; white-space: nowrap; }
+.workflow-pin-run .workflow-pin-toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  row-gap: 0;
+}
+.workflow-pin-run .delegation-kind { display: none; }
+.workflow-pin-run .delegation-name { grid-column: 2; }
+.workflow-pin-run .delegation-dots { grid-column: 3; }
+.workflow-pin-run .delegation-time { grid-column: 4; }
+.workflow-pin-run .delegation-chevron { grid-column: 5; }
+.workflow-pin-run .delegation-status { grid-column: 2 / -1; grid-row: 2; }
+.workflow-pin-run[data-attention="waiting"] .delegation-status { color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow)); }
+.workflow-pin-run[data-attention="failed"] .delegation-status { color: var(--vscode-errorForeground, var(--vscode-charts-red)); }
+.workflow-pin-jump {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.workflow-pin-jump:hover { text-decoration: underline; }
+.workflow-pin-jump:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.workflow-pin-task-actions { flex: none; }
+.workflow-pin-task-actions:empty { display: none; }
 .delegation-meta { margin-top: 8px; font-size: .88em; opacity: .7; }
 .delegation-section-label { margin-top: 10px; font-size: .88em; opacity: .7; }
 .subagent-stream::before { content: "Activity"; font-size: .88em; opacity: .7; }
 .delegation-result .msg-actions { opacity: 1; }
 @media (hover: none), (pointer: coarse) {
   .delegation-header, .workflow-card .run-progress-btn { min-height: 36px; }
+  .workflow-pin :is(.delegation-header, .workflow-pin-jump, .run-progress-btn, button.workflow-step, button.workflow-group-head, button.workflow-agent-toggle) {
+    min-height: 44px;
+  }
+  .workflow-pin .run-progress-btn { min-width: 44px; }
 }
 
 .tool-group {
@@ -7913,8 +7922,7 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
   margin-top: 6px;
 }
 .subagent-card > .run-progress-actions .run-progress-btn,
-.background-command-meta .run-progress-btn,
-.background-command-marker {
+.workflow-pin-task-actions .run-progress-btn {
   min-height: 36px;
   font: inherit;
   font-size: 0.88em;
@@ -7927,22 +7935,16 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
   cursor: pointer;
 }
 .subagent-card > .run-progress-actions .run-progress-btn:hover,
-.background-command-meta .run-progress-btn:hover,
-.background-command-marker:hover {
+.workflow-pin-task-actions .run-progress-btn:hover:not(:disabled) {
   background-color: var(--vscode-button-secondaryHoverBackground, rgba(127, 127, 127, 0.35));
 }
-.background-command-marker {
-  flex: none;
-  white-space: nowrap;
-}
-.background-command-marker[hidden] { display: none; }
+.run-progress-btn.delegated-stop:disabled { opacity: 0.6; cursor: default; }
 .background-command-row > :is(.tool-item-label, .tool-label) {
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.background-command-row:focus-visible,
-.background-command-marker:focus-visible {
+.background-command-row:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
@@ -7959,9 +7961,4 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
 .background-command-state {
   font-size: .92em;
   font-variant-numeric: tabular-nums;
-}
-.background-command-meta .run-progress-btn { order: 1; }
-@media (hover: none), (pointer: coarse) {
-  .background-command-meta .run-progress-btn,
-  .background-command-marker { min-height: 44px; }
 }

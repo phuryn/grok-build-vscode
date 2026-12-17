@@ -101,7 +101,7 @@ it.each(["claude", "grok"] as const)("does not revive a %s task recorded in cold
 });
 
 describe("background command chrome", () => {
-  it("uses one monotonic client timer, follows the newest row and clears on a session switch", () => {
+  it("uses one monotonic clock, keeps Stop focused through a tick and clears on a session switch", () => {
     let clock = 4200000;
     let tick: (() => void) | undefined;
     const timerId = 773;
@@ -128,27 +128,33 @@ describe("background command chrome", () => {
       toolCallId: id, kind: "execute", title: "Command", rawInput: { command: "node check.cjs", description: id },
     } });
     const receive = (ids: string[]) => dispatch(h.window, {
-      type: "backgroundCommands", commands: ids.map(toolCallId => ({ toolCallId, status: "running", elapsedMs: 62056 })),
+      type: "backgroundCommands", commands: ids.map(toolCallId => ({ toolCallId, purpose: toolCallId,
+        status: "running", elapsedMs: 62056, stopToken: `stop-${toolCallId}` })),
     });
     addRow("old"); addRow("new");
     receive(["new", "old"]);
     receive(["new", "old"]);
     expect(startTimer).toHaveBeenCalledTimes(1);
-    expect([...h.doc.querySelectorAll(".background-command-elapsed")].map(el => el.textContent)).toEqual([" · 1m 2s", " · 1m 2s"]);
+    h.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!.click();
+    const times = () => [...h.doc.querySelectorAll(".workflow-pin-task .delegation-time")].map(el => el.textContent);
+    const stop = h.doc.querySelector<HTMLButtonElement>(".workflow-pin-task .delegated-stop")!;
+    stop.focus();
+    expect(times()).toEqual(["1:02", "1:02"]);
     clock += 3000;
     tick?.();
-    expect([...h.doc.querySelectorAll(".background-command-elapsed")].map(el => el.textContent)).toEqual([" · 1m 5s", " · 1m 5s"]);
-    const marker = h.doc.querySelector<HTMLButtonElement>(".background-command-marker")!;
-    expect(marker.textContent).toBe("2 running");
-    marker.click();
+    expect(times()).toEqual(["1:05", "1:05"]);
+    expect(h.doc.activeElement).toBe(stop);
+    expect(h.doc.querySelector(".workflow-pin-task .delegated-stop")).toBe(stop);
+    const jump = [...h.doc.querySelectorAll<HTMLButtonElement>(".workflow-pin-jump")].find(button => button.textContent === "new");
+    jump!.click();
     expect(h.doc.activeElement?.querySelector(".tool-item-label")?.textContent).toBe("new");
     dispatch(h.window, { type: "clearMessages" });
-    expect(marker.hidden).toBe(true);
+    expect(h.doc.querySelector(".workflow-pin")).toBeNull();
     expect(endTimer).toHaveBeenCalledTimes(1);
     dispatch(h.window, { type: "historyReplay", active: true });
     addRow("another chat");
     dispatch(h.window, { type: "historyReplay", active: false });
-    expect(marker.hidden).toBe(true);
+    expect(h.doc.querySelector(".workflow-pin")).toBeNull();
     expect(h.doc.querySelector(".background-command-row")).toBeNull();
   });
 });

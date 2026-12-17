@@ -1364,7 +1364,6 @@ export class GrokSidebar {
     "setPromptNav",
     "setAutoCompact",
     "setMuseSetting", "setDefaultMuseMode",
-    "setPinLiveWorkflows",
     "setShowTurnDiffSummary",
     "setExpandDiffCard",
     "setShowTurnDuration",
@@ -4162,12 +4161,6 @@ export class GrokSidebar {
         const message: HostMsg = { type: "autoCompactSettings", value: this.autoCompactSettings() };
         this.post(message);
         void this.settingsEditor?.webview.postMessage(message);
-      }
-      if (e.affectsConfiguration("grok.pinLiveWorkflows")) {
-        this.post({
-          type: "pinLiveWorkflows",
-          value: this.host.getConfiguration("grok").get<boolean>("pinLiveWorkflows", true),
-        });
       }
       if (e.affectsConfiguration("grok.soundNotifications")) {
         this.post({
@@ -17254,10 +17247,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (msg.key === "tokens" && isAutoCompactPreset(msg.value)) await cfg.update("autoCompactAt", msg.value, "global");
         break;
       }
-      case "setPinLiveWorkflows":
-        await this.host.getConfiguration("grok")
-          .update("pinLiveWorkflows", !!msg.value, "global");
-        break;
       case "setSoundNotifications":
         await this.host.getConfiguration("grok")
           .update("soundNotifications", !!msg.value, "global");
@@ -24738,7 +24727,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       autoCompactSettings: this.autoCompactSettings(),
       museSettings: this.museSettings(),
       museSandboxUnavailable: !!museSandboxUnavailable(isCloudEnvironment()),
-      pinLiveWorkflows: cfg.get("pinLiveWorkflows", true),
       soundNotifications: cfg.get("soundNotifications", false),
       processingSound: cfg.get("processingSound", false),
       inputNeededSound: cfg.get("inputNeededSound", false),
@@ -25210,7 +25198,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private static readonly EDITOR_CHAT_SHARED_TYPES = new Set<HostMsg["type"]>([
     "providerState", "modelPins", "fontScale", "showThinking", "expandCommandOutputs",
-    "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault", "promptNav", "autoCompactSettings", "pinLiveWorkflows",
+    "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault", "promptNav", "autoCompactSettings",
     "museSettings", "thumbsFeedback", "appPurpose", "chatSetupComplete", "remoteStatus",
   ]);
 
@@ -29639,7 +29627,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         autoCompactSettings: this.autoCompactSettings(),
         museSettings: this.museSettings(),
         museSandboxUnavailable: !!museSandboxUnavailable(isCloudEnvironment()),
-        pinLiveWorkflows: cfg.get("pinLiveWorkflows", true),
         fontScale: this.chatFontScale(),
         soundNotifications: cfg.get("soundNotifications", false),
         processingSound: cfg.get("processingSound", false),

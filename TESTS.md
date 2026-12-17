@@ -738,8 +738,12 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   The local browser fixture also checks the strip and scroll position before and
   after a delayed image decodes, and drives the viewer through both input methods.
 
-### Background shell commands
+### Background work strip
 
+- `test/background-work-strip.dom.test.ts` drives the real shared renderer
+  with workflow, command and subagent frames. It covers the collapsed summary,
+  independent disclosures, ordering, attention, the Stop token and row navigation,
+  transcript outcomes, old hosts and removal when work settles.
 - `test/background-commands.test.ts` covers Grok snapshot reconciliation,
   elapsed time across different clocks, one renderer timer, session switching,
   remote project scope, and the ordinary command rail for Codex, Antigravity and
@@ -753,8 +757,8 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   `test/acp-integration.test.ts` checks loss of the owning process using the
   existing fake. `test/session-pool.test.ts` covers idle reaper protection.
 - `test/transcript-readability.screens.mjs` captures the running, finished and
-  failed rows with one and three running tasks. It checks the header's fit at
-  320, 360 and 390 px, tap target size, and navigation to the newest running row.
+  failed rows with one and three running tasks. It checks the strip and header at
+  320, 360 and 390 px, tap target size, and navigation to the selected command row.
 
 ### `test/media-subagent.dom.test.ts` — generated media + subagent card in a real DOM
 

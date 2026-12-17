@@ -228,6 +228,9 @@ conversation stopped showing its history.
   different part of its header depending on state and provider. Both now use
   one blue, and red on failure; a separate colour for subagents was one more
   meaning to learn and carried no information.
+  The live workflow row in the shared strip shows its icon, full name, dots
+  and clock. The count above conveys ordinary running state, while the row
+  shows a pause, attention or stale status when applicable.
 - **Closed by default, with a chevron only when there is something to open.**
   The earlier workflow card said everything it knew, all the time: on a phone
   the same run was drawn three times and the pinned copy took half the
@@ -261,9 +264,10 @@ conversation stopped showing its history.
   four, it shows three: the current step (else a failed one, else the first
   unfinished one) and its neighbours, shifted so a step at either end still
   shows three, or the last three once every step is finished. An ellipsis
-  marks each side where steps are hidden. The dots never wrap; the name is shortened instead. The full
+  marks each side where steps are hidden. The dots never wrap. The name wraps
+  in an open strip row and is shortened in a closed transcript report. The full
   list stays inside the card.
-- **Find opens a closed card, and only one that can open.** With every card
+- **Find opens a closed transcript card, and only one that can open.** With every card
   closed, a Find hit inside a result was hidden again by the card's
   one-second refresh. Find now opens the card through the card's own open
   state, as it does for a collapsed tool row, and only when the header is
@@ -276,37 +280,28 @@ conversation stopped showing its history.
   Pause, Resume and Stop. The native Stop button appears on a workflow or
   subagent card when the host has confirmed a live control target. A workflow
   roster or an activity row inside a subagent has no separate Stop button.
-- **A live workflow is pinned above the message box.** A workflow keeps
+- **A live workflow is listed above the message box.** A workflow keeps
   running after the turn ends, and a card in the transcript scrolls away with
   its controls. The pin sits inside the composer, so the scroll-to-bottom and
   previous-prompt buttons move up with it instead of covering it. A run that a
   view learned about from a replay, which is how a phone joins a
-  conversation, is pinned too.
+  conversation, is listed too.
 
 ### The live workflow card
 
-- **One live card.** While a workflow runs, it has exactly one full card.
-  - **Pinned (the default):** the card sits above the message box, and where
-    the workflow started the transcript shows one muted line: the workflow
-    icon and "Workflow *name* started · live below". The line does not open.
-  - **Unpinned:** the full card sits where the workflow started, and nothing
-    for that run is in the pin.
-  - **Finished, in either mode:** the pin entry goes away and the transcript
-    card becomes the closed report, where the workflow started.
-  - Workflow controls appear on the full live card. A subagent with a verified
-    stop target carries Stop in its own action row.
-
-  Showing the full card twice, once in the transcript and once in the pin,
-  looked cluttered, so the transcript keeps only a trace until the run ends.
-- **A pin toggle, remembered.** An open live card ends its controls row with
-  a pin button, even when it has no Pause or Stop. Pressed (pinned), its label
-  is "Unpin: show it where it started"; released, "Pin above the message
-  box". It flips one preference, so every live workflow moves together; an
-  opened card stays open and the transcript does not scroll. On a desk the
-  preference is the `grok.pinLiveWorkflows` setting (on by default). On a
-  phone or browser it is a per-device preference stored locally and never
-  sent to the host. A host too old to send the value is treated as pinned,
-  which was the behaviour before.
+- **One live strip.** The composer has a single card for workflows, running
+  background commands and subagents with a confirmed live task or child lifecycle
+  after their parent turn ends. The card starts closed with a count and
+  the names of the work. A workflow waiting for the person gets an attention label
+  and priority in the summary. Opening shows a row for each in start order.
+  The workflow row opens its own steps, agents and supported controls. A
+  command's name takes the person to the step in the conversation. Stop for
+  background commands and eligible subagents lives in the strip when the host supplies a token.
+- **One transcript trace.** While a workflow runs, the transcript shows the
+  workflow icon and “Workflow *name* started · live below”. The line does
+  not open. When a workflow finishes, its strip entry disappears and the
+  original transcript card becomes a closed report. The strip disappears
+  when all its work has settled.
 - **One marker, one colour vocabulary.** The header dots, the steps and the
   agent rows all use the same small circle: **green** for done, **blue** for
   the current step, a **grey** ring for what comes next (dashed when the

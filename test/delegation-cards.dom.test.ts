@@ -22,7 +22,6 @@ function view(provider = "grok", { searchYields = false } = {}) {
     }) as any;
   } });
   windows.push(h.window);
-  dispatch(h.window, { type: "pinLiveWorkflows", value: false });
   dispatch(h.window, { type: "providerState", providers: [{ id: provider }] });
   dispatch(h.window, { type: "session", sessionId: "parent", provider, models: [] });
   return { ...h, tick(ms: number) { now += ms; for (const fn of ticks) fn(); } };
@@ -46,6 +45,7 @@ function workflow(h: Harness, provider: string, status = "running", extra = {}) 
   } });
   return h.doc.querySelector(".workflow-card")!;
 }
+const liveWorkflow = (h: Harness) => h.doc.querySelector(".workflow-pin-run")!;
 function header(card: Element, kind: string, status: string, expandable: boolean) {
   const row = card.querySelector(".delegation-header")!;
   expect([...row.children].map(el => [...el.classList].find(c => c.startsWith("delegation-"))))
@@ -78,15 +78,15 @@ describe("Find inside a closed card", () => {
     expect(card.querySelector(".delegation-header")!.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("opens a running workflow's closed transcript card when the hit is inside it", () => {
+  it("opens a finished workflow's closed report when the hit is inside it", () => {
     const h = view();
-    const card = workflow(h, "grok", "running", { phases: [{ title: "Needle step", state: "active" }] });
-    const body = card.querySelector(".workflow-expanded") as HTMLElement;
-    expect(body.hidden).toBe(true);
+    const card = workflow(h, "grok", "done", { phases: [{ title: "Needle step", state: "done" }] });
+    const report = card.querySelector("details") as HTMLDetailsElement;
+    expect(report.open).toBe(false);
     find(h, "Needle step");
-    expect(body.hidden).toBe(false);
-    workflow(h, "grok", "running", { phases: [{ title: "Needle step", state: "active" }] });
-    expect((card.querySelector(".workflow-expanded") as HTMLElement).hidden).toBe(false);
+    expect(report.open).toBe(true);
+    workflow(h, "grok", "done", { phases: [{ title: "Needle step", state: "done" }] });
+    expect(report.open).toBe(true);
   });
 
   // What a slow machine does: the search yields between slices, so next()
@@ -94,27 +94,30 @@ describe("Find inside a closed card", () => {
   // the search finishes, and stay open.
   it("opens the card once a search that yields mid-way finishes", async () => {
     const h = view("grok", { searchYields: true });
-    const card = workflow(h, "grok", "running", { phases: [{ title: "Needle step", state: "active" }] });
-    const body = card.querySelector(".workflow-expanded") as HTMLElement;
+    const card = workflow(h, "grok", "done", { phases: [{ title: "Needle step", state: "done" }] });
+    const report = card.querySelector("details") as HTMLDetailsElement;
     find(h, "Needle step");
     const count = () => h.doc.querySelector(".find-count")!.textContent || "";
     expect(count()).toMatch(/…$/);
     for (let i = 0; i < 2000 && /…$/.test(count()); i++) await new Promise(resolve => h.window.setTimeout(resolve, 0));
     expect(count()).not.toMatch(/…$/);
-    expect(body.hidden).toBe(false);
-    workflow(h, "grok", "running", { phases: [{ title: "Needle step", state: "active" }] });
-    expect((card.querySelector(".workflow-expanded") as HTMLElement).hidden).toBe(false);
+    expect(report.open).toBe(true);
+    workflow(h, "grok", "done", { phases: [{ title: "Needle step", state: "done" }] });
+    expect(report.open).toBe(true);
   });
 
   it.each(["running", "done"])("leaves an empty %s workflow card closed when Find has no step to reveal", status => {
     const h = view("claude");
     const card = workflow(h, "claude", status, { phases: [], agents: [], agentsUsed: undefined, controlsAvailable: false });
     find(h, "Steps");
-    const row = card.querySelector(".delegation-header")!;
+    const row = (status === "running" ? liveWorkflow(h) : card).querySelector(".delegation-header")!;
     expect(row.getAttribute("aria-expanded")).toBe("false");
-    expect(!!row.querySelector(".delegation-chevron")).toBe(status === "running");
+    expect(row.querySelector(".delegation-chevron")).toBeNull();
     if (status === "done") expect((card.querySelector("details") as HTMLDetailsElement).open).toBe(false);
-    else expect((card.querySelector(".workflow-expanded") as HTMLElement).hidden).toBe(true);
+    else {
+      expect(card.classList.contains("workflow-trace")).toBe(true);
+      expect((liveWorkflow(h).querySelector(".workflow-expanded") as HTMLElement).hidden).toBe(true);
+    }
   });
 });
 
@@ -126,15 +129,18 @@ describe("header dots for long workflows", () => {
 
   it("keeps every dot up to four steps", () => {
     const h = view();
-    expect(shown(workflow(h, "grok", "running", { phases: steps(["done", "done", "active", "pending"]) })))
+    workflow(h, "grok", "running", { phases: steps(["done", "done", "active", "pending"]) });
+    expect(shown(liveWorkflow(h)))
       .toEqual(["done", "done", "active", "pending"]);
   });
 
   it("windows eight steps to the current one and its neighbours, marking what is hidden", () => {
     const h = view();
-    expect(shown(workflow(h, "grok", "running", { phases: steps(["active", ...Array(7).fill("pending")]) })))
+    workflow(h, "grok", "running", { phases: steps(["active", ...Array(7).fill("pending")]) });
+    expect(shown(liveWorkflow(h)))
       .toEqual(["active", "pending", "pending", "…"]);
-    expect(shown(workflow(h, "grok", "running", { phases: steps(["done", "done", "done", "active", "pending", "pending", "pending", "pending"]) })))
+    workflow(h, "grok", "running", { phases: steps(["done", "done", "done", "active", "pending", "pending", "pending", "pending"]) });
+    expect(shown(liveWorkflow(h)))
       .toEqual(["…", "done", "active", "pending", "…"]);
     expect(shown(workflow(h, "grok", "done", { phases: steps(Array(8).fill("done")) })))
       .toEqual(["…", "done", "done", "done"]);
@@ -143,7 +149,8 @@ describe("header dots for long workflows", () => {
   // The stepper keeps every step without adding empty roster groups.
   it("keeps the full list of steps inside the card", () => {
     const h = view();
-    const card = workflow(h, "grok", "running", { phases: steps(["done", "active", ...Array(6).fill("pending")]) });
+    workflow(h, "grok", "running", { phases: steps(["done", "active", ...Array(6).fill("pending")]) });
+    const card = liveWorkflow(h);
     expect(card.querySelectorAll(".workflow-phases > .workflow-phase")).toHaveLength(8);
     expect([...card.querySelectorAll(".workflow-phases > li")].filter(li => !(li as HTMLElement).hidden)
       .map(li => li.textContent)).toEqual(["Step 1", "Step 2", "Step 3", "+5"]);
@@ -191,16 +198,17 @@ describe("quiet delegation card contract", () => {
     }
   });
 
-  it.each(["grok", "claude", "muse"])("%s unpinned workflow shares its closed header with the finished report", provider => {
+  it.each(["grok", "claude", "muse"])("%s workflow shares its strip row header with the finished report", provider => {
     for (const state of ["running", "done", "failed"]) {
       const h = view(provider);
       const card = workflow(h, provider, state);
-      const row = header(card, "Workflow", state, true);
+      const surface = state === "running" ? h.doc.querySelector(".workflow-pin-run")! : card;
+      header(surface, "Workflow", state, true);
       if (state === "running") {
-        expect(h.doc.querySelector(".workflow-pin-run")).toBeNull();
-        expect((card.querySelector(".workflow-expanded") as HTMLElement).hidden).toBe(true);
+        expect(card.classList.contains("workflow-trace")).toBe(true);
+        expect((surface.querySelector(".workflow-expanded") as HTMLElement).hidden).toBe(true);
       } else expect((card.querySelector("details") as HTMLDetailsElement).open).toBe(false);
-      expect(card.querySelector(".delegation-meta")!.textContent).toBe("1 agent · 36.42K tokens");
+      expect(surface.querySelector(".delegation-meta")!.textContent).toBe("1 agent · 36.42K tokens");
     }
   });
 
@@ -228,7 +236,7 @@ describe("quiet delegation card contract", () => {
     const send = (status = "running") => kind === "subagent" ? subagent(h, status === "running" ? "in_progress" : "completed") : workflow(h, "muse", status);
     const card = send();
     h.tick(5000);
-    expect(card.querySelector(".delegation-time")!.textContent).toBe("0:05");
+    expect((kind === "workflow" ? liveWorkflow(h) : card).querySelector(".delegation-time")!.textContent).toBe("0:05");
     send("done"); h.tick(60000);
     expect(card.querySelector(".delegation-time")!.textContent).toBe("0:05");
     send("done");
@@ -251,8 +259,8 @@ describe("quiet delegation card contract", () => {
     const h = view();
     const card = workflow(h, "grok", "running", { elapsedMs: 10000 });
     h.tick(119000);
-    expect(card.querySelector(".delegation-time")!.textContent).toBe("2:09");
-    expect(card.querySelector(".delegation-status")!.textContent).toBe("running");
+    expect(liveWorkflow(h).querySelector(".delegation-time")!.textContent).toBe("2:09");
+    expect(liveWorkflow(h).querySelector(".delegation-status")!.textContent).toBe("running");
     h.tick(1000);
     expect([...h.doc.querySelectorAll(".delegation-status")].map(el => el.textContent)).toEqual(["no update for 2 min"]);
     workflow(h, "grok", "done", { elapsedMs: 123000 }); h.tick(60000);
@@ -263,7 +271,8 @@ describe("quiet delegation card contract", () => {
 
   it("does not rewind elapsed on duplicate receipts, and freezes a reported pause", () => {
     const h = view();
-    const card = workflow(h, "grok", "running", { elapsedMs: 10000 });
+    workflow(h, "grok", "running", { elapsedMs: 10000 });
+    const card = liveWorkflow(h);
     h.tick(5000);
     workflow(h, "grok", "running", { elapsedMs: 10000 });
     expect(card.querySelector(".delegation-time")!.textContent).toBe("0:15");
@@ -271,7 +280,7 @@ describe("quiet delegation card contract", () => {
     h.tick(150000);
     expect(card.querySelector(".delegation-time")!.textContent).toBe("0:16");
     expect(card.querySelector(".delegation-status")!.textContent).toBe("paused");
-    expect(h.doc.querySelector(".workflow-card .run-progress-actions")!.closest(".workflow-expanded")).not.toBeNull();
+    expect(card.querySelector(".run-progress-actions")!.closest(".workflow-expanded")).not.toBeNull();
   });
 
   it("keeps Claude's Allowed Workflow decision row", () => {

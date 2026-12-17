@@ -33,7 +33,9 @@ async function captureBackgroundCommands(page, surface, theme, width, height) {
   const phone = surface === "phone";
   const post = frame => hostMsg(page, frame);
   const snapshot = commands => post({ type: "backgroundCommands", commands });
-  const marker = page.locator(".background-command-marker");
+  const strip = page.locator(".composer > .workflow-pin");
+  const summary = strip.locator(".workflow-pin-summary");
+  const count = summary.locator(".delegation-kind");
   await post({ type: "clearMessages" });
   await post({ type: "sessionName", sessionId: "fixture", name: "Check the release build", repoLabel: "Example project" });
   await post({ type: "userMessage", text: "Run the checks and keep the development server running.", chips: [] });
@@ -50,9 +52,12 @@ async function captureBackgroundCommands(page, surface, theme, width, height) {
   await snapshot([tests, build, server]);
   await post({ type: "messageChunk", text: "The checks are running in the background." });
   await post({ type: "agentEnd" });
-  assert.equal(await marker.innerText(), "3 running");
+  assert.equal(await page.locator(".background-command-marker").count(), 0);
+  assert.equal(await count.innerText(), "3 running");
+  assert.equal(await summary.getAttribute("aria-expanded"), "false");
+  assert.match(await summary.innerText(), /Keep the development server running/);
   assert.equal(await page.locator(".tool-group-label").innerText(), "2 commands");
-  const touchBox = await marker.boundingBox();
+  const touchBox = await summary.boundingBox();
   if (phone) assert.ok(touchBox.height >= 44 && touchBox.width >= 44);
   const header = page.locator(".top-bar");
   const headerControls = await header.locator("button:visible").all();
@@ -66,7 +71,21 @@ async function captureBackgroundCommands(page, surface, theme, width, height) {
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), w);
   }
-  await marker.click();
+  await summary.click();
+  assert.equal(await strip.locator(".workflow-pin-task:visible").count(), 3);
+  for (const w of phone ? [320, 360, 390] : [width]) {
+    await page.setViewportSize({ width: w, height });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), w);
+    for (const control of await strip.locator(".workflow-pin-task button:visible").all()) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= w + 1);
+      if (phone) assert.ok(box.width >= 44 && box.height >= 44);
+    }
+    for (const name of await strip.locator(".workflow-pin-jump").all()) {
+      assert.ok(await name.evaluate(el => getComputedStyle(el).whiteSpace === "normal" && el.scrollWidth <= el.clientWidth + 1));
+    }
+  }
+  await strip.getByRole("button", { name: "Run the smoke checks", exact: true }).click();
   assert.match(await page.locator(":focus").innerText(), /Run the smoke checks/);
   await page.screenshot({ path: `${out}/background-three-${surface}-${theme}.png` });
 
@@ -78,18 +97,45 @@ async function captureBackgroundCommands(page, surface, theme, width, height) {
   await post({ type: "agentStart" });
   await post({ type: "messageChunk", text: "The build finished. A smoke check failed with exit code 1." });
   await post({ type: "agentEnd" });
-  assert.equal(await marker.innerText(), "1 running");
+  assert.equal(await count.innerText(), "1 running");
   assert.equal(await page.locator(".tool-group-label").innerText(), "Ran 2 commands (1 failed)");
   const states = await page.locator(".background-command-state").allInnerTexts();
   assert.equal(states.length, 3);
-  assert.match(states[0], /Running in background · 11m/);
-  assert.deepEqual(states.slice(1), ["Finished · exit 0", "Failed · exit 1"]);
-  const stop = page.locator(".background-command-row .delegated-stop");
+  assert.deepEqual(states, ["Running in background · live below", "Finished · exit 0 · 35s", "Failed · exit 1 · 12s"]);
+  const stop = strip.getByRole("button", { name: "Stop", exact: true });
   assert.equal(await stop.count(), 1);
-  if (phone) assert.ok((await stop.boundingBox()).height >= 44);
+  if (phone) {
+    const box = await stop.boundingBox();
+    assert.ok(box.height >= 44 && box.width >= 44);
+  }
   await page.screenshot({ path: `${out}/background-one-${surface}-${theme}.png` });
   await post({ type: "clearMessages" });
-  assert.equal(await marker.isHidden(), true);
+  assert.equal(await strip.count(), 0);
+
+  // The live workflow row shares the card with a command. An unbroken long
+  // title must wrap inside its column, leaving the dots and clock reachable.
+  const longName = "Review-" + "long-workflow-name-".repeat(12);
+  await post({ type: "runProgress", update: { id: "review", kind: "workflow", title: longName,
+    phase: "running", elapsedMs: 125000, displayName: "release-review", controlsAvailable: false,
+    phases: [{ title: "Inspect", state: "active" }, { title: "Report", state: "pending" }] } });
+  await snapshot([{ ...server, purpose: "Keep the development server running" }]);
+  assert.equal(await count.innerText(), "2 running");
+  await summary.click();
+  const workflow = strip.locator(".workflow-pin-run");
+  const name = workflow.locator(".delegation-name");
+  for (const w of phone ? [320, 360, 390] : [width]) {
+    await page.setViewportSize({ width: w, height });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), w);
+    assert.equal(await name.textContent(), longName);
+    assert.ok(await name.evaluate(el => getComputedStyle(el).whiteSpace === "normal" && el.scrollWidth <= el.clientWidth + 1));
+    const header = await workflow.locator(".workflow-pin-toggle").boundingBox();
+    assert.ok(header.x >= 0 && header.x + header.width <= w + 1);
+    if (phone) assert.ok(header.height >= 44);
+  }
+  await workflow.locator(".workflow-pin-toggle").click();
+  assert.equal(await workflow.locator(".workflow-phase:visible").count(), 2);
+  await post({ type: "clearMessages" });
+  assert.equal(await strip.count(), 0);
   console.log(`${out}/background-{one,three}-${surface}-${theme}.png`);
 }
 

@@ -311,7 +311,6 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "setExpandCommandOutputs":
     case "setSteerByDefault":
     case "setPromptNav":
-    case "setPinLiveWorkflows":
     case "setShowTurnDiffSummary":
     case "setExpandDiffCard":
     case "setShowTurnDuration":

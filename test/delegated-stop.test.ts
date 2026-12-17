@@ -89,7 +89,10 @@ describe("card Stop", () => {
     post({ stopToken: token, revision: 1 });
     expect(controls(h).map(el => el.textContent)).toEqual(["Stop"]);
     const [button] = controls(h);
-    if (kind === "workflow") h.doc.querySelector<HTMLButtonElement>(".workflow-pin .delegation-header")!.click();
+    if (kind === "workflow") {
+      h.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!.click();
+      h.doc.querySelector<HTMLButtonElement>(".workflow-pin-toggle")!.click();
+    }
     button.focus();
     post({ stopToken: token, revision: 2 });
     expect(controls(h)[0]).toBe(button);
@@ -200,11 +203,13 @@ describe("card Stop", () => {
     await pending;
   });
 
-  it.each(["failed", "stopped", "cancelled"])("clears a Claude shell row's clock and Stop when %s", async state => {
+  it.each(["failed", "stopped", "cancelled"])("removes a Claude shell command from the strip when %s", async state => {
     const { sidebar, update, reply, traces, h } = host("claude");
     for (const frame of commands.claude.launch) update(frame);
     const row = h.doc.querySelector(".tool-item.background-command-row")!;
-    expect(row.querySelector(".background-command-elapsed")?.textContent).toBe(" · 0s");
+    expect(row.querySelector(".background-command-meta")?.textContent).toBe("Running in background · live below");
+    expect(row.querySelector(".delegated-stop")).toBeNull();
+    h.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!.click();
     expect(h.doc.querySelector(".subagent-card")).toBeNull();
     const msg = clickStop(h);
     expect(msg).toMatchObject({ kind: "backgroundCommand", id: "bash-call" });
@@ -221,11 +226,13 @@ describe("card Stop", () => {
     });
     reply(traces[0].id, { stopped: true });
     await pending;
-    expect(h.doc.querySelector(".background-command-marker")?.textContent).toBe("1 running");
+    expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+    expect(h.doc.querySelector<HTMLButtonElement>(".workflow-pin .delegated-stop")?.disabled).toBe(true);
     update({ ...commands.claude.end[0], state });
     update({ ...commands.claude.end[1], state });
     expect(row.querySelector(".background-command-state > span")?.textContent).toBe(state === "failed" ? "Failed" : "Stopped");
-    expect(row.querySelector<HTMLSpanElement>(".background-command-elapsed")?.hidden).toBe(true);
+    expect(row.querySelector(".background-command-elapsed")?.textContent).toMatch(/^ · /);
+    expect(h.doc.querySelector(".workflow-pin")).toBeNull();
     expect(controls(h).filter(button => !button.hidden)).toHaveLength(0);
     await sidebar.onMessage(msg, "remote", "phone");
     expect(traces).toHaveLength(1);

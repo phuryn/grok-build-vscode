@@ -65,11 +65,11 @@ Since 4.13.2 workflow cards use the same
 closed header (`makeDelegationHeader`, shared with subagent cards): icon, kind,
 name, static dots from the reported phases (windowed to the current step and its
 neighbours past four), status and elapsed time. Two minutes without a frame shows
-as the status "no update for 2 min". Expanding shows the phases in one row with arrows, one row per
-agent with its tokens, the pause message and the result. Since 4.13.3 a live run has one
-full card: pinned above the composer by default, with a one-line trace where the run started,
-or in the transcript when the person unpins (`grok.pinLiveWorkflows`, per device on a phone);
-Pause/Resume and Stop are on whichever copy is live. A finished run (`complete` or `completed`, including a Partial
+as the status "no update for 2 min". Expanding shows the phases as rings on a track, one row per
+agent with its tokens, the pause message and the result. Live workflows share the composer
+strip with running background commands and confirmed live subagents whose parent
+turn has ended. The strip is collapsed by default and each workflow can be expanded
+inside it. The transcript keeps a one-line trace where the workflow started. A finished run (`complete` or `completed`, including a Partial
 result summary) leaves the pin and replaces its marker with an expandable
 summary that arrives collapsed, without Pause/Stop. Stateless phase definitions
 remain unknown during a live run except for its current position; successful
@@ -77,9 +77,9 @@ completion marks them done. The retained current phase cannot mark a terminal ru
 failed/cancelled runs preserve pending steps instead of claiming they finished.
 
 The expanded body orders the steps, the agent roster, the pause message, the
-result, a token total, then Pause/Resume/Stop and the pin toggle, on the one
-live card; the header keeps its status while
-the card is open. The result uses the same `renderMarkdown`, direction handling
+result, a token total, then supported Pause/Resume/Stop controls, on the one
+live card. The row shows a pause, attention or stale receipt status when applicable.
+The result uses the same `renderMarkdown`, direction handling
 and link interception as message bodies, including underscore emphasis.
 This summary renders notification metadata, not the contents of a report file.
 Workflow definitions and artifact generation live in the CLI, not this repo.

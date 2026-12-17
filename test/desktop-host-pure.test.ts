@@ -1358,7 +1358,11 @@ describe("webview message schema validation — display-preference setters", () 
   // VS Code accepts (no gate there) and a phone never posts (local-only) can
   // therefore be dead on the desktop and on a cloud machine alone — which is
   // exactly what happened to setExpandDiffCard the day it shipped.
-  it.each(["setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration", "setPinLiveWorkflows"])("accepts %s with a boolean and refuses anything else", type => {
+  it("ignores a retired pin preference sent by an older client", () => {
+    expect(parseWebviewMsg({ type: "setPinLiveWorkflows", value: false })).toBeNull();
+  });
+
+  it.each(["setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration"])("accepts %s with a boolean and refuses anything else", type => {
     expect(parseWebviewMsg({ type, value: true })).toEqual({ type, value: true });
     expect(parseWebviewMsg({ type, value: false })?.type).toBe(type);
     expect(parseWebviewMsg({ type, value: "yes" })).toBeNull();

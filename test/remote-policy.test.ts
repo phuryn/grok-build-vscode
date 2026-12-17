@@ -1752,12 +1752,11 @@ describe("the turn duration preference belongs to each device", () => {
   });
 });
 
-describe("the live-workflow pin preference belongs to each device", () => {
-  it("keeps both directions host-local and needs no remote session binding", () => {
-    expect(INBOUND_DISPOSITION.setPinLiveWorkflows).toBe("host-local");
-    expect(REMOTE_REQUIRES_BOUND_SESSION.setPinLiveWorkflows).toBe(false);
-    expect(OUTBOUND_DISPOSITION.pinLiveWorkflows).toBe("host-local");
-    expect(OUTBOUND_PROJECT_AUTH.pinLiveWorkflows).toBe("none");
-    expect(transformHostMsgForRemote({ type: "pinLiveWorkflows", value: true })).toBeNull();
+describe("retired workflow pin messages", () => {
+  it("leaves the retired preference out of both directions of the remote policy", () => {
+    expect(INBOUND_DISPOSITION).not.toHaveProperty("setPinLiveWorkflows");
+    expect(REMOTE_REQUIRES_BOUND_SESSION).not.toHaveProperty("setPinLiveWorkflows");
+    expect(OUTBOUND_DISPOSITION).not.toHaveProperty("pinLiveWorkflows");
+    expect(OUTBOUND_PROJECT_AUTH).not.toHaveProperty("pinLiveWorkflows");
   });
 });

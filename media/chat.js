@@ -230,7 +230,6 @@
   const SHOW_TURN_DIFF_SUMMARY_KEY = "grok.remote.showTurnDiffSummary";
   const EXPAND_DIFF_CARD_KEY = "grok.remote.expandDiffCard";
   const SHOW_TURN_DURATION_KEY = "grok.remote.showTurnDuration";
-  const PIN_LIVE_WORKFLOWS_KEY = IS_REMOTE ? "grok.remote.pinLiveWorkflows" : "grok.pinLiveWorkflows";
   const PROMPT_NAV_KEY = IS_REMOTE ? "grok.remote.promptNav" : "grok.promptNav";
   const INPUT_NEEDED_SOUND_KEY = "grok.remote.inputNeededSound";
   const REMOTE_TTS_KEY = "grok.remote.tts";
@@ -1156,7 +1155,6 @@
     // so someone who went and turned this off keeps it off; only a device that
     // never had an opinion picks up the new default.
     promptNav: IS_REMOTE ? storedBool(PROMPT_NAV_KEY, true) : false,
-    pinLiveWorkflows: IS_REMOTE ? storedBool(PIN_LIVE_WORKFLOWS_KEY, true) : true,
     // Independent of tool expansion; a remote owns its per-device default.
     showTurnDiffSummary: IS_REMOTE ? storedBool(SHOW_TURN_DIFF_SUMMARY_KEY, undefined) : undefined,
     expandDiffCard: IS_REMOTE ? storedBool(EXPAND_DIFF_CARD_KEY, false) : false,
@@ -13423,6 +13421,7 @@
     state.subagentCards.clear();
     state.runProgressCards.clear();
     clearWorkflowPin();
+    submittedDelegatedStops.clear();
     // Question/restored-card maps too, or a new session's tool updates could
     // attach to the previous session's (now-detached) cards by toolCallId.
     state.questionToolCalls.clear();
@@ -14983,6 +14982,17 @@
       turn.detached.clear();
     }
     turn.finished = true;
+    if (!state.historyHydrating) {
+      let backgroundSubagents = false;
+      for (const card of state.subagentCards.values()) {
+        card._turnEnded = true;
+        if (subagentRunsInBackground(card)) {
+          refreshSubagentCard(card);
+          backgroundSubagents = true;
+        }
+      }
+      if (backgroundSubagents) syncWorkflowPin();
+    }
     // A first diff may arrive after the next prompt. Keep its original place.
     turn.last = (historyPark || messagesEl).lastElementChild;
     while (turn.last && (turn.last === state.queuedWrapEl || turn.last.matches(".continuation-link.in"))) {
@@ -16407,53 +16417,21 @@
   }
 
   const backgroundCommands = new Map();
-  let backgroundCommandTimer;
-  let backgroundCommandMarker;
 
   function receiveBackgroundCommands(commands) {
-    const previous = [...backgroundCommands.keys()];
+    const previous = new Map(backgroundCommands);
     backgroundCommands.clear();
     const now = performance.now();
-    for (const command of commands) backgroundCommands.set(command.toolCallId, { ...command, receivedAt: now });
-    for (const id of new Set([...previous, ...backgroundCommands.keys()])) {
+    const wallTime = Date.now();
+    for (const command of commands) {
+      const prior = previous.get(command.toolCallId);
+      const startedAt = prior?.status === "running" ? prior.startedAt : wallTime - command.elapsedMs;
+      backgroundCommands.set(command.toolCallId, { ...command, receivedAt: now, startedAt });
+    }
+    for (const id of new Set([...previous.keys(), ...backgroundCommands.keys()])) {
       paintBackgroundCommand(state.toolItemsByToolCallId.get(id), backgroundCommands.get(id));
     }
-    const running = [...backgroundCommands.values()].filter(command => command.status === "running");
-    if (!running.length) {
-      clearInterval(backgroundCommandTimer);
-      backgroundCommandTimer = undefined;
-      if (backgroundCommandMarker) backgroundCommandMarker.hidden = true;
-      return;
-    }
-    const host = (IS_REMOTE && $("session-head")) || document.querySelector(".top-bar");
-    if (host) {
-      if (!backgroundCommandMarker) {
-        backgroundCommandMarker = document.createElement("button");
-        backgroundCommandMarker.type = "button";
-        backgroundCommandMarker.className = "background-command-marker";
-        backgroundCommandMarker.title = l10n("Go to newest running command");
-        backgroundCommandMarker.onclick = revealNewestBackgroundCommand;
-      }
-      if (backgroundCommandMarker.parentElement !== host) {
-        const actions = host.querySelector("#session-head-actions, #vscode-session-actions");
-        host.insertBefore(backgroundCommandMarker, actions?.parentElement === host ? actions : null);
-      }
-      backgroundCommandMarker.hidden = false;
-      backgroundCommandMarker.textContent = l10n("{0} running").replace("{0}", String(running.length));
-    }
-    backgroundCommandTimer ??= setInterval(() => {
-      for (const command of backgroundCommands.values()) {
-        if (command.status !== "running") continue;
-        const row = state.toolItemsByToolCallId.get(command.toolCallId);
-        const time = row?.querySelector(".background-command-elapsed");
-        if (time) paintBackgroundCommandTime(time, command);
-      }
-    }, 1000);
-  }
-
-  function paintBackgroundCommandTime(el, command) {
-    const elapsed = command.elapsedMs + (command.status === "running" ? performance.now() - command.receivedAt : 0);
-    el.textContent = ` · ${formatWaitElapsed(elapsed)}`;
+    syncWorkflowPin();
   }
 
   function paintBackgroundCommand(row, command) {
@@ -16480,33 +16458,31 @@
     meta.dataset.status = command.status;
     const label = meta.querySelector(".background-command-state > span");
     switch (command.status) {
-      case "running": label.textContent = "Running in background"; break;
-      case "finished": label.textContent = "Finished"; break;
-      case "failed": label.textContent = "Failed"; break;
-      case "stopped": label.textContent = "Stopped"; break;
-      default: label.textContent = "Status unavailable";
+      case "running": label.textContent = l10n("Running in background · live below"); break;
+      case "finished": label.textContent = l10n("Finished"); break;
+      case "failed": label.textContent = l10n("Failed"); break;
+      case "stopped": label.textContent = l10n("Stopped"); break;
+      default: label.textContent = l10n("Status unavailable");
     }
-    if (Number.isInteger(command.exitCode)) label.textContent += ` · exit ${command.exitCode}`;
+    if (Number.isInteger(command.exitCode)) label.textContent += ` · ${l10n("exit {0}", command.exitCode)}`;
     const time = meta.querySelector(".background-command-elapsed");
-    time.hidden = command.status !== "running";
-    if (!time.hidden) paintBackgroundCommandTime(time, command);
-    syncDelegatedStop(meta, "backgroundCommand", command.toolCallId, command.stopToken);
+    time.textContent = /^(finished|failed|stopped)$/.test(command.status) && Number.isFinite(command.elapsedMs)
+      ? ` · ${formatWaitElapsed(command.elapsedMs)}` : "";
     if (isNew && command.status === "running" && group && !group._userToggled && groupShouldExpand(group)) {
       setGroupExpanded(group, true);
     }
   }
 
-  function revealNewestBackgroundCommand() {
-    const command = [...backgroundCommands.values()].find(command => command.status === "running");
+  function revealBackgroundCommand(id) {
+    const command = backgroundCommands.get(id);
     if (!command) return;
-    const id = command.toolCallId;
     while (!state.toolItemsByToolCallId.has(id) && state.historyPrefix.length) {
       if (!loadEarlierHistory()) break;
     }
     let row = state.toolItemsByToolCallId.get(id);
     if (!row) {
       // The remote snapshot may have dropped the launch turn at its history limit.
-      const call = { toolCallId: id, kind: "execute", title: command.command || command.purpose || "Command",
+      const call = { toolCallId: id, kind: "execute", title: command.command || command.purpose || l10n("Command"),
         rawInput: { command: command.command, description: command.purpose } };
       row = document.createElement("div");
       row.className = "tool-flat";
@@ -16517,6 +16493,11 @@
       paintBackgroundCommand(row, command);
       messagesEl.prepend(row);
     }
+    revealBackgroundStep(row);
+  }
+
+  function revealBackgroundStep(row) {
+    if (!row?.isConnected) return;
     const group = row.closest(".tool-group");
     if (group) {
       group._userToggled = true;
@@ -18193,13 +18174,18 @@ ${fullText}`
     const meta = el.querySelector(".delegation-meta");
     meta.textContent = Number.isFinite(el._subagentTokens) ? `${compactTokens(el._subagentTokens)} tokens` : "";
     wireSubagentExpand(el);
-    if (done || !el._stopToken) {
+    if (done || !el._stopToken || subagentRunsInBackground(el)) {
       el._stopActions?.remove();
       el._stopActions = undefined;
     } else if (!el._stopActions) {
       el._stopActions = workflowText(el, "run-progress-actions", "");
       syncDelegatedStop(el._stopActions, "subagent", el._stopCardId, el._stopToken);
     }
+  }
+
+  function subagentRunsInBackground(el) {
+    return el._turnEnded && !!(el._stopToken || el._backgroundObserved)
+      && !el.classList.contains("subagent-done") && !el.classList.contains("subagent-background");
   }
 
   function observeSubagentLive(el) {
@@ -18226,6 +18212,7 @@ ${fullText}`
     }
     settleChildResult(el);
     refreshSubagentCard(el);
+    if (el._turnEnded) syncWorkflowPin();
   }
 
   // Codex ends the child session without repeating its final reply on the tool
@@ -18429,6 +18416,8 @@ ${fullText}`
     detachAgentBubble();
     const el = document.createElement("div");
     el.className = "subagent-card";
+    el._turnEnded = state.turn.finished;
+    el._observedAt = Date.now();
     el.appendChild(makeDelegationHeader("Subagent"));
     workflowText(el, "subagent-stream", "").hidden = true;
     workflowText(el, "subagent-result", "").hidden = true;
@@ -18467,6 +18456,15 @@ ${fullText}`
     if (status === "background") el._liveStartedAt = null;
     const finished = status === "completed" || status === "failed" || status === "cancelled" ||
       (out && out.type === "SubagentCompleted");
+    // The Claude task normalizer supplies an authoritative task state even
+    // for a task without Stop. Codex's synthetic call is its child lifecycle.
+    // Never infer live background work from a launch receipt alone.
+    if (status === "in_progress" && (call?._meta?.subagentStatusAuthoritative === true
+        || state.activeProvider === "codex" && call.child_session_id && call.toolCallId === `codex-subagent:${call.child_session_id}`)) {
+      el._backgroundObserved = true;
+    } else if (status === "background") {
+      el._backgroundObserved = false;
+    }
     if (!finished && !el.classList.contains("subagent-done") && typeof call?.stopToken === "string") {
       el._stopToken = call.stopToken;
       el._stopCardId = call.toolCallId;
@@ -18474,7 +18472,12 @@ ${fullText}`
     } else if (finished || call?.stopAvailable === false) {
       el._stopToken = undefined;
     }
-    if (!finished) { observeSubagentLive(el); refreshSubagentCard(el); return; }
+    if (!finished) {
+      observeSubagentLive(el);
+      refreshSubagentCard(el);
+      if (el._turnEnded) syncWorkflowPin();
+      return;
+    }
     // Output lives in rawOutput.output (SubagentCompleted), rawOutput.text
     // ({type:"Text"} — Composer + background acks), or the content text.
     const output = out && typeof out.output === "string" ? out.output
@@ -18508,7 +18511,9 @@ ${fullText}`
     if (/^subagent started in background\b/i.test(String(output || "").trim())) {
       const ackId = /subagent_id:\s*([0-9a-f-]+)/i.exec(String(output));
       if (ackId && !el.dataset.subagentId) el.dataset.subagentId = ackId[1];
+      if (ackId && !state.replaying) el._backgroundObserved = true;
       observeSubagentLive(el);
+      if (el._turnEnded) syncWorkflowPin();
       return;
     }
     // A provider can correct a provisional stopped edge with its final outcome.
@@ -18592,7 +18597,7 @@ ${fullText}`
 
   let workflowPin = null;
   let workflowAgeTimer = null;
-  let workflowMoveFrame = 0;
+  const submittedDelegatedStops = new Set();
 
   function addWorkflowToolMarker(call) {
     if (state.activeProvider === "muse" && call?.title === "workflow") return true;
@@ -18638,8 +18643,6 @@ ${fullText}`
   }
 
   function clearWorkflowPin() {
-    if (workflowMoveFrame) cancelAnimationFrame(workflowMoveFrame);
-    workflowMoveFrame = 0;
     if (workflowPin) workflowPin.remove();
     workflowPin = null;
     clearInterval(workflowAgeTimer);
@@ -18651,11 +18654,23 @@ ${fullText}`
     if (previous?.dataset.stopToken === stopToken) return;
     previous?.remove();
     if (!stopToken) return;
-    const button = workflowText(actions, "run-progress-btn delegated-stop", kind === "backgroundCommand" ? l10n("Stop") : "Stop", "button");
+    const button = workflowText(actions, "run-progress-btn delegated-stop", l10n("Stop"), "button");
     button.type = "button";
-    button.title = kind === "backgroundCommand" ? l10n("Stop background command") : `Stop ${kind}`;
+    button.title = kind === "backgroundCommand" ? l10n("Stop background command")
+      : kind === "subagent" ? l10n("Stop subagent") : l10n("Stop workflow");
     button.dataset.stopToken = stopToken;
-    button.onclick = () => vscode.postMessage({ type: "stopDelegatedWork", kind, id, stopToken });
+    const showSubmitted = () => {
+      button.disabled = true;
+      button.textContent = l10n("Stop sent");
+      button.title = button.textContent;
+    };
+    if (submittedDelegatedStops.has(stopToken)) showSubmitted();
+    button.onclick = () => {
+      if (button.disabled) return;
+      submittedDelegatedStops.add(stopToken);
+      showSubmitted();
+      vscode.postMessage({ type: "stopDelegatedWork", kind, id, stopToken });
+    };
     actions.prepend(button);
   }
 
@@ -18764,6 +18779,11 @@ ${fullText}`
     const label = header.querySelector(".delegation-status");
     label.textContent = status === "running" && record.receivedAt != null && Date.now() - record.receivedAt >= 120000
       ? "no update for 2 min" : status;
+    const stripRow = header.closest(".workflow-pin-run");
+    if (stripRow?.dataset.attention) {
+      label.textContent = l10n("Needs attention");
+    }
+    label.hidden = !!stripRow && label.textContent === "running";
     if (status === "failed") label.appendChild(toolFailureMarker());
     const ms = workflowClock(record);
     const time = header.querySelector(".delegation-time");
@@ -18805,7 +18825,11 @@ ${fullText}`
   }
 
   function refreshWorkflowAges() {
-    for (const el of state.subagentCards.values()) refreshSubagentCard(el);
+    let activeSubagentClock = false;
+    for (const el of state.subagentCards.values()) {
+      refreshSubagentCard(el);
+      if (el._liveStartedAt != null && !el.classList.contains("subagent-done")) activeSubagentClock = true;
+    }
     for (const el of state.runProgressCards.values()) {
       const record = el._workflow;
       if (!record) continue;
@@ -18816,6 +18840,11 @@ ${fullText}`
           row.querySelector(".workflow-agent-activity").textContent = workflowAgentActivity(record, agent);
         }
       }
+    }
+    for (const row of workflowPin?.querySelectorAll(".workflow-pin-task") || []) refreshBackgroundTaskTime(row);
+    if (!workflowPin && !activeSubagentClock) {
+      clearInterval(workflowAgeTimer);
+      workflowAgeTimer = null;
     }
   }
 
@@ -18874,48 +18903,6 @@ ${fullText}`
     if (/^(cancelled|canceled|stopped)$/.test(state)) return "stopped";
     if (/^(scheduled|queued|pending)$/.test(state)) return "queued";
     return state.replace(/[_-]+/g, " ");
-  }
-
-  function applyPinLiveWorkflows(value) {
-    if (state.pinLiveWorkflows === value) return;
-    state.pinLiveWorkflows = value;
-    const cards = [...state.runProgressCards.values()].filter(el => el._workflow && !el._workflow.update.done && !el._workflow.update.launchOnly);
-    if (!cards.length) return;
-    const focused = document.activeElement;
-    const scrollTop = messagesEl.scrollTop;
-    if (workflowMoveFrame) cancelAnimationFrame(workflowMoveFrame);
-    // Composer resizing and transcript mutations both normally follow the
-    // bottom. Hold the reader's position through this move's layout instead.
-    workflowMoveFrame = requestAnimationFrame(() => {
-      writeTranscriptScrollTop(scrollTop);
-      workflowMoveFrame = requestAnimationFrame(() => {
-        writeTranscriptScrollTop(scrollTop);
-        workflowMoveFrame = 0;
-      });
-    });
-    let focusTarget;
-    for (const el of cards) {
-      const record = el._workflow;
-      const source = value ? el : record.pin;
-      const hadFocus = source?.contains(focused) && focused.classList.contains("workflow-pin-pref");
-      // Move the body too: open agent details and pending interactions belong
-      // to the run, regardless of which surface currently holds it.
-      if (value) {
-        if (!record.pin) {
-          record.pin = document.createElement("article");
-          record.pin.className = "workflow-pin-run run-progress-card";
-          record.pin.dataset.runId = record.update.id;
-        }
-        record.pin.replaceChildren(...el.childNodes);
-      } else {
-        el.replaceChildren(...record.pin.childNodes);
-      }
-      renderWorkflowTranscript(el, record);
-      if (hadFocus) focusTarget = value ? record.pin : el;
-    }
-    syncWorkflowPin();
-    focusTarget?.querySelector(".workflow-pin-pref")?.focus({ preventScroll: true });
-    writeTranscriptScrollTop(scrollTop);
   }
 
   // The open card draws the run as rings on a track. A long run keeps the
@@ -19093,7 +19080,7 @@ ${fullText}`
     el.classList.toggle("is-expanded", expanded);
     el.classList.toggle("run-progress-failed", !!u.failed);
     const title = toggle.querySelector(".delegation-name");
-    title.textContent = u.title && u.title !== u.id ? u.title : u.displayName || "";
+    title.textContent = workflowName(u);
     title.title = title.textContent;
     refreshWorkflowHeader(toggle, record);
     const strip = el.querySelector(".workflow-phases");
@@ -19248,11 +19235,10 @@ ${fullText}`
     // since ended is ignored there, while greying the controls out on a live
     // run a phone joined is the out-of-reach complaint this card was built for.
     // Preserve focused controls and pending pointer clicks across rollup frames.
-    const controlsKey = JSON.stringify([u.done, u.launchOnly, paused, u.displayName, u.controlsAvailable, state.pinLiveWorkflows]);
+    const controlsKey = JSON.stringify([u.done, u.launchOnly, paused, u.displayName, u.controlsAvailable]);
     if (actions.dataset.controlsKey !== controlsKey) {
       actions.dataset.controlsKey = controlsKey;
       actions.replaceChildren();
-      actions.hidden = !live;
       if (controlsAvailable) {
         for (const action of [paused ? "resume" : "pause", "stop"]) {
           const button = workflowText(actions, "run-progress-btn", action[0].toUpperCase() + action.slice(1), "button");
@@ -19263,32 +19249,21 @@ ${fullText}`
           };
         }
       }
-      if (live) {
-        const button = workflowText(actions, "workflow-pin-pref msg-action-btn", "", "button");
-        button.type = "button";
-        button.innerHTML = ICON.pin;
-        button.setAttribute("aria-pressed", String(state.pinLiveWorkflows));
-        button.title = state.pinLiveWorkflows ? "Unpin: show it where it started" : "Pin above the message box";
-        button.setAttribute("aria-label", button.title);
-        button.onclick = () => {
-          applyPinLiveWorkflows(!state.pinLiveWorkflows);
-          if (IS_REMOTE) storeRemotePref(PIN_LIVE_WORKFLOWS_KEY, state.pinLiveWorkflows);
-          else vscode.postMessage({ type: "setPinLiveWorkflows", value: state.pinLiveWorkflows });
-        };
-      }
     }
+    syncDelegatedStop(actions, "workflow", u.id, live && u.controlsAvailable === false ? u.stopToken : undefined);
+    actions.hidden = !actions.childElementCount;
     const expandable = !!(hasPhases || u.agents?.length || !actions.hidden || detailText || outputText || totals.length);
-    if (u.controlsAvailable === false) {
-      syncDelegatedStop(actions, "workflow", u.id, live && u.controlsAvailable === false ? u.stopToken : undefined);
-    }
     setDelegationExpandable(toggle, expandable, reportHeader ? toggle.parentElement.open : expanded);
     if (!reportHeader) toggle.onclick = () => {
       if (!expandable) return;
       el._expanded = !el._expanded;
       record.expanded = el._expanded;
       renderWorkflowSurface(el, record);
-      if (workflowPin) workflowPin.classList.toggle("is-expanded", !!record.expanded);
     };
+  }
+
+  function workflowName(u) {
+    return u.title && u.title !== u.id ? u.title : u.displayName || "";
   }
 
   function renderWorkflowTranscript(el, record) {
@@ -19296,12 +19271,13 @@ ${fullText}`
     el.classList.toggle("run-progress-failed", !!u.failed);
     el.classList.toggle("run-progress-cancelled", !!u.cancelled && !u.failed);
     el.classList.toggle("run-progress-done", !!u.done);
-    const trace = !u.done && !u.launchOnly && state.pinLiveWorkflows;
+    const trace = !u.done && !u.launchOnly;
     el.classList.toggle("workflow-trace", trace);
     if (trace) {
       el.replaceChildren();
       workflowText(el, "run-progress-badge", "", "span").innerHTML = TOOL_ICON.workflow;
-      workflowText(el, "workflow-trace-label", `Workflow ${u.title && u.title !== u.id ? u.title : u.displayName || ""} started \u00b7 live below`, "span");
+      const name = workflowName(u);
+      workflowText(el, "workflow-trace-label", name ? l10n("Workflow {0} started · live below", name) : l10n("Workflow started · live below"), "span");
       return;
     }
     if (!u.done) {
@@ -19330,47 +19306,133 @@ ${fullText}`
     // the owner watched "deep-research - running" sit in the transcript with
     // nothing above the composer, which is the complaint the pin exists to fix.
     // Receipt silence is shown in the header without withholding the pin.
-    const records = [...state.runProgressCards.values()].map((el) => el._workflow)
-      .filter((r) => r && state.pinLiveWorkflows && !r.update.done && !r.update.launchOnly)
-      .sort((a, b) => Number(workflowBlockages(b.update).length > 0) - Number(workflowBlockages(a.update).length > 0));
-    if (!records.length) {
-      if (workflowPin) workflowPin.remove();
+    const items = [];
+    for (const { _workflow: record } of state.runProgressCards.values()) {
+      if (!record || record.exited || record.update.done || record.update.launchOnly) continue;
+      const { update } = record;
+      const blocked = workflowBlockages(update);
+      items.push({ kind: "workflow", id: update.id, name: workflowName(update) || l10n("Workflow"), record,
+        startedAt: record.stripStartedAt,
+        attention: blocked.some(agent => /fail|error/i.test(agent.state)) ? "failed" : blocked.length ? "waiting" : "" });
+    }
+    for (const command of backgroundCommands.values()) {
+      if (command.status !== "running") continue;
+      const call = state.toolItemsByToolCallId.get(command.toolCallId)?._call;
+      const name = command.purpose || (call && shellToolPurpose(call)) || command.command || (call && shellCommandText(call)) || l10n("Command");
+      items.push({ kind: "backgroundCommand", id: command.toolCallId, name,
+        startedAt: command.startedAt, command, stopToken: command.stopToken });
+    }
+    for (const [id, card] of state.subagentCards) {
+      if (!subagentRunsInBackground(card) || !card.isConnected) continue;
+      items.push({ kind: "subagent", id, name: card.querySelector(".subagent-title").textContent || l10n("Subagent"),
+        startedAt: card._liveStartedAt ?? card._observedAt, card, stopToken: card._stopToken });
+    }
+    if (!items.length) {
+      workflowPin?.remove();
       workflowPin = null;
+      refreshWorkflowAges();
       return;
     }
+    items.sort((a, b) => a.startedAt - b.startedAt);
     if (!workflowPin) {
+      const composer = document.querySelector(".composer");
+      if (!composer) return;
       workflowPin = document.createElement("section");
       workflowPin.className = "workflow-pin";
-      workflowPin.setAttribute("aria-label", "Live workflows");
-      workflowText(workflowPin, "workflow-pin-runs", "");
+      workflowPin.setAttribute("aria-label", l10n("Background work"));
+      const card = workflowText(workflowPin, "workflow-pin-card run-progress-card", "");
+      const toggle = workflowText(card, "workflow-pin-summary delegation-header", "", "button");
+      toggle.type = "button";
+      workflowText(toggle, "delegation-kind", "", "span");
+      workflowText(toggle, "workflow-pin-alert", "", "span");
+      workflowText(toggle, "delegation-name", "", "span");
+      const stack = workflowText(card, "workflow-pin-runs", "");
+      stack.id = "workflow-pin-runs";
+      stack.hidden = true;
+      toggle.setAttribute("aria-controls", stack.id);
+      setDelegationExpandable(toggle, true, false);
+      toggle.onclick = () => {
+        stack.hidden = !stack.hidden;
+        setDelegationExpandable(toggle, true, !stack.hidden);
+        workflowPin.classList.toggle("is-expanded", !stack.hidden);
+      };
       // INSIDE the composer, not between it and the transcript. The
       // scroll-to-bottom pill and the previous-prompt circle are absolutely
       // positioned against the composer's padding box, so a pin that is a
       // SIBLING lands underneath both: the pill sat across the receipt line and
       // the circle on top of Stop. As a child it lifts them by its own height,
       // whatever that height is, collapsed or expanded, on every surface.
-      const composer = document.querySelector(".composer");
-      if (composer) composer.insertBefore(workflowPin, composer.firstChild);
-      else messagesEl.parentNode.insertBefore(workflowPin, messagesEl.nextSibling);
+      composer.insertBefore(workflowPin, composer.firstChild);
     }
-    workflowPin.classList.toggle("is-expanded", records.some((r) => r.expanded));
+    const toggle = workflowPin.querySelector(".workflow-pin-summary");
+    const attention = items.filter(item => item.attention);
+    const alert = toggle.querySelector(".workflow-pin-alert");
+    alert.hidden = !attention.length;
+    alert.textContent = attention.length ? l10n("Needs attention") : "";
+    workflowPin.dataset.attention = attention.some(item => item.attention === "failed") ? "failed" : attention.length ? "waiting" : "";
+    const count = l10n("{0} running", items.length);
+    toggle.querySelector(".delegation-kind").textContent = count;
+    const names = toggle.querySelector(".delegation-name");
+    names.textContent = [...attention, ...items.filter(item => !item.attention)].map(item => item.name).join(" · ");
+    names.title = names.textContent;
+    toggle.setAttribute("aria-label", [count, alert.textContent, names.textContent].filter(Boolean).join(". "));
     const stack = workflowPin.querySelector(".workflow-pin-runs");
-    for (const child of [...stack.children]) {
-      if (!records.some((r) => r.pin === child)) child.remove();
-    }
     const focused = document.activeElement;
-    for (const [index, record] of records.entries()) {
-      if (!record.pin) {
-        record.pin = document.createElement("article");
-        record.pin.className = "workflow-pin-run run-progress-card";
-        record.pin.dataset.runId = record.update.id;
+    const existing = new Map([...stack.children].map(row => [row.dataset.workKey, row]));
+    const rows = items.map(item => {
+      const key = `${item.kind}:${item.id}`;
+      let row = existing.get(key);
+      if (item.record) {
+        const { record } = item;
+        row = record.pin ??= document.createElement("div");
+        row.classList.add("workflow-pin-entry", "workflow-pin-run");
+        row.dataset.runId = item.id;
+        row.dataset.attention = item.attention;
+        row._expanded = record.expanded;
+        renderWorkflowSurface(row, record);
+      } else {
+        row = renderBackgroundTaskRow(row, item);
       }
-      if (stack.children[index] !== record.pin) stack.insertBefore(record.pin, stack.children[index] || null);
-      record.pin._expanded = record.expanded;
-      renderWorkflowSurface(record.pin, record);
-    }
+      row.dataset.workKey = key;
+      return row;
+    });
+    for (const child of [...stack.children]) if (!rows.includes(child)) child.remove();
+    rows.forEach((row, i) => { if (stack.children[i] !== row) stack.insertBefore(row, stack.children[i] || null); });
     if (focused && focused.isConnected && stack.contains(focused) && document.activeElement !== focused) focused.focus({ preventScroll: true });
     refreshWorkflowAges();
+    workflowAgeTimer ??= setInterval(refreshWorkflowAges, 1000);
+  }
+
+  function renderBackgroundTaskRow(row, item) {
+    if (!row) {
+      row = document.createElement("div");
+      row.className = "workflow-pin-entry workflow-pin-task delegation-header";
+      workflowText(row, "delegation-icon", "", "span").innerHTML = item.command ? TOOL_ICON.terminal : ICON.bot;
+      const name = workflowText(row, "workflow-pin-jump delegation-name", "", "button");
+      name.type = "button";
+      name.onclick = () => {
+        const task = row._backgroundTask;
+        if (task.command) revealBackgroundCommand(task.id);
+        else revealBackgroundStep(task.card);
+      };
+      workflowText(row, "delegation-time", "", "span");
+      workflowText(row, "workflow-pin-task-actions", "");
+    }
+    row._backgroundTask = item;
+    const name = row.querySelector(".delegation-name");
+    name.textContent = item.name;
+    name.title = l10n("Go to step: {0}", item.name);
+    syncDelegatedStop(row.querySelector(".workflow-pin-task-actions"), item.kind, item.id, item.stopToken);
+    return row;
+  }
+
+  function refreshBackgroundTaskTime(row) {
+    const { command, card } = row._backgroundTask;
+    const ms = command ? command.elapsedMs + performance.now() - command.receivedAt
+      : card._liveStartedAt != null ? Date.now() - card._liveStartedAt : card._subagentDurationMs;
+    const time = row.querySelector(".delegation-time");
+    time.hidden = !Number.isFinite(ms);
+    time.textContent = time.hidden ? "" : workflowElapsed(ms);
   }
 
   function applyWorkflowProgress(update) {
@@ -19397,9 +19459,11 @@ ${fullText}`
     }
     let record = el._workflow;
     if (!record) record = el._workflow = { update, activity: new Map(), receivedAt: null, pin: null, expanded: false, stepSpans: new Map(), groupOpen: new Map() };
+    if (!update.done && !update.launchOnly) record.stripStartedAt ??= Date.now() - (update.elapsedMs ?? 0);
     const historical = state.replaying;
     const stale = Number.isFinite(update.revision) && Number.isFinite(record.update.revision) && update.revision < record.update.revision;
     if (!stale) {
+      record.exited = false;
       if (!historical) {
         record.receivedAt = Date.now();
         // Repeated snapshots refresh the receipt, but must not rewind a clock.
@@ -19441,8 +19505,6 @@ ${fullText}`
     syncWorkflowLaunchRows();
     syncWorkflowToolMarkers();
     syncWorkflowPin();
-    refreshWorkflowAges();
-    if (!historical && !update.launchOnly && !workflowAgeTimer) workflowAgeTimer = setInterval(refreshWorkflowAges, 1000);
     scrollToBottom();
   }
 
@@ -20324,7 +20386,7 @@ ${fullText}`
   function ensureActivityIndicator() {
     if (state.replaying || state.historyHydrating) return;
     const turn = state.turn;
-    if (!state.busy || state.busyLocked || turn.finished || workflowPin ||
+    if (!state.busy || state.busyLocked || turn.finished || workflowPin?.querySelector(".workflow-pin-run") ||
         liveTranscriptQueryAll(".card:not(.resolved):not(.plan-history)")[0] ||
         liveTranscriptQueryAll(".run-progress-row").some(row => row._waitTimer)) {
       clearWorkingRow();
@@ -20625,7 +20687,7 @@ ${fullText}`
     const h = messagesEl.clientHeight;
     if (h === lastScrollportHeight) return;
     lastScrollportHeight = h;
-    if (!workflowMoveFrame) scrollToBottom();
+    scrollToBottom();
   }
   if (typeof ResizeObserver === "function") new ResizeObserver(onScrollportResize).observe(messagesEl);
   else window.addEventListener("resize", onScrollportResize);
@@ -20641,7 +20703,7 @@ ${fullText}`
   // reader a few lines up keeps their place.
   function repinIfAtBottom() {
     if (promptNavPin && !promptNavPin.isConnected) setPromptNavPin(null);
-    if (state.stickToBottom || state.replaying || inAtomicCommit || identityRestoring() || restoreScroll.kind !== "none" || prependLock || workflowMoveFrame || promptNavPin) return;
+    if (state.stickToBottom || state.replaying || inAtomicCommit || identityRestoring() || restoreScroll.kind !== "none" || prependLock || promptNavPin) return;
     if (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight > 1) return;
     setStickToBottom(true);
     updateScrollBtn();
@@ -20649,11 +20711,11 @@ ${fullText}`
 
   let contentFollowFrame = 0;
   const contentObserver = new MutationObserver(() => {
-    if (state.replaying || inAtomicCommit || identityRestoring() || restoreScroll.kind !== "none" || state.historyHydrating || prependLock || workflowMoveFrame || contentFollowFrame) return;
+    if (state.replaying || inAtomicCommit || identityRestoring() || restoreScroll.kind !== "none" || state.historyHydrating || prependLock || contentFollowFrame) return;
     contentFollowFrame = requestAnimationFrame(() => {
       contentFollowFrame = 0;
       if (identityRestoring() || restoreScroll.kind !== "none") return;
-      if (state.stickToBottom && !state.replaying && !prependLock && !workflowMoveFrame) scrollToBottom();
+      if (state.stickToBottom && !state.replaying && !prependLock) scrollToBottom();
       else repinIfAtBottom();
       updatePromptNav();
     });
@@ -25499,7 +25561,6 @@ ${fullText}`
         if (typeof msg.steerByDefault === "boolean") state.steerByDefault = msg.steerByDefault;
         // A remote ignores the desk's value and keeps its own: the frame is
         // suppressed on the way out, but initialState is mirrored wholesale.
-        if (!IS_REMOTE) applyPinLiveWorkflows(msg.pinLiveWorkflows !== false);
         if (!IS_REMOTE && typeof msg.promptNav === "boolean") state.promptNav = msg.promptNav;
         state.autoCompactSettings = msg.autoCompactSettings;
         if (!state.autoCompactSettings) state.autoCompact = null;
@@ -25889,9 +25950,6 @@ ${fullText}`
           state.expandDiffCard = !!msg.value;
           applyExpandDiffCard();
         }
-        break;
-      case "pinLiveWorkflows":
-        if (!IS_REMOTE) applyPinLiveWorkflows(!!msg.value);
         break;
       case "showTurnDuration":
         if (!IS_REMOTE) applyShowTurnDuration(!!msg.value);
@@ -27165,7 +27223,15 @@ ${fullText}`
             const id = String(u.subagent_id);
             const el = cards.find((c) => c.dataset.subagentId === id)
               || cards.find((c) => !c.dataset.subagentId);
-            if (el) tagSubagentChildSession(el, u);
+            if (el) {
+              tagSubagentChildSession(el, u);
+              // Grok's lifecycle rail confirms the live child and reports its
+              // finish. Historical launch events alone cannot confirm liveness.
+              if (!state.replaying) {
+                el._backgroundObserved = true;
+                if (el._turnEnded) syncWorkflowPin();
+              }
+            }
           }
         } else if (u.sessionUpdate === "subagent_finished") {
           let el;
@@ -27475,6 +27541,16 @@ ${fullText}`
         break;
       case "exit":
         clearWorkflowPin();
+        for (const el of state.runProgressCards.values()) {
+          if (el._workflow) el._workflow.exited = true;
+        }
+        for (const el of state.subagentCards.values()) {
+          el._stopToken = undefined;
+          el._backgroundObserved = false;
+          refreshSubagentCard(el);
+        }
+        receiveBackgroundCommands([...backgroundCommands.values()].map(command => command.status === "running"
+          ? { ...command, status: "unavailable", stopToken: undefined } : command));
         for (const row of liveTranscriptQueryAll(".run-progress-row")) clearWaitElapsed(row);
         for (const settle of imageWaits.values()) settle(l10n("Check your attachments before sending."));
         document.querySelector(".steer-pending")?.remove();

@@ -72,7 +72,6 @@
   "configuration.grok.openConversationIn.enumDescriptions.sidebar": "始终在聊天侧栏中打开。",
   "configuration.grok.openConversationIn.enumDescriptions.editor": "如果会话已在编辑器标签页中打开，则显示该标签页。否则，使用最近使用的聊天标签页，或在活动编辑器组旁打开新标签页。",
   "configuration.grok.steerByDefault.markdownDescription": "当 agent 支持引导时，将消息直接发送到正在运行的回合。未设置时默认开启。关闭后，消息会排队等待回合结束。你仍然可以对待发消息使用 **引导**。你可以在电脑或受支持的已关联设备上，通过设置 → **常规 → 默认引导** 更改此共享设置。",
-  "configuration.grok.pinLiveWorkflows.markdownDescription": "在消息框上方显示进行中的 workflow。关闭则在每个 workflow 开始的位置显示。在手机或浏览器上这是每台设备各自的偏好，此设置不适用。",
   "configuration.grok.promptNav.markdownDescription": "在消息框上方显示 **上一条提示**按钮：跳回你正在阅读的那条提示之前的提示并高亮它，不用滚动就能找到你问过什么。在手机或浏览器上这是每台设备各自的偏好，此设置不适用。",
   "configuration.grok.soundNotifications.markdownDescription": "当 agent 完成一个回合或遇到错误时播放短音——完成时是上行的提示音，错误时是较低的音。默认关闭。**只在 AFK Pilot 面板未获得焦点时播放**（你已切到编辑器或其他窗口），因此你盯着看时不会响，离开时才会提醒你。也可以在设置 → **通知 → 声音通知**中随时切换。",
   "configuration.grok.processingSound.markdownDescription": "当 agent 仍在工作时播放安静的重复提示音。第一次提示等七秒，之后每八秒重复一次直到回合结束。默认关闭，与完成/错误音相互独立。也可以在设置 → **通知 → 处理中提示音**中随时切换。",

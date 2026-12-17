@@ -502,11 +502,6 @@
           "default": true,
           "markdownDescription": "%configuration.grok.steerByDefault.markdownDescription%"
         },
-        "grok.pinLiveWorkflows": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%configuration.grok.pinLiveWorkflows.markdownDescription%"
-        },
         "grok.promptNav": {
           "type": "boolean",
           "default": true,

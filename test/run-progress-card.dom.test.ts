@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { parseRunProgressUpdate } from "../src/run-progress";
 import { bootWebview, dispatch, click, type Harness } from "./webview-harness";
@@ -28,7 +28,11 @@ const summary = (h: Harness) => pin(h).querySelector(".run-progress-row")!.textC
 const status = (h: Harness) => pin(h).querySelector(".delegation-status")!.textContent;
 const agent = (h: Harness) => pin(h).querySelector(".workflow-agent")!;
 const activity = (h: Harness) => agent(h).querySelector(".workflow-agent-activity")!.textContent;
-const expand = (h: Harness) => click(h.window, pin(h).querySelector(".workflow-pin-toggle")!);
+const expand = (h: Harness) => {
+  const summary = pin(h).querySelector(".workflow-pin-summary")!;
+  if (summary.getAttribute("aria-expanded") === "false") click(h.window, summary);
+  click(h.window, pin(h).querySelector(".workflow-pin-toggle")!);
+};
 const hidden = (el: Element | null) => !!el?.hasAttribute("hidden");
 const outputRuns: typeof import("./fixtures/workflow-output.json")["runs"] =
   JSON.parse(readFileSync(new URL("fixtures/workflow-output.json", import.meta.url), "utf8")).runs;
@@ -134,98 +138,30 @@ describe("workflow output", () => {
 });
 
 describe("one live workflow surface", () => {
-  const toggle = (h: Harness) => h.doc.querySelector<HTMLButtonElement>(".workflow-pin-pref")!;
-  const frame = (h: Harness) => new Promise<void>(resolve => h.window.requestAnimationFrame(() => resolve()));
-
-  it.each([{}, { vscode: true }, { remote: true }])("moves every live run together and preserves open state, focus and scroll on %j", async options => {
-    const h = boot(options);
-    send(h); expand(h);
-    send(h, { run_id: "r2", name: "second" });
-    expect(h.doc.querySelectorAll(".workflow-heading")).toHaveLength(2);
-    expect(h.doc.querySelectorAll(".workflow-trace")).toHaveLength(2);
-    const scroll = h.doc.getElementById("messages")!;
-    Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 10000 });
-    await frame(h);
-    scroll.scrollTop = 123;
-    const button = toggle(h);
-    button.focus();
-    expect(button.getAttribute("aria-pressed")).toBe("true");
-    expect(button.title).toBe("Unpin: show it where it started");
-    click(h.window, button);
-    await frame(h); await frame(h); await frame(h);
-    expect(scroll.scrollTop).toBe(123);
-    expect(h.doc.querySelector(".workflow-pin, .workflow-trace")).toBeNull();
-    expect(h.doc.querySelectorAll(".workflow-card .workflow-heading")).toHaveLength(2);
-    expect(h.doc.querySelectorAll(".run-progress-btn")).toHaveLength(4);
-    expect(card(h).querySelector(".delegation-header")?.getAttribute("aria-expanded")).toBe("true");
-    expect(h.doc.activeElement).toBe(toggle(h));
-    expect(toggle(h).getAttribute("aria-pressed")).toBe("false");
-    expect(toggle(h).title).toBe("Pin above the message box");
-    click(h.window, toggle(h));
-    expect(h.doc.querySelectorAll(".workflow-pin-run")).toHaveLength(2);
-    expect(h.doc.querySelectorAll(".workflow-card .run-progress-btn")).toHaveLength(0);
-    expect(h.doc.querySelectorAll(".run-progress-btn")).toHaveLength(4);
-    expect(pin(h).querySelector(".delegation-header")?.getAttribute("aria-expanded")).toBe("true");
-    expect(h.doc.activeElement).toBe(toggle(h));
-    expect(pin(h).querySelectorAll('[aria-expanded="false"].delegation-header')).toHaveLength(1);
-    await frame(h); await frame(h); await frame(h);
-    expect(scroll.scrollTop).toBe(123);
-  });
-
-  it.each([true, false])("finishes into a closed transcript report when pinned=%s", pinned => {
-    const h = boot();
-    dispatch(h.window, { type: "pinLiveWorkflows", value: pinned });
-    send(h);
+  it("finishes into a closed transcript report when its live details were open", () => {
+    const h = boot(); send(h); expand(h);
     const original = card(h);
-    click(h.window, h.doc.querySelector(".delegation-header")!);
+    expect(hidden(pin(h).querySelector(".workflow-expanded"))).toBe(false);
     send(h, { status: "complete", result_summary: "Report" });
     expect(card(h)).toBe(original);
-    expect(h.doc.querySelector(".workflow-pin, .workflow-pin-pref, .run-progress-btn, .workflow-trace")).toBeNull();
+    expect(h.doc.querySelector(".workflow-pin, .run-progress-btn, .workflow-trace")).toBeNull();
     expect((card(h).querySelector("details") as HTMLDetailsElement).open).toBe(false);
   });
 
-  it("posts the desk preference and accepts settings frames, with pinned as the old-host default", () => {
-    const h = boot(); send(h); expand(h);
-    click(h.window, toggle(h));
-    expect(h.posted).toContainEqual({ type: "setPinLiveWorkflows", value: false });
-    dispatch(h.window, { type: "pinLiveWorkflows", value: true });
-    expect(pin(h)).not.toBeNull();
-    dispatch(h.window, { type: "pinLiveWorkflows", value: false });
-    expect(h.doc.querySelector(".workflow-pin")).toBeNull();
-    dispatch(h.window, { type: "initialState" });
-    expect(pin(h)).not.toBeNull();
-    dispatch(h.window, { type: "initialState", pinLiveWorkflows: false });
-    expect(h.doc.querySelector(".workflow-pin")).toBeNull();
-  });
-
-  it("stores the phone preference locally, restores it on reload and ignores desk frames", () => {
-    const h = boot({ remote: true }); send(h); expand(h);
-    click(h.window, toggle(h));
-    expect(h.window.localStorage.getItem("grok.remote.pinLiveWorkflows")).toBe("false");
-    expect(h.posted.some(m => m.type === "setPinLiveWorkflows")).toBe(false);
-    dispatch(h.window, { type: "initialState", pinLiveWorkflows: true });
-    dispatch(h.window, { type: "pinLiveWorkflows", value: true });
-    expect(h.doc.querySelector(".workflow-pin")).toBeNull();
-    const restored = bootWebview({ remote: true, beforeScripts: w => w.localStorage.setItem("grok.remote.pinLiveWorkflows", "false") });
-    windows.push(restored.window); send(restored);
-    expect(restored.doc.querySelector(".workflow-pin")).toBeNull();
-    expect(card(restored).querySelector(".workflow-heading")).not.toBeNull();
-  });
-
-  it("keeps the toggle as the last and only control for a run without driven controls", () => {
+  it("has no disclosure for a run without details or controls", () => {
     const h = boot();
     dispatch(h.window, { type: "runProgress", update: { id: "run", kind: "workflow", phase: "running", controlsAvailable: false } });
-    expand(h);
-    expect([...pin(h).querySelector(".run-progress-actions")!.children]).toEqual([toggle(h)]);
-    expect(hidden(toggle(h).closest(".workflow-expanded"))).toBe(false);
-    click(h.window, toggle(h));
-    expect([...card(h).querySelector(".run-progress-actions")!.children]).toEqual([toggle(h)]);
+    click(h.window, pin(h).querySelector(".workflow-pin-summary")!);
+    const row = pin(h).querySelector(".workflow-pin-toggle")!;
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.querySelector(".delegation-chevron")).toBeNull();
+    expect(hidden(pin(h).querySelector(".run-progress-actions"))).toBe(true);
+    expect(card(h).classList.contains("workflow-trace")).toBe(true);
   });
 
-  it("routes Pause, Resume and Stop from the unpinned card only", () => {
+  it("routes Pause, Resume and Stop from the live workflow in the strip", () => {
     const h = boot(); send(h); expand(h);
-    click(h.window, toggle(h));
-    const controls = () => [...card(h).querySelectorAll<HTMLButtonElement>(".run-progress-btn")];
+    const controls = () => [...pin(h).querySelectorAll<HTMLButtonElement>(".run-progress-btn")];
     click(h.window, controls()[0]);
     send(h, { status: "user_paused" });
     expect(controls().map(button => button.textContent)).toEqual(["Resume", "Stop"]);
@@ -235,9 +171,8 @@ describe("one live workflow surface", () => {
       { type: "workflowControl", action: "resume", displayName: "deep-research" },
       { type: "workflowControl", action: "stop", displayName: "deep-research" },
     ]);
-    expect(h.doc.querySelector(".workflow-pin")).toBeNull();
+    expect(card(h).querySelector(".run-progress-actions")).toBeNull();
     expect(h.doc.querySelectorAll(".run-progress-btn")).toHaveLength(2);
-    expect(card(h).querySelector(".run-progress-actions")!.lastElementChild).toBe(toggle(h));
   });
 
   // The track used to be arrows between steps, drawn like one more row of the
@@ -854,11 +789,12 @@ describe("reported capabilities", () => {
     expect(hidden(pin(h).querySelector(".workflow-spend"))).toBe(true);
     expect(hidden(pin(h).querySelector(".run-progress-elapsed"))).toBe(false);
   });
-  it("puts a run with a blocked agent first without opening it", () => {
+  it("puts a blocked workflow first in the summary and keeps expanded rows in start order", () => {
     const h = boot(); send(h);
     send(h, { run_id: "blocked", name: "verify", agents: [{ ...base.agents[0], state: "permission_blocked" }] });
-    expect(pin(h).querySelector(".workflow-pin-run")!.getAttribute("data-run-id")).toBe("blocked");
-    expect(pin(h).querySelector(".workflow-pin-toggle")!.getAttribute("aria-expanded")).toBe("false");
+    expect(pin(h).querySelector(".workflow-pin-summary .delegation-name")?.textContent).toBe("verify · deep-research");
+    expect(pin(h).querySelector(".workflow-pin-summary")!.getAttribute("aria-expanded")).toBe("false");
+    expect([...pin(h).querySelectorAll(".workflow-pin-run")].map(row => row.getAttribute("data-run-id"))).toEqual(["r1", "blocked"]);
   });
 
   it("keeps blocked and failed agent details inside the closed body", () => {
@@ -866,9 +802,10 @@ describe("reported capabilities", () => {
       { ...base.agents[0], state: "permission_blocked" },
       { agent_id: "b", label: "Researcher B", phase: "Research", state: "failed", tokens_used: 10 },
     ] });
-    expect(pin(h).querySelector(".workflow-blocked")).toBeNull();
+    expect(pin(h).querySelector(".workflow-pin-alert")?.textContent).toBe("Needs attention");
+    expect(pin(h).getAttribute("data-attention")).toBe("failed");
     expect(hidden(pin(h).querySelector(".workflow-expanded"))).toBe(true);
-    expect(status(h)).toBe("running");
+    expect(status(h)).toBe("Needs attention");
     expand(h);
     expect(pin(h).querySelector(".workflow-roster")!.textContent).toContain("permission blocked");
   });
@@ -917,12 +854,12 @@ describe("reachable controls and tool fallback", () => {
     const h = boot(); send(h, { status });
     expect(pin(h).querySelector(".run-progress-phase")!.textContent).toBe(expected);
   });
-  it.each([undefined, "bad handle", " deep-research "])("offers only the pin toggle for unavailable handle %s", (name) => {
+  it.each([undefined, "bad handle", " deep-research "])("hides workflow controls for unavailable handle %s", (name) => {
     const h = boot(); send(h, { name });
     const buttons = [...pin(h).querySelectorAll<HTMLButtonElement>(".run-progress-btn")];
     expect(buttons).toHaveLength(0);
-    expect(pin(h).querySelector(".run-progress-actions")!.children).toHaveLength(1);
-    expect(pin(h).querySelector(".workflow-pin-pref")).not.toBeNull();
+    expect(hidden(pin(h).querySelector(".run-progress-actions"))).toBe(true);
+    expect(pin(h).querySelector(".workflow-pin-pref")).toBeNull();
     buttons.forEach((b) => b.click());
     expect(h.posted.filter((m) => m.type === "workflowControl")).toEqual([]);
   });

@@ -125,7 +125,7 @@ describe("background command replies", () => {
     const update = (frame: object) => wire(client, "session/update", frame);
     const notify = (frame: object) => wire(client, "_x.ai/session_notification", frame);
     const frames = background[provider];
-    const marker = (h: Harness) => h.doc.querySelector<HTMLButtonElement>(".background-command-marker");
+    const summary = (h: Harness) => h.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!;
     const row = (h: Harness) => h.doc.querySelector(".background-command-row")!;
     const turnStop = (h: Harness) => h.doc.getElementById("send-btn")!.title;
     emit({ type: "userMessage", text: "Start the smoke checks.", chips: [] });
@@ -134,7 +134,7 @@ describe("background command replies", () => {
     if (provider === "grok") notify(background.grok.snapshot);
     emit({ type: "messageChunk", text: "The checks are running." });
     emit({ type: "agentEnd" });
-    expect(marker(desk)?.textContent).toBe("1 running");
+    expect(summary(desk).textContent).toBe("1 runningRun the smoke checks");
     expect(turnStop(desk)).not.toContain("Stop");
 
     sidebar.remoteClients.ready("phone");
@@ -142,16 +142,19 @@ describe("background command replies", () => {
     expect(sends.find(msg => msg.type === "backgroundCommands")).toMatchObject({
       commands: [{ status: "running", elapsedMs: expect.any(Number) }],
     });
-    expect(marker(phone)?.textContent).toBe("1 running");
-    expect(marker(phone)?.closest("#session-head")).toBeTruthy();
+    expect(summary(phone).textContent).toBe("1 runningRun the smoke checks");
+    expect(summary(phone).closest(".composer")).toBeTruthy();
     const reloaded = view(80);
     replayBuffer(reloaded, session);
+    expect(summary(reloaded)).toBeNull();
     for (const message of sidebar.uiSnapshot(session)) dispatch(reloaded.window, structuredClone(message));
-    expect(marker(reloaded)?.textContent).toBe("1 running");
+    expect(summary(reloaded).textContent).toBe("1 runningRun the smoke checks");
     for (const h of [desk, phone, reloaded]) {
       expect(row(h).querySelector(".tool-label, .tool-item-label")?.textContent).toBe("Run the smoke checks");
-      expect(row(h).querySelector(".delegated-stop") !== null).toBe(provider === "claude");
-      marker(h)?.click();
+      expect(row(h).querySelector(".delegated-stop")).toBeNull();
+      summary(h).click();
+      expect((h.doc.querySelector(".workflow-pin .delegated-stop") !== null)).toBe(provider === "claude");
+      h.doc.querySelector<HTMLButtonElement>(".workflow-pin-jump")!.click();
       expect(h.doc.activeElement).toBe(row(h));
     }
 
@@ -164,7 +167,7 @@ describe("background command replies", () => {
     expect(sends.filter(msg => msg.type === "backgroundCommands")).toHaveLength(1);
     expect(session.turnToken).toBeUndefined();
     for (const h of [desk, phone]) {
-      expect(marker(h)?.hidden).toBe(true);
+      expect(summary(h)).toBeNull();
       expect(row(h).querySelector(".background-command-state > span")?.textContent)
         .toBe(provider === "claude" ? "Finished" : "Finished · exit 0");
     }
