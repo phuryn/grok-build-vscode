@@ -67,6 +67,8 @@ it("chooses Where using a composer chip and preserves a cancelled first message"
   expect(chip.hidden).toBe(true);
   dispatch(h.window, options);
   expect(chip.hidden).toBe(false);
+  expect(chip.parentElement?.id).toBe("new-chat-top-row");
+  expect(h.doc.getElementById("new-project-btn")).toBeNull();
   const getInput = () => h.doc.querySelector<HTMLTextAreaElement>("#input")!;
   expect(chip.textContent).toBe("Project folder");
   click(h.window, chip);
@@ -88,8 +90,7 @@ it("chooses Where using a composer chip and preserves a cancelled first message"
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done", sent: true });
   dispatch(h.window, { ...options, canChoose: false, managed: true });
   expect(getInput().value).toBe("");
-  expect(chip.hidden).toBe(false);
-  expect(chip.classList.contains("where-readonly")).toBe(true);
+  expect(chip.hidden).toBe(true);
   dispatch(h.window, { ...options, canChoose: false, managed: false });
   expect(chip.hidden).toBe(true);
 });
@@ -203,79 +204,24 @@ it.each([true, false])("lists uncommitted files and sends the selected move choi
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "continue", sessionId: "chat", moveChanges: move });
 });
 
-it("shows the read-only composer marker on each surface when the host advertises it", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  const worktree = {
-    branch: "afk/fix-login",
-    path: "/Users/me/.afk-pilot/worktrees/abc/my-app",
-    project: "my-app",
-    projectPath: "/Users/me/code/my-app",
-    managed: true,
-  };
-
-  // VS Code worktree window: includes the Explorer/Source Control/terminal sentence.
-  const vscodeWin = bootWebview({ vscode: true });
-  dispatch(vscodeWin.window, { type: "appPurpose", value: "coding" });
-  dispatch(vscodeWin.window, { type: "session", sessionId: "wt", provider: "codex", models: [] });
-  dispatch(vscodeWin.window, { type: "sessionName", sessionId: "wt", name: "Login fix", cwd: worktree.path });
-  dispatch(vscodeWin.window, {
-    type: "desktopWorktreeState", state: "options", sessionId: "wt", where: "project",
-    canChoose: false, canContinue: false, managed: true, worktree: { ...worktree, inWindow: true },
-  });
-  const vsMarker = vscodeWin.doc.querySelector<HTMLButtonElement>("#where-btn")!;
-  expect(vsMarker.hidden).toBe(false);
-  expect(vsMarker.classList.contains("where-readonly")).toBe(true);
-  expect(vsMarker.getAttribute("role")).toBe("note");
-  expect(vsMarker.getAttribute("aria-haspopup")).toBeNull();
-  expect(vsMarker.getAttribute("aria-expanded")).toBeNull();
-  expect(vsMarker.querySelector("svg")).not.toBeNull();
-  expect(vsMarker.querySelector(".btn-label")?.textContent).toBe("Worktree");
-  expect(vsMarker.getAttribute("aria-label")).toBe("Worktree: afk/fix-login");
-  expect(vsMarker.title).toBe([
-    "Worktree",
-    "afk/fix-login",
-    worktree.path,
-    "A separate copy of my-app on its own branch. Your checkout at /Users/me/code/my-app is untouched.",
-    "Explorer, Source Control and the terminal in this window all work in this copy.",
-  ].join("\n"));
-  click(vscodeWin.window, vsMarker);
-  expect((vscodeWin.doc.querySelector("#where-popover") as HTMLElement).hidden).toBe(true);
-
-  // Desktop app: omits the VS Code window sentence, stays visible even outside Coding.
-  const desk = openDesktop();
-  dispatch(desk.window, { type: "appPurpose", value: "knowledge" });
-  dispatch(desk.window, {
-    type: "desktopWorktreeState", state: "options", sessionId: "chat", where: "project",
-    canChoose: false, canContinue: false, managed: true, worktree,
-  });
-  const deskMarker = desk.doc.querySelector<HTMLButtonElement>("#where-btn")!;
-  expect(deskMarker.hidden).toBe(false);
-  expect(deskMarker.title).toBe([
-    "Worktree",
-    "afk/fix-login",
-    worktree.path,
-    "A separate copy of my-app on its own branch. Your checkout at /Users/me/code/my-app is untouched.",
-  ].join("\n"));
-  expect(deskMarker.title).not.toContain("Explorer, Source Control");
-  expect(deskMarker.title).not.toContain("Click to open it in its own VS Code window");
-
-  // A local options frame alone never authorizes the remote affordance.
-  const phone = openDesktop(true);
-  dispatch(phone.window, {
-    type: "desktopWorktreeState", state: "options", sessionId: "chat", where: "project",
-    canChoose: false, canContinue: false, managed: true, worktree,
-  });
-  const phoneMarker = phone.doc.querySelector<HTMLButtonElement>("#where-btn")!;
-  expect(phoneMarker.hidden).toBe(true);
-  dispatch(phone.window, { ...options, remoteOptions: true, managed: true, canChoose: false, remoteFileCwd: worktree.path });
-  expect(phoneMarker.hidden).toBe(false);
-  expect(phoneMarker.classList.contains("where-readonly")).toBe(true);
-  expect(phoneMarker.getAttribute("aria-label")).toBe("Worktree");
-
-  // Narrow-width collapse reuses the existing #where-btn .btn-label rule, leaving glyph + aria-label.
-  const css = readFileSync(fileURLToPath(new URL("../media/chat.css", import.meta.url)), "utf8");
-  expect(css).toMatch(/@container\s+composer-card\s*\(max-width:\s*430px\)\s*\{[^}]*#where-btn\s+\.btn-label\s*\{\s*display:\s*none;\s*\}/);
+it.each(["vscode", "desktop", "phone"] as const)("shows Where on its own before sending and hides it in a managed chat on %s", surface => {
+  const h = surface === "vscode" ? bootWebview({ vscode: true }) : openDesktop(surface === "phone");
+  if (surface === "vscode") {
+    dispatch(h.window, { type: "appPurpose", value: "coding" });
+    dispatch(h.window, { type: "session", sessionId: "chat", provider: "grok", models: [] });
+  }
+  const where = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+  const frame = { ...options, remoteOptions: surface === "phone" };
+  dispatch(h.window, frame);
+  expect(where.hidden).toBe(false);
+  expect(where.parentElement?.id).toBe("new-chat-top-row");
+  expect(where.textContent).toBe("Project folder");
+  expect(h.doc.getElementById("new-project-btn")).toBeNull();
+  dispatch(h.window, { type: "userMessage", text: "Start the chat" });
+  expect(where.hidden).toBe(true);
+  dispatch(h.window, { ...frame, canChoose: false, managed: true });
+  expect(where.hidden).toBe(true);
+  expect(where.hasAttribute("role")).toBe(false);
 });
 
 it("sends and cancels using the advertised remote Where choice, and shows the missing-folder actions", () => {

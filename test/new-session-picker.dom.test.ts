@@ -72,6 +72,10 @@ describe("New session in the rail", () => {
       canChoose: true, canContinue: false, where: "worktree", managed: false });
     const switcher = h.doc.getElementById("new-project-btn")!;
     expect(switcher.hidden).toBe(false);
+    const where = h.doc.getElementById("where-btn")!;
+    expect(switcher.parentElement?.id).toBe("new-chat-top-row");
+    expect(switcher.nextElementSibling).toBe(where);
+    expect(h.doc.querySelector(".toolbar-left #where-btn")).toBeNull();
     click(h.window, switcher);
     expect(items(h.doc).length).toBeGreaterThan(0);
     const alphaItem = items(h.doc).find(button => button.textContent?.includes("Alpha"))!;
@@ -79,6 +83,7 @@ describe("New session in the rail", () => {
     expect(h.posted).toContainEqual(expect.objectContaining({ type: "desktopWorktree", action: "send", text: "First prompt" }));
     // The prompt is on its way in Beta, so it cannot also be carried to another project.
     expect(switcher.hidden).toBe(true);
+    expect(where.hidden).toBe(true);
     alphaItem.click();
     expect(controls(h)).toEqual([]);
     dispatch(h.window, { type: "desktopWorktreeState", state: "failed", sessionId: "empty-beta" });

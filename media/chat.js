@@ -596,14 +596,17 @@
   const repoBtn = $("repo-btn");
   const modeBtn = $("mode-btn");
   const gearBtn = $("gear-btn");
+  const newChatTopRow = document.createElement("div");
+  newChatTopRow.id = "new-chat-top-row";
+  input.closest(".composer-input-wrap").before(newChatTopRow);
   const whereBtn = document.createElement("button");
-  whereBtn.className = "toolbar-btn model-chip";
+  whereBtn.className = "toolbar-btn";
   whereBtn.id = "where-btn";
   whereBtn.type = "button";
   whereBtn.hidden = true;
   whereBtn.setAttribute("aria-haspopup", "true");
   whereBtn.setAttribute("aria-expanded", "false");
-  gearBtn.after(whereBtn);
+  newChatTopRow.appendChild(whereBtn);
   const wherePopover = document.createElement("div");
   wherePopover.className = "toolbar-popover";
   wherePopover.id = "where-popover";
@@ -4651,40 +4654,15 @@
 
   function renderWhereChip() {
     const options = desktopWorktreeOptions();
-    const canChoose = !!(options?.canChoose && isCodingPurpose() && !worktreeRequest);
-    const showManaged = !canChoose && !!options?.managed && !worktreeRequest;
-    whereBtn.hidden = !canChoose && !showManaged;
+    const hasHistory = state.sessionName?.sessionId === state.activeSessionId && state.sessionName?.hasHistory;
+    whereBtn.hidden = !options?.canChoose || !isCodingPurpose() || !!worktreeRequest || !!state.railTransition ||
+      identityRestoring() || !!hasHistory || visibleUserBubbleCount() > 0;
     if (whereBtn.hidden) {
       wherePopover.hidden = true;
-      whereBtn.classList.remove("where-readonly");
-      whereBtn.removeAttribute("role");
-      whereBtn.setAttribute("aria-haspopup", "true");
       whereBtn.setAttribute("aria-expanded", "false");
       return;
     }
-    if (showManaged) {
-      wherePopover.hidden = true;
-      whereBtn.classList.add("where-readonly");
-      whereBtn.setAttribute("role", "note");
-      whereBtn.removeAttribute("aria-haspopup");
-      whereBtn.removeAttribute("aria-expanded");
-      const label = l10n("Worktree");
-      whereBtn.innerHTML = `${ICON.gitBranch}<span class="btn-label">${escapeHtml(label)}</span>`;
-      const wt = options.worktree;
-      whereBtn.setAttribute("aria-label", wt?.branch ? l10n("Worktree: {0}", wt.branch) : label);
-      whereBtn.title = wt
-        ? formatWorktreeTooltip(wt, { isVsCodeWorktreeWindow: wt.inWindow === true })
-        : label;
-      return;
-    }
-    whereBtn.classList.remove("where-readonly");
-    whereBtn.removeAttribute("role");
-    whereBtn.setAttribute("aria-haspopup", "true");
-    whereBtn.setAttribute("aria-expanded", "false");
     const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
-    // Glyph and word, like the mode button: the word is the first rung of the
-    // composer's collapse ladder, so a narrow IDE panel keeps the model name and
-    // the context figure (#172) and shows the glyph alone.
     whereBtn.innerHTML = `${options.where === "worktree" ? ICON.gitBranch : ICON.folder}<span class="btn-label">${escapeHtml(label)}</span>`;
     whereBtn.setAttribute("aria-label", l10n("Where: {0}", label));
     whereBtn.title = l10n("Where");
@@ -8859,6 +8837,7 @@
       else releaseNewComposerHold();
     }, ms);
     renderRail();
+    renderNewProjectSwitcher();
   }
 
   function startRailResumeTransition(sessionId, sessionCwd, repoCwd, displayName) {
@@ -8933,6 +8912,7 @@
     renderRail();
     renderSessionName();
     renderSessionHead();
+    renderNewProjectSwitcher();
   }
 
   function completeRailTransition(token) {
@@ -9818,6 +9798,7 @@
   }
 
   function renderNewProjectSwitcher() {
+    renderWhereChip();
     let button = $("new-project-btn");
     const named = state.sessionName;
     const repo = state.hostCaps?.newSessionInProject && (IS_REMOTE || IS_DESKTOP_CLIENT) && railAvailable() &&
@@ -9838,7 +9819,7 @@
       button.dataset.railMenuKey = "new-project";
       button.setAttribute("aria-haspopup", "dialog");
       button.setAttribute("aria-expanded", "false");
-      input.closest(".composer-input-wrap").before(button);
+      newChatTopRow.prepend(button);
     }
     const label = repo.label || cwdLeaf(repo.cwd);
     const choices = railRepos().filter(other => other.available && !sameCwd(other.cwd, repo.cwd));
@@ -11546,7 +11527,6 @@
     if (state.hostCaps?.newSessionInProject) {
       window.__grokRailNewIntent = null;
       startRailNewTransition(current.cwd, "creating", state.activeSessionId, carryDraft, true);
-      renderNewProjectSwitcher();
       selectRailRepo(current, { newSession: true, draftId: composerSessionId });
       return;
     }
@@ -22975,7 +22955,6 @@ ${fullText}`
       const submissionId = IS_REMOTE ? newRemoteTabToken() : null;
       worktreeRequest = { sessionId: where.sessionId, submissionId };
       input.readOnly = true;
-      renderWhereChip();
       updateSendButton();
       renderNewProjectSwitcher();
       const posted = vscode.postMessage({ type: "desktopWorktree", action: "send", sessionId: where.sessionId, text,

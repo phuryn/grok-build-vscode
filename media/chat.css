@@ -4866,12 +4866,27 @@ textarea#input {
 #mode-btn[hidden],
 .toolbar-btn[hidden] { display: none; }
 .toolbar-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
-#new-project-btn { align-self: flex-start; max-width: 100%; }
-#new-project-btn .model-chip-name { max-width: none; }
+#new-chat-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px;
+}
+#new-chat-top-row:not(:has(> button:not([hidden]))) { display: none; }
+#new-chat-top-row .toolbar-btn {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+#new-chat-top-row .model-chip-name { max-width: none; }
 #new-project-btn .new-project-mark { display: inline-flex; flex: none; }
 #new-project-btn:disabled { cursor: default; }
 @media (hover: none), (pointer: coarse) {
-  #new-project-btn, .confirm-btn { min-height: 44px; }
+  #new-chat-top-row .toolbar-btn, .confirm-btn { min-height: 44px; }
+  #new-chat-top-row .toolbar-btn { min-width: 44px; }
 }
 /* Bar-icon primitive: every ICON-ONLY action in the top areas (and, via
    matching rules, the file-panel strip / viewer / rail chrome). Glyph 20×20
@@ -4931,8 +4946,7 @@ textarea#input {
    composer includes its gutter and the card border; a 334px IDE composer has
    a 324px query box. Keep the container here: fixed rail popovers are siblings
    and must not acquire a new containing block. */
-#gear-btn.model-chip,
-#where-btn.model-chip {
+#gear-btn.model-chip {
   flex: 0 1 auto;
   min-width: 0;
   gap: 5px;
@@ -4940,10 +4954,6 @@ textarea#input {
   font-size: 12px;
   font-weight: 500;
 }
-#where-btn.model-chip { flex: none; }
-#where-btn.model-chip.where-readonly { cursor: default; color: var(--vscode-descriptionForeground); }
-#where-btn.model-chip.where-readonly:hover { background: transparent; }
-#where-btn svg { flex: none; }
 /* "Add <folder> to Projects?" above the message box (renderProjectPrompt). */
 .project-prompt {
   display: flex;
@@ -4994,7 +5004,7 @@ textarea#input {
   .model-chip-effort { display: none; }
 }
 @container composer-card (max-width: 430px) {
-  #mode-btn .btn-label, #where-btn .btn-label { display: none; }
+  #mode-btn .btn-label { display: none; }
 }
 @container composer-card (max-width: 300px) {
   .model-chip-name { max-width: 66px; }
@@ -5009,11 +5019,6 @@ textarea#input {
    left to spend than the figure itself. */
 @container composer-card (max-width: 224px) {
   .context-donut #donut-label { display: none; }
-}
-/* When the Where chip or worktree marker is shown at the narrow rungs, spend
-   the context figure rather than pushing the model chip or controls off the bar. */
-@container composer-card (max-width: 300px) {
-  .toolbar-left:has(> #where-btn:not([hidden])) #donut-label { display: none; }
 }
 /* At 250px the chip is down to a name stub, and the effort bars (~16px)
    would squeeze it to nothing. The name outranks the effort (#172), so the
@@ -5037,7 +5042,7 @@ textarea#input {
   @container composer-card (max-width: 272px) {
     .composer-toolbar { padding-left: 0; padding-right: 0; gap: 2px; }
     .toolbar-right { gap: 2px; }
-    #gear-btn.model-chip, #where-btn.model-chip { padding: 0 2px; gap: 2px; min-width: 36px; }
+    #gear-btn.model-chip { padding: 0 2px; gap: 2px; min-width: 36px; }
   }
   @container composer-card (max-width: 250px) {
     .model-chip-name { max-width: 52px; }
