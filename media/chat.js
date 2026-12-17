@@ -4845,10 +4845,19 @@
     updateSendButton();
   }
 
+  // A first prompt that never left keeps its text in the composer. A tab that
+  // remembers no conversation (a new chat) is bound to whatever the host offers
+  // when it returns, so the text is marked to stay through that bind, the same
+  // as a send handed back into such a tab (see switchComposerDraft).
+  function returnWorktreeDraft() {
+    finishWorktreeRequest();
+    if (IS_REMOTE && !rememberedRemoteSession) handedBackFrom = composerSessionId;
+    renderWhereChip();
+  }
+
   function recoverWorktreeRelayError(msg) {
     if (msg.from !== "relay" || !msg.submissionId || msg.submissionId !== worktreeRequest?.submissionId) return false;
-    finishWorktreeRequest();
-    renderWhereChip();
+    returnWorktreeDraft();
     addError(`AFK Pilot: desktopWorktree failed — ${msg.text}`, msg.code);
     return true;
   }
@@ -22741,8 +22750,7 @@ ${fullText}`
         ...(submissionId ? { submissionId } : {}),
         ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}) });
       if (IS_REMOTE && posted === false) {
-        finishWorktreeRequest();
-        renderWhereChip();
+        returnWorktreeDraft();
         addError(l10n("AFK Pilot: desktopWorktree failed — Your message could not be sent."));
       }
       return;
