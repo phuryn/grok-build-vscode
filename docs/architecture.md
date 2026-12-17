@@ -1181,13 +1181,17 @@ person tap it to open the keyboard. Starting in another project sends one
 `newSession` sequence. During a rail New, model, effort, mode, and placeholder
 stay visible until the new conversation is ready or the transition ends.
 Send, queue and steer wait during resume until the host confirms the requested
-conversation. During New they wait on surfaces whose host advertises
-`composerDraftSession` and replies to the view's draft id. That reply releases
-Send even if the rail is still waiting for the catalog. DeepSeek can finish
-the rail transition on the correlated reply once the view has its identity,
-since its first catalog row arrives after the first prompt. A refusal, lost or
-replaced host link, or watchdog ends either wait. The renderer puts the typed
-text back after any saved draft in the displayed conversation. An empty
+conversation. During New they wait only where the host advertises
+`composerDraftSessionBound`: it answers the view's draft id with
+`composerDraftSession` once the new conversation is bound. Hosts that advertise
+only `composerDraftSession` could answer before the open or not at all, so a New
+does not hold Send there. The reply releases Send even if the rail is still
+waiting for the catalog. DeepSeek can finish the rail transition on the
+correlated reply once the view has its identity, since its first catalog row
+arrives after the first prompt. A refusal, lost or replaced host link, or
+watchdog ends either wait. After a New ends that way, the renderer puts the
+typed text back after any saved draft in the displayed conversation; text typed
+during a resume stays with the conversation it was typed for. An empty
 composer still offers Stop while the previous conversation is running.
 The picker also exposes the host's advertised Add project options, including the
 native folder picker in the desktop app. The desktop's New adds the folder and
