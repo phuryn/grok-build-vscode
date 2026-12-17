@@ -61,6 +61,8 @@ rl.on('line', async line => {
       // dsh ACP queues text verbatim, including /compact; it exposes no commands.
       if (process.env.DEEPSEEK_API_KEY === 'rejected') return fail('Internal error', 'turn failed: AuthenticationError: 401 Invalid API key');
       const text = p.prompt.map(v => v.text || '').join('');
+      if (text === 'failed prompt') return fail('Internal error', 'turn failed: TypeError: Cannot read properties of undefined\n    at model.js:401:12');
+      if (text === 'require key' && !process.env.DEEPSEEK_API_KEY) return fail('Internal error', 'turn failed: llm-deepseek: no API key for provider route "deepseek-official"');
       if (text === 'long') { pending.set(p.sessionId, m.id); return; }
       if (text === 'permission' && !process.argv.includes('sdk-minimal')) {
         const id = 'permission-1';

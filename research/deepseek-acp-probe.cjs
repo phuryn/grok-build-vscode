@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // MANUAL ONLY. Never imported by tests. Build first: npm run compile
 // node research/deepseek-acp-probe.cjs <managed-install-dir> <empty-scratch-dir> --run
+// Use --check-credentials for two small prompt controls with a fresh dsh home.
 // DEEPSEEK_API_KEY is required for the remaining live checks. At most eight tiny prompts; no retries.
 // This probe intentionally exercises full-access shell commands in scratch.
 const assert = require('node:assert/strict');
@@ -11,8 +12,9 @@ const { spawn, execFileSync } = require('node:child_process');
 const { DeepSeekBackend } = require('../out/deepseek-backend.js');
 const { isDeepSeekCredentialError } = require('../out/deepseek-auth.js');
 
-const [runtime, scratch, consent] = process.argv.slice(2);
-assert.equal(consent, '--run', 'Explicit --run required; this probe executes the real dsh harness.');
+const [runtime, scratch, mode] = process.argv.slice(2);
+const checkingCredentials = mode === '--check-credentials';
+assert.ok(mode === '--run' || checkingCredentials, 'Pass --run or --check-credentials to start the real dsh harness.');
 assert.ok(runtime && scratch && path.isAbsolute(runtime) && path.isAbsolute(scratch), 'Supply absolute runtime and empty scratch paths.');
 fs.mkdirSync(scratch, { recursive: true });
 assert.equal(fs.readdirSync(scratch).length, 0, 'Scratch must be empty (no project .env or instructions).');
@@ -36,7 +38,8 @@ function descendants(root) {
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { if (e.code === 'ESRCH') return false; throw e; } }
 
 function launch(harness, credential) {
-  const backend = new DeepSeekBackend({ storageRoot: path.join(scratch, 'state'), harness });
+  const stateDir = checkingCredentials ? (credential ? 'with-key' : 'without-key') : 'state';
+  const backend = new DeepSeekBackend({ storageRoot: path.join(scratch, stateDir), harness });
   const spec = backend.spawn({ cliPath: runtime, cwd: scratch, env: { ...process.env, DEEPSEEK_API_KEY: credential } });
   const child = spawn(spec.command, spec.args, { cwd: scratch, env: spec.env, stdio: ['pipe','pipe','pipe'], windowsHide: true });
   const pending = new Map(); let seq = 0; let text = ''; let exited = false;
@@ -44,13 +47,14 @@ function launch(harness, credential) {
   const tools = []; let permissionCount = 0;
   const observedPids = new Set();
   const write = value => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
-  child.stderr.on('data', value => process.stderr.write(redacted(value)));
+  if (checkingCredentials) child.stderr.resume();
+  else child.stderr.on('data', value => process.stderr.write(redacted(value)));
   child.once('exit', () => { exited = true; failPending(new Error('dsh exited')); });
   child.once('error', failPending);
   child.stdin.on('error', failPending);
   const rl = readline.createInterface({ input: child.stdout });
   rl.on('line', line => {
-    let msg; try { msg = JSON.parse(line); } catch { report('NON-JSON STDOUT', line); return; }
+    let msg; try { msg = JSON.parse(line); } catch { if (!checkingCredentials) report('NON-JSON STDOUT', line); return; }
     if (msg.method === 'session/request_permission') {
       permissionCount++;
       if (!msg.params.options.every(o => ['allow_once','reject_once'].includes(o.kind))) {
@@ -61,13 +65,17 @@ function launch(harness, credential) {
     } else if (msg.method === 'session/update') {
       const u = msg.params.update;
       if (u.sessionUpdate === 'agent_message_chunk') text += u.content.text || '';
-      if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') { tools.push(u); report('OBSERVED TOOL', u); }
+      if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+        tools.push(u);
+        if (!checkingCredentials) report('OBSERVED TOOL', u);
+      }
     } else if (msg.id !== undefined && pending.has(msg.id)) {
       const item = pending.get(msg.id); pending.delete(msg.id); clearTimeout(item.timer);
       if (msg.error) item.reject(Object.assign(new Error(msg.error.message), msg.error)); else item.resolve(msg.result);
     }
   });
   return {
+    launchKeyCount: Number(Boolean(spec.env.DEEPSEEK_API_KEY)),
     request(method, params = {}, timeout = 120000) {
       const id = ++seq;
       return new Promise((resolve, reject) => {
@@ -111,7 +119,32 @@ const prompt = (client, sessionId, text) => { client.reset(); return client.requ
 function options(config) {
   return (config?.options || []).flatMap(option => Array.isArray(option.options) ? option.options : [option]);
 }
+async function checkCredentials() {
+  assert.ok(key && key.trim() === key, 'Set DEEPSEEK_API_KEY in this shell before running the probe.');
+  for (const [label, credential] of [['without-key', ''], ['with-key', key]]) {
+    const c = launch('default', credential);
+    let stage = 'initialize';
+    try {
+      await initialize(c);
+      stage = 'session/new';
+      const session = await newSession(c);
+      stage = 'session/prompt';
+      await prompt(c, session.sessionId, 'Reply only OK. Do not use tools.');
+      report('CREDENTIAL CHECK', { label, launchKeyCount: c.launchKeyCount, stage, outcome: 'prompt-ok' });
+      if (!credential) process.exitCode = 1;
+    } catch (error) {
+      const detail = `${error.message ?? ''} ${typeof error.data === 'string' ? error.data : error.data?.message ?? ''}`;
+      const missingKey = /\bMISSING_CREDENTIAL\b|\bno API key for provider route\b/i.test(detail);
+      const credentialError = isDeepSeekCredentialError(error);
+      report('CREDENTIAL CHECK', { label, launchKeyCount: c.launchKeyCount, stage, missingKey, credentialError,
+        contains401: /\b401\b/.test(detail), rpcCode: typeof error.code === 'number' ? error.code : null });
+      if (credential || stage !== 'session/prompt' || !missingKey || !credentialError) process.exitCode = 1;
+    } finally { await c.stop(); }
+  }
+}
+
 async function main() {
+  if (checkingCredentials) return checkCredentials();
   if (!key) return report('SKIP live checks', 'Set DEEPSEEK_API_KEY; handshake and compositions were already measured by the owner.');
   for (const harness of ['default','minimal']) {
     const c = launch(harness, key);
