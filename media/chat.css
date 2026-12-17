@@ -744,26 +744,32 @@ body.rail-resizing * {
 .rail-twisty[data-repo-color="blue"],
 .repo-chip[data-repo-color="blue"] .repo-chip-icon,
 .repo-row-icon[data-repo-color="blue"],
+#new-project-btn[data-repo-color="blue"] .new-project-mark,
 .gfp-title-icon[data-repo-color="blue"] { color: var(--repo-color-blue); }
 .rail-twisty[data-repo-color="teal"],
 .repo-chip[data-repo-color="teal"] .repo-chip-icon,
 .repo-row-icon[data-repo-color="teal"],
+#new-project-btn[data-repo-color="teal"] .new-project-mark,
 .gfp-title-icon[data-repo-color="teal"] { color: var(--repo-color-teal); }
 .rail-twisty[data-repo-color="green"],
 .repo-chip[data-repo-color="green"] .repo-chip-icon,
 .repo-row-icon[data-repo-color="green"],
+#new-project-btn[data-repo-color="green"] .new-project-mark,
 .gfp-title-icon[data-repo-color="green"] { color: var(--repo-color-green); }
 .rail-twisty[data-repo-color="amber"],
 .repo-chip[data-repo-color="amber"] .repo-chip-icon,
 .repo-row-icon[data-repo-color="amber"],
+#new-project-btn[data-repo-color="amber"] .new-project-mark,
 .gfp-title-icon[data-repo-color="amber"] { color: var(--repo-color-amber); }
 .rail-twisty[data-repo-color="coral"],
 .repo-chip[data-repo-color="coral"] .repo-chip-icon,
 .repo-row-icon[data-repo-color="coral"],
+#new-project-btn[data-repo-color="coral"] .new-project-mark,
 .gfp-title-icon[data-repo-color="coral"] { color: var(--repo-color-coral); }
 .rail-twisty[data-repo-color="purple"],
 .repo-chip[data-repo-color="purple"] .repo-chip-icon,
 .repo-row-icon[data-repo-color="purple"],
+#new-project-btn[data-repo-color="purple"] .new-project-mark,
 .gfp-title-icon[data-repo-color="purple"] { color: var(--repo-color-purple); }
 .rail-action-btn { cursor: pointer; }
 /* Hover controls sit on the row's own hover surface ÔÇö no darker per-icon chip
@@ -4862,6 +4868,7 @@ textarea#input {
 .toolbar-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
 #new-project-btn { align-self: flex-start; max-width: 100%; }
 #new-project-btn .model-chip-name { max-width: none; }
+#new-project-btn .new-project-mark { display: inline-flex; flex: none; }
 #new-project-btn:disabled { cursor: default; }
 @media (hover: none), (pointer: coarse) {
   #new-project-btn, .confirm-btn { min-height: 44px; }

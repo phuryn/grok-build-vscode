@@ -103,6 +103,10 @@ describe("New session in the rail", () => {
     const switcher = h.doc.getElementById("new-project-btn")!;
     expect(switcher.hidden).toBe(false);
     expect(switcher.textContent).toBe("Beta");
+    // The project's own mark and colour, as the rail draws them, not a generic folder.
+    const mark = (id: string) => { const el = h.doc.createElement("span"); el.innerHTML = (h.window as any).GrokRepoIcons.svg(id); return el.innerHTML; };
+    expect(switcher.querySelector(".new-project-mark")!.innerHTML).toBe(mark("cloud"));
+    expect(switcher.dataset.repoColor).toBe("blue");
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
     input.value = "First prompt";
     input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
@@ -119,6 +123,8 @@ describe("New session in the rail", () => {
     dispatch(h.window, { type: "composerDraftSession", sessionId: "empty-alpha", draftId: controls(h)[1].draftId });
     dispatch(h.window, { type: "setBusy", value: false });
     expect(switcher.textContent).toBe("Alpha");
+    expect(switcher.querySelector(".new-project-mark")!.innerHTML).toBe(mark("folder_open"));
+    expect(switcher.dataset.repoColor).toBeUndefined();
     expect(input.value).toBe("First prompt");
     click(h.window, h.doc.getElementById("send-btn")!);
     expect(h.posted.filter(message => message.type === "send")).toEqual([

@@ -6633,6 +6633,7 @@
   function paintRepoSurfaces() {
     renderRail();
     renderRepoChip();
+    renderNewProjectSwitcher();
     if (repoPopover && !repoPopover.hidden) renderRepoPopover();
     repaintFilePanelTitle();
   }
@@ -9845,7 +9846,13 @@
     button.disabled = choices.length === 0;
     button.title = label;
     button.setAttribute("aria-label", choices.length ? l10n("Switch project from {0}", label) : label);
-    button.innerHTML = `${ICON.folder}<span class="model-chip-name"></span>${choices.length ? ICON.chevronDown : ""}`;
+    // The project's own mark and tint, as its rows in the rail and in this
+    // button's menu draw it, not a generic folder (Pawel, 2026-12-17).
+    button.innerHTML = `<span class="new-project-mark" aria-hidden="true">${repoMarkHTML(repo)}</span>` +
+      `<span class="model-chip-name"></span>${choices.length ? ICON.chevronDown : ""}`;
+    const color = repoColorOf(repo);
+    if (color) button.dataset.repoColor = color;
+    else delete button.dataset.repoColor;
     button.querySelector(".model-chip-name").textContent = label;
     button.onclick = () => openRailMenu(button, choices.map(other => ({
       repo: other,
