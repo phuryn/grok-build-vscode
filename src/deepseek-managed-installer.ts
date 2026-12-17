@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createGunzip } from "node:zlib";
 import { downloadCodexAsset, extractTarFile, type CodexDownload, type DownloadProgress } from "./codex-managed-installer";
 import { extractZipFile } from "./zip-extract";
@@ -42,6 +43,30 @@ export function nodeChecksum(text: string, file: string): string {
   const matches = text.split(/\r?\n/).map((line) => /^([a-f0-9]{64})\s+\*?(.+)$/.exec(line)).filter((v) => v?.[2] === file);
   if (matches.length !== 1) throw new Error("Official Node checksums do not uniquely identify the pinned archive.");
   return matches[0]![1];
+}
+
+const WINDOWS_PUBLISH_RETRY_MS = [50, 100, 200, 400, 800, 1600];
+
+async function publishWindowsInstall(stage: string, final: string, signal: AbortSignal): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      await fs.promises.rename(stage, final);
+      return;
+    } catch (error) {
+      signal.throwIfAborted();
+      // Another host can publish the same pin while this one is installing.
+      if (locateDeepSeek({ configuredPath: final, platform: "win32" })) return;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw error;
+      // On Windows an open file under the staging directory can block its rename.
+      const delay = WINDOWS_PUBLISH_RETRY_MS[attempt];
+      if (delay === undefined) {
+        throw new Error(`Windows could not move the DeepSeek installation into "${final}" (${code}). Close any app or terminal using the folder, then retry. If it still fails, check that the storage folder is writable.`, { cause: error });
+      }
+      await sleep(delay, undefined, { signal });
+    }
+  }
 }
 
 async function npmCi(root: string, signal: AbortSignal): Promise<void> {
@@ -128,7 +153,16 @@ export async function installManagedDeepSeek(options: {
     await fs.promises.unlink(archive);
     await fs.promises.unlink(sums);
     // Failed installs never displace a working pin. No fallback to older trees.
-    await fs.promises.rename(stage, final);
+    if (platform === "win32") await publishWindowsInstall(stage, final, options.signal);
+    else await fs.promises.rename(stage, final);
     return final;
-  } finally { await fs.promises.rm(stage, { recursive: true, force: true }); }
+  } finally {
+    if (platform === "win32") {
+      try {
+        await fs.promises.rm(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (error) {
+        throw new Error(`Windows could not remove the temporary DeepSeek folder "${stage}". Close any app using it, then delete that folder and retry.`, { cause: error });
+      }
+    } else await fs.promises.rm(stage, { recursive: true, force: true });
+  }
 }
