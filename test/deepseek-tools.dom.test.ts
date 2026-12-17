@@ -23,8 +23,9 @@ describe("dsh generic ACP tools", () => {
   it("shows the full pwsh command in a Default approval, including its arguments", () => {
     const h = defaultHarness();
     const command = 'Set-Content -LiteralPath "C:/work/config.json" -Value "changed"';
-    dispatch(h.window, { type: "permissionRequest", req: { id: 1, toolCall: { toolCallId: "shell", title: "pwsh", kind: "other", rawInput: { command } }, options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] } });
+    dispatch(h.window, { type: "permissionRequest", req: { id: 1, toolCall: { toolCallId: "shell", title: "pwsh", kind: "other", rawInput: { command, description: "Update the configuration" } }, options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] } });
     expect(h.doc.querySelector(".permission .card-title")!.textContent).toContain(command);
+    expect(h.doc.querySelector(".permission .card-title")!.textContent).not.toContain("Update the configuration");
     expect(h.doc.querySelector(".permission .card-title")!.textContent).not.toBe("pwsh");
   });
   it.each(["write", "edit"])("shows the %s target and a diff supplied with the approval itself", title => {
@@ -53,7 +54,7 @@ describe("dsh generic ACP tools", () => {
     expect(h.doc.body.textContent).not.toContain("Running pwsh");
     dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "shell", status: "completed", content: [{ type: "content", content: { type: "text", text: "42" } }] } });
     dispatch(h.window, { type: "messageChunk", text: "done" });
-    expect(h.doc.querySelector(".tool-label, .tool-item-label")!.textContent).toBe("Run echo 42");
+    expect(h.doc.querySelector(".tool-label, .tool-item-label")!.textContent).toBe("Print 42");
     click(h.window, h.doc.querySelector(".has-details"));
     expect(h.doc.querySelector(".tool-cmd")!.textContent).toBe("echo 42");
     expect(h.doc.querySelector(".tool-cmd-output")!.textContent).toBe("42");

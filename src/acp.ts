@@ -2179,7 +2179,8 @@ export class AcpClient extends EventEmitter {
     const id = payload?.toolCallId;
     if (isMediaGenToolCall(payload, this.provider) && typeof id === "string") this.mediaGenCallIds.add(id);
     const media = collectToolImages(payload);
-    if (typeof id === "string" && this.mediaGenCallIds.has(id)) {
+    const generated = this.mediaGenCallIds.has(id);
+    if (generated) {
       media.push(...extractGeneratedMediaPaths(payload));
       if (this.provider === "codex" && payload?.status === "completed" && !media.length && this.sessionId) {
         const inferred = inferCodexGeneratedImagePath(
@@ -2194,7 +2195,11 @@ export class AcpClient extends EventEmitter {
         media.push({ media: "image", kind: "path", path: inferred, mimeType: "image/png" });
       }
     }
-    for (const m of media) this.emit("mediaContent", m);
+    // The generation call may carry standard ACP image blocks too. Its
+    // tracked id keeps those in the same large output as generated paths.
+    for (const m of media) {
+      this.emit("mediaContent", !generated && typeof id === "string" && id ? { ...m, toolCallId: id } : m);
+    }
   }
 
   private async handleServerRequest(msg: any): Promise<void> {

@@ -1760,7 +1760,7 @@
 
   // ---------- markdown ----------
 
-  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
+  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
 
   function escapeAttr(s) {
     return String(s == null ? "" : s)
@@ -15949,7 +15949,7 @@
     const verb = isWebSearch(call) ? "Web search" : TOOL_VERB[name] || kindVerb(call, kind);
     const r = call.rawInput || call.input || {};
     const filePath = toolFilePath(call);
-    const command = r.command || r.cmd;
+    const command = r.command || r.cmd || (kind === "execute" ? shellCommandText(call) : "");
     if (name === "todo_write") return Array.isArray(r.todos) ? `Update ${r.todos.length} task${r.todos.length === 1 ? "" : "s"}` : "Update tasks";
     if (Object.prototype.hasOwnProperty.call(NAMED_TOOL_LABELS, name)) {
       const target = namedToolTarget(name, r);
@@ -15961,6 +15961,8 @@
     }
     const failure = state.toolFailuresById.get(call.toolCallId) || toolFailureText(call);
     if (isMissingPathRead(call, failure)) return `${filePath ? prettyPath(filePath) : isDirectoryListTool(call) ? "Directory" : "File"} — doesn't exist yet`;
+    const purpose = opts?.commandPurpose && !isWebSearch(call) ? shellToolPurpose(call) : "";
+    if (purpose) return opts?.full ? purpose : middleElide(purpose, TOOL_LABEL_MAX);
     const pattern = searchPatternText(call);
     const url = r.url || r.uri;
     // Collapsed rows read as a scannable summary, not a wall of shell — the
@@ -16039,11 +16041,13 @@
 
   // Flatten rebuilds the label span (details/chevron nodes move; the label
   // does not), so title has to be painted wherever textContent is set.
-  function applyToolLabel(el, call) {
+  function applyToolLabel(el, call, commandPurpose = !el?.classList.contains("subagent-tool")) {
     if (!el) return;
     const failed = el.parentElement?.classList.contains("tool-failed") || el.classList.contains("subagent-tool-failed");
-    const full = failed ? l10n("Failed: {0}", toolLabel(call)) : toolLabel(call);
-    el.title = failed ? l10n("Failed: {0}", toolLabel(call, { full: true })) : toolLabel(call, { full: true });
+    const label = toolLabel(call, { commandPurpose });
+    const title = toolLabel(call, { commandPurpose, full: true });
+    const full = failed ? l10n("Failed: {0}", label) : label;
+    el.title = failed ? l10n("Failed: {0}", title) : title;
     // Assigning textContent first is what keeps this idempotent across the
     // repaints that call it — it drops any link node an earlier pass appended.
     el.textContent = full;
@@ -16170,6 +16174,8 @@
         flat.appendChild(detailsEl);
         if (!carrier) wireCommandToggle(flat, detailsEl);
       }
+      const strip = el.querySelector(":scope > .tool-image-strip");
+      if (strip) flat.appendChild(strip);
       el.replaceWith(flat);
       flat._call = calls[0];
       const item = el.querySelector(".tool-item");
@@ -16694,20 +16700,14 @@ ${fullText}`
    * which would erase everything gathered so far.
    */
   // IN text for the shared command-detail shell. Shell rows use
-  // `rawInput.command` / `.cmd`. MCP rows use the host-stamped `detailInput`
+  // the provider's command field. MCP rows use the host-stamped `detailInput`
   // (`null` / absent = pending or not MCP; `{}` is a no-argument call).
   function hasShellCommand(call) {
-    const raw = (call && (call.rawInput || call.input)) || {};
-    return (typeof raw.command === "string" && !!raw.command.trim())
-      || (typeof raw.cmd === "string" && !!raw.cmd.trim());
+    return !!shellCommandText(call);
   }
 
   function commandDetailText(call) {
-    const raw = (call && (call.rawInput || call.input)) || {};
-    if (typeof raw.command === "string" && raw.command.trim()) return raw.command.trim();
-    if (typeof raw.cmd === "string" && raw.cmd.trim()) return raw.cmd.trim();
-    if (typeof call.detailInput === "string" && call.detailInput.trim()) return call.detailInput.trim();
-    return "";
+    return shellCommandText(call) || (typeof call.detailInput === "string" ? call.detailInput.trim() : "");
   }
 
   function mergeToolCall(call, update) {
@@ -16766,7 +16766,7 @@ ${fullText}`
       if (idx >= 0) groupCalls._calls[idx] = merged;
     }
     const labelEl = item.querySelector(".tool-item-label, .tool-label");
-    if (labelEl) applyToolLabel(labelEl, merged);
+    if (labelEl) applyToolLabel(labelEl, merged, !item.classList.contains("workflow-tool-marker"));
     // The running header names the NEWEST call (addToToolGroup), and its
     // argument often arrives on an update rather than the first tool_call —
     // Claude ships an empty rawInput and fills it in. Without this the header
@@ -17795,10 +17795,58 @@ ${fullText}`
     return actions;
   }
 
-  // Render generated media (grok `/imagine` image or `/imagine-video` video).
-  // `src` is a renderable source the host resolved for a generated file — a
-  // webview URI streamed from disk (big videos) or a base64 data: URI; `url` is
-  // a remote link we open externally. Clicking an image opens a host editor tab
+  function addToolImage(msg) {
+    if (state.suppressReplayTurn || (!msg.src && !msg.url)) return;
+    const item = state.toolItemsByToolCallId.get(msg.toolCallId) || state.subagentCards.get(msg.toolCallId);
+    const step = item?.closest(".tool-group") || (item?.parentNode && item);
+    let strip = step?.querySelector(":scope > .tool-image-strip");
+    if (!strip) {
+      strip = document.createElement("div");
+      strip.className = "tool-image-strip";
+      strip.setAttribute("role", "group");
+      strip.setAttribute("aria-label", "Tool images");
+      if (step) step.appendChild(strip);
+      else {
+        // The step can fall outside the loaded history window.
+        clearWelcome();
+        hideGrokking();
+        appendTranscriptChild(strip);
+      }
+    }
+    if ([...strip.children].some((tile) => tile._image.toolCallId === msg.toolCallId &&
+      tile._image.src === msg.src && tile._image.url === msg.url && tile._image.path === msg.path)) return;
+
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "tool-image-tile";
+    tile._image = msg;
+    const label = (msg.path && msg.path.split(/[\\/]/).pop()) || `Tool image ${strip.children.length + 1}`;
+    tile.title = msg.src ? `View ${label}` : "Open image link";
+    tile.setAttribute("aria-label", tile.title);
+    tile.innerHTML = msg.src ? ICON.image : ICON.externalLink;
+    tile.firstElementChild.setAttribute("aria-hidden", "true");
+    if (msg.src) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.loading = "lazy";
+      img.onload = () => { tile.firstElementChild.setAttribute("hidden", ""); };
+      img.onerror = () => { img.hidden = true; };
+      img.src = msg.src;
+      tile.appendChild(img);
+    }
+    tile.onclick = () => {
+      if (!msg.src) vscode.postMessage({ type: "openUrl", url: msg.url });
+      else if (hostOpensInEditor() && msg.path) vscode.postMessage({ type: "openFile", path: msg.path });
+      else showToolImage(tile);
+    };
+    tile._imageLabel = label;
+    strip.appendChild(tile);
+    const overlay = document.querySelector(".image-preview-overlay");
+    if (overlay?._tile?.parentElement === strip) syncImagePreviewNavigation(overlay);
+  }
+
+  // Generated media or an image delivered in the agent's message. A resolved
+  // source is displayed inline; a remote URL opens externally. An image opens a host editor tab
   // when the host can (VS Code); otherwise the in-app lightbox. Video gets
   // native <video> controls. Hover icons: copy path / open file, or show video
   // in its folder.
@@ -18419,7 +18467,7 @@ ${fullText}`
     const item = document.createElement("div");
     item.className = "tool-flat workflow-tool-marker";
     item.innerHTML = toolIconFor([call]);
-    applyToolLabel(workflowText(item, "tool-item-label", "", "span"), call);
+    applyToolLabel(workflowText(item, "tool-item-label", "", "span"), call, false);
     item._call = call;
     if (call.toolCallId) state.toolItemsByToolCallId.set(call.toolCallId, item);
     appendTranscriptChild(item);
@@ -21173,16 +21221,16 @@ ${fullText}`
       return;
     }
     const call = req.toolCall || {};
-    const isCommandCard = toolKind(call) === "execute";
-    const command = commandDetailText(call);
-    // Keep host audit annotations when the title already includes the entire
-    // command (for example, an automatic session grant). A bare tool name
-    // such as pwsh is not a command preview.
-    const cardTitle = state.activeProvider === "deepseek"
-      ? isCommandCard
-        ? command && !call.title?.includes(command) ? command : call.title || command || "Run command"
-        : toolLabel(call, { full: true })
-      : call.title || `permission: ${call.kind || "tool"}`;
+    const command = shellCommandText(call);
+    const isCommandCard = toolKind(call) === "execute" || (!!command && isShellToolCall(call));
+    // The provider can title an actionable approval with its purpose. Use the
+    // command itself, and retain the host's audit title on an automatic grant.
+    const auditTitle = req.options?.length === 0 && call.title === `${command} — auto-approved for this session` ? call.title : "";
+    let cardTitle = call.title || `permission: ${call.kind || "tool"}`;
+    if (isCommandCard && command) cardTitle = auditTitle || command;
+    else if (state.activeProvider === "deepseek") {
+      cardTitle = isCommandCard ? call.title || "Run command" : toolLabel(call, { full: true });
+    }
     const el = document.createElement("div");
     el.className = "card permission";
     // Tag the card so a buffered `permissionResolved` (replayed when this session
@@ -22038,6 +22086,9 @@ ${fullText}`
         img.removeAttribute("src");
         img.alt = "";
       }
+      overlay._opener?.focus({ preventScroll: true });
+      overlay._opener = null;
+      overlay._tile = null;
     }
     setImagePreviewLoading(false);
     state.pendingImageFullId = null;
@@ -22047,7 +22098,31 @@ ${fullText}`
     reportLayerDepth();
   }
 
-  function openImagePreview(src, label, fullId, isOriginal = false) {
+  function showToolImage(tile) {
+    const { src, fullId, path } = tile._image;
+    // Remote file-backed media is inlined at original size. A pathless
+    // preview can carry a handle for the existing full-image request.
+    openImagePreview(src, tile._imageLabel, fullId, !!path || !fullId, tile);
+  }
+
+  function imagePreviewNeighbor(overlay, direction) {
+    let tile = overlay._tile;
+    while (tile) {
+      tile = direction < 0 ? tile.previousElementSibling : tile.nextElementSibling;
+      if (tile?._image.src) return tile;
+    }
+    return null;
+  }
+
+  function syncImagePreviewNavigation(overlay) {
+    const previous = overlay.querySelector(".image-preview-previous");
+    const next = overlay.querySelector(".image-preview-next");
+    previous.disabled = !imagePreviewNeighbor(overlay, -1);
+    next.disabled = !imagePreviewNeighbor(overlay, 1);
+    previous.parentElement.hidden = previous.disabled && next.disabled;
+  }
+
+  function openImagePreview(src, label, fullId, isOriginal = false, tile = null) {
     if (!src) return;
     cancelImageCopy();
     let overlay = document.querySelector(".image-preview-overlay");
@@ -22056,17 +22131,32 @@ ${fullText}`
       overlay.className = "image-preview-overlay";
       overlay.hidden = true;
       overlay.innerHTML = `<button type="button" class="image-preview-close" aria-label="Close image preview">&times;</button><img>`
-        + `<div class="image-preview-actions"><button type="button" class="image-preview-copy" title="Copy full-resolution image">${ICON.copy}<span>Copy image</span></button><span class="image-preview-status" role="status"></span></div>`
+        + `<div class="image-preview-actions"><div class="image-preview-navigation" hidden>`
+        + `<button type="button" class="image-preview-previous" title="Previous image" aria-label="Previous image">${ICON.chevronRight}</button>`
+        + `<button type="button" class="image-preview-next" title="Next image" aria-label="Next image">${ICON.chevronRight}</button></div>`
+        + `<button type="button" class="image-preview-copy" title="Copy full-resolution image">${ICON.copy}<span>Copy image</span></button><span class="image-preview-status" role="status"></span></div>`
         + `<div class="image-preview-spinner" role="status" aria-label="Loading full-size image" hidden>${ICON.spinner}</div>`;
       overlay.onclick = (e) => { if (e.target === overlay) closeImagePreview(); };
       overlay.querySelector(".image-preview-close").onclick = closeImagePreview;
+      overlay.querySelector(".image-preview-previous").onclick = () => {
+        const previous = imagePreviewNeighbor(overlay, -1);
+        if (previous) showToolImage(previous);
+      };
+      overlay.querySelector(".image-preview-next").onclick = () => {
+        const next = imagePreviewNeighbor(overlay, 1);
+        if (next) showToolImage(next);
+      };
       document.body.appendChild(overlay);
     }
+    const continuing = !overlay.hidden && overlay._tile && tile;
+    if (!continuing) overlay._opener = tile;
+    overlay._tile = tile;
+    syncImagePreviewNavigation(overlay);
     const img = overlay.querySelector("img");
     img.src = src;
     img.alt = label || "Attached image";
     overlay.hidden = false;
-    overlay.querySelector(".image-preview-close").focus();
+    if (!continuing || document.activeElement?.disabled) overlay.querySelector(".image-preview-close").focus();
     const copy = overlay.querySelector(".image-preview-copy");
     const canCopy = !!(navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== "undefined");
     const originalSrc = isOriginal && src.startsWith("data:image/") ? src : null;
@@ -22107,15 +22197,21 @@ ${fullText}`
   // honoured in the other direction: a dialog stacked ABOVE the picture owns
   // Escape while it is up.
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
+    if (!["Escape", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
     if (document.body.dataset.modalAbove) return;
     const overlay = document.querySelector(".image-preview-overlay");
     if (!overlay || overlay.hidden) return;
+    if (e.key !== "Escape" && !overlay._tile) return;
     // stopImmediatePropagation, not stopPropagation: the settings handler is
     // on the SAME node in the same phase, and stopping propagation only stops
     // the event moving to the next node.
     e.stopImmediatePropagation();
-    closeImagePreview();
+    if (e.key === "Escape") closeImagePreview();
+    else {
+      e.preventDefault();
+      const tile = imagePreviewNeighbor(overlay, e.key === "ArrowLeft" ? -1 : 1);
+      if (tile) showToolImage(tile);
+    }
   }, true);
 
   function previewCacheForCurrentSession() {
@@ -26611,7 +26707,8 @@ ${fullText}`
         state.historyPrefix = stripForkActions(state.historyPrefix);
         break;
       case "media":
-        addGeneratedMedia(msg);
+        if (msg.media === "image" && msg.toolCallId) addToolImage(msg);
+        else addGeneratedMedia(msg);
         break;
       case "userMessageChunk":
         appendUserChunk(msg.text, msg.timestampMs, msg.images, msg.forkBefore);

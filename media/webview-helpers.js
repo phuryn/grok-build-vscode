@@ -1116,6 +1116,31 @@
     }
   }
 
+  function shellCommandText(call) {
+    const raw = call?.rawInput || call?.input;
+    for (const command of [raw?.command, raw?.cmd, raw?.CommandLine, raw?.command_line]) {
+      if (typeof command === "string" && command.trim()) return command.trim();
+    }
+    return "";
+  }
+
+  function isShellToolCall(call) {
+    const name = call._meta?.["x.ai/tool"]?.name || call._meta?.claudeCode?.toolName || call.tool || call.name || call.title || "";
+    if (/^workflow\b/i.test(name)) return false;
+    if (call.kind === "execute") return true;
+    return (!call.kind || call.kind === "other") &&
+      /^(?:bash|execute|run_command|run_terminal_command|shell|run_bash|powershell|pwsh|terminal|run)(?=\s|$)/i.test(name);
+  }
+
+  function shellToolPurpose(call) {
+    if (!shellCommandText(call) || !isShellToolCall(call) || isSubagentToolCall(call)) return "";
+    const raw = call.rawInput || call.input;
+    for (const purpose of [raw.description, raw.toolSummary]) {
+      if (typeof purpose === "string" && purpose.trim()) return purpose.trim().replace(/\s*\r?\n\s*/g, " ");
+    }
+    return "";
+  }
+
   // Scannable program label for a command tool row: the executable (first token,
   // path-stripped, de-quoted) plus one following BARE word when it isn't a flag —
   // so `git status` / `npm test` stay distinguishable while a long `node -e "…"`
@@ -2169,8 +2194,9 @@
       return lines;
     }
     if (rec.command) {
-      const label = commandProgramLabel(rec.command);
-      lines.push(`- Run \`${label}\``);
+      const purpose = shellToolPurpose(call);
+      const label = purpose ? purpose.replace(/[\\`*_\[\]<>~&]/g, "\\$&") : `Run \`${commandProgramLabel(rec.command)}\``;
+      lines.push(`- ${label}`);
       const body = rec.output
         ? `$ ${rec.command}\n${rec.output}`
         : rec.command;
@@ -2217,11 +2243,14 @@
         tools.set(id, rec);
         toolOrder.push(id);
       }
-      rec.call = Object.assign({}, rec.call, call);
+      const previous = rec.call;
+      rec.call = Object.assign({}, previous, Object.fromEntries(Object.entries(call).filter(([, value]) => value != null)));
+      for (const key of ["rawInput", "input"]) {
+        if (call[key] && typeof call[key] === "object") rec.call[key] = { ...previous[key], ...call[key] };
+      }
       if (call.kind) rec.kind = call.kind;
-      if (isSubagentToolCall(call) || isSubagentToolCall(rec.call)) rec.subagent = true;
-      const ri = call.rawInput || {};
-      if (typeof ri.command === "string") rec.command = ri.command;
+      if (isSubagentToolCall(rec.call)) rec.subagent = true;
+      rec.command = shellCommandText(rec.call) || rec.command;
       const extracted = extractToolResultOutput(call);
       if (extracted && extracted.output) rec.output = extracted.output;
     };
@@ -3704,7 +3733,7 @@
     return n === 1 ? "Changed 1 file" : `Changed ${n.toLocaleString("en-US")} files`;
   }
 
-  const api = { chatSetupPreselection, WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
+  const api = { chatSetupPreselection, WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
 
   // The remote page dispatches its own host messages with a source-less MessageEvent.
   function isPageHostMessage(event) {

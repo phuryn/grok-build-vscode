@@ -12300,6 +12300,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    */
   private async postGeneratedMedia(m: MediaRef, session: Session, gen: number): Promise<void> {
     try {
+      const frame = { type: "media" as const, media: m.media, ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}) };
       if (m.kind === "data") {
         // Same 8 MiB bound as the file-path fallback — ACP inline blocks used
         // to bypass it and could still balloon the DOM / relay.
@@ -12310,11 +12311,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           );
           return;
         }
-        this.emit(session, { type: "media", media: m.media, src: `data:${m.mimeType};base64,${m.data}` });
+        this.emit(session, { ...frame, src: `data:${m.mimeType};base64,${m.data}` });
         return;
       }
       if (m.kind === "uri") {
-        this.emit(session, { type: "media", media: m.media, url: m.uri });
+        this.emit(session, { ...frame, url: m.uri });
         return;
       }
       // Provenance is mandatory before either serving or reading. In particular,
@@ -12344,7 +12345,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const fullId = m.media === "image" && this.isImagePathAuthorizedNow(m.path, session)
           ? this.registerFullImage(m.path)
           : undefined;
-        this.emit(session, { type: "media", media: m.media, src, mimeType: mime, path: m.path, fullId });
+        this.emit(session, { ...frame, src, mimeType: mime, path: m.path, fullId });
         return;
       }
       // The path passed canonical containment but this surface has no served
@@ -12358,7 +12359,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
       const b64 = Buffer.from(bytes).toString("base64");
-      this.emit(session, { type: "media", media: m.media, src: `data:${mime};base64,${b64}`, path: m.path });
+      this.emit(session, { ...frame, src: `data:${mime};base64,${b64}`, path: m.path });
     } catch (e) {
       this.host.appendLine(`[media] failed to forward generated media: ${(e as Error).message}`);
     }

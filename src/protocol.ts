@@ -948,7 +948,7 @@ export type HostMsg =
   | { type: "thoughtChunk"; text: string }
   | { type: "messageChunk"; text: string; messageId?: string; forkPoint?: string }
   | { type: "forkPointsCleared" }
-  | { type: "media"; media: string; src?: string; url?: string; mimeType?: string; path?: string; fullId?: string }
+  | { type: "media"; media: string; src?: string; url?: string; mimeType?: string; path?: string; fullId?: string; toolCallId?: string }
   | {
       type: "userMessageChunk";
       text: string;

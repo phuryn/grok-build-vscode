@@ -1060,6 +1060,13 @@ describe("inlineMediaForRemote", () => {
     expect(out?.path).toBe("C:\\media\\shot.png"); // copy-path action survives
   });
 
+  it("keeps the tool image owner and full-image handle when inlining a file within the cap", () => {
+    const msg = mediaMsg({ src: "vscode-webview://image", path: "/workspace/example.png", toolCallId: "read-image", fullId: "image-handle" });
+    const policy = { ...deps(new Uint8Array([1, 2, 3])), maxBytes: 3 };
+    expect(inlineMediaForRemote(msg, policy)).toEqual({ ...msg, mimeType: "image/png", src: "data:image/png;base64,AQID" });
+    expect(inlineMediaForRemote(msg, { ...policy, maxBytes: 2 })).toBeNull();
+  });
+
   it("prefers the message's own mimeType over the extension guess", () => {
     const out = inlineMediaForRemote(
       mediaMsg({ src: "x", path: "/a/pic.bin", mimeType: "image/jpeg" }),

@@ -71,10 +71,11 @@ export function agentTimestampMsFromMeta(meta: any): number | undefined {
  * host reads + inlines it); `uri` is a remote/other URL opened as a link.
  */
 export type MediaKind = "image" | "video";
-export type MediaRef =
+// Only ordinary tool results carry an owner for the transcript strip.
+export type MediaRef = { toolCallId?: string } & (
   | { media: MediaKind; kind: "data"; mimeType: string; data: string }
   | { media: MediaKind; kind: "path"; path: string; mimeType?: string }
-  | { media: MediaKind; kind: "uri"; uri: string; mimeType?: string };
+  | { media: MediaKind; kind: "uri"; uri: string; mimeType?: string });
 
 export type UpdateRoute =
   | { event: "messageChunk"; text: string; messageId?: string }

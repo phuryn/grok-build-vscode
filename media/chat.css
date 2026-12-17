@@ -2954,6 +2954,44 @@ body.thinking-hidden .msg.thinking { display: none; }
 }
 .tool-flat.has-details { cursor: pointer; }
 
+.tool-image-strip {
+  --tool-image-size: 64px;
+  display: flex;
+  flex: 0 0 100%;
+  min-width: 0;
+  height: calc(var(--tool-image-size) + var(--gap) + 10px);
+  gap: var(--gap);
+  padding: var(--gap) 2px 0 23px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.tool-flat > .tool-image-strip { padding-top: 0; }
+.tool-image-tile {
+  display: grid;
+  place-items: center;
+  position: relative;
+  flex: 0 0 var(--tool-image-size);
+  height: var(--tool-image-size);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--radius);
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+}
+.tool-image-tile:hover { border-color: var(--vscode-descriptionForeground); }
+.tool-image-tile:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
+.tool-image-tile svg { width: 20px; height: 20px; }
+.tool-image-tile svg[hidden] { display: none; }
+.tool-image-tile img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 /* Generated media (grok /imagine image, /imagine-video video) */
 .generated-image {
   /* A definite-width block that hugs the media: width is min(100%, 320px), so it
@@ -5558,6 +5596,27 @@ textarea#input {
   gap: 8px;
   color: #fff;
 }
+.image-preview-overlay:has(.image-preview-navigation:not([hidden])) { padding-bottom: 138px; }
+.image-preview-navigation {
+  display: flex;
+  gap: var(--gap);
+}
+.image-preview-navigation[hidden] { display: none; }
+.image-preview-navigation button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.75);
+  color: inherit;
+  cursor: pointer;
+}
+.image-preview-navigation button:disabled { opacity: 0.5; cursor: default; }
+.image-preview-navigation svg { width: 20px; height: 20px; }
+.image-preview-previous svg { transform: rotate(180deg); }
 .image-preview-copy {
   display: inline-flex;
   align-items: center;

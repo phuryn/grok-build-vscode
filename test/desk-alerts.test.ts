@@ -146,7 +146,7 @@ describe("when to show a live desk alert", () => {
   it("shows the complete command when the chat is hidden", () => {
     const h = harness();
     const command = `npm ${"x".repeat(116)}`;
-    h.request({ rawInput: { command } });
+    h.request({ rawInput: { command, description: "Run the verification" } });
     expect(vscode.showInformationMessage).toHaveBeenCalledOnce();
     expect(vscode.showInformationMessage).toHaveBeenCalledWith(
       `Permission needed · ${providerDisplayName(h.session.provider)} shell command: “${command}” · Test Project · Investigate the build`,

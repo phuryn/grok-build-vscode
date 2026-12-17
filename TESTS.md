@@ -722,7 +722,23 @@ posted.
 
 The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<stop-workflow|stop-subagent>` for each pair: both for Claude and for Muse. Muse's `stop-subagent` needs a native subagent, which Muse spawns only in a trusted workspace, so that scenario starts Muse in Allow all with workspace trust on; a workflow agent's card has no Stop of its own, so a run in which Muse delegates only through a workflow times out and fails. The desktop lane presses the real card button, checks the matching card settles stopped, then checks normal prompt completion and that the typed draft survives. For Claude it presses while the original prompt is pending and also checks the parent's reply; a Muse parent often ends its turn at launch, so there the press can come after. A model that finishes the prompt without launching the requested kind leaves the scenario inconclusive.
 
-### `test/media-subagent.dom.test.ts` — generated media + subagent card in a real DOM (10 tests)
+### Transcript command purposes and media
+
+- `test/transcript-readability.dom.test.ts` replays provider-shaped shell frames,
+  including Grok's background retitle and Antigravity's `CommandLine`. It checks
+  live and replayed row text, preserved command details, export, the image strip,
+  late image placement, editor opening, and viewer navigation with remote image
+  responses. The DeepSeek and desk-alert suites cover the command people approve.
+- `test/tool-media-origin.test.ts` checks that the host tags ordinary tool images
+  and sends standalone media for image generation and agent-message images.
+  `test/remote-policy.test.ts` checks that remote inlining preserves the tool ID
+  and full-image handle at the existing byte cap.
+- After `npm run compile`, run `node test/transcript-readability.screens.mjs .screens chrome`
+  to capture both themes at desk and 390 px touch widths in an installed Chrome.
+  The local browser fixture also checks the strip and scroll position before and
+  after a delayed image decodes, and drives the viewer through both input methods.
+
+### `test/media-subagent.dom.test.ts` — generated media + subagent card in a real DOM
 
 - `addGeneratedMedia` renders an image as `<img>` and a video as `<video controls>` from the host's `media` message, wires the Copy-path / Open-in-VS-Code hover actions, replaced by Show-in-folder for both media kinds on a host that advertises it, and falls back to an open-link button for a remote URL
 - The captured Codex image-generation tool sequence reaches that same DOM entry
