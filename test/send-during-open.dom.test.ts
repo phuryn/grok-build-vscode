@@ -8,8 +8,8 @@ const conversation = (id: string, cwd: string) => ({
 });
 const prompt = "Keep this draft for the destination.";
 
-function bootChat({ capable = true, projectNew = capable, watchdogMs, remote = false }: {
-  capable?: boolean; projectNew?: boolean; watchdogMs?: number; remote?: boolean;
+function bootChat({ capable = true, bound = capable, projectNew = capable, watchdogMs, remote = false }: {
+  capable?: boolean; bound?: boolean; projectNew?: boolean; watchdogMs?: number; remote?: boolean;
 } = {}) {
   const open = vi.fn();
   const h = bootWebview({
@@ -34,7 +34,7 @@ function bootChat({ capable = true, projectNew = capable, watchdogMs, remote = f
     frame({ type: "sessionName", sessionId, cwd, name: sessionId.toUpperCase(), hasHistory });
   };
   frame({ type: "initialState", appPurpose: "coding", useCtrlEnter: false, capabilities: {
-    composerDraftSession: capable, newSessionInProject: projectNew, queueSendChips: true,
+    composerDraftSession: capable, composerDraftSessionBound: bound, newSessionInProject: projectNew, queueSendChips: true,
   } });
   repos(alpha.cwd);
   identify("a", alpha.cwd);
@@ -170,6 +170,29 @@ it.each([true, false])("opens a listed empty chat with draft replies supported: 
   } finally { await h.window.happyDOM.close(); }
 });
 
+it("does not hold Send on a host whose draft reply can come before the chat opens", async () => {
+  // Hosts from 4.14 to 4.17 answer a reused empty chat before opening it, or
+  // not at all when the view has no conversation bound. Send there behaves as
+  // it did before the wait existed.
+  const h = bootChat({ bound: false, projectNew: false });
+  const empty = { ...conversation("empty", alpha.cwd), numMessages: 0 };
+  try {
+    h.list("a", [conversation("a", alpha.cwd), empty]);
+    click(h.window, h.doc.querySelector("#new-btn")!);
+    const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
+    expect(draftId).toBeTruthy();
+    h.typeDraft();
+    expect(h.button.disabled).toBe(false);
+    expect(h.button.title).not.toBe("Opening the conversation…");
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "empty" });
+    h.identify("empty", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.input.value).toBe(prompt);
+    h.enter();
+    expect(h.requests()).toEqual([{ type: "send", text: prompt }]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it("keeps the typed New draft after its watchdog and leaves a late reply with an empty draft", async () => {
   const h = bootChat({ watchdogMs: 20 });
   try {
@@ -221,7 +244,11 @@ it.each([true, false])("sends the first DeepSeek prompt with the draft reply bef
     const reply = () => h.frame({ type: "composerDraftSession", sessionId: "deepseek-new", draftId });
     if (replyFirst) reply();
     h.identify("deepseek-new", alpha.cwd, "deepseek");
-    if (!replyFirst) reply();
+    if (!replyFirst) {
+      reply();
+      // The reply alone settles the chat, so the switcher shows without a later frame.
+      expect(h.doc.querySelector<HTMLButtonElement>("#new-project-btn")?.hidden).toBe(false);
+    }
     h.frame({ type: "setBusy", value: false });
     expect(h.button.disabled).toBe(false);
     expect(h.doc.querySelector<HTMLButtonElement>("#new-project-btn")?.hidden).toBe(false);

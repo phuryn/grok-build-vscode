@@ -158,6 +158,10 @@ export const HOST_CAPABILITIES = {
   // older host opens the conversation but never names the draft back, so a
   // client that keyed a New's text to a private token would strand it there.
   composerDraftSession: true,
+  // That reply comes once the New's conversation is bound to this view, so a
+  // client may hold Send until it arrives. Hosts that advertise only the field
+  // above could answer before the open or not at all; Send does not wait there.
+  composerDraftSessionBound: true,
 } as const;
 
 /** Device-code GitHub sign-in carried on `projectSetup`. Additive. */
@@ -290,6 +294,11 @@ export type HostUiCapabilities = {
    * = the client binds a New's composer on the first identity frame instead.
    */
   composerDraftSession?: boolean;
+  /**
+   * That reply arrives only once the New's conversation is bound to the view.
+   * Absent/false = Send does not wait for it.
+   */
+  composerDraftSessionBound?: boolean;
   /**
    * Whether a remote may sign an agent OUT on this host.
    *

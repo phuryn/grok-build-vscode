@@ -63,7 +63,7 @@ function press(h: Harness, key: string) {
 describe("New session in the rail", () => {
   it.each(["desktop", "phone", "browser"] as const)("starts in the open project and switches before sending on %s", (surface) => {
     const h = boot({ surface, selected: alpha.cwd, active: beta.cwd,
-      caps: { newSessionInProject: true, composerDraftSession: true } });
+      caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
     dispatch(h.window, { type: "sessionName", sessionId: "open", name: "Open", cwd: beta.cwd, hasHistory: true });
     click(h.window, trigger(h.doc));
     expect(items(h.doc)).toHaveLength(0);

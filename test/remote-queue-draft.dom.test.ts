@@ -13,7 +13,7 @@ function phone(queueSubmit = true, provider = "codex") {
   views.push(view);
   const post = (msg: object) => dispatch(view.window, msg as any);
   post({ type: "initialState", steerByDefault: provider === "agy", capabilities: { queueSendChips: true, remoteSteering: true,
-    composerDraftSession: true,
+    composerDraftSession: true, composerDraftSessionBound: true,
     ...(queueSubmit ? { queueSubmit: true } : {}) } });
   if (provider === "agy") post({ type: "providerState", providers: [{ id: provider, connected: true }] });
   post({ type: "session", sessionId: "current", provider, models: [] });

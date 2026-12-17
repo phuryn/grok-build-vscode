@@ -208,7 +208,7 @@ describe("first-chat setup", () => {
 
   it("reports a repeat only for a different empty chat and re-arms without fresh capabilities", () => {
     const h = bootWebview();
-    connected(h, { chatSetup: requiredOffer, capabilities: { composerDraftSession: true } });
+    connected(h, { chatSetup: requiredOffer, capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
     const attempt = () => {
       input.value = "Keep this";

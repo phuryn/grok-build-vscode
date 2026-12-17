@@ -8844,7 +8844,9 @@
     if (fields.kind === "new") {
       const draftId = newRemoteTabToken();
       state.railTransition.draftId = draftId;
-      state.railTransition.expectsDraftReply = state.hostCaps?.composerDraftSession === true;
+      // Only a host that answers once the chat is bound may hold Send for it.
+      state.railTransition.expectsDraftReply = state.hostCaps?.composerDraftSession === true
+        && state.hostCaps?.composerDraftSessionBound === true;
       pendingNewOpen = state.railTransition;
       const text = fields.carryDraft ? input.value : "";
       pendingComposerDrafts.add(draftId);
@@ -27968,7 +27970,7 @@ ${fullText}`
         break;
     }
     if (SETTINGS_LIVE_MSGS.has(msg.type)) refreshSettingsOverlay();
-    if (["initialState", "sessionName", "setBusy", "sessions", "repos", "userMessage", "clearMessages", "hostLink", "error"].includes(msg.type)) {
+    if (["initialState", "sessionName", "setBusy", "sessions", "repos", "userMessage", "clearMessages", "hostLink", "error", "composerDraftSession"].includes(msg.type)) {
       renderNewProjectSwitcher();
     }
     if (providerConfigPanel && ["initialState", "session", "sessionName", "setBusy", "agentStart", "agentEnd"].includes(msg.type)) {
