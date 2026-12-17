@@ -4974,13 +4974,6 @@ textarea#input {
 .model-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .model-chip-effort { flex: none; color: var(--vscode-descriptionForeground); }
 #chips:empty { display: none; }
-.composer-effort-notice {
-  position: absolute; bottom: calc(100% + 4px); left: var(--pad); right: var(--pad);
-  padding: 8px 10px; border: 1px solid var(--vscode-editorWidget-border); border-radius: 6px;
-  background: var(--vscode-editorWidget-background); color: var(--vscode-foreground);
-  font-size: 12px; z-index: 50;
-}
-.composer-effort-notice:empty { display: none; }
 /* The donut's numbers are the LAST rung, not the first.
    They used to go first, on the reasoning that nothing in the message depends
    on them and the tooltip still carries them. True, and beside the point: the

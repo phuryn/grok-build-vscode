@@ -6094,24 +6094,6 @@
     if (!gearPopover.hidden && state.gearView === "model") renderModelPicker();
   }
 
-  let effortNoticeTimer;
-  function announceEffortChange() {
-    let notice = document.querySelector(".composer-effort-notice");
-    if (!notice) {
-      notice = document.createElement("div");
-      notice.className = "composer-effort-notice";
-      notice.setAttribute("role", "status");
-      gearBtn.closest(".composer").appendChild(notice);
-    }
-    const name = modelDisplayName(state.currentModelId, state.availableModels);
-    const level = effectiveEffort();
-    notice.textContent = level
-      ? l10n("{0} uses {1} effort.", name, effortLabel(level))
-      : l10n("{0} uses its default effort.", name);
-    clearTimeout(effortNoticeTimer);
-    effortNoticeTimer = setTimeout(() => { notice.textContent = ""; }, 4000);
-  }
-
   // At idle the picker previews while it is open and commits ONCE, when it closes --
   // the effort strip and the model list alike. Committing per tap was unusable
   // on an empty session: the first tap restarts the session, `busy` locks the
@@ -6128,11 +6110,8 @@
   let effortBaseline = null;  // what the host had when this opening began
   let modelPending = null;    // {modelId, provider} the list is showing, once it has moved
   let modelBaseline = null;   // what the host had when this opening began
-  // The model this view asked for and the host has not yet confirmed. Only its
-  // confirmation may announce an effort change: replayed history and reconnect
-  // snapshots also arrive as modelChanged, and announcing those told a reloaded
-  // phone "uses Low effort" for a chat at another level (Pawel, 2026-12-11).
-  let modelAwaitingConfirm = null;
+  // No separate line says the new level after a model switch: the chip's effort
+  // bars show it (Pawel, 2026-12-17: "I can see that").
 
   /** Commit what the picker is showing, as ONE message. Two posts would race:
    *  the host does not serialize its async message handlers, so a `setEffort`
@@ -6153,7 +6132,6 @@
       // providerState still receive their original model-id-only request.
       if (state.providersKnown && model.declared) message.provider = model.declared;
       if (effortMoved) message.effort = level;
-      modelAwaitingConfirm = model.modelId;
       vscode.postMessage(message);
       return;
     }
@@ -26262,9 +26240,6 @@ ${fullText}`
         break;
       }
       case "modelChanged": {
-        const previousEffort = effectiveEffort();
-        const confirmsOwnSwitch = modelAwaitingConfirm !== null && modelAwaitingConfirm === msg.modelId;
-        modelAwaitingConfirm = null;
         if (state.currentModelId !== msg.modelId) state.nextEffort = null;
         if (typeof msg.nextEffort === "string") state.nextEffort = msg.nextEffort || null;
         state.currentModelId = msg.modelId;
@@ -26279,8 +26254,6 @@ ${fullText}`
           state.effort = currentModel()?.reasoningEffort || "";
         }
         refreshModelControls();
-        if (confirmsOwnSwitch && !state.replaying
-          && previousEffort && previousEffort !== effectiveEffort() && modelOffersEffort(currentModel())) announceEffortChange();
         // The context window is model-specific (grok-build 512K vs Composer 200K).
         // The initial `session` event carries grok's *default* model, so when we
         // switch (e.g. to the configured default) recompute the max — otherwise the

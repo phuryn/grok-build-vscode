@@ -1053,8 +1053,6 @@
   "{0} tool": "{0} tool",
   "{0} tools": "{0} tools",
   "{0} updates": "{0} updates",
-  "{0} uses its default effort.": "{0} uses its default effort.",
-  "{0} uses {1} effort.": "{0} uses {1} effort.",
   "{0} wasn’t attached. {1}": "{0} wasn’t attached. {1}",
   "{0} {1} Updating now will restart the host and interrupt any ongoing work.": "{0} {1} Updating now will restart the host and interrupt any ongoing work.",
   "{0} · CLI default": "{0} · CLI default",

@@ -214,8 +214,6 @@ describe("composer chip", () => {
     dispatch(h.window, { type: "modelChanged", modelId: "grok-fast" });
     expect(h.doc.querySelector(".model-chip-name")?.textContent).toBe("Grok Fast");
     expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("Low");
-    // A switch this view did not ask for is not announced (see the next test).
-    expect(h.doc.querySelector(".composer-effort-notice")?.textContent ?? "").toBe("");
     // Older hosts can echo the saved preference after a model has narrowed
     // its ladder. It must not replace valid model metadata with an off-menu word.
     dispatch(h.window, { type: "initialState", effort: "high" });
@@ -224,9 +222,10 @@ describe("composer chip", () => {
     expect([...h.doc.querySelectorAll(".effort-strip-stop")].map((el) => el.getAttribute("data-effort"))).toEqual(["low", "medium"]);
   });
 
-  it("announces a level only when the host confirms a switch this view asked for, never on replay or reconnect", () => {
+  // The chip's bars say the level; no separate line repeats it (Pawel, 2026-12-17).
+  it("shows a switch's new level on the chip without a separate line, on replay and on a switch this view asked for", () => {
     const h = boot("phone");
-    const notice = () => h.doc.querySelector('.composer-effort-notice[role="status"]')?.textContent ?? "";
+    const notice = () => [...h.doc.querySelectorAll('.composer [role="status"]')].map(el => el.textContent).join("");
     // A reload replays the chat's earlier switches and then the model it runs now, each with a level.
     dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "low" });
     dispatch(h.window, { type: "modelChanged", modelId: "grok-build", effort: "low" });
@@ -239,7 +238,9 @@ describe("composer chip", () => {
     open(h);
     expect(h.posted.filter((m) => m.type === "setModel").map((m) => m.modelId)).toEqual(["grok-fast"]);
     dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "medium" });
-    expect(notice()).toBe("Grok Fast uses Medium effort.");
+    expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("Medium");
+    expect(notice()).toBe("");
+    expect(h.doc.body.textContent).not.toContain("uses Medium effort");
   });
 
   it("shows the level the host reports after a switch, and keeps the old rule only without the field", () => {

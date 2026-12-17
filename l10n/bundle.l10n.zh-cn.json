@@ -1053,8 +1053,6 @@
   "{0} tool": "{0} 个工具",
   "{0} tools": "{0} 个工具",
   "{0} updates": "{0} 更新",
-  "{0} uses its default effort.": "{0} 使用默认推理强度。",
-  "{0} uses {1} effort.": "{0} 使用的推理强度：{1}。",
   "{0} wasn’t attached. {1}": "未能附加 {0}。{1}",
   "{0} {1} Updating now will restart the host and interrupt any ongoing work.": "{0} {1} 立即更新会重启主机并中断正在进行的工作。",
   "{0} · CLI default": "{0} · CLI 默认",
