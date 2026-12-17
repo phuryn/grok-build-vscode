@@ -142,8 +142,8 @@ describe("pinned private DeepSeek runtime", () => {
     writeFakeDsh(older, "win32");
     const publish = vi.fn(async () => { throw windowsRenameError(); });
     interceptPublish(final, publish);
-    await expect(installManagedDeepSeek(options)).rejects.toThrow(/close .*retry/i);
-    expect(publish.mock.calls.length).toBeGreaterThan(1);
+    await expect(installManagedDeepSeek({ ...options, publishRetryMs: [1, 1, 1] })).rejects.toThrow(/close .*retry/i);
+    expect(publish).toHaveBeenCalledTimes(4);
     expect(fs.readdirSync(path.dirname(final)).sort()).toEqual([path.basename(final), "older"].sort());
     expect(fs.readFileSync(path.join(final, "existing"), "utf8")).toBe("unchanged");
     expect(fs.readFileSync(deepseekRuntimePaths(older, "win32").cli, "utf8")).toBe("fake dsh");

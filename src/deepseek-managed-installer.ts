@@ -45,9 +45,13 @@ export function nodeChecksum(text: string, file: string): string {
   return matches[0]![1];
 }
 
-const WINDOWS_PUBLISH_RETRY_MS = [50, 100, 200, 400, 800, 1600];
+// About 31 s in all. The install before this takes minutes, so waiting out a
+// scanner or indexer that still holds a fresh file is cheaper than failing and
+// making the person start the whole download and npm ci again.
+const WINDOWS_PUBLISH_RETRY_MS: readonly number[] = [50, 100, 200, 400, 800, 1600, 3200, 5000, 5000, 5000, 5000, 5000];
 
-async function publishWindowsInstall(stage: string, final: string, signal: AbortSignal): Promise<void> {
+async function publishWindowsInstall(stage: string, final: string, signal: AbortSignal,
+  retryMs: readonly number[] = WINDOWS_PUBLISH_RETRY_MS): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
@@ -60,7 +64,7 @@ async function publishWindowsInstall(stage: string, final: string, signal: Abort
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw error;
       // On Windows an open file under the staging directory can block its rename.
-      const delay = WINDOWS_PUBLISH_RETRY_MS[attempt];
+      const delay = retryMs[attempt];
       if (delay === undefined) {
         throw new Error(`Windows could not move the DeepSeek installation into "${final}" (${code}). Close any app or terminal using the folder, then retry. If it still fails, check that the storage folder is writable.`, { cause: error });
       }
@@ -104,7 +108,7 @@ async function npmCi(root: string, signal: AbortSignal): Promise<void> {
 
 export async function installManagedDeepSeek(options: {
   storageRoot: string; assets?: string; signal: AbortSignal; platform?: NodeJS.Platform; arch?: string;
-  download?: CodexDownload; runNpm?: typeof npmCi;
+  download?: CodexDownload; runNpm?: typeof npmCi; publishRetryMs?: readonly number[];
   onProgress?: (phase: "downloading" | "verifying" | "installing", value?: DownloadProgress) => void;
 }): Promise<string> {
   const platform = options.platform ?? process.platform;
@@ -153,7 +157,7 @@ export async function installManagedDeepSeek(options: {
     await fs.promises.unlink(archive);
     await fs.promises.unlink(sums);
     // Failed installs never displace a working pin. No fallback to older trees.
-    if (platform === "win32") await publishWindowsInstall(stage, final, options.signal);
+    if (platform === "win32") await publishWindowsInstall(stage, final, options.signal, options.publishRetryMs);
     else await fs.promises.rename(stage, final);
     return final;
   } finally {
