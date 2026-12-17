@@ -65,7 +65,7 @@ describe("New session in the rail", () => {
     const h = boot({ surface: "desktop", selected: beta.cwd, active: beta.cwd,
       caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
     dispatch(h.window, { type: "session", sessionId: "empty-beta", provider: "grok", models: [] });
-    dispatch(h.window, { type: "sessionName", sessionId: "empty-beta", name: "New session", cwd: beta.cwd, hasHistory: false });
+    dispatch(h.window, { type: "sessionName", sessionId: "empty-beta", name: "New session", cwd: beta.cwd, newChat: true });
     dispatch(h.window, { type: "sessions", activeId: "empty-beta", entries: [{ id: "empty-beta", cwd: beta.cwd }], dots: {} });
     dispatch(h.window, { type: "setBusy", value: false });
     dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "empty-beta",
@@ -95,7 +95,7 @@ describe("New session in the rail", () => {
     h.catalog(beta.cwd);
     dispatch(h.window, { type: "sessionTarget", provider: "grok" });
     dispatch(h.window, { type: "session", sessionId: "empty-beta", provider: "grok", models: [] });
-    dispatch(h.window, { type: "sessionName", sessionId: "empty-beta", name: "New session", cwd: beta.cwd, hasHistory: false });
+    dispatch(h.window, { type: "sessionName", sessionId: "empty-beta", name: "New session", cwd: beta.cwd, newChat: true });
     dispatch(h.window, { type: "sessions", activeId: "empty-beta", entries: [{ id: "empty-beta", cwd: beta.cwd }], dots: {} });
     dispatch(h.window, { type: "composerDraftSession", sessionId: "empty-beta", draftId: controls(h)[0].draftId });
     dispatch(h.window, { type: "setBusy", value: false });
@@ -114,7 +114,7 @@ describe("New session in the rail", () => {
     dispatch(h.window, { type: "clearMessages" });
     dispatch(h.window, { type: "sessionTarget", provider: "grok" });
     dispatch(h.window, { type: "session", sessionId: "empty-alpha", provider: "grok", models: [] });
-    dispatch(h.window, { type: "sessionName", sessionId: "empty-alpha", name: "New session", cwd: alpha.cwd, hasHistory: false });
+    dispatch(h.window, { type: "sessionName", sessionId: "empty-alpha", name: "New session", cwd: alpha.cwd, newChat: true });
     dispatch(h.window, { type: "sessions", activeId: "empty-alpha", entries: [{ id: "empty-alpha", cwd: alpha.cwd }], dots: {} });
     dispatch(h.window, { type: "composerDraftSession", sessionId: "empty-alpha", draftId: controls(h)[1].draftId });
     dispatch(h.window, { type: "setBusy", value: false });
@@ -124,6 +124,21 @@ describe("New session in the rail", () => {
     expect(h.posted.filter(message => message.type === "send")).toEqual([
       expect.objectContaining({ text: "First prompt" }),
     ]);
+  });
+
+  it("keeps the project switch off a named empty conversation, such as an Antigravity fork", () => {
+    const h = boot({ surface: "phone", selected: beta.cwd, active: beta.cwd,
+      caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
+    dispatch(h.window, { type: "session", sessionId: "fork", provider: "agy", models: [] });
+    // A fork has no turns until its first prompt carries the earlier conversation.
+    dispatch(h.window, { type: "sessionName", sessionId: "fork", name: "(Fork) Greeting", cwd: beta.cwd, turnForkSupported: true });
+    dispatch(h.window, { type: "sessions", activeId: "fork", entries: [{ id: "fork", cwd: beta.cwd, displayName: "(Fork) Greeting" }], dots: {} });
+    dispatch(h.window, { type: "setBusy", value: false });
+    expect(h.doc.getElementById("new-project-btn")?.hidden ?? true).toBe(true);
+    dispatch(h.window, { type: "session", sessionId: "fresh", provider: "agy", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "fresh", name: "New session", cwd: beta.cwd, newChat: true });
+    dispatch(h.window, { type: "sessions", activeId: "fresh", entries: [{ id: "fresh", cwd: beta.cwd }], dots: {} });
+    expect(h.doc.getElementById("new-project-btn")!.hidden).toBe(false);
   });
 
   it("keeps the picker without an open conversation on a capable host", () => {

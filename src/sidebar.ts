@@ -19968,6 +19968,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return first || includePlaceholder ? fallbackName(first, Date.now()) : "";
   }
 
+  /** Not started yet: no turns, no name of its own, nothing handed over. An
+   *  Antigravity fork has no turns either, but it is named and its context
+   *  waits for its first prompt, so it is not a new chat. */
+  private sessionIsNewChat(session: Session): boolean {
+    const id = session.activeSessionId;
+    if (!id || session.hasHistory || session.agentTitle || this.continuationMeta(id)?.continuationFile) return false;
+    const override = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
+    return !override?.customName?.trim() && !override?.agyForkHandoff;
+  }
+
   /** Push the focused conversation's title independently of history pagination.
    *  The VS Code webview must not depend on the history popover having been
    *  opened, while remote tabs need the same live update after a rename or turn. */
@@ -19986,6 +19996,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       cwd,
       ...this.sessionContinuationLinks(id),
       ...(session.hasHistory || this.continuationMeta(id)?.continuationFile ? { hasHistory: true } : {}),
+      ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
       ...(session.provider === "agy" || session.client?.supportsTurnFork?.() ? { turnForkSupported: true } : {}),
       ...(owner && !pathsEqual(owner, cwd) ? { repoCwd: owner } : {}),
     };
@@ -29415,6 +29426,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         cwd: sessionCwd,
         ...this.sessionContinuationLinks(session.activeSessionId),
         ...(session.hasHistory || this.continuationMeta(session.activeSessionId)?.continuationFile ? { hasHistory: true } : {}),
+        ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
         ...(session.provider === "agy" || session.client?.supportsTurnFork?.() ? { turnForkSupported: true } : {}),
       });
       const options = this.remoteWorktreeOptions(clientId, session);

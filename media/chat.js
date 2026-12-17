@@ -9843,7 +9843,8 @@
     const named = state.sessionName;
     const repo = state.hostCaps?.newSessionInProject && (IS_REMOTE || IS_DESKTOP_CLIENT) && railAvailable() &&
       !editorChat && !state.busy && !worktreeRequest && !state.railTransition && !identityRestoring() &&
-      named?.sessionId && named.sessionId === state.activeSessionId && !named.hasHistory &&
+      // Only a chat not started yet; a named empty one (a fork) stays in its project.
+      named?.sessionId && named.sessionId === state.activeSessionId && named.newChat === true && !named.hasHistory &&
       visibleUserBubbleCount() === 0 && openConversationProject();
     if (!repo) {
       if (button) button.hidden = true;
@@ -10554,7 +10555,7 @@
         if (!compact) return items;
         const edit = $("session-head-edit");
         return [
-          { label: l10n("New session in this project"), icon: ICON.squarePen, onSelect: () => beginNewSession() },
+          { label: l10n("New session"), icon: ICON.squarePen, onSelect: () => beginNewSession() },
           { label: l10n("History"), icon: ICON.clock, onSelect: openHistoryPopover },
           { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, onSelect: () => edit.click() },
           ...(items.length ? [null, ...items] : []),
@@ -26238,6 +26239,7 @@ ${fullText}`
         renderContinuationLinks(next.cwd, msg.continuedFrom, msg.continuedIn);
         setSessionContinuedIn(msg.continuedIn, next.cwd);
         next.hasHistory = msg.hasHistory === true;
+        next.newChat = msg.newChat === true;
         // Same conversation coming back: do not rebuild the header. Different
         // at all: paint immediately. A held resync that turns out to be a
         // swap still lands the caret in the composer and pins like a fresh open.

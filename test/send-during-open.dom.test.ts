@@ -31,7 +31,8 @@ function bootChat({ capable = true, bound = capable, projectNew = capable, watch
     frame({ type: "sessions", activeId, entries, dots: {}, offset: 0 });
   const identify = (sessionId: string, cwd: string, provider = "grok", hasHistory = false) => {
     frame({ type: "session", sessionId, provider, models: [] });
-    frame({ type: "sessionName", sessionId, cwd, name: sessionId.toUpperCase(), hasHistory });
+    // Like the host: a chat with no turns of its own is a new chat.
+    frame({ type: "sessionName", sessionId, cwd, name: sessionId.toUpperCase(), ...(hasHistory ? { hasHistory } : { newChat: true }) });
   };
   frame({ type: "initialState", appPurpose: "coding", useCtrlEnter: false, capabilities: {
     composerDraftSession: capable, composerDraftSessionBound: bound, newSessionInProject: projectNew, queueSendChips: true,

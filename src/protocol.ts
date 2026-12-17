@@ -760,8 +760,12 @@ export type HostMsg =
   // alone falls back to that directory's leaf — and if the leaf happens to match
   // another project's name, it presents one project's conversation as another's.
   // Optional and additive: a client that never sees it keeps its old fallback.
+  // `newChat`: a conversation not started yet (no turns, no name of its own,
+  // nothing handed over to it). Only such a chat offers to start in another
+  // project; an Antigravity fork is empty too but named and carries its context.
   | { type: "sessionName"; sessionId: string; name: string; cwd: string; repoCwd?: string; turnForkSupported?: boolean;
-      hasHistory?: true; continuedFrom?: { id: string; title: string }; continuedIn?: { id: string; title: string; latestId?: string } }
+      hasHistory?: true; newChat?: true; continuedFrom?: { id: string; title: string };
+      continuedIn?: { id: string; title: string; latestId?: string } }
   | { type: "sessionGoal"; sessionId: string; goal: SessionGoal | null }
   | { type: "composerDraftSession"; draftId: string; sessionId: string }
   | { type: "contextWindowSelection"; selection: ContextWindowSelection }
