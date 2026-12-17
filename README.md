@@ -267,7 +267,7 @@ Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code
 
 <img src="docs/screenshots/queue_steer.webp" width="440" alt="A Grok turn with a subagent still running and a queued message offering Steer">
 
-Send waits while a conversation is reopening and, on supported hosts, until a new chat is ready. On a phone or browser, Queue and Steer wait for any conversation switch to finish. On a phone or browser, **New session** keeps the open conversation visible until the host starts the new one. If the host refuses it or is offline, the conversation and your draft stay in place.
+Send waits while a conversation is reopening and, on supported hosts, until a new chat is ready. On a phone or browser, Queue and Steer wait for any conversation switch to finish. On a phone or browser, **New session** keeps the open conversation under a loading state until the host starts the new one. If the host refuses it or is offline, the conversation and your draft come back.
 
 An Antigravity correction is pinned at handoff. Stop before handoff returns it with its attachments. Stop after handoff but before delivery is confirmed keeps the bubble with “Gemini may not have seen this correction.” **Use in composer** adds its text to your draft.
 
@@ -390,14 +390,14 @@ On **Claude Code**, **Codex**, **Muse Code** and **Antigravity** you can also br
 <details>
 <summary><strong>Rewind</strong> — roll the conversation (and files) back to an earlier point</summary>
 
-Choose **Rewind** on an earlier prompt you sent, then confirm to remove that message and everything after it and roll back Grok's file changes from that point (files it created may remain on disk). The confirmation says how many later turns will be removed. **AFK Pilot: Rewind Conversation** picks the point from a list and asks only when files would change. **Edit** on the latest prompt asks before removing its reply and undoing the associated file changes. Both buttons return the prompt's text to the composer. On an up-to-date host, both work from a phone or browser even when the replay window omits earlier turns. An older host may refuse the action when it cannot match the displayed prompt to a restore point.
+Choose **Rewind** on an earlier prompt you sent, then confirm to remove that message and everything after it and roll back Grok's file changes from that point (files it created may remain on disk). The confirmation says how many later turns will be removed. **AFK Pilot: Rewind Conversation** picks the point from a list and asks only when files would change. **Edit** on the latest prompt asks before removing its reply and rolling back the associated file changes in the same way. Both buttons return the prompt's text to the composer. On an up-to-date host, both work from a phone or browser even when the replay window omits earlier turns. An older host may refuse the action when it cannot match the displayed prompt to a restore point.
 
 </details>
 
 <details>
 <summary><strong>Worktree session</strong> — isolate code edits in a git worktree</summary>
 
-In **Settings → General → Coding**, turn on **Worktrees**. In a new chat for a Git project, use **Where** above the message box (beside the project button on desktop and linked views) to pick **Project folder** or **New worktree**. **Where** has a dropdown chevron and disappears when the chat starts. AFK Pilot remembers the choice per project. The **AFK Pilot: New Worktree Session** command and the worktree tip select **New worktree** in the composer. The first send creates the checkout for the selected agent.
+In **Settings → General → Coding**, turn on **Worktrees**. In a new chat for a Git project, use **Where** above the message box (beside the project button when it is shown) to pick **Project folder** or **New worktree**. **Where** has a dropdown chevron and disappears when the chat starts. AFK Pilot remembers the choice per project. The **AFK Pilot: New Worktree Session** command and the worktree tip select **New worktree** in the composer. The first send creates the checkout for the selected agent.
 
 The new branch starts from the project's current HEAD and defaults to an `afk/` prefix. AFK Pilot copies ignored files matched by `.worktreeinclude` at the project root, or ignored `.env` and `.env.*` files when there is no include file. Settings on the computer shows the sizes of AFK Pilot's worktrees and lets you remove a folder while keeping its branch. Merge the branch using your Git tools.
 

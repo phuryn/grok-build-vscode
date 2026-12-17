@@ -1816,7 +1816,8 @@ remote `retryProviderSession` can restart only an already-connected provider.
   transcript window. The host cuts its buffer at the same prompt boundary used
   for linked replay, including loaded prompt chunks. A linked view applies a
   legacy tail deletion only when fewer than ten prompts are present and the
-  replay does not begin with a prompt frame (evidence its start was kept). After a truncation in an ambiguous legacy window, indexed
+  replay's first frame after any plan or permission queue frames is not a prompt
+  (evidence its start was kept). After a truncation in an ambiguous legacy window, indexed
   actions stay disabled and a live notice can request one replacement replay.
   A legacy host can also reject a request when its restore points cannot be
   matched to the linked window.
