@@ -61,6 +61,30 @@ function press(h: Harness, key: string) {
 }
 
 describe("New session in the rail", () => {
+  it("hides the project switch while a worktree first prompt is starting", () => {
+    const h = boot({ surface: "desktop", selected: beta.cwd, active: beta.cwd,
+      caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
+    dispatch(h.window, { type: "session", sessionId: "empty-beta", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "empty-beta", name: "New session", cwd: beta.cwd, hasHistory: false });
+    dispatch(h.window, { type: "sessions", activeId: "empty-beta", entries: [{ id: "empty-beta", cwd: beta.cwd }], dots: {} });
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "empty-beta",
+      canChoose: true, canContinue: false, where: "worktree", managed: false });
+    const switcher = h.doc.getElementById("new-project-btn")!;
+    expect(switcher.hidden).toBe(false);
+    click(h.window, switcher);
+    expect(items(h.doc).length).toBeGreaterThan(0);
+    const alphaItem = items(h.doc).find(button => button.textContent?.includes("Alpha"))!;
+    dispatch(h.window, { type: "voiceSubmit", text: "First prompt" });
+    expect(h.posted).toContainEqual(expect.objectContaining({ type: "desktopWorktree", action: "send", text: "First prompt" }));
+    // The prompt is on its way in Beta, so it cannot also be carried to another project.
+    expect(switcher.hidden).toBe(true);
+    alphaItem.click();
+    expect(controls(h)).toEqual([]);
+    dispatch(h.window, { type: "desktopWorktreeState", state: "failed", sessionId: "empty-beta" });
+    expect(switcher.hidden).toBe(false);
+  });
+
   it.each(["desktop", "phone", "browser"] as const)("starts in the open project and switches before sending on %s", (surface) => {
     const h = boot({ surface, selected: alpha.cwd, active: beta.cwd,
       caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });

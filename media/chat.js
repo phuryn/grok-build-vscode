@@ -4851,6 +4851,7 @@
     worktreeRequest = undefined;
     input.readOnly = false;
     updateSendButton();
+    renderNewProjectSwitcher();
   }
 
   // A first prompt that never left keeps its text in the composer. A tab that
@@ -9841,7 +9842,7 @@
     let button = $("new-project-btn");
     const named = state.sessionName;
     const repo = state.hostCaps?.newSessionInProject && (IS_REMOTE || IS_DESKTOP_CLIENT) && railAvailable() &&
-      !editorChat && !state.busy && !state.railTransition && !identityRestoring() &&
+      !editorChat && !state.busy && !worktreeRequest && !state.railTransition && !identityRestoring() &&
       named?.sessionId && named.sessionId === state.activeSessionId && !named.hasHistory &&
       visibleUserBubbleCount() === 0 && openConversationProject();
     if (!repo) {
@@ -9871,7 +9872,8 @@
       repo: other,
       label: other.label || cwdLeaf(other.cwd),
       icon: repoMarkHTML(other),
-      onSelect: () => { if (!state.busy) startRailSessionInProject(other, false, true); },
+      // A worktree first prompt is still on its way in this project.
+      onSelect: () => { if (!state.busy && !worktreeRequest) startRailSessionInProject(other, false, true); },
     })), "new-project");
   }
 
@@ -22986,6 +22988,7 @@ ${fullText}`
       input.readOnly = true;
       renderWhereChip();
       updateSendButton();
+      renderNewProjectSwitcher();
       const posted = vscode.postMessage({ type: "desktopWorktree", action: "send", sessionId: where.sessionId, text,
         ...(submissionId ? { submissionId } : {}),
         ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}) });
@@ -23901,7 +23904,11 @@ ${fullText}`
   }
 
   function queueTargetReady() {
-    return !composerWaitingForConversation() && (!IS_REMOTE || (state.cloudHostUpdate?.state !== "updating" &&
+    // A remote queue names its conversation, so it also waits out any rail
+    // transition (as released): a host that never answers a New's draft id is
+    // still bound to the conversation being left.
+    return !composerWaitingForConversation() && (!IS_REMOTE || (!state.railTransition &&
+      state.cloudHostUpdate?.state !== "updating" &&
       !remoteQueueStarting() &&
       (!state.hostCaps?.queueSubmit || !!state.activeSessionId)));
   }

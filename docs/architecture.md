@@ -1185,7 +1185,10 @@ conversation. During New they wait only where the host advertises
 `composerDraftSessionBound`: it answers the view's draft id with
 `composerDraftSession` once the new conversation is bound. Hosts that advertise
 only `composerDraftSession` could answer before the open or not at all, so a New
-does not hold Send there. The reply releases Send even if the rail is still
+does not hold Send there. On a phone or browser, queue and steer name their
+conversation, so they also wait for any rail open to finish, as before. The
+project switch in an empty composer hides while a worktree first prompt is on its
+way. The reply releases Send even if the rail is still
 waiting for the catalog. DeepSeek can finish the rail transition on the
 correlated reply once the view has its identity, since its first catalog row
 arrives after the first prompt. A refusal, lost or replaced host link, or

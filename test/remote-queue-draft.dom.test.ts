@@ -6,14 +6,14 @@ import { parseRemoteWebviewMsg } from "../src/remote-frames";
 const views: Harness[] = [];
 afterEach(() => { for (const view of views.splice(0)) view.window.close(); });
 
-function phone(queueSubmit = true, provider = "codex") {
+function phone(queueSubmit = true, provider = "codex", boundReply = true) {
   const view = bootWebview({ remote: true, ready: false, beforeScripts(win) {
     (win as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
   } });
   views.push(view);
   const post = (msg: object) => dispatch(view.window, msg as any);
   post({ type: "initialState", steerByDefault: provider === "agy", capabilities: { queueSendChips: true, remoteSteering: true,
-    composerDraftSession: true, composerDraftSessionBound: true,
+    composerDraftSession: true, composerDraftSessionBound: boundReply,
     ...(queueSubmit ? { queueSubmit: true } : {}) } });
   if (provider === "agy") post({ type: "providerState", providers: [{ id: provider, connected: true }] });
   post({ type: "session", sessionId: "current", provider, models: [] });
@@ -89,8 +89,12 @@ it.each([
   expect(p.input.value).toBe("");
 });
 
-it.each([true, false])("keeps the new chat draft and blocks queue actions until the tab binds (queueSubmit %s)", upgraded => {
-  const p = phone(upgraded);
+// A host whose draft reply can come early (4.14 to 4.17) does not hold Send for
+// a New, but a queue names its conversation and still waits out the open.
+it.each([[true, true], [false, true], [true, false]])(
+  "keeps the new chat draft and blocks queue actions until the tab binds (queueSubmit %s, bound reply %s)",
+  (upgraded, boundReply) => {
+  const p = phone(upgraded, "codex", boundReply);
   p.post({ type: "queuedSends", queueId: "revision", items: ["previous"],
     queued: [{ text: "previous", id: "selected", ...(upgraded ? { admitted: true } : {}) }] });
   const steer = p.view.doc.querySelector(".queued-steer")!;
