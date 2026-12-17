@@ -538,7 +538,7 @@ export class RemoteUplink {
   private openClientMessage(ws: WebSocket, clientId: string, envelope: SealedWebviewMsg): WebviewMsg | null {
     const client = this.clientTransports.get(clientId);
     const session = client?.mode === "encrypted" ? client.session : undefined;
-    const { k, n, sealed, type, submissionId, authored } = envelope;
+    const { k, n, sealed, type, submissionId, authored, action } = envelope;
     const correlation = typeof submissionId === "string" && submissionId.length > 0 ? submissionId : undefined;
     const stale = () => ws.send(JSON.stringify(hostToFrame([clientId], {
       type: "e2eStale", ...(correlation !== undefined ? { submissionId: correlation } : {}),
@@ -561,8 +561,13 @@ export class RemoteUplink {
       if (typeof inner === "object" && inner !== null) {
         const value = inner as Record<string, unknown>;
         const hasComment = value.type === "exitPlanAnswer" && typeof value.comment === "string" && value.comment.trim().length > 0;
+        // A new worktree chat's first prompt says so outside the encryption too,
+        // so the relay treats it like any other prompt; the two must agree.
+        const firstWorktreePrompt = value.type === "desktopWorktree" && value.action === "send";
         if (value.type === type && correlation === submissionId && value.submissionId === submissionId &&
-            (!hasComment || authored === true)) return parseRemoteWebviewMsg(inner);
+            (!hasComment || authored === true) && (!firstWorktreePrompt || action === "send")) {
+          return parseRemoteWebviewMsg(inner);
+        }
       }
     } catch {
       /* invalid JSON after successful authentication */

@@ -268,7 +268,7 @@ session. `client-left` releases it, and uplink close clears the keys and blocks
 plaintext delivery to formerly encrypted clients until readiness is replayed.
 
 Incoming ciphertext is authenticated and checked for replay and agreement with
-its visible type, submission ID and comment marker before passing through the
+its visible type, submission ID, comment marker and first-prompt marker before passing through the
 ordinary remote message parser and the same host policy as plaintext. The relay
 can see browser connectivity, frame sizes and timing, inbound message types and
 submission IDs, and whether a plan answer has a non-blank comment. It sees the

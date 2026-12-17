@@ -727,6 +727,23 @@ describe("RemoteUplink E2E sessions", () => {
     uplink.dispose();
   });
 
+  it("drops an encrypted first worktree prompt whose visible action does not say send", async () => {
+    const log = vi.fn();
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ log, onClientMessage });
+    const keys = await browserKeys(ready(ws, tab, vectors.client.publicKey).msgs[0]);
+    const first = { type: "desktopWorktree", action: "send", sessionId: "s1", text: "private prompt", submissionId };
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 1, first) });
+    relay(ws, { t: "msg", clientId: tab, msg: { ...envelope(keys, 2, first), action: "where" } });
+    expect(onClientMessage).not.toHaveBeenCalled();
+    expect(log.mock.calls).toEqual(Array.from({ length: 2 }, () => ["[remote] dropped invalid encrypted client message"]));
+    relay(ws, { t: "msg", clientId: tab, msg: { ...envelope(keys, 3, first), action: "send" } });
+    const where = { type: "desktopWorktree", action: "where", sessionId: "s1", where: "worktree" };
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 4, where) });
+    expect(onClientMessage.mock.calls.map(([, msg]) => msg.action)).toEqual(["send", "where"]);
+    uplink.dispose();
+  });
+
   it("bounces unknown sessions and auth failures to the sender, then silently drops replay and reorder", async () => {
     const log = vi.fn();
     const onClientMessage = vi.fn();

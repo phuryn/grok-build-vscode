@@ -60,6 +60,7 @@ export type SealedWebviewMsg = {
   type: string;
   submissionId?: unknown;
   authored?: unknown;
+  action?: unknown;
   k: string;
   n: number;
   sealed: string;
@@ -216,12 +217,13 @@ function parseE2eOffer(raw: unknown): E2eOffer | undefined {
 }
 
 function parseSealedWebviewMsg(msg: Record<string, unknown>): SealedWebviewMsg | null {
-  const { type, submissionId, authored, k, n, sealed } = msg;
+  const { type, submissionId, authored, action, k, n, sealed } = msg;
   if (typeof type !== "string" || typeof k !== "string" || typeof sealed !== "string" ||
       typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0) return null;
   return { type, k, n, sealed,
     ...(submissionId !== undefined ? { submissionId } : {}),
     ...(authored !== undefined ? { authored } : {}),
+    ...(action !== undefined ? { action } : {}),
   };
 }
 
