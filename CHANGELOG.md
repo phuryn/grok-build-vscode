@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.17.42 — 2026-12-17
+
+### Changed
+
+- **New session starts in the open conversation's project.** Switch projects above the message box before the first send. On phones, find **New session in this project**, **History** and **Rename** under **⋯**. Browser split panes keep the full header. On supported hosts, Edit, Rewind and branching from a reply ask before removing turns or opening a new chat.
+
+### Fixed
+
+- **Send waits for the right conversation.** On supported hosts, Send waits for a new chat to open. Remote Queue and Steer wait during any conversation switch. The model and effort stay steady while New opens, and the displayed effort stays steady while a linked chat reconnects. A failed New keeps what you typed. The browser explains when it can't reopen the last chat and refuses navigation when the machine is offline and its state is unknown.
+- **Keep your place when something goes wrong.** A first worktree prompt attempted from a phone or browser stays editable through reconnect if the machine is asleep or refuses it, so you can send it when the machine is ready. Failed tools use neutral colours and keep their details. VS Code leaves focus in the terminal or editor on reload (#245).
+
 ## 4.17.41 — 2026-12-16
 
 ### Added

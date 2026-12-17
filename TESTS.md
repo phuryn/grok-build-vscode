@@ -173,6 +173,13 @@ desktop and remote frame validation, host routing and opt-out.
 `test/new-session-picker.dom.test.ts` and `test/vscode-projects-rail.dom.test.ts`
 exercise the rail click signals against the shipped renderers on desk and phone.
 
+### Conversation controls and opening
+
+- `test/conversation-confirm.dom.test.ts` and `test/rewind.test.ts` cover the confirmation before Grok removes turns and reverts file changes, the host's fallback prompt, and the questions before editing or branching into a new chat. `test/fork-in-new-chat.dom.test.ts` also covers **Continue in a new chat** from the menu.
+- `test/new-session-picker.dom.test.ts`, `test/new-session-project.test.ts` and `test/new-session-composer.dom.test.ts` cover the open project's **New session**, the project switch in an empty composer, hiding it during the first worktree send, and keeping model and effort steady during New and effort steady on reconnect.
+- `test/send-during-open.dom.test.ts` covers Send waiting for a bound New on supported hosts, remote Queue and Steer waiting for any open, and text surviving a refused New. The browser offline check covers refusing navigation before the host's state is known and keeping a first worktree draft editable after refusal or sleep and across the next bind.
+- `test/desktop-boot-layout.dom.test.ts` checks that an unfocused VS Code chat leaves focus alone at boot. `test/tool-summary.dom.test.ts`, `test/command-details.dom.test.ts` and `test/run-progress-card.dom.test.ts` cover the warning marker, neutral rows and expanded failure details. Browser visual checks cover the phone session menu and full split-pane headers.
+
 ### `test/acp-dispatch.test.ts` — protocol primitives (86 tests)
 
 Includes v1.4.0 generated-media extraction: `isMediaGenToolCall` / `extractGeneratedMediaPaths` covering **both** wire forms — the Linux/macOS JSON-in-text (`image_gen`, `image_to_video`) and the **native-Windows prose-in-text** (`Image/Video generated and saved to \\?\C:\…`, tool names `image_gen` / `video_gen`, variants `ImageGen` / `VideoGen`) — with image-vs-video classification, `\\?\` extended-path stripping, the trailing-period-not-swallowed guard, and the collapsed-resume shape. Plus the ACP-standard `extractImageContent`/`collectToolImages` fallback.
@@ -268,7 +275,7 @@ The wire format is the highest-value test surface: ACP changes break everything 
 ### `test/rewind.test.ts` — rewind helpers, pure (P2-9)
 
 - `parseRewindPoints` / `parseRewindExecute` pull the selectable restore targets + execute result out of the `_x.ai/rewind/*` payload shapes (tolerating the unsupported/malformed forms)
-- Target selection, confirm-prompt and label formatters produce the QuickPick text the gate shows before reverting files
+- Target selection and the confirm-prompt and label formatters support the host's fallback prompt before reverting files
 
 ### `test/run-progress.test.ts` — Deep Research / Workflow / Goal progress, pure (P2-10)
 
