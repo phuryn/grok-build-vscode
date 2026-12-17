@@ -6,12 +6,12 @@
 
 - **New session starts in the open conversation's project.** In a chat not started yet, switch projects above the message box before the first send. On phones, find **New session**, **History** and **Rename** under **⋯**. Browser split panes keep the full header. On supported hosts, Edit, Rewind and branching from a reply ask before removing turns or opening a new chat.
 
-- **Fewer repeated lines.** A model switch no longer adds a line naming its effort; the model button's bars show it. "Signed in again" appears only under the message it answers, not beside the empty chat's Connected.
+- **Fewer repeated lines.** A model switch no longer adds a line naming its effort; the model button shows the level when the model has one. "Signed in again" appears only in a chat with messages, not beside an empty chat's Connected.
 
 ### Fixed
 
 - **Send waits for the right conversation.** On supported hosts, Send waits for a new chat to open. Remote Queue and Steer wait during any conversation switch. The model and effort stay steady while New opens, and the displayed effort stays steady while a linked chat reconnects. A failed New keeps what you typed. The browser explains when it can't reopen the last chat and refuses navigation when the machine is offline and its state is unknown.
-- **Keep your place when something goes wrong.** A first worktree prompt attempted from a phone or browser stays editable through reconnect if the machine is asleep or refuses it, so you can send it when the machine is ready. Failed tools use neutral colours and keep their details. VS Code leaves focus in the terminal or editor on reload (#245).
+- **Keep your place when something goes wrong.** A first worktree prompt attempted from a phone or browser stays editable through reconnect if the machine is asleep or refuses it, so you can send it when the machine is ready. Tools the agent reports as failed use neutral colours and keep the reason it gave. VS Code leaves focus in the terminal or editor on reload (#245).
 
 ## 4.17.41 — 2026-12-16
 
