@@ -659,6 +659,27 @@ Clicking a session that *isn't* live (cold — it was reaped, or predates this
 window) loads it from its provider's history into a fresh pool member instead
 (`openSession`).
 
+### Background commands
+
+`AcpClient` owns the live registry in `BackgroundCommands`. Claude Code links
+its `async_task_*` events for shell tasks to the Bash or PowerShell call. Grok links its terminal
+launch receipt to the task ID in its full `background_tasks` snapshots. The task
+outcome is independent of the tool call's launch result. If the process exits
+or Grok stops reporting a running task in the snapshot, its live row shows
+**Status unavailable**. The idle reaper skips sessions with a running command.
+
+`backgroundCommands` is a scoped, transient host snapshot. The host sends it
+when tasks change and from `sessionUiSnapshot` on attach or reconnect. It carries
+elapsed time, which the renderer advances on a single monotonic clock while
+any command runs. Cold history loads build their tool rows from the provider
+transcript. For Claude Code, an opaque Stop token joins the existing session-
+bound `stopDelegatedWork` path to the native async task ID.
+
+The first output of an idle task follow-up starts a chat turn. Grok closes it
+with its task-specific `turn_completed` notification. Claude Code uses the
+result's task-notification origin on `usage_update`. Both reuse the usual
+turn lifecycle and notifications without adding a user bubble.
+
 ### Messages between live conversations
 
 AFK Pilot supplies a stdio MCP server to every supported harness, including both
@@ -861,8 +882,9 @@ session isn't free, so the pool is bounded — silently. The pure `selectReapabl
 picks victims under two rules: an **idle TTL** (a session untouched for an hour is
 torn down, swept every 5 min) and an **LRU cap** (at most ~8 live; the
 least-recently-used eligible sessions are evicted past it). It **never** reaps the
-focused sidebar session, an open editor chat, or a `working`/`needs-you` session,
-so the cap can be exceeded when everything spare is busy. Reaping just kills the process and recomputes
+focused sidebar session, an open editor chat, a `working`/`needs-you` session,
+or a session with a running background command. The cap can be exceeded when
+every spare session has work. Reaping stops the process and recomputes
 the dot — a reaped session that's still unread **stays green**, a read one goes
 gray — and re-clicking the row reloads the session from disk.
 

@@ -738,6 +738,24 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   The local browser fixture also checks the strip and scroll position before and
   after a delayed image decodes, and drives the viewer through both input methods.
 
+### Background shell commands
+
+- `test/background-commands.test.ts` covers Grok snapshot reconciliation,
+  elapsed time across different clocks, one renderer timer, session switching,
+  remote project scope, and the ordinary command rail for Codex, Antigravity and
+  DeepSeek.
+- `test/workflow-replay.dom.test.ts` runs recorded-shape Claude and Grok frames
+  through the host and shared renderer. It checks a linked view opened mid-run,
+  duplicate completion signals, and a live reply after the command row with no
+  user bubble or active prompt.
+- `test/delegated-stop.test.ts` exercises native shell-task Stop, failure and
+  cancellation alongside the existing workflow and subagent controls.
+  `test/acp-integration.test.ts` checks loss of the owning process using the
+  existing fake. `test/session-pool.test.ts` covers idle reaper protection.
+- `test/transcript-readability.screens.mjs` captures the running, finished and
+  failed rows with one and three running tasks. It checks the header's fit at
+  320, 360 and 390 px, tap target size, and navigation to the newest running row.
+
 ### `test/media-subagent.dom.test.ts` — generated media + subagent card in a real DOM
 
 - `addGeneratedMedia` renders an image as `<img>` and a video as `<video controls>` from the host's `media` message, wires the Copy-path / Open-in-VS-Code hover actions, replaced by Show-in-folder for both media kinds on a host that advertises it, and falls back to an open-link button for a remote URL

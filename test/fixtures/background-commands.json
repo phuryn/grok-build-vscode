@@ -1,0 +1,36 @@
+{
+  "claude": {
+    "launch": [
+      {"sessionUpdate":"tool_call","toolCallId":"bash-call","kind":"execute","title":"Bash","status":"pending","rawInput":{"command":"node check.cjs","description":"Run the smoke checks","run_in_background":true},"_meta":{"claudeCode":{"toolName":"Bash"}}},
+      {"sessionUpdate":"async_task_spawned","asyncTaskId":"shell-task","name":"Run the smoke checks","taskType":"shell","description":"Run the smoke checks","showInTranscript":false,"canStop":true},
+      {"sessionUpdate":"async_task_progress","asyncTaskId":"shell-task","toolCallId":"bash-call"},
+      {"sessionUpdate":"tool_call_update","toolCallId":"bash-call","status":"completed","rawOutput":"Background command started","_meta":{"claudeCode":{"toolName":"Bash"}}}
+    ],
+    "end": [
+      {"sessionUpdate":"async_task_state_update","asyncTaskId":"shell-task","state":"completed","toolCallId":"bash-call"},
+      {"sessionUpdate":"async_task_state_update","asyncTaskId":"shell-task","state":"completed","toolCallId":"bash-call","outputFilePath":"/workspace/tasks/shell-task.output"}
+    ],
+    "reply": [
+      {"sessionUpdate":"usage_update","used":100,"size":200000},
+      {"sessionUpdate":"agent_message_chunk","messageId":"result","content":{"type":"text","text":"The smoke checks "}},
+      {"sessionUpdate":"agent_message_chunk","messageId":"result","content":{"type":"text","text":"passed."}},
+      {"sessionUpdate":"usage_update","used":102,"size":200000},
+      {"sessionUpdate":"usage_update","used":102,"size":200000,"cost":{"amount":0.001,"currency":"USD"},"_meta":{"_claude/origin":{"kind":"task-notification","producer":"session-task","runId":"fixture-run"}}}
+    ]
+  },
+  "grok": {
+    "launch": [
+      {"sessionUpdate":"tool_call","toolCallId":"terminal-call","title":"run_terminal_command","rawInput":{"command":"node check.cjs","description":"Run the smoke checks","block_until_ms":0},"_meta":{"x.ai/tool":{"name":"run_terminal_command"}}},
+      {"sessionUpdate":"tool_call_update","toolCallId":"terminal-call","kind":"execute","title":"node check.cjs","rawInput":{"variant":"Bash","command":"node check.cjs","description":"Run the smoke checks","is_background":true,"block_until_ms":0},"_meta":{"x.ai/tool":{"name":"run_terminal_command"}}},
+      {"sessionUpdate":"tool_call_update","toolCallId":"terminal-call","status":"completed","title":"[bg] node check.cjs (t-fixture)","content":[{"type":"content","content":{"type":"text","text":"Background task t-fixture started"}}],"rawOutput":{"type":"BackgroundTaskStarted","task_id":"t-fixture","task_type":"bash","status":"running","command":"node check.cjs"}}
+    ],
+    "snapshot": {"sessionUpdate":"background_tasks","tasks":[{"task_id":"t-fixture","command":"node check.cjs","description":"Run the smoke checks","kind":"bash","status":"running","started_at":"2026-12-17T17:06:06.861848700+00:00"}]},
+    "end": {"sessionUpdate":"background_tasks","tasks":[{"task_id":"t-fixture","command":"node check.cjs","description":"Run the smoke checks","kind":"bash","status":"completed","started_at":"2026-12-17T17:06:06.861848700+00:00","ended_at":"2026-12-17T17:06:47.633957500+00:00","exit_code":0}]},
+    "reply": [
+      {"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Check the result."}},
+      {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The smoke checks "}},
+      {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"passed."}}
+    ],
+    "turnEnd": {"sessionUpdate":"turn_completed","prompt_id":"task-completed-t-fixture","stop_reason":"end_turn","elapsed_ms":5000}
+  }
+}

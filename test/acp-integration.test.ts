@@ -29,6 +29,7 @@ import { contextUsedFromCompactNotification } from "../src/acp-dispatch";
 import type { HostMsg } from "../src/protocol";
 import { Session } from "../src/session";
 import { GrokSidebar } from "../src/sidebar";
+import background from "./fixtures/background-commands.json";
 
 function fixtureCli(): string {
   const dir = path.join(__dirname, "fixtures");
@@ -197,6 +198,22 @@ describe("ACP integration (real subprocess, fake CLI)", () => {
     expect(JSON.parse(capsJson)).toEqual({ fs: { writeTextFile: true }, terminal: true });
     const meta = await client.prompt("hello");
     expect(meta).toMatchObject({ totalTokens: 10 });
+  });
+
+  it("withdraws a running background command when its owning process exits", async () => {
+    const snapshots = collect<Extract<HostMsg, { type: "backgroundCommands" }>>(client, "backgroundCommands");
+    const wire = (method: string, update: unknown) => (client as any).onLine(JSON.stringify({
+      jsonrpc: "2.0", method, params: { sessionId: client.sessionId, update },
+    }));
+    for (const update of background.grok.launch) wire("session/update", update);
+    wire("_x.ai/session_notification", background.grok.snapshot);
+    expect(client.backgroundCommandSnapshot().commands).toMatchObject([{ status: "running" }]);
+    const exit = waitFor(client, "exit");
+    await client.interject("SCENARIO_INTERJECT_ACK_THEN_EXIT");
+    await exit;
+    expect(snapshots.at(-1)?.commands).toMatchObject([{ status: "unavailable", stopToken: undefined }]);
+    wire("_x.ai/session_notification", background.grok.snapshot);
+    expect(client.backgroundCommandSnapshot().commands).toMatchObject([{ status: "unavailable" }]);
   });
 
   it.each([false, true])("reports live work time around a real ACP question (cancelled: %s)", async (cancelled) => {

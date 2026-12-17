@@ -14382,6 +14382,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       && session.buffer.some(m => m.type === "session" && m.sessionId === resumeId);
     if (replacedClient) {
       this.queueInFlightPlanCommentsOnExit(session, replacedClient, session.gen);
+      replacedClient.disconnectBackgroundCommands?.();
     }
     const gen = ++session.gen;
     this.clearAgentMessages(session);
@@ -14948,6 +14949,30 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.emit(session, { type: "subagentUpdate", update: { sessionUpdate: "turn_completed" } });
       }
       this.emit(session, { type: "planNotice", text });
+    });
+    client.on("backgroundCommands", (snapshot: Extract<HostMsg, { type: "backgroundCommands" }>) => {
+      if (gen !== session.gen || session.replaying) return;
+      this.touch(session);
+      this.emit(session, snapshot);
+    });
+    let followUpTurn: SessionTurnToken | undefined;
+    client.on("backgroundFollowUpStarted", () => {
+      if (gen !== session.gen || session.replaying || session.suppressContent || turnIsInFlight(session)) return;
+      session.forkPoints.interrupt();
+      session.adapterTurnCallUsed = [];
+      followUpTurn = beginTurn(session);
+      this.emit(session, { type: "agentStart" });
+      this.setStatus(session, "working");
+    });
+    client.on("backgroundFollowUpEnded", (stopped: boolean) => {
+      const turn = followUpTurn;
+      followUpTurn = undefined;
+      if (gen !== session.gen || !turn || !endTurn(session, turn)) return;
+      this.emit(session, { type: "agentEnd", durationMs: turn.durationMs, stopped: stopped || turn.stopRequested });
+      this.noteLiveTurnEnded(session, turn, "done");
+      this.setStatus(session, "done");
+      this.noteSessionActivity(session);
+      void this.maybeFlushQueuedSends(session);
     });
     client.on("messageChunk", (text: string, _meta?: unknown, messageId?: string) => {
       if (gen !== session.gen) return;
@@ -25093,6 +25118,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  the mode picker on reconnect. */
   private static readonly TRANSIENT_TYPES = new Set([
     "startupStatus",
+    "backgroundCommands",
     "chips", // The live selection comes from sessionUiSnapshot. Warnings are one-shot.
     "steeringState",
     "agentMessageInbox",
@@ -26615,6 +26641,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  fire-and-forget, or awaited. */
   private detachClient(session: Session): AcpClient | undefined {
     const client = session.client;
+    client?.disconnectBackgroundCommands?.();
     session.nextEffort = undefined;
     session.replacingEffort = undefined;
     session.removedQueue = undefined;
@@ -26692,7 +26719,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.focused,
       (session) => this.remoteClients.isActiveValueVisible(session),
       (session) => !!this.editorChatFor(session),
-    );
+    ).map(candidate => ({
+      ...candidate, hasRunningBackgroundCommand: candidate.session.client?.hasRunningBackgroundCommand?.(),
+    }));
     const doomed = selectReapable(candidates, {
       maxLive: GrokSidebar.MAX_LIVE_SESSIONS,
       idleTtlMs: GrokSidebar.IDLE_TTL_MS,

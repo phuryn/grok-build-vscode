@@ -7912,7 +7912,9 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
   gap: 6px;
   margin-top: 6px;
 }
-.subagent-card > .run-progress-actions .run-progress-btn {
+.subagent-card > .run-progress-actions .run-progress-btn,
+.background-command-meta .run-progress-btn,
+.background-command-marker {
   min-height: 36px;
   font: inherit;
   font-size: 0.88em;
@@ -7924,6 +7926,42 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
   color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
   cursor: pointer;
 }
-.subagent-card > .run-progress-actions .run-progress-btn:hover {
+.subagent-card > .run-progress-actions .run-progress-btn:hover,
+.background-command-meta .run-progress-btn:hover,
+.background-command-marker:hover {
   background-color: var(--vscode-button-secondaryHoverBackground, rgba(127, 127, 127, 0.35));
+}
+.background-command-marker {
+  flex: none;
+  white-space: nowrap;
+}
+.background-command-marker[hidden] { display: none; }
+.background-command-row > :is(.tool-item-label, .tool-label) {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.background-command-row:focus-visible,
+.background-command-marker:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+.background-command-meta {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--vscode-descriptionForeground);
+}
+/* Under a standalone row, start beneath the label, past the 16px icon and gap. */
+.tool-flat > .background-command-meta { padding-left: 23px; }
+.background-command-state {
+  font-size: .92em;
+  font-variant-numeric: tabular-nums;
+}
+.background-command-meta .run-progress-btn { order: 1; }
+@media (hover: none), (pointer: coarse) {
+  .background-command-meta .run-progress-btn,
+  .background-command-marker { min-height: 44px; }
 }

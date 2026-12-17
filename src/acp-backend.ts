@@ -222,7 +222,7 @@ export interface BackendSteeringOptions {
 }
 
 export type ChildHistoryReplay = (toolCallId: string) => Iterable<unknown>;
-export type DelegatedWorkKind = "workflow" | "subagent";
+export type DelegatedWorkKind = "workflow" | "subagent" | "backgroundCommand";
 
 export interface AcpBackend<Provider extends string = AcpProvider> {
   readonly provider: Provider;

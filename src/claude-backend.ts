@@ -673,7 +673,8 @@ export class ClaudeBackend implements AcpBackend {
   private readonly subagents = new ClaudeSubagents();
   private readonly childDelegation = new Map<string, { workflows: ClaudeWorkflows; subagents: ClaudeSubagents }>();
   stopDelegatedWork(sessionId: string, kind: DelegatedWorkKind, id: string) {
-    const asyncTaskId = kind === "workflow" ? this.workflows.stopTaskId(id) : this.subagents.stopTaskId(id);
+    const asyncTaskId = kind === "backgroundCommand" ? id
+      : kind === "workflow" ? this.workflows.stopTaskId(id) : this.subagents.stopTaskId(id);
     if (asyncTaskId) return { method: "_session/async_task/stop", params: { sessionId, asyncTaskId } };
   }
   normalizeUpdate(update: any, meta: any, foreignSessionId?: string): BackendUpdate {

@@ -445,6 +445,16 @@ export type QueuedSend = {
 
 type ProjectImportRow = import("./project-import").ProjectImportCandidate & { id: string };
 
+export interface BackgroundCommand {
+  toolCallId: string;
+  status: "running" | "finished" | "failed" | "stopped" | "unavailable";
+  elapsedMs: number;
+  command?: string;
+  purpose?: string;
+  exitCode?: number;
+  stopToken?: string;
+}
+
 export type HostMsg =
   | { type: "cloudHostUpdateState"; installed: string | null; latest: string | null;
       state: "current" | "available" | "queued" | "updating" | "failed"; mandatory?: true; error?: string;
@@ -1012,6 +1022,7 @@ export type HostMsg =
   | { type: "agentEnd"; meta?: PromptResultMeta; forkPoint?: string; durationMs?: number; stopped?: boolean; suppressTurnSound?: true }
   | { type: "exit"; code: number | null }
   | { type: "setBusy"; value: boolean; locked?: boolean }
+  | { type: "backgroundCommands"; commands: BackgroundCommand[] }
   | { type: "summarizing" }
   | { type: "sessionContext" }
   | { type: "clearMessages" }
@@ -1778,7 +1789,7 @@ export type WebviewMsg =
   | { type: "uiConfirmAnswer"; id: string; ok: boolean }
   // Workflow card controls (P2-10): pause / resume / stop by display name.
   | { type: "workflowControl"; action: "pause" | "resume" | "stop"; displayName: string }
-  | { type: "stopDelegatedWork"; kind: "workflow" | "subagent"; id: string; stopToken: string }
+  | { type: "stopDelegatedWork"; kind: "workflow" | "subagent" | "backgroundCommand"; id: string; stopToken: string }
   /** Read-only Grok context snapshot for the open donut popover. */
   | { type: "refreshContextDetails" }
   | { type: "refreshSubscriptionUsage" }
@@ -1822,7 +1833,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   permissionResolved: true, exitPlanRequest: true, planResolved: true, questionRequest: true, questionResolved: true,
   subscriptionUsage: true,
   planNotice: true, autoCompactNotice: true, planBlocked: true, promptComplete: true, contextUsage: true, agentReset: true,
-  agentError: true, agentEnd: true, exit: true, setBusy: true, summarizing: true,
+  agentError: true, agentEnd: true, exit: true, setBusy: true, backgroundCommands: true, summarizing: true,
   sessionContext: true, clearMessages: true, onboarding: true, error: true, hostNotice: true, continuationCarry: true,
   xaiNotification: true, subagentUpdate: true, childStream: true, runProgress: true, commandOutput: true, expandCommandOutputs: true, steerByDefault: true, promptNav: true, autoCompactSettings: true, pinLiveWorkflows: true, showTurnDiffSummary: true, expandDiffCard: true, showTurnDuration: true,
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,

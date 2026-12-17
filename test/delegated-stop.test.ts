@@ -11,6 +11,7 @@ import { parseRunProgressUpdate } from "../src/run-progress";
 import type { WebviewMsg } from "../src/protocol";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
 import background from "./fixtures/claude-background-subagent.json";
+import commands from "./fixtures/background-commands.json";
 
 type Stop = Extract<WebviewMsg, { type: "stopDelegatedWork" }>;
 const windows: Harness["window"][] = [];
@@ -51,6 +52,7 @@ function host(provider: "claude" | "muse", sessionId = "first") {
   const reply = (id: number, result: object) => onLine({ id, result });
   const h = view(true);
   for (const type of ["toolCall", "toolCallUpdate"] as const) client.on(type, call => dispatch(h.window, { type, call }));
+  client.on("backgroundCommands", message => dispatch(h.window, message));
   client.on("subagentLifecycle", raw => dispatch(h.window, { type: "runProgress", update: parseRunProgressUpdate(raw) }));
   const notices = vi.fn(), complete = vi.fn();
   client.on("notice", notices).on("promptComplete", complete);
@@ -196,5 +198,36 @@ describe("card Stop", () => {
       params: { sessionId: "second", kind, id: current.id } });
     next.reply(next.traces[0].id, { stopped: true });
     await pending;
+  });
+
+  it.each(["failed", "stopped", "cancelled"])("clears a Claude shell row's clock and Stop when %s", async state => {
+    const { sidebar, update, reply, traces, h } = host("claude");
+    for (const frame of commands.claude.launch) update(frame);
+    const row = h.doc.querySelector(".tool-item.background-command-row")!;
+    expect(row.querySelector(".background-command-elapsed")?.textContent).toBe(" · 0s");
+    expect(h.doc.querySelector(".subagent-card")).toBeNull();
+    const msg = clickStop(h);
+    expect(msg).toMatchObject({ kind: "backgroundCommand", id: "bash-call" });
+    expect(allowFromRemote(msg.type, "read-only")).toBe(false);
+    expect(allowFromRemote(msg.type, "propose")).toBe(true);
+    expect(allowFromRemote(msg.type, "full")).toBe(true);
+    expect(remoteRequiresBoundSession(msg.type)).toBe(true);
+    await sidebar.onMessage({ ...msg, stopToken: token }, "remote", "phone");
+    await sidebar.onMessage(msg, "remote", "unbound");
+    expect(traces).toHaveLength(0);
+    const pending = sidebar.onMessage(msg, "remote", "phone");
+    expect(traces[0]).toMatchObject({
+      method: "_session/async_task/stop", params: { sessionId: "first", asyncTaskId: "shell-task" },
+    });
+    reply(traces[0].id, { stopped: true });
+    await pending;
+    expect(h.doc.querySelector(".background-command-marker")?.textContent).toBe("1 running");
+    update({ ...commands.claude.end[0], state });
+    update({ ...commands.claude.end[1], state });
+    expect(row.querySelector(".background-command-state > span")?.textContent).toBe(state === "failed" ? "Failed" : "Stopped");
+    expect(row.querySelector<HTMLSpanElement>(".background-command-elapsed")?.hidden).toBe(true);
+    expect(controls(h).filter(button => !button.hidden)).toHaveLength(0);
+    await sidebar.onMessage(msg, "remote", "phone");
+    expect(traces).toHaveLength(1);
   });
 });

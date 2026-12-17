@@ -871,6 +871,8 @@ export function sessionUiSnapshot(
 ): HostMsg[] {
   const messages: HostMsg[] = [];
   messages.push(startupStatusMessage(session));
+  const background = session.client?.backgroundCommandSnapshot?.();
+  if (background?.commands.length) messages.push(background);
   messages.push(subscriptionUsageMessage(session));
   const steering = sessionSteeringStateMessage(session);
   messages.push(...museCommandSnapshot(session, steering));

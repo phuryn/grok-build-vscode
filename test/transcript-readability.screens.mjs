@@ -27,6 +27,71 @@ const command = (id, command, description) => ({
 });
 const tool = (id, kind, title, rawInput) => ({ type: "toolCall", call: { toolCallId: id, kind, title, rawInput, status: "completed" } });
 const image = (toolCallId, src) => ({ type: "media", media: "image", toolCallId, src });
+const backgroundCommand = (toolCallId, status, elapsedMs, fields = {}) => ({ toolCallId, status, elapsedMs, ...fields });
+
+async function captureBackgroundCommands(page, surface, theme, width, height) {
+  const phone = surface === "phone";
+  const post = frame => hostMsg(page, frame);
+  const snapshot = commands => post({ type: "backgroundCommands", commands });
+  const marker = page.locator(".background-command-marker");
+  await post({ type: "clearMessages" });
+  await post({ type: "sessionName", sessionId: "fixture", name: "Check the release build", repoLabel: "Example project" });
+  await post({ type: "userMessage", text: "Run the checks and keep the development server running.", chips: [] });
+  await post({ type: "agentStart" });
+  await post(command("server", "npm run dev", "Keep the development server running"));
+  const server = backgroundCommand("server", "running", 682000, { stopToken: "fixture-stop" });
+  await snapshot([server]);
+  await post({ type: "messageChunk", text: "The server is ready. I’ll check the build and tests." });
+  await post({ type: "agentEnd" });
+  await post(command("build", "npm run build", "Build the release"));
+  await post(command("tests", "npm test", "Run the smoke checks"));
+  const build = backgroundCommand("build", "running", 35000);
+  const tests = backgroundCommand("tests", "running", 12000);
+  await snapshot([tests, build, server]);
+  await post({ type: "messageChunk", text: "The checks are running in the background." });
+  await post({ type: "agentEnd" });
+  assert.equal(await marker.innerText(), "3 running");
+  assert.equal(await page.locator(".tool-group-label").innerText(), "2 commands");
+  const touchBox = await marker.boundingBox();
+  if (phone) assert.ok(touchBox.height >= 44 && touchBox.width >= 44);
+  const header = page.locator(".top-bar");
+  const headerControls = await header.locator("button:visible").all();
+  for (const w of phone ? [320, 360, 390] : [width]) {
+    await page.setViewportSize({ width: w, height });
+    const headerBox = await header.boundingBox();
+    assert.ok(headerBox);
+    for (const control of headerControls) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= w + 1, `Header control crosses ${w}px`);
+    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), w);
+  }
+  await marker.click();
+  assert.match(await page.locator(":focus").innerText(), /Run the smoke checks/);
+  await page.screenshot({ path: `${out}/background-three-${surface}-${theme}.png` });
+
+  await snapshot([
+    { ...tests, status: "failed", exitCode: 1 },
+    { ...build, status: "finished", exitCode: 0 },
+    server,
+  ]);
+  await post({ type: "agentStart" });
+  await post({ type: "messageChunk", text: "The build finished. A smoke check failed with exit code 1." });
+  await post({ type: "agentEnd" });
+  assert.equal(await marker.innerText(), "1 running");
+  assert.equal(await page.locator(".tool-group-label").innerText(), "Ran 2 commands (1 failed)");
+  const states = await page.locator(".background-command-state").allInnerTexts();
+  assert.equal(states.length, 3);
+  assert.match(states[0], /Running in background · 11m/);
+  assert.deepEqual(states.slice(1), ["Finished · exit 0", "Failed · exit 1"]);
+  const stop = page.locator(".background-command-row .delegated-stop");
+  assert.equal(await stop.count(), 1);
+  if (phone) assert.ok((await stop.boundingBox()).height >= 44);
+  await page.screenshot({ path: `${out}/background-one-${surface}-${theme}.png` });
+  await post({ type: "clearMessages" });
+  assert.equal(await marker.isHidden(), true);
+  console.log(`${out}/background-{one,three}-${surface}-${theme}.png`);
+}
 
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel });
@@ -167,6 +232,9 @@ try {
       }
       assert.deepEqual(errors, []);
       console.log(shot);
+      await page.setViewportSize({ width, height });
+      await captureBackgroundCommands(page, surface, theme, width, height);
+      assert.deepEqual(errors, []);
       await page.close();
     }
   }

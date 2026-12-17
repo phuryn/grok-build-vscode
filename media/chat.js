@@ -13440,6 +13440,7 @@
     state.activeToolGroupEl = null;
     state.replaying = false;
     state.replayDepth = 0;
+    receiveBackgroundCommands([]);
     clearHistoryWindow();
     state.exportEvents = [];
     state.exportWindowed = false;
@@ -15796,9 +15797,12 @@
   function summarizeTools(calls, failedRows) {
     const n = { explore: 0, edit: 0, delete: 0, generate: 0, web: 0, command: 0, messaging: 0 };
     const failed = {};
+    const failedIds = new Set();
+    let runningCommand = false;
     for (const row of failedRows) {
       const cat = categorize(row._call);
       failed[cat] = (failed[cat] || 0) + 1;
+      failedIds.add(row._call.toolCallId);
     }
     const failureCount = cat => failed[cat] ? " " + l10n("({0} failed)", formatCount(failed[cat])) : "";
     // Edits are counted by UNIQUE file path (grok emits one edit call per change,
@@ -15807,6 +15811,9 @@
     const editFiles = new Set();
     for (const c of calls) {
       const cat = categorize(c);
+      const backgroundStatus = backgroundCommands.get(c.toolCallId)?.status;
+      if (backgroundStatus === "running") runningCommand = true;
+      if (backgroundStatus === "failed" && !failedIds.has(c.toolCallId)) failed[cat] = (failed[cat] || 0) + 1;
       if (cat === "edit") editFiles.add(toolFilePath(c) || "__anon" + editFiles.size);
       else n[cat]++;
     }
@@ -15817,7 +15824,7 @@
     if (n.delete) parts.push(`deleted ${formatCount(n.delete)} file${n.delete === 1 ? "" : "s"}` + failureCount("delete"));
     if (n.generate) parts.push(`generated ${formatCount(n.generate)} item${n.generate === 1 ? "" : "s"}` + failureCount("generate"));
     if (n.web) parts.push("searched web" + failureCount("web"));
-    if (n.command) parts.push(`ran ${formatCount(n.command)} command${n.command === 1 ? "" : "s"}` + failureCount("command"));
+    if (n.command) parts.push(`${runningCommand ? "" : "ran "}${formatCount(n.command)} command${n.command === 1 ? "" : "s"}` + failureCount("command"));
     return parts.length ? parts.join(", ").replace(/^./, (c) => c.toUpperCase()) : "Tool calls";
   }
 
@@ -15961,8 +15968,11 @@
     }
     const failure = state.toolFailuresById.get(call.toolCallId) || toolFailureText(call);
     if (isMissingPathRead(call, failure)) return `${filePath ? prettyPath(filePath) : isDirectoryListTool(call) ? "Directory" : "File"} — doesn't exist yet`;
-    const purpose = opts?.commandPurpose && !isWebSearch(call) ? shellToolPurpose(call) : "";
-    if (purpose) return opts?.full ? purpose : middleElide(purpose, TOOL_LABEL_MAX);
+    const background = backgroundCommands.get(call.toolCallId);
+    const purpose = opts?.commandPurpose && !isWebSearch(call)
+      ? shellToolPurpose(call) || background?.purpose
+      : "";
+    if (purpose) return opts?.full || background ? purpose : middleElide(purpose, TOOL_LABEL_MAX);
     const pattern = searchPatternText(call);
     const url = r.url || r.uri;
     // Collapsed rows read as a scannable summary, not a wall of shell — the
@@ -16181,6 +16191,7 @@
       const item = el.querySelector(".tool-item");
       flat._turn = item?._turn;
       if (calls[0].toolCallId) state.toolItemsByToolCallId.set(calls[0].toolCallId, flat);
+      paintBackgroundCommand(flat, backgroundCommands.get(calls[0].toolCallId));
       const fail = calls[0].toolCallId && state.toolFailuresById.get(calls[0].toolCallId);
       if (item?.classList.contains("tool-failed")) flagToolFailure(flat);
       else if (fail) applyToolFailure(flat, fail);
@@ -16284,6 +16295,7 @@
     }
 
     paintRunningToolGroup(el);
+    paintBackgroundCommand(item, backgroundCommands.get(call.toolCallId));
     if (replaceRow) closeToolGroup(el);
     scrollToBottom();
   }
@@ -16374,6 +16386,7 @@
   // `detailShouldExpand` is group-agnostic.
   function groupShouldExpand(el) {
     if (state.toolExpandOverride !== null) return state.toolExpandOverride;
+    if (el._calls?.some(call => backgroundCommands.get(call.toolCallId)?.status === "running")) return true;
     // `.tool-label-ref` counts the same as a detail: a linked Read row carries
     // its payload in the row itself (#122), so a read-only batch is worth
     // opening even though it holds no detail box.
@@ -16391,6 +16404,130 @@
     if (!body) return;
     body.hidden = !open;
     el.classList.toggle("expanded", open);
+  }
+
+  const backgroundCommands = new Map();
+  let backgroundCommandTimer;
+  let backgroundCommandMarker;
+
+  function receiveBackgroundCommands(commands) {
+    const previous = [...backgroundCommands.keys()];
+    backgroundCommands.clear();
+    const now = performance.now();
+    for (const command of commands) backgroundCommands.set(command.toolCallId, { ...command, receivedAt: now });
+    for (const id of new Set([...previous, ...backgroundCommands.keys()])) {
+      paintBackgroundCommand(state.toolItemsByToolCallId.get(id), backgroundCommands.get(id));
+    }
+    const running = [...backgroundCommands.values()].filter(command => command.status === "running");
+    if (!running.length) {
+      clearInterval(backgroundCommandTimer);
+      backgroundCommandTimer = undefined;
+      if (backgroundCommandMarker) backgroundCommandMarker.hidden = true;
+      return;
+    }
+    const host = (IS_REMOTE && $("session-head")) || document.querySelector(".top-bar");
+    if (host) {
+      if (!backgroundCommandMarker) {
+        backgroundCommandMarker = document.createElement("button");
+        backgroundCommandMarker.type = "button";
+        backgroundCommandMarker.className = "background-command-marker";
+        backgroundCommandMarker.title = l10n("Go to newest running command");
+        backgroundCommandMarker.onclick = revealNewestBackgroundCommand;
+      }
+      if (backgroundCommandMarker.parentElement !== host) {
+        const actions = host.querySelector("#session-head-actions, #vscode-session-actions");
+        host.insertBefore(backgroundCommandMarker, actions?.parentElement === host ? actions : null);
+      }
+      backgroundCommandMarker.hidden = false;
+      backgroundCommandMarker.textContent = l10n("{0} running").replace("{0}", String(running.length));
+    }
+    backgroundCommandTimer ??= setInterval(() => {
+      for (const command of backgroundCommands.values()) {
+        if (command.status !== "running") continue;
+        const row = state.toolItemsByToolCallId.get(command.toolCallId);
+        const time = row?.querySelector(".background-command-elapsed");
+        if (time) paintBackgroundCommandTime(time, command);
+      }
+    }, 1000);
+  }
+
+  function paintBackgroundCommandTime(el, command) {
+    const elapsed = command.elapsedMs + (command.status === "running" ? performance.now() - command.receivedAt : 0);
+    el.textContent = ` · ${formatWaitElapsed(elapsed)}`;
+  }
+
+  function paintBackgroundCommand(row, command) {
+    if (!row) return;
+    let meta = row.querySelector(":scope > .background-command-meta");
+    const group = row.closest(".tool-group");
+    if ((meta || command) && group && !group.classList.contains("in-progress")) showToolGroupSummary(group);
+    if ((meta || command) && row._call) {
+      applyToolLabel(row.querySelector(".tool-item-label, .tool-label"), row._call);
+    }
+    if (!command) {
+      meta?.remove();
+      row.classList.remove("background-command-row");
+      return;
+    }
+    const isNew = !meta;
+    if (!meta) {
+      meta = document.createElement("div");
+      meta.className = "background-command-meta";
+      meta.innerHTML = '<span class="background-command-state"><span></span><span class="background-command-elapsed"></span></span>';
+      row.insertBefore(meta, row.querySelector(":scope > .tool-item-details"));
+    }
+    row.classList.add("background-command-row");
+    meta.dataset.status = command.status;
+    const label = meta.querySelector(".background-command-state > span");
+    switch (command.status) {
+      case "running": label.textContent = "Running in background"; break;
+      case "finished": label.textContent = "Finished"; break;
+      case "failed": label.textContent = "Failed"; break;
+      case "stopped": label.textContent = "Stopped"; break;
+      default: label.textContent = "Status unavailable";
+    }
+    if (Number.isInteger(command.exitCode)) label.textContent += ` · exit ${command.exitCode}`;
+    const time = meta.querySelector(".background-command-elapsed");
+    time.hidden = command.status !== "running";
+    if (!time.hidden) paintBackgroundCommandTime(time, command);
+    syncDelegatedStop(meta, "backgroundCommand", command.toolCallId, command.stopToken);
+    if (isNew && command.status === "running" && group && !group._userToggled && groupShouldExpand(group)) {
+      setGroupExpanded(group, true);
+    }
+  }
+
+  function revealNewestBackgroundCommand() {
+    const command = [...backgroundCommands.values()].find(command => command.status === "running");
+    if (!command) return;
+    const id = command.toolCallId;
+    while (!state.toolItemsByToolCallId.has(id) && state.historyPrefix.length) {
+      if (!loadEarlierHistory()) break;
+    }
+    let row = state.toolItemsByToolCallId.get(id);
+    if (!row) {
+      // The remote snapshot may have dropped the launch turn at its history limit.
+      const call = { toolCallId: id, kind: "execute", title: command.command || command.purpose || "Command",
+        rawInput: { command: command.command, description: command.purpose } };
+      row = document.createElement("div");
+      row.className = "tool-flat";
+      row.innerHTML = toolIconFor([call]);
+      applyToolLabel(workflowText(row, "tool-label", "", "span"), call);
+      state.toolItemsByToolCallId.set(id, row);
+      if (command.command) attachCommandDetails(row, command.command, id, true);
+      paintBackgroundCommand(row, command);
+      messagesEl.prepend(row);
+    }
+    const group = row.closest(".tool-group");
+    if (group) {
+      group._userToggled = true;
+      setGroupExpanded(group, true);
+    }
+    setStickToBottom(false);
+    row.tabIndex = -1;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    repinIfAtBottom();
+    updateScrollBtn();
   }
 
   function revealToolDiff(toolCallId) {
@@ -18514,9 +18651,9 @@ ${fullText}`
     if (previous?.dataset.stopToken === stopToken) return;
     previous?.remove();
     if (!stopToken) return;
-    const button = workflowText(actions, "run-progress-btn delegated-stop", "Stop", "button");
+    const button = workflowText(actions, "run-progress-btn delegated-stop", kind === "backgroundCommand" ? l10n("Stop") : "Stop", "button");
     button.type = "button";
-    button.title = `Stop ${kind}`;
+    button.title = kind === "backgroundCommand" ? l10n("Stop background command") : `Stop ${kind}`;
     button.dataset.stopToken = stopToken;
     button.onclick = () => vscode.postMessage({ type: "stopDelegatedWork", kind, id, stopToken });
     actions.prepend(button);
@@ -25427,6 +25564,7 @@ ${fullText}`
         // more detail and with the phase attached. Answering both would abandon
         // the in-flight reads twice for one reconnection.
         if (hostWait.snapshot()) break;
+        receiveBackgroundCommands([]);
         syncRecentRailSearch(true);
         if (recentRailSearch) renderRail();
         forgetCloudHostUpdate();
@@ -25439,6 +25577,10 @@ ${fullText}`
         // free to receive, so the strip can say what is happening without a
         // `git status` riding on every flap of a phone's radio.
         if (!msg.link) break;
+        if (!msg.link.reachable) {
+          receiveBackgroundCommands([...backgroundCommands.values()].map(command => command.status === "running"
+            ? { ...command, status: "unavailable", stopToken: undefined } : command));
+        }
         if (state.hostCaps?.queueSubmit && state.sendQueue.length) renderQueuedBlocks();
         const searchConnection = msg.link.reachable && msg.link.restored ? msg.link.connection : null;
         if (recentRailSearchConnection !== searchConnection) {
@@ -27538,6 +27680,9 @@ ${fullText}`
         if (!gearPopover.hidden) renderGearMain();
         syncModelChip();
         if (chatSetupOffer || projectImportOffer) renderWelcomeTip();
+        break;
+      case "backgroundCommands":
+        if (Array.isArray(msg.commands)) receiveBackgroundCommands(msg.commands);
         break;
       case "summarizing": {
         clearWelcome();

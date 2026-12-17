@@ -8,6 +8,7 @@ import { Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import type { HostMsg } from "../src/protocol";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
+import background from "./fixtures/background-commands.json";
 
 const windows: Harness["window"][] = [];
 const dirs: string[] = [];
@@ -45,7 +46,7 @@ const order = (h: Harness) => [...h.doc.querySelectorAll(".msg.user .body, .work
 
 // Keep the real ACP dispatcher, sidebar listeners, emit/buffer, replay boundary
 // and renderer. Only process startup and unrelated host services are stubbed.
-async function coldReplay(h: Harness, history: (client: AcpClient) => void) {
+async function coldReplay(h: Harness, history: (client: AcpClient) => void, provider: "grok" | "claude" = "grok") {
   const cwd = mkdtempSync(join(tmpdir(), "workflow-replay-"));
   dirs.push(cwd);
   vi.stubEnv("GROK_HOME", cwd);
@@ -65,14 +66,14 @@ async function coldReplay(h: Harness, history: (client: AcpClient) => void) {
   vi.spyOn(AcpClient.prototype, "setMode").mockResolvedValue();
   const sidebar = Object.create(GrokSidebar.prototype) as any;
   const session = new Session();
-  session.provider = "grok";
+  session.provider = provider;
   session.cwd = cwd;
   Object.assign(sidebar, {
     focused: session, pool: new Set<Session>(), remoteClients: new RemoteClientState<Session>(cwd),
     providerNeedsLogin: {}, providerCliVersions: {}, sessionCache: new Map(),
     // Starting the adapter runs the vendor binary, so the saved consent has to
     // agree with connectedProviders below (#171).
-    providerConnectionState: { grok: true },
+    providerConnectionState: { [provider]: true },
     turnOrderTimers: new Set(), pendingConfirms: new Map(),
     fullImagePaths: new Map(), pendingAttach: new Set(),
     state: { get: (_key: string, fallback: unknown) => fallback, update: vi.fn(async () => {}) },
@@ -81,7 +82,7 @@ async function coldReplay(h: Harness, history: (client: AcpClient) => void) {
       fs: { readFile: vi.fn(async () => Buffer.from("")), writeFile: vi.fn(), createDirectory: vi.fn() } },
     context: { globalStorageUri: { fsPath: cwd }, subscriptions: [] },
     terminalManager: { disposeAll: vi.fn(), releaseOwnedBy: vi.fn(), ownedBy: () => ({ create: vi.fn() }) },
-    connectedProviders: () => ["grok"], workspaceRoot: () => cwd, sessionCwd: () => cwd,
+    connectedProviders: () => [provider], workspaceRoot: () => cwd, sessionCwd: () => cwd,
     locateProvider: () => "unused-fake-cli", providerDefaultForProject: () => "",
     configForcesAutoApprove: () => false, confirmRepoForcedAutoApprove: async () => true,
     modelsForSession: () => [], buildEnv: () => ({}),
@@ -95,12 +96,103 @@ async function coldReplay(h: Harness, history: (client: AcpClient) => void) {
     "restorePersistedDraft", "sendRemoteSession", "sendRemoteClient", "sendRemoteHistorySnapshot",
     "mirrorToProjectsRail", "maybeUpdateCliOnUpgrade", "maybePinBrokenCli", "applyPlanModeCompatibility",
     "bindSubscriptionUsage", "refreshSubscriptionUsage"]) sidebar[method] = vi.fn();
+  for (const method of ["noteSessionActivity", "markRead", "showDeskTurnAlert"]) sidebar[method] = vi.fn();
   const client: AcpClient = await sidebar.startSession("01a0c8e9-649c-7130-9515-915e62291d30", session);
   expect(client, JSON.stringify(sidebar.host.appendLine.mock.calls)).toBeDefined();
   expect(session.replaying).toBe(false);
   expect(sidebar.host.appendLine.mock.calls.flat().join("\n")).not.toContain("handler error");
   return { sidebar, session, client };
 }
+
+describe("background command replies", () => {
+  it.each(["claude", "grok"] as const)("streams the %s follow-up to desk and a phone opened during the command", async provider => {
+    const desk = view(80);
+    const phone = bootWebview({ remote: true });
+    windows.push(phone.window);
+    const { sidebar, session, client } = await coldReplay(desk, () => {}, provider);
+    const sends: HostMsg[] = [];
+    delete sidebar.sendRemoteSession;
+    sidebar.authorizedSessionCwds = () => [session.cwd];
+    sidebar.sendRemoteClient.mockImplementation((_id: string, message: HostMsg) => {
+      sends.push(message);
+      dispatch(phone.window, structuredClone(message));
+    });
+    sidebar.displayMode = () => "agent";
+    sidebar.refreshWorkflowCompletions = vi.fn();
+    const emit = (message: HostMsg) => sidebar.emit(session, message);
+    const update = (frame: object) => wire(client, "session/update", frame);
+    const notify = (frame: object) => wire(client, "_x.ai/session_notification", frame);
+    const frames = background[provider];
+    const marker = (h: Harness) => h.doc.querySelector<HTMLButtonElement>(".background-command-marker");
+    const row = (h: Harness) => h.doc.querySelector(".background-command-row")!;
+    const turnStop = (h: Harness) => h.doc.getElementById("send-btn")!.title;
+    emit({ type: "userMessage", text: "Start the smoke checks.", chips: [] });
+    emit({ type: "agentStart" });
+    for (const frame of frames.launch) update(frame);
+    if (provider === "grok") notify(background.grok.snapshot);
+    emit({ type: "messageChunk", text: "The checks are running." });
+    emit({ type: "agentEnd" });
+    expect(marker(desk)?.textContent).toBe("1 running");
+    expect(turnStop(desk)).not.toContain("Stop");
+
+    sidebar.remoteClients.ready("phone");
+    sidebar.focusRemoteSession("phone", session, false);
+    expect(sends.find(msg => msg.type === "backgroundCommands")).toMatchObject({
+      commands: [{ status: "running", elapsedMs: expect.any(Number) }],
+    });
+    expect(marker(phone)?.textContent).toBe("1 running");
+    expect(marker(phone)?.closest("#session-head")).toBeTruthy();
+    const reloaded = view(80);
+    replayBuffer(reloaded, session);
+    for (const message of sidebar.uiSnapshot(session)) dispatch(reloaded.window, structuredClone(message));
+    expect(marker(reloaded)?.textContent).toBe("1 running");
+    for (const h of [desk, phone, reloaded]) {
+      expect(row(h).querySelector(".tool-label, .tool-item-label")?.textContent).toBe("Run the smoke checks");
+      expect(row(h).querySelector(".delegated-stop") !== null).toBe(provider === "claude");
+      marker(h)?.click();
+      expect(h.doc.activeElement).toBe(row(h));
+    }
+
+    sends.length = 0;
+    if (provider === "claude") background.claude.end.forEach(update);
+    else {
+      notify(background.grok.end);
+      notify(background.grok.end);
+    }
+    expect(sends.filter(msg => msg.type === "backgroundCommands")).toHaveLength(1);
+    expect(session.turnToken).toBeUndefined();
+    for (const h of [desk, phone]) {
+      expect(marker(h)?.hidden).toBe(true);
+      expect(row(h).querySelector(".background-command-state > span")?.textContent)
+        .toBe(provider === "claude" ? "Finished" : "Finished · exit 0");
+    }
+
+    if (provider === "claude") {
+      update(background.claude.reply[0]); // usage before the first visible output
+      expect(session.turnToken).toBeUndefined();
+      update(background.claude.reply[1]);
+    } else update(background.grok.reply[0]);
+    expect(session.turnToken).toBeDefined();
+    expect(session.status).toBe("working");
+    for (const h of [desk, phone]) expect(turnStop(h)).toContain("Stop");
+    frames.reply.slice(provider === "claude" ? 2 : 1).forEach(update);
+    if (provider === "grok") notify(background.grok.turnEnd);
+    expect(session.turnToken).toBeUndefined();
+    expect(session.status).toBe("done");
+    expect(sends.filter(msg => msg.type === "agentStart" || msg.type === "agentEnd").map(msg => msg.type))
+      .toEqual(["agentStart", "agentEnd"]);
+    for (const h of [desk, phone]) {
+      const reply = [...h.doc.querySelectorAll(".msg.agent")].find(el => el.textContent?.includes("The smoke checks passed."));
+      expect(reply).toBeDefined();
+      expect(row(h).compareDocumentPosition(reply!) & 4).toBe(4);
+      expect(h.doc.querySelectorAll(".msg.user")).toHaveLength(1);
+      expect(turnStop(h)).not.toContain("Stop");
+      expect(h.doc.querySelectorAll(".background-command-row")).toHaveLength(1);
+    }
+    expect(session.buffer.some(msg => msg.type === "backgroundCommands")).toBe(false);
+    expect(sidebar.host.appendLine.mock.calls.flat().join("\n")).not.toContain("handler error");
+  });
+});
 
 function replayBuffer(h: Harness, session: Session) {
   dispatch(h.window, { type: "historyReplay", active: true });

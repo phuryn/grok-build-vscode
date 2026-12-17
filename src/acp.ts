@@ -2,6 +2,7 @@ import { contextWindowSizes, type ContextWindowSelection } from "./context-selec
 import type { RunAutoCompact } from "./auto-compact";
 import { advertisedFork, supportsSessionDeletion, type SessionGoal } from "./acp-backend";
 import type { ChildHistoryReplay, DelegatedWorkKind } from "./acp-backend";
+import { BackgroundCommands } from "./background-commands";
 import type { WebviewMsg } from "./protocol";
 import { GrokHookCalls } from "./grok-hooks";
 import { appendPastedTextContext } from "./prompt-builder";
@@ -364,6 +365,20 @@ export function acpClientCapabilities(
 
 export class AcpClient extends EventEmitter {
   private proc?: ChildProcessWithoutNullStreams;
+  private processExited = false;
+  private openingSession = false;
+  private readonly backgroundCommands = new BackgroundCommands(() => {
+    this.emit("backgroundCommands", this.backgroundCommands.snapshot());
+  });
+  private prompting = false;
+
+  backgroundCommandSnapshot() { return this.backgroundCommands.snapshot(); }
+
+  hasRunningBackgroundCommand(): boolean { return this.backgroundCommands.hasRunningCommand(); }
+
+  disconnectBackgroundCommands(): void {
+    this.backgroundCommands.disconnect();
+  }
   private rl?: Interface;
   private nextId = 1;
   private pending = new Map<number, Pending>();
@@ -620,12 +635,16 @@ export class AcpClient extends EventEmitter {
       // Drop the process handle so later writes are skipped rather than hitting
       // a destroyed pipe (`this.proc?` alone stays truthy after exit).
       this.proc = undefined;
+      this.processExited = true;
+      this.disconnectBackgroundCommands();
     });
     // Wait for `close`, not merely `exit`, before rejecting pending requests and
     // notifying the host. Node may emit `exit` while stdout is still draining;
     // a final successful interject response must be parsed before exit recovery
     // decides whether its user text still needs to be reclaimed.
     this.proc.on("close", (code) => {
+      this.processExited = true;
+      this.disconnectBackgroundCommands();
       this.opts.signal?.removeEventListener("abort", this.onAbort);
       this.disposeMcpFiles();
       for (const [id, p] of this.pending) {
@@ -700,12 +719,19 @@ export class AcpClient extends EventEmitter {
   async newSession(modelId?: string): Promise<{ sessionId: string }> {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
+    this.backgroundCommands.reset();
     this.currentGoal = undefined;
-    const raw = await this.requestSessionWithMcp("session/new", {
-      cwd: this.opts.cwd,
-      ...this.backend.sessionParams?.(this.opts.cwd),
-      ...this.handoffSessionParams(),
-    });
+    this.openingSession = true;
+    let raw: any;
+    try {
+      raw = await this.requestSessionWithMcp("session/new", {
+        cwd: this.opts.cwd,
+        ...this.backend.sessionParams?.(this.opts.cwd),
+        ...this.handoffSessionParams(),
+      });
+    } finally {
+      this.openingSession = false;
+    }
     const res = this.backend.normalizeSessionResponse(raw);
     this.sessionId = res.sessionId;
     if (this.backend.backgroundCommands) void this.refreshCommands();
@@ -789,6 +815,7 @@ export class AcpClient extends EventEmitter {
   async loadSession(sessionId: string, modelId?: string, resumeOnly = false): Promise<{ sessionId: string }> {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
+    this.backgroundCommands.reset();
     // Replay precedes the response and may use a different parent wire ID.
     // Only an explicit spawn identifies a child until the load completes.
     this.loadingChildSessionIds = new Set();
@@ -1097,6 +1124,7 @@ export class AcpClient extends EventEmitter {
     if (manualCompact) this.manualCompactPrompt = true;
     if (this.ownsSteeringQueue) this.replaceablePrompt = turn;
     this.lastPromptShowedOutput = false;
+    this.prompting = true;
     try {
       const reply = this.request("session/prompt", {
         sessionId: this.sessionId,
@@ -1120,6 +1148,7 @@ export class AcpClient extends EventEmitter {
       this.endTurn("failed");
       throw error;
     } finally {
+      this.prompting = false;
       if (manualCompact) this.manualCompactPrompt = false;
       if (this.replaceablePrompt === turn) {
         this.replaceablePrompt = undefined;
@@ -1968,6 +1997,17 @@ export class AcpClient extends EventEmitter {
     if (this.provider === "grok" && typeof updateGeneration === "number" && updateGeneration !== this.contextGeneration) return;
     const foreignSessionId = isForeignSessionUpdate(sessionId, delegationSession) ? sessionId : undefined;
     const normalized = this.backend.normalizeUpdate(u, meta, foreignSessionId);
+    const liveBackground = !normalized.childSessionId && this.ownsBackgroundUpdate(sessionId)
+      && !meta?.isReplay && !u?._meta?.isReplay;
+    if (liveBackground) {
+      if (this.provider === "claude") {
+        this.backgroundCommands.acceptClaude(u, (id, running) =>
+          this.delegatedStopToken("backgroundCommand", id, running, !running));
+      }
+      const kind = normalized.update?.sessionUpdate;
+      if (!this.prompting && (kind === "agent_message_chunk" || kind === "agent_thought_chunk" || kind === "tool_call")
+          && this.backgroundCommands.beginFollowUp()) this.emit("backgroundFollowUpStarted");
+    }
     const compact = normalized.autoCompaction;
     if (this.autoCompact && compact && !foreign && !this.loadingSessionId && !this.manualCompactPrompt
         && (!compact.id || !this.reportedCompactions.has(compact.id))) {
@@ -2037,6 +2077,13 @@ export class AcpClient extends EventEmitter {
       }
     }
     this.routeUpdate(u, meta, foreign ? sessionId : normalized.childSessionId);
+    if (liveBackground && this.provider === "grok" && u?.sessionUpdate === "tool_call_update") {
+      this.backgroundCommands.acceptGrokReceipt(u);
+    }
+    if (liveBackground && this.provider === "claude" && u?.sessionUpdate === "usage_update"
+        && u._meta?.["_claude/origin"]?.kind === "task-notification" && this.backgroundCommands.endFollowUp()) {
+      this.emit("backgroundFollowUpEnded", false);
+    }
     if (this.childHistoryReplay && !foreign && normalized.childSessionId === undefined && typeof u?.child_session_id === "string") {
       for (const child of this.childHistoryReplay(u.child_session_id)) this.handleSessionUpdate(child, undefined, sessionId);
     }
@@ -2044,10 +2091,12 @@ export class AcpClient extends EventEmitter {
 
   async stopDelegatedWork({ kind, id, stopToken }: Extract<WebviewMsg, { type: "stopDelegatedWork" }>): Promise<void> {
     if (!this.sessionId || this.loadingSessionId || typeof id !== "string"
-        || (kind !== "workflow" && kind !== "subagent")) return;
+        || (kind !== "workflow" && kind !== "subagent" && kind !== "backgroundCommand")) return;
     const target = this.delegatedStops.get(`${kind}:${id}`);
     if (!target || target.token !== stopToken || target.submitted) return;
-    const call = this.backend.stopDelegatedWork?.(this.sessionId, kind, id);
+    const taskId = kind === "backgroundCommand" ? this.backgroundCommands.taskToStop(id) : id;
+    if (!taskId) return;
+    const call = this.backend.stopDelegatedWork?.(this.sessionId, kind, taskId);
     if (!call) return;
     target.submitted = true;
     try {
@@ -2059,15 +2108,26 @@ export class AcpClient extends EventEmitter {
   }
 
   private tagDelegatedStop(kind: DelegatedWorkKind, id: unknown, update: any, ended: boolean): void {
+    const token = this.delegatedStopToken(kind, id, update.stopAvailable, ended);
+    if (token) update.stopToken = token;
+  }
+
+  private delegatedStopToken(kind: DelegatedWorkKind, id: unknown, available: unknown, ended: boolean): string | undefined {
     if (typeof id !== "string" || !id || id.length > 512) return;
     const key = `${kind}:${id}`;
-    if (ended || update.stopAvailable === false) {
+    if (ended || available === false) {
       this.delegatedStops.delete(key);
-    } else if (update.stopAvailable === true) {
+    } else if (available === true) {
       let target = this.delegatedStops.get(key);
       if (!target) this.delegatedStops.set(key, target = { token: randomUUID(), submitted: false });
-      update.stopToken = target.token;
+      return target.token;
     }
+  }
+
+  private ownsBackgroundUpdate(sessionId: unknown): boolean {
+    return (this.provider === "claude" || this.provider === "grok")
+      && !!this.sessionId && sessionId === this.sessionId
+      && !this.loadingSessionId && !this.openingSession && !this.processExited;
   }
 
   /** What a backend still holds open when a turn or a replay ends. */
@@ -2372,6 +2432,17 @@ export class AcpClient extends EventEmitter {
         // `currentReasoningEffort` in sync with reality so a later model switch
         // carries the real value, not an optimistic one.
         const upd = params?.update as { sessionUpdate?: unknown; reasoning_effort?: unknown; model_id?: unknown } | undefined;
+        if (this.provider === "grok" && this.ownsBackgroundUpdate(params?.sessionId ?? this.sessionId)
+            && !params?._meta?.isReplay && !params?.update?._meta?.isReplay) {
+          if (upd?.sessionUpdate === "background_tasks") this.backgroundCommands.acceptGrokSnapshot(params.update.tasks);
+          if (upd?.sessionUpdate === "turn_completed" && typeof params.update.prompt_id === "string") {
+            const taskId = /^task-completed-(.+)$/.exec(params.update.prompt_id)?.[1];
+            if (taskId && this.backgroundCommands.endFollowUp(taskId)) {
+              this.endTurn(params.update.stop_reason === "cancelled" ? "cancelled" : "completed");
+              this.emit("backgroundFollowUpEnded", params.update.stop_reason === "cancelled");
+            }
+          }
+        }
         if (upd?.sessionUpdate === "model_changed") {
           this.currentReasoningEffort =
             typeof upd.reasoning_effort === "string" && upd.reasoning_effort ? upd.reasoning_effort : undefined;

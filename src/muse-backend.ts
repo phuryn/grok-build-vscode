@@ -60,6 +60,7 @@ export class MuseBackend implements AcpBackend<"muse"> {
   normalizeSessionResponse(response: any) { return { ...response, models: response.models ?? response._meta?.models }; }
   normalizePromptResult(result: any) { return result; }
   stopDelegatedWork(sessionId: string, kind: DelegatedWorkKind, id: string) {
+    if (kind === "backgroundCommand") return;
     return { method: "_muse/stop_delegated_work", params: { sessionId, kind, id } };
   }
   normalizeUpdate(update: any, meta: any) {
