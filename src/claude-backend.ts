@@ -791,17 +791,24 @@ export class ClaudeBackend implements AcpBackend {
     return { supported, acceptsContent: supported };
   }
 
+  // With no prompt running, as during Claude's own reply after a background
+  // task, the adapter would otherwise start a turn the host never began: no
+  // Stop, no busy state. `promptRequired` hands the text back to the queue.
   interject(sessionId: string, text: string, content?: readonly PromptContentBlock[]) {
     return {
       method: "_session/steering",
-      params: { sessionId, prompt: content?.length ? [...content] : [{ type: "text", text }] },
+      params: {
+        sessionId, prompt: content?.length ? [...content] : [{ type: "text", text }],
+        _meta: { steering: { idleBehavior: "promptRequired" } },
+      },
     };
   }
 
-  // The adapter answers `injected` or `startedNewTurn`, and throws when it
-  // cannot deliver. `failed` is kept as a non-delivery in case it ever says so.
+  // The adapter answers `injected`, or `promptRequired` when no prompt is
+  // running, and throws when it cannot deliver. `failed` is kept as a
+  // non-delivery in case it ever says so.
   steerDelivered(result: any): boolean {
-    return result?.outcome !== "failed";
+    return result?.outcome !== "failed" && result?.outcome !== "promptRequired";
   }
 
   configState(response: any, fallback: BackendConfigState): BackendConfigState {

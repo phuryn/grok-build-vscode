@@ -97,7 +97,9 @@ export class BackgroundCommands {
     if (task.toolCallId && toolCallId !== task.toolCallId) return;
     const status = update.sessionUpdate === "async_task_state_update" && update.state !== undefined
       ? statusOf(update.state) : task.status;
-    if (isTerminal(task.status) && status !== task.status) return;
+    // The adapter can correct a stopped edge it derived from a live-task level
+    // with the task's own terminal event.
+    if (isTerminal(task.status) && status !== task.status && task.status !== "stopped") return;
     const token = toolCallId && task.canStop ? stopToken(toolCallId, status === "running") : undefined;
     if (this.set(id, { ...task, toolCallId, status, stopToken: token })) this.changed();
   }

@@ -152,3 +152,18 @@ describe("background command chrome", () => {
     expect(h.doc.querySelector(".background-command-row")).toBeNull();
   });
 });
+
+it("lets Claude's terminal event correct a stopped edge taken from a live-task level", () => {
+  const registry = new BackgroundCommands(vi.fn());
+  const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
+  for (const frame of fixture.claude.launch.slice(1)) registry.acceptClaude(frame, token);
+  // The adapter closes a task missing from a level as stopped, then corrects it.
+  registry.acceptClaude({ sessionUpdate: "async_task_state_update", asyncTaskId: "shell-task", state: "stopped" }, token);
+  expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "bash-call", status: "stopped" }]);
+  registry.acceptClaude(fixture.claude.end[0], token);
+  expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "bash-call", status: "finished" }]);
+  // A finished task stays finished.
+  registry.acceptClaude({ sessionUpdate: "async_task_state_update", asyncTaskId: "shell-task", state: "failed" }, token);
+  expect(registry.snapshot().commands).toMatchObject([{ status: "finished" }]);
+  expect(registry.beginFollowUp()).toBe(true);
+});

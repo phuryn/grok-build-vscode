@@ -48,12 +48,16 @@ describe("backend steering", () => {
     expect(backend.interject("s", "hello", []).params.prompt).toEqual([{ type: "text", text: "hello" }]);
   });
 
-  it("uses the same ACP prompt array for Claude", () => {
+  it("uses the same ACP prompt array for Claude, and asks it to refuse when no prompt is running", () => {
     const backend = new ClaudeBackend();
     expect(backend.interject("s", "look", content)).toEqual({
-      method: "_session/steering", params: { sessionId: "s", prompt: content },
+      method: "_session/steering",
+      params: { sessionId: "s", prompt: content, _meta: { steering: { idleBehavior: "promptRequired" } } },
     });
     expect(backend.interject("s", "hello").params.prompt).toEqual([{ type: "text", text: "hello" }]);
+    // During Claude's own reply after a background task there is no prompt to
+    // steer into: the text goes back to the queue instead of an untracked turn.
+    expect(backend.steerDelivered({ outcome: "promptRequired", reason: "noRunningTurn" })).toBe(false);
   });
 
   it.each([undefined, {}, { _meta: {} }, { _meta: { steering: {} } },
@@ -78,7 +82,7 @@ describe("backend steering", () => {
     expect(backends[2].steeringCapabilities(advertised, {})).toEqual({ supported: true, acceptsContent: true });
   });
 
-  it.each([new CodexBackend(), new ClaudeBackend()])("treats only a failed outcome as not delivered (%s)", (backend) => {
+  it.each([new CodexBackend(), new ClaudeBackend()])("treats a failed outcome as not delivered (%s)", (backend) => {
     expect(backend.steerDelivered({ outcome: "injected" })).toBe(true);
     expect(backend.steerDelivered({ outcome: "startedNewTurn" })).toBe(true);
     expect(backend.steerDelivered({ outcome: "failed" })).toBe(false);

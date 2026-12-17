@@ -14962,6 +14962,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       session.adapterTurnCallUsed = [];
       followUpTurn = beginTurn(session);
       this.emit(session, { type: "agentStart" });
+      // Its edits get the same Changes summary as a prompted turn's.
+      this.startTurnDiffBaseline(session, followUpTurn);
       this.setStatus(session, "working");
     });
     client.on("backgroundFollowUpEnded", (stopped: boolean) => {

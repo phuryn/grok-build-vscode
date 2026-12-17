@@ -119,6 +119,8 @@ describe("background command replies", () => {
     });
     sidebar.displayMode = () => "agent";
     sidebar.refreshWorkflowCompletions = vi.fn();
+    // Git capture has its own tests; here only whether the reply takes a baseline.
+    sidebar.startTurnDiffBaseline = vi.fn();
     const emit = (message: HostMsg) => sidebar.emit(session, message);
     const update = (frame: object) => wire(client, "session/update", frame);
     const notify = (frame: object) => wire(client, "_x.ai/session_notification", frame);
@@ -174,6 +176,9 @@ describe("background command replies", () => {
     } else update(background.grok.reply[0]);
     expect(session.turnToken).toBeDefined();
     expect(session.status).toBe("working");
+    // The reply's edits get the same Changes summary as a prompted turn's.
+    expect(sidebar.startTurnDiffBaseline).toHaveBeenCalledTimes(1);
+    expect(sidebar.startTurnDiffBaseline).toHaveBeenCalledWith(session, session.turnToken);
     for (const h of [desk, phone]) expect(turnStop(h)).toContain("Stop");
     frames.reply.slice(provider === "claude" ? 2 : 1).forEach(update);
     if (provider === "grok") notify(background.grok.turnEnd);
