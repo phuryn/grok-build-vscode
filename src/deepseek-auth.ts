@@ -9,8 +9,14 @@ export function deepseekKey(env: NodeJS.ProcessEnv, saved?: string): { key?: str
 }
 export function isDeepSeekCredentialError(error: unknown): boolean {
   const e = error as { message?: string; data?: unknown } | undefined;
-  const message = `${e?.message ?? String(error)} ${typeof e?.data === "string" ? e.data : JSON.stringify(e?.data) ?? ""}`;
-  return /\b401\b|MISSING_CREDENTIAL|invalid.api.key|authentication.fail|incorrect.api.key/i.test(message);
+  const detail = e?.data as { status?: number; code?: string; message?: string } | undefined;
+  if (detail?.status === 401 || detail?.code === "MISSING_CREDENTIAL" || detail?.code === "INVALID_CREDENTIAL") return true;
+  // dsh puts the provider's error message in ACP data. A number in a stack
+  // location or request ID does not carry HTTP status.
+  const message = `${e?.message ?? String(error)} ${typeof e?.data === "string" ? e.data : detail?.message ?? ""}`;
+  return /\b(?:MISSING_CREDENTIAL|INVALID_CREDENTIAL|authentication_error)\b/i.test(message)
+    || /\b(?:(?:invalid|incorrect) API key|authentication (?:failed|failure)|llm-deepseek: no API key for provider route)\b/i.test(message)
+    || /\b(?:HTTP (?:status )?401\b|401 Unauthorized\b|DeepSeek Messages request failed \(401\))/i.test(message);
 }
 export const DEEPSEEK_KEY_REJECTED = "DeepSeek rejected its API key. Update DEEPSEEK_API_KEY on the desk host or the saved DeepSeek key in Settings. Environment takes precedence. Your message was not resent.";
 export function deepseekPromptErrorText(error: unknown): string {

@@ -63,8 +63,11 @@ The private runtime is official Node 22.23.4. Installation downloads its archive
 and `SHASUMS256.txt` from nodejs.org, checks SHA-256 before extraction, then runs
 that Node's own npm with `ci` against the checked-in lockfile. Native install
 scripts run under that Node, not Electron. The global Node installation stays
-unchanged. Antigravity's installer panel/progress frames are shared. DeepSeek
-uses the tool rows' blinking dots; percentages appear only during download.
+unchanged. The verified tree stays in staging until an atomic rename publishes
+the pin. Windows waits briefly and retries the rename if file access blocks it.
+Cancel stops that wait and the installer cleans up staging. Antigravity's
+installer panel and progress frames are shared. DeepSeek uses the tool rows'
+blinking dots. Percentages appear only during download.
 
 `grok.deepseekPath` optionally names an installation directory containing
 `node/` (the extracted official distribution) and `runtime/` (package.json,
@@ -140,9 +143,11 @@ Windows 11 (not run by this implementation agent):
 - usage_update reports size 1000000. A live session was absent from list;
   an earlier closed, empty session was present.
 
-`research/deepseek-acp-probe.cjs` is manual and requires `--run`. Build first,
-then pass the runtime directory and an empty scratch directory with
-`DEEPSEEK_API_KEY` in the environment. It covers:
+`research/deepseek-acp-probe.cjs` is manual. Build first, then pass the runtime
+directory and an empty scratch directory with `DEEPSEEK_API_KEY` in the
+environment. `--check-credentials` compares the first prompt with and without
+the key in separate dsh homes. It reports the launch key count, ACP stage and
+error classification. `--run` covers:
 Default file-write permission (reports UNOBSERVED if none), Stop during an
 actual long shell command then a successful shell prompt in both modes,
 switching to another advertised opaque model value, close and resume in a

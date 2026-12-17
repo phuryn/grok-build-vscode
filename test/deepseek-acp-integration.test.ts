@@ -120,6 +120,24 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
     expect(client.isCredentialError(error)).toBe(true);
     expect(error.message).toContain("Internal error");
   });
+  it("reports a prompt failure with 401 in a stack location without requesting a new key", async () => {
+    const client = make("default", "fake-key");
+    const credentialError = vi.fn();
+    client.on("credentialError", credentialError);
+    await client.start();
+    await client.newSession();
+    await expect(client.prompt("failed prompt")).rejects.toMatchObject({ message: "Internal error", data: expect.stringContaining("model.js:401:12") });
+    expect(credentialError).not.toHaveBeenCalled();
+  });
+  it("requests a key when dsh reports a missing provider credential as text", async () => {
+    const client = make();
+    const credentialError = vi.fn();
+    client.on("credentialError", credentialError);
+    await client.start();
+    await client.newSession();
+    await expect(client.prompt("require key")).rejects.toMatchObject({ message: "Internal error", data: expect.stringContaining("no API key for provider route") });
+    expect(credentialError).toHaveBeenCalledOnce();
+  });
   it.each(["default", "minimal"] as const)("offers only supported instruction shortcuts, without claiming native compaction in %s", async harness => {
     const client = make(harness);
     await client.start(); await client.newSession();
