@@ -98,7 +98,7 @@ describe("buffered workflow repairs", () => {
     sidebar.refreshWorkflowCompletions(session);
     expect({ snapshot, buffer: session.buffer, reads: sidebar.workflowCompletion.mock.calls,
       deliveries: sidebar.sendRemoteSession.mock.calls }).toEqual({
-      snapshot: [{ type: "historyReplay", active: true }, { type: "historyBatch",
+      snapshot: [{ type: "historyReplay", active: true }, { type: "historyBatch", droppedUserBubbles: 1,
         messages: Array.from({ length: 10 }, (_, i) => ({ type: "userMessage", text: `turn ${i + 1}` })) },
       { type: "historyReplay", active: false }], buffer: [], reads: [], deliveries: [],
     });
