@@ -22908,6 +22908,9 @@ ${fullText}`
     const where = desktopWorktreeOptions();
     const startsWorktree = where?.canChoose && where.where === "worktree" && isCodingPurpose();
     if (IS_REMOTE && startsWorktree && !hostWait.available()) {
+      // The text stays in the composer while the machine wakes; a new chat is
+      // bound to whatever the host offers when it returns, so mark it to stay.
+      if (!rememberedRemoteSession) handedBackFrom = composerSessionId;
       vscode.postMessage({ type: "listSessions" });
       return;
     }
