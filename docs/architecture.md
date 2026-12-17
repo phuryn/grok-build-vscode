@@ -662,9 +662,12 @@ window) loads it from its provider's history into a fresh pool member instead
 ### Background commands
 
 `AcpClient` owns the live registry in `BackgroundCommands`. Claude Code links
-its `async_task_*` events for shell tasks to the Bash or PowerShell call; only a
-call whose input set `run_in_background` counts, because the adapter also reads a
-launch out of any command output that quotes Claude Code's receipt line. Grok links its terminal
+its `async_task_*` events for shell tasks to the Bash or PowerShell call and keeps
+that first link. The adapter also reads a launch out of any command output that
+quotes Claude Code's receipt line, so a task whose call's structured result
+(`_meta.claudeCode.toolResponse.backgroundTaskId`) names no such task is dropped;
+a command asked to run in the background, or moved there at its timeout, names
+its task. Grok links its terminal
 launch receipt to the task ID in its full `background_tasks` snapshots. The task
 outcome is independent of the tool call's launch result. If the process exits
 or Grok stops reporting a running task in the snapshot, its live row shows

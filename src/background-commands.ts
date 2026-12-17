@@ -40,7 +40,8 @@ function statusOf(value: unknown): Status {
 export class BackgroundCommands {
   private readonly tasks = new Map<string, Task>();
   private readonly awaitingReply = new Set<string>();
-  private readonly backgroundLaunches = new Set<string>();
+  /** The task each recent Claude call's structured result says it started, or null. */
+  private readonly startedByCall = new Map<string, string | null>();
   private followingUp = false;
 
   constructor(private readonly changed: () => void) {}
@@ -49,7 +50,7 @@ export class BackgroundCommands {
     const hadRows = [...this.tasks.values()].some(task => task.toolCallId);
     this.tasks.clear();
     this.awaitingReply.clear();
-    this.backgroundLaunches.clear();
+    this.startedByCall.clear();
     this.followingUp = false;
     if (hadRows) this.changed();
   }
@@ -88,10 +89,20 @@ export class BackgroundCommands {
   }
 
   acceptClaude(update: any, stopToken: (id: string, running: boolean) => string | undefined): void {
-    // Claude streams a call's input before the task events that link to it.
-    if ((update?.sessionUpdate === "tool_call" || update?.sessionUpdate === "tool_call_update")
-        && typeof update.toolCallId === "string" && update.rawInput?.run_in_background === true) {
-      this.backgroundLaunches.add(update.toolCallId);
+    // The adapter also reads a launch out of any output that quotes Claude
+    // Code's receipt line. A call's structured result names the task it really
+    // started, asked for or moved to the background at its timeout; it can
+    // arrive before or after the adapter links a task to that call.
+    const response = update?.sessionUpdate === "tool_call_update" ? update._meta?.claudeCode?.toolResponse : undefined;
+    if (response && typeof response === "object" && typeof update.toolCallId === "string" && update.toolCallId) {
+      const started = typeof response.backgroundTaskId === "string" && response.backgroundTaskId
+        ? response.backgroundTaskId : null;
+      this.startedByCall.delete(update.toolCallId);
+      this.startedByCall.set(update.toolCallId, started);
+      if (this.startedByCall.size > 32) this.startedByCall.delete(this.startedByCall.keys().next().value!);
+      for (const [id, task] of this.tasks) {
+        if (task.toolCallId === update.toolCallId && id !== started) this.drop(id, task, stopToken);
+      }
       return;
     }
     if (update?.sessionUpdate !== "async_task_spawned" && update?.sessionUpdate !== "async_task_progress"
@@ -105,12 +116,12 @@ export class BackgroundCommands {
       status: "running", startedAt: performance.now(), canStop: update.canStop === true,
       purpose: typeof update.description === "string" ? update.description : undefined,
     };
-    const toolCallId = typeof update.toolCallId === "string" && update.toolCallId ? update.toolCallId : task.toolCallId;
-    if (task.toolCallId && toolCallId !== task.toolCallId) return;
-    // The adapter also reads a launch out of any Bash output that quotes Claude
-    // Code's receipt line. Only a call that asked to run in the background counts.
-    if (toolCallId && !this.backgroundLaunches.has(toolCallId)) {
-      this.tasks.delete(id);
+    // Keep the first link: a later receipt quoted by another call must not move it.
+    const toolCallId = task.toolCallId
+      ?? (typeof update.toolCallId === "string" && update.toolCallId ? update.toolCallId : undefined);
+    const started = toolCallId === undefined ? undefined : this.startedByCall.get(toolCallId);
+    if (started !== undefined && started !== id) {
+      this.drop(id, task, stopToken);
       return;
     }
     const status = update.sessionUpdate === "async_task_state_update" && update.state !== undefined
@@ -187,6 +198,13 @@ export class BackgroundCommands {
     const started = this.followingUp;
     this.followingUp = false;
     return started;
+  }
+
+  private drop(id: string, task: Task, stopToken: (id: string, running: boolean) => string | undefined): void {
+    this.tasks.delete(id);
+    this.awaitingReply.delete(id);
+    if (task.toolCallId && task.stopToken) stopToken(task.toolCallId, false);
+    if (task.toolCallId) this.changed();
   }
 
   private set(id: string, next: Task): boolean {

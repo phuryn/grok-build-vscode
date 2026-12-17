@@ -168,19 +168,57 @@ it("lets Claude's terminal event correct a stopped edge taken from a live-task l
   expect(registry.beginFollowUp()).toBe(true);
 });
 
-it("ignores a foreground call that quotes the receipt", () => {
-  const registry = new BackgroundCommands(vi.fn());
+// Claude Code's post-tool hook: the structured result of a call, on its own channel.
+const toolResult = (toolCallId: string, backgroundTaskId?: string, extra: object = {}) => ({
+  sessionUpdate: "tool_call_update", toolCallId,
+  _meta: { claudeCode: { toolName: "Bash", toolResponse: { stdout: "", stderr: "", interrupted: false,
+    ...(backgroundTaskId ? { backgroundTaskId } : {}), ...extra } } },
+});
+
+it.each(["after", "before"] as const)("drops a launch read out of quoted output, result %s the link", order => {
+  const changed = vi.fn();
+  const registry = new BackgroundCommands(changed);
   const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
+  const receipt = toolResult("cat-log", undefined, { stdout: "Command running in background with ID: old-task." });
   // A foreground Bash call prints an old log line; the adapter announces it as a launch.
-  registry.acceptClaude({ sessionUpdate: "tool_call", toolCallId: "cat-log", kind: "execute",
-    rawInput: { command: "cat build.log", description: "Show the build log" } }, token);
+  if (order === "before") registry.acceptClaude(receipt, token);
   registry.acceptClaude({ sessionUpdate: "async_task_spawned", asyncTaskId: "old-task", taskType: "shell",
     description: "cat build.log", canStop: true, toolCallId: "cat-log" }, token);
   registry.acceptClaude({ sessionUpdate: "async_task_progress", asyncTaskId: "old-task", toolCallId: "cat-log" }, token);
+  if (order === "after") registry.acceptClaude(receipt, token);
   expect(registry.snapshot().commands).toEqual([]);
   expect(registry.hasRunningCommand()).toBe(false);
+  if (order === "after") expect(token).toHaveBeenLastCalledWith("cat-log", false);
+  registry.acceptClaude({ sessionUpdate: "async_task_state_update", asyncTaskId: "old-task", state: "completed" }, token);
+  expect(registry.snapshot().commands).toEqual([]);
+  expect(registry.beginFollowUp()).toBe(false);
+});
+
+it("keeps a command Claude Code moved to the background at its timeout", () => {
+  const registry = new BackgroundCommands(vi.fn());
+  const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
+  registry.acceptClaude({ sessionUpdate: "tool_call", toolCallId: "build", kind: "execute",
+    rawInput: { command: "npm run build", description: "Build the app" } }, token);
+  registry.acceptClaude({ sessionUpdate: "async_task_spawned", asyncTaskId: "build-task", taskType: "shell",
+    description: "Build the app", canStop: true }, token);
+  registry.acceptClaude({ sessionUpdate: "async_task_progress", asyncTaskId: "build-task", toolCallId: "build" }, token);
+  registry.acceptClaude(toolResult("build", "build-task", { timedOutAfterMs: 120000 }), token);
+  expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "build", status: "running", stopToken: "stop-build" }]);
+  expect(registry.hasRunningCommand()).toBe(true);
+});
+
+it("keeps a live command's row when another call quotes its receipt", () => {
+  const registry = new BackgroundCommands(vi.fn());
+  const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
   for (const frame of fixture.claude.launch) registry.acceptClaude(frame, token);
+  registry.acceptClaude(toolResult("bash-call", "shell-task"), token);
+  // A foreground call prints the running task's receipt; the adapter moves its link there.
+  registry.acceptClaude({ sessionUpdate: "async_task_progress", asyncTaskId: "shell-task", toolCallId: "grep-log" }, token);
+  registry.acceptClaude(toolResult("grep-log", undefined, { stdout: "Command running in background with ID: shell-task." }), token);
   expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "bash-call", status: "running" }]);
+  registry.acceptClaude({ ...fixture.claude.end[0], toolCallId: "grep-log" }, token);
+  expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "bash-call", status: "finished" }]);
+  expect(registry.hasRunningCommand()).toBe(false);
 });
 
 it("expects no reply after a stop by hand", () => {
