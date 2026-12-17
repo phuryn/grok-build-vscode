@@ -834,6 +834,8 @@
   "This account is connected on this machine.": "此账户已在本机连接。",
   "This account is connected on this machine. Disconnect turns it off here; the agent CLI stays signed in.": "此账户已在本机连接。断开连接只会在 AFK Pilot 中停用它；agent CLI 仍保持登录状态。",
   "This account is connected on this machine. Disconnect turns it off here; the {0} CLI stays signed in.": "此账户已在本机连接。断开连接只会在 AFK Pilot 中停用它；{0} CLI 仍保持登录状态。",
+  "This also removes one later turn.": "这也会移除之后的一轮对话。",
+  "This also removes {0} later turns.": "这也会移除之后的 {0} 轮对话。",
   "This app does not install or sign in to Claude for you. Install Anthropic's own Claude Code CLI, sign in with {0}, then re-check.": "此应用不会替你安装或登录 Claude。请安装 Anthropic 官方的 Claude Code CLI，使用 {0} 登录，然后重新检查。",
   "This app never implements, proxies, holds, or forwards Claude credentials. Sign-in happens entirely inside Anthropic's own CLI, which may use your Claude subscription or an Anthropic Console account depending on how you sign in.": "此应用绝不会实现、代理、持有或转发 Claude 凭据。登录完全在 Anthropic 自己的 CLI 中进行；根据你的登录方式，它可能使用你的 Claude 订阅或 Anthropic Console 账户。",
   "This browser is signed in and talking to the linked desk.": "此浏览器已登录，并已与关联的电脑通信。",

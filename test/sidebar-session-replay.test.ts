@@ -133,6 +133,22 @@ describe("live state after replay without a buffered handshake", () => {
     checkReplay(remote, [], { type: "setBusy", value: true, locked: true });
   });
 
+  it("replaces a linked transcript after rewinding a longer chat to ten survivors", () => {
+    const { sidebar, session, local, editor, remote } = setup();
+    session.provider = "grok";
+    session.status = "done";
+    session.buffer = Array.from({ length: 12 }, (_, i) => ({ type: "userMessage", text: `Prompt ${i + 1}` }));
+    sidebar.applyRewindToView(session, 10);
+    expect(local[0]).toEqual({ type: "truncateMessages", surviving: 10 });
+    expect(editor[0]).toEqual({ type: "truncateMessages", surviving: 10 });
+    expect(remote[0]).toEqual({ type: "clearMessages" });
+    expect(remote.some(m => m.type === "truncateMessages")).toBe(false);
+    expect(remote.find(m => m.type === "historyBatch")).toEqual({
+      type: "historyBatch", droppedUserBubbles: 0,
+      messages: Array.from({ length: 10 }, (_, i) => ({ type: "userMessage", text: `Prompt ${i + 1}` })),
+    });
+  });
+
   it("restores a targeted remote focus", () => {
     const { sidebar, session, remote } = setup();
     sidebar.focusRemoteSession("viewer", session);

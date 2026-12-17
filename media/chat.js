@@ -1023,6 +1023,8 @@
     replayHeld: [],
     historyPrefix: [],
     historyPrefixUserCount: 0,
+    droppedUserBubbles: 0,
+    rewindNeedsReplay: false,
     historyPrefixPlans: [],
     historyPrefixPermissions: [],
     historyHydrating: false,
@@ -13011,6 +13013,8 @@
     state.replayHeld = [];
     state.historyPrefix = [];
     state.historyPrefixUserCount = 0;
+    state.droppedUserBubbles = 0;
+    state.rewindNeedsReplay = false;
     state.historyPrefixPlans = [];
     state.historyPrefixPermissions = [];
     state.historyHydrating = false;
@@ -13059,6 +13063,10 @@
   }
 
   function applyHistoryWindow(held) {
+    const dropped = held.find(m => m.type === "historyBatch" && "droppedUserBubbles" in m)?.droppedUserBubbles;
+    state.droppedUserBubbles = !IS_REMOTE ? 0
+      : Number.isSafeInteger(dropped) && dropped >= 0 ? dropped : null;
+    state.rewindNeedsReplay = false;
     const split = splitHistoryWindow(held, historyWindowTurns());
     if (split.suffix.some((m) => m.type === "forkPointsCleared")) {
       split.prefix = stripForkActions(split.prefix);
@@ -14794,26 +14802,32 @@
 
   function confirmMessageAction(bubble, message, question) {
     const sessionId = state.activeSessionId;
-    if (state.railTransition || identityRestoring()) return;
+    if (state.railTransition || state.replaying || identityRestoring()) return;
     if (document.querySelector(".confirm-overlay")) return;
     uiConfirm(question).then(ok => {
       if (!ok || sessionId !== state.activeSessionId || !bubble?.isConnected || isPendingClearNode(bubble) ||
-        state.railTransition || state.sessionSuperseded || identityRestoring()) return;
-      if (message.confirmed && (state.busy || visibleUserBubbleCount() !== message.totalUserBubbles)) return;
+        state.railTransition || state.replaying || state.sessionSuperseded || identityRestoring()) return;
+      if (message.confirmed && (state.busy || state.rewindNeedsReplay || visibleUserBubbleCount() !== message.totalUserBubbles)) return;
       vscode.postMessage(message);
     });
   }
 
   function requestMessageRewind(bubble, message) {
+    if (state.railTransition || state.replaying || state.rewindNeedsReplay || identityRestoring()) return;
     if (!state.hostCaps?.rewindConfirmation || !state.activeSessionId) {
       vscode.postMessage(message);
       return;
     }
     if (state.busy) return;
     const edit = message.type === "editLastMessage";
+    const later = message.totalUserBubbles - message.userBubbleIndex - 1;
+    const scope = later <= 0 ? "" : later === 1
+      ? l10n("This also removes one later turn.")
+      : l10n("This also removes {0} later turns.", later);
+    const outcome = l10n("The prompt returns to the composer. Grok will undo any file changes it made after that point.");
     confirmMessageAction(bubble, { ...message, confirmed: true, sessionId: state.activeSessionId }, {
       title: edit ? l10n("Remove the reply and edit this message?") : l10n("Remove this message and everything after it?"),
-      body: l10n("The prompt returns to the composer. Grok will undo any file changes it made after that point."),
+      body: [scope, outcome].filter(Boolean).join(" "),
       confirmLabel: edit ? l10n("Edit") : l10n("Rewind"),
       danger: true,
     });
@@ -14855,7 +14869,7 @@
   }
 
   function visibleUserBubbleCount() {
-    return (state.historyPrefixUserCount || 0) + renderedRewindTurns().length;
+    return (state.droppedUserBubbles ?? 0) + state.historyPrefixUserCount + renderedRewindTurns().length;
   }
 
   function refreshUserRewindButtons() {
@@ -14872,15 +14886,16 @@
       if (r) r.hidden = true;
       if (ed) ed.hidden = true;
     }
-    const prefixCount = state.historyPrefixUserCount || 0;
+    const prefixCount = (state.droppedUserBubbles ?? 0) + state.historyPrefixUserCount;
     // One provider gate for both buttons: the RPC underneath either exists on
     // this session's CLI or it does not, and a control that always fails is
     // worse than an absent one.
     const capable = rewindCapableProvider();
+    const editEarlier = IS_REMOTE && state.hostCaps?.rewindConfirmation && state.droppedUserBubbles !== null;
     // A conversation another tab has taken is frozen: these act on it, so they
     // are disabled rather than merely dimmed. Visible, so the transcript still
     // reads normally, but genuinely unclickable.
-    const frozen = composerClosed();
+    const frozen = composerClosed() || state.rewindNeedsReplay;
     users.forEach((el, i) => {
       el.dataset.userBubbleIndex = String(prefixCount + i);
       const isLast = i === users.length - 1;
@@ -14891,11 +14906,11 @@
         btn.hidden = !capable || users.length <= 1 || isLast;
         btn.disabled = frozen;
       }
-      // Edit is the exact complement: only the tip, which is the message a
-      // rewind can't remove and the one you most often want to retype (#56).
+      // Linked views with confirmed positions can also edit an earlier prompt.
+      // Edit owns the tip on every surface.
       const edit = el.querySelector(".msg-edit-btn");
       if (edit) {
-        edit.hidden = !capable || !isLast;
+        edit.hidden = !capable || (!isLast && !editEarlier);
         edit.disabled = frozen;
       }
     });
@@ -25802,6 +25817,19 @@ ${fullText}`
         break;
       }
       case "truncateMessages": {
+        // Older hosts buffered this notice after cutting the transcript.
+        if (IS_REMOTE && state.replaying) break;
+        if (state.droppedUserBubbles === null) {
+          // A legacy replay may have started mid-conversation. An absolute
+          // survivor count cannot identify its surviving rows. Ask for the
+          // current window before the remaining buttons can send any ordinal.
+          if (!state.rewindNeedsReplay) {
+            state.rewindNeedsReplay = true;
+            refreshUserRewindButtons();
+            vscode.postMessage({ type: "ready" });
+          }
+          break;
+        }
         // Rewind/edit: drop only the discarded turns instead of clearing the
         // panel and replaying the whole conversation (which flashed the welcome
         // logo and re-rendered everything). The surviving messages are already
@@ -25809,7 +25837,9 @@ ${fullText}`
         // A pending clearMessages is logically empty already; flush so
         // lastElementChild is not a stale node we are about to drop.
         flushPendingTranscriptClear();
-        const surviving = Math.max(0, Number(msg.surviving) || 0);
+        const totalSurvivors = Math.max(0, Number(msg.surviving) || 0);
+        state.droppedUserBubbles = Math.min(state.droppedUserBubbles, totalSurvivors);
+        const surviving = totalSurvivors - state.droppedUserBubbles;
         if (surviving < (state.historyPrefixUserCount || 0)) {
           const trimmed = splitHistoryWindow(state.historyPrefix, (state.historyPrefixUserCount || 0) - surviving);
           state.historyPrefix = trimmed.prefix;
@@ -25828,7 +25858,7 @@ ${fullText}`
           loadEarlierHistory(false);
         } else {
           const users = renderedRewindTurns();
-          const firstGone = users.find((el) => Number(el.dataset.userBubbleIndex) === surviving) || users[surviving];
+          const firstGone = users[surviving - state.historyPrefixUserCount];
           if (firstGone) {
             // Remove that message and every sibling after it — agent replies, tool
             // groups, plan/permission cards, subagent rows all belong to the

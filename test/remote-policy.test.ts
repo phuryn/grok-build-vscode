@@ -1407,7 +1407,7 @@ describe("remote reconnect snapshot replay", () => {
     ];
     expect(bracketRemoteSnapshot(buffer)).toEqual([
       { type: "historyReplay", active: true },
-      { type: "historyBatch", messages: buffer },
+      { type: "historyBatch", messages: buffer, droppedUserBubbles: 0 },
       { type: "historyReplay", active: false },
     ]);
   });
@@ -1421,6 +1421,7 @@ describe("remote reconnect snapshot replay", () => {
       });
       buffer.push({ type: "messageChunk", text: `Reply ${i}`, forkPoint: `reply-${i}` });
     }
+    expect(bracketRemoteSnapshot(buffer)[1]).toMatchObject({ droppedUserBubbles: 1 });
     expect(batched(buffer)[0]).toEqual({
       type: "userMessageChunk", text: "Prompt 1", startsMessage: true, forkBefore: "reply-0",
     });
@@ -1574,9 +1575,9 @@ describe("remote reconnect snapshot replay", () => {
     const messages = batched(buffer);
     expect(messages[0]).toEqual({ type: "userMessage", text: "new prompt" });
     expect(messages).not.toContainEqual(expect.objectContaining({ text: "old prompt" }));
-    expect(Buffer.byteLength(JSON.stringify({ type: "historyBatch", messages }))).toBeLessThanOrEqual(
-      REMOTE_HISTORY_BYTE_LIMIT,
-    );
+    const batch = bracketRemoteSnapshot(buffer)[1];
+    expect(batch).toMatchObject({ droppedUserBubbles: 1 });
+    expect(Buffer.byteLength(JSON.stringify(batch))).toBeLessThanOrEqual(REMOTE_HISTORY_BYTE_LIMIT);
   });
 
   it("delivers an over-budget single turn rather than truncating it", () => {

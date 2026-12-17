@@ -967,7 +967,7 @@ export type HostMsg =
   /** Remote reconnect snapshot delivered as one browser event. Updated clients
    *  render every nested message synchronously; older per-message frames remain
    *  valid and continue through their existing handlers. */
-  | { type: "historyBatch"; messages: HostMsg[] }
+  | { type: "historyBatch"; messages: HostMsg[]; droppedUserBubbles?: number }
   | { type: "permissionHistoryQueue"; permissions: unknown[] }
   | { type: "planHistoryQueue"; plans: PlanHistoryItem[] }
   | { type: "toolCall"; call: ToolCallPayload }
@@ -1760,7 +1760,7 @@ export type WebviewMsg =
   | { type: "applyWorktree"; sessionId?: string }
   | { type: "removeWorktree"; sessionId?: string }
   // Rewind UI (P2-9): truncate chat + restore files.
-  // `userBubbleIndex` (0-based among visible user bubbles) comes from the
+  // `userBubbleIndex` (0-based across the full conversation) comes from the
   // per-message Rewind button; omit it for the gear QuickPick path.
   /** `text` is the bubble's own cleaned text, sent so the host can hand it back
    *  to the composer — rewind DISCARDS the message it targets, so without this

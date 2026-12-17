@@ -834,6 +834,8 @@
   "This account is connected on this machine.": "This account is connected on this machine.",
   "This account is connected on this machine. Disconnect turns it off here; the agent CLI stays signed in.": "This account is connected on this machine. Disconnect turns it off here; the agent CLI stays signed in.",
   "This account is connected on this machine. Disconnect turns it off here; the {0} CLI stays signed in.": "This account is connected on this machine. Disconnect turns it off here; the {0} CLI stays signed in.",
+  "This also removes one later turn.": "This also removes one later turn.",
+  "This also removes {0} later turns.": "This also removes {0} later turns.",
   "This app does not install or sign in to Claude for you. Install Anthropic's own Claude Code CLI, sign in with {0}, then re-check.": "This app does not install or sign in to Claude for you. Install Anthropic's own Claude Code CLI, sign in with {0}, then re-check.",
   "This app never implements, proxies, holds, or forwards Claude credentials. Sign-in happens entirely inside Anthropic's own CLI, which may use your Claude subscription or an Anthropic Console account depending on how you sign in.": "This app never implements, proxies, holds, or forwards Claude credentials. Sign-in happens entirely inside Anthropic's own CLI, which may use your Claude subscription or an Anthropic Console account depending on how you sign in.",
   "This browser is signed in and talking to the linked desk.": "This browser is signed in and talking to the linked desk.",

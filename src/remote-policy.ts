@@ -131,8 +131,8 @@ function snapshotMessages(buffer: readonly HostMsg[], start: UserBoundary): Host
   });
 }
 
-function historyBatchBytes(messages: readonly HostMsg[]): number {
-  return new TextEncoder().encode(JSON.stringify({ type: "historyBatch", messages })).length;
+function historyBatchBytes(messages: readonly HostMsg[], droppedUserBubbles: number): number {
+  return new TextEncoder().encode(JSON.stringify({ type: "historyBatch", messages, droppedUserBubbles })).length;
 }
 
 /** Mark a reconnect snapshot as replayed UI state. The batch owns one outer
@@ -149,7 +149,7 @@ export function bracketRemoteSnapshot(buffer: readonly HostMsg[]): HostMsg[] {
   // counters after every byte-budget cut because the final dropped prefix may
   // contain more user/history events than the turn cap alone did. Bounded by
   // the turn cap, so this runs at most REMOTE_HISTORY_USER_LIMIT times.
-  while (historyBatchBytes(messages) > REMOTE_HISTORY_BYTE_LIMIT) {
+  while (historyBatchBytes(messages, start.droppedUsers) > REMOTE_HISTORY_BYTE_LIMIT) {
     const next = boundaries.find(boundary => boundary.index > start.index);
     if (next === undefined) break;
     start = next;
@@ -165,7 +165,7 @@ export function bracketRemoteSnapshot(buffer: readonly HostMsg[]): HostMsg[] {
   // more surface than the case was worth.
   return [
     { type: "historyReplay", active: true },
-    { type: "historyBatch", messages },
+    { type: "historyBatch", messages, droppedUserBubbles: start.droppedUsers },
     { type: "historyReplay", active: false },
   ];
 }

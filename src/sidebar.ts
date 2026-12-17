@@ -22495,7 +22495,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.historyEventCount = historyEventCount(session.buffer);
     // Positions for anything persisted after this point are counted against the
     // same number the webview now holds.
-    this.emit(session, { type: "truncateMessages", surviving });
+    this.emitLocalTransient(session, { type: "truncateMessages", surviving });
+    // Linked viewers may have different history windows. A legacy viewer can
+    // mistake the full-history survivor count for an index into its own window.
+    this.sendRemoteHistorySnapshot(session, true);
   }
 
   /**
@@ -25305,7 +25308,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
-  private sendRemoteHistorySnapshot(session: Session): void {
+  private sendRemoteHistorySnapshot(session: Session, clearFirst = false): void {
     const scope = this.sessionCwd(session);
     if (!this.isAuthorizedCwd(scope)) {
       this.host.appendLine(
@@ -25318,6 +25321,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.refreshWorkflowCompletions(session);
     const identity = this.sessionIdentityFrame(session);
     const snapshot: HostMsg[] = [
+      ...(clearFirst ? [{ type: "clearMessages" } as const] : []),
       ...(identity ? [identity] : []),
       ...bracketRemoteSnapshot(session.buffer),
       ...this.uiSnapshot(session),
@@ -25326,6 +25330,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const clientId of clientIds) {
       for (const message of snapshot) this.sendRemoteClient(clientId, message, scope);
     }
+    if (clearFirst) this.postSessionName(session);
   }
 
   private broadcastRemoteDevice(message: HostMsg): void {

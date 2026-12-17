@@ -233,11 +233,8 @@ export function resolveUserBubbleRewind(
   allPoints: RewindPoint[],
   userBubbleIndex: number,
 ): RewindPoint | null {
-  if (!Number.isInteger(userBubbleIndex) || userBubbleIndex < 0) return null;
-  const facing = userFacingRewindPoints(allPoints);
-  const point = facing[userBubbleIndex];
+  const point = resolveEditRewindTarget(allPoints, userBubbleIndex);
   if (!point) return null;
-  if (allPoints.length === 0) return null;
   const maxIdx = Math.max(...allPoints.map((p) => p.promptIndex));
   // Tip belongs to Edit, not Rewind (a product split — the wire accepts it).
   if (point.promptIndex >= maxIdx) return null;
@@ -264,7 +261,7 @@ export function resolveEditRewindTarget(
   userBubbleIndex: number,
 ): RewindPoint | null {
   if (!Number.isInteger(userBubbleIndex) || userBubbleIndex < 0) return null;
-  // Sort first: bubble N is the Nth point in CONVERSATION order, and
+  // Sort first: bubble N is the Nth point in conversation order, and
   // `userFacingRewindPoints` preserves input order, so deriving the bubble from
   // an unsorted list picks the wrong turn.
   const sorted = [...allPoints].sort((a, b) => a.promptIndex - b.promptIndex);

@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
+import { bracketRemoteSnapshot } from "../src/remote-policy";
+import { bootWebview, click, dispatch } from "./webview-harness";
 import {
   historyEventCount,
   parseRewindPoint,
@@ -84,6 +86,69 @@ it("returns a tab's rewound prompt to that tab even when the sidebar shares its 
   await sidebar.onMessage({ type: "rewindSession", userBubbleIndex: 0, totalUserBubbles: 2, text: "Restore to tab" }, "local", undefined, tab);
   expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "restoreComposer", text: "Restore to tab" }));
   expect(sidebar.postLocal).not.toHaveBeenCalledWith(expect.objectContaining({ type: "restoreComposer" }));
+});
+
+it.each([["rewindSession", false, 2], ["editLastMessage", false, 2], ["editLastMessage", false, 11], ["rewindSession", true, 2]] as const)(
+  "routes phone %s to the displayed prompt in a 12-prompt chat (older host: %s, target: %i)", async (type, legacy, target) => {
+    const { sidebar, session, original, points } = makeRewindSidebar(false);
+    for (let i = 2; i < 12; i++) points.push({ ...points[0], promptIndex: i, promptPreview: `message ${i}` });
+    session.userMessageCount = points.length;
+    session.buffer = points.flatMap(point => [
+      { type: "userMessage" as const, text: point.promptPreview },
+      { type: "agentStart" as const },
+      { type: "messageChunk" as const, text: `reply ${point.promptIndex}` },
+      { type: "agentEnd" as const },
+    ]);
+    const h = bootWebview({ remote: true });
+    try {
+      dispatch(h.window, { type: "initialState", capabilities: { remoteRewind: true, rewindConfirmation: true } });
+      dispatch(h.window, { type: "session", sessionId: session.activeSessionId, provider: "grok", models: [] });
+      dispatch(h.window, { type: "sessionName", sessionId: session.activeSessionId, name: "Long conversation", cwd: "/repo" });
+      const beforeReplay = h.posted.length;
+      for (const frame of bracketRemoteSnapshot(session.buffer)) {
+        dispatch(h.window, legacy && frame.type === "historyBatch" ? {
+          type: "historyBatch",
+          messages: [...frame.messages, { type: "truncateMessages", surviving: 12 }],
+        } : frame);
+      }
+      expect(h.posted.slice(beforeReplay).some(msg => msg.type === "ready")).toBe(false);
+      dispatch(h.window, { type: "setBusy", value: false });
+      const edit = type === "editLastMessage";
+      expect(h.doc.querySelectorAll(".msg.user")).toHaveLength(10);
+      const bubble = h.doc.querySelectorAll(".msg.user")[target - 2];
+      const action = bubble.querySelector(edit ? ".msg-edit-btn:not([hidden])" : ".msg-rewind-btn:not([hidden])");
+      expect(action).toBeTruthy();
+      click(h.window, action!);
+      if (target === 2 && !legacy) expect(h.doc.querySelector(".confirm-overlay")?.textContent).toContain("This also removes 9 later turns.");
+      click(h.window, h.doc.querySelector(".confirm-overlay .confirm-btn:last-child")!);
+      await Promise.resolve();
+      const message = h.posted.find(frame => frame.type === type)!;
+      expect(message.text).toBe(`message ${target}`);
+      original.executeRewind.mockResolvedValueOnce({ success: true, targetPromptIndex: target, revertedFiles: [] } as any);
+      await sidebar.onMessage(message, "remote", "browser-view");
+      if (legacy) {
+        expect(original.executeRewind).not.toHaveBeenCalled();
+        expect(sidebar.reportRequester).toHaveBeenCalledWith(expect.anything(), "warning", expect.stringContaining("restore points no longer line up"));
+        // A desk rewind can make the old phone's count (10) agree by accident
+        // while it still shows prompts 3–12. Wait for a replacement window.
+        const before = h.posted.length;
+        dispatch(h.window, { type: "truncateMessages", surviving: 10 });
+        expect(h.posted.slice(before)).toContainEqual({ type: "ready" });
+        expect((action as HTMLButtonElement).disabled).toBe(true);
+        click(h.window, action!);
+        expect(h.doc.querySelector(".confirm-overlay")).toBeNull();
+      } else {
+        expect(original.executeRewind).toHaveBeenCalledWith({ targetPromptIndex: target, mode: "all" });
+        expect(message).toMatchObject({ userBubbleIndex: target, totalUserBubbles: 12, sessionId: session.activeSessionId });
+      }
+    } finally { await h.window.happyDOM.close(); }
+  },
+);
+
+it("maps a Rewind bubble in prompt order when Grok returns checkpoints out of order", () => {
+  const { points } = makeRewindSidebar(false);
+  const newest = { ...points[1], promptIndex: 2 };
+  expect(resolveUserBubbleRewind([newest, points[0], points[1]], 1)).toBe(points[1]);
 });
 
 it.each(["editLastMessage", "rewindSession"] as const)("does not ask again for a confirmed %s even with changed files", async type => {
