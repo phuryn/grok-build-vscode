@@ -196,7 +196,8 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
         writeStoredSession(id, cwd);
         await hooks.openConversationBeside(id, cwd);
       }
-      const deadline = Date.now() + 5_000;
+      // About where the tabs land, not how fast they load: a loaded host stalls past 5 s (4.17.21, 4.17.43 release gates).
+      const deadline = Date.now() + 20_000;
       while (Date.now() < deadline && ids.some(id => !hooks.editorConversation(id)?.ready)) {
         await new Promise(resolve => setTimeout(resolve, 25));
       }
