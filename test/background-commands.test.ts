@@ -156,7 +156,7 @@ describe("background command chrome", () => {
 it("lets Claude's terminal event correct a stopped edge taken from a live-task level", () => {
   const registry = new BackgroundCommands(vi.fn());
   const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
-  for (const frame of fixture.claude.launch.slice(1)) registry.acceptClaude(frame, token);
+  for (const frame of fixture.claude.launch) registry.acceptClaude(frame, token);
   // The adapter closes a task missing from a level as stopped, then corrects it.
   registry.acceptClaude({ sessionUpdate: "async_task_state_update", asyncTaskId: "shell-task", state: "stopped" }, token);
   expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "bash-call", status: "stopped" }]);
@@ -166,4 +166,30 @@ it("lets Claude's terminal event correct a stopped edge taken from a live-task l
   registry.acceptClaude({ sessionUpdate: "async_task_state_update", asyncTaskId: "shell-task", state: "failed" }, token);
   expect(registry.snapshot().commands).toMatchObject([{ status: "finished" }]);
   expect(registry.beginFollowUp()).toBe(true);
+});
+
+it("ignores a foreground call that quotes the receipt", () => {
+  const registry = new BackgroundCommands(vi.fn());
+  const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
+  // A foreground Bash call prints an old log line; the adapter announces it as a launch.
+  registry.acceptClaude({ sessionUpdate: "tool_call", toolCallId: "cat-log", kind: "execute",
+    rawInput: { command: "cat build.log", description: "Show the build log" } }, token);
+  registry.acceptClaude({ sessionUpdate: "async_task_spawned", asyncTaskId: "old-task", taskType: "shell",
+    description: "cat build.log", canStop: true, toolCallId: "cat-log" }, token);
+  registry.acceptClaude({ sessionUpdate: "async_task_progress", asyncTaskId: "old-task", toolCallId: "cat-log" }, token);
+  expect(registry.snapshot().commands).toEqual([]);
+  expect(registry.hasRunningCommand()).toBe(false);
+  for (const frame of fixture.claude.launch) registry.acceptClaude(frame, token);
+  expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "bash-call", status: "running" }]);
+});
+
+it("expects no reply after a stop by hand", () => {
+  const registry = new BackgroundCommands(vi.fn());
+  const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
+  for (const frame of fixture.claude.launch) registry.acceptClaude(frame, token);
+  expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "bash-call", status: "running", stopToken: "stop-bash-call" }]);
+  // The person presses Stop; the adapter confirms with its own event.
+  registry.acceptClaude({ sessionUpdate: "async_task_state_update", asyncTaskId: "shell-task", state: "stopped" }, token);
+  expect(registry.snapshot().commands).toMatchObject([{ status: "stopped" }]);
+  expect(registry.beginFollowUp()).toBe(false);
 });

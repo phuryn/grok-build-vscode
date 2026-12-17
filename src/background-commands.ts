@@ -20,6 +20,10 @@ function isTerminal(status: Status): boolean {
   return status === "finished" || status === "failed" || status === "stopped";
 }
 
+function endedOnItsOwn(status: Status): boolean {
+  return status === "finished" || status === "failed";
+}
+
 function statusOf(value: unknown): Status {
   switch (value) {
     case "running": return "running";
@@ -36,6 +40,7 @@ function statusOf(value: unknown): Status {
 export class BackgroundCommands {
   private readonly tasks = new Map<string, Task>();
   private readonly awaitingReply = new Set<string>();
+  private readonly backgroundLaunches = new Set<string>();
   private followingUp = false;
 
   constructor(private readonly changed: () => void) {}
@@ -44,6 +49,7 @@ export class BackgroundCommands {
     const hadRows = [...this.tasks.values()].some(task => task.toolCallId);
     this.tasks.clear();
     this.awaitingReply.clear();
+    this.backgroundLaunches.clear();
     this.followingUp = false;
     if (hadRows) this.changed();
   }
@@ -82,6 +88,12 @@ export class BackgroundCommands {
   }
 
   acceptClaude(update: any, stopToken: (id: string, running: boolean) => string | undefined): void {
+    // Claude streams a call's input before the task events that link to it.
+    if ((update?.sessionUpdate === "tool_call" || update?.sessionUpdate === "tool_call_update")
+        && typeof update.toolCallId === "string" && update.rawInput?.run_in_background === true) {
+      this.backgroundLaunches.add(update.toolCallId);
+      return;
+    }
     if (update?.sessionUpdate !== "async_task_spawned" && update?.sessionUpdate !== "async_task_progress"
         && update?.sessionUpdate !== "async_task_state_update") return;
     const id = update?.asyncTaskId;
@@ -95,6 +107,12 @@ export class BackgroundCommands {
     };
     const toolCallId = typeof update.toolCallId === "string" && update.toolCallId ? update.toolCallId : task.toolCallId;
     if (task.toolCallId && toolCallId !== task.toolCallId) return;
+    // The adapter also reads a launch out of any Bash output that quotes Claude
+    // Code's receipt line. Only a call that asked to run in the background counts.
+    if (toolCallId && !this.backgroundLaunches.has(toolCallId)) {
+      this.tasks.delete(id);
+      return;
+    }
     const status = update.sessionUpdate === "async_task_state_update" && update.state !== undefined
       ? statusOf(update.state) : task.status;
     // The adapter can correct a stopped edge it derived from a live-task level
@@ -175,8 +193,10 @@ export class BackgroundCommands {
     const previous = this.tasks.get(id);
     if (next.status === "running") next.endedAt = undefined;
     else next.endedAt ??= previous?.endedAt ?? performance.now();
-    if (next.toolCallId && isTerminal(next.status)
-        && (!previous?.toolCallId || !isTerminal(previous.status))) this.awaitingReply.add(id);
+    // A finished or failed command gets the agent's own reply. One stopped by
+    // hand may get none, and a reply that never comes would hold a turn open.
+    if (next.toolCallId && endedOnItsOwn(next.status)
+        && (!previous?.toolCallId || !endedOnItsOwn(previous.status))) this.awaitingReply.add(id);
     this.tasks.set(id, next);
     return !!next.toolCallId && (!previous || next.toolCallId !== previous.toolCallId || next.status !== previous.status
       || next.exitCode !== previous.exitCode || next.stopToken !== previous.stopToken

@@ -662,7 +662,9 @@ window) loads it from its provider's history into a fresh pool member instead
 ### Background commands
 
 `AcpClient` owns the live registry in `BackgroundCommands`. Claude Code links
-its `async_task_*` events for shell tasks to the Bash or PowerShell call. Grok links its terminal
+its `async_task_*` events for shell tasks to the Bash or PowerShell call; only a
+call whose input set `run_in_background` counts, because the adapter also reads a
+launch out of any command output that quotes Claude Code's receipt line. Grok links its terminal
 launch receipt to the task ID in its full `background_tasks` snapshots. The task
 outcome is independent of the tool call's launch result. If the process exits
 or Grok stops reporting a running task in the snapshot, its live row shows
@@ -675,7 +677,8 @@ any command runs. Cold history loads build their tool rows from the provider
 transcript. For Claude Code, an opaque Stop token joins the existing session-
 bound `stopDelegatedWork` path to the native async task ID.
 
-The first output of an idle task follow-up starts a chat turn. Grok closes it
+The first output of an idle task follow-up starts a chat turn, after a command
+finished or failed; a command stopped by hand expects no reply. Grok closes it
 with its task-specific `turn_completed` notification. Claude Code uses the
 result's task-notification origin on `usage_update`. Both reuse the usual
 turn lifecycle, notifications and Changes baseline without adding a user
