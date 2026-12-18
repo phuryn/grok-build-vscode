@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.17.44 — 2026-12-18
+
+### Added
+
+- **See background work until it ends.** When Claude Code or Grok leaves a shell command running, its step says **Running in background · live below** instead of looking finished. A **N running** strip above the message box lists running workflows, background commands and subagents still working after their turn, with elapsed times and **Stop** where the agent supports it. Tap a command's name to jump to its step. When it ends, the step shows the outcome, duration and any exit code, and the agent's own follow-up appears live in the chat.
+- **Commands say what they are for.** Shell command rows show the purpose the agent gave, where it gives one; tap for the full command and output.
+- **Tool images as thumbnails.** Images a tool returns sit in a strip under the step that produced them. Tap one to enlarge it, and use the arrows to see the others.
+
+### Changed
+
+- **Running workflows move into the strip above the message box**, next to background commands; the conversation keeps a one-line trace where the run started.
+- **One working indicator for the whole reply.** The row that shows the agent is still working keeps the same icon, the agent's verb and the clock from the first second to the end of the reply.
+
 ## 4.17.43 — 2026-12-17
 
 ### Changed
