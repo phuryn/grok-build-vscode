@@ -19674,9 +19674,10 @@ ${fullText}`
     if (state.suppressReplayTurn) return; // thinking inside the primer turn
     // Traces hidden (the default) on a timed live turn: the turn's one working
     // row (the opening row, then the in-reply row, with the turn's clock) stays
-    // and covers the reasoning. Without that clock, stand in with a
-    // "Thinking…" row. While replaying there's no live reasoning to indicate.
-    const keepWorkingRow = !effectiveShowThinking() && state.turn.startedAt != null;
+    // and covers the reasoning. Without that clock, or while other work has
+    // taken the row's place, stand in with a "Thinking…" row. While replaying
+    // there's no live reasoning to indicate.
+    const keepWorkingRow = !effectiveShowThinking() && state.turn.startedAt != null && !workingRowYields();
     if (!keepWorkingRow) hideGrokking(); // real content arrived — the Thinking block takes over
     if (!effectiveShowThinking() && !keepWorkingRow && !state.replaying) showThinkingIndicator();
     state.skipUserBubble = false; // marker-only verdict turn is over
@@ -20386,20 +20387,33 @@ ${fullText}`
       (effectiveShowThinking() && state.activeThoughtEl);
   }
 
+  // Work that shows its own status (a running workflow, an open card, a timed
+  // progress row) takes the place of the turn's working row.
+  function workingRowYields() {
+    return !!(workflowPin?.querySelector(".workflow-pin-run") ||
+      liveTranscriptQueryAll(".card:not(.resolved):not(.plan-history)")[0] ||
+      liveTranscriptQueryAll(".run-progress-row").some(row => row._waitTimer));
+  }
+
   // Narration and tool groups can sit unchanged for hours. Once the first
   // response replaces the opening spinner, keep a quiet, stable time row.
   function ensureActivityIndicator() {
     if (state.replaying || state.historyHydrating) return;
     const turn = state.turn;
-    if (!state.busy || state.busyLocked || turn.finished || workflowPin?.querySelector(".workflow-pin-run") ||
-        liveTranscriptQueryAll(".card:not(.resolved):not(.plan-history)")[0] ||
-        liveTranscriptQueryAll(".run-progress-row").some(row => row._waitTimer)) {
+    if (!state.busy || state.busyLocked || turn.finished || workingRowYields()) {
       clearWorkingRow();
       if (turn.startedAt != null) hideGrokking();
       return;
     }
     if (!turnHasVisibleActivity() && !turn.working) showGrokking();
-    if (state.grokkingEl || turn.startedAt == null) return;
+    if (turn.startedAt == null) return;
+    // The timed row covers hidden reasoning, so a Thinking stand-in left from
+    // while the row yielded goes, and the row follows a correction down.
+    hideThinkingIndicator();
+    if (state.grokkingEl) {
+      appendTranscriptChild(state.grokkingEl);
+      return;
+    }
     if (!turn.working) {
       // The same row as the opening indicator, so a reply has one working
       // style from start to end: the orbit icon, the agent's verb, the clock.

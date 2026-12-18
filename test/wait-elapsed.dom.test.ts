@@ -158,6 +158,27 @@ describe("the waiting indicator counts how long it has been waiting (#126)", () 
     }
   });
 
+  it("shows the Thinking row for hidden reasoning while a workflow from an earlier turn keeps running", () => {
+    const h = bootWaiting();
+    dispatch(h.window, { type: "runProgress", update: { id: "review", kind: "workflow", title: "Review the release",
+      phase: "running", elapsedMs: 60_000, displayName: "release-review", phases: [{ title: "Review", state: "active" }] } });
+    expect(h.doc.querySelector(".workflow-pin-run")).not.toBeNull();
+    dispatch(h.window, { type: "thoughtChunk", text: "Planning." });
+    const rows = [...h.doc.querySelectorAll(".grokking, .thinking-indicator, .turn-working")];
+    expect(rows.map(r => r.className)).toEqual(["thinking-indicator"]);
+  });
+
+  it("moves the working row below a correction sent during hidden reasoning, keeping its clock", () => {
+    const h = bootWaiting();
+    h.advance(3000);
+    dispatch(h.window, { type: "thoughtChunk", text: "Planning." });
+    dispatch(h.window, { type: "userMessage", text: "Use the other file", chips: [], steer: true });
+    const row = h.doc.querySelector(".grokking")!;
+    const bubbles = h.doc.querySelectorAll(".msg.user");
+    expect(bubbles[bubbles.length - 1].compareDocumentPosition(row) & 4).toBeTruthy();
+    expect(row.querySelector(".grokking-elapsed")?.textContent).toBe("\u00b7 3s");
+  });
+
   it("yields to a decision and resumes one clock when resolved", () => {
     const h = bootWaiting();
     dispatch(h.window, { type:"messageChunk", text:"Checking" });
