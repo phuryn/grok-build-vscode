@@ -84,8 +84,8 @@
     "name": "Antigravity child command target",
     "initial": {"toolCallId":"agy-run","title":"Run Test-Path","kind":"execute","rawInput":{"command":"Test-Path -Path sub"}},
     "updates": [{"toolCallId":"agy-run","kind":"execute","status":"completed"}],
-    "running": "Running command",
-    "updated": "Running command",
+    "running": "Test-Path -Path sub",
+    "updated": "Test-Path -Path sub",
     "label": "Run Test-Path",
     "summary": "Ran 1 command"
   }
