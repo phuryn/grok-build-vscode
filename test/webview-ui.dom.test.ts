@@ -2220,8 +2220,7 @@ describe("user message (regression: doubled on grok 0.2.33)", () => {
 describe("welcome version line (session-start lifecycle)", () => {
   const verEl = (doc: Document) => $(doc, "welcome-version");
   const ver = (doc: Document) => verEl(doc).textContent;
-  // A busy status renders the send button's loader-circle beside the label and
-  // spins it, so the marker is the class, not the text — which stays dot-free.
+  // The busy class supplies the status to the shared line above the composer.
   const animating = (doc: Document) => verEl(doc).classList.contains("welcome-status-busy");
 
   it("flips to connected only when priming finishes, not at the handshake", () => {
@@ -2267,7 +2266,8 @@ describe("welcome version line (session-start lifecycle)", () => {
     // the same thing at the same moment, which is what the owner saw as
     // "double loading conversation".
     expect(doc.querySelector("#conversation-loading")).toBeNull();
-    expect(doc.querySelectorAll("#welcome-version svg").length).toBe(1);
+    expect(doc.querySelectorAll("#running-work #welcome-progress .grokking-icon svg").length).toBe(1);
+    expect(doc.querySelector("#welcome-progress .running-work-label")?.textContent).toBe("Loading conversation");
 
     dispatch(window, { type: "historyReplay", active: false });
     expect(animating(doc)).toBe(false);

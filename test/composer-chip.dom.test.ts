@@ -225,12 +225,14 @@ describe("composer chip", () => {
   // The chip's bars say the level; no separate line repeats it (Pawel, 2026-12-17).
   it("shows a switch's new level on the chip without a separate line, on replay and on a switch this view asked for", () => {
     const h = boot("phone");
-    const notice = () => [...h.doc.querySelectorAll('.composer [role="status"]')].map(el => el.textContent).join("");
+    const notice = () => [...h.doc.querySelectorAll('.composer [role="status"]')].filter(el => !el.closest("#running-work")).map(el => el.textContent).join("");
+    const progress = h.doc.querySelector("#running-work .running-work-label")?.textContent;
     // A reload replays the chat's earlier switches and then the model it runs now, each with a level.
     dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "low" });
     dispatch(h.window, { type: "modelChanged", modelId: "grok-build", effort: "low" });
     dispatch(h.window, { type: "modelChanged", modelId: "grok-build", effort: "high" });
     expect(notice()).toBe("");
+    expect(h.doc.querySelector("#running-work .running-work-label")?.textContent).toBe(progress);
     expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("High");
     // The picker writes its choice before the host confirms it; the confirmation still announces.
     open(h);
@@ -240,6 +242,7 @@ describe("composer chip", () => {
     dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "medium" });
     expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("Medium");
     expect(notice()).toBe("");
+    expect(h.doc.querySelector("#running-work .running-work-label")?.textContent).toBe(progress);
     expect(h.doc.body.textContent).not.toContain("uses Medium effort");
   });
 

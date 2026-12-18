@@ -81,13 +81,14 @@ it("chooses Where using a composer chip and preserves a cancelled first message"
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "send", sessionId: "chat", text: "Create a report" });
   expect(h.posted.some(msg => msg.type === "send")).toBe(false);
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
-  expect(h.doc.querySelector(".session-context-banner")?.textContent).toContain("Copying worktree files");
-  click(h.window, h.doc.querySelector(".session-context-banner button")!);
+  expect(h.doc.querySelector("#running-work #worktree-progress")?.textContent).toContain("Copying worktree files");
+  click(h.window, h.doc.querySelector("#worktree-progress button")!);
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "cancel", sessionId: "chat" });
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done" });
   expect(getInput().value).toBe("Create a report");
   expect(getInput().readOnly).toBe(false);
   expect(h.doc.querySelector(".session-context-banner")).toBeNull();
+  expect(h.doc.getElementById("worktree-progress")?.hidden).toBe(true);
   click(h.window, h.doc.querySelector("#send-btn")!);
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done", sent: true });
   dispatch(h.window, { ...options, canChoose: false, managed: true });
@@ -139,11 +140,11 @@ it("uses the same chip in VS Code and clears the draft only after the handoff", 
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "send", sessionId: "chat", text: "First prompt" });
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "starting" });
   expect(input.value).toBe("First prompt");
-  expect(h.doc.querySelector(".session-context-banner")?.textContent).toBe("Starting in the worktree…");
+  expect(h.doc.querySelector("#worktree-progress .running-work-label")?.textContent).toBe("Starting in the worktree");
   const waiting = { type: "desktopWorktreeState", sessionId: "chat", state: "starting", cancellable: true, waitingForWindow: true };
   dispatch(h.window, waiting);
-  const banner = h.doc.querySelector(".session-context-banner")!;
-  expect(banner.querySelector('[role="status"]')?.textContent).toBe(
+  const banner = h.doc.querySelector("#worktree-progress")!;
+  expect(banner.querySelector('.running-work-label')?.textContent).toBe(
     "Waiting for the new window. If VS Code shows Restricted Mode there, click Manage, then Trust.",
   );
   click(h.window, banner.querySelector("button")!);
@@ -157,6 +158,7 @@ it("uses the same chip in VS Code and clears the draft only after the handoff", 
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "failed", text: timeout });
   expect(h.doc.querySelector(".msg.error")?.textContent).toBe(timeout);
   expect(h.doc.querySelector(".session-context-banner")).toBeNull();
+  expect(h.doc.getElementById("worktree-progress")?.hidden).toBe(true);
   expect(input.value).toBe("First prompt");
   expect(input.readOnly).toBe(false);
   click(h.window, h.doc.querySelector("#send-btn")!);
@@ -243,7 +245,7 @@ it("sends and cancels using the advertised remote Where choice, and shows the mi
     submissionId: expect.any(String) });
   expect(h.posted.some(msg => msg.type === "send")).toBe(false);
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
-  click(h.window, h.doc.querySelector(".session-context-banner button")!);
+  click(h.window, h.doc.querySelector("#worktree-progress button")!);
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "cancel", sessionId: "chat" });
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done" });
   expect(input.value).toBe("First worktree message");

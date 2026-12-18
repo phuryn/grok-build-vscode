@@ -6,6 +6,9 @@
   --e4: #f48771;
   --pad: 8px;
   --gap: 6px;
+  --running-work-font-size: min(var(--vscode-font-size, 13px), 13px);
+  --running-work-height: calc(max(16px, var(--running-work-font-size) * 1.4) + 6px);
+  --running-work-space: calc(var(--running-work-height) + var(--gap));
   --radius: 6px;
   --rail-secondary-bg: #3a3d41;
   --rail-secondary-hover-bg: #45494e;
@@ -1658,6 +1661,7 @@ a.pr-open:hover {
      history readers retain their line when content above grows (#92). */
   overflow-anchor: auto;
   padding: var(--pad);
+  padding-bottom: calc(var(--pad) + var(--running-work-space));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2201,22 +2205,8 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
 .muted-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .muted-link:hover { opacity: 0.8; }
 
-/* The welcome panel's busy status line. Shares the send button's loader-circle
-   and its rotation, so every "working" affordance in the UI reads the same. */
-#welcome-version.welcome-status-busy {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-#welcome-version[hidden] { display: none; }
-#welcome-version.welcome-status-busy svg {
-  flex: none;
-  animation: send-spinner-rotate 0.9s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  #welcome-version.welcome-status-busy svg { animation: none; }
-}
+/* Busy welcome copy lives in the running-work line. The idle version stays here. */
+#welcome-version[hidden], #welcome-version.welcome-status-busy { display: none; }
 
 /* ---- onboarding panel ---- */
 
@@ -2799,6 +2789,7 @@ body.thinking-hidden .msg.thinking { display: none; }
 .turn-working,
 .steer-pending,
 .thinking-indicator,
+.running-work-row,
 .grokking {
   display: inline-flex;
   align-items: center;
@@ -2827,11 +2818,13 @@ body.thinking-hidden .msg.thinking { display: none; }
    gradient, and a number that shimmers reads as decoration rather than data.
    Tabular figures keep the row from twitching as the digits change. */
 .turn-elapsed,
+.running-work-clock,
 .grokking-elapsed {
   font-variant-numeric: tabular-nums;
   font-size: 0.92em;
 }
 .turn-elapsed,
+.running-work-clock,
 .grokking-elapsed { opacity: 0.75; }
 
 /* Waiting-for-response shimmer: while grok works, the indicator labels sweep a
@@ -4582,7 +4575,50 @@ body.hide-turn-diff-summary .turn-diff-summary { display: none; }
   display: flex;
   flex-direction: column;
   position: relative;
+  --running-work-composer-top: var(--pad);
 }
+
+/* The resting transcript gap always reserves the line, so its appearance
+   never changes the scrollport or covers the last message at rest. The
+   composer supplies the same inline gutter as the transcript, including
+   the centered reading column on wide clients. */
+#running-work {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + var(--gap) - var(--running-work-composer-top));
+  padding-inline: inherit;
+  z-index: 5;
+  pointer-events: none;
+}
+.running-work-row {
+  display: flex;
+  /* The status line keeps the compact reading size of the reconnect line,
+     including on phones where the transcript itself uses larger type. */
+  font-size: var(--running-work-font-size);
+  line-height: 1.4;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.running-work-row[hidden],
+.running-work-row:not([hidden]) ~ .running-work-row,
+body.host-wait-visible #startup-strip { display: none; }
+.running-work-label, .running-work-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.running-work-label.running-work-long {
+  overflow-x: auto;
+  text-overflow: clip;
+  scrollbar-width: none;
+  pointer-events: auto;
+}
+.running-work-detail { font-size: 0.92em; flex-shrink: 2; }
+.running-work-clock, .running-work-actions { flex: none; }
+.running-work-clock:empty, .running-work-actions:not(:has(> button:not([hidden]))) { display: none; }
+.running-work-actions button { pointer-events: auto; }
+.running-work-actions .toolbar-btn { height: auto; font-size: inherit; line-height: inherit; }
 
 /* One unified card owns the border, fill, and focus ring for the whole input
    area ÔÇö attachments row, textarea, and the bottom toolbar live INSIDE it, so
@@ -4618,7 +4654,7 @@ html.desk-page-unfocused .composer-card:focus-within {
   position: absolute;
   /* Sit above the composer's top edge by the same gap the card sits inside the
      composer (its top padding, --pad) — symmetric spacing. */
-  bottom: calc(100% + var(--pad));
+  bottom: calc(100% + var(--pad) + var(--running-work-space));
   z-index: 6;
   /* ONE height for both, set here and raised once for touch, because the two
      sit side by side above the same composer and a 3px difference reads as a
@@ -4657,7 +4693,7 @@ html.desk-page-unfocused .composer-card:focus-within {
 /* Keep the jump in thumb reach. Reserve its height when the last prompt
    has an action row on the same side of the transcript. */
 body:has(.prompt-prev-btn.visible) #messages.stick-to-bottom:has(> .msg.user:last-child) {
-  padding-bottom: calc(var(--float-ctl-h) + var(--pad) + var(--gap));
+  padding-bottom: calc(var(--float-ctl-h) + var(--pad) + var(--gap) + var(--running-work-space));
 }
 .prompt-prev-btn {
   right: var(--pad);
@@ -4931,7 +4967,7 @@ textarea#input {
 }
 #new-chat-top-row .model-chip-name { max-width: none; }
 #new-project-btn .new-project-mark { display: inline-flex; flex: none; }
-#new-project-btn:disabled { cursor: default; }
+#new-project-btn:disabled, #where-btn:disabled { cursor: default; opacity: 0.5; }
 @media (hover: none), (pointer: coarse) {
   #new-chat-top-row .toolbar-btn, .confirm-btn { min-height: 44px; }
   #new-chat-top-row .toolbar-btn { min-width: 44px; }
@@ -7672,7 +7708,7 @@ a.add-project-github-open {
   gap: 4px;
 }
 .onb-steps li { margin: 0; }
-/* Session startup lives inside the composer; machine wake keeps its existing strip. */
+/* Session goal; machine wake keeps its own strip. */
 .session-goal {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -7692,20 +7728,6 @@ a.add-project-github-open {
   overflow: auto;
 }
 
-.startup-strip {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
-  padding: 7px 12px; border-radius: var(--radius) var(--radius) 0 0;
-  border-bottom: 1px solid var(--vscode-editorWidget-border, #3a3d43);
-  background: color-mix(in srgb, var(--vscode-charts-blue, #4aa3ff) 9%, var(--vscode-input-background, #26282c));
-  color: var(--vscode-foreground, #e4e6ea); font-size: 12.5px;
-}
-.startup-strip[hidden], body.host-wait-visible .startup-strip { display: none; }
-.startup-stage { font-weight: 600; }
-.startup-detail { color: var(--vscode-descriptionForeground, #9aa1ab); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.startup-seconds { margin-left: auto; flex: none; color: var(--vscode-descriptionForeground, #9aa1ab); font-variant-numeric: tabular-nums; }
-.startup-strip .host-wait-spinner { width: 12px; height: 12px; }
-.startup-slow { background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 12%, var(--vscode-input-background, #26282c)); }
-.startup-slow .startup-detail { white-space: normal; overflow: visible; }
 .startup-output { flex: none; border: 0; padding: 0; background: transparent; color: var(--vscode-textLink-foreground, #4aa3ff); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .startup-output[hidden] { display: none; }
 /* One strip above every covering surface, with space reserved for its chrome. */

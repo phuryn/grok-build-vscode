@@ -185,7 +185,9 @@ field and restore the usual list.
 
 On desktop, phones and browsers, **New session** starts in the open
 conversation's project. The project button above the message box lets you
-switch before the first send. With no available open project or on an older
+switch before the first send. The button and Where stay visible and disabled
+while the conversation opens or the first worktree prompt is being prepared.
+With no available open project or on an older
 host, choose from the project picker. Type a project name or folder path to
 filter, and press Enter to start in the first available match.
 

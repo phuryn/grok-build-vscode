@@ -4653,27 +4653,31 @@
       ? worktreeOptions : undefined;
   }
 
+  function newChatControlsLocked() {
+    return !!(state.busy || state.startupStatus || worktreeRequest || state.railTransition || identityRestoring());
+  }
+
   function renderWhereChip() {
     const options = desktopWorktreeOptions();
     const hasHistory = state.sessionName?.sessionId === state.activeSessionId && state.sessionName?.hasHistory;
-    whereBtn.hidden = !options?.canChoose || !isCodingPurpose() || !!worktreeRequest || !!state.railTransition ||
-      identityRestoring() || !!hasHistory || visibleUserBubbleCount() > 0;
-    if (whereBtn.hidden) {
+    whereBtn.hidden = !options?.canChoose || !isCodingPurpose() || !!hasHistory || visibleUserBubbleCount() > 0;
+    whereBtn.disabled = newChatControlsLocked();
+    if (whereBtn.hidden || whereBtn.disabled) {
       wherePopover.hidden = true;
       whereBtn.setAttribute("aria-expanded", "false");
-      return;
     }
+    if (whereBtn.hidden) return;
     const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
     // A chevron like the project button beside it: both open a choice.
     whereBtn.innerHTML = `${options.where === "worktree" ? ICON.gitBranch : ICON.folder}<span class="btn-label">${escapeHtml(label)}</span>${ICON.chevronDown}`;
     whereBtn.setAttribute("aria-label", l10n("Where: {0}", label));
-    whereBtn.title = l10n("Where");
+    whereBtn.title = whereBtn.disabled ? l10n("Available once the conversation has finished opening") : l10n("Where");
   }
 
   function chooseWorktreeWhere(where, options = desktopWorktreeOptions()) {
     closePopovers();
     if (!options?.canChoose || desktopWorktreeOptions()?.sessionId !== options.sessionId
-      || !isCodingPurpose() || worktreeRequest) return;
+      || !isCodingPurpose() || whereBtn.hidden || newChatControlsLocked()) return;
     worktreeOptions = { ...options, where };
     renderWhereChip();
     vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where });
@@ -4683,7 +4687,7 @@
   whereBtn.onclick = (event) => {
     event.stopPropagation();
     const options = desktopWorktreeOptions();
-    if (!options?.canChoose || whereBtn.hidden) return;
+    if (!options?.canChoose || whereBtn.hidden || whereBtn.disabled || newChatControlsLocked()) return;
     const open = wherePopover.hidden;
     closePopovers();
     if (!open) return;
@@ -4721,6 +4725,8 @@
   };
 
   function clearWorktreeNotice() {
+    const progress = $("worktree-progress");
+    if (progress) setRunningWorkVisible(progress, false);
     worktreeNotice?.remove();
     worktreeNotice = undefined;
   }
@@ -4776,6 +4782,7 @@
         worktreeRequest = { sessionId: msg.sessionId };
         input.readOnly = true;
         updateSendButton();
+        renderNewProjectSwitcher();
         vscode.postMessage({ type: "desktopWorktree", action: "continue", sessionId: msg.sessionId, moveChanges });
       };
       if (!files.length) {
@@ -4803,7 +4810,7 @@
         finishWorktreeRequest();
       }
       if (msg.state === "failed" && worktreeRecovery === msg.sessionId) {
-        for (const button of worktreeNotice?.querySelectorAll("button") || []) button.disabled = false;
+        for (const button of (worktreeNotice || $("worktree-progress"))?.querySelectorAll("button") || []) button.disabled = false;
       } else {
         clearWorktreeNotice();
         worktreeRecovery = undefined;
@@ -4813,17 +4820,35 @@
       renderWhereChip();
       if (IS_REMOTE) refreshRemoteWorktreeFiles();
     } else {
-      const text = msg.state === "copyingFiles" ? l10n("Copying worktree files…")
+      const text = msg.state === "copyingFiles" ? l10n("Copying worktree files")
         : msg.state === "starting"
           ? (msg.waitingForWindow
             ? l10n("Waiting for the new window. If VS Code shows Restricted Mode there, click Manage, then Trust.")
-            : l10n("Starting in the worktree…"))
-          : l10n("Creating worktree…");
+            : l10n("Starting in the worktree"))
+          : l10n("Creating worktree");
       const cancel = (event) => {
         event.currentTarget.disabled = true;
         vscode.postMessage({ type: "desktopWorktree", action: "cancel", sessionId: msg.sessionId });
       };
-      worktreeBanner(text, msg.state !== "starting" || msg.cancellable ? [{ label: l10n("Cancel"), run: cancel }] : []);
+      worktreeNotice?.remove();
+      worktreeNotice = undefined;
+      const row = runningWorkRow("worktree-progress");
+      setRunningWorkLabel(row, text);
+      const label = row.querySelector(".running-work-label");
+      label.classList.toggle("running-work-long", !!msg.waitingForWindow);
+      if (msg.waitingForWindow) label.tabIndex = 0;
+      else label.removeAttribute("tabindex");
+      const actions = row.querySelector(".running-work-actions");
+      actions.replaceChildren();
+      if (msg.state !== "starting" || msg.cancellable) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "toolbar-btn";
+        button.textContent = l10n("Cancel");
+        button.onclick = cancel;
+        actions.appendChild(button);
+      }
+      setRunningWorkVisible(row, true);
     }
   }
 
@@ -9804,7 +9829,7 @@
     let button = $("new-project-btn");
     const named = state.sessionName;
     const repo = state.hostCaps?.newSessionInProject && (IS_REMOTE || IS_DESKTOP_CLIENT) && railAvailable() &&
-      !editorChat && !state.busy && !worktreeRequest && !state.railTransition && !identityRestoring() &&
+      !editorChat &&
       // Only a chat not started yet; a named empty one (a fork) stays in its project.
       named?.sessionId && named.sessionId === state.activeSessionId && named.newChat === true && !named.hasHistory &&
       visibleUserBubbleCount() === 0 && openConversationProject();
@@ -9826,8 +9851,10 @@
     const label = repo.label || cwdLeaf(repo.cwd);
     const choices = railRepos().filter(other => other.available && !sameCwd(other.cwd, repo.cwd));
     button.hidden = false;
-    button.disabled = choices.length === 0;
-    button.title = label;
+    const locked = newChatControlsLocked();
+    button.disabled = locked || choices.length === 0;
+    button.title = locked ? l10n("Available once the conversation has finished opening") : label;
+    if (locked && railMenuEl?.dataset.anchorId === "new-project") closeRailMenu();
     button.setAttribute("aria-label", choices.length ? l10n("Switch project from {0}", label) : label);
     // The project's own mark and tint, as its rows in the rail and in this
     // button's menu draw it, not a generic folder (Pawel, 2026-12-17).
@@ -9837,13 +9864,16 @@
     if (color) button.dataset.repoColor = color;
     else delete button.dataset.repoColor;
     button.querySelector(".model-chip-name").textContent = label;
-    button.onclick = () => openRailMenu(button, choices.map(other => ({
-      repo: other,
-      label: other.label || cwdLeaf(other.cwd),
-      icon: repoMarkHTML(other),
-      // A worktree first prompt is still on its way in this project.
-      onSelect: () => { if (!state.busy && !worktreeRequest) startRailSessionInProject(other, false, true); },
-    })), "new-project");
+    button.onclick = () => {
+      if (button.disabled || button.hidden || newChatControlsLocked()) return;
+      openRailMenu(button, choices.map(other => ({
+        repo: other,
+        label: other.label || cwdLeaf(other.cwd),
+        icon: repoMarkHTML(other),
+        // A worktree first prompt is still on its way in this project.
+        onSelect: () => { if (!button.hidden && !newChatControlsLocked()) startRailSessionInProject(other, false, true); },
+      })), "new-project");
+    };
   }
 
   function openNewSessionPicker(anchor) {
@@ -11563,13 +11593,13 @@
     const welcome = $("welcome");
     if (welcome) welcome.hidden = true;
     state.welcomeVisible = false;
+    syncWelcomeRunningWork();
     removeChatSetupCard();
     releaseProjectImportWelcome();
   }
 
-  /** The welcome panel's status line \u2014 the ONE place a pre-transcript wait is
-   *  announced. Busy states borrow the send button's loader-circle so every
-   *  "working" affordance spins the same way; settled states are plain text.
+  /** The welcome panel keeps the idle version. Its busy status is mirrored in
+   *  the running-work line above the composer.
    *  `dataset.status` records which busy state is showing, so a later clear can
    *  tell "the conversation finished loading" from "startup finished" without
    *  comparing display strings. */
@@ -11591,14 +11621,15 @@
     ver.dataset.status = busy ? text : "";
     if (!busy) {
       ver.textContent = text;
+      syncWelcomeRunningWork();
       renderWelcomeTip();
       return;
     }
     ver.textContent = "";
-    ver.insertAdjacentHTML("beforeend", ICON.spinner);
     const label = document.createElement("span");
     label.textContent = text;
     ver.appendChild(label);
+    syncWelcomeRunningWork();
     renderWelcomeTip();
   }
 
@@ -22850,6 +22881,101 @@ ${fullText}`
   }
 
   let startupTimer = null;
+  const runningWorkOrder = ["reconnecting-indicator", "identity-restoring-note", "worktree-progress", "startup-strip", "welcome-progress"];
+
+  function runningWorkRow(id) {
+    let slot = $("running-work");
+    if (!slot) {
+      slot = document.createElement("div");
+      slot.id = "running-work";
+      document.querySelector(".composer").prepend(slot);
+    }
+    let row = $(id);
+    if (row?.parentElement === slot) return row;
+    if (!row) {
+      row = document.createElement("div");
+      row.id = id;
+      row.hidden = true;
+    }
+    row.className = "running-work-row";
+    row.setAttribute("role", "status");
+    row.setAttribute("aria-live", "polite");
+    row.innerHTML = `<span class="grokking-icon" aria-hidden="true">${ICON.orbit}</span><span class="running-work-label"></span><span class="running-work-detail" hidden></span><span class="running-work-clock" aria-hidden="true"></span><span class="running-work-actions"></span>`;
+    const next = Array.from(slot.children).find(child => runningWorkOrder.indexOf(child.id) > runningWorkOrder.indexOf(id));
+    slot.insertBefore(row, next || null);
+    return row;
+  }
+
+  function setRunningWorkLabel(row, text) {
+    const label = row.querySelector(".running-work-label");
+    if (label.textContent !== text) label.textContent = text;
+    label.title = text;
+  }
+
+  function setRunningWorkVisible(row, visible) {
+    if (row.hidden === visible) row.hidden = !visible;
+    if (!visible) {
+      clearTimeout(row._progressTimer);
+      row._progressTimer = null;
+      row.querySelector(".running-work-clock").textContent = "";
+      return;
+    }
+    if (row._progressTimer != null) return;
+    const started = Date.now();
+    const paint = () => {
+      const elapsed = Date.now() - started;
+      row.querySelector(".running-work-clock").textContent = elapsed >= 3000 ? `· ${formatWaitElapsed(elapsed)}` : "";
+      row._progressTimer = setTimeout(paint, 1000 - elapsed % 1000);
+    };
+    paint();
+  }
+
+  function syncWelcomeRunningWork() {
+    const welcome = $("welcome"), version = $("welcome-version");
+    const active = welcome && !welcome.hidden && version && !version.hidden &&
+      version.classList.contains("welcome-status-busy") && !identityRestoring();
+    if (!active && !$("welcome-progress")) return;
+    const row = runningWorkRow("welcome-progress");
+    if (active) setRunningWorkLabel(row, version.dataset.status || version.textContent);
+    setRunningWorkVisible(row, !!active);
+  }
+
+  function syncRelayRunningWork() {
+    const reconnect = $("reconnecting-indicator");
+    if (reconnect) {
+      const row = runningWorkRow(reconnect.id);
+      setRunningWorkLabel(row, "Reconnecting");
+      setRunningWorkVisible(row, !reconnect.hidden);
+    }
+    const restoring = $("identity-restoring-note");
+    if (restoring) {
+      const row = runningWorkRow(restoring.id);
+      setRunningWorkLabel(row, "Restoring conversation");
+      setRunningWorkVisible(row, document.body.classList.contains("identity-restore-veil"));
+    }
+  }
+
+  function initRunningWork() {
+    syncWelcomeRunningWork();
+    syncRelayRunningWork();
+    if (typeof MutationObserver !== "function") return;
+    const welcome = $("welcome"), version = $("welcome-version");
+    const observer = new MutationObserver(syncWelcomeRunningWork);
+    if (welcome) observer.observe(welcome, { attributes: true, attributeFilter: ["hidden"] });
+    if (version) observer.observe(version, { attributes: true, attributeFilter: ["hidden", "class", "data-status"], childList: true, subtree: true, characterData: true });
+    const reconnect = $("reconnecting-indicator");
+    if (reconnect) new MutationObserver(syncRelayRunningWork).observe(reconnect, { attributes: true, attributeFilter: ["hidden"] });
+    let restoring = identityRestoring();
+    new MutationObserver(() => {
+      syncRelayRunningWork();
+      syncWelcomeRunningWork();
+      if (restoring !== identityRestoring()) {
+        restoring = identityRestoring();
+        renderNewProjectSwitcher();
+      }
+    }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  }
+
   function renderStartupStatus() {
     if (startupTimer !== null) clearTimeout(startupTimer);
     startupTimer = null;
@@ -22857,12 +22983,12 @@ ${fullText}`
     let strip = $("startup-strip");
     if (!startup) { if (strip) strip.hidden = true; return; }
     if (!strip) {
-      strip = document.createElement("div");
-      strip.id = "startup-strip";
-      strip.className = "startup-strip";
-      strip.innerHTML = '<span class="host-wait-spinner" aria-hidden="true"></span><span class="startup-stage" role="status"></span><span class="startup-detail"></span><span class="startup-seconds" aria-hidden="true"></span><button type="button" class="startup-output" hidden>Show output</button>';
+      strip = runningWorkRow("startup-strip");
+      strip.querySelector(".running-work-label").classList.add("startup-stage");
+      strip.querySelector(".running-work-detail").classList.add("startup-detail");
+      strip.querySelector(".running-work-clock").classList.add("startup-seconds");
+      strip.querySelector(".running-work-actions").innerHTML = '<button type="button" class="startup-output" hidden>Show output</button>';
       strip.querySelector("button").onclick = () => vscode.postMessage({ type: "showLogs" });
-      document.querySelector(".composer-card").prepend(strip);
     }
     const link = hostWait.snapshot();
     strip.hidden = !!(link && (!link.reachable || !link.restored));
@@ -22876,9 +23002,12 @@ ${fullText}`
     const label = { updating: "Updating the " + provider + " CLI", starting: "Starting " + provider,
       opening: "Opening the conversation", loading: "Loading " + count + "messages" }[startup.stage];
     strip.classList.toggle("startup-slow", slow);
-    strip.querySelector(".startup-stage").textContent = label;
-    strip.querySelector(".startup-detail").textContent = slow ? "· taking longer than usual" : startup.detail ? "· " + startup.detail : "";
-    strip.querySelector(".startup-seconds").textContent = seconds >= 3 ? seconds + "s" : "";
+    setRunningWorkLabel(strip, label);
+    const detail = strip.querySelector(".startup-detail");
+    const detailText = slow ? "· taking longer than usual" : startup.detail ? "· " + startup.detail : "";
+    if (detail.textContent !== detailText) detail.textContent = detailText;
+    detail.hidden = !detail.textContent;
+    strip.querySelector(".startup-seconds").textContent = seconds >= 3 ? "· " + seconds + "s" : "";
     strip.querySelector(".startup-output").hidden = !slow || IS_REMOTE || state.hostCaps?.showOutput !== true;
     startupTimer = setTimeout(renderStartupStatus, 1000 - Math.max(0, Date.now() - startup.startedAt) % 1000);
   }
@@ -29968,6 +30097,7 @@ ${fullText}`
     });
   }
   syncProviderVoice();
+  initRunningWork();
   initMermaid();
   initMathJax();
   claimRemoteTabIdentity((finalToken) => {

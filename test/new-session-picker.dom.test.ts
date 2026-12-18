@@ -61,7 +61,7 @@ function press(h: Harness, key: string) {
 }
 
 describe("New session in the rail", () => {
-  it("hides the project switch while a worktree first prompt is starting", () => {
+  it("disables the project and Where switches while a worktree first prompt is starting", () => {
     const h = boot({ surface: "desktop", selected: beta.cwd, active: beta.cwd,
       caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
     dispatch(h.window, { type: "session", sessionId: "empty-beta", provider: "grok", models: [] });
@@ -82,12 +82,39 @@ describe("New session in the rail", () => {
     dispatch(h.window, { type: "voiceSubmit", text: "First prompt" });
     expect(h.posted).toContainEqual(expect.objectContaining({ type: "desktopWorktree", action: "send", text: "First prompt" }));
     // The prompt is on its way in Beta, so it cannot also be carried to another project.
-    expect(switcher.hidden).toBe(true);
-    expect(where.hidden).toBe(true);
+    expect(switcher.hidden).toBe(false);
+    expect(where.hidden).toBe(false);
+    expect((switcher as HTMLButtonElement).disabled).toBe(true);
+    expect((where as HTMLButtonElement).disabled).toBe(true);
     alphaItem.click();
     expect(controls(h)).toEqual([]);
     dispatch(h.window, { type: "desktopWorktreeState", state: "failed", sessionId: "empty-beta" });
     expect(switcher.hidden).toBe(false);
+  });
+
+  it.each(["desktop", "phone"] as const)("keeps both selectors visible and inert through a slow opening on %s", surface => {
+    const h = boot({ surface, caps: { newSessionInProject: true } });
+    dispatch(h.window, { type: "session", sessionId: "fresh", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "fresh", cwd: beta.cwd, newChat: true });
+    dispatch(h.window, { type: "sessions", activeId: "fresh", entries: [], dots: {} });
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fresh", canChoose: true, where: "project", remoteOptions: true });
+    const project = h.doc.querySelector<HTMLButtonElement>("#new-project-btn")!;
+    const where = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+    dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    dispatch(h.window, { type: "startupStatus", provider: "grok", stage: "opening", elapsedMs: 20000 });
+    for (const button of [project, where]) {
+      expect(button.hidden).toBe(false);
+      expect(button.disabled).toBe(true);
+      expect(button.title).toBe("Available once the conversation has finished opening");
+      click(h.window, button);
+    }
+    expect(items(h.doc)).toHaveLength(0);
+    expect(h.doc.getElementById("where-popover")?.hidden).toBe(true);
+    dispatch(h.window, { type: "startupStatus", provider: "grok", stage: null });
+    dispatch(h.window, { type: "setBusy", value: false });
+    expect(project.disabled).toBe(false);
+    expect(where.disabled).toBe(false);
   });
 
   it.each(["desktop", "phone", "browser"] as const)("starts in the open project and switches before sending on %s", (surface) => {

@@ -35,8 +35,8 @@ describe("session startup composer strip", () => {
     status(h, "starting", { provider });
     const name = provider[0].toUpperCase() + provider.slice(1);
     expect(strip(h).querySelector(".startup-stage")?.textContent).toBe("Starting " + name);
-    expect(strip(h).parentElement?.className).toBe("composer-card");
-    expect(strip(h).parentElement?.firstElementChild).toBe(strip(h));
+    expect(strip(h).parentElement?.id).toBe("running-work");
+    expect(strip(h).querySelector(".grokking-icon svg")).not.toBeNull();
     expect(send(h).disabled).toBe(true);
     expect(send(h).title).toBe(name + " is still starting");
   });
@@ -58,15 +58,15 @@ describe("session startup composer strip", () => {
     expect(strip(h).textContent).not.toContain("taking longer than usual");
     expect(send(h).title).toBe(name + " is updating");
   });
-  it("reveals seconds at 3s and amber/output at 20s across stage changes", () => {
+  it("reveals seconds at 3s and the delay words/output at 20s across stage changes", () => {
     const h = boot(false, true); status(h, "starting");
     const seconds = () => strip(h).querySelector(".startup-seconds")?.textContent;
     vi.advanceTimersByTime(2999); expect(seconds()).toBe("");
-    vi.advanceTimersByTime(1); expect(seconds()).toBe("3s");
+    vi.advanceTimersByTime(1); expect(seconds()).toBe("· 3s");
     status(h, "opening", { elapsedMs: 3000, detail: "signing in" });
     vi.advanceTimersByTime(16999); expect(strip(h).classList.contains("startup-slow")).toBe(false);
     vi.advanceTimersByTime(1); expect(strip(h).classList.contains("startup-slow")).toBe(true);
-    expect(seconds()).toBe("20s");
+    expect(seconds()).toBe("· 20s");
     expect(strip(h).textContent).toContain("taking longer than usual");
     const output = strip(h).querySelector("button")!;
     expect(output.hidden).toBe(false); click(h.window, output);
@@ -87,8 +87,11 @@ describe("session startup composer strip", () => {
     expect(strip(h).textContent).toContain("taking longer than usual");
     expect(strip(h).querySelector("button")!.hidden).toBe(true);
   });
-  it("leaves an older host unchanged", () => {
+  it("moves an older host's busy welcome copy while retaining the idle version", () => {
     const h = boot();
+    const style = h.doc.createElement("style");
+    style.textContent = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
+    h.doc.head.appendChild(style);
     const welcome = h.doc.getElementById("welcome-version")!;
     dispatch(h.window, { type: "cliUpdating" });
     expect(welcome.hidden).toBe(false);
@@ -97,9 +100,14 @@ describe("session startup composer strip", () => {
     vi.advanceTimersByTime(30000);
     expect(strip(h)).toBeNull(); expect(send(h).title).toBe("Initializing\u2026");
     expect(welcome.textContent).toBe("Starting");
+    expect(h.doc.querySelector("#running-work #welcome-progress")?.textContent).toContain("Starting");
+    expect(h.window.getComputedStyle(welcome as any).display).toBe("none");
+    expect(h.doc.querySelector("#welcome-progress .running-work-clock")?.textContent).toBe("· 30s");
     dispatch(h.window, { type: "setBusy", value: false });
     expect(welcome.hidden).toBe(false);
     expect(welcome.textContent).toBe("Connected");
+    expect(h.window.getComputedStyle(welcome as any).display).not.toBe("none");
+    expect(h.doc.getElementById("welcome-progress")?.hidden).toBe(true);
   });
   it("ignores a startup frame older than one already handled", () => {
     const h = boot();
