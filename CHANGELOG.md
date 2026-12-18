@@ -4,14 +4,14 @@
 
 ### Added
 
-- **See background work until it ends.** When Claude Code or Grok leaves a shell command running, its step says **Running in background · live below** instead of looking finished. A **N running** strip above the message box lists running workflows, background commands and subagents still working after their turn, with elapsed times and **Stop** where the agent supports it. Tap a command's name to jump to its step. When it ends, the step shows the outcome, duration and any exit code, and the agent's own follow-up appears live in the chat.
+- **See background work until it ends.** When Claude Code or Grok leaves a shell command running, its step says **Running in background · live below** instead of looking finished. A **N running** strip above the message box lists running workflows, background commands and subagents still working after their turn, with elapsed times and **Stop** where the agent supports it. Tap a command's name to jump to its step. When it ends, the step shows the outcome, duration and any exit code the agent reports, and if the agent follows up on its own, the reply streams into the chat.
 - **Commands say what they are for.** Shell command rows show the purpose the agent gave, where it gives one; tap for the full command and output.
-- **Tool images as thumbnails.** Images a tool returns sit in a strip under the step that produced them. Tap one to enlarge it, and use the arrows to see the others.
+- **Tool images as thumbnails.** Images a tool returns sit in a strip under the step that produced them. Tap one to open it: VS Code opens it in an editor tab, and the chat viewer elsewhere has arrows to the others in the strip.
 
 ### Changed
 
-- **Running workflows move into the strip above the message box**, next to background commands; the conversation keeps a one-line trace where the run started.
-- **One working indicator for the whole reply.** The row that shows the agent is still working keeps the same icon, the agent's verb and the clock from the first second to the end of the reply.
+- **Workflows that report their progress move into the strip above the message box**, next to background commands; the conversation keeps a one-line trace where the run started.
+- **One working indicator at a time.** The row that shows the agent is still working keeps the same icon, the agent's verb and the turn's clock after the reply starts. While the agent thinks with thinking traces hidden, the Thinking row carries the clock instead of a second row.
 
 ## 4.17.43 — 2026-12-17
 
