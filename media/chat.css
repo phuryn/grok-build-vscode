@@ -2831,6 +2831,7 @@ body.thinking-hidden .msg.thinking { display: none; }
   font-variant-numeric: tabular-nums;
   font-size: 0.92em;
 }
+.turn-elapsed,
 .grokking-elapsed { opacity: 0.75; }
 
 /* Waiting-for-response shimmer: while grok works, the indicator labels sweep a

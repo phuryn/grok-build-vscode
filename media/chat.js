@@ -20294,7 +20294,7 @@ ${fullText}`
   function activityVerb() {
     if (state.activeProvider === "codex" || state.activeProvider === "deepseek") return THINKING_ACTIVITY_VERB;
     if (state.activeProvider === "claude") return CLAUDE_ACTIVITY_VERB;
-    if (state.activeProvider === "muse" || state.activeProvider === "agy") return "Working";
+    if (state.activeProvider === "muse" || state.activeProvider === "agy") return l10n("Working");
     return GROK_ACTIVITY_VERB;
   }
 
@@ -20322,10 +20322,12 @@ ${fullText}`
 
   function syncProviderVoice() {
     if (!newComposerHold) input.placeholder = COMPOSER_PLACEHOLDER[composerAgent()] || COMPOSER_PLACEHOLDER_UNNAMED;
-    if (!state.grokkingEl) return;
-    const label = state.grokkingEl.querySelector(".grokking-label");
-    if (label) label.textContent = activityVerb();
-    state.grokkingEl.setAttribute("aria-label", activityAriaLabel());
+    for (const el of [state.grokkingEl, state.turn.working]) {
+      if (!el) continue;
+      const label = el.querySelector(".grokking-label");
+      if (label) label.textContent = activityVerb();
+      el.setAttribute("aria-label", activityAriaLabel());
+    }
   }
 
   // "Thinking…" — the stand-in shown while thinking traces are hidden (#26, the
@@ -20396,9 +20398,13 @@ ${fullText}`
     if (!turnHasVisibleActivity() && !turn.working) showGrokking();
     if (state.grokkingEl || turn.startedAt == null) return;
     if (!turn.working) {
+      // The same row as the opening indicator, so a reply has one working
+      // style from start to end: the orbit icon, the agent's verb, the clock.
       const row = document.createElement("div");
       row.className = "turn-working";
-      row.textContent = l10n("Working");
+      row.innerHTML = `<span class="grokking-icon">${ICON.orbit}</span><span class="grokking-label"></span>`;
+      row.querySelector(".grokking-label").textContent = activityVerb();
+      row.setAttribute("aria-label", activityAriaLabel());
       row._waitStart = turn.startedAt;
       appendTranscriptChild(row);
       armWaitElapsed(row, "turn-elapsed");

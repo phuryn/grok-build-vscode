@@ -123,6 +123,21 @@ describe("the waiting indicator counts how long it has been waiting (#126)", () 
     expect(h.doc.querySelector(".turn-elapsed")).toBeNull();
   });
 
+  it("keeps the opening row's icon and verb once the reply has started", () => {
+    // Two looks for one wait read as two different states: an icon row first,
+    // then a plain "Working" line in the same reply.
+    const h = bootWaiting();
+    const opening = h.doc.querySelector(".grokking")!;
+    const verb = opening.querySelector(".grokking-label")!.textContent;
+    const aria = opening.getAttribute("aria-label");
+    dispatch(h.window, { type: "messageChunk", text: "Checking" });
+    const row = h.doc.querySelector(".turn-working")!;
+    expect(row.querySelector(".grokking-icon svg")).not.toBeNull();
+    expect(row.querySelector(".grokking-label")!.textContent).toBe(verb);
+    expect(row.getAttribute("aria-label")).toBe(aria);
+    expect(row.querySelector(".turn-elapsed")?.textContent).toBe("· 0s");
+  });
+
   it("yields to a decision and resumes one clock when resolved", () => {
     const h = bootWaiting();
     dispatch(h.window, { type:"messageChunk", text:"Checking" });
