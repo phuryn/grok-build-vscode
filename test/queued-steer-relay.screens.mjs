@@ -97,7 +97,6 @@ try {
     for (const theme of ["light", "dark"]) {
       const touch = surface === "phone";
       const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, colorScheme: theme });
-      await context.addInitScript(value => localStorage.setItem("grok-remote-theme", value), theme);
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));
