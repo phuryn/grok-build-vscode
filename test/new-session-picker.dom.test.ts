@@ -117,6 +117,28 @@ describe("New session in the rail", () => {
     expect(where.disabled).toBe(false);
   });
 
+  it.each(["desktop", "phone"] as const)("unlocks both selectors when the host hands a first send back on %s", surface => {
+    const h = boot({ surface, caps: { newSessionInProject: true } });
+    dispatch(h.window, { type: "session", sessionId: "fresh", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "fresh", cwd: beta.cwd, newChat: true });
+    dispatch(h.window, { type: "sessions", activeId: "fresh", entries: [], dots: {} });
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fresh", canChoose: true, where: "project", remoteOptions: true });
+    const project = h.doc.querySelector<HTMLButtonElement>("#new-project-btn")!;
+    const where = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+    dispatch(h.window, { type: "voiceSubmit", text: "First prompt" });
+    expect(h.posted).toContainEqual(expect.objectContaining({ type: "send", text: "First prompt" }));
+    expect(project.disabled).toBe(true);
+    expect(where.disabled).toBe(true);
+    // The turn never started (an attachment could not be read): the text comes back and no setBusy follows.
+    dispatch(h.window, { type: "restoreComposer", text: "First prompt", sessionId: "fresh" });
+    expect(h.doc.querySelector<HTMLTextAreaElement>("#input")!.value).toBe("First prompt");
+    expect(project.hidden).toBe(false);
+    expect(where.hidden).toBe(false);
+    expect(project.disabled).toBe(false);
+    expect(where.disabled).toBe(false);
+  });
+
   it.each(["desktop", "phone", "browser"] as const)("starts in the open project and switches before sending on %s", (surface) => {
     const h = boot({ surface, selected: alpha.cwd, active: beta.cwd,
       caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });

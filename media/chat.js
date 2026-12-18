@@ -28522,7 +28522,8 @@ ${fullText}`
         break;
     }
     if (SETTINGS_LIVE_MSGS.has(msg.type)) refreshSettingsOverlay();
-    if (["initialState", "sessionName", "setBusy", "sessions", "repos", "userMessage", "clearMessages", "hostLink", "error", "composerDraftSession"].includes(msg.type)) {
+    // restoreComposer: a refused first send clears busy without a setBusy, and project and Where unlock with it.
+    if (["initialState", "sessionName", "setBusy", "sessions", "repos", "userMessage", "clearMessages", "hostLink", "error", "composerDraftSession", "restoreComposer"].includes(msg.type)) {
       renderNewProjectSwitcher();
     }
     if (providerConfigPanel && ["initialState", "session", "sessionName", "setBusy", "agentStart", "agentEnd"].includes(msg.type)) {
