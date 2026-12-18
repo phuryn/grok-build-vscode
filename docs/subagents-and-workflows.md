@@ -1,7 +1,7 @@
 # Subagents and workflows
 
-How the extension shows work that an agent hands to other agents, for each of
-the four CLIs it drives, and why the cards look the way they do. For the
+How the extension shows work that an agent hands to other agents, for each
+CLI it drives, and why the cards look the way they do. For the
 message flow around it see [architecture.md](architecture.md); the raw wire
 captures behind this page are in
 [research/subagent-workflow-shapes.md](../research/subagent-workflow-shapes.md).
