@@ -15960,6 +15960,8 @@
     return middleElide(shown, 40);
   }
 
+  const RUNNING_COMMAND_LABEL = "Running command";
+
   function inProgressLabel(call) {
     const messaging = agentMessagingToolLabel(call);
     if (messaging) return messaging;
@@ -15996,8 +15998,10 @@
     if (kind === "delete") return filePath ? `Deleting ${prettyPath(filePath)}` : "Deleting file";
     if (kind === "fetch") return isMediaGenToolCall(call, state.activeProvider) ? "Generating" : "Fetching page";
     if (isShellToolCall(call) || kind === "execute") {
+      // The agent's description, else the command itself (Codex sends none).
       const purpose = shellToolPurpose(call) || backgroundCommands.get(call.toolCallId)?.purpose;
-      return purpose ? middleElide(purpose, TOOL_LABEL_MAX) : "Running command";
+      const command = purpose || shellCommandText(call).replace(/\s+/g, " ").trim();
+      return command ? middleElide(command, TOOL_LABEL_MAX) : RUNNING_COMMAND_LABEL;
     }
     // A tool we didn't predict still shows — but never echo a long title verbatim.
     return name && name.length < 30 ? `Running ${name}` : "Running tool";
@@ -16355,24 +16359,30 @@
     scrollToBottom();
   }
 
-  function runningToolGroupCall(el) {
-    return el._calls.findLast(call => !["completed", "failed", "cancelled"].includes(call.status)) || el._calls.at(-1);
+  // The running header names the newest active call. Claude sends a command
+  // before its description, so a call that can't name itself yet keeps the
+  // previous name on screen instead of flashing "Running command" (owner,
+  // 2026-12-18: "No interruptions like 'Running command' which says nothing").
+  function runningToolGroupLabel(el) {
+    const named = el._calls.map(call => ({ call, label: inProgressLabel(call) }))
+      .filter(entry => entry.label !== RUNNING_COMMAND_LABEL);
+    const active = entry => !["completed", "failed", "cancelled"].includes(entry.call.status);
+    return (named.findLast(active) || named.at(-1))?.label || RUNNING_COMMAND_LABEL;
   }
 
   function refreshRunningToolGroupTitle(group) {
     if (!group?.classList.contains("in-progress") || !Array.isArray(group._calls)) return;
-    const call = runningToolGroupCall(group);
     const title = group.querySelector(".tool-group-running-title");
-    const label = call && inProgressLabel(call);
-    if (title && label && title.textContent !== label) title.textContent = label;
+    const label = runningToolGroupLabel(group);
+    if (title && title.textContent !== label) title.textContent = label;
   }
 
   function paintRunningToolGroup(el) {
     el.classList.add("in-progress");
-    const call = runningToolGroupCall(el);
+    const call = el._calls.at(-1);
     el.querySelector(".tool-group-header").innerHTML =
       toolIconFor(el._calls) +
-      `<span class="tool-group-label"><span class="tool-group-running-title">${escapeHtml(inProgressLabel(call))}</span></span>` +
+      `<span class="tool-group-label"><span class="tool-group-running-title">${escapeHtml(runningToolGroupLabel(el))}</span></span>` +
       TOOL_RUNNING_DOTS +
       `<span class="tool-chevron" aria-hidden="true">${ICON.chevronRight}</span>`;
     // The rebuild above wipes the header's totals slot — re-paint it, or an edit

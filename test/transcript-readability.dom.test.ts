@@ -18,7 +18,7 @@ const cases = [
 ];
 
 describe("command purpose in the transcript", () => {
-  it.each(cases)("names the running %s command in the group header", (provider, purpose) => {
+  it.each(cases)("names the running %s command in the group header", (provider, purpose, shellCommand) => {
     const h = bootWebview({ remote: true });
     for (const { call } of shellFrames.filter(frame => frame.provider === provider && frame.call.status !== "completed")) {
       const routed = routeSessionUpdate(provider === "claude" ? normalizeClaudeUpdate(call).update : call);
@@ -27,7 +27,7 @@ describe("command purpose in the transcript", () => {
     }
     const group = h.doc.querySelector(".tool-group.in-progress")!;
     const header = group.querySelector(".tool-group-header")!;
-    const expected = provider === "codex" ? "Running command" : purpose;
+    const expected = provider === "codex" ? shellCommand : purpose;
     expect(group.querySelector(".tool-group-label")?.textContent).toBe(expected);
     click(h.window, header);
     expect(group.classList.contains("expanded")).toBe(true);
@@ -52,7 +52,27 @@ describe("command purpose in the transcript", () => {
     dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "second", status: "completed" } });
     expect(label()).toBe("Read the release procedure");
     command("third");
-    expect(label()).toBe("Running command");
+    expect(label()).toBe("echo test");
+    h.window.close();
+  });
+
+  it("keeps the previous name while a new command has not named itself", () => {
+    const h = bootWebview();
+    const label = () => h.doc.querySelector(".tool-group-label")?.textContent;
+    const seen: string[] = [];
+    const record = () => { const text = label(); if (text && seen.at(-1) !== text) seen.push(text); };
+    dispatch(h.window, { type: "toolCall", call: { toolCallId: "first", title: "Bash", kind: "execute", status: "in_progress",
+      rawInput: { command: "cat CLAUDE.md", description: "Read the release procedure" } } });
+    record();
+    dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "first", status: "completed" } });
+    record();
+    // Claude's next command arrives with an empty input, then names itself.
+    dispatch(h.window, { type: "toolCall", call: { toolCallId: "second", title: "Bash", kind: "execute", status: "pending", rawInput: {} } });
+    record();
+    dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "second", status: "in_progress",
+      rawInput: { command: "rg '^#' TESTS.md", description: "List headings of the testing docs" } } });
+    record();
+    expect(seen).toEqual(["Read the release procedure", "List headings of the testing docs"]);
     h.window.close();
   });
 
@@ -61,7 +81,7 @@ describe("command purpose in the transcript", () => {
     dispatch(h.window, { type: "toolCall", call: { toolCallId: "background", kind: "execute", title: "Run command",
       status: "in_progress", rawInput: { command: "npm run dev" } } });
     const header = () => h.doc.querySelector(".tool-group-running-title")?.textContent;
-    expect(header()).toBe("Running command");
+    expect(header()).toBe("npm run dev");
     dispatch(h.window, { type: "backgroundCommands", commands: [{ toolCallId: "background", status: "running",
       elapsedMs: 1000, purpose: "Keep the development server running" }] });
     expect(header()).toBe("Keep the development server running");
