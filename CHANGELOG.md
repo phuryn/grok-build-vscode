@@ -8,13 +8,13 @@
 
 ### Changed
 
-- **One place for "please wait".** Opening a conversation, preparing a new worktree (with **Cancel**), and on a phone or browser restoring the conversation or reconnecting, all show on one line just above the message box. The transcript keeps that space free, so nothing jumps when the line appears. While a new chat opens, the project and **Where** buttons stay visible but dimmed until it is ready.
+- **One place for "please wait".** Opening a conversation, preparing a new worktree (with **Cancel** while it can still be stopped), and on a phone or browser restoring the conversation or reconnecting, all show on one line just above the message box. The transcript keeps that space free, so nothing jumps when the line appears. While a new chat starts on its first message or prepares its worktree, the project and **Where** buttons stay visible but dimmed.
 
 ### Fixed
 
-- **Separate agent messages stay separate.** When Codex, Claude Code or Muse Code sends a reply as several messages, each shows as its own block instead of running together. Export and read aloud keep the break.
+- **Separate agent messages stay separate.** When Codex, Claude Code or Muse Code sends a reply as several messages, each shows as its own block instead of running together. Export keeps the break too.
 - **Claude Code workflows no longer show an extra step** that only repeated the workflow's launch summary.
-- **Paused workflows read as paused.** The strip above the message box counts running and paused work separately, and a paused workflow's clock is hidden until you resume it. Work left over from an earlier turn no longer hides the working indicator of the current one.
+- **Paused workflows read as paused.** The strip above the message box counts running and paused work separately, and a paused workflow's clock is hidden until you resume it. A workflow still running from an earlier turn no longer hides the working indicator of the current one.
 - **The working indicator stays accurate through a turn.** A finished reasoning step no longer stays marked as in progress after a question, a subagent hand-off, a tool call or the start of the reply. The indicator is set right again after a reload, an answered question or approval, and when the agent stops.
 
 ## 4.17.44 — 2026-12-18
