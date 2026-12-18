@@ -3573,6 +3573,20 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 /* A running group stays muted like the Grokking / Thinking indicators ÔÇö the
    blinking dots convey activity, not a brighter text color. */
 .tool-group-label { color: inherit; }
+.tool-group.in-progress > .tool-group-header > .tool-group-label {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+}
+.tool-group-running-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-group.in-progress .tool-group-diff-totals { flex: 0 0 auto; white-space: pre; }
+.tool-group.in-progress > .tool-group-header > :is(.tool-dots, .tool-chevron) { flex-shrink: 0; }
 .tool-dots { display: none; }
 .tool-group.in-progress .tool-dots, .agent-message-row.in-progress .tool-dots:not([hidden]) {
   display: inline-flex;

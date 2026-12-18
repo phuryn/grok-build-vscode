@@ -2,7 +2,7 @@
 
 ## Long turns and image steering
 
-Run `npm test -- --maxWorkers=4 backend-steering steer-send queued-steer-delivery queue-controls effort-queue image-attach image-delivery steering-replay session-start-retry plan-native-verdict exit-empty-session wait-elapsed turn-progress turn-segments` from the extension. These tests use scripted replies. The image matrix stages the two portrait JPEGs captured from a synthetic browser selection and checks the content blocks byte for byte. It covers plain text, one image, mixed text and image, and two through four images with Send, Queue and Steer. It also checks refusal or queue fallback where appropriate.
+Run `npm test -- --maxWorkers=4 backend-steering steer-send queued-steer-delivery remote-queue-draft remote-queue-delivery queue-controls effort-queue image-attach image-delivery steering-replay session-start-retry plan-native-verdict exit-empty-session wait-elapsed turn-progress turn-segments` from the extension. These tests use scripted replies. The image matrix stages the two portrait JPEGs captured from a synthetic browser selection and checks the content blocks byte for byte. It covers plain text, one image, mixed text and image, and two through four images with Send, Queue and Steer. It also checks refusal or queue fallback where appropriate. The queued Steer regression drives Claude and Codex through the live host and renderer with a shell call in progress, including a repeated queue snapshot between touch down and up, requester-specific refusal notices, desk queue and composer Steer, and a queue that flushes after a pending question is answered.
 
 For a separate, authorized Antigravity check use [the keyless scenario](test/fixtures/agy-steering.json). Record the advertised version and image capability first. Start the prompt and use explicit Steer for each correction while the job runs, without waiting for the preceding RPC to finish. Attach the files from the same directory in list order. Record dispatch and confirmation times separately. Compare the transcript, reported colors, tool completion and single footer with the expected values. In a separate run press Stop between corrections and check that undelivered work remains editable. The fixture itself makes no requests.
 
@@ -727,7 +727,9 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
 
 - `test/transcript-readability.dom.test.ts` replays provider-shaped shell frames,
   including Grok's background retitle and Antigravity's `CommandLine`. It checks
-  live and replayed row text, preserved command details, export, the image strip,
+  live and replayed row text, running header purposes for all six providers (Codex has
+  no purpose in the captured shape), a generic fallback, late descriptions, the newest
+  running call, late background purposes and capped labels, preserved command details, export, the image strip,
   late image placement, editor opening, and viewer navigation with remote image
   responses. The DeepSeek and desk-alert suites cover the command people approve.
 - `test/tool-media-origin.test.ts` checks that the host tags ordinary tool images
@@ -742,6 +744,14 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   focus, Enter choosing Keep files, Undo files, and separate prose blocks at
   desktop and 412 px phone widths in both themes. The 320 px dialog check
   keeps every action inside the viewport.
+  The queued Steer and running command scenes exercise a touch held across a duplicate
+  queue snapshot and check the refusal notice and header at phone and desk widths in
+  both themes, including long labels and the chevron's geometry at narrow widths.
+  After syncing the renderer into a keyless relay checkout and building it, run
+  `node test/queued-steer-relay.screens.mjs <relay-checkout> <capture-directory>`
+  with Node 24 for the encrypted `/chat` journey. The real browser queues a message,
+  holds a touch through a repeated snapshot, sends one Steer, and shows the warning
+  alongside the still-queued text. The stub host supplies the scripted refusal.
 
 ### Background work strip
 

@@ -6,6 +6,41 @@ import { Session } from "../src/session";
 import { deliveryId, queueDeliveryHost, type QueueHost } from "./remote-queue-fixture";
 
 describe("remote queue delivery", () => {
+  it.each(["unreadable image", "missing pasted text", "changed destination"])("reports a queued Steer refusal for %s", async reason => {
+    const h = queueDeliveryHost();
+    const steer = vi.spyOn(h.client, "interject").mockResolvedValue("ok");
+    const photo = makeImageChip("/fixture/photo.png", 1, "image/png");
+    if (reason === "unreadable image") {
+      h.session.chips = [photo];
+      h.sidebar.readImageChip = vi.fn(async () => "failed");
+    }
+    await h.submit("refuse-steer", "keep me", reason === "unreadable image" ? [photo.id] : []);
+    const action = { type: "steerQueued", queueRevision: queueSnapshotId(h.session.queuedSends),
+      contributionIds: [deliveryId("refuse-steer")] };
+    const original = h.session.queuedSends[0];
+    if (reason === "missing pasted text") h.sidebar.readPastedTextContext = () => undefined;
+    if (reason === "changed destination") h.session.autoApprove = true;
+    await h.receive(action);
+    expect(steer).not.toHaveBeenCalled();
+    expect(h.session.queuedSends).toEqual([original]);
+    expect(h.session.queuedSendPaused).toBe(true);
+    const copy = reason === "unreadable image" ? "Couldn't read an attachment for Codex. Your queued messages are paused."
+      : reason === "missing pasted text" ? "Couldn't read an attachment for Codex. Check your message before sending again."
+      : "The conversation with Codex changed. Your queued messages are paused.";
+    expect(h.sidebar.reportRequester).toHaveBeenCalledWith(expect.objectContaining({ clientId: "viewer" }), "warning", copy);
+  });
+
+  it("explains why an older phone cannot steer a host-owned queue", async () => {
+    const h = queueDeliveryHost();
+    await h.submit("accepted", "keep me");
+    const steer = vi.spyOn(h.client, "interject");
+    await h.receive({ type: "steerSend", text: "keep me", fromQueue: true });
+    expect(steer).not.toHaveBeenCalled();
+    expect(h.session.queuedSends.map(entry => entry.text)).toEqual(["keep me"]);
+    expect(h.sidebar.reportRequester).toHaveBeenCalledWith(expect.objectContaining({ clientId: "viewer" }), "warning",
+      "Wait for the queued messages for Codex to send, or edit them.");
+  });
+
   it("checks a submission and queued Steer against the new binding after a transition", async () => {
     const h = queueDeliveryHost();
     await h.submit("existing", "for this turn");

@@ -1,9 +1,10 @@
 import { effortHost } from "./effort-harness";
+import type { AcpBackend } from "../src/acp-backend";
 
 export const deliveryId = (name: string) => `queue-delivery-${name}`;
 
-export function queueDeliveryHost() {
-  const h = effortHost();
+export function queueDeliveryHost(backend?: AcpBackend) {
+  const h = effortHost(backend);
   const uplink = h.sidebar.uplink;
   uplink.queueDeliveryAvailable = true;
   uplink.hasQueueSubmit = (id: string) => id === "viewer" && uplink.queueDeliveryAvailable;

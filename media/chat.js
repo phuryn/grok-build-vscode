@@ -15995,8 +15995,9 @@
     }
     if (kind === "delete") return filePath ? `Deleting ${prettyPath(filePath)}` : "Deleting file";
     if (kind === "fetch") return isMediaGenToolCall(call, state.activeProvider) ? "Generating" : "Fetching page";
-    if (/^(bash|execute|run_command|run_terminal_command|shell|run_bash|powershell|pwsh)$/.test(name) || kind === "execute") {
-      return "Running command";
+    if (isShellToolCall(call) || kind === "execute") {
+      const purpose = shellToolPurpose(call) || backgroundCommands.get(call.toolCallId)?.purpose;
+      return purpose ? middleElide(purpose, TOOL_LABEL_MAX) : "Running command";
     }
     // A tool we didn't predict still shows — but never echo a long title verbatim.
     return name && name.length < 30 ? `Running ${name}` : "Running tool";
@@ -16354,12 +16355,24 @@
     scrollToBottom();
   }
 
+  function runningToolGroupCall(el) {
+    return el._calls.findLast(call => !["completed", "failed", "cancelled"].includes(call.status)) || el._calls.at(-1);
+  }
+
+  function refreshRunningToolGroupTitle(group) {
+    if (!group?.classList.contains("in-progress") || !Array.isArray(group._calls)) return;
+    const call = runningToolGroupCall(group);
+    const title = group.querySelector(".tool-group-running-title");
+    const label = call && inProgressLabel(call);
+    if (title && label && title.textContent !== label) title.textContent = label;
+  }
+
   function paintRunningToolGroup(el) {
     el.classList.add("in-progress");
-    const call = el._calls.at(-1);
+    const call = runningToolGroupCall(el);
     el.querySelector(".tool-group-header").innerHTML =
       toolIconFor(el._calls) +
-      `<span class="tool-group-label">${escapeHtml(inProgressLabel(call))}</span>` +
+      `<span class="tool-group-label"><span class="tool-group-running-title">${escapeHtml(inProgressLabel(call))}</span></span>` +
       TOOL_RUNNING_DOTS +
       `<span class="tool-chevron" aria-hidden="true">${ICON.chevronRight}</span>`;
     // The rebuild above wipes the header's totals slot — re-paint it, or an edit
@@ -16485,6 +16498,7 @@
     if ((meta || command) && group && !group.classList.contains("in-progress")) showToolGroupSummary(group);
     if ((meta || command) && row._call) {
       applyToolLabel(row.querySelector(".tool-item-label, .tool-label"), row._call);
+      refreshRunningToolGroupTitle(group);
     }
     if (!command) {
       meta?.remove();
@@ -16929,20 +16943,13 @@ ${fullText}`
     }
     const labelEl = item.querySelector(".tool-item-label, .tool-label");
     if (labelEl) applyToolLabel(labelEl, merged, !item.classList.contains("workflow-tool-marker"));
-    // The running header names the NEWEST call (addToToolGroup), and its
+    // The running header names the newest still-running call, and its
     // argument often arrives on an update rather than the first tool_call —
     // Claude ships an empty rawInput and fills it in. Without this the header
     // sits on a bare "Searching" for the whole search, which is the half of
     // #145 worth fixing. Only while running: once the batch closes the header
     // is a summary, not a verb.
-    if (groupCalls && groupCalls.classList.contains("in-progress") && Array.isArray(groupCalls._calls)) {
-      const newest = groupCalls._calls[groupCalls._calls.length - 1];
-      const hdrLabel = groupCalls.querySelector(".tool-group-label");
-      if (hdrLabel && newest && newest.toolCallId === id) {
-        hdrLabel.textContent = inProgressLabel(merged);
-        paintGroupDiffTotals(groupCalls); // textContent just wiped the totals slot
-      }
-    }
+    refreshRunningToolGroupTitle(groupCalls);
     // A shell command that only shows up on the update still earns its IN/OUT
     // box; attachCommandDetails is a no-op once the row already has one.
     // MCP args that arrive after a pending row use the same attach.
@@ -17259,14 +17266,7 @@ ${fullText}`
     const itemLabel = item.querySelector(".tool-item-label");
     if (itemLabel && item._call) applyToolLabel(itemLabel, item._call);
     const group = item.closest && item.closest(".tool-group");
-    if (group && group.classList.contains("in-progress") && item._call) {
-      const groupLabel = group.querySelector(".tool-group-label");
-      if (groupLabel) {
-        const totals = groupLabel.querySelector(".tool-group-diff-totals");
-        groupLabel.textContent = inProgressLabel(item._call);
-        if (totals) groupLabel.appendChild(totals);
-      }
-    }
+    if (group && item._call) refreshRunningToolGroupTitle(group);
 
     // Always-visible +A −R on the row (and the roll-up onto the group header).
     const stat = makeDiffStat(added, removed);
@@ -19696,16 +19696,18 @@ ${fullText}`
     scrollToBottom();
   }
 
-  function addPlanNotice(text, icon) {
+  function addPlanNotice(text, icon, hostNotice = false) {
     // The same notice straight after itself says nothing new: a phone that sends
     // twice while its machine is away is told once (owner-hit 2026-12-06).
-    const footer = historyPark ? null : messagesEl.querySelector(".continuation-link.in");
+    const footer = historyPark ? null : state.queuedWrapEl?.parentNode === messagesEl
+      ? state.queuedWrapEl : messagesEl.querySelector(".continuation-link.in");
     const last = footer ? footer.previousElementSibling : (historyPark || messagesEl).lastElementChild;
     if (last && last.classList.contains("plan-notice") && last.textContent === text) return;
     clearWelcome();
-    hideGrokking();
+    if (!hostNotice) hideGrokking();
     const el = document.createElement("div");
     el.className = "plan-notice";
+    if (hostNotice) el.setAttribute("role", "status");
     el.innerHTML = `${icon || ICON.listTree}<span>${escapeHtml(text)}</span>`;
     appendTranscriptChild(el);
     scrollToBottom();
@@ -24604,6 +24606,21 @@ ${fullText}`
       wrap.className = "queued-msgs";
       state.queuedWrapEl = wrap;
     }
+    const paused = !rejected && state.queuePaused;
+    const queueId = rejected ? undefined : state.queueId;
+    const contributionIds = state.sendQueue.map(item => item.id);
+    const canSteerQueue = !IS_REMOTE || (queueSubmitAvailable()
+      ? !!queueId && state.sendQueue.every(item => item.id && !item.legacy)
+      : !state.hostCaps?.queueSubmit && !state.sendQueue.some(item => item.admitted));
+    const showSteer = !paused && !rejected && canSteerQueue && state.steerSupported && steerableProvider();
+    // Replayed snapshots can arrive between touch down and up. Keep the actual
+    // controls (and their pointer capture) when the displayed queue is identical.
+    const renderKey = JSON.stringify([text, chips, rejected, paused, queueId, contributionIds,
+      state.queueCanResume, state.queuedSubmissionRejected, showSteer, state.activeProviderNamed, agentName(),
+      !!state.hostCaps?.queueSubmit]);
+    if (wrap._renderKey === renderKey && wrap.parentNode === messagesEl && !wrap.dataset.pendingClear
+        && !historyPark && !inAtomicCommit && !pendingTranscriptClear) return;
+    wrap._renderKey = renderKey;
     wrap.innerHTML = "";
     const msg = document.createElement("div");
     msg.className = "msg user queued";
@@ -24613,7 +24630,6 @@ ${fullText}`
     hdr.className = "queued-hdr";
     const tag = document.createElement("span");
     tag.className = "queued-tag";
-    const paused = !rejected && state.queuePaused;
     tag.innerHTML = `${ICON.clock}<span>${escapeHtml(paused || state.queuedSubmissionRejected || rejected ? l10n("Not sent") : l10n("Queued"))}</span>`;
     tag.title = paused ? l10n("Not sent") : state.queuedSubmissionRejected || rejected
       ? l10n("The relay rejected this prompt. Edit it to retry, or remove it.")
@@ -24622,7 +24638,6 @@ ${fullText}`
         : l10n("Sends when the agent finishes");
     const actions = document.createElement("span");
     actions.className = "queued-actions";
-    const queueId = rejected ? undefined : state.queueId;
     if (paused && queueId && state.queueCanResume && (!IS_REMOTE || state.hostCaps?.queueSubmit)) {
       const resume = document.createElement("button");
       resume.type = "button";
@@ -24687,11 +24702,7 @@ ${fullText}`
     // item queued rather than a silent drop.
     // A local "Not sent" block can cover a different queue on the host.
     // Its Edit and Remove actions are local, and it has no queue to claim.
-    const contributionIds = state.sendQueue.map(item => item.id);
-    const canSteerQueue = !IS_REMOTE || (queueSubmitAvailable()
-      ? state.sendQueue.every(item => item.id && !item.legacy)
-      : !state.hostCaps?.queueSubmit && !state.sendQueue.some(item => item.admitted));
-    if (!paused && !rejected && canSteerQueue && state.steerSupported && steerableProvider()) {
+    if (showSteer) {
       const steerBtn = document.createElement("button");
       steerBtn.className = "queued-action queued-steer";
       steerBtn.title = state.activeProviderNamed
@@ -24701,16 +24712,20 @@ ${fullText}`
       steerBtn.type = "button";
       queueAction(steerBtn, () => {
         if (queueSubmitAvailable()) {
-          vscode.postMessage({ type: "steerQueued", queueRevision: queueId,
-            contributionIds });
+          if (vscode.postMessage({ type: "steerQueued", queueRevision: queueId, contributionIds }) === false) {
+            addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
+          }
           return;
         }
-        if (IS_REMOTE && state.hostCaps?.queueSubmit) return;
+        if (IS_REMOTE && state.hostCaps?.queueSubmit) {
+          addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
+          return;
+        }
         // Every remoteSteering host consumes fromQueue itself. A separate
         // clear could erase a refusal, or work added by another view.
         const msg = { type: "steerSend", text, fromQueue: true };
         if (chips.length) msg.chips = chips;
-        vscode.postMessage(msg);
+        if (vscode.postMessage(msg) === false) addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
       }, true);
       actions.appendChild(steerBtn);
     }
@@ -28146,7 +28161,7 @@ ${fullText}`
         break;
       case "hostNotice":
         if (msg.level === "warning") endContinuationCarry(); // A refused continuation is reported this way on a phone.
-        addPlanNotice(msg.text);
+        addPlanNotice(msg.text, undefined, true);
         break;
       case "xaiNotification":
         break;

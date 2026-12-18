@@ -198,6 +198,8 @@ describe("steerSend carries attachments", () => {
       expect(request).not.toHaveBeenCalled();
       expect(session.queuedSends).toEqual([]);
       expect(sidebar.posted).toEqual([]);
+      expect(sidebar.reportRequester).toHaveBeenCalledTimes(2);
+      expect(sidebar.reportRequester).toHaveBeenCalledWith(undefined, "warning", expect.stringContaining("changed. Check them before trying again."));
     },
   );
 
@@ -227,6 +229,7 @@ describe("steerSend carries attachments", () => {
         expect(interject).not.toHaveBeenCalled();
         expect(sidebar.posted).toEqual([]);
       }
+      expect(sidebar.reportRequester).toHaveBeenCalledTimes(7);
     },
   );
 

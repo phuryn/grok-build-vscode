@@ -223,6 +223,80 @@ async function captureStageOne(page, surface, theme, width, height) {
   console.log(`Stage 1 dialog and agent blocks checked at ${surface} ${captureWidth}px, ${theme}`);
 }
 
+async function captureStageThree(page, surface, theme, width, height) {
+  const phone = surface === "phone";
+  const post = frame => hostMsg(page, frame);
+  await post({ type: "clearMessages" });
+  await post({ type: "initialState", appPurpose: "coding", steerByDefault: false,
+    capabilities: { remoteSteering: true, queueSendChips: true, ...(phone ? { queueSubmit: true } : {}) } });
+  await post({ type: "session", sessionId: "claude-fixture", provider: "claude", currentModelId: "opus",
+    models: [{ modelId: "opus", name: "Opus" }] });
+  await post({ type: "providerState", providers: [{ id: "claude", connected: true }] });
+  await post({ type: "sessionName", sessionId: "claude-fixture", name: "Review the release", cwd: "/example" });
+  await post({ type: "steeringState", supported: true, provider: "claude" });
+  await post({ type: "userMessage", text: "Check the release procedure and testing docs.", chips: [] });
+  await post({ type: "agentStart" });
+  await post({ type: "setAllToolDetails", open: false });
+  await post(command("procedure", "cat CLAUDE.md", "Read the release procedure"));
+  const running = command("headings", "rg '^#' TESTS.md", "List headings of the testing docs");
+  running.call.status = "in_progress";
+  await post(running);
+  const group = page.locator(".tool-group.in-progress");
+  const label = group.locator(".tool-group-label");
+  assert.equal(await label.innerText(), running.call.rawInput.description);
+  assert.ok(await group.locator(".tool-group-body").isHidden());
+  await page.screenshot({ path: `${out}/command-header-collapsed-${surface}-${theme}.png` });
+  await post({ type: "setAllToolDetails", open: true });
+  assert.equal(await group.locator(".tool-item-label").last().innerText(), await label.innerText());
+  await page.screenshot({ path: `${out}/command-header-expanded-${surface}-${theme}.png` });
+
+  const long = "Read the release notes " + "and check every documented test ".repeat(12) + "before publishing";
+  await post({ type: "toolCallUpdate", call: { toolCallId: "headings", rawInput: { ...running.call.rawInput, description: long } } });
+  assert.equal(await label.innerText(), await group.locator(".tool-item-label").last().innerText());
+  for (const w of phone ? [320, 360, 390] : [width]) {
+    await page.setViewportSize({ width: w, height });
+    const header = group.locator(".tool-group-header");
+    const geometry = await header.evaluate(el => {
+      const bounds = node => { const r = node.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; };
+      const title = el.querySelector(".tool-group-running-title");
+      return { header: bounds(el), title: bounds(title), dots: bounds(el.querySelector(".tool-dots")),
+        chevron: bounds(el.querySelector(".tool-chevron")), whiteSpace: getComputedStyle(title).whiteSpace,
+        scrollWidth: document.documentElement.scrollWidth };
+    });
+    assert.ok(geometry.dots.width > 0 && geometry.chevron.width > 0);
+    assert.ok(geometry.title.right <= geometry.dots.left + 1);
+    assert.ok(geometry.dots.right <= geometry.chevron.left + 1 && geometry.chevron.right <= geometry.header.right + 1);
+    assert.equal(geometry.whiteSpace, "nowrap");
+    assert.equal(geometry.scrollWidth, w);
+  }
+  await page.setViewportSize({ width, height });
+  await post({ type: "toolCallUpdate", call: { toolCallId: "headings", rawInput: running.call.rawInput } });
+  const queue = { type: "queuedSends", queueId: "fixture-queue-revision", items: ["Please check the integration tests too."],
+    queued: [{ text: "Please check the integration tests too.", id: "fixture-contribution", admitted: true }] };
+  await post(queue);
+  const steer = page.locator(".queued-steer");
+  if (phone) {
+    await steer.scrollIntoViewIfNeeded();
+    const box = await steer.boundingBox();
+    assert.ok(box.height >= 44);
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      // Real Chromium pointer capture, with a host snapshot between down/up.
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+      await post(queue);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally { await cdp.detach(); }
+  } else await steer.click();
+  assert.equal(await page.evaluate(() => window.__stageOnePosted.filter(m => m.type === "steerQueued" || m.type === "steerSend").length), 1);
+  await post({ type: "questionRequest", req: { id: 8, questions: [{ question: "Which test suite should I run first?", multiSelect: false,
+    options: [{ label: "Unit tests", description: "Run the quick checks" }, { label: "Integration tests", description: "Start the extension host" }] }] } });
+  await post({ type: "hostNotice", level: "warning", text: "Answer Claude's question above. Your message stays queued until the turn ends." });
+  assert.equal(await page.locator(".plan-notice").last().innerText(), "Answer Claude's question above. Your message stays queued until the turn ends.");
+  assert.equal(await page.locator(".queued-text").innerText(), queue.items[0]);
+  await page.screenshot({ path: `${out}/steer-refused-${surface}-${theme}.png` });
+  console.log(`Stage 3 running command header and queued Steer checked at ${surface} ${width}px, ${theme}`);
+}
+
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel });
 try {
@@ -366,6 +440,7 @@ try {
       await page.setViewportSize({ width, height });
       await captureBackgroundCommands(page, surface, theme, width, height);
       await captureStageOne(page, surface, theme, width, height);
+      await captureStageThree(page, surface, theme, width, height);
       assert.deepEqual(errors, []);
       await page.close();
     }

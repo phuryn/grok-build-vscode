@@ -12,6 +12,8 @@
 
 ### Fixed
 
+- **Steer on a queued message works from a phone.** A tap is no longer lost when the queue refreshes during a running turn. When the message can't be steered yet, for example while the agent waits for your answer, it says why and keeps the message queued.
+- **A running group of commands says which command is running.** Its header shows the agent's description of the command, such as "Read the release procedure", instead of "Running command", even while the group is collapsed.
 - **Separate agent messages stay separate.** When Codex, Claude Code or Muse Code sends a reply as several messages, each shows as its own block instead of running together. Export keeps the break too.
 - **Claude Code workflows no longer show an extra step** that only repeated the workflow's launch summary.
 - **Paused workflows read as paused.** The strip above the message box counts running and paused work separately, and a paused workflow's clock is hidden until you resume it. A workflow still running from an earlier turn no longer hides the working indicator of the current one.

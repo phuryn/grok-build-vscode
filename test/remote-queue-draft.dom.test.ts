@@ -2,14 +2,18 @@ import { afterEach, expect, it, vi } from "vitest";
 import { queueDeliveryHost } from "./remote-queue-fixture";
 import { bootWebview, click, dispatch, press, type Harness } from "./webview-harness";
 import { parseRemoteWebviewMsg } from "../src/remote-frames";
+import { ClaudeBackend } from "../src/claude-backend";
+import { CodexBackend } from "../src/codex-backend";
+import { beginQueuedSendCommit } from "../src/session";
+import type { QueueHost } from "./remote-queue-fixture";
 
 const views: Harness[] = [];
 afterEach(() => { for (const view of views.splice(0)) view.window.close(); });
 
-function phone(queueSubmit = true, provider = "codex", boundReply = true) {
+function phone(queueSubmit = true, provider = "codex", boundReply = true, postMessage?: (message: any) => unknown) {
   const view = bootWebview({ remote: true, ready: false, beforeScripts(win) {
     (win as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
-  } });
+  }, postMessage });
   views.push(view);
   const post = (msg: object) => dispatch(view.window, msg as any);
   post({ type: "initialState", steerByDefault: provider === "agy", capabilities: { queueSendChips: true, remoteSteering: true,
@@ -29,6 +33,153 @@ function phone(queueSubmit = true, provider = "codex", boundReply = true) {
   };
   return { view, input, submit, post };
 }
+
+it.each([new ClaudeBackend(), new CodexBackend()].flatMap(backend => [false, true].map(replay => ({ backend, replay }))))("touch Steer reaches $backend.provider while a shell command is running (replay=$replay)", async ({ backend, replay }) => {
+  const h = queueDeliveryHost(backend);
+  const p = phone(true, backend.provider);
+  Object.assign(h.client, { steering: backend.steeringCapabilities({ _meta: { steering: { supported: true } } }) });
+  h.request.mockImplementation(async (method, params) => {
+    expect(method).toBe("_session/steering");
+    expect(params.prompt).toEqual([{ type: "text", text: "Hey" }]);
+    return { outcome: "injected" } as any;
+  });
+  const tool = { type: "toolCall", call: { toolCallId: "long-shell", kind: "execute", title: "Run command",
+    status: "in_progress", rawInput: { command: "node -e \"setTimeout(() => {}, 120000)\"", description: "Wait for a marker" } } };
+  p.post(tool);
+  await h.receive(p.submit("Hey"));
+  const block = h.remote.filter(msg => msg.type === "queuedSends").at(-1)!;
+  p.post(block);
+  const button = p.view.doc.querySelector(".queued-steer")!;
+  expect(button).toBeTruthy();
+  const event = (name: string) => new p.view.window.PointerEvent(name, { bubbles: true, cancelable: true, pointerType: "touch", pointerId: 1 });
+  button.dispatchEvent(event("pointerdown"));
+  // An accepted submission can be replayed and republish the same snapshot.
+  // The tap has already started, and the card still represents the same work.
+  if (replay) {
+    await h.receive(p.view.posted.find(msg => msg.type === "queueSubmit")!);
+    const repeated = h.remote.filter(msg => msg.type === "queuedSends").at(-1)!;
+    expect(repeated).toMatchObject({ queueId: block.queueId, queued: block.queued });
+    p.post(repeated);
+  }
+  button.dispatchEvent(event("pointerup"));
+  const request = p.view.posted.filter(msg => msg.type === "steerQueued");
+  expect(request).toHaveLength(1);
+  await h.receive(request[0]);
+  expect(h.request).toHaveBeenCalledOnce();
+  expect(h.session.queuedSends).toEqual([]);
+  for (const frame of h.remote) p.post(frame);
+  expect(p.view.doc.querySelectorAll('.user[data-steer="1"]')).toHaveLength(1);
+  expect(p.view.doc.querySelector(".queued-text")).toBeNull();
+});
+
+const refusalCases: { reason: string; set: (h: QueueHost) => void; copy: string; provider?: "codex" }[] = [
+  { reason: "capability lost", set: h => h.disableQueueSubmit(), copy: "Refresh this page to steer Claude." },
+  { reason: "turn ended", set: h => h.finish(), copy: "The current turn with Claude has ended." },
+  { reason: "queue changed", set: h => { h.session.queuedSends = [...h.session.queuedSends]; }, copy: "The queued messages for Claude changed." },
+  { reason: "paused", set: h => { h.session.queuedSendPaused = true; }, copy: "The queued messages for Claude are paused." },
+  { reason: "commit", set: h => { beginQueuedSendCommit(h.session, "Hey"); }, copy: "The queued messages for Claude are already being prepared to send." },
+  { reason: "client unavailable", set: h => { h.session.client = undefined; }, copy: "Can't steer Claude right now." },
+  { reason: "mode change", set: h => { h.session.queueModeChanges++; }, copy: "Wait for Claude's mode to change." },
+  { reason: "codex mode", provider: "codex", set: h => { h.session.codexModeChange = Promise.resolve(true); }, copy: "Wait for Codex's mode to change." },
+  { reason: "picker", set: h => { h.sidebar.pickerChange = Promise.resolve(); }, copy: "Wait for the Claude selection to finish." },
+  { reason: "question", set: h => { h.session.pendingQuestions.set(1, "question-tool"); }, copy: "Answer Claude's question above." },
+  { reason: "approval", set: h => { h.session.pendingPermissions.set(1, {} as any); }, copy: "Respond to Claude's approval request above." },
+  { reason: "plan", set: h => { h.session.pendingExitPlans.set(1, { planText: "Review" }); }, copy: "Review Claude's plan above." },
+];
+
+it.each(refusalCases)("reports $reason to the phone that tapped Steer", async ({ set, copy, provider = "claude" }) => {
+  const h = queueDeliveryHost(provider === "codex" ? new CodexBackend() : new ClaudeBackend());
+  delete h.sidebar.reportRequester; // Use the real requester-targeted warning channel.
+  const p = phone(true, provider);
+  const steer = vi.spyOn(h.client, "interject").mockResolvedValue("ok");
+  await h.receive(p.submit("Hey"));
+  p.post(h.remote.filter(msg => msg.type === "queuedSends").at(-1)!);
+  const entry = h.session.queuedSends[0];
+  h.remote.length = 0;
+  set(h);
+  press(p.view.window, p.view.doc.querySelector(".queued-steer")!);
+  await h.receive(p.view.posted.find(msg => msg.type === "steerQueued"));
+  expect(steer).not.toHaveBeenCalled();
+  expect(h.session.queuedSends).toEqual([entry]);
+  const notice = h.remote.find(msg => msg.type === "hostNotice");
+  expect(notice).toMatchObject({ type: "hostNotice", level: "warning", text: expect.stringContaining(copy) });
+  expect(h.local.some(msg => msg.type === "hostNotice")).toBe(false);
+  for (const frame of h.remote) p.post(frame);
+  expect(p.view.doc.querySelector(".plan-notice")?.textContent).toContain(copy);
+  expect(p.view.doc.querySelector(".plan-notice")?.getAttribute("role")).toBe("status");
+  expect(p.view.doc.querySelector(".queued-text")?.textContent).toBe("Hey");
+  expect(p.view.doc.querySelector('.user[data-steer="1"]')).toBeNull();
+});
+
+it("reports a question that arrived while Steer prepared the message", async () => {
+  const h = queueDeliveryHost(new ClaudeBackend());
+  delete h.sidebar.reportRequester;
+  const p = phone(true, "claude");
+  const steer = vi.spyOn(h.client, "interject").mockResolvedValue("ok");
+  await h.receive(p.submit("Hey"));
+  p.post(h.remote.filter(msg => msg.type === "queuedSends").at(-1)!);
+  h.sidebar.retainUploadedFilesForSession.mockImplementationOnce(async () => { h.session.pendingQuestions.set(1, "ask"); });
+  press(p.view.window, p.view.doc.querySelector(".queued-steer")!);
+  await h.receive(p.view.posted.find(msg => msg.type === "steerQueued"));
+  for (const frame of h.remote) p.post(frame);
+  expect(steer).not.toHaveBeenCalled();
+  expect(p.view.doc.querySelector(".queued-text")?.textContent).toBe("Hey");
+  expect(p.view.doc.querySelector(".plan-notice")?.textContent).toContain("Answer Claude's question above.");
+  h.session.pendingQuestions.clear();
+  h.finish();
+  await h.sidebar.maybeFlushQueuedSends(h.session);
+  expect(h.blocksReceived).toContainEqual({ type: "text", text: "Hey" });
+  expect(h.session.queuedSends).toEqual([]);
+});
+
+it("keeps the queued card and reports a transport refusal to the tapping phone", () => {
+  const p = phone(true, "claude", true, msg => msg.type === "steerQueued" ? false : undefined);
+  p.post({ type: "queuedSends", queueId: "fixture-revision", items: ["Hey"],
+    queued: [{ text: "Hey", id: "fixture-contribution", admitted: true }] });
+  press(p.view.window, p.view.doc.querySelector(".queued-steer")!);
+  press(p.view.window, p.view.doc.querySelector(".queued-steer")!);
+  expect(p.view.doc.querySelector(".queued-text")?.textContent).toBe("Hey");
+  expect(p.view.doc.querySelector(".plan-notice")?.textContent).toBe("Couldn't steer Claude. Your message is still queued.");
+  expect(p.view.doc.querySelectorAll(".plan-notice")).toHaveLength(1);
+  expect(p.view.doc.querySelector('.user[data-steer="1"]')).toBeNull();
+});
+
+it.each([new ClaudeBackend(), new CodexBackend()])("steers a queued message and composer correction on the $provider desk webview", async backend => {
+  const h = queueDeliveryHost(backend);
+  const v = bootWebview({ vscode: true });
+  views.push(v);
+  const post = (msg: any) => dispatch(v.window, msg);
+  const interject = vi.spyOn(h.client, "interject").mockResolvedValue("ok");
+  post({ type: "initialState", steerByDefault: false, capabilities: { queueSendChips: true, remoteSteering: true } });
+  post({ type: "session", sessionId: h.sessionId, provider: backend.provider, models: [] });
+  post({ type: "steeringState", supported: true, provider: backend.provider });
+  post({ type: "agentStart" });
+  post({ type: "toolCall", call: { toolCallId: "long-shell", kind: "execute", title: "Run command", status: "in_progress",
+    rawInput: { command: "node -e \"setTimeout(() => {}, 120000)\"", description: "Wait for a marker" } } });
+  await h.sidebar.onMessage({ type: "queueSend", text: "Hey" }, "local");
+  post(h.local.filter(msg => msg.type === "queuedSends").at(-1)!);
+  press(v.window, v.doc.querySelector(".queued-steer")!);
+  await h.sidebar.onMessage(v.posted.find(msg => msg.type === "steerSend"), "local");
+  expect(interject).toHaveBeenCalledOnce();
+  expect(h.session.queuedSends).toEqual([]);
+  for (const msg of h.local.splice(0)) post(msg);
+  expect(v.doc.querySelectorAll('.user[data-steer="1"]')).toHaveLength(1);
+  post({ type: "steerByDefault", value: true });
+  const input = v.doc.getElementById("input") as HTMLTextAreaElement;
+  input.value = "Now check the output";
+  click(v.window, v.doc.getElementById("send-btn")!);
+  await h.sidebar.onMessage(v.posted.findLast(msg => msg.type === "steerSend"), "local");
+  expect(interject).toHaveBeenCalledTimes(2);
+  expect(h.session.queuedSends).toEqual([]);
+  await h.sidebar.onMessage({ type: "queueSend", text: "After the question" }, "local");
+  post(h.local.filter(msg => msg.type === "queuedSends").at(-1)!);
+  h.session.pendingQuestions.set(1, "question-tool");
+  press(v.window, v.doc.querySelector(".queued-steer")!);
+  await h.sidebar.onMessage(v.posted.findLast(msg => msg.type === "steerSend"), "local");
+  expect(interject).toHaveBeenCalledTimes(2);
+  expect(h.session.queuedSends.map(entry => entry.text)).toEqual(["After the question"]);
+  expect(h.sidebar.reportRequester).toHaveBeenCalledWith(undefined, "warning", expect.stringContaining("question above"));
+});
 
 const photo = { id: "image-one", path: "/fixture/one.png", relPath: "one.png", imageIndex: 1, mimeType: "image/png" };
 
@@ -280,6 +431,9 @@ it("does not submit the same pending photos again from a second tap", () => {
 
 it("uses the current revision and ids for Steer and returns to legacy submission after a rollback snapshot", () => {
   const p = phone();
+  p.post({ type: "queuedSends", items: ["same prompt"],
+    queued: [{ text: "same prompt", id: "selected", admitted: true }] });
+  expect(p.view.doc.querySelector(".queued-steer")).toBeNull();
   p.post({ type: "queuedSends", queueId: "revision", items: ["same prompt"],
     queued: [{ text: "same prompt", id: "selected", admitted: true }] });
   press(p.view.window, p.view.doc.querySelector(".queued-steer")!);

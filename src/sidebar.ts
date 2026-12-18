@@ -7231,6 +7231,21 @@ Only continue if you trust this code.`,
     });
   }
 
+  private queuedSteerWaitReason(session: Session): string | undefined {
+    if (session.pendingQuestions.size) return this.l10n("Answer {0}'s question above. Your message stays queued until the turn ends.");
+    if (session.pendingPermissions.size) return this.l10n("Respond to {0}'s approval request above. Your message stays queued until the turn ends.");
+    if (session.pendingExitPlans.size) return this.l10n("Review {0}'s plan above. Your message stays queued until the turn ends.");
+    if (session.queueModeChanges || session.codexModeChange) return this.l10n("Wait for {0}'s mode to change. Your message is still queued.");
+    if (this.pickerFor(session)) return this.l10n("Wait for the {0} selection to finish. Your message is still queued.");
+    return undefined;
+  }
+
+  private reportQueuedSteerRefusal(session: Session, requester: RemoteRequester | undefined, message: string): void {
+    const text = message.replace("{0}", providerDisplayName(session.provider));
+    this.host.appendLine(`[steer] ${text}`);
+    this.reportRequester(requester, "warning", text);
+  }
+
   /**
    * Steer (#52) — inject text (and attachments) into the RUNNING turn instead
    * of waiting. Unlike a second `session/prompt` (which kills the in-flight
@@ -7256,18 +7271,34 @@ Only continue if you trust this code.`,
     entries?: QueuedSendEntry[],
   ): Promise<void> {
     const authored = text ?? "";
+    const warn = (message: string) => this.reportQueuedSteerRefusal(session, requester, message);
     // A stale tap cannot become a composer send, even after the queue drained.
-    if (fromQueue && (session.queuedSendPaused || session.queuedSendCommit ||
-        (entries ? entries.some(item => !session.queuedSends.includes(item))
-          : !matchesQueuedSteer(session.queuedSends, authored, requestedChips)))) return;
-    if (entries && (session.queueModeChanges || session.codexModeChange || this.pickerFor(session)
-        || session.pendingPermissions.size || session.pendingQuestions.size || session.pendingExitPlans.size)) return;
+    if (fromQueue) {
+      if (session.queuedSendPaused) {
+        warn(this.l10n("The queued messages for {0} are paused. Check them before sending."));
+        return;
+      }
+      if (session.queuedSendCommit) {
+        warn(this.l10n("The queued messages for {0} are already being prepared to send. Check the conversation."));
+        return;
+      }
+      if (entries ? entries.some(item => !session.queuedSends.includes(item))
+          : !matchesQueuedSteer(session.queuedSends, authored, requestedChips)) {
+        warn(this.l10n("The queued messages for {0} changed. Check them before trying again."));
+        return;
+      }
+      const waiting = this.queuedSteerWaitReason(session);
+      if (waiting) { warn(waiting); return; }
+    }
 
     if (!session.client || !session.activeSessionId || !sessionReadyForPrompt(session) || this.pendingPromptHandoff(session)) {
       // Queue until the first turn has taken the handoff, or if there is no turn to steer.
       // An authored Steer is already accepted for delivery. Its fallback
       // can stay on the host.
-      if (fromQueue) return;
+      if (fromQueue) {
+        warn(this.l10n("Can't steer {0} right now. Your message is still queued."));
+        return;
+      }
       const chips = this.composerChipsForSend(session, requestedChips);
       if (!authored.trim() && !chips.length) return;
       session.queuedSends = enqueueQueuedSend(session.queuedSends, authored, chips);
@@ -7340,6 +7371,7 @@ Only continue if you trust this code.`,
     };
     if (!steerTurn) {
       putBackOnQueue();
+      if (fromQueue) warn(this.l10n("The current turn with {0} has ended. Check your queued messages."));
       void this.maybeFlushQueuedSends(session);
       return;
     }
@@ -7436,7 +7468,11 @@ Only continue if you trust this code.`,
           if (closed || !current() || restoreIfStopped()) return;
           if (read === "gone") return;
           if (read === "failed") {
-            if (fromQueue) { putBackOnQueue(); this.pauseQueuedSends(session); }
+            if (fromQueue) {
+              putBackOnQueue();
+              this.pauseQueuedSends(session);
+              warn(this.l10n("Couldn't read an attachment for {0}. Your queued messages are paused."));
+            }
             else handBack();
             return;
           }
@@ -7480,6 +7516,7 @@ Only continue if you trust this code.`,
       const pastedText = this.readPastedTextContext(session, attached);
       if (pastedText === undefined) {
         retainForReview();
+        if (fromQueue) warn(this.l10n("Couldn't read an attachment for {0}. Check your message before sending again."));
         return;
       }
       try {
@@ -7498,11 +7535,13 @@ Only continue if you trust this code.`,
           })
           || !cwdIsAuthorized(this.sessionCwd(session), this.authorizedSessionCwds(), pathsEqual))) {
         retainForReview();
+        warn(this.l10n("The conversation with {0} changed. Your queued messages are paused."));
         return;
       }
-      if (entries && (session.queueModeChanges || session.codexModeChange || this.pickerFor(session)
-          || session.pendingPermissions.size || session.pendingQuestions.size || session.pendingExitPlans.size)) {
+      const waiting = fromQueue && this.queuedSteerWaitReason(session);
+      if (waiting) {
         putBackOnQueue();
+        warn(waiting);
         return;
       }
       // The turn ended before the steer landed — while attachments were being
@@ -7518,6 +7557,7 @@ Only continue if you trust this code.`,
       // from "was working and never settled".
       if (!this.turnInFlight(session) || session.turnToken !== steerTurn) {
         putBackOnQueue();
+        if (fromQueue) warn(this.l10n("The current turn with {0} has ended. Check your queued messages."));
         void this.maybeFlushQueuedSends(session);
         return;
       }
@@ -16430,10 +16470,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "steerQueued": {
-        if (origin !== "remote" || !clientId || !this.uplink?.hasQueueSubmit(clientId)
-            || !this.turnInFlight(session)) break;
+        if (origin !== "remote" || !clientId) break;
+        const warn = (message: string) => this.reportQueuedSteerRefusal(session, requester, message);
+        if (!this.uplink?.hasQueueSubmit(clientId)) {
+          warn(this.l10n("Refresh this page to steer {0}. Check your queued messages."));
+          break;
+        }
+        if (!this.turnInFlight(session)) {
+          warn(this.l10n("The current turn with {0} has ended. Check your queued messages."));
+          break;
+        }
         const entries = resolveQueuedSteer(session.queuedSends, msg.queueRevision, msg.contributionIds);
         if (entries) await this.steerSend("", session, requester, undefined, true, undefined, entries);
+        else {
+          warn(this.l10n("The queued messages for {0} changed. Check them before trying again."));
+          this.emitQueuedSends(session);
+        }
         break;
       }
       case "queueSend": {
@@ -16508,7 +16560,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "steerSend":
         if (msg.fromQueue && session.queuedSends.some(item => item.submissionId)
             && (origin === "remote" || session.queuedSends.some(item => item.legacy))) {
-          this.reportRequester(requester, "warning", "Wait for the queued messages to send, or edit the queue.");
+          this.reportQueuedSteerRefusal(session, requester, this.l10n("Wait for the queued messages for {0} to send, or edit them."));
           break;
         }
         if (session.hasHistory && (msg.text.trim() || msg.chips?.length || session.chips.length)) {

@@ -18,6 +18,57 @@ const cases = [
 ];
 
 describe("command purpose in the transcript", () => {
+  it.each(cases)("names the running %s command in the group header", (provider, purpose) => {
+    const h = bootWebview({ remote: true });
+    for (const { call } of shellFrames.filter(frame => frame.provider === provider && frame.call.status !== "completed")) {
+      const routed = routeSessionUpdate(provider === "claude" ? normalizeClaudeUpdate(call).update : call);
+      if (routed?.event !== "toolCall" && routed?.event !== "toolCallUpdate") throw new Error("Expected tool frame");
+      dispatch(h.window, { type: routed.event, call: routed.payload });
+    }
+    const group = h.doc.querySelector(".tool-group.in-progress")!;
+    const header = group.querySelector(".tool-group-header")!;
+    const expected = provider === "codex" ? "Running command" : purpose;
+    expect(group.querySelector(".tool-group-label")?.textContent).toBe(expected);
+    click(h.window, header);
+    expect(group.classList.contains("expanded")).toBe(true);
+    expect(group.querySelector(".tool-group-label")?.textContent).toBe(expected);
+    expect(group.querySelector(".tool-item-label")?.textContent).toBe(purpose);
+    h.window.close();
+  });
+
+  it("keeps the newest active command in the header through other command updates", () => {
+    const h = bootWebview();
+    const command = (id: string, description?: string) => dispatch(h.window, { type: "toolCall", call: {
+      toolCallId: id, title: "Bash", kind: "execute", status: "in_progress", rawInput: { command: "echo test", description },
+    } });
+    const label = () => h.doc.querySelector(".tool-group-label")?.textContent;
+    command("first", "Read the release procedure");
+    const long = "List the headings " + "from the testing documentation ".repeat(12) + "before release";
+    command("second", long);
+    expect(label()).toHaveLength(TOOL_LABEL_MAX);
+    expect(label()).toBe(h.doc.querySelectorAll(".tool-item-label")[1].textContent);
+    dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "first", status: "in_progress" } });
+    expect(label()).toHaveLength(TOOL_LABEL_MAX);
+    dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "second", status: "completed" } });
+    expect(label()).toBe("Read the release procedure");
+    command("third");
+    expect(label()).toBe("Running command");
+    h.window.close();
+  });
+
+  it("uses a late background purpose in both the running header and the row", () => {
+    const h = bootWebview();
+    dispatch(h.window, { type: "toolCall", call: { toolCallId: "background", kind: "execute", title: "Run command",
+      status: "in_progress", rawInput: { command: "npm run dev" } } });
+    const header = () => h.doc.querySelector(".tool-group-running-title")?.textContent;
+    expect(header()).toBe("Running command");
+    dispatch(h.window, { type: "backgroundCommands", commands: [{ toolCallId: "background", status: "running",
+      elapsedMs: 1000, purpose: "Keep the development server running" }] });
+    expect(header()).toBe("Keep the development server running");
+    expect(h.doc.querySelector(".tool-item-label")?.textContent).toBe(header());
+    h.window.close();
+  });
+
   it("shows the command on a Claude approval whose title is its purpose", () => {
     const h = bootWebview({ remote: true });
     const command = "Get-ChildItem -LiteralPath 'C:/workspace'";
