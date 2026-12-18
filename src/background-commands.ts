@@ -92,8 +92,11 @@ export class BackgroundCommands {
     // The adapter also reads a launch out of any output that quotes Claude
     // Code's receipt line. A call's structured result names the task it really
     // started, asked for or moved to the background at its timeout; it can
-    // arrive before or after the adapter links a task to that call.
-    const response = update?.sessionUpdate === "tool_call_update" ? update._meta?.claudeCode?.toolResponse : undefined;
+    // arrive before or after the adapter links a task to that call. The
+    // adapter's progress beats for a long call (status in_progress, elapsed
+    // seconds only) come before that result and are not one.
+    const response = update?.sessionUpdate === "tool_call_update" && update.status !== "in_progress"
+      ? update._meta?.claudeCode?.toolResponse : undefined;
     if (response && typeof response === "object" && typeof update.toolCallId === "string" && update.toolCallId) {
       const started = typeof response.backgroundTaskId === "string" && response.backgroundTaskId
         ? response.backgroundTaskId : null;

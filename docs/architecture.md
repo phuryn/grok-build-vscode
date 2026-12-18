@@ -667,7 +667,8 @@ that first link. The adapter also reads a launch out of any command output that
 quotes Claude Code's receipt line, so a task whose call's structured result
 (`_meta.claudeCode.toolResponse.backgroundTaskId`) names no such task is dropped;
 a command asked to run in the background, or moved there at its timeout, names
-its task. Grok links its terminal
+its task. The adapter's progress beats for a long call (status `in_progress`,
+elapsed seconds only) are not that result. Grok links its terminal
 launch receipt to the task ID in its full `background_tasks` snapshots. The task
 outcome is independent of the tool call's launch result. If the process exits
 or Grok stops reporting a running task in the snapshot, its live row shows

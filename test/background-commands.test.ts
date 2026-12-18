@@ -213,6 +213,24 @@ it("keeps a command Claude Code moved to the background at its timeout", () => {
   expect(registry.hasRunningCommand()).toBe(true);
 });
 
+it("keeps a timeout launch that Claude Code's progress beats came before", () => {
+  const registry = new BackgroundCommands(vi.fn());
+  const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
+  // The adapter's tool_progress beat for a long foreground call: not its result.
+  const beat = (seconds: number) => ({ sessionUpdate: "tool_call_update", toolCallId: "build", status: "in_progress",
+    _meta: { claudeCode: { toolName: "Bash", toolResponse: { elapsedTimeSeconds: seconds } } } });
+  registry.acceptClaude({ sessionUpdate: "tool_call", toolCallId: "build", kind: "execute",
+    rawInput: { command: "npm run build", description: "Build the app" } }, token);
+  for (const seconds of [3, 30, 90]) registry.acceptClaude(beat(seconds), token);
+  registry.acceptClaude({ sessionUpdate: "async_task_spawned", asyncTaskId: "build-task", taskType: "shell",
+    description: "Build the app", canStop: true, toolCallId: "build" }, token);
+  registry.acceptClaude(beat(121), token);
+  expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "build", status: "running", stopToken: "stop-build" }]);
+  registry.acceptClaude(toolResult("build", "build-task", { timedOutAfterMs: 120000 }), token);
+  expect(registry.snapshot().commands).toMatchObject([{ toolCallId: "build", status: "running", stopToken: "stop-build" }]);
+  expect(registry.hasRunningCommand()).toBe(true);
+});
+
 it("keeps a live command's row when another call quotes its receipt", () => {
   const registry = new BackgroundCommands(vi.fn());
   const token = vi.fn((id: string, running: boolean) => running ? `stop-${id}` : undefined);
