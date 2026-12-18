@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.17.45 — 2026-12-19
+
+### Added
+
+- **Keep Grok's file changes when you rewind or edit.** Rewind and Edit in a Grok chat now ask what to do with the files: **Keep files** (the default) leaves them as they are and only rolls the conversation back; **Undo files** also rolls back Grok's file changes from that point, as before (files it created may remain on disk). Phones and browsers linked to an updated host offer the same choice.
+
+### Changed
+
+- **One place for "please wait".** Opening a conversation, preparing a new worktree (with **Cancel**), and on a phone or browser restoring the conversation or reconnecting, all show on one line just above the message box. The transcript keeps that space free, so nothing jumps when the line appears. While a new chat opens, the project and **Where** buttons stay visible but dimmed until it is ready.
+
+### Fixed
+
+- **Separate agent messages stay separate.** When Codex, Claude Code or Muse Code sends a reply as several messages, each shows as its own block instead of running together. Export and read aloud keep the break.
+- **Claude Code workflows no longer show an extra step** that only repeated the workflow's launch summary.
+- **Paused workflows read as paused.** The strip above the message box counts running and paused work separately, and a paused workflow's clock is hidden until you resume it. Work left over from an earlier turn no longer hides the working indicator of the current one.
+- **The working indicator stays accurate through a turn.** A finished reasoning step no longer stays marked as in progress after a question, a subagent hand-off, a tool call or the start of the reply. The indicator is set right again after a reload, an answered question or approval, and when the agent stops.
+
 ## 4.17.44 — 2026-12-18
 
 ### Added
