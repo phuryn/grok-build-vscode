@@ -19672,10 +19672,13 @@ ${fullText}`
 
   function appendThought(text) {
     if (state.suppressReplayTurn) return; // thinking inside the primer turn
-    hideGrokking(); // real content arrived — the Thinking block takes over
-    // Traces hidden (the default): stand in with a "Thinking…" row. While
-    // replaying a loaded session there's no live reasoning to indicate.
-    if (!effectiveShowThinking() && !state.replaying) showThinkingIndicator();
+    // Traces hidden (the default) on a timed live turn: the turn's one working
+    // row (the opening row, then the in-reply row, with the turn's clock) stays
+    // and covers the reasoning. Without that clock, stand in with a
+    // "Thinking…" row. While replaying there's no live reasoning to indicate.
+    const keepWorkingRow = !effectiveShowThinking() && state.turn.startedAt != null;
+    if (!keepWorkingRow) hideGrokking(); // real content arrived — the Thinking block takes over
+    if (!effectiveShowThinking() && !keepWorkingRow && !state.replaying) showThinkingIndicator();
     state.skipUserBubble = false; // marker-only verdict turn is over
     clearWelcome();
     if (!state.activeThoughtEl) {
@@ -20351,7 +20354,6 @@ ${fullText}`
   }
 
   function hideThinkingIndicator() {
-    clearWaitElapsed(state.thinkingIndicatorEl);
     if (state.thinkingIndicatorEl && state.thinkingIndicatorEl.parentElement) {
       state.thinkingIndicatorEl.parentElement.removeChild(state.thinkingIndicatorEl);
     }
@@ -20398,18 +20400,6 @@ ${fullText}`
     }
     if (!turnHasVisibleActivity() && !turn.working) showGrokking();
     if (state.grokkingEl || turn.startedAt == null) return;
-    // Hidden reasoning has its own stand-in. It carries the turn's clock while
-    // it is up, so a reply never shows two working rows at once.
-    if (state.thinkingIndicatorEl) {
-      clearWorkingRow();
-      const el = state.thinkingIndicatorEl;
-      if (!el._waitTimer) {
-        el.querySelector(".blink-dots")?.remove();
-        el._waitStart = turn.startedAt;
-        armWaitElapsed(el, "turn-elapsed");
-      }
-      return;
-    }
     if (!turn.working) {
       // The same row as the opening indicator, so a reply has one working
       // style from start to end: the orbit icon, the agent's verb, the clock.

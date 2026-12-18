@@ -1970,13 +1970,26 @@ describe("Grokking… indicator (waiting placeholder)", () => {
     expect(el!.classList.contains("thinking")).toBe(false);
   });
 
-  it("is replaced in place by the Thinking block on the first thought chunk", () => {
+  it("is replaced in place by the Thinking block on the first thought chunk when traces show", () => {
     const { window, doc } = bootWebview();
+    dispatch(window, { type: "appPurpose", value: "coding" });
+    dispatch(window, { type: "showThinking", value: true });
     dispatch(window, { type: "agentStart" });
     expect(grokking(doc)).not.toBeNull();
 
     dispatch(window, { type: "thoughtChunk", text: "considering…" });
     expect(grokking(doc)).toBeNull();
+    expect(doc.querySelector(".msg.thinking")).not.toBeNull();
+  });
+
+  it("stays through hidden reasoning, with no second Thinking row", () => {
+    const { window, doc } = bootWebview();
+    dispatch(window, { type: "showThinking", value: false });
+    dispatch(window, { type: "agentStart" });
+    dispatch(window, { type: "thoughtChunk", text: "considering…" });
+    expect(grokking(doc)).not.toBeNull();
+    expect(doc.querySelector(".thinking-indicator")).toBeNull();
+    // the real reasoning block is still built (just CSS-hidden), never lost
     expect(doc.querySelector(".msg.thinking")).not.toBeNull();
   });
 
@@ -2957,7 +2970,7 @@ describe("continuous progress indicator (always show something mid-turn)", () =>
   const hasLiveIndicator = (doc: Document) => {
     if (
       doc.querySelector(
-        ".grokking, .thinking-indicator, .tool-group.in-progress, .msg.agent, .card:not(.resolved)",
+        ".grokking, .thinking-indicator, .turn-working, .tool-group.in-progress, .msg.agent, .card:not(.resolved)",
       )
     )
       return true;

@@ -138,21 +138,24 @@ describe("the waiting indicator counts how long it has been waiting (#126)", () 
     expect(row.querySelector(".turn-elapsed")?.textContent).toBe("· 0s");
   });
 
-  it("shows one row while hidden reasoning runs: the thinking stand-in carries the clock", () => {
-    // Codex's verb is "Thinking" too, so a second row read "Thinking" twice.
+  it("keeps one working row through hidden reasoning, with the turn's clock", () => {
+    // Codex's verb is "Thinking", so a separate Thinking stand-in read "Thinking" twice.
     const h = bootWaiting();
+    const rows = () => [...h.doc.querySelectorAll(".grokking, .thinking-indicator, .turn-working")];
     h.advance(2000);
     dispatch(h.window, { type: "thoughtChunk", text: "Planning." });
-    const rows = () => [...h.doc.querySelectorAll(".grokking, .thinking-indicator, .turn-working")];
-    expect(rows().map(r => r.className)).toEqual(["thinking-indicator"]);
-    expect(h.doc.querySelector(".thinking-indicator .turn-elapsed")?.textContent).toBe("· 2s");
-    h.advance(3000);
-    dispatch(h.window, { type: "thoughtChunk", text: " More." });
-    expect(rows()).toHaveLength(1);
-    expect(h.doc.querySelector(".thinking-indicator .turn-elapsed")?.textContent).toBe("· 5s");
+    expect(rows().map(r => r.className)).toEqual(["grokking"]);
+    expect(h.doc.querySelector(".grokking .grokking-elapsed")?.textContent).toBe("\u00b7 2s");
     dispatch(h.window, { type: "messageChunk", text: "Checking" });
+    h.advance(3000);
+    dispatch(h.window, { type: "thoughtChunk", text: "More." });
     expect(rows().map(r => r.className)).toEqual(["turn-working"]);
-    expect(h.doc.querySelector(".turn-working .turn-elapsed")?.textContent).toBe("· 5s");
+    expect(h.doc.querySelector(".turn-working .turn-elapsed")?.textContent).toBe("\u00b7 5s");
+    // The row stays at the tail, after the reply and the reasoning's hidden block.
+    const row = h.doc.querySelector(".turn-working")!;
+    for (const el of h.doc.querySelectorAll(".msg.agent, .msg.thinking")) {
+      expect(el.compareDocumentPosition(row) & 4).toBeTruthy();
+    }
   });
 
   it("yields to a decision and resumes one clock when resolved", () => {
