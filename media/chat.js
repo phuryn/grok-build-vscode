@@ -20351,6 +20351,7 @@ ${fullText}`
   }
 
   function hideThinkingIndicator() {
+    clearWaitElapsed(state.thinkingIndicatorEl);
     if (state.thinkingIndicatorEl && state.thinkingIndicatorEl.parentElement) {
       state.thinkingIndicatorEl.parentElement.removeChild(state.thinkingIndicatorEl);
     }
@@ -20397,6 +20398,18 @@ ${fullText}`
     }
     if (!turnHasVisibleActivity() && !turn.working) showGrokking();
     if (state.grokkingEl || turn.startedAt == null) return;
+    // Hidden reasoning has its own stand-in. It carries the turn's clock while
+    // it is up, so a reply never shows two working rows at once.
+    if (state.thinkingIndicatorEl) {
+      clearWorkingRow();
+      const el = state.thinkingIndicatorEl;
+      if (!el._waitTimer) {
+        el.querySelector(".blink-dots")?.remove();
+        el._waitStart = turn.startedAt;
+        armWaitElapsed(el, "turn-elapsed");
+      }
+      return;
+    }
     if (!turn.working) {
       // The same row as the opening indicator, so a reply has one working
       // style from start to end: the orbit icon, the agent's verb, the clock.

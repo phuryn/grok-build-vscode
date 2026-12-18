@@ -138,6 +138,23 @@ describe("the waiting indicator counts how long it has been waiting (#126)", () 
     expect(row.querySelector(".turn-elapsed")?.textContent).toBe("· 0s");
   });
 
+  it("shows one row while hidden reasoning runs: the thinking stand-in carries the clock", () => {
+    // Codex's verb is "Thinking" too, so a second row read "Thinking" twice.
+    const h = bootWaiting();
+    h.advance(2000);
+    dispatch(h.window, { type: "thoughtChunk", text: "Planning." });
+    const rows = () => [...h.doc.querySelectorAll(".grokking, .thinking-indicator, .turn-working")];
+    expect(rows().map(r => r.className)).toEqual(["thinking-indicator"]);
+    expect(h.doc.querySelector(".thinking-indicator .turn-elapsed")?.textContent).toBe("· 2s");
+    h.advance(3000);
+    dispatch(h.window, { type: "thoughtChunk", text: " More." });
+    expect(rows()).toHaveLength(1);
+    expect(h.doc.querySelector(".thinking-indicator .turn-elapsed")?.textContent).toBe("· 5s");
+    dispatch(h.window, { type: "messageChunk", text: "Checking" });
+    expect(rows().map(r => r.className)).toEqual(["turn-working"]);
+    expect(h.doc.querySelector(".turn-working .turn-elapsed")?.textContent).toBe("· 5s");
+  });
+
   it("yields to a decision and resumes one clock when resolved", () => {
     const h = bootWaiting();
     dispatch(h.window, { type:"messageChunk", text:"Checking" });
