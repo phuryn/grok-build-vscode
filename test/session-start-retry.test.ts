@@ -266,6 +266,22 @@ function onboardings(sidebar: any): HostMsg[] {
 }
 
 describe("startSession bounded spawn retry", () => {
+  it.each(["codex", "muse", "claude"] as const)("forwards %s's agent message IDs independently of fork support", async provider => {
+    const sidebar = makeSidebar("/repo");
+    const session = sidebar.focused as Session;
+    session.provider = provider;
+    sidebar.providerConnectionState = { [provider]: true };
+    sidebar.connectedProviders = vi.fn(() => [provider]);
+    const client = await sidebar.startSession(undefined, session);
+    expect(client).toBeDefined();
+    client.supportsTurnFork = () => false;
+    client.emit("messageChunk", "First", undefined, "one");
+    client.emit("messageChunk", "Second", undefined, "two");
+    expect(session.buffer.filter(msg => msg.type === "messageChunk")).toEqual([
+      { type: "messageChunk", text: "First", agentMessageId: "one" },
+      { type: "messageChunk", text: "Second", agentMessageId: "two" },
+    ]);
+  });
   it.each([false, true])("keeps the ordinary queue through Stop, CLI exit and navigation (remote=%s)", async remote => {
     const sidebar = makeSidebar("/repo");
     const session: Session = sidebar.focused;

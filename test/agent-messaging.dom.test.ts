@@ -263,6 +263,16 @@ it.each([false, true])("keeps held messages collapsed and posts both actions (ph
   expect(doc.querySelector(".agent-message-card")).toBeNull();
 });
 
+it("keeps a person's working indicator while an unrelated agent message waits", () => {
+  const { window, doc } = bootWebview({ remote: true });
+  dispatch(window, { type: "agentMessageInbox", cards: [card] });
+  dispatch(window, { type: "userMessage", text: "My new prompt" });
+  dispatch(window, { type: "agentStart" });
+  dispatch(window, { type: "thoughtChunk", text: "Quiet reasoning" });
+  expect(doc.querySelectorAll(".grokking, .turn-working, .thinking-indicator")).toHaveLength(1);
+  expect(doc.querySelector(".agent-message-card")).not.toBeNull();
+});
+
 it("keeps phone actions session-bound and at the permission-answer tier", () => {
   for (const type of ["runAgentMessage", "dismissAgentMessage"] as const) {
     const msg = { type, id: card.id };

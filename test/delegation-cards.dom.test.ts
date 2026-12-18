@@ -269,7 +269,7 @@ describe("quiet delegation card contract", () => {
     expect(h.doc.querySelector(".workflow-receipt")).toBeNull();
   });
 
-  it("does not rewind elapsed on duplicate receipts, and freezes a reported pause", () => {
+  it("does not rewind elapsed on duplicate receipts, and hides the clock during a reported pause", () => {
     const h = view();
     workflow(h, "grok", "running", { elapsedMs: 10000 });
     const card = liveWorkflow(h);
@@ -278,9 +278,11 @@ describe("quiet delegation card contract", () => {
     expect(card.querySelector(".delegation-time")!.textContent).toBe("0:15");
     workflow(h, "grok", "running", { elapsedMs: 16000, phase: "user_paused" });
     h.tick(150000);
-    expect(card.querySelector(".delegation-time")!.textContent).toBe("0:16");
+    expect(card.querySelector(".delegation-time")!.hasAttribute("hidden")).toBe(true);
     expect(card.querySelector(".delegation-status")!.textContent).toBe("paused");
     expect(card.querySelector(".run-progress-actions")!.closest(".workflow-expanded")).not.toBeNull();
+    workflow(h, "grok", "running", { elapsedMs: 16000, phase: "running" });
+    expect(card.querySelector(".delegation-time")!.textContent).toBe("0:16");
   });
 
   it("keeps Claude's Allowed Workflow decision row", () => {

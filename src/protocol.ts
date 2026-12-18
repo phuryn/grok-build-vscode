@@ -216,6 +216,8 @@ export type HostErrorCode =
 /** Host-kind affordances merged into `initialState.capabilities` at post time. */
 export type HostUiCapabilities = {
   rewindConfirmation?: boolean;
+  /** Older hosts can ignore keepFiles and undo files, so gate the choice explicitly. */
+  rewindKeepFiles?: boolean;
   newSessionInProject?: boolean;
   museNativeModes?: boolean;
   /** Desk-only fixed Muse installer. Absent/false hides the install button. */
@@ -956,7 +958,8 @@ export type HostMsg =
   | ({ type: "steerPreview"; correctionId: string } & ({ text: string; chips: FileChip[]; contributionIds?: string[]; remove?: never } | { remove: true }))
   | { type: "agentStart" }
   | { type: "thoughtChunk"; text: string }
-  | { type: "messageChunk"; text: string; messageId?: string; forkPoint?: string }
+  /** agentMessageId groups prose chunks independently of the fork-point messageId. */
+  | { type: "messageChunk"; text: string; agentMessageId?: string; messageId?: string; forkPoint?: string }
   | { type: "forkPointsCleared" }
   | { type: "media"; media: string; src?: string; url?: string; mimeType?: string; path?: string; fullId?: string; toolCallId?: string }
   | {
@@ -1775,10 +1778,10 @@ export type WebviewMsg =
    *  to the composer — rewind DISCARDS the message it targets, so without this
    *  the user silently loses what they wrote. Absent for the QuickPick path,
    *  which has no bubble to read. */
-  | { type: "rewindSession"; userBubbleIndex?: number; text?: string; totalUserBubbles?: number; confirmed?: true; sessionId?: string }
+  | { type: "rewindSession"; userBubbleIndex?: number; text?: string; totalUserBubbles?: number; confirmed?: true; sessionId?: string; keepFiles?: boolean }
   /** Edit-and-resend (#56): rewind past this (latest) user message and hand its
    *  text back to the composer. `text` is the bubble's own cleaned copy text. */
-  | { type: "editLastMessage"; userBubbleIndex: number; text: string; chips?: FileChip[]; totalUserBubbles?: number; confirmed?: true; sessionId?: string }
+  | { type: "editLastMessage"; userBubbleIndex: number; text: string; chips?: FileChip[]; totalUserBubbles?: number; confirmed?: true; sessionId?: string; keepFiles?: boolean }
   /** Reply to `uiConfirmRequest`. Answerable by whichever client was shown the
    *  dialog, remote included, since 2026-09-01: the confirm moved in-chat in
    *  2.0.0, so `host-local` here did not buy a more careful check — it meant a

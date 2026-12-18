@@ -42,6 +42,19 @@ describe("exportSessionFilename", () => {
 });
 
 describe("exportSessionMarkdown", () => {
+  it("preserves separate agent messages as paragraphs within one turn", () => {
+    const md = exportSessionMarkdown([
+      { type: "userMessage", text: "Check it." },
+      { type: "agentStart" },
+      { type: "messageChunk", agentMessageId: "one", text: "First " },
+      { type: "messageChunk", agentMessageId: "one", text: "message." },
+      { type: "messageChunk", agentMessageId: "two", text: "Second " },
+      { type: "messageChunk", agentMessageId: "two", text: "message." },
+      { type: "agentEnd" },
+    ]);
+    expect(md).toContain("## Assistant\n\nFirst message.\n\nSecond message.");
+  });
+
   it("attributes user and assistant prose and skips thinking", () => {
     const md = exportSessionMarkdown([
       { type: "userMessage", text: "what does this do?", chips: [] },

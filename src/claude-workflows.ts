@@ -8,6 +8,7 @@ interface AsyncWorkflow {
   phases: WorkflowPhase[];
   agents: WorkflowAgent[];
   currentPhase?: string;
+  pendingDescriptions?: string[];
   summary?: string;
   elapsedMs?: number;
 }
@@ -169,24 +170,9 @@ export class ClaudeWorkflows {
     }
     if (update.sessionUpdate === "async_task_progress" && !terminal(task.status)) {
       const description = typeof update.description === "string" ? update.description : "";
-      const step = /^([^\n]+?):\s+([^\n]+)$/.exec(description);
-      if (step) {
-        const phase = step[1].trim(), label = step[2].trim();
-        task.currentPhase = phase;
-        // Claude awaits each phase before entering the next. Within a phase,
-        // labels may alternate between parallel agents; keep all of them active.
-        for (const entry of task.phases) {
-          if (entry.title === phase) entry.state = "active";
-          else if (entry.state === "active") entry.state = "done";
-        }
-        for (const entry of task.agents) entry.state = entry.phase === phase ? "active" : "done";
-        let p = task.phases.find(p => p.title === phase);
-        if (!p) task.phases.push(p = { title: phase });
-        p.state = "active";
-        let a = task.agents.find(a => a.phase === phase && a.label === label);
-        if (!a) task.agents.push(a = { id: JSON.stringify([phase, label]), label, phase });
-        a.state = "active";
-      }
+      const launch = this.match([id, task.toolCallId]);
+      if (launch) this.observeDescription(task, description, launch.objective);
+      else if (description && (!task.taskType || task.taskType === "workflow")) (task.pendingDescriptions ??= []).push(description);
       if (typeof update.usage?.durationMs === "number" && Number.isFinite(update.usage.durationMs)) {
         task.elapsedMs = update.usage.durationMs;
       }
@@ -202,7 +188,32 @@ export class ClaudeWorkflows {
     return matches.length && matches.every(match => match === matches[0]) ? matches[0] : undefined;
   }
 
+  private observeDescription(task: AsyncWorkflow, description: string, launchSummary: unknown): void {
+    if (description === launchSummary) return;
+    const step = /^([^\n]+?):\s+([^\n]+)$/.exec(description);
+    if (!step) return;
+    const phase = step[1].trim(), label = step[2].trim();
+    task.currentPhase = phase;
+    // Claude awaits each phase before entering the next. Within a phase,
+    // labels may alternate between parallel agents; keep all of them active.
+    for (const entry of task.phases) {
+      if (entry.title === phase) entry.state = "active";
+      else if (entry.state === "active") entry.state = "done";
+    }
+    for (const entry of task.agents) entry.state = entry.phase === phase ? "active" : "done";
+    let p = task.phases.find(p => p.title === phase);
+    if (!p) task.phases.push(p = { title: phase });
+    p.state = "active";
+    let a = task.agents.find(a => a.phase === phase && a.label === label);
+    if (!a) task.agents.push(a = { id: JSON.stringify([phase, label]), label, phase });
+    a.state = "active";
+  }
+
   private snapshot(launch: any, task: AsyncWorkflow): any {
+    // An initial AIR progress event can repeat the receipt's launch summary
+    // before the receipt arrives. Wait for that summary before interpreting it.
+    for (const description of task.pendingDescriptions ?? []) this.observeDescription(task, description, launch.objective);
+    task.pendingDescriptions = undefined;
     if (launch.phases?.length) {
       const observed = new Map(task.phases.map(p => [p.title, p]));
       task.phases = [

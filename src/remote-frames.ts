@@ -418,8 +418,9 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       return isRemoteCwd(value.cwd) ? msg as WebviewMsg : null;
     case "editLastMessage":
     case "rewindSession":
-      return value.confirmed === undefined || (value.confirmed === true && isRemoteSessionId(value.sessionId)
-        && Number.isSafeInteger(value.userBubbleIndex)) ? msg as WebviewMsg : null;
+      return (value.keepFiles === undefined || typeof value.keepFiles === "boolean") &&
+        (value.confirmed === undefined || (value.confirmed === true && isRemoteSessionId(value.sessionId)
+          && Number.isSafeInteger(value.userBubbleIndex))) ? msg as WebviewMsg : null;
     case "toggleRepoPin":
       return isRemoteCwd(value.cwd) && typeof value.pinned === "boolean"
         ? msg as WebviewMsg

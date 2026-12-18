@@ -840,8 +840,10 @@ describe("reachable controls and tool fallback", () => {
     expect(controls()[0].textContent).toBe("Resume");
     expect(pin(h).querySelector(".run-progress-phase")!.textContent).toBe("paused");
     h.advance(60000); send(h, { status: "user_paused" });
-    expect(summary(h)).toContain("12:08");
-    send(h, { elapsed_ms: 729000 });
+    expect(summary(h)).not.toContain("12:08");
+    send(h, { status: "user_paused", elapsed_ms: 729000 });
+    expect(summary(h)).not.toContain("12:09");
+    send(h, { status: "running", elapsed_ms: 729000 });
     expect(summary(h)).toContain("12:09");
   });
   // A halt that is not a pause keeps Pause/Stop, so these words are the only

@@ -592,11 +592,13 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!opt(raw.userBubbleIndex, isNumber)) return null;
       if (!opt(raw.text, isString)) return null;
       if (!opt(raw.totalUserBubbles, isNumber)) return null;
+      if (!opt(raw.keepFiles, isBoolean)) return null;
       if (raw.confirmed !== undefined && (raw.confirmed !== true || !isString(raw.sessionId) || !isNumber(raw.userBubbleIndex))) return null;
       break;
     case "editLastMessage":
       if (!isNumber(raw.userBubbleIndex) || !isString(raw.text)) return null;
       if (!opt(raw.totalUserBubbles, isNumber)) return null;
+      if (!opt(raw.keepFiles, isBoolean)) return null;
       if (raw.confirmed !== undefined && (raw.confirmed !== true || !isString(raw.sessionId))) return null;
       break;
     case "uiConfirmAnswer":

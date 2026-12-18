@@ -8130,6 +8130,7 @@ Only continue if you trust this code.`,
     requester?: RemoteRequester,
     tab?: EditorChatTab,
     confirmed = false,
+    keepFiles = false,
   ): Promise<void> {
     if (!session.client || !session.activeSessionId) {
       return void this.reportRequester(requester, "warning", "Start a session before editing a message.");
@@ -8197,7 +8198,7 @@ Only continue if you trust this code.`,
       }
 
       // Older views have yet to warn about file changes.
-      if (!confirmed && anyFilesAfter(points, target)) {
+      if (!confirmed && !keepFiles && anyFilesAfter(points, target)) {
         const ok = await this.confirmInChat(session, {
           title: "Edit this message?",
           body: editRewindConfirmMessage(target, true),
@@ -8222,7 +8223,7 @@ Only continue if you trust this code.`,
       }
       const result = await client.executeRewind({
         targetPromptIndex: target.promptIndex,
-        mode: "all",
+        mode: keepFiles ? "conversation_only" : "all",
       });
       if (result === "unsupported") {
         return void this.reportRequester(
@@ -8365,6 +8366,7 @@ Only continue if you trust this code.`,
     requester?: RemoteRequester,
     tab?: EditorChatTab,
     confirmed = false,
+    keepFiles = false,
   ): Promise<void> {
     if (!session) {
       tab = this.lastEditorChat;
@@ -8466,7 +8468,7 @@ Only continue if you trust this code.`,
       }
 
       const revertsFiles = anyFilesAfter(points, target);
-      if (!confirmed && revertsFiles) {
+      if (!confirmed && !keepFiles && revertsFiles) {
         const ok = await this.confirmInChat(session, {
           title: "Rewind past this message?",
           body: rewindConfirmMessage(target, "all"),
@@ -8488,7 +8490,7 @@ Only continue if you trust this code.`,
       }
       const result = await client.executeRewind({
         targetPromptIndex: target.promptIndex,
-        mode: "all",
+        mode: keepFiles ? "conversation_only" : "all",
       });
       if (result === "unsupported") {
         return void this.reportRequester(
@@ -14988,6 +14990,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (turnFork && !session.replaying && !turnIsInFlight(session)) session.forkPoints.interrupt();
       this.emit(session, {
         type: "messageChunk", text,
+        ...((session.provider === "codex" || session.provider === "muse" || session.provider === "claude") && messageId
+          ? { agentMessageId: messageId } : {}),
         ...(turnFork && messageId ? { messageId } : {}),
         ...(forkPoint ? { forkPoint } : {}),
       });
@@ -16627,6 +16631,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       case "rewindSession":
         if (this.refuseMismatchedSessionId(msg.sessionId, session, requester, tab)) break;
+        if (msg.keepFiles !== undefined && typeof msg.keepFiles !== "boolean") {
+          this.reportRequester(requester, "warning", "Invalid rewind file choice.");
+          break;
+        }
         await this.rewindFocusedSession(
           typeof msg.userBubbleIndex === "number" ? msg.userBubbleIndex : undefined,
           msg.text,
@@ -16639,6 +16647,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           requester,
           tab,
           msg.confirmed === true && !!msg.sessionId && typeof msg.userBubbleIndex === "number",
+          msg.keepFiles === true,
         );
         break;
       case "uiConfirmAnswer": {
@@ -16658,8 +16667,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       case "editLastMessage":
         if (this.refuseMismatchedSessionId(msg.sessionId, session, requester, tab)) break;
+        if (msg.keepFiles !== undefined && typeof msg.keepFiles !== "boolean") {
+          this.reportRequester(requester, "warning", "Invalid rewind file choice.");
+          break;
+        }
         await this.editLastMessage(msg.userBubbleIndex, msg.text, msg.totalUserBubbles, session, requester, tab,
-          msg.confirmed === true && !!msg.sessionId);
+          msg.confirmed === true && !!msg.sessionId, msg.keepFiles === true);
         break;
       case "workflowControl":
         await this.controlWorkflow(msg.action, msg.displayName, session);
@@ -24757,6 +24770,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       capabilities: {
         ...HOST_CAPABILITIES,
         rewindConfirmation: true,
+        rewindKeepFiles: true,
         newSessionInProject: true,
         remoteChatDetailSettings: true,
         railInteractionTelemetry: true,

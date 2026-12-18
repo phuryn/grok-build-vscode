@@ -175,7 +175,7 @@ exercise the rail click signals against the shipped renderers on desk and phone.
 
 ### Conversation controls and opening
 
-- `test/conversation-confirm.dom.test.ts` and `test/rewind.test.ts` cover the confirmation before Grok removes turns and reverts file changes, the host's fallback prompt, and the questions before editing or branching into a new chat. `test/fork-in-new-chat.dom.test.ts` also covers **Continue in a new chat** from the menu.
+- `test/conversation-confirm.dom.test.ts` and `test/rewind.test.ts` cover the confirmation before Grok removes turns, the Keep files and Undo files choices, the host's fallback prompt, and the questions before editing or branching into a new chat. `test/fork-in-new-chat.dom.test.ts` also covers **Continue in a new chat** from the menu.
 - `test/new-session-picker.dom.test.ts`, `test/new-session-project.test.ts` and `test/new-session-composer.dom.test.ts` cover the open project's **New session**, the project switch in an empty composer, hiding it during the first worktree send, and keeping model and effort steady during New and effort steady on reconnect.
 - `test/send-during-open.dom.test.ts` covers Send waiting for a bound New on supported hosts, remote Queue and Steer waiting for any open, and text surviving a refused New. The browser offline check covers refusing navigation before the host's state is known and keeping a first worktree draft editable after refusal or sleep and across the next bind.
 - `test/desktop-boot-layout.dom.test.ts` checks that an unfocused VS Code chat leaves focus alone at boot. `test/tool-summary.dom.test.ts`, `test/command-details.dom.test.ts` and `test/run-progress-card.dom.test.ts` cover the warning marker, the failed-row label and expanded failure details; the neutral colours are a visual check. Browser visual checks cover the phone session menu and full split-pane headers.
@@ -317,7 +317,7 @@ DeepSeek runs only against a fake dsh subprocess in the unit suites; no suite sp
 - Typing `@`/`@ch` posts `mentionQuery` per keystroke; a mid-word `@` (email) posts nothing
 - `mentionResults` renders name + dimmed-dir rows and shows the popover; stale replies (query moved on / popover closed) are dropped; an empty list hides the popover but keeps the token querying
 - ArrowDown + Enter picks the highlighted file (token rewritten, `addMentionFile` posted, popover hidden) without triggering send/queueSend; clicking a row picks too; Escape closes without touching the text
-- `agentStart` shows the shared waiting indicator with provider copy (Grokking / Opening AI), and the composer placeholder switches live between Ask Grok and Ask Codex; before any session it says Ask the agent…
+- `agentStart` shows the shared waiting indicator with provider copy (Grokking / Thinking), and the composer placeholder switches live between Ask Grok and Ask Codex; before any session it says Ask the agent…
 - `test/composer-agent.dom.test.ts` pins the composer's agent before the host names one: the startup strip's agent, then the agent the desk page was drawn with or the phone's last-named agent on that device, else Ask the agent…, never Ask Grok
 
 ### `test/grok-config.test.ts` — config.toml permission-mode reader (24 tests)
@@ -737,6 +737,10 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   to capture both themes at desk and 390 px touch widths in an installed Chrome.
   The local browser fixture also checks the strip and scroll position before and
   after a delayed image decodes, and drives the viewer through both input methods.
+  The Rewind and Edit scenes check the three-button confirmation, visible
+  focus, Enter choosing Keep files, Undo files, and separate prose blocks at
+  desktop and 412 px phone widths in both themes. The 320 px dialog check
+  keeps every action inside the viewport.
 
 ### Background work strip
 
@@ -744,6 +748,22 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   with workflow, command and subagent frames. It covers the collapsed summary,
   independent disclosures, ordering, attention, the Stop token and row navigation,
   transcript outcomes, old hosts and removal when work settles.
+- `test/wait-elapsed.dom.test.ts` checks paused workflow counts, the next turn's
+  working row, quiet reasoning on reconnect and preference changes, question and
+  subagent boundaries, unsolicited reasoning after a finished turn, and automatic
+  compaction. It also checks distinct agent-message blocks and the final reply's
+  fork action. `test/claude-workflows.test.ts` exercises the AIR progress frame
+  repeating a colon-containing launch summary, on either side of the receipt.
+  `test/agent-messaging.dom.test.ts` covers an unrelated held agent message during
+  a person's working turn.
+  `test/session-export.test.ts` checks that the same agent-message boundaries
+  survive Markdown export.
+  A clipped remote replay whose workflow launch may be missing keeps the
+  current turn's clock once the host supplies elapsed time.
+- `test/rewind.test.ts` drives the Rewind and Edit confirmations through both
+  remote capability states and the host's actual rewind request handler. It
+  checks the focused Keep files choice, legacy file undo and strict boolean
+  validation in both host ingress parsers.
 - `test/background-commands.test.ts` covers Grok snapshot reconciliation,
   elapsed time across different clocks, one renderer timer, session switching,
   remote project scope, and the ordinary command rail for Codex, Antigravity and

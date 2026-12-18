@@ -3,6 +3,8 @@ import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
 import { bracketRemoteSnapshot } from "../src/remote-policy";
+import { parseRemoteWebviewMsg } from "../src/remote-frames";
+import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import type { HostMsg } from "../src/protocol";
 import { bootWebview, click, dispatch } from "./webview-harness";
 import {
@@ -163,6 +165,72 @@ it.each(["editLastMessage", "rewindSession"] as const)("does not ask again for a
   }, "remote", "browser-view");
   expect(sidebar.confirmInChat).not.toHaveBeenCalled();
   expect(original.executeRewind).toHaveBeenCalledOnce();
+});
+
+it.each(["rewindSession", "editLastMessage"] as const)("offers safe file retention for %s only on a capable host", async type => {
+  for (const [capable, keep] of [[false, false], [true, true], [true, false]]) {
+    const h = bootWebview({ remote: true });
+    const { sidebar, session, original } = makeRewindSidebar();
+    try {
+      dispatch(h.window, { type: "initialState", capabilities: { remoteRewind: true, rewindConfirmation: true,
+        ...(capable ? { rewindKeepFiles: true } : {}) } });
+      dispatch(h.window, { type: "session", sessionId: session.activeSessionId, provider: "grok", models: [] });
+      dispatch(h.window, { type: "sessionName", sessionId: session.activeSessionId, name: "Test", cwd: "/repo" });
+      for (const text of ["First", "Second"]) {
+        dispatch(h.window, { type: "userMessage", text });
+        dispatch(h.window, { type: "agentStart" });
+        dispatch(h.window, { type: "agentEnd" });
+      }
+      const edit = type === "editLastMessage";
+      click(h.window, h.doc.querySelector(edit ? ".msg-edit-btn:not([hidden])" : ".msg-rewind-btn:not([hidden])")!);
+      const buttons = [...h.doc.querySelectorAll(".confirm-actions button")];
+      expect(buttons.map(b => b.textContent)).toEqual(capable ? ["Cancel", "Undo files", "Keep files"] : ["Cancel", edit ? "Edit" : "Rewind"]);
+      if (capable) {
+        expect(h.doc.activeElement).toBe(buttons[2]);
+        expect(buttons[1].classList.contains("confirm-danger")).toBe(true);
+        expect(buttons[2].classList.contains("confirm-primary")).toBe(true);
+      }
+      click(h.window, buttons[capable && !keep ? 1 : buttons.length - 1]);
+      await Promise.resolve();
+      const msg = h.posted.find(frame => frame.type === type)!;
+      expect(msg.keepFiles).toBe(capable ? keep : undefined);
+      await sidebar.onMessage(msg, "remote", "browser-view");
+      expect(original.executeRewind).toHaveBeenCalledWith({ targetPromptIndex: edit ? 1 : 0, mode: keep ? "conversation_only" : "all" });
+    } finally { await h.window.happyDOM.close(); }
+  }
+});
+
+it.each(["rewindSession", "editLastMessage"] as const)("rejects an invalid keepFiles value for %s without undoing files", async type => {
+  const { sidebar, session, original } = makeRewindSidebar();
+  const msg = { type, userBubbleIndex: type === "rewindSession" ? 0 : 1, totalUserBubbles: 2,
+    text: "Prompt", confirmed: true, sessionId: session.activeSessionId, keepFiles: "true" };
+  expect(parseRemoteWebviewMsg(msg)).toBeNull();
+  expect(parseWebviewMsg(msg)).toBeNull();
+  await sidebar.onMessage(msg, "remote", "browser-view");
+  expect(original.executeRewind).not.toHaveBeenCalled();
+  for (const keepFiles of [true, false]) {
+    expect(parseRemoteWebviewMsg({ ...msg, keepFiles })).toEqual({ ...msg, keepFiles });
+    expect(parseWebviewMsg({ ...msg, keepFiles })).toEqual({ ...msg, keepFiles });
+  }
+});
+
+it("withdraws a Keep files choice if the host loses its capability while the confirmation is open", async () => {
+  const h = bootWebview({ remote: true });
+  try {
+    dispatch(h.window, { type: "initialState", capabilities: { remoteRewind: true, rewindConfirmation: true, rewindKeepFiles: true } });
+    dispatch(h.window, { type: "session", sessionId: "session", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "session", name: "Test", cwd: "/repo" });
+    for (const text of ["First", "Second"]) {
+      dispatch(h.window, { type: "userMessage", text });
+      dispatch(h.window, { type: "agentStart" });
+      dispatch(h.window, { type: "agentEnd" });
+    }
+    click(h.window, h.doc.querySelector(".msg-rewind-btn:not([hidden])")!);
+    dispatch(h.window, { type: "initialState", capabilities: { remoteRewind: true, rewindConfirmation: true } });
+    click(h.window, h.doc.querySelector(".confirm-primary")!);
+    await Promise.resolve();
+    expect(h.posted.some(frame => frame.type === "rewindSession")).toBe(false);
+  } finally { await h.window.happyDOM.close(); }
 });
 
 it.each(["local", "remote"] as const)("Edit restores only host-recorded chips through the %s handler", async source => {

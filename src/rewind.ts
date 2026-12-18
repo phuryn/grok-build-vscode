@@ -395,10 +395,9 @@ export function bubbleMapIsConsistent(
  * Will this rewind revert code on disk?
  *
  * `mode: "all"` restores files snapshotted for the target AND every turn after
- * it — so checking the target alone under-reports. Drives whether a confirm is
- * shown at all: a conversation-only rewind hands the message straight back to
- * the composer and needs no dialog, while reverting files is not recoverable
- * from inside the extension and always asks.
+ * it — so checking the target alone under-reports. Drives the host's fallback
+ * file confirmation when an older invoking view has not confirmed the action.
+ * A conversation-only rewind requires no additional file warning.
  */
 export function anyFilesAfter(allPoints: RewindPoint[], target: RewindPoint): boolean {
   return allPoints.some((p) => p.promptIndex >= target.promptIndex && p.hasFileChanges);

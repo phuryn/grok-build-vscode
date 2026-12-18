@@ -2228,6 +2228,7 @@
     let userChips = [];
     let userImages = [];
     let agentText = "";
+    let agentMessageId;
     let tools = new Map();
     let toolOrder = [];
     let mediaItems = [];
@@ -2301,6 +2302,7 @@
     };
 
     const flushAgent = () => {
+      agentMessageId = undefined;
       if (!agentText && !toolOrder.length && !mediaItems.length) return;
       const lines = ["## Assistant"];
       if (agentText.trim()) {
@@ -2343,6 +2345,8 @@
           break;
         case "messageChunk":
           flushUser();
+          if (ev.agentMessageId && agentMessageId && ev.agentMessageId !== agentMessageId && agentText.trim()) agentText += "\n\n";
+          if (ev.agentMessageId) agentMessageId = ev.agentMessageId;
           agentText += ev.text || "";
           break;
         case "agentStart":

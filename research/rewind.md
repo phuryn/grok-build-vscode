@@ -51,7 +51,8 @@ One point per user prompt. Snapshots live in the session dir as `rewind_points.j
 
 Without `force: true`, execute returns `success: false` with empty arrays and
 `error: null` — **no truncation**. The TUI confirmation gate uses this path; the
-extension always confirms in VS Code UI, then passes `force: true`.
+extension passes `force: true` after the invoking view's confirmation or the
+host's fallback file confirmation when needed.
 
 **Superseded:** an earlier note here said rewinding to the current tip errors
 (`Cannot rewind to prompt #N — current prompt index is N`). That is not true for
@@ -64,7 +65,8 @@ PRODUCT split (the tip belongs to Edit), not a wire limitation.
 
 | UI | Flow |
 |---|---|
-| **User bubble → Rewind** (primary) | Hover a user message → action row (Copy · Rewind · time) → confirm → execute → reload |
+| **User bubble → Rewind** (primary) | Hover an earlier user message → action row (Copy · Rewind · time) → Keep files or Undo files on a capable host → execute → trim chat and restore prompt |
+| **Latest user bubble → Edit** | Choose Keep files or Undo files on a capable host → execute at the message's own point → restore prompt |
 | Gear → *Rewind conversation* / `Grok: Rewind Conversation` | QuickPick fallback (newest first, tip excluded) |
 
 **Bubble index → wire index:** sessions created by older builds may contain a
@@ -80,7 +82,7 @@ Pure helpers: `src/rewind.ts`. ACP: `AcpClient.listRewindPoints` / `executeRewin
 
 ## Notes
 
-- Fork (#48) branches **conversation only** — rewind is the complementary feature that restores **file** snapshots.
+- Fork (#48) creates a separate conversation. Rewind discards the target and later turns, using `conversation_only` for Keep files or `all` for Undo files.
 - After compact, rewinding *before* the compaction checkpoint can fail ("Try rewinding to a prompt after the compaction point instead") — surface `error` as-is.
 - Probes: `research/rewind-probe.cjs`, `research/rewind-execute-probe.cjs`.
 

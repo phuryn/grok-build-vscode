@@ -6898,6 +6898,7 @@ mjx-container[display="true"] {
 }
 .confirm-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 14px;
@@ -6922,6 +6923,10 @@ mjx-container[display="true"] {
 }
 .confirm-btn.confirm-primary:hover {
   background: var(--vscode-button-hoverBackground);
+}
+.confirm-btn.confirm-primary:focus {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline: auto 1px -webkit-focus-ring-color;
 }
 /* Use the surface colour as ink on the theme's error text colour. */
 .confirm-btn.confirm-danger {

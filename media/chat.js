@@ -13195,6 +13195,7 @@
       activeAgentRaw: state.activeAgentRaw,
       activeThoughtEl: state.activeThoughtEl,
       activeThoughtHdrEl: state.activeThoughtHdrEl,
+      thoughtStartTime: state.thoughtStartTime,
       thoughtBuffer: state.thoughtBuffer,
       activeToolGroupEl: state.activeToolGroupEl,
       agentMessageTargets: state.agentMessageTargets,
@@ -13219,6 +13220,7 @@
     state.activeAgentRaw = "";
     state.activeThoughtEl = null;
     state.activeThoughtHdrEl = null;
+    state.thoughtStartTime = null;
     state.thoughtBuffer = "";
     state.activeToolGroupEl = null;
     state.agentMessageTargets = collectAgentMessageTargets(earlierFrames);
@@ -13266,6 +13268,7 @@
     state.activeAgentRaw = saved.activeAgentRaw;
     state.activeThoughtEl = saved.activeThoughtEl;
     state.activeThoughtHdrEl = saved.activeThoughtHdrEl;
+    state.thoughtStartTime = saved.thoughtStartTime;
     state.thoughtBuffer = saved.thoughtBuffer;
     state.activeToolGroupEl = saved.activeToolGroupEl;
     state.agentMessageTargets = saved.agentMessageTargets;
@@ -14820,11 +14823,14 @@
     const sessionId = state.activeSessionId;
     if (state.railTransition || state.replaying || identityRestoring()) return;
     if (document.querySelector(".confirm-overlay")) return;
-    uiConfirm(question).then(ok => {
+    const choice = question.actions ? uiChoice(question) : uiConfirm(question);
+    choice.then(ok => {
+      if (question.actions && ok !== "keepFiles" && ok !== "undoFiles") return;
+      if (question.actions && state.hostCaps?.rewindKeepFiles !== true) return;
       if (!ok || sessionId !== state.activeSessionId || !bubble?.isConnected || isPendingClearNode(bubble) ||
         state.railTransition || state.replaying || state.sessionSuperseded || identityRestoring()) return;
       if (message.confirmed && (state.busy || state.rewindNeedsReplay || visibleUserBubbleCount() !== message.totalUserBubbles)) return;
-      vscode.postMessage(message);
+      vscode.postMessage(question.actions ? { ...message, keepFiles: ok === "keepFiles" } : message);
     });
   }
 
@@ -14840,12 +14846,19 @@
     const scope = later <= 0 ? "" : later === 1
       ? l10n("This also removes one later turn.")
       : l10n("This also removes {0} later turns.", later);
-    const outcome = l10n("The prompt returns to the composer. Grok will undo any file changes it made after that point.");
+    const keepFiles = state.hostCaps?.rewindKeepFiles === true;
+    const outcome = keepFiles
+      ? l10n("The prompt returns to the composer. Grok can also undo the file changes it made after that point.")
+      : l10n("The prompt returns to the composer. Grok will undo any file changes it made after that point.");
     confirmMessageAction(bubble, { ...message, confirmed: true, sessionId: state.activeSessionId }, {
       title: edit ? l10n("Remove the reply and edit this message?") : l10n("Remove this message and everything after it?"),
       body: [scope, outcome].filter(Boolean).join(" "),
       confirmLabel: edit ? l10n("Edit") : l10n("Rewind"),
       danger: true,
+      ...(keepFiles ? { actions: [
+        { id: "undoFiles", label: l10n("Undo files"), danger: true },
+        { id: "keepFiles", label: l10n("Keep files") },
+      ] } : {}),
     });
   }
 
@@ -16246,7 +16259,7 @@
   function addToToolGroup(call, replaceRow) {
     clearWelcome();
     hideGrokking(); // a tool card is the first content of this turn
-    hideThinkingIndicator(); // a running tool now conveys the activity
+    finishThought(); // a running tool now conveys the activity
     if (addWorkflowToolMarker(call)) return;
     // Deletes never carry a type:"diff" block — catch kind:delete + shell
     // Remove-Item/rm here (and on restore's completed tool_call).
@@ -18413,6 +18426,7 @@ ${fullText}`
     closeToolGroup();
     clearWelcome();
     hideGrokking();
+    finishThought();
     detachAgentBubble();
     const el = document.createElement("div");
     el.className = "subagent-card";
@@ -18780,14 +18794,14 @@ ${fullText}`
     label.textContent = status === "running" && record.receivedAt != null && Date.now() - record.receivedAt >= 120000
       ? "no update for 2 min" : status;
     const stripRow = header.closest(".workflow-pin-run");
-    if (stripRow?.dataset.attention) {
+    if (status === "running" && stripRow?.dataset.attention) {
       label.textContent = l10n("Needs attention");
     }
     label.hidden = !!stripRow && label.textContent === "running";
     if (status === "failed") label.appendChild(toolFailureMarker());
     const ms = workflowClock(record);
     const time = header.querySelector(".delegation-time");
-    time.hidden = !Number.isFinite(ms);
+    time.hidden = status === "paused" || !Number.isFinite(ms);
     time.textContent = time.hidden ? "" : workflowElapsed(ms);
   }
 
@@ -19312,6 +19326,7 @@ ${fullText}`
       const { update } = record;
       const blocked = workflowBlockages(update);
       items.push({ kind: "workflow", id: update.id, name: workflowName(update) || l10n("Workflow"), record,
+        paused: workflowLiveStatus(update) === "paused",
         startedAt: record.stripStartedAt,
         attention: blocked.some(agent => /fail|error/i.test(agent.state)) ? "failed" : blocked.length ? "waiting" : "" });
     }
@@ -19370,7 +19385,9 @@ ${fullText}`
     alert.hidden = !attention.length;
     alert.textContent = attention.length ? l10n("Needs attention") : "";
     workflowPin.dataset.attention = attention.some(item => item.attention === "failed") ? "failed" : attention.length ? "waiting" : "";
-    const count = l10n("{0} running", items.length);
+    const paused = items.filter(item => item.paused).length;
+    const running = items.length - paused;
+    const count = [running ? l10n("{0} running", running) : "", paused ? l10n("{0} paused", paused) : ""].filter(Boolean).join(" · ");
     toggle.querySelector(".delegation-kind").textContent = count;
     const names = toggle.querySelector(".delegation-name");
     names.textContent = [...attention, ...items.filter(item => !item.attention)].map(item => item.name).join(" · ");
@@ -19435,6 +19452,15 @@ ${fullText}`
     time.textContent = time.hidden ? "" : workflowElapsed(ms);
   }
 
+  function progressOwnerTurn(update) {
+    // A replay window may omit the launch of an earlier run. A later update
+    // alone cannot establish that the current turn owns it.
+    if (state.historyPrefix.some(frame => frame.type === "runProgress" && frame.update.id === update.id)) return null;
+    const clippedRemote = IS_REMOTE && (state.droppedUserBubbles > 0 || state.legacyHistoryMayBeTrimmed);
+    if (clippedRemote && !update.launchOnly && (state.replaying || update.revision > 1)) return null;
+    return state.turn;
+  }
+
   function applyWorkflowProgress(update) {
     // Older hosts recognized the lifecycle word but sent done:false for
     // `complete`. Repair only explicit terminal evidence, never quiet receipts
@@ -19458,7 +19484,7 @@ ${fullText}`
       appendTranscriptChild(el);
     }
     let record = el._workflow;
-    if (!record) record = el._workflow = { update, activity: new Map(), receivedAt: null, pin: null, expanded: false, stepSpans: new Map(), groupOpen: new Map() };
+    if (!record) record = el._workflow = { update, turn: progressOwnerTurn(update), activity: new Map(), receivedAt: null, pin: null, expanded: false, stepSpans: new Map(), groupOpen: new Map() };
     if (!update.done && !update.launchOnly) record.stripStartedAt ??= Date.now() - (update.elapsedMs ?? 0);
     const historical = state.replaying;
     const stale = Number.isFinite(update.revision) && Number.isFinite(record.update.revision) && update.revision < record.update.revision;
@@ -19511,7 +19537,8 @@ ${fullText}`
   function applyRunProgress(update) {
     if (!update || !update.id) return;
     clearWelcome();
-    hideGrokking();
+    const existing = state.runProgressCards.get(String(update.id));
+    if (!existing || (existing._workflow?.turn ?? existing._turn) === state.turn) hideGrokking();
     if (update.kind === "workflow") {
       applyWorkflowProgress(update);
       return;
@@ -19522,6 +19549,7 @@ ${fullText}`
       el = document.createElement("div");
       el.className = "run-progress-card";
       el.dataset.runId = id;
+      el._turn = progressOwnerTurn(update);
       el.innerHTML =
         `<div class="run-progress-row">` +
           `<span class="run-progress-badge">${ICON.orbit || ""}</span>` +
@@ -19663,6 +19691,7 @@ ${fullText}`
     state.activeAgentRaw = "";
     clearWelcome();
     hideGrokking();
+    finishThought();
     const el = document.createElement("div");
     el.className = "plan-notice";
     el.innerHTML = `${ICON.zap}<span>${escapeHtml(text)}</span>`;
@@ -19679,7 +19708,6 @@ ${fullText}`
     // there's no live reasoning to indicate.
     const keepWorkingRow = !effectiveShowThinking() && state.turn.startedAt != null && !workingRowYields();
     if (!keepWorkingRow) hideGrokking(); // real content arrived — the Thinking block takes over
-    if (!effectiveShowThinking() && !keepWorkingRow && !state.replaying) showThinkingIndicator();
     state.skipUserBubble = false; // marker-only verdict turn is over
     clearWelcome();
     if (!state.activeThoughtEl) {
@@ -19738,6 +19766,7 @@ ${fullText}`
       state.thoughtRenderScheduled = true;
       requestAnimationFrame(flushThought);
     }
+    if (!state.replaying && (!state.busy || state.turn.finished)) settleThoughtHeader();
   }
 
   function flushThought() {
@@ -19747,17 +19776,23 @@ ${fullText}`
     scrollToBottom();
   }
 
-  function appendAgent(text) {
+  function appendAgent(text, agentMessageId) {
     if (state.suppressReplayTurn) return; // grok's response to the primer
     hideGrokking(); // real content arrived — the message bubble takes over
-    hideThinkingIndicator(); // a real message replaces the "Thinking…" stand-in
+    finishThought(); // a real message replaces the "Thinking…" stand-in
     state.skipUserBubble = false; // marker-only verdict turn is over
     closeToolGroup();
     clearWelcome();
+    if (agentMessageId && state.activeAgentEl?._agentMessageId &&
+        state.activeAgentEl._agentMessageId !== agentMessageId) {
+      detachAgentBubble();
+      state.ttsTurnText += "\n\n";
+    }
     if (!state.activeAgentEl) {
       state.activeAgentEl = addMessage("agent", "");
       state.activeAgentRaw = "";
     }
+    if (agentMessageId) state.activeAgentEl._agentMessageId = agentMessageId;
     state.activeAgentRaw += text;
     state.ttsTurnText += text;
     if (!state.agentRenderScheduled) {
@@ -20009,7 +20044,21 @@ ${fullText}`
   // user-message boundary while replaying a loaded session.
   function commitAgentTurn() {
     flushAgent();
+    finishThought();
+    closeToolGroup();
+    state.activeAgentEl = null;
+    state.activeAgentRaw = "";
+  }
+
+  function finishThought() {
     flushThought();
+    settleThoughtHeader();
+    hideThinkingIndicator();
+    state.activeThoughtEl = null;
+    state.activeThoughtHdrEl = null;
+  }
+
+  function settleThoughtHeader() {
     if (state.thoughtStartTime && state.activeThoughtHdrEl) {
       // Drop the blink-dots once the reasoning settles, and label it. Replayed
       // turns have no real elapsed time, so they omit the seconds.
@@ -20017,18 +20066,12 @@ ${fullText}`
       if (dots) dots.remove();
       const label = state.activeThoughtHdrEl.querySelector(".thinking-label");
       if (label) {
-        label.textContent = state.replaying
+        label.textContent = state.replaying || !state.busy || state.turn.finished
           ? "Thought"
           : `Thought for ${Math.round((Date.now() - state.thoughtStartTime) / 1000)}s`;
       }
       state.thoughtStartTime = null;
     }
-    closeToolGroup();
-    hideThinkingIndicator();
-    state.activeAgentEl = null;
-    state.activeAgentRaw = "";
-    state.activeThoughtEl = null;
-    state.activeThoughtHdrEl = null;
   }
 
   function appendUserChunk(text, timestampMs, images, forkBefore) {
@@ -20226,8 +20269,10 @@ ${fullText}`
     // "3s" is worse than showing nothing.
     if (!state.replaying) {
       clearWorkingRow();
-      el._waitStart = state.turn.startedAt;
-      armWaitElapsed(el);
+      if (state.turn.startedAt != null) {
+        el._waitStart = state.turn.startedAt;
+        armWaitElapsed(el);
+      }
     }
     scrollToBottom();
   }
@@ -20336,13 +20381,16 @@ ${fullText}`
 
   // "Thinking…" — the stand-in shown while thinking traces are hidden (#26, the
   // default). grok's thought stream is suppressed from view, so this lightweight
-  // row signals it's reasoning — but only when nothing else already conveys work
-  // (no running tool group, no Grokking). Styled like a tool row: brain icon +
+  // row signals it's reasoning when the turn cannot show its usual clock.
+  // Styled like a tool row: brain icon +
   // muted label + blink-dots. Stable while thoughts stream; removed the moment
   // a tool, agent message, or turn-end takes over.
   function showThinkingIndicator() {
-    if (state.thinkingIndicatorEl) return; // already up — keep it stable
-    if (state.activeToolGroupEl) return; // a running tool already indicates work
+    if (state.activeToolGroupEl && !state.activeToolGroupEl._calls.every(toolFinished)) return;
+    if (state.thinkingIndicatorEl) {
+      appendTranscriptChild(state.thinkingIndicatorEl);
+      return;
+    }
     hideGrokking();
     clearWelcome();
     const el = document.createElement("div");
@@ -20369,6 +20417,7 @@ ${fullText}`
   function applyThinkingVisibility() {
     document.body.classList.toggle("thinking-hidden", !effectiveShowThinking());
     if (effectiveShowThinking()) hideThinkingIndicator();
+    ensureActivityIndicator();
     onFindPreferenceChange();
   }
 
@@ -20387,12 +20436,18 @@ ${fullText}`
       (effectiveShowThinking() && state.activeThoughtEl);
   }
 
-  // Work that shows its own status (a running workflow, an open card, a timed
-  // progress row) takes the place of the turn's working row.
+  function turnAwaitsAnswer() {
+    return !!liveTranscriptQueryAll(".card.permission:not(.resolved), .card.question:not(.resolved), .card.plan:not(.resolved):not(.plan-history)")[0];
+  }
+
+  // Only work owned by this turn can take its working row's place.
   function workingRowYields() {
-    return !!(workflowPin?.querySelector(".workflow-pin-run") ||
-      liveTranscriptQueryAll(".card:not(.resolved):not(.plan-history)")[0] ||
-      liveTranscriptQueryAll(".run-progress-row").some(row => row._waitTimer));
+    return [...state.runProgressCards.values()].some(el => {
+      const record = el._workflow;
+      if (record) return record.turn === state.turn && !record.exited && !record.update.done &&
+        !record.update.launchOnly && workflowLiveStatus(record.update) === "running";
+      return el._turn === state.turn && !!el.querySelector(".run-progress-row")?._waitTimer;
+    });
   }
 
   // Narration and tool groups can sit unchanged for hours. Once the first
@@ -20400,20 +20455,32 @@ ${fullText}`
   function ensureActivityIndicator() {
     if (state.replaying || state.historyHydrating) return;
     const turn = state.turn;
-    if (!state.busy || state.busyLocked || turn.finished || workingRowYields()) {
+    if (!state.busy || state.busyLocked || turn.finished || turnAwaitsAnswer()) {
       clearWorkingRow();
-      if (turn.startedAt != null) hideGrokking();
+      hideGrokking();
+      hideThinkingIndicator();
+      if (!state.busy || turn.finished) settleThoughtHeader();
       return;
     }
+    const reasoning = !!state.activeThoughtEl;
+    const yields = workingRowYields();
+    if (yields || (reasoning && (effectiveShowThinking() || turn.startedAt == null))) {
+      clearWorkingRow();
+      hideGrokking();
+      if (reasoning && !effectiveShowThinking()) showThinkingIndicator();
+      else hideThinkingIndicator();
+      return;
+    }
+    hideThinkingIndicator();
+    if (turn.startedAt == null && !state.grokkingEl) showGrokking();
     if (!turnHasVisibleActivity() && !turn.working) showGrokking();
-    if (turn.startedAt == null) return;
     // The timed row covers hidden reasoning, so a Thinking stand-in left from
     // while the row yielded goes, and the row follows a correction down.
-    hideThinkingIndicator();
     if (state.grokkingEl) {
       appendTranscriptChild(state.grokkingEl);
       return;
     }
+    if (turn.startedAt == null) return;
     if (!turn.working) {
       // The same row as the opening indicator, so a reply has one working
       // style from start to end: the orbit icon, the agent's verb, the clock.
@@ -21018,10 +21085,9 @@ ${fullText}`
           requestId,
           optionId: opt.optionId,
         });
-        // Collapse to one muted line and show the working indicator — grok
-        // resumes the turn after the answer.
+        // Collapse to one muted line and reconcile the resumed turn's activity.
         resolvePermissionCardEl(el, opt, cardTitle);
-        showGrokking();
+        ensureActivityIndicator();
         // Return the caret to the composer so the next message can be typed
         // immediately — answering must not orphan focus on the collapsed card
         // (#68). Composer, not the editor: the webview iframe can only move
@@ -21621,6 +21687,7 @@ ${fullText}`
   function addQuestionCard(req) {
     clearWelcome();
     hideGrokking();
+    commitAgentTurn();
     const addedOther = { label: "Other" };
     const questions = (Array.isArray(req.questions) ? req.questions : []).map((q) => {
       const options = Array.isArray(q?.options) ? q.options : [];
@@ -21691,6 +21758,7 @@ ${fullText}`
           block.appendChild(draft);
         }
       });
+      ensureActivityIndicator();
     };
     const offerRecovery = () => {
       if (el.querySelector(".question-recover")) return;
@@ -23165,6 +23233,7 @@ ${fullText}`
     state.optimisticSendEl = body && body.closest ? body.closest(".msg") : null;
     if (state.optimisticSendEl) state.optimisticSendEl.dataset.optimistic = "1";
     forceScrollToBottom();
+    state.turn.startedAt = Date.now();
     showGrokking();
   }
 
@@ -26917,7 +26986,7 @@ ${fullText}`
         break;
       case "messageChunk":
         advanceHistoryEvent();
-        appendAgent(msg.text);
+        appendAgent(msg.text, msg.agentMessageId);
         if (state.activeAgentEl && !state.suppressReplayTurn) {
           const actions = state.turnAgentActionsEl;
           const button = actions?.querySelector(".msg-fork-btn");
@@ -27022,6 +27091,7 @@ ${fullText}`
           // A replay can end without a turn_completed frame. Reveal the final
           // footer as history even though the renderer has left replay mode.
           if (!running) revealTurnFooter({ replaying: true });
+          ensureActivityIndicator();
           syncAllUserMessagesCollapsible();
           // Remote reconnect/cold-load delivers only a recent window. Label
           // the export so it cannot be read as the whole transcript.
@@ -27754,10 +27824,8 @@ ${fullText}`
         if (!state.busy) settleNewComposerHold();
         if (!contextPopover.hidden) renderContextPopover();
         state.busyLocked = !!msg.locked;
-        if (state.busyLocked || !state.busy) {
-          clearWorkingRow();
-          if (state.turn.startedAt != null) hideGrokking();
-        } else if (state.turn.startedAt != null) ensureActivityIndicator();
+        if (!state.busy || state.busyLocked) finishThought();
+        ensureActivityIndicator();
         if (!state.busy && !state.replaying) {
           state.repoSwitchPending = false;
           renderRepoChip();
@@ -28337,7 +28405,7 @@ ${fullText}`
     // stand-in doesn't flash between it and agentEnd.
     if (TURN_PROGRESS_MSGS.has(msg.type) || (msg.type === "userMessage" && msg.steer) ||
         ["permissionRequest", "permissionResolved", "questionRequest", "questionResolved",
-          "planResolved", "exitPlanRequest", "runProgress"].includes(msg.type)) ensureActivityIndicator();
+          "planResolved", "exitPlanRequest", "runProgress", "autoCompactNotice"].includes(msg.type)) ensureActivityIndicator();
     if (find.open && (
       TURN_PROGRESS_MSGS.has(msg.type) ||
       msg.type === "userMessage" ||

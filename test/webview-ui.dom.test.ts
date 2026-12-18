@@ -2608,6 +2608,7 @@ describe("thinking traces toggle (#26)", () => {
 
   it("stands in a 'Thinking…' indicator while hidden, still building the real block", () => {
     const { window, doc } = bootWebview();
+    dispatch(window, { type: "setBusy", value: true }); // older host with no elapsed snapshot
     dispatch(window, { type: "showThinking", value: false });
     dispatch(window, { type: "thoughtChunk", text: "weighing options…" });
     const ind = doc.querySelector(".thinking-indicator");
@@ -2628,6 +2629,7 @@ describe("thinking traces toggle (#26)", () => {
 
   it("drops the stand-in when real agent text arrives", () => {
     const { window, doc } = bootWebview();
+    dispatch(window, { type: "setBusy", value: true });
     dispatch(window, { type: "showThinking", value: false });
     dispatch(window, { type: "thoughtChunk", text: "weighing…" });
     expect(doc.querySelector(".thinking-indicator")).not.toBeNull();
@@ -3017,8 +3019,8 @@ describe("continuous progress indicator (always show something mid-turn)", () =>
 
   it("stands in with Grokking when a step would otherwise leave nothing visible", () => {
     const { window, doc } = bootWebview();
-    dispatch(window, { type: "setBusy", value: true }); // unlocked turn, nothing shown yet
-    expect(doc.querySelector(".grokking")).toBeNull();
+    dispatch(window, { type: "setBusy", value: true }); // unlocked turn
+    expect(doc.querySelector(".grokking")).not.toBeNull();
     // A bare completed-tool update with no prior group leaves nothing on its own…
     dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "x", status: "completed" } });
     expect(doc.querySelector(".grokking")).not.toBeNull(); // …so the safety net stands in

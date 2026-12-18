@@ -17,6 +17,26 @@ describe("Claude AIR workflows", () => {
   const input = (source: unknown = script) => ({ sessionUpdate: "tool_call", toolCallId: "launch-live",
     rawInput: { script: source }, _meta: { claudeCode: { toolName: "Workflow" } } });
 
+  it.each([true, false])("ignores the captured launch-summary progress even before the receipt (%s)", beforeReceipt => {
+    // AIR capture, 2026-12-18T09:38:56.985Z, claude-1.jsonl around line 2022.
+    const summary = "Two sequential one-word agents: reply one, then two";
+    const backend = new ClaudeBackend();
+    const receipt = { ...wire[1], _meta: { claudeCode: { toolName: "Workflow",
+      toolResponse: { ...wire[1]._meta!.claudeCode.toolResponse, summary } } } };
+    const progress = { sessionUpdate: "async_task_progress", asyncTaskId: "task-live", description: summary,
+      summary, usage: { totalTokens: 0, toolUses: 0, durationMs: 151 } };
+    normalize(backend, input("export const meta = { phases: [{ title: 'Step one' }, { title: 'Step two' }] };"));
+    normalize(backend, wire[0]);
+    if (beforeReceipt) normalize(backend, progress);
+    const initial = normalize(backend, receipt);
+    const snapshot = beforeReceipt ? initial : normalize(backend, progress);
+    expect(snapshot.phases).toEqual([{ title: "Step one", state: "pending" }, { title: "Step two", state: "pending" }]);
+    expect(snapshot.agents).toEqual([]);
+    expect(snapshot.elapsed_ms).toBe(151);
+    const next = normalize(backend, { ...progress, description: "Step one: reply one", summary: "Step one: reply one" });
+    expect(next.agents).toMatchObject([{ label: "reply one", phase: "Step one" }]);
+  });
+
   it.each([true, false])("seeds all pending steps from rawInput.script before progress (separate input=%s)", separate => {
     const backend = new ClaudeBackend();
     if (separate) expect(normalize(backend, input())).toBeUndefined();

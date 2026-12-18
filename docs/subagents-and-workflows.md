@@ -134,7 +134,7 @@ no command offers one. (`/goal` exists in Codex and is a different feature.)
 | **Progress on the wire** | a `workflow_updated` rollup per revision on `_x.ai/session_notification`: phases, current phase, agents with tokens, elapsed time, result, pause message | with the opt-in, `async_task_spawned`, `async_task_progress` and `async_task_state_update`: the current `<phase>: <agent>`, a duration and the run's state | Muse's own `workflow` item snapshots (children with state and usage, a final summary), which the bundled adapter forwards as `session_info_update._meta["muse/workflow"]` |
 | **Steps** | named phases with their states | every phase declared in the script's literal `meta` block, from launch; the current one from progress | none reported; one dot per agent instead |
 | **Agents** | one row per agent, with state and tokens | one row per agent seen in progress; no tokens, because usage is only a run total | `Agent 1`, `Agent 2` and so on, with state, and tokens when reported |
-| **Time** | reported; the card counts on between frames and holds while paused | reported | not reported; the app measures it while it watches live |
+| **Time** | reported; the card counts on between frames and hides the clock while paused | reported | not reported; the app measures it while it watches live |
 | **Result in the card** | `result_summary`: prose, or the `report`, `summary` or `sentence` field of a JSON object; any other JSON shows as a JSON code block | the task's terminal `summary`, when Claude sends one, as sanitized Markdown; the `outputFilePath` is not shown, and Claude's own reply usually carries the answer too | Muse's final summary: the text or summaries of a `result` or `results` envelope as prose, any other JSON as a code block |
 | **Controls** | Pause or Resume, and Stop | Stop, while the run is live | Stop, while the run is live; its agents stop with it |
 | **Finish** | a terminal `workflow_updated`; the host also checks the run's own state file | a terminal task state; on reopen, the replayed `<task-notification>` | a terminal `workflow` item |
@@ -158,6 +158,8 @@ Notes:
   card used to grow one step at a time. The host now reads the phase titles
   from the `meta` block at the top of the `Workflow` tool's script; the script
   is tokenized, never run, and at most 64 titles of 200 characters are kept.
+  The launch summary repeated in a progress description is ignored, including
+  when the progress arrives before the launch receipt.
   When a later phase starts the earlier ones turn done, every agent seen in the
   current phase stays active, and a stopped run marks the running step
   cancelled.

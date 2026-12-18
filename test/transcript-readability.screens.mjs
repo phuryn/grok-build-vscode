@@ -134,9 +134,93 @@ async function captureBackgroundCommands(page, surface, theme, width, height) {
   }
   await workflow.locator(".workflow-pin-toggle").click();
   assert.equal(await workflow.locator(".workflow-phase:visible").count(), 2);
+  await post({ type: "runProgress", update: { id: "review", kind: "workflow", title: longName,
+    phase: "user_paused", elapsedMs: 125000, displayName: "release-review", controlsAvailable: false,
+    phases: [{ title: "Inspect", state: "active" }, { title: "Report", state: "pending" }] } });
+  assert.equal(await count.innerText(), "1 running · 1 paused");
+  assert.equal(await workflow.locator(".delegation-status").innerText(), "paused");
+  assert.ok(await workflow.locator(".delegation-time").isHidden());
+  await page.screenshot({ path: `${out}/background-paused-${surface}-${theme}.png` });
   await post({ type: "clearMessages" });
   assert.equal(await strip.count(), 0);
   console.log(`${out}/background-{one,three}-${surface}-${theme}.png`);
+}
+
+async function captureStageOne(page, surface, theme, width, height) {
+  const phone = surface === "phone";
+  const post = frame => hostMsg(page, frame);
+  const captureWidth = phone ? 412 : width;
+  await page.setViewportSize({ width: captureWidth, height });
+  await post({ type: "clearMessages" });
+  await post({ type: "initialState", appPurpose: "coding",
+    capabilities: { remoteRewind: true, rewindConfirmation: true, rewindKeepFiles: true } });
+  await post({ type: "session", sessionId: "rewind-fixture", provider: "grok", currentModelId: "grok-build",
+    models: [{ modelId: "grok-build", name: "Grok Build" }] });
+  await post({ type: "sessionName", sessionId: "rewind-fixture", name: "Dark mode toggle", cwd: "/example" });
+  await post({ type: "providerState", providers: [{ id: "grok", connected: true }] });
+  await post({ type: "modeChanged", modeId: "agent", modes: [{ id: "agent", name: "Agent" }] });
+  for (const [prompt, reply] of [
+    ["Add a dark mode toggle to the settings page.", "Added a Theme switch to Settings → Appearance. It follows the system setting until you change it."],
+    ["Make the toggle remember the choice.", "Done. The settings page restores the selected theme on reopen."],
+  ]) {
+    await post({ type: "userMessage", text: prompt });
+    await post({ type: "agentStart" });
+    await post({ type: "messageChunk", text: reply });
+    await post({ type: "agentEnd" });
+  }
+  const dialog = page.locator(".confirm-panel");
+  const keep = dialog.getByRole("button", { name: "Keep files", exact: true });
+  const undo = dialog.getByRole("button", { name: "Undo files", exact: true });
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  await page.locator(".msg-rewind-btn:not([hidden])").click();
+  assert.equal(await dialog.locator(".confirm-body").innerText(),
+    "This also removes one later turn. The prompt returns to the composer. Grok can also undo the file changes it made after that point.");
+  assert.ok(await keep.evaluate(el => document.activeElement === el && el.classList.contains("confirm-primary") && getComputedStyle(el).outlineStyle !== "none"));
+  assert.ok(await undo.evaluate(el => el.classList.contains("confirm-danger")));
+  const buttons = [cancel, undo, keep];
+  const boxes = await Promise.all(buttons.map(b => b.boundingBox()));
+  assert.ok(boxes.every(box => Math.abs(box.y - boxes[0].y) <= 1));
+  if (phone) {
+    assert.ok(boxes.every(box => box.height >= 44 && box.x >= 0 && box.x + box.width <= captureWidth));
+    await page.setViewportSize({ width: 320, height });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    for (const button of buttons) {
+      const box = await button.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 320 && box.height >= 44);
+    }
+    await page.setViewportSize({ width: captureWidth, height });
+  }
+  await page.screenshot({ path: `${out}/rewind-${surface}-${theme}.png` });
+  await page.keyboard.press("Enter");
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.evaluate(() => window.__stageOnePosted.filter(m => m.type === "rewindSession").at(-1)?.keepFiles), true);
+
+  await page.locator(".msg-edit-btn:not([hidden])").click();
+  assert.ok(await keep.evaluate(el => document.activeElement === el));
+  await page.screenshot({ path: `${out}/edit-${surface}-${theme}.png` });
+  await undo.click();
+  assert.equal(await page.evaluate(() => window.__stageOnePosted.filter(m => m.type === "editLastMessage").at(-1)?.keepFiles), false);
+
+  await post({ type: "clearMessages" });
+  await post({ type: "session", sessionId: "codex-fixture", provider: "codex", currentModelId: "gpt-6.2-sol",
+    models: [{ modelId: "gpt-6.2-sol", name: "6.2 Sol" }] });
+  await post({ type: "sessionName", sessionId: "codex-fixture", name: "Background test", cwd: "/example", turnForkSupported: true });
+  await post({ type: "providerState", providers: [{ id: "codex", connected: true }] });
+  await post({ type: "modeChanged", modeId: "agent", modes: [{ id: "agent", name: "Agent" }] });
+  await post({ type: "userMessage", text: "Run the background test and report its outcome." });
+  await post({ type: "agentStart" });
+  for (const [agentMessageId, text] of [
+    ["commentary", "The timer has logged six ticks "], ["commentary", "and is halfway through."],
+    ["final", "Background test passed. "], ["final", "The timer logged all 12 ticks and exited successfully."],
+  ]) await post({ type: "messageChunk", text, agentMessageId });
+  await post({ type: "agentEnd", forkPoint: "final" });
+  const blocks = page.locator(".msg.agent .body");
+  assert.deepEqual(await blocks.allInnerTexts(), ["The timer has logged six ticks and is halfway through.",
+    "Background test passed. The timer logged all 12 ticks and exited successfully."]);
+  const [first, second] = await Promise.all([blocks.nth(0).boundingBox(), blocks.nth(1).boundingBox()]);
+  assert.ok(second.y > first.y + first.height);
+  await page.screenshot({ path: `${out}/agent-messages-${surface}-${theme}.png` });
+  console.log(`Stage 1 dialog and agent blocks checked at ${surface} ${captureWidth}px, ${theme}`);
 }
 
 await mkdir(out, { recursive: true });
@@ -149,7 +233,8 @@ try {
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.addInitScript(({ remote, theme }) => {
-        window.acquireVsCodeApi = () => ({ postMessage() {}, getState() {}, setState() {} });
+        window.__stageOnePosted = [];
+        window.acquireVsCodeApi = () => ({ postMessage(message) { window.__stageOnePosted.push(message); }, getState() {}, setState() {} });
         window.grokRemoteClient = remote;
         addEventListener("DOMContentLoaded", () => {
           document.documentElement.dataset.theme = theme;
@@ -280,6 +365,7 @@ try {
       console.log(shot);
       await page.setViewportSize({ width, height });
       await captureBackgroundCommands(page, surface, theme, width, height);
+      await captureStageOne(page, surface, theme, width, height);
       assert.deepEqual(errors, []);
       await page.close();
     }

@@ -80,6 +80,9 @@ describe("Muse raw notification projection", () => {
     revision(4, "Changed prefix");
     revision(5, "Hello world!");
     expect(updates.map(u => u.content.text)).toEqual(["Hello", " world", "!"]);
+    expect(updates.map(u => u.messageId)).toEqual(["answer", "answer", "answer"]);
+    projection.acceptHistory({ itemId: "final", kind: "agentMessage", revision: 1, text: "Done." });
+    expect(updates.at(-1)).toMatchObject({ messageId: "final", content: { text: "Done." } });
     expect(logs).toEqual(["Muse projection: prefix-changing text revision for item answer"]);
   });
 
@@ -100,9 +103,8 @@ describe("Muse raw notification projection", () => {
   });
 
   // Measured live 2026-10-16: "…ruling out image handling.Analyzing a conflict…"
-  // The renderer keeps one thinking block per turn whatever comes in between,
-  // so every new reasoning item opens a paragraph, after other output too
-  // (review 4.15.1: a tool call between two items still ran them together).
+  // Consecutive reasoning items can share a thinking block, so each new item
+  // opens a paragraph. The renderer closes the block at output boundaries.
   it("starts a new paragraph for every new reasoning item", () => {
     const updates: any[] = [];
     const p = new Projection(u => updates.push(u), () => {});

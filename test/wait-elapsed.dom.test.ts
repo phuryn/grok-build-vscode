@@ -179,6 +179,129 @@ describe("the waiting indicator counts how long it has been waiting (#126)", () 
     expect(row.querySelector(".grokking-elapsed")?.textContent).toBe("\u00b7 3s");
   });
 
+  const workflow = (phase = "running") => ({ type: "runProgress", update: {
+    id: "run", kind: "workflow", title: "Review", phase, elapsedMs: 10_000,
+    phases: [{ title: "Review", state: "active" }],
+  } });
+  const indicators = (h: ReturnType<typeof bootWaiting>) => h.doc.querySelectorAll(".grokking, .turn-working, .thinking-indicator");
+
+  it("counts a paused workflow separately and keeps the next turn's clock", () => {
+    const h = bootWaiting();
+    dispatch(h.window, workflow());
+    dispatch(h.window, workflow("user_paused"));
+    expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 paused");
+    expect(h.doc.querySelector(".workflow-pin-run .delegation-status")?.textContent).toBe("paused");
+    expect(h.doc.querySelector(".workflow-pin-run .delegation-time")?.hasAttribute("hidden")).toBe(true);
+    dispatch(h.window, { type: "agentEnd" });
+    dispatch(h.window, { type: "userMessage", text: "Another prompt" });
+    dispatch(h.window, { type: "agentStart" });
+    expect(indicators(h)).toHaveLength(1);
+    dispatch(h.window, workflow());
+    expect(indicators(h)).toHaveLength(1);
+  });
+
+  it("retires the hidden reasoning indicator when a question opens (R9.2)", () => {
+    const h = bootWaiting();
+    dispatch(h.window, workflow());
+    dispatch(h.window, { type: "thoughtChunk", text: "Think" });
+    dispatch(h.window, { type: "questionRequest", req: { id: 8, questions: [{ question: "Which?", options: [{ label: "A" }] }] } });
+    expect(indicators(h)).toHaveLength(0);
+    dispatch(h.window, { type: "runProgress", update: { ...workflow().update, done: true } });
+    expect(indicators(h)).toHaveLength(0);
+  });
+
+  it("reconciles an answered permission without a second clock during a current workflow", () => {
+    const h = bootWaiting();
+    dispatch(h.window, workflow());
+    dispatch(h.window, { type: "thoughtChunk", text: "Think" });
+    dispatch(h.window, { type: "permissionRequest", req: { id: 8, toolCall: { toolCallId: "file", kind: "edit", title: "Edit" },
+      options: [{ optionId: "ok", name: "Allow", kind: "allow_once" }] } });
+    expect(indicators(h)).toHaveLength(0);
+    (h.doc.querySelector(".card.permission .card-actions button") as HTMLButtonElement).click();
+    expect(indicators(h)).toHaveLength(0);
+    dispatch(h.window, { type: "runProgress", update: { ...workflow().update, done: true } });
+    expect(indicators(h)).toHaveLength(1);
+  });
+
+  it.each([false, true])("restores quiet reasoning on replay and trace preference changes with earlier workflow=%s (R9.3)", earlier => {
+    const h = bootWaiting();
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "historyReplay", active: true });
+    dispatch(h.window, { type: "userMessage", text: "Start" });
+    dispatch(h.window, { type: "agentStart" });
+    dispatch(h.window, workflow());
+    if (earlier) {
+      dispatch(h.window, { type: "agentEnd" });
+      dispatch(h.window, { type: "userMessage", text: "Next prompt" });
+      dispatch(h.window, { type: "agentStart" });
+    }
+    dispatch(h.window, { type: "thoughtChunk", text: "Quiet reasoning" });
+    dispatch(h.window, { type: "historyReplay", active: false });
+    expect(indicators(h)).toHaveLength(1);
+    dispatch(h.window, { type: "queuedSends", items: [], turnElapsedMs: 60_000 });
+    expect(indicators(h)).toHaveLength(1);
+    dispatch(h.window, { type: "appPurpose", value: "coding" });
+    dispatch(h.window, { type: "showThinking", value: true });
+    expect(indicators(h)).toHaveLength(0);
+    dispatch(h.window, { type: "showThinking", value: false });
+    expect(indicators(h)).toHaveLength(1);
+  });
+
+  it("keeps the replayed turn clock when a workflow's launch may have been clipped from remote history", () => {
+    const h = bootWebview({ remote: true });
+    dispatch(h.window, { type: "historyReplay", active: true });
+    dispatch(h.window, { type: "historyBatch", droppedUserBubbles: 11, messages: [
+      { type: "userMessage", text: "Current prompt" },
+      { type: "agentStart" },
+      { type: "runProgress", update: { ...workflow().update, revision: 9 } },
+      { type: "thoughtChunk", text: "Quiet reasoning" },
+    ] });
+    dispatch(h.window, { type: "historyReplay", active: false });
+    dispatch(h.window, { type: "queuedSends", items: [], turnElapsedMs: 60_000 });
+    expect(h.doc.querySelector(".workflow-pin-run")).not.toBeNull();
+    expect(h.doc.querySelectorAll(".grokking, .turn-working, .thinking-indicator")).toHaveLength(1);
+    expect(h.doc.querySelector(".turn-elapsed,.grokking-elapsed")?.textContent).toMatch(/^· 1m /);
+  });
+
+  it("moves renewed reasoning after a subagent card (R9.5)", () => {
+    const h = bootWaiting();
+    dispatch(h.window, workflow());
+    dispatch(h.window, { type: "thoughtChunk", text: "Think" });
+    dispatch(h.window, { type: "toolCall", call: { toolCallId: "child", title: "spawn_subagent", kind: "other",
+      status: "in_progress", _meta: { "x.ai/tool": { name: "spawn_subagent" } } } });
+    expect(indicators(h)).toHaveLength(0);
+    dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "child", status: "completed" } });
+    dispatch(h.window, { type: "thoughtChunk", text: "More" });
+    expect(indicators(h)).toHaveLength(1);
+    expect(h.doc.querySelector(".subagent-card")!.compareDocumentPosition(indicators(h)[0]) & 4).toBeTruthy();
+  });
+
+  it("does not leave a stand-in after unsolicited reasoning on a finished turn (R9.6)", () => {
+    const h = bootWaiting();
+    dispatch(h.window, workflow());
+    dispatch(h.window, { type: "agentEnd" });
+    dispatch(h.window, { type: "thoughtChunk", text: "Unsolicited" });
+    dispatch(h.window, { type: "runProgress", update: { ...workflow().update, done: true } });
+    expect(indicators(h)).toHaveLength(0);
+  });
+
+  it("restores the working row when automatic compaction arrives (R9.8)", () => {
+    const h = bootWaiting();
+    dispatch(h.window, { type: "autoCompactNotice", text: "Auto-compacting" });
+    expect(indicators(h)).toHaveLength(1);
+  });
+
+  it.each(["codex", "muse", "claude"])("breaks distinct %s messages but joins chunks of one message", provider => {
+    const h = bootWaiting();
+    dispatch(h.window, { type: "session", sessionId: "parent", provider, models: [] });
+    for (const [agentMessageId, text] of [["one", "First "], ["one", "message."], ["two", "Second "], ["two", "message."]]) {
+      dispatch(h.window, { type: "messageChunk", text, agentMessageId });
+    }
+    dispatch(h.window, { type: "agentEnd", forkPoint: "two" });
+    expect([...h.doc.querySelectorAll(".msg.agent .body")].map(el => el.textContent)).toEqual(["First message.", "Second message."]);
+    expect(h.doc.querySelector(".msg-fork-btn[data-message-id='two']")).not.toBeNull();
+  });
+
   it("yields to a decision and resumes one clock when resolved", () => {
     const h = bootWaiting();
     dispatch(h.window, { type:"messageChunk", text:"Checking" });

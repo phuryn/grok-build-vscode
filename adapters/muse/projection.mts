@@ -220,7 +220,7 @@ export class Projection {
     state[field] = text;
     if (field === "text" && (state.kind === "agentMessage" || state.kind === undefined)) {
       this.emit({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: suffix },
-        ...(this.forkIds ? { messageId: id } : {}) });
+        messageId: id });
     } else if (field === "output" && state.kind === "toolCall") {
       // ACP tool content is a replacement snapshot, unlike assistant chunks.
       this.emit({ sessionUpdate: "tool_call_update", toolCallId: state.toolCallId!,
@@ -242,10 +242,9 @@ export class Projection {
     }
     let suffix = joined.slice(state.thought.length);
     state.thought = joined;
-    // A new reasoning item is a new thought. The renderer keeps appending
-    // thinking to one block for the turn, whatever comes in between, so
-    // without a break two summaries ran into one sentence. A block the
-    // renderer has just started drops the leading break itself (appendThought).
+    // Consecutive reasoning items can share a renderer block, so retain their
+    // paragraph boundary. A block the renderer has just started drops the
+    // leading break itself (appendThought).
     if (this.lastThoughtItem !== undefined && this.lastThoughtItem !== id) suffix = `\n\n${suffix}`;
     this.lastThoughtItem = id;
     this.emit({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: suffix } });
