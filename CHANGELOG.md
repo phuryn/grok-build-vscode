@@ -1,16 +1,16 @@
 # Changelog
 
-## 4.17.46 — Unreleased
+## 4.17.46 — 2026-12-19
 
 ### Added
 
 - **Watch a command while it runs.** Open a command step on Grok Build, Codex or Muse Code to see its recent output as it prints, on the desk or a linked phone or browser.
+- **Stop background commands on Codex and Grok.** Codex lists the commands it leaves running in the strip above the composer, with Stop, and Grok's background commands get Stop too (not when two identical commands run at once). A stopped command keeps its output and reads Stopped, on the desk and linked devices.
 
 ### Fixed
 
 - **Command steps name the command.** Where an agent gives no description, the step shows the command itself, shortened to fit, with the full command one tap away.
 - **Muse background commands and follow-up replies stay visible.** Running background commands appear in the strip above the composer, with Stop where supported. A reply Muse starts on its own shows a working indicator as it streams and a timestamp when it finishes.
-- **Stop background commands on Codex and Grok.** Codex now lists detached commands above the composer, and Grok offers Stop for commands with an identified running terminal. Stopped commands retain their output and show their outcome on the desk and linked devices.
 
 ## 4.17.45 — 2026-12-18
 
