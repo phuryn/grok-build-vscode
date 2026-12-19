@@ -801,7 +801,7 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
 - `test/background-commands.test.ts` covers Grok snapshot reconciliation,
   elapsed time across different clocks, one renderer timer, session switching,
   remote project scope, and the ordinary command rail for Antigravity and
-  DeepSeek. Codex's captured shell spawn and result are also checked during cold replay.
+  DeepSeek. Cold replay of Codex's captured shell spawn is checked not to revive a running task.
 - `test/workflow-replay.dom.test.ts` runs recorded-shape Claude, Grok and Muse frames
   through the host and shared renderer. It checks a linked view opened mid-run,
   duplicate completion signals, and a live reply after the command row with no
