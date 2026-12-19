@@ -73,6 +73,19 @@ async function waitForDom(window: Window, what: string, done: () => boolean, tim
   }
 }
 
+/**
+ * The search walks the transcript in 8 ms slices and yields between them
+ * (FIND_SLICE_MS in media/chat.js), so on a loaded worker a count read right
+ * after setQuery is the partial prefix. While a search is still running the
+ * count ends with "…"; read counts only once it has settled.
+ */
+async function settled(window: Window) {
+  await vi.waitFor(() => {
+    const text = window.document.querySelector(".find-count")?.textContent ?? "";
+    if (text.endsWith("\u2026")) throw new Error(`find is still searching: ${text}`);
+  }, { timeout: 5_000, interval: 10 });
+}
+
 /** Text present anywhere in the rendered transcript. */
 function transcriptHas(window: Window, text: string) {
   const nodes = [...window.document.querySelectorAll(".msg, .thought, .tool-item")];
@@ -164,11 +177,14 @@ describe("find in conversation (#99)", () => {
     const find = api(window);
     find.open();
     find.setQuery("CONST ITEM: STRING");
+    await settled(window);
     expect(find.matchCount()).toBe(1);
     find.setCaseSensitive(true);
+    await settled(window);
     expect(find.matchCount()).toBe(0);
     find.setRegex(true);
     find.setQuery("^const\\s+item: str[a-z]+");
+    await settled(window);
     expect(find.matchCount()).toBe(1);
     const ranges = vi.spyOn(doc, "createRange");
     find.next();
@@ -180,6 +196,7 @@ describe("find in conversation (#99)", () => {
     expect(range.endOffset).toBe(6);
     find.setRegex(false);
     find.setQuery("TypeScript");
+    await settled(window);
     expect(find.matchCount()).toBe(0);
   });
 
@@ -229,18 +246,22 @@ describe("find in conversation (#99)", () => {
 
     api(window).open();
     api(window).setQuery("unique-user-token");
+    await settled(window);
     expect(api(window).matchCount()).toBe(1);
 
     api(window).setQuery("unique-agent-reply");
+    await settled(window);
     expect(api(window).matchCount()).toBe(1);
 
     // In the row's title (`Run node unique-command-`), so still findable — and
     // present in the payload too, which must NOT add a second hit.
     api(window).setQuery("unique-command-");
+    await settled(window);
     expect(api(window).matchCount()).toBe(1);
 
     // Output body only. Not searched at all.
     api(window).setQuery("unique-output-token");
+    await settled(window);
     expect(api(window).matchCount()).toBe(0);
   });
 
@@ -257,6 +278,7 @@ describe("find in conversation (#99)", () => {
 
     api(window).open();
     api(window).setQuery("hidden-thought-xyz");
+    await settled(window);
     expect(api(window).totalCount()).toBeGreaterThanOrEqual(2);
     expect(api(window).hiddenCount()).toBeGreaterThanOrEqual(1);
     expect(api(window).matchCount()).toBe(api(window).totalCount() - api(window).hiddenCount());
@@ -274,6 +296,7 @@ describe("find in conversation (#99)", () => {
     await playTurn(window, "alpha one", "alpha two alpha three");
     api(window).open();
     api(window).setQuery("alpha");
+    await settled(window);
     expect(api(window).matchCount()).toBe(3);
     expect(doc.querySelector(".find-count")!.textContent).toBe("1/3");
 
@@ -288,6 +311,7 @@ describe("find in conversation (#99)", () => {
     expect(api(window).index()).toBe(2);
 
     api(window).setQuery("alpha t");
+    await settled(window);
     expect(api(window).matchCount()).toBe(2);
     expect(doc.querySelector(".find-count")!.textContent).toMatch(/\/2$/);
   });
@@ -316,6 +340,7 @@ describe("find in conversation (#99)", () => {
     // it is no longer searched (owner, 2026-08-19) — a real narrowing of what
     // #99 asked for, pinned here so it cannot regress silently either way.
     api(window).setQuery("^_+build$");
+    await settled(window);
     expect(api(window).matchCount()).toBe(0);
 
     expect(() => api(window).setQuery("(")).not.toThrow();
@@ -374,6 +399,7 @@ describe("find in conversation (#99)", () => {
     api(window).setQuery("remember-me-token");
     api(window).close();
     api(window).open();
+    await settled(window);
     expect(api(window).query()).toBe("remember-me-token");
     expect(api(window).matchCount()).toBe(1);
   });
@@ -394,6 +420,7 @@ describe("find in conversation (#99)", () => {
     sel?.addRange(range);
 
     api(window).open();
+    await settled(window);
     expect(api(window).query()).toBe("select-this-token");
     expect(api(window).matchCount()).toBeGreaterThanOrEqual(1);
   });
@@ -405,6 +432,7 @@ describe("find in conversation (#99)", () => {
     expect(messages.classList.contains("stick-to-bottom")).toBe(true);
     api(window).open();
     api(window).setQuery("pin-token");
+    await settled(window);
     api(window).next();
     expect(messages.classList.contains("stick-to-bottom")).toBe(false);
   });
@@ -441,7 +469,8 @@ describe("find in conversation — large transcript", () => {
     const t0 = Date.now();
     api(window).setQuery("needle-3");
     const ms = Date.now() - t0;
-    expect(api(window).matchCount()).toBeGreaterThan(0);
+    // Only the first hit matters here; the rest of the walk may still be slicing.
+    await vi.waitFor(() => expect(api(window).matchCount()).toBeGreaterThan(0), { timeout: 5_000, interval: 10 });
     expect(doc.querySelectorAll("mark").length).toBe(0);
     // The bound catches a walk that grows with the square of the transcript, not
     // a slow machine. Measured on a 20-core laptop (2026-11-30): 299-338 ms with
