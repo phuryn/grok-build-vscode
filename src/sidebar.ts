@@ -25423,7 +25423,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const snapshot: HostMsg[] = [
       ...(clearFirst ? [{ type: "clearMessages" } as const] : []),
       ...(identity ? [identity] : []),
-      ...bracketRemoteSnapshot(session.buffer),
+      ...bracketRemoteSnapshot(session.buffer, !!session.client),
       ...this.uiSnapshot(session),
       { type: "setBusy", ...rehydrateBusyChrome(session) },
     ];
@@ -26318,7 +26318,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const replay: HostMsg[] = [
         { type: "clearMessages" },
         ...(identity ? [identity] : []),
-        ...bracketRemoteSnapshot(session.buffer),
+        ...bracketRemoteSnapshot(session.buffer, !!session.client),
         ...this.uiSnapshot(session),
       ];
       for (const m of replay) {
@@ -27581,7 +27581,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (identity) this.sendRemoteClient(clientId, identity);
     this.refreshWorkflowCompletions(session);
     if (session.provider === "deepseek") void session.client?.refreshCommands?.();
-    for (const msg of bracketRemoteSnapshot(session.buffer)) this.sendRemoteClient(clientId, msg);
+    for (const msg of bracketRemoteSnapshot(session.buffer, !!session.client)) this.sendRemoteClient(clientId, msg);
     for (const msg of this.uiSnapshot(session)) {
       this.sendRemoteClient(clientId, msg);
     }
@@ -29485,7 +29485,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // authorized cwd (revoke disposes doomed sessions; this is the belt).
     if (session && sessionCwdOk && !session.replaying) {
       this.refreshWorkflowCompletions(session);
-      snap.push(...bracketRemoteSnapshot(session.buffer));
+      snap.push(...bracketRemoteSnapshot(session.buffer, !!session.client));
     }
     if (session && sessionCwdOk) {
       snap.push(...this.uiSnapshot(session));

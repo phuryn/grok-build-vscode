@@ -303,6 +303,48 @@ it("keeps Grok's reopened prompt count aligned with the desk through split hidde
 });
 
 describe("workflow replay routing", () => {
+  it("focuses a phone on a live run cut from its transcript, then routes completion only to that conversation", async () => {
+    const desk = view(80);
+    const phone = bootWebview({ remote: true });
+    windows.push(phone.window);
+    const { sidebar, session, client } = await coldReplay(desk, () => {});
+    delete sidebar.sendRemoteSession;
+    delete sidebar.sendRemoteClient;
+    sidebar.authorizedSessionCwds = () => [session.cwd];
+    sidebar.displayMode = () => "agent";
+    const sent = vi.fn((ids: string[], message: HostMsg) => {
+      if (ids.includes("phone")) dispatch(phone.window, structuredClone(message));
+    });
+    sidebar.uplink = { broadcastTo: sent };
+    const other = new Session();
+    other.cwd = session.cwd;
+    sidebar.remoteClients.ready("other-phone");
+    sidebar.remoteClients.setActive("other-phone", other);
+    const emit = (message: HostMsg) => sidebar.emit(session, message);
+    emit({ type: "userMessage", text: "Start research" });
+    wire(client, "_x.ai/session_notification", active);
+    emit({ type: "agentEnd" });
+    for (let i = 0; i < 11; i++) {
+      emit({ type: "userMessage", text: `Follow-up ${i}` });
+      emit({ type: "messageChunk", text: "OK" });
+      emit({ type: "agentEnd" });
+    }
+    sidebar.remoteClients.ready("phone");
+    sidebar.focusRemoteSession("phone", session, false);
+    const card = phone.doc.querySelector(".workflow-card");
+    expect(card?.getAttribute("data-run-id")).toBe(RUN);
+    expect(phone.doc.querySelectorAll(".msg.user")).toHaveLength(10);
+    expect(phone.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+    expect(desk.doc.querySelectorAll(".msg.user")).toHaveLength(12);
+    expect(sent.mock.calls.filter(([, frame]) => frame.type === "historyBatch").map(([ids]) => ids)).toEqual([["phone"]]);
+    sent.mockClear();
+    wire(client, "_x.ai/session_notification", complete);
+    expect(phone.doc.querySelector(".workflow-card")).toBe(card);
+    expect(phone.doc.querySelector(".workflow-pin")).toBeNull();
+    expect(card?.querySelector(".workflow-report-state")?.textContent).toBe("done");
+    expect(sent.mock.calls.filter(([, frame]) => frame.type === "runProgress").map(([ids]) => ids)).toEqual([["phone"]]);
+  });
+
   it.each([false, true])("anchors an early replay frame after its launch receipt (separate update=%s)", async separateUpdate => {
     const h = view(80);
     const { session } = await coldReplay(h, client => {

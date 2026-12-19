@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.17.47 — unreleased
+
+### Fixed
+
+- **Running workflows and background subagents stay visible on reconnect.** A linked phone or browser keeps their current cards and available controls even when their launch is outside the recent conversation window. Paused workflows stay paused.
+
 ## 4.17.46 — 2026-12-19
 
 ### Added

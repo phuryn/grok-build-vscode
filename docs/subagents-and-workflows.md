@@ -217,6 +217,17 @@ The only provider-specific flags on a workflow are additive:
 send; Stop comes from a separate `stopToken`), `agentProgressDots` (one dot per agent, for Muse) and `launchOnly` (a
 Claude launch receipt with no live progress, never pinned).
 
+On a phone or browser reconnect, the host keeps up to ten user messages and carries
+current running or paused workflows across the history cut as one `runProgress`
+rollup per missing run. It also restores observed background subagents (Grok,
+Claude, Codex and Muse) as compact `subagentUpdate.snapshot` cards with their
+existing identities and Stop handles where available. Prior child activity
+outside the retained transcript is omitted. Exact-ID lifecycle events and later
+tool updates still reach the restored cards. A process exit or terminal outcome
+retires the work from this live snapshot. Older renderers understand the workflow
+rollup; the subagent snapshot is an additive field interpreted when supplied by
+the host.
+
 Child output is routed by session ID. While a conversation is being reopened,
 only IDs announced by an explicit spawn count as children; without that rule,
 Codex's own parent replay was read as child output and a reopened Codex

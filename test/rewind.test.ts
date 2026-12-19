@@ -3,6 +3,7 @@ import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
 import { bracketRemoteSnapshot } from "../src/remote-policy";
+import { parseRunProgressUpdate } from "../src/run-progress";
 import { parseRemoteWebviewMsg } from "../src/remote-frames";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import type { HostMsg } from "../src/protocol";
@@ -102,6 +103,10 @@ it.each([["rewindSession", false, 2], ["editLastMessage", false, 11], ["rewindSe
       { type: "messageChunk" as const, text: `reply ${point.promptIndex}` },
       { type: "agentEnd" as const },
     ]);
+    session.buffer.splice(2, 0,
+      { type: "runProgress", update: parseRunProgressUpdate({ sessionUpdate: "workflow_updated", run_id: "old-run", name: "Research", status: "active" })! },
+      { type: "toolCall", call: { toolCallId: "old-child", kind: "subagent", title: "Check details", status: "in_progress" } },
+      { type: "subagentUpdate", update: { sessionUpdate: "subagent_spawned", subagent_id: "old-child-id" } });
     const h = bootWebview({ remote: true });
     try {
       dispatch(h.window, { type: "initialState", capabilities: { remoteRewind: true, rewindConfirmation: true } });
@@ -118,6 +123,7 @@ it.each([["rewindSession", false, 2], ["editLastMessage", false, 11], ["rewindSe
       dispatch(h.window, { type: "setBusy", value: false });
       const edit = type === "editLastMessage";
       expect(h.doc.querySelectorAll(".msg.user")).toHaveLength(10);
+      expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("2 running");
       // One control per prompt on every surface: Edit only on the latest.
       expect(h.doc.querySelectorAll(".msg.user .msg-edit-btn:not([hidden])")).toHaveLength(1);
       const bubble = h.doc.querySelectorAll(".msg.user")[target - 2];

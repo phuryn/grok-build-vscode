@@ -15,6 +15,7 @@ import { isImageChip, type FileChip } from "./chips";
 import { projectMcpServersMessageForRemote } from "./mcp";
 import { historyEventCount, replayUserBoundaries, type UserBoundary } from "./rewind";
 import { cwdIsAuthorized } from "./workspace-auth";
+import { remoteDelegatedWork } from "./remote-delegated-work";
 
 export const REMOTE_HISTORY_USER_LIMIT = 10;
 /** Keep reconnect history comfortably below the relay's 36 MiB WS ceiling. */
@@ -99,12 +100,21 @@ function historyBatchBytes(messages: readonly HostMsg[], droppedUserBubbles: num
 
 /** Mark a reconnect snapshot as replayed UI state. The batch owns one outer
  * bracket pair, so buffered load-session brackets are removed before delivery. */
-export function bracketRemoteSnapshot(buffer: readonly HostMsg[]): HostMsg[] {
+export function bracketRemoteSnapshot(buffer: readonly HostMsg[], liveClient = true): HostMsg[] {
   const boundaries = replayUserBoundaries(buffer);
+  const delegated = remoteDelegatedWork(buffer, liveClient);
+  const messagesAt = (start: UserBoundary) => {
+    const work = delegated(start.index);
+    // A lower revision in the retained suffix cannot revive a run whose
+    // newer, terminal revision was cut. The desk also rejects that revision.
+    const messages = snapshotMessages(buffer, start).filter(msg => msg.type !== "runProgress"
+      || msg.update.kind !== "workflow" || !work.finishedBeforeWindow.has(msg.update.id));
+    return [...work.before, ...messages, ...work.after];
+  };
   let start = boundaries.length > REMOTE_HISTORY_USER_LIMIT
     ? boundaries[boundaries.length - REMOTE_HISTORY_USER_LIMIT]
     : { index: 0, droppedUsers: 0, droppedInterjections: 0 };
-  let messages = snapshotMessages(buffer, start);
+  let messages = messagesAt(start);
 
   // A user boundary is the smallest PREFERRED unit to discard: removing anything
   // inside it makes the replay begin halfway through a turn. Rebuild the
@@ -115,10 +125,11 @@ export function bracketRemoteSnapshot(buffer: readonly HostMsg[]): HostMsg[] {
     const next = boundaries.find(boundary => boundary.index > start.index);
     if (next === undefined) break;
     start = next;
-    messages = snapshotMessages(buffer, start);
+    messages = messagesAt(start);
   }
 
-  // If the newest turn busts the budget on its own, deliver it anyway. The
+  // Keep the newest turn and live delegation cards even if their combined
+  // size exceeds the budget. The
   // budget exists to keep a phone's reconnect cheap, NOT as a safety mechanism:
   // the relay's frame ceiling is 4.5x this, so an over-budget single turn still
   // arrives intact. Measured before deciding — the largest real conversation on

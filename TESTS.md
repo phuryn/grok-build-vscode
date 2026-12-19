@@ -782,6 +782,14 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   with workflow, command and subagent frames. It covers the collapsed summary,
   independent disclosures, ordering, attention, the Stop token and row navigation,
   transcript outcomes, old hosts and removal when work settles.
+- `test/provider-delegation.dom.test.ts` drives measured Grok, Claude and Muse
+  workflow frames and observed Grok, Claude, Codex and Muse background child
+  events through the remote history cut after eleven follow-ups. It checks
+  current rosters, controls, paused state, repeated reconnect, exact completion,
+  settled and exited work exclusion, and the byte budget including carried state.
+  `test/workflow-replay.dom.test.ts` exercises the host's real remote focus path
+  and scoped completion. The Rewind/Edit and plan-history DOM tests also carry
+  live cards through the cut while checking their original counter positions.
 - `test/wait-elapsed.dom.test.ts` checks paused workflow counts, the next turn's
   working row, quiet reasoning on reconnect and preference changes, question and
   subagent boundaries, unsolicited reasoning after a finished turn, and automatic

@@ -27516,6 +27516,26 @@ ${fullText}`
         break;
       }
       case "subagentUpdate": {
+        // A live background card whose launch fell outside the remote history
+        // window. This additive snapshot carries its tool identity without
+        // inserting a tool event into Rewind or the history queues.
+        if (msg.snapshot) {
+          const call = msg.snapshot;
+          if (!call.toolCallId) break;
+          let el = state.subagentCards.get(call.toolCallId);
+          if (!el) {
+            addSubagentCard(call);
+            el = state.subagentCards.get(call.toolCallId);
+          } else {
+            applySubagentUpdate(call, el);
+          }
+          tagSubagentChildSession(el, call);
+          el._turnEnded = true;
+          el._backgroundObserved = true;
+          refreshSubagentCard(el);
+          syncWorkflowPin();
+          break;
+        }
         // Lifecycle stream (method _x.ai/session/update): subagent_spawned tags
         // the card with the child id; subagent_finished carries duration_ms +
         // the child's output — the duration Composer's completed
@@ -27529,12 +27549,10 @@ ${fullText}`
           }
           break;
         }
-        // A restore-built card CAN receive its own lifecycle when grok re-forwards
-        // the `_x.ai/session/update` rail on session/load (fills Composer's missing
-        // duration + the completion backstop). But a LATER LIVE spawn/finish must
-        // never touch it (that would stamp the new run onto the old card). So skip
-        // replayed cards only for live events — during replay they're eligible.
-        const cards = [...state.subagentCards.values()].filter(
+        // Exact IDs can match a restored live child. Only the unidentified
+        // fallback must exclude restored cards when a new live event arrives.
+        const allCards = [...state.subagentCards.values()];
+        const cards = allCards.filter(
           (c) => state.replaying || !c.dataset.subagentReplayed,
         );
         if (u.sessionUpdate === "subagent_spawned") {
@@ -27547,7 +27565,7 @@ ${fullText}`
           // NEXT spawn steal it.
           if (u.subagent_id) {
             const id = String(u.subagent_id);
-            const el = cards.find((c) => c.dataset.subagentId === id)
+            const el = allCards.find((c) => c.dataset.subagentId === id || c.dataset.childSessionId === id)
               || cards.find((c) => !c.dataset.subagentId);
             if (el) {
               tagSubagentChildSession(el, u);
@@ -27565,7 +27583,7 @@ ${fullText}`
             // With an id, ONLY an exact id match is safe — a stale/unknown id must
             // not fall through to a cardinality guess and finish an unrelated
             // running card.
-            el = cards.find((c) => c.dataset.subagentId === String(u.subagent_id));
+            el = allCards.find((c) => c.dataset.subagentId === String(u.subagent_id) || c.dataset.childSessionId === String(u.subagent_id));
           } else {
             // No id at all: attribute only when exactly ONE card is unfinished;
             // otherwise a no-op beats guessing (the tool channel still completes

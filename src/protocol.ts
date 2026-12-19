@@ -1101,7 +1101,9 @@ export type HostMsg =
   | { type: "xaiNotification"; update?: unknown }
   // Persisted xAI lifecycle (method _x.ai/session/update): subagent spawn/finish
   // plus replayed turn_completed, whose timestamp finalizes the agent footer.
-  | { type: "subagentUpdate"; update?: unknown; timestampMs?: number }
+  // The host can also supply a live background card outside the remote history
+  // window. Its tool identity is view state, not a counted transcript event.
+  | { type: "subagentUpdate"; update?: unknown; timestampMs?: number; snapshot?: ToolCallPayload }
   /**
    * Live child-session stream demuxed off the parent ACP stdout (#62).
    * Additive: an older webview that ignores this type loses nothing it has today.

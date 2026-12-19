@@ -7,11 +7,15 @@ import { MuseBackend } from "../src/muse-backend";
 import { grokBackend } from "../src/grok-backend";
 import { childStreamFromRoute } from "../src/acp-dispatch";
 import { parseRunProgressUpdate } from "../src/run-progress";
-import { OUTBOUND_DISPOSITION, OUTBOUND_PROJECT_AUTH, transformHostMsgForRemote } from "../src/remote-policy";
+import { bracketRemoteSnapshot, REMOTE_HISTORY_BYTE_LIMIT, OUTBOUND_DISPOSITION, OUTBOUND_PROJECT_AUTH, transformHostMsgForRemote } from "../src/remote-policy";
+import type { HostMsg } from "../src/protocol";
 import { Projection } from "../adapters/muse/projection.mts";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
 import claudeAsyncWire from "./fixtures/claude-async-workflow.json";
 import claudeBackground from "./fixtures/claude-background-subagent.json";
+
+const grokWorkflowWire = readFileSync(new URL("fixtures/workflow-lifecycle-live.jsonl", import.meta.url), "utf8")
+  .trim().split(/\r?\n/).map(line => JSON.parse(line));
 
 // Whitelisted fields from the 2026-09-26 captures. IDs and paths are neutral;
 // the fixtures never include the original machine metadata or skill catalog.
@@ -76,6 +80,154 @@ function setup(provider: string, parent = "parent") {
   };
 }
 const frame = (h: Harness) => new Promise<void>(resolve => h.window.requestAnimationFrame(() => resolve()));
+
+describe("trimmed remote delegation", () => {
+  function prompts(s: ReturnType<typeof setup>) {
+    for (let i = 0; i < 11; i++) {
+      s.emit({ type: "userMessage", text: `Follow-up ${i + 1}` });
+      s.emit({ type: "agentStart" });
+      s.emit({ type: "messageChunk", text: "OK" });
+      s.emit({ type: "agentEnd" });
+    }
+  }
+  function reconnect(s: ReturnType<typeof setup>, h = s.phone) {
+    dispatch(h.window, { type: "clearMessages" });
+    for (const msg of bracketRemoteSnapshot(s.buffer)) dispatch(h.window, msg);
+    return h;
+  }
+  it.each(["grok", "claude", "muse"])("rebuilds the %s workflow, controls and roster after 11 prompts and updates it in place", provider => {
+    const s = setup(provider);
+    s.emit({ type: "userMessage", text: "Launch the workflow" });
+    s.emit({ type: "agentStart" });
+    const muse = new Projection(update => s.accept(update), () => {});
+    muse.stopWorkflows = true;
+    const rows = fixtures["muse-workflow"];
+    if (provider === "grok") for (const raw of grokWorkflowWire.slice(0, 4)) s.client.emit("xaiNotification", raw);
+    if (provider === "claude") for (const raw of claudeAsyncWire.slice(0, 5)) s.accept(raw);
+    if (provider === "muse") for (const row of rows.slice(0, -1)) muse.accept(row.method, { item: row.item });
+    const latest = s.buffer.filter(m => m.type === "runProgress").at(-1);
+    expect(latest.update.done).toBe(false);
+    expect(latest.update.agents.length).toBeGreaterThan(0);
+    // An older finished run is present in the discarded prefix as well.
+    s.emit({ ...latest, update: { ...latest.update, id: "old-finished", done: true, phase: "completed", revision: 99 } });
+    s.emit({ type: "agentEnd" });
+    prompts(s);
+    // A delayed older notification cannot revive the settled report, even
+    // when the reconnect window no longer contains its terminal revision.
+    s.emit({ ...latest, update: { ...latest.update, id: "old-finished", revision: 1 } });
+    expect(s.desk.doc.querySelectorAll(".workflow-card")).toHaveLength(2);
+    for (let count = 0; count < 2; count++) {
+      const h = reconnect(s);
+      expect(h.doc.querySelectorAll(".msg.user")).toHaveLength(10);
+      expect(h.doc.querySelectorAll(".workflow-card")).toHaveLength(1);
+      expect(h.doc.querySelector(".workflow-card")?.getAttribute("data-run-id")).toBe(latest.update.id);
+      expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+      expect(h.doc.querySelectorAll(".workflow-pin .workflow-agent")).toHaveLength(latest.update.agents.length);
+      expect([...h.doc.querySelectorAll(".workflow-pin .run-progress-btn")].map(el => el.textContent))
+        .toEqual(provider === "grok" ? ["Pause", "Stop"] : ["Stop"]);
+    }
+    const card = s.phone.doc.querySelector(".workflow-card");
+    if (provider === "grok") s.client.emit("xaiNotification", grokWorkflowWire.at(-1));
+    if (provider === "claude") s.accept(claudeAsyncWire[6]);
+    if (provider === "muse") muse.accept(rows.at(-1).method, { item: rows.at(-1).item });
+    expect(s.phone.doc.querySelector(".workflow-card")).toBe(card);
+    expect(s.phone.doc.querySelectorAll(".workflow-card")).toHaveLength(1);
+    expect(s.phone.doc.querySelector(".workflow-pin")).toBeNull();
+    expect(card?.querySelector(".workflow-report-state")?.textContent).toBe(provider === "grok" ? "stopped" : "done");
+  });
+
+  it("preserves a paused Grok run and refuses to revive an exited process's run", () => {
+    const s = setup("grok");
+    for (const raw of grokWorkflowWire.slice(0, -1)) s.client.emit("xaiNotification", raw);
+    prompts(s);
+    expect(reconnect(s).doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 paused");
+    expect([...s.phone.doc.querySelectorAll(".workflow-pin .run-progress-btn")].map(el => el.textContent)).toEqual(["Resume", "Stop"]);
+    expect(bracketRemoteSnapshot(s.buffer, false)[1]).toMatchObject({ messages: expect.not.arrayContaining([expect.objectContaining({ type: "runProgress" })]) });
+    s.emit({ type: "exit", code: 1 });
+    prompts(s);
+    expect(reconnect(s).doc.querySelector(".workflow-card, .workflow-pin")).toBeNull();
+  });
+
+  it("keeps Claude's declared pending steps when its launch is pinned, and drops an unpinned receipt", () => {
+    const s = setup("claude");
+    s.emit({ type: "userMessage", text: "Launch the workflow" });
+    s.accept({ sessionUpdate: "tool_call", toolCallId: "launch-live",
+      rawInput: { script: "export const meta = { phases: [{ title: 'One' }, { title: 'Two' }] };" },
+      _meta: { claudeCode: { toolName: "Workflow" } } });
+    s.accept(claudeAsyncWire[1]);
+    const receipt = s.buffer.filter(m => m.type === "runProgress").at(-1);
+    s.emit({ ...receipt, update: { ...receipt.update, id: "receipt-only", launchOnly: true } });
+    s.emit({ type: "agentEnd" });
+    prompts(s);
+    expect(s.desk.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+    expect(reconnect(s).doc.querySelectorAll(".workflow-card")).toHaveLength(1);
+    expect([...s.phone.doc.querySelectorAll(".workflow-pin .workflow-phase")].map(el => (el as HTMLElement).dataset.state)).toEqual(["pending", "pending"]);
+  });
+
+  it.each(["grok", "claude", "codex", "muse"])("restores the observed %s background child and finishes its exact card", provider => {
+    const s = setup(provider);
+    s.emit({ type: "session", sessionId: "parent", provider, models: [] });
+    s.emit({ type: "userMessage", text: "Launch a child" });
+    s.emit({ type: "agentStart" });
+    const grok = { sessionUpdate: "tool_call", toolCallId: "grok-child", title: "spawn_subagent", status: "in_progress",
+      _meta: { "x.ai/tool": { name: "spawn_subagent" } }, rawInput: { description: "Check the output", background: true } };
+    const muse = { sessionUpdate: "tool_call", toolCallId: "muse-child", title: "Check the output", status: "in_progress",
+      _meta: { "muse/subagent": true, "muse/canStop": true } };
+    const codex = { sessionUpdate: "subagent_spawned", subagentSessionId: "codex-child", name: "Check the output" };
+    if (provider === "grok") {
+      s.accept(grok);
+      s.client.emit("xaiNotification", { sessionUpdate: "subagent_spawned", subagent_id: "grok-id", child_session_id: "grok-id" });
+    }
+    if (provider === "claude") {
+      for (const raw of claudeBackground.launch) s.accept(raw);
+      s.accept({ sessionUpdate: "async_task_spawned", toolCallId: "agent-tool", asyncTaskId: "agent-task", taskType: "subagent", canStop: true });
+    }
+    if (provider === "codex") s.accept(codex);
+    if (provider === "muse") s.accept(muse);
+    s.emit({ type: "agentEnd" });
+    prompts(s);
+    expect(s.desk.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+    for (let count = 0; count < 2; count++) {
+      const h = reconnect(s);
+      expect(h.doc.querySelectorAll(".subagent-card")).toHaveLength(1);
+      expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+      expect(h.doc.querySelectorAll(".workflow-pin .delegated-stop")).toHaveLength(["claude", "muse"].includes(provider) ? 1 : 0);
+    }
+    const card = s.phone.doc.querySelector(".subagent-card");
+    if (provider === "grok") s.client.emit("xaiNotification", { sessionUpdate: "subagent_finished", subagent_id: "grok-id", status: "completed", output: "OK" });
+    if (provider === "claude") s.accept({ sessionUpdate: "async_task_state_update", asyncTaskId: "agent-task", state: "completed", summary: "OK" });
+    if (provider === "codex") s.accept({ ...codex, sessionUpdate: "subagent_state_update", state: "completed" });
+    if (provider === "muse") s.accept({ ...muse, sessionUpdate: "tool_call_update", status: "completed" });
+    expect(s.phone.doc.querySelector(".subagent-card")).toBe(card);
+    expect(card?.querySelector(".subagent-status")?.textContent).toBe("done");
+    expect(s.phone.doc.querySelector(".workflow-pin")).toBeNull();
+    prompts(s);
+    expect(reconnect(s).doc.querySelector(".subagent-card")).toBeNull();
+  });
+
+  it("budgets only the current workflow snapshot when cutting further for bytes", () => {
+    const updates = grokWorkflowWire.slice(0, 4).map(raw => ({ type: "runProgress" as const, update: parseRunProgressUpdate(raw)! }));
+    const buffer: HostMsg[] = [{ type: "userMessage", text: "Launch" }];
+    for (let i = 0; i < 100; i++) buffer.push(...updates);
+    buffer.push({ type: "userMessage", text: "large turn" }, { type: "messageChunk", text: "x".repeat(REMOTE_HISTORY_BYTE_LIMIT) },
+      { type: "userMessage", text: "latest turn" });
+    const batch = bracketRemoteSnapshot(buffer)[1];
+    expect(batch).toEqual({ type: "historyBatch", droppedUserBubbles: 2, messages: [updates.at(-1), { type: "userMessage", text: "latest turn" }] });
+    expect(Buffer.byteLength(JSON.stringify(batch))).toBeLessThan(REMOTE_HISTORY_BYTE_LIMIT);
+    const newest = { type: "messageChunk" as const, text: "x".repeat(REMOTE_HISTORY_BYTE_LIMIT) };
+    expect(bracketRemoteSnapshot([...buffer, newest])[1]).toEqual({ type: "historyBatch", droppedUserBubbles: 2,
+      messages: [updates.at(-1), { type: "userMessage", text: "latest turn" }, newest] });
+    const recent: HostMsg[] = Array.from({ length: 10 }, (_, i) => ({ type: "userMessage", text: `Recent ${i}` }));
+    const empty: HostMsg = { type: "messageChunk", text: "" };
+    recent.splice(1, 0, empty);
+    const bytes = Buffer.byteLength(JSON.stringify({ type: "historyBatch", droppedUserBubbles: 1, messages: recent }));
+    recent[1] = { type: "messageChunk", text: "x".repeat(REMOTE_HISTORY_BYTE_LIMIT - bytes) };
+    // The ten-turn transcript fits by itself. The current workflow is part
+    // of the byte budget, so discard the first recent turn at its boundary.
+    expect(bracketRemoteSnapshot([{ type: "userMessage", text: "Launch" }, ...updates, ...recent])[1])
+      .toEqual({ type: "historyBatch", droppedUserBubbles: 2, messages: [updates.at(-1), ...recent.slice(2)] });
+  });
+});
 
 it.each(["completed", "failed", "stopped"])("Claude background %s reaches desk, phone and buffered reopen without its receipt", state => {
   const s = setup("claude");

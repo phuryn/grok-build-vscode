@@ -4327,7 +4327,7 @@ describe("truncated remote history coordinates", () => {
         text: "surviving plan",
         verdict: "approved",
         afterUserMessage: 3,
-        afterHistoryEvent: 5,
+        afterHistoryEvent: 6,
       }],
     }];
     for (let n = 1; n <= 12; n++) {
@@ -4335,6 +4335,10 @@ describe("truncated remote history coordinates", () => {
       if (n < 3) {
         buffer.push({ type: "messageChunk", text: `discarded ${n}a` });
         buffer.push({ type: "messageChunk", text: `discarded ${n}b` });
+        if (n === 1) buffer.push(
+          { type: "toolCall", call: { toolCallId: "child", kind: "subagent", title: "Background review", status: "in_progress" } },
+          { type: "subagentUpdate", update: { sessionUpdate: "subagent_spawned", subagent_id: "child-id" } },
+        );
       } else if (n === 3) {
         buffer.push({ type: "messageChunk", text: "retained draft" });
         buffer.push({ type: "messageChunk", text: "retained implementation" });
@@ -4345,6 +4349,7 @@ describe("truncated remote history coordinates", () => {
 
     for (const message of bracketRemoteSnapshot(buffer)) dispatch(window, message);
 
+    expect(doc.querySelectorAll(".subagent-card")).toHaveLength(1);
     expect(messageIndex(doc, "surviving plan")).toBeGreaterThan(messageIndex(doc, "retained draft"));
     expect(messageIndex(doc, "surviving plan")).toBeLessThan(messageIndex(doc, "retained implementation"));
   });
