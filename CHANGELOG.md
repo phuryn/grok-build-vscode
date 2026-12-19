@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.17.47 — unreleased
+## 4.17.47 — 2026-12-19
 
 ### Fixed
 
