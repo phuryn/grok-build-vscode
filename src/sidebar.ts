@@ -14990,6 +14990,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.touch(session);
       this.emit(session, snapshot);
     });
+    client.on("liveCommandOutput", (frame: Extract<HostMsg, { type: "liveCommandOutput" }>) => {
+      if (gen !== session.gen || session.replaying) return;
+      this.emit(session, frame);
+    });
     let followUpTurn: SessionTurnToken | undefined;
     client.on("backgroundFollowUpStarted", () => {
       if (gen !== session.gen || session.replaying || session.suppressContent || turnIsInFlight(session)) return;
@@ -15429,7 +15433,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       this.emit(session, { type: "subagentUpdate", update: u });
     });
-    client.on("commandDone", (info: { command: string; output: string; exitCode: number | null; truncated: boolean }) => {
+    client.on("commandDone", (info: { command: string; output: string; exitCode: number | null; truncated: boolean; toolCallId?: string }) => {
       if (gen !== session.gen) return;
       // Defensive display cap on top of the terminal's own byte limit — a huge
       // buffer must not stall postMessage/DOM (#41). Grok saw the same capped
@@ -25161,7 +25165,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   // the session buffer and live view. User input/lifecycle messages are excluded.
   private static readonly SUPPRESS_TYPES = new Set([
     "messageChunk", "userMessageChunk", "thoughtChunk", "toolCall", "toolCallUpdate",
-    "promptComplete", "xaiNotification", "subagentUpdate", "runProgress", "commandOutput", "agentEnd",
+    "promptComplete", "xaiNotification", "subagentUpdate", "runProgress", "commandOutput", "liveCommandOutput", "agentEnd",
   ]);
   /** Messages that DO something once rather than describe the conversation.
    *  The session buffer exists so a focus switch can rebuild the chat, and it is
@@ -25175,6 +25179,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private static readonly TRANSIENT_TYPES = new Set([
     "startupStatus",
     "backgroundCommands",
+    "liveCommandOutput",
     "chips", // The live selection comes from sessionUiSnapshot. Warnings are one-shot.
     "steeringState",
     "agentMessageInbox",

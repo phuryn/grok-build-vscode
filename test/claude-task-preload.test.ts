@@ -46,8 +46,16 @@ afterAll(() => {
 });
 
 function launch(args: string[]) {
-  const result = spawnSync(spec.command, args, { cwd: root, env: spec.env, encoding: "utf8", timeout: 10_000 });
-  expect(result.error).toBeUndefined();
+  // This launches the bundled Electron runtime, including native process
+  // startup and adapter imports. Under the six-worker gate, different launches
+  // in this file have failed with the old 10 s subprocess budget. Use the same 30 s
+  // ceiling as the suite's other real-process tests and report slow launches.
+  const started = Date.now();
+  const result = spawnSync(spec.command, args, { cwd: root, env: spec.env, encoding: "utf8", timeout: 30_000 });
+  const elapsed = Date.now() - started;
+  const error = result.error as NodeJS.ErrnoException | undefined;
+  if (elapsed >= 10_000) console.info(`Claude preload fixture launch took ${elapsed} ms`);
+  expect(result.error, `Claude preload subprocess after ${elapsed} ms (${error?.code ?? "no error code"})`).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   return result;
 }

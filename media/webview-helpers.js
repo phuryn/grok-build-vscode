@@ -181,7 +181,7 @@
     "planHistoryQueue", "toolCall", "toolCallUpdate", "permissionRequest", "permissionOptions",
     "permissionResolved", "exitPlanRequest", "planResolved", "questionRequest", "questionResolved", "planNotice", "autoCompactNotice", "planBlocked",
     "subscriptionUsage",
-    "promptComplete", "contextUsage", "commandOutput", "expandCommandOutputs", "setAllToolDetails", "focusInput", "findInSession", "restoreComposer", "truncateMessages", "uiConfirmRequest", "uiConfirmResolved", "agentReset", "agentError", "agentEnd", "exit", "setBusy", "backgroundCommands", "summarizing",
+    "promptComplete", "contextUsage", "commandOutput", "liveCommandOutput", "expandCommandOutputs", "setAllToolDetails", "focusInput", "findInSession", "restoreComposer", "truncateMessages", "uiConfirmRequest", "uiConfirmResolved", "agentReset", "agentError", "agentEnd", "exit", "setBusy", "backgroundCommands", "summarizing",
     "sessionContext", "clearMessages", "onboarding", "error", "hostNotice", "continuationCarry", "xaiNotification", "subagentUpdate", "childStream", "runProgress", "sessions", "repoSessions", "pinnedSessions", "repos",
     "sessionDot", "queuedSends", "agentMessageInbox", "submitQueuedSend", "steerUnavailable", "steeringState", "feedbackAvailability", "turnFeedbackAck", "usage", "steerByDefault", "promptNav", "autoCompactSettings", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "soundNotifications", "processingSound", "inputNeededSound", "readRepliesAloud", "summarizeRepliesAloud", "speechSummary", "imageFull", "imageOriginal", "moveComposerCaret",
     "remoteStatus", "remoteHandoff", "showRemoteHandoff", "hostReachable", "hostLink", "deskAlerts",

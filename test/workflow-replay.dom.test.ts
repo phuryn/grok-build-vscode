@@ -16,6 +16,7 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const window of windows.splice(0)) window.happyDOM.abort();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -114,7 +115,15 @@ describe("background command replies", () => {
     const { sidebar, session, client } = await coldReplay(desk, () => {}, "muse");
     delete sidebar.sendRemoteSession;
     sidebar.authorizedSessionCwds = () => [session.cwd];
-    sidebar.sendRemoteClient.mockImplementation((_id: string, message: HostMsg) => dispatch(phone.window, structuredClone(message)));
+    delete sidebar.sendRemoteClient;
+    const sent = vi.fn((ids: string[], message: HostMsg) => {
+      if (ids.includes("phone")) dispatch(phone.window, structuredClone(message));
+    });
+    sidebar.uplink = { broadcastTo: sent };
+    const other = new Session();
+    other.cwd = session.cwd; // same authorized project, different conversation
+    sidebar.remoteClients.ready("other-phone");
+    sidebar.remoteClients.setActive("other-phone", other);
     sidebar.displayMode = () => "agent";
     sidebar.refreshWorkflowCompletions = vi.fn();
     sidebar.startTurnDiffBaseline = vi.fn();
@@ -132,10 +141,26 @@ describe("background command replies", () => {
     const pin = () => desk.doc.querySelector(".workflow-pin-summary");
     expect(pin()?.textContent).toBe("1 runningStart ticker background");
     expect(desk.doc.querySelector(".background-command-state")?.textContent).toContain("Running in background");
+    vi.useFakeTimers();
+    projection.accept("item/updated", { item: { ...item, revision: 3, status: "inProgress", backgroundStatus: { state: "backgrounded" }, visibleOutput: "tick 1\n" } });
+    vi.advanceTimersByTime(450);
     sidebar.remoteClients.ready("phone");
     sidebar.focusRemoteSession("phone", session, false);
     expect(phone.doc.querySelector(".workflow-pin-summary")?.textContent).toBe(pin()?.textContent);
-    projection.accept("item/completed", { item: { ...item, revision: 3, status: "completed", backgroundStatus: { state: "backgrounded" }, visibleOutput: "PROBE_TICK_12\n" } });
+    for (const h of [desk, phone]) {
+      dispatch(h.window, { type: "setAllToolDetails", open: true });
+      expect(h.doc.querySelector(".cmd-out-live pre")?.textContent).toBe("tick 1\n");
+    }
+    projection.accept("item/updated", { item: { ...item, revision: 4, status: "inProgress", backgroundStatus: { state: "backgrounded" }, visibleOutput: "tick 1\ntick 2\n" } });
+    vi.advanceTimersByTime(450);
+    expect(phone.doc.querySelector(".cmd-out-live pre")?.textContent).toBe("tick 1\ntick 2\n");
+    const liveFrames = sent.mock.calls.filter(([, frame]) => frame.type === "liveCommandOutput");
+    expect(liveFrames).toHaveLength(2);
+    expect(liveFrames.every(([ids]) => ids.length === 1 && ids[0] === "phone")).toBe(true);
+    expect(session.buffer.some(frame => frame.type === "liveCommandOutput" || JSON.stringify(frame).includes("tick 1"))).toBe(false);
+    projection.accept("item/completed", { item: { ...item, revision: 5, status: "completed", backgroundStatus: { state: "backgrounded" }, visibleOutput: "PROBE_TICK_12\n" } });
+    vi.useRealTimers();
+    expect(phone.doc.querySelector(".cmd-out pre")?.textContent).toBe("PROBE_TICK_12\n");
     expect(pin()).toBeNull();
     const boundary = (turnId: string, phase: string, terminal?: string) => update({ sessionUpdate: "session_info_update", _meta: { "muse/followUp": { turnId, phase, terminal } } });
     boundary("wake", "started");

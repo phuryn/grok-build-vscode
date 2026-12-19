@@ -7,6 +7,9 @@ interface ItemState {
   text: string;
   output: string;
   backgroundCommand?: boolean;
+  shellCommand?: boolean;
+  shellTerminal?: boolean;
+  shellPresentation?: string;
   toolCallId?: string;
   delegationTerminal?: boolean;
   childSessionId?: string;
@@ -212,6 +215,15 @@ export class Projection {
 
   private append(state: ItemState, id: string, field: "text" | "output", text: string): void {
     const previous = state[field];
+    if (field === "output" && state.kind === "toolCall" && state.shellCommand) {
+      if (state.shellTerminal) return;
+      if (text === previous) return;
+      state.output = text;
+      // Tool content is a replacement snapshot, including prefix revisions.
+      this.emit({ sessionUpdate: "tool_call_update", toolCallId: state.toolCallId!,
+        content: [{ type: "content", content: { type: "text", text } }] });
+      return;
+    }
     if (text === previous || previous.startsWith(text)) return;
     if (!text.startsWith(previous)) {
       // An append-only channel cannot represent a revision of an emitted prefix.
@@ -224,7 +236,6 @@ export class Projection {
       this.emit({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: suffix },
         messageId: id });
     } else if (field === "output" && state.kind === "toolCall") {
-      // ACP tool content is a replacement snapshot, unlike assistant chunks.
       this.emit({ sessionUpdate: "tool_call_update", toolCallId: state.toolCallId!,
         content: [{ type: "content", content: { type: "text", text } }] });
     }
@@ -297,6 +308,7 @@ export class Projection {
       this.items.set(id, state);
     }
     if (item.revision <= state.revision) return;
+    if (state.shellTerminal && item.kind === "toolCall" && item.status === "inProgress") return;
     state.revision = item.revision;
     if (state.delegationTerminal && item.status === "inProgress" &&
         !(item.kind === "subagent" && !state.workflowRunId && state.lastItem?.status === "inProgress" && item.controlStatus === "resultReady")) {
@@ -342,6 +354,7 @@ export class Projection {
       // Muse 1.5.1 reports managed shell handoff on the full item revision.
       // Its older MSP schema also defines the boolean background marker.
       const kind = museToolKind(item.tool);
+      state.shellCommand = kind === "execute";
       if (live && kind === "execute" && (item.backgroundStatus?.state === "backgrounded" || item.background === true)) {
         state.backgroundCommand = true;
       }
@@ -363,15 +376,26 @@ export class Projection {
       // has not received output yet, so every run emits its own.
       const printed = typeof item.visibleOutput === "string" ? item.visibleOutput : undefined;
       const visible = status === "completed" ? printed : undefined;
-      this.emit({ sessionUpdate: first ? "tool_call" : "tool_call_update",
+      const presentation: SessionUpdate = { sessionUpdate: first ? "tool_call" : "tool_call_update",
         toolCallId: state.toolCallId!, title: item.tool || "Muse tool",
         kind, status, rawInput: parseToolInput(item.args),
         ...(backgroundCommand ? { _meta: { "muse/backgroundCommand": backgroundCommand } } : {}),
         rawOutput: status === "failed" ? { message: museToolFailureMessage(item), output: printed ?? "" }
           : visible !== undefined ? { output: visible } : undefined,
         ...(visible !== undefined ? { content: [{ type: "content", content: { type: "text", text: visible } }] } : {}),
-      });
-      if (typeof item.visibleOutput === "string") this.append(state, id, "output", item.visibleOutput);
+      };
+      // Repeated in-progress revisions can differ only in stdout. Avoid
+      // repainting the tool row and storing redundant lifecycle frames.
+      const signature = kind === "execute" && live && status === "in_progress"
+        ? JSON.stringify({ ...presentation, sessionUpdate: "tool_call_update" }) : undefined;
+      if (!signature || signature !== state.shellPresentation) this.emit(presentation);
+      state.shellPresentation = signature;
+      if (typeof item.visibleOutput === "string") {
+        // A terminal shell result already carries its authoritative output.
+        if (kind === "execute" && live && status !== "in_progress") state.output = item.visibleOutput;
+        else this.append(state, id, "output", item.visibleOutput);
+      }
+      if (kind === "execute" && status !== "in_progress") state.shellTerminal = true;
     } else if (item.kind === "agentMessage" && typeof item.text === "string") {
       this.append(state, id, "text", item.text);
     } else if (item.kind === "reasoning" && Array.isArray(item.summary)) {

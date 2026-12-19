@@ -47,9 +47,20 @@ interface TerminalEntry {
   // Buffers incomplete multi-byte UTF-8 sequences across chunk boundaries so a
   // character split by streaming (or by truncation) never becomes a U+FFFD.
   decoder: StringDecoder;
+  liveTail: string;
+  liveDecoder: StringDecoder;
 }
 
 const DEFAULT_BYTE_LIMIT = 40_000;
+export const MAX_LIVE_COMMAND_TAIL_CHARS = 8192;
+
+/** The ephemeral UI follows recent text even after the agent's output cap. */
+export function capLiveCommandTail(text: string): string {
+  if (text.length <= MAX_LIVE_COMMAND_TAIL_CHARS) return text;
+  let suffix = text.slice(-(MAX_LIVE_COMMAND_TAIL_CHARS - 2));
+  if (/^[\uDC00-\uDFFF]/.test(suffix)) suffix = suffix.slice(1);
+  return "…\n" + suffix;
+}
 
 /**
  * Resolve a child's reported `(code, signal)` to a single exit code. A process
@@ -521,6 +532,7 @@ export class TerminalManager {
   ownedBy(owner: object): {
     create(params: TerminalCreateParams): { terminalId: string };
     output(terminalId: string): TerminalOutputResult;
+    liveOutput(terminalId: string): string | undefined;
     waitForExit(terminalId: string): Promise<{ exitCode: number }>;
     kill(terminalId: string): void;
     release(terminalId: string): void;
@@ -528,6 +540,10 @@ export class TerminalManager {
     return {
       create: (params) => this.create(params, owner),
       output: (id) => this.output(id),
+      liveOutput: (id) => {
+        const entry = this.terminals.get(id);
+        return entry?.owner === owner ? entry.liveTail : undefined;
+      },
       waitForExit: (id) => this.waitForExit(id),
       kill: (id) => this.kill(id),
       release: (id) => this.release(id),
@@ -580,9 +596,12 @@ export class TerminalManager {
       exitListeners: [],
       byteLimit,
       decoder: new StringDecoder("utf8"),
+      liveTail: "",
+      liveDecoder: new StringDecoder("utf8"),
     };
 
     const onChunk = (d: Buffer) => {
+      entry.liveTail = capLiveCommandTail(entry.liveTail + entry.liveDecoder.write(d));
       if (entry.byteLen >= entry.byteLimit) {
         entry.truncated = true;
         return;
@@ -600,6 +619,7 @@ export class TerminalManager {
     proc.on("error", (err) => {
       entry.settled = true;
       entry.buf += `\n[spawn error] ${err.message}`;
+      entry.liveTail = capLiveCommandTail(entry.liveTail + `\n[spawn error] ${err.message}`);
       entry.exitCode = -1;
       for (const l of entry.exitListeners) l(-1);
       entry.exitListeners = [];
@@ -624,6 +644,7 @@ export class TerminalManager {
         entry.drainTimer = undefined;
       }
       if (!entry.truncated) entry.buf += entry.decoder.end();
+      entry.liveTail = capLiveCommandTail(entry.liveTail + entry.liveDecoder.end());
       entry.exitCode = code;
       for (const l of entry.exitListeners) l(code);
       entry.exitListeners = [];

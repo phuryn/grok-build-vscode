@@ -873,6 +873,7 @@ export function sessionUiSnapshot(
   messages.push(startupStatusMessage(session));
   const background = session.client?.backgroundCommandSnapshot?.();
   if (background?.commands.length) messages.push(background);
+  if (!session.suppressContent) messages.push(...(session.client?.liveCommandOutputSnapshot?.() ?? []));
   messages.push(subscriptionUsageMessage(session));
   const steering = sessionSteeringStateMessage(session);
   messages.push(...museCommandSnapshot(session, steering));

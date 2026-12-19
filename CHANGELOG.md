@@ -2,6 +2,10 @@
 
 ## 4.17.46 — Unreleased
 
+### Added
+
+- **Watch a command while it runs.** Open a command step on Grok Build, Codex or Muse Code to see its recent output as it prints, on the desk or a linked phone or browser.
+
 ### Fixed
 
 - **Command steps name the command.** Where an agent gives no description, the step shows the command itself, shortened to fit, with the full command one tap away.

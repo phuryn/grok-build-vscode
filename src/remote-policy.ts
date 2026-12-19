@@ -1161,6 +1161,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   childStream: "mirror",
   runProgress: "mirror",
   commandOutput: "mirror",
+  liveCommandOutput: "mirror",
   expandCommandOutputs: "mirror",
   steerByDefault: "mirror",
   // Not mirrored: a remote holds its OWN Previous-prompt preference in its
@@ -1409,6 +1410,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   childStream: "scope",
   runProgress: "scope",
   commandOutput: "scope",
+  liveCommandOutput: "scope",
   setAllToolDetails: "scope",
   restoreComposer: "scope",
   truncateMessages: "scope",

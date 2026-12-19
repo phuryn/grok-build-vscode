@@ -3852,6 +3852,11 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .tool-cmd-output {
   color: var(--vscode-foreground);
 }
+.cmd-io pre.cmd-live-pre {
+  max-height: 8.7em;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .command-view-all { margin-top: 3px; }
 .cmd-out-marker {
   font-size: 0.88em;

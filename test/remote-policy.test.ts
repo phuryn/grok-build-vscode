@@ -39,6 +39,14 @@ const { countHistoryReplayCounters } = require("../media/webview-helpers.js") as
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
+  it("mirrors live command output only with its authorized conversation scope", () => {
+    const message: HostMsg = { type: "liveCommandOutput", toolCallId: "cmd", seq: 1, output: "partial" };
+    expect(OUTBOUND_DISPOSITION[message.type]).toBe("mirror");
+    expect(OUTBOUND_PROJECT_AUTH[message.type]).toBe("scope");
+    expect(mayDeliverRemoteHostMsg(message, ["/repo"], "/repo", pathsEqual)).toBe(true);
+    expect(mayDeliverRemoteHostMsg(message, ["/repo"], "/other", pathsEqual)).toBe(false);
+    expect(mayDeliverRemoteHostMsg(message, ["/repo"], undefined, pathsEqual)).toBe(false);
+  });
   it("requires the New access level for a project selection carrying the New intent", () => {
     const cwd = "/work/other";
     expect(allowRemoteNewInProject({ type: "selectRepo", cwd }, "read-only")).toBe(true);

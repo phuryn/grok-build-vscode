@@ -1127,15 +1127,18 @@ export type HostMsg =
   // absence as that older rule (`exitCode == null` → [Cancelled]), which was
   // correct then — those hosts never emitted replay-hydrated commandOutput.
   // `toolCallId` is always stated on MCP commandOutput (the ACP id the
-  // webview joins IN to OUT by). Shell output omits it — absence means join
-  // by `command` (this host's shell path, or an older host).
+  // webview joins IN to OUT by). Shell output uses command, with the optional
+  // terminalToolCallId for confidently attributed Grok terminals. Older pages
+  // ignore that field and keep joining by command.
   // `agentSawCut` is always stated by this host. `true` is a cut the agent
   // already saw (terminal byte cap / CLI `truncated` on a replayed execute).
   // `false` is this host's 100K display cap on an MCP result the provider
   // returned in full. Older hosts omit the field; the client must not
   // attribute that cut either way (do not claim the agent saw it, and do
   // not claim this is display-only).
-  | { type: "commandOutput"; command: string; output: string; exitCode: number | null; truncated: boolean; cancelled?: boolean; toolCallId?: string; agentSawCut?: boolean }
+  | { type: "commandOutput"; command: string; output: string; exitCode: number | null; truncated: boolean; cancelled?: boolean; toolCallId?: string; terminalToolCallId?: string; agentSawCut?: boolean }
+  /** Ephemeral replacement tail of a running shell command. Final output uses commandOutput or toolCallUpdate. */
+  | { type: "liveCommandOutput"; toolCallId: string; seq: number; output: string }
   // grok.expandCommandOutputs — pre-expand every command's IN/OUT detail.
   | { type: "expandCommandOutputs"; value: boolean }
   // grok.steerByDefault — send-while-busy skips the queue and steers (#52).
@@ -1836,7 +1839,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   planNotice: true, autoCompactNotice: true, planBlocked: true, promptComplete: true, contextUsage: true, agentReset: true,
   agentError: true, agentEnd: true, exit: true, setBusy: true, backgroundCommands: true, summarizing: true,
   sessionContext: true, clearMessages: true, onboarding: true, error: true, hostNotice: true, continuationCarry: true,
-  xaiNotification: true, subagentUpdate: true, childStream: true, runProgress: true, commandOutput: true, expandCommandOutputs: true, steerByDefault: true, promptNav: true, autoCompactSettings: true, showTurnDiffSummary: true, expandDiffCard: true, showTurnDuration: true,
+  xaiNotification: true, subagentUpdate: true, childStream: true, runProgress: true, commandOutput: true, liveCommandOutput: true, expandCommandOutputs: true, steerByDefault: true, promptNav: true, autoCompactSettings: true, showTurnDiffSummary: true, expandDiffCard: true, showTurnDuration: true,
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,
   setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true,
   sessions: true, sessionRemoved: true, sessionOpening: true, projectPrompt: true, repoSessions: true, pinnedSessions: true, recentSessions: true, recentSessionSearch: true, repos: true, sessionDot: true, queuedSends: true, agentMessageInbox: true, submitQueuedSend: true,

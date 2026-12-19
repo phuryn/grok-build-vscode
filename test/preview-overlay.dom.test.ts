@@ -61,6 +61,23 @@ function viewAllButtons(doc: Document): HTMLButtonElement[] {
 }
 
 describe("preview overlay — View all", () => {
+  it("copies the authoritative finished OUT after watching a running command", async () => {
+    const h = bootPreview();
+    try {
+      const clip = mockClipboard(h.window);
+      const cmd = "node ticker.cjs";
+      dispatch(h.window, { type: "appPurpose", value: "coding" });
+      dispatch(h.window, exec("watched", cmd));
+      dispatch(h.window, { type: "liveCommandOutput", toolCallId: "watched", seq: 1, output: "partial" });
+      expect(h.doc.querySelector(".cmd-out-live pre")?.textContent).toBe("partial");
+      dispatch(h.window, { ...out(cmd, LONG_OUT), terminalToolCallId: "watched" });
+      click(h.window, h.doc.querySelector(".cmd-out .command-view-all")!);
+      const overlay = h.doc.getElementById("preview-overlay")!;
+      click(h.window, [...overlay.querySelectorAll(".preview-action-btn")].find(el => el.textContent === "Copy")!);
+      await Promise.resolve();
+      expect(clip.value).toBe(LONG_OUT);
+    } finally { h.window.close(); }
+  });
   it("leaves Settings' existing Escape path intact because the preview is below it", () => {
     const h = bootPreview();
     openLongCommand(h.window);

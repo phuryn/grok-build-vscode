@@ -278,6 +278,14 @@ stdout in `content`, and the full result in `rawOutput` (`output_for_prompt`, `e
 `sessions/<cwd>/<id>/terminal/call-*.log`. Measured on 0.2.x this did not survive a load, which sent
 us toward a bespoke client-side output store we no longer need.
 
+**LIVE-VERIFIED 1.0.116 (2026-12-19).** Grok delegates each measured shell command through
+`terminal/create`, whose request supplies the session ID and command but no tool-call ID.
+The foreground tool result arrives after terminal release. The background launch receipt
+can arrive while the terminal is still printing. AFK Pilot correlates the command text
+and running call at terminal creation for live output, declining ambiguous associations.
+An explicit owning `toolCallId` on `terminal/create` would let clients attribute live
+stdout unambiguously, including simultaneous identical commands.
+
 **Client cost/workaround:** private method-name knowledge, `-32601` feature gates, payload probes,
 send-reordering so commands land at position 0, and denylists for advertised commands. A rename or
 prefix change silently breaks features.

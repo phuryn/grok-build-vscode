@@ -298,6 +298,90 @@ async function captureStageThree(page, surface, theme, width, height) {
 }
 
 await mkdir(out, { recursive: true });
+async function captureLiveCommandOutput(page, surface, theme, width, height) {
+  const phone = surface === "phone";
+  const post = frame => hostMsg(page, frame);
+  const ticks = count => Array.from({ length: count }, (_, n) => `PROBE_TICK_${n + 1}\n`).join("");
+  for (const provider of ["grok", "codex", "muse", "claude"]) {
+    await post({ type: "clearMessages" });
+    await post({ type: "providerState", providers: [{ id: provider, connected: true }] });
+    const modelName = { grok: "Grok Build", codex: "GPT-6.2 Sol", muse: "Muse Wonder", claude: "Claude Code" }[provider];
+    await post({ type: "session", sessionId: `live-${provider}`, provider, currentModelId: provider,
+      models: [{ modelId: provider, name: modelName }] });
+    await post({ type: "sessionName", sessionId: `live-${provider}`, name: "Watch a command", repoLabel: "Scratch project" });
+    await post({ type: "userMessage", text: "Run the ticker for twenty seconds." });
+    await post({ type: "agentStart" });
+    await post({ type: "setAllToolDetails", open: false });
+    const id = `ticker-${provider}`;
+    const running = command(id, "node ticker.cjs 10 2000", "Print one line every two seconds");
+    running.call.status = "in_progress";
+    await post(running);
+    const live = (seq, count) => post({ type: "liveCommandOutput", toolCallId: id, seq, output: ticks(count) });
+    if (provider !== "claude") await live(1, 2);
+    assert.equal(await page.locator(".cmd-out-live").count(), 0);
+    const group = page.locator(".tool-group.in-progress");
+    await group.locator(".tool-group-header").click();
+    assert.equal(await group.locator(".tool-group-label").innerText(), "Print one line every two seconds");
+    const pre = page.locator(".cmd-out-live pre");
+    if (provider === "claude") assert.equal(await pre.count(), 0);
+    else assert.equal(await pre.textContent(), ticks(2));
+    await page.screenshot({ path: `${out}/live-output-${provider}-${surface}-${theme}-05s.png` });
+    if (provider !== "claude") {
+      await live(2, 7);
+      assert.equal(await pre.textContent(), ticks(7));
+      assert.ok(await pre.evaluate(el => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop <= 2));
+      await page.screenshot({ path: `${out}/live-output-${provider}-${surface}-${theme}-15s.png` });
+      // Scrolling inside OUT keeps the reader's place when more output arrives.
+      await pre.evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event("scroll")); });
+      await live(3, 10);
+      assert.equal(await pre.evaluate(el => el.scrollTop), 0);
+      for (const w of phone ? [320, 360, 390] : [width]) {
+        await page.setViewportSize({ width: w, height });
+        const box = await pre.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= w + 1);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), w);
+      }
+      if (phone) {
+        await page.setViewportSize({ width: 320, height });
+        await page.screenshot({ path: `${out}/live-output-${provider}-${theme}-320.png` });
+      }
+    } else await page.screenshot({ path: `${out}/live-output-${provider}-${surface}-${theme}-15s.png` });
+    await page.setViewportSize({ width, height });
+    if (provider === "grok") await post({ type: "commandOutput", terminalToolCallId: id, command: running.call.rawInput.command,
+      output: ticks(10), exitCode: 0, truncated: false, cancelled: false });
+    await post({ type: "toolCallUpdate", call: { toolCallId: id, status: "completed", rawOutput: { output: ticks(10), exit_code: 0 } } });
+    await post({ type: "agentEnd" });
+    assert.equal(await pre.count(), 0);
+    assert.equal(await page.locator(".cmd-out pre").textContent(), ticks(10));
+    assert.equal(await page.locator(".cmd-out .command-view-all").count(), 1);
+    await page.screenshot({ path: `${out}/live-output-${provider}-${surface}-${theme}-final.png` });
+  }
+  // The transcript is taller than the viewport and pinned when output begins.
+  // A later deliberate scroll into earlier prompts must survive more stdout.
+  await post({ type: "clearMessages" });
+  for (let n = 0; n < 20; n++) await post({ type: "userMessage", text: `Earlier prompt ${n}.` });
+  await post({ type: "agentStart" });
+  await post({ type: "setAllToolDetails", open: true });
+  const pinned = command("pin-ticker", "node ticker.cjs", "Run the ticker");
+  pinned.call.status = "in_progress";
+  await post(pinned);
+  const messages = page.locator("#messages");
+  const nextPaint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await post({ type: "liveCommandOutput", toolCallId: "pin-ticker", seq: 1, output: ticks(4) });
+  await nextPaint();
+  assert.ok(await messages.evaluate(el => el.classList.contains("stick-to-bottom") && el.scrollHeight - el.clientHeight - el.scrollTop <= 2));
+  await messages.evaluate(el => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+    el.scrollTop -= 300;
+  });
+  await page.locator("#messages:not(.stick-to-bottom)").waitFor({ state: "attached" });
+  const before = await messages.evaluate(el => el.scrollTop);
+  await post({ type: "liveCommandOutput", toolCallId: "pin-ticker", seq: 2, output: ticks(30) });
+  await nextPaint();
+  assert.equal(await messages.evaluate(el => el.scrollTop), before);
+  console.log(`Live command output and final replacement checked on ${surface} ${width}px, ${theme}`);
+}
+
 async function captureCommandStepAndMuseReply(page, surface, theme, width, height) {
   const phone = surface === "phone";
   const post = frame => hostMsg(page, frame);
@@ -510,6 +594,7 @@ try {
       await captureStageOne(page, surface, theme, width, height);
       await captureStageThree(page, surface, theme, width, height);
       await captureCommandStepAndMuseReply(page, surface, theme, width, height);
+      await captureLiveCommandOutput(page, surface, theme, width, height);
       assert.deepEqual(errors, []);
       await page.close();
     }

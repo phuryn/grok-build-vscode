@@ -3,6 +3,7 @@ import type { RunAutoCompact } from "./auto-compact";
 import { advertisedFork, supportsSessionDeletion, type SessionGoal } from "./acp-backend";
 import type { ChildHistoryReplay, DelegatedWorkKind } from "./acp-backend";
 import { BackgroundCommands } from "./background-commands";
+import { LiveCommandOutput } from "./live-command-output";
 import type { WebviewMsg } from "./protocol";
 import { GrokHookCalls } from "./grok-hooks";
 import { appendPastedTextContext } from "./prompt-builder";
@@ -264,6 +265,7 @@ export interface FsWriteHandler {
 export interface TerminalHandler {
   create(params: { command: string; env?: Array<{ name: string; value: string }>; cwd?: string; outputByteLimit?: number }): { terminalId: string };
   output(terminalId: string): { output: string; exitStatus: { exitCode: number } | null; truncated: boolean };
+  liveOutput?(terminalId: string): string | undefined;
   waitForExit(terminalId: string): Promise<{ exitCode: number }>;
   kill(terminalId: string): void;
   release(terminalId: string): void;
@@ -370,15 +372,20 @@ export class AcpClient extends EventEmitter {
   private readonly backgroundCommands = new BackgroundCommands(() => {
     this.emit("backgroundCommands", this.backgroundCommands.snapshot());
   });
+  private readonly liveCommandOutput = new LiveCommandOutput(frame => this.emit("liveCommandOutput", frame), id => {
+    try { return this.terminal?.liveOutput?.(id); } catch { return undefined; }
+  });
   private prompting = false;
   private museFollowUpId?: string;
   private readonly museFollowUpsSeen = new Set<string>();
 
   backgroundCommandSnapshot() { return this.backgroundCommands.snapshot(); }
+  liveCommandOutputSnapshot() { return this.liveCommandOutput.snapshot(); }
 
   hasRunningBackgroundCommand(): boolean { return this.backgroundCommands.hasRunningCommand(); }
 
   disconnectBackgroundCommands(): void {
+    this.liveCommandOutput.reset();
     this.backgroundCommands.disconnect();
     this.museFollowUpId = undefined;
     this.museFollowUpsSeen.clear();
@@ -724,6 +731,7 @@ export class AcpClient extends EventEmitter {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
     this.backgroundCommands.reset();
+    this.liveCommandOutput.reset();
     this.museFollowUpId = undefined;
     this.museFollowUpsSeen.clear();
     this.currentGoal = undefined;
@@ -822,6 +830,7 @@ export class AcpClient extends EventEmitter {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
     this.backgroundCommands.reset();
+    this.liveCommandOutput.reset();
     this.museFollowUpId = undefined;
     this.museFollowUpsSeen.clear();
     // Replay precedes the response and may use a different parent wire ID.
@@ -1726,6 +1735,7 @@ export class AcpClient extends EventEmitter {
   private readonly onAbort = () => { void this.dispose(); };
 
   dispose(timeoutMs = 3000): Promise<void> {
+    this.liveCommandOutput.reset();
     this.finishHooks();
     this.opts.signal?.removeEventListener("abort", this.onAbort);
     this.setHumanWaitActive(false);
@@ -2101,6 +2111,11 @@ export class AcpClient extends EventEmitter {
         this.emit("contextUsage", this.lastContextUsed, this.lastContextWindow);
       }
     }
+    // Output-only updates must not become transcript/history events. They
+    // have their own bounded, session-owned UI stream, even after prompt end.
+    if (!foreign && !normalized.childSessionId && sessionId === this.sessionId && !this.loadingSessionId
+        && !this.openingSession && !this.processExited && !meta?.isReplay && !u?._meta?.isReplay
+        && this.liveCommandOutput.accept(this.provider, u)) return;
     this.routeUpdate(u, meta, foreign ? sessionId : normalized.childSessionId);
     if (liveBackground && this.provider === "grok" && u?.sessionUpdate === "tool_call_update") {
       this.backgroundCommands.acceptGrokReceipt(u);
@@ -2157,6 +2172,7 @@ export class AcpClient extends EventEmitter {
 
   /** What a backend still holds open when a turn or a replay ends. */
   private endTurn(outcome: "completed" | "cancelled" | "failed"): void {
+    this.liveCommandOutput.endTurn(this.provider);
     this.finishHooks(this.loadingChildSessionIds ? undefined : this.sessionId);
     for (const update of this.backend.turnEnded?.(outcome) ?? []) this.routeUpdate(update, undefined);
   }
@@ -2362,6 +2378,9 @@ export class AcpClient extends EventEmitter {
         if (this.usesClientPlanGate && this.planActive) delete createParams.env;
         const created = this.terminal.create(createParams);
         this.terminalCommands.set(created.terminalId, params.command);
+        if (this.provider === "grok" && this.ownsBackgroundUpdate(params.sessionId)) {
+          this.liveCommandOutput.bindGrok(params.command, created.terminalId);
+        }
         this.respondOk(id, created);
         return;
       }
@@ -2387,12 +2406,14 @@ export class AcpClient extends EventEmitter {
         // Snapshot the finished command's output before the buffer is dropped
         // (#41) — release is the last moment it exists.
         const cmd = this.terminalCommands.get(params.terminalId);
+        const toolCallId = this.liveCommandOutput.releaseGrok(params.terminalId);
         if (cmd !== undefined) {
           this.terminalCommands.delete(params.terminalId);
           try {
             const snap = this.terminal.output(params.terminalId);
             this.emit("commandDone", {
               command: cmd,
+              ...(toolCallId ? { toolCallId } : {}),
               output: snap.output,
               exitCode: snap.exitStatus ? snap.exitStatus.exitCode : null,
               truncated: snap.truncated,

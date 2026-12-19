@@ -13063,7 +13063,7 @@
     "permissionRequest", "permissionOptions", "permissionResolved", "agentMessageInbox",
     "exitPlanRequest", "planResolved", "questionRequest", "questionResolved", "planNotice",
     "subscriptionUsage",
-    "autoCompactNotice", "planBlocked", "promptComplete", "commandOutput", "truncateMessages",
+    "autoCompactNotice", "planBlocked", "promptComplete", "commandOutput", "liveCommandOutput", "truncateMessages",
     "agentReset", "agentError", "agentEnd", "exit", "sessionContext",
     "xaiNotification", "subagentUpdate", "childStream", "runProgress",
     "summarizing",
@@ -13461,6 +13461,7 @@
     state.questionToolCalls.clear();
     state.restoredCardsByToolCallId.clear();
     state.pendingCommandDetails = [];
+    liveCommandOutputs.clear();
     state.toolExpandOverride = null; // the Expand/Collapse All latch is per-session; a swap/restore starts clean (the replay buffer re-applies it for a warm re-focus)
     state.turnAgentActionsEl = null;
     clearWorkingRow();
@@ -16287,8 +16288,7 @@
         const row = body.querySelector(".tool-item.has-details");
         const details = row?.querySelector(".tool-item-details");
         if (details) {
-          details.hidden = false;
-          row.classList.add("expanded");
+          setDetailExpanded(row, true);
         }
       }
     };
@@ -16484,6 +16484,7 @@
     if (!body) return;
     body.hidden = !open;
     el.classList.toggle("expanded", open);
+    if (open) for (const row of body.querySelectorAll(".has-details")) paintLiveCommandOutput(row);
   }
 
   const backgroundCommands = new Map();
@@ -16557,6 +16558,7 @@
         rawInput: { command: command.command, description: command.purpose } };
       row = document.createElement("div");
       row.className = "tool-flat";
+      row._call = call;
       row.innerHTML = toolIconFor([call]);
       applyToolLabel(workflowText(row, "tool-label", "", "span"), call);
       state.toolItemsByToolCallId.set(id, row);
@@ -16599,6 +16601,7 @@
     if (!d) return;
     d.hidden = !open;
     row.classList.toggle("expanded", open);
+    if (open) paintLiveCommandOutput(row);
   }
 
   // Re-apply the effective expand state to the WHOLE transcript. Called when the
@@ -16640,6 +16643,7 @@
       details.hidden = !details.hidden;
       rowEl.classList.toggle("expanded", !details.hidden); // › ↔ v
       if (!details.hidden) {
+        paintLiveCommandOutput(rowEl);
         details.querySelectorAll(".cmd-io pre").forEach((pre) => pre._syncOverflowAffordance?.());
       }
     });
@@ -16866,9 +16870,10 @@ ${fullText}`
 
     wireCommandToggle(item, details);
     // toolCallId lets the completed tool_call_update attach output by id (the
-    // cursor/Composer path); command lets the terminal commandOutput attach by
-    // string (the grok-build path). Both reference the same `details` node.
+    // adapter-owned shell path); Grok's terminal output also uses the id when
+    // uniquely attributed, with command text as its existing fallback.
     state.pendingCommandDetails.push({ command, details, done: false, toolCallId });
+    if (isShell) paintLiveCommandOutput(item);
   }
 
   /**
@@ -16991,11 +16996,72 @@ ${fullText}`
     }
   }
 
+  // Latest ephemeral snapshot, including commands in an unopened step or an
+  // earlier history window. Only paint an OUT element when its step is open.
+  const liveCommandOutputs = new Map();
+
+  function isGrokLaunchReceipt(call) {
+    return call?.rawOutput?.type === "BackgroundTaskStarted";
+  }
+
+  function receiveLiveCommandOutput(msg) {
+    if (typeof msg.toolCallId !== "string" || !Number.isSafeInteger(msg.seq) || typeof msg.output !== "string") return;
+    const row = state.toolItemsByToolCallId.get(msg.toolCallId);
+    if (row && !canPaintLiveCommandOutput(row)) return;
+    if ((liveCommandOutputs.get(msg.toolCallId)?.seq ?? -1) >= msg.seq) return;
+    liveCommandOutputs.set(msg.toolCallId, msg);
+    if (row) paintLiveCommandOutput(row);
+  }
+
+  function canPaintLiveCommandOutput(row) {
+    const call = row._call;
+    if (call && (!isShellToolCall(call) || (toolFinished(call) && !isGrokLaunchReceipt(call)))) return false;
+    if (row.querySelector(".tool-item-details")?._liveOutputEnded) return false;
+    return !row.querySelector(".cmd-out:not(.cmd-out-live, .cmd-out-launch)");
+  }
+
+  function paintLiveCommandOutput(row) {
+    const id = row._call?.toolCallId;
+    const frame = liveCommandOutputs.get(id);
+    if (!frame || !canPaintLiveCommandOutput(row)) return;
+    const details = row.querySelector(".tool-item-details");
+    if (!details || details.hidden || row.closest(".tool-group-body")?.hidden) return;
+    const block = details.querySelector(".cmd-block");
+    if (!block) return;
+    let pre = block.querySelector(".cmd-live-pre");
+    if (!pre) {
+      block.querySelector(".cmd-out-launch")?.remove();
+      if (!frame.output) return;
+      const out = document.createElement("div");
+      out.className = "cmd-io cmd-out cmd-out-live";
+      out.innerHTML = '<span class="cmd-io-tag">OUT</span><div class="cmd-out-body"><pre class="tool-cmd-output cmd-live-pre" tabindex="0"></pre></div>';
+      pre = out.querySelector("pre");
+      pre._followLive = true;
+      pre.addEventListener("scroll", () => {
+        if (pre.clientHeight) pre._followLive = pre.scrollHeight - pre.clientHeight - pre.scrollTop <= 2;
+      });
+      block.appendChild(out);
+    }
+    if (pre._liveSeq !== frame.seq) {
+      pre.textContent = frame.output;
+      pre._liveSeq = frame.seq;
+    }
+    if (pre._followLive) pre.scrollTop = pre.scrollHeight;
+  }
+
+  function finishLiveCommandOutput(id, details) {
+    liveCommandOutputs.delete(id);
+    details?.querySelector(".cmd-out-live")?.remove();
+  }
+
   function attachCommandOutput(details, msg) {
     const block = details.querySelector(".cmd-block");
+    block?.querySelector(".cmd-out-live")?.remove();
+    if (!msg.launchReceipt) block?.querySelector(".cmd-out-launch")?.remove();
     if (!block || block.querySelector(".cmd-out")) return; // idempotent (buffer replay)
     const outRow = document.createElement("div");
     outRow.className = "cmd-io cmd-out";
+    if (msg.launchReceipt) outRow.classList.add("cmd-out-launch");
     const tag = document.createElement("span");
     tag.className = "cmd-io-tag";
     tag.textContent = "OUT";
@@ -17065,7 +17131,9 @@ ${fullText}`
     const entry = state.pendingCommandDetails.find((p) => p.toolCallId === id);
     if (!entry) return false;
     const block = entry.details.querySelector(".cmd-block");
-    if (!block || block.querySelector(".cmd-out")) return false; // OUT already present (grok-build)
+    if (!block || block.querySelector(".cmd-out:not(.cmd-out-live, .cmd-out-launch)")) return false; // OUT already present (grok-build)
+    const launchReceipt = isGrokLaunchReceipt(call);
+    if (launchReceipt && liveCommandOutputs.has(id)) return true;
     // Live Claude/Composer have no commandDone, so this is the only OUT source.
     // extractToolResultOutput already prefers the unfenced string and applies
     // the same 100K cap as the host commandOutput path — first arriver is
@@ -17086,7 +17154,7 @@ ${fullText}`
     if (readLinkRef(rowCall) && readLinkMode() === "file") return true;
     attachCommandOutput(
       entry.details,
-      isReadTool(rowCall) ? { ...res, agentSawCut: false, openFileRef: readOpenFileRef(rowCall) } : res,
+      isReadTool(rowCall) ? { ...res, agentSawCut: false, openFileRef: readOpenFileRef(rowCall) } : { ...res, launchReceipt },
     );
     return true;
   }
@@ -27402,6 +27470,9 @@ ${fullText}`
         // arrive on this update. Attach the IN box first so maybeAttach can
         // fill OUT from this same completed payload.
         if (!messagingUpdate && refreshToolRowFromUpdate(msg.call)) break;
+        if (msg.call && toolFinished(msg.call) && !isGrokLaunchReceipt(msg.call)) {
+          finishLiveCommandOutput(msg.call.toolCallId, state.toolItemsByToolCallId.get(msg.call.toolCallId)?.querySelector(".tool-item-details"));
+        }
         if (msg.call?._meta?.afkPilotHook && msg.call.status !== "in_progress"
           && state.activeToolGroupEl?._calls.some((call) => call.toolCallId === msg.call.toolCallId)) closeToolGroup();
         // A hook that succeeded leaves no row: only the running state and failures
@@ -27675,10 +27746,11 @@ ${fullText}`
         setAllToolDetails(!!msg.open);
         break;
       case "commandOutput": {
-        // MCP output is keyed by toolCallId (always stated on that path).
-        // Do not fall back to a fabricated "Run …" shell row — the tool_call
-        // already owns the row, and argument text is not a correlation key.
-        const wantedId = typeof msg.toolCallId === "string" ? msg.toolCallId.trim() : "";
+        // MCP output and uniquely attributed Grok terminals are keyed by toolCallId.
+        // The separate terminal field preserves command matching on old pages.
+        const mcpId = typeof msg.toolCallId === "string" ? msg.toolCallId.trim() : "";
+        const terminalId = typeof msg.terminalToolCallId === "string" ? msg.terminalToolCallId.trim() : "";
+        const wantedId = mcpId || terminalId;
         if (wantedId) {
           const item = state.toolItemsByToolCallId.get(wantedId);
           if (item?.classList.contains("agent-message-sent")) {
@@ -27697,10 +27769,17 @@ ${fullText}`
               const isShell = hasShellCommand(item._call) || (typeof msg.command === "string" && !!msg.command.trim());
               if (!item.querySelector(".cmd-block")) attachCommandDetails(item, cmd, wantedId, isShell);
               pending = state.pendingCommandDetails.find((p) => p.toolCallId === wantedId);
+            } else if (terminalId && !mcpId && typeof msg.command === "string" && msg.command.trim()) {
+              // The remote snapshot can omit the launch of a long-lived command.
+              // Preserve its final OUT without matching a different equal command.
+              addToToolGroup({ toolCallId: wantedId, title: truncate(`Run ${msg.command}`, 120),
+                kind: "execute", status: "completed", rawInput: { command: msg.command } });
+              pending = state.pendingCommandDetails.find((p) => p.toolCallId === wantedId);
             }
           }
           if (pending) {
             pending.done = true;
+            finishLiveCommandOutput(pending.toolCallId, pending.details);
             attachCommandOutput(pending.details, msg);
           }
           break;
@@ -27718,7 +27797,10 @@ ${fullText}`
         const wanted = typeof msg.command === "string" ? msg.command.trim() : msg.command;
         const pending = state.pendingCommandDetails.find((p) => !p.done && p.command === wanted);
         let details = pending && pending.details;
-        if (pending) pending.done = true;
+        if (pending) {
+          pending.done = true;
+          finishLiveCommandOutput(pending.toolCallId, pending.details);
+        }
         if (!details) {
           addToToolGroup({ title: truncate(`Run ${msg.command}`, 120), kind: "execute", rawInput: { command: msg.command } });
           const fallback = state.pendingCommandDetails[state.pendingCommandDetails.length - 1];
@@ -27730,6 +27812,9 @@ ${fullText}`
         if (details) attachCommandOutput(details, msg);
         break;
       }
+      case "liveCommandOutput":
+        receiveLiveCommandOutput(msg);
+        return;
       case "agentReset": {
         stopProcessingCue();
         hideGrokking();
@@ -27790,6 +27875,13 @@ ${fullText}`
         speakCompletedTurn();
         break;
       case "exit":
+        // The owning process is gone. A partial OUT has no final result to
+        // show and must not reappear from a late frame.
+        for (const id of liveCommandOutputs.keys()) {
+          const details = state.toolItemsByToolCallId.get(id)?.querySelector(".tool-item-details");
+          if (details) details._liveOutputEnded = true;
+          finishLiveCommandOutput(id, details);
+        }
         clearWorkflowPin();
         for (const el of state.runProgressCards.values()) {
           if (el._workflow) el._workflow.exited = true;

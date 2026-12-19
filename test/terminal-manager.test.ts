@@ -51,6 +51,24 @@ describe("TerminalManager", () => {
     m.release(terminalId);
   });
 
+  it("keeps an owner-scoped recent tail after the agent's output byte cap", async () => {
+    const m = new TerminalManager();
+    const owner = m.ownedBy({});
+    const other = m.ownedBy({});
+    const { terminalId } = owner.create({
+      command: nodeEval("process.stdout.write('first'+ 'x'.repeat(20000) + 'last')"),
+      outputByteLimit: 100,
+    });
+    try {
+      await owner.waitForExit(terminalId);
+      expect(owner.output(terminalId)).toEqual({ output: "first" + "x".repeat(95), truncated: true, exitStatus: { exitCode: 0 } });
+      expect(owner.liveOutput(terminalId)).toMatch(/^…\n.*last$/);
+      expect(owner.liveOutput(terminalId)!.length).toBeLessThanOrEqual(8192);
+      expect(other.liveOutput(terminalId)).toBeUndefined();
+    } finally { owner.release(terminalId); }
+    expect(owner.liveOutput(terminalId)).toBeUndefined();
+  });
+
   // Regression: truncating at a byte boundary must not split a multi-byte UTF-8
   // character into a replacement char (U+FFFD). '✓' is 3 bytes; a 100-byte limit
   // lands mid-character. Pre-fix `Buffer.toString` on the partial slice produced
@@ -758,16 +776,20 @@ describe("anyRunning — the honest answer to 'is this machine still doing somet
 
   it("stays true while ANY command is still going", async () => {
     // The case that matters: a quick one finishing must not make a long one
-    // invisible.
+    // invisible. Keep the second command alive until the assertion, since
+    // independent shell startups can finish in either order under load.
     const m = new TerminalManager();
-    const quick = m.create({ command: nodeEval("process.exit(0)") }).terminalId;
-    const slow = m.create({ command: nodeEval("setTimeout(() => {}, 600)") }).terminalId;
-    await m.waitForExit(quick);
-    expect(m.anyRunning()).toBe(true);
-    await m.waitForExit(slow);
-    expect(m.anyRunning()).toBe(false);
-    m.release(quick);
-    m.release(slow);
+    try {
+      const quick = m.create({ command: nodeEval("process.exit(0)") }).terminalId;
+      const slow = m.create({ command: nodeEval("setInterval(() => {}, 1000)") }).terminalId;
+      await m.waitForExit(quick);
+      expect(m.anyRunning()).toBe(true);
+      m.kill(slow);
+      await m.waitForExit(slow);
+      expect(m.anyRunning()).toBe(false);
+    } finally {
+      m.disposeAll();
+    }
   });
 
   it("is false once a running command is released", async () => {

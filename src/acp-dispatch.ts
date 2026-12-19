@@ -972,10 +972,11 @@ export type CommandOutputPayload = {
   cancelled: boolean;
   /**
    * Always stated on MCP `commandOutput` (the ACP `toolCallId`). The webview
-   * joins IN to OUT by this id. Shell `commandOutput` omits the field —
-   * absence means join by `command`.
+   * joins IN to OUT by this id. Shell `commandOutput` omits this field.
    */
   toolCallId?: string;
+  /** Confident Grok terminal attribution. Older pages keep joining by command. */
+  terminalToolCallId?: string;
   /**
    * Always stated by this host. `true` is a cut the agent already saw
    * (terminal byte cap, or the CLI's own `truncated` on a replayed
@@ -1004,6 +1005,7 @@ export function commandOutputFromLiveTerminal(info: {
   output: string;
   exitCode: number | null;
   truncated: boolean;
+  toolCallId?: string;
 }): CommandOutputPayload {
   const capped = capCommandOutput(info.output, info.truncated);
   return {
@@ -1013,6 +1015,7 @@ export function commandOutputFromLiveTerminal(info: {
     truncated: capped.truncated,
     cancelled: info.exitCode == null,
     agentSawCut: true,
+    ...(info.toolCallId ? { terminalToolCallId: info.toolCallId } : {}),
   };
 }
 

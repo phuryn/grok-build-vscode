@@ -756,6 +756,26 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   holds a touch through a repeated snapshot, sends one Steer, and shows the warning
   alongside the still-queued text. The stub host supplies the scripted refusal.
 
+### Live command output
+
+- `test/live-command-output.test.ts` drives the ACP client with the measured Grok terminal,
+  Codex delta and Muse replacement shapes. It checks correlation, ambiguous identical
+  commands, output after turn settlement, receipt removal, throttling and the bounded tail.
+  The real renderer checks closed/open steps, final replacement, sequence ordering,
+  catch-up, old hosts, export and the final cap through a history replay.
+- `test/terminal-manager.test.ts` runs a real shell to check the owner's recent tail
+  after the original output byte limit. `test/preview-overlay.dom.test.ts` copies
+  the finished OUT after live output was shown.
+- `test/workflow-replay.dom.test.ts` drives the Muse adapter projection, host routing,
+  remote policy and renderers together. A phone attaching mid-command receives the
+  latest snapshot, later updates reach it, and a phone bound to another conversation
+  of the same project receives none. Partial output never enters the session buffer.
+- The transcript screens command above also checks open and closed live OUT, final
+  replacement, independent output scrolling and geometry in both themes at desk,
+  390, 360 and 320 px. Live agent checks use scratch ticker commands with the real
+  desktop app and record partial and final output for Grok, Codex and Muse plus the
+  completion-only behavior of Claude Code.
+
 ### Background work strip
 
 - `test/background-work-strip.dom.test.ts` drives the real shared renderer
