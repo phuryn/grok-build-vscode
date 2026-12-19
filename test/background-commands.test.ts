@@ -9,6 +9,7 @@ import { OUTBOUND_DISPOSITION, mayDeliverRemoteHostMsg } from "../src/remote-pol
 import type { HostMsg } from "../src/protocol";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
 import fixture from "./fixtures/background-commands.json";
+import codexCommand from "./fixtures/codex-background-command.json";
 
 const windows: Harness["window"][] = [];
 afterEach(() => {
@@ -76,9 +77,9 @@ it.each([new CodexBackend(), new AgyBackend(), new DeepSeekBackend({ storageRoot
   expect(client.backgroundCommandSnapshot().commands).toEqual([]);
 });
 
-it.each(["claude", "grok"] as const)("does not revive a %s task recorded in cold history", async provider => {
-  const backend = provider === "claude" ? new ClaudeBackend() : undefined;
-  if (backend) vi.spyOn(backend, "prepareChildReplay").mockResolvedValue(function* () {});
+it.each(["claude", "grok", "codex"] as const)("does not revive a %s task recorded in cold history", async provider => {
+  const backend = provider === "claude" ? new ClaudeBackend() : provider === "codex" ? new CodexBackend() : undefined;
+  if (backend instanceof ClaudeBackend) vi.spyOn(backend, "prepareChildReplay").mockResolvedValue(function* () {});
   const client = new AcpClient({ backend, cwd: process.cwd(), cliPath: "unused", log: vi.fn() });
   const launch = vi.fn();
   client.on("toolCall", launch);
@@ -90,7 +91,8 @@ it.each(["claude", "grok"] as const)("does not revive a %s task recorded in cold
   vi.spyOn(client, "refreshCommands").mockResolvedValue();
   vi.spyOn(client as any, "refreshContextSelection").mockResolvedValue(undefined);
   vi.spyOn(client as any, "requestSessionWithMcp").mockImplementation(async () => {
-    for (const frame of fixture[provider].launch) wire("session/update", frame);
+    const frames = provider === "codex" ? codexCommand.slice(0, 3) : fixture[provider].launch;
+    for (const frame of frames) wire("session/update", frame);
     if (provider === "grok") wire("_x.ai/session_notification", fixture.grok.snapshot);
     return { sessionId: "fixture" };
   });

@@ -221,7 +221,7 @@ describe("provider delegation normalization boundaries", () => {
 // Execute the installed adapter's parser AND predicates, without its CLI entry
 // point. Testing our raw capabilities against the predicate alone misses the
 // schema stripping `subagents` on the way into CodexAcpServer.initialize.
-it("Codex handshake survives the bundled adapter parser and enables only native subagents", () => {
+it("Codex handshake survives the bundled adapter parser and enables native subagents and shell async tasks", () => {
   const require = createRequire(import.meta.url);
   const file = require.resolve("@agentclientprotocol/codex-acp");
   const source = readFileSync(file, "utf8");
@@ -241,7 +241,7 @@ it("Codex handshake survives the bundled adapter parser and enables only native 
     const caps = parsed(acpClientCapabilities(provider));
     expect(adapter.clientSupportsSubagents(caps)).toBe(provider === "codex");
     expect(adapter.clientSupportsAirCapability(caps, "nativeSubagentSessions")).toBe(provider === "codex");
-    expect(adapter.clientSupportsAirCapability(caps, "asyncTasks")).toBe(provider === "claude");
+    expect(adapter.clientSupportsAirCapability(caps, "asyncTasks")).toBe(provider === "claude" || provider === "codex");
   }
 });
 

@@ -14,6 +14,7 @@ interface Task {
   purpose?: string;
   stopToken?: string;
   canStop?: boolean;
+  stopRequested?: boolean;
 }
 
 function isTerminal(status: Status): boolean {
@@ -88,6 +89,40 @@ export class BackgroundCommands {
       && task.status === "running" && task.canStop)?.[0];
   }
 
+  requestedStop(id: string, requested: boolean): void {
+    const task = this.tasks.get(id);
+    if (task?.status === "running") task.stopRequested = requested;
+  }
+
+  acceptCodex(update: any, stopToken: (id: string, running: boolean) => string | undefined): boolean {
+    const callId = stringValue(update?.toolCallId);
+    if (!callId) return false;
+    const previous = this.tasks.get(callId);
+    if (update.sessionUpdate === "async_task_spawned" && update.taskType === "shell"
+        && update.asyncTaskId === callId && !previous) {
+      const canStop = update.canStop === true;
+      if (this.set(callId, { toolCallId: callId, status: "running", startedAt: performance.now(),
+        command: stringValue(update.name), canStop, stopToken: stopToken(callId, canStop) }, false)) this.changed();
+    } else if (previous && update.sessionUpdate === "async_task_state_update" && update.asyncTaskId === callId
+        && previous.status === "running") {
+      const status = statusOf(update.state);
+      if (isTerminal(status) && this.set(callId, { ...previous, status, stopToken: stopToken(callId, false) }, false)) this.changed();
+    } else if (previous && update.sessionUpdate === "tool_call_update"
+        && ["completed", "failed", "cancelled"].includes(update.status)) {
+      const exit = update.rawOutput?.exit_code ?? update._meta?.terminal_exit?.exit_code;
+      const exitCode = Number.isSafeInteger(exit) ? exit : previous.exitCode;
+      // The adapter may infer a stopped edge when a terminal disappears from
+      // its live list. The exec result settles natural exits; a requested
+      // termination returns failed/-1 on the tool rail.
+      const status = previous.stopRequested && (previous.status === "stopped" || exitCode === -1)
+        ? "stopped" : update.status === "completed" && (exitCode === undefined || exitCode === 0)
+          ? "finished" : update.status === "cancelled" ? "stopped" : "failed";
+      if (this.set(callId, { ...previous, status, exitCode, stopToken: stopToken(callId, false) }, false)) this.changed();
+      return status === "stopped";
+    }
+    return false;
+  }
+
   acceptClaude(update: any, stopToken: (id: string, running: boolean) => string | undefined): void {
     // The adapter also reads a launch out of any output that quotes Claude
     // Code's receipt line. A call's structured result names the task it really
@@ -136,7 +171,7 @@ export class BackgroundCommands {
     if (this.set(id, { ...task, toolCallId, status, stopToken: token })) this.changed();
   }
 
-  acceptGrokReceipt(update: any): void {
+  acceptGrokReceipt(update: any, stopToken?: (id: string, running: boolean) => string | undefined): void {
     const output = update?.rawOutput;
     const id = output?.task_id;
     const toolCallId = update?.toolCallId;
@@ -145,7 +180,21 @@ export class BackgroundCommands {
         || typeof toolCallId !== "string" || !toolCallId) return;
     const task = this.tasks.get(id) ?? { status: statusOf(output.status), startedAt: performance.now() };
     if (task.toolCallId && task.toolCallId !== toolCallId) return;
-    if (this.set(id, { ...task, toolCallId, command: task.command ?? stringValue(output.command) })) this.changed();
+    const token = stopToken?.(toolCallId, task.status === "running");
+    if (this.set(id, { ...task, toolCallId, command: task.command ?? stringValue(output.command),
+      canStop: !!token, stopToken: token })) this.changed();
+  }
+
+  /** Release is the last chance to read the host's terminal result. */
+  releaseGrok(toolCallId: string, exitCode: number | null, stopToken: (id: string, running: boolean) => string | undefined): boolean {
+    const entry = [...this.tasks].find(([, task]) => task.toolCallId === toolCallId);
+    if (!entry) return false;
+    const [id, task] = entry;
+    const stopped = task.stopRequested === true && exitCode !== 0;
+    stopToken(toolCallId, false);
+    if (this.set(id, { ...task, canStop: false, stopToken: undefined,
+      ...(stopped ? { status: "stopped", exitCode: exitCode ?? undefined } : {}) })) this.changed();
+    return stopped;
   }
 
   acceptMuse(update: any, stopToken: (id: string, running: boolean) => string | undefined): void {
@@ -170,7 +219,7 @@ export class BackgroundCommands {
     })) this.changed();
   }
 
-  acceptGrokSnapshot(tasks: unknown): void {
+  acceptGrokSnapshot(tasks: unknown, stopToken?: (id: string, running: boolean) => string | undefined): void {
     if (!Array.isArray(tasks)) return;
     const now = performance.now();
     const wallTime = Date.now();
@@ -184,7 +233,8 @@ export class BackgroundCommands {
       const reportedStatus = statusOf(entry.status);
       if (previous && isTerminal(previous.status) && !isTerminal(reportedStatus)) continue;
       const exitCode = Number.isSafeInteger(entry.exit_code) ? entry.exit_code : previous?.exitCode;
-      const status = reportedStatus === "finished" && exitCode !== undefined && exitCode !== 0
+      const status = previous?.stopRequested && isTerminal(reportedStatus) && exitCode !== 0
+        ? "stopped" : reportedStatus === "finished" && exitCode !== undefined && exitCode !== 0
         ? "failed" : reportedStatus;
       if (previous && isTerminal(previous.status) && previous.status !== status
           && !(previous.status === "finished" && status === "failed" && exitCode !== undefined)) continue;
@@ -193,8 +243,10 @@ export class BackgroundCommands {
       const reportedStart = Number.isFinite(started) ? started : previous?.reportedStart;
       const startedAt = reportedStart !== undefined && reportedStart !== previous?.reportedStart
         ? now - Math.max(0, wallTime - started) : previous?.startedAt ?? now;
+      const token = previous?.toolCallId && stopToken?.(previous.toolCallId, status === "running");
       changed = this.set(id, {
         ...previous, startedAt, reportedStart, status,
+        canStop: !!token, stopToken: token || undefined,
         ...(Number.isFinite(ended)
           ? { endedAt: reportedStart === undefined ? now : startedAt + Math.max(0, ended - reportedStart) } : {}),
         command: stringValue(entry.command) ?? previous?.command,
@@ -203,7 +255,10 @@ export class BackgroundCommands {
       }) || changed;
     }
     for (const [id, task] of this.tasks) {
-      if (!seen.has(id) && task.status === "running") changed = this.set(id, { ...task, status: "unavailable" }) || changed;
+      if (!seen.has(id) && task.status === "running") {
+        if (task.toolCallId) stopToken?.(task.toolCallId, false);
+        changed = this.set(id, { ...task, status: "unavailable", canStop: false, stopToken: undefined }) || changed;
+      }
     }
     if (changed) this.changed();
   }
@@ -232,13 +287,13 @@ export class BackgroundCommands {
     if (task.toolCallId) this.changed();
   }
 
-  private set(id: string, next: Task): boolean {
+  private set(id: string, next: Task, expectsFollowUp = true): boolean {
     const previous = this.tasks.get(id);
     if (next.status === "running") next.endedAt = undefined;
     else next.endedAt ??= previous?.endedAt ?? performance.now();
     // A finished or failed command gets the agent's own reply. One stopped by
     // hand may get none, and a reply that never comes would hold a turn open.
-    if (next.toolCallId && endedOnItsOwn(next.status)
+    if (expectsFollowUp && next.toolCallId && endedOnItsOwn(next.status)
         && (!previous?.toolCallId || !endedOnItsOwn(previous.status))) this.awaitingReply.add(id);
     this.tasks.set(id, next);
     return !!next.toolCallId && (!previous || next.toolCallId !== previous.toolCallId || next.status !== previous.status

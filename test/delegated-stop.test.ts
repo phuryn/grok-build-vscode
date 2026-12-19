@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AcpClient } from "../src/acp";
 import { ClaudeBackend } from "../src/claude-backend";
+import { CodexBackend } from "../src/codex-backend";
 import { MuseBackend } from "../src/muse-backend";
 import { GrokSidebar } from "../src/sidebar";
-import { Session, beginTurn } from "../src/session";
+import { Session, beginTurn, sessionUiSnapshot } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { allowFromRemote, remoteRequiresBoundSession } from "../src/remote-policy";
@@ -12,6 +13,9 @@ import type { WebviewMsg } from "../src/protocol";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
 import background from "./fixtures/claude-background-subagent.json";
 import commands from "./fixtures/background-commands.json";
+import codexCommand from "./fixtures/codex-background-command.json";
+import codexNatural from "./fixtures/codex-background-natural.json";
+import { commandOutputFromLiveTerminal } from "../src/acp-dispatch";
 
 type Stop = Extract<WebviewMsg, { type: "stopDelegatedWork" }>;
 const windows: Harness["window"][] = [];
@@ -30,8 +34,9 @@ const view = (remote = false) => {
 const agent = { sessionUpdate: "tool_call", kind: "subagent", toolCallId: "agent", status: "in_progress", title: "Check output" };
 const workflow = { sessionUpdate: "workflow_updated", status: "running", run_id: "workflow", name: "check-output", controlsAvailable: false };
 
-function host(provider: "claude" | "muse", sessionId = "first") {
-  const backend = provider === "claude" ? new ClaudeBackend() : new MuseBackend();
+function host(provider: "claude" | "muse" | "codex" | "grok", sessionId = "first") {
+  const backend = provider === "claude" ? new ClaudeBackend() : provider === "muse" ? new MuseBackend()
+    : provider === "codex" ? new CodexBackend() : undefined;
   const client = new AcpClient({ backend, cliPath: "unused", cwd: process.cwd(), log: vi.fn() });
   client.sessionId = sessionId;
   const session = new Session();
@@ -67,6 +72,136 @@ function clickStop(h: Harness): Stop {
 }
 
 describe("card Stop", () => {
+  it("stops the measured Codex shell task from its bound phone and retains the stopped result", async () => {
+    const { client, sidebar, update, reply, traces, h, session } = host("codex");
+    const [start, backgrounded, spawn, stopped, final] = codexCommand;
+    dispatch(h.window, { type: "agentStart" });
+    [start, backgrounded, spawn].forEach(frame => update(frame));
+    dispatch(h.window, { type: "agentEnd" });
+    const snapshot = client.backgroundCommandSnapshot();
+    expect(snapshot.commands).toMatchObject([{ toolCallId: spawn.toolCallId, status: "running", stopToken: expect.any(String) }]);
+    expect(h.doc.querySelector(".background-command-state > span")?.textContent).toBe("Running in background · live below");
+    expect(h.doc.getElementById("send-btn")?.classList.contains("stop")).toBe(false);
+    const reopened = view(true);
+    dispatch(reopened.window, { type: "historyReplay", active: true });
+    dispatch(reopened.window, { type: "toolCall", call: start });
+    dispatch(reopened.window, { type: "historyReplay", active: false });
+    for (const msg of sessionUiSnapshot(session, "agent")) dispatch(reopened.window, msg);
+    reopened.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!.click();
+    const msg = clickStop(reopened);
+    const foreign = host("codex", "other");
+    [start, backgrounded, spawn].forEach(frame => foreign.update(frame));
+    await foreign.sidebar.onMessage(msg, "remote", "phone");
+    expect(foreign.traces).toHaveLength(0);
+    const request = sidebar.onMessage(msg, "remote", "phone");
+    expect(traces[0]).toMatchObject({ method: "_session/async_task/stop", params: { sessionId: "first", asyncTaskId: spawn.asyncTaskId } });
+    update(stopped);
+    reply(traces[0].id, { stopped: true });
+    await request;
+    const finalTool = vi.fn(); client.on("toolCallUpdate", finalTool);
+    update(final);
+    expect(client.backgroundCommandSnapshot().commands).toMatchObject([{ status: "stopped", exitCode: -1, stopToken: undefined }]);
+    expect(h.doc.querySelector(".background-command-state > span")?.textContent).toBe("Stopped · exit -1");
+    expect(h.doc.querySelector(".tool-failed, .cmd-out.failed")).toBeNull();
+    expect(h.doc.querySelector(".cmd-out pre")?.textContent).toContain("PROBE_TICK_3");
+    expect(h.doc.querySelector(".workflow-pin-summary")).toBeNull();
+    const settled = view(true);
+    dispatch(settled.window, { type: "historyReplay", active: true });
+    dispatch(settled.window, { type: "toolCall", call: start });
+    dispatch(settled.window, { type: "toolCallUpdate", call: backgrounded });
+    dispatch(settled.window, { type: "toolCallUpdate", call: finalTool.mock.lastCall![0] });
+    dispatch(settled.window, { type: "historyReplay", active: false });
+    for (const msg of sessionUiSnapshot(session, "agent")) dispatch(settled.window, msg);
+    expect(settled.doc.querySelector(".background-command-state > span")?.textContent).toBe("Stopped · exit -1");
+    expect(settled.doc.querySelector(".cmd-out pre")?.textContent).toContain("PROBE_TICK_3");
+    expect(settled.doc.querySelector(".tool-failed, .cmd-out.failed")).toBeNull();
+    await sidebar.onMessage(msg, "remote", "phone");
+    expect(traces).toHaveLength(1);
+  });
+
+  it.each([{ code: 0, state: "completed" }, { code: 3, state: "failed" },
+    { code: -1, state: "stopped" }, { code: 0, state: "stopped" }])(
+    "settles a natural Codex exit $code after $state without starting a follow-up turn", ({ code, state }) => {
+      const { client, update, h } = host("codex");
+      const [start, final] = codexNatural;
+      const [, backgrounded, spawn, stopped] = codexCommand;
+      const id = start.toolCallId;
+      update(start);
+      update({ ...backgrounded, toolCallId: id });
+      update({ ...spawn, name: start.title, toolCallId: id, asyncTaskId: id });
+      update({ ...stopped, toolCallId: id, asyncTaskId: id, state });
+      update({ ...final, status: code === 0 ? "completed" : "failed", rawOutput: { ...final.rawOutput, exit_code: code },
+        _meta: { terminal_exit: { ...final._meta.terminal_exit, exit_code: code } } });
+      expect(client.backgroundCommandSnapshot().commands).toMatchObject([{ status: code === 0 ? "finished" : "failed", exitCode: code }]);
+      expect(h.doc.querySelector(".background-command-state > span")?.textContent).toBe(`${code === 0 ? "Finished" : "Failed"} · exit ${code}`);
+      expect(h.doc.querySelector(".cmd-out pre")?.textContent).toContain("PROBE_TICK_12");
+      expect(!!h.doc.querySelector(".cmd-out.failed")).toBe(code !== 0);
+      expect(h.doc.querySelector(".workflow-pin-summary")).toBeNull();
+      const followUp = vi.fn(); client.on("backgroundFollowUpStarted", followUp);
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } });
+      expect(followUp).not.toHaveBeenCalled();
+    });
+
+  it("ignores non-shell tasks, child sessions and replayed Codex spawns", () => {
+    const { client, update } = host("codex");
+    const spawn = codexCommand[2];
+    update({ ...spawn, taskType: "workflow" });
+    update({ ...spawn, asyncTaskId: "different" });
+    update(spawn, "child");
+    update({ ...spawn, _meta: { isReplay: true } });
+    expect(client.backgroundCommandSnapshot().commands).toEqual([]);
+  });
+
+  it("Grok Stop kills only the unambiguous running terminal in its own session", async () => {
+    const own = host("grok");
+    const { client, sidebar, h } = own;
+    const other = host("grok", "other");
+    const kill = vi.fn(), otherKill = vi.fn();
+    let serial = 0;
+    const exited = new Set<string>();
+    const terminal = (kill: ReturnType<typeof vi.fn>) => ({ create: () => ({ terminalId: `t-${++serial}` }),
+      output: (id: string) => ({ output: "tick", truncated: false, exitStatus: kill.mock.calls.some(([target]) => target === id) ? { exitCode: 1 } : null }),
+      isRunning: (id: string) => !exited.has(id) && !kill.mock.calls.some(([target]) => target === id),
+      waitForExit: async () => ({ exitCode: 0 }), kill, release: vi.fn() });
+    client.terminal = terminal(kill); other.client.terminal = terminal(otherKill);
+    const launch = async (target: ReturnType<typeof host>, id: string, command: string, ambiguous = false) => {
+      const start = { sessionUpdate: "tool_call", toolCallId: id, kind: "execute", status: "in_progress", rawInput: { command } };
+      target.update(start, target.client.sessionId);
+      if (ambiguous) target.update({ ...start, toolCallId: `${id}-duplicate` }, target.client.sessionId);
+      await (target.client as any).handleServerRequest({ id: 8, method: "terminal/create", params: { sessionId: target.client.sessionId, command } });
+      target.update({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed", rawOutput: { type: "BackgroundTaskStarted", task_id: `task-${id}`, status: "running", command } }, target.client.sessionId);
+    };
+    await launch(own, "one", "node one.cjs");
+    await launch(own, "two", "node two.cjs");
+    await launch(own, "ambiguous", "node same.cjs", true);
+    await launch(other, "one", "node one.cjs");
+    const snapshots = client.backgroundCommandSnapshot().commands;
+    expect(snapshots.find(cmd => cmd.toolCallId === "ambiguous")?.stopToken).toBeUndefined();
+    const first = snapshots.find(cmd => cmd.toolCallId === "one")!;
+    expect(first.stopToken).toEqual(expect.any(String));
+    expect(snapshots.find(cmd => cmd.toolCallId === "two")?.stopToken).toEqual(expect.any(String));
+    const msg = stop("backgroundCommand", "one", first.stopToken);
+    await other.sidebar.onMessage(msg, "remote", "phone");
+    expect(otherKill).not.toHaveBeenCalled();
+    await sidebar.onMessage(msg, "remote", "phone");
+    await sidebar.onMessage(msg, "remote", "phone");
+    expect(kill.mock.calls).toEqual([["t-1"]]);
+    client.on("commandDone", info => dispatch(h.window, { type: "commandOutput", ...commandOutputFromLiveTerminal(info) }));
+    await (client as any).handleServerRequest({ id: 9, method: "terminal/release", params: { terminalId: "t-1" } });
+    (client as any).onLine(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: {
+      sessionId: "first", update: { sessionUpdate: "background_tasks", tasks: [
+        { task_id: "task-one", status: "failed", exit_code: 1 },
+        { task_id: "task-two", status: "running" },
+        { task_id: "task-ambiguous", status: "running" },
+      ] },
+    } }));
+    expect(client.backgroundCommandSnapshot().commands.find(cmd => cmd.toolCallId === "one")).toMatchObject({ status: "stopped", exitCode: 1, stopToken: undefined });
+    expect(h.doc.querySelector(".tool-failed, .cmd-out.failed")).toBeNull();
+    expect(client.backgroundCommandSnapshot().commands.find(cmd => cmd.toolCallId === "two")?.status).toBe("running");
+    exited.add("t-2");
+    await sidebar.onMessage(stop("backgroundCommand", "two", snapshots.find(cmd => cmd.toolCallId === "two")!.stopToken), "remote", "phone");
+    expect(kill.mock.calls).toEqual([["t-1"]]);
+  });
   it("accepts only scoped card stops and uses the workflow control tier", () => {
     const msg = stop("workflow", "card");
     expect(parseWebviewMsg(msg)).toEqual(msg);

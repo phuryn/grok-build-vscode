@@ -800,14 +800,20 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   validation in both host ingress parsers.
 - `test/background-commands.test.ts` covers Grok snapshot reconciliation,
   elapsed time across different clocks, one renderer timer, session switching,
-  remote project scope, and the ordinary command rail for Codex, Antigravity and
-  DeepSeek.
+  remote project scope, and the ordinary command rail for Antigravity and
+  DeepSeek. Codex's captured shell spawn and result are also checked during cold replay.
 - `test/workflow-replay.dom.test.ts` runs recorded-shape Claude, Grok and Muse frames
   through the host and shared renderer. It checks a linked view opened mid-run,
   duplicate completion signals, and a live reply after the command row with no
   user bubble or active prompt. The Muse case checks a fresh working row, reply timestamp and linked view. `test/muse-session.test.ts` checks native turn boundaries, cancellation of a wake-up turn and Stop of an individually identified shell task.
 - `test/delegated-stop.test.ts` exercises native shell-task Stop, failure and
   cancellation alongside the existing workflow and subagent controls.
+  Codex's captured `async_task_spawned` and stopped/failed exec pair drive the
+  host, phone strip, scoped request, warm snapshot and final OUT. Natural exits
+  retain their code. Grok Stop uses the existing terminal attribution and
+  rejects another conversation's token and ambiguous command matches.
+  `test/terminal-manager.test.ts` checks that the owner-scoped liveness check
+  excludes a process that has exited while its final output is draining.
   `test/acp-integration.test.ts` checks loss of the owning process using the
   existing fake. `test/session-pool.test.ts` covers idle reaper protection.
 - `test/transcript-readability.screens.mjs` captures the running, finished and

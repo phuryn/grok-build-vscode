@@ -266,6 +266,7 @@ export interface TerminalHandler {
   create(params: { command: string; env?: Array<{ name: string; value: string }>; cwd?: string; outputByteLimit?: number }): { terminalId: string };
   output(terminalId: string): { output: string; exitStatus: { exitCode: number } | null; truncated: boolean };
   liveOutput?(terminalId: string): string | undefined;
+  isRunning?(terminalId: string): boolean;
   waitForExit(terminalId: string): Promise<{ exitCode: number }>;
   kill(terminalId: string): void;
   release(terminalId: string): void;
@@ -341,8 +342,9 @@ export const GROK_IMAGE_READ_MIN_VERSION: [number, number, number] = [1, 0, 4];
  * Unknown, unparseable, unverified, or cached grok versions keep the pre-1.0
  * handshake. A missed version probe must not silently drop client fs: on
  * 0.2.117 that can blank plan review (`planContent: null`) and may also stop
- * write delegation. Codex retains delegated fs and opts into subagent sessions;
- * Claude opts into background task updates; Muse keeps the default handshake.
+ * write delegation. Codex retains delegated fs and opts into subagent sessions
+ * and shell async tasks. Claude opts into background task updates. Muse keeps
+ * the default handshake.
  */
 export function acpClientCapabilities(
   provider: AcpProvider,
@@ -350,9 +352,9 @@ export function acpClientCapabilities(
   versionVerified = false,
 ): AcpClientCapabilities {
   // codex-acp's bundled ACP schema strips `subagents` before its native gate.
-  // AIR metadata survives that parser. Codex's separate asyncTasks opt-in stays off.
+  // AIR metadata survives that parser. asyncTasks announces detached shell calls.
   if (provider === "codex") return { ...ACP_DELEGATED_FS_CAPABILITIES, subagents: {},
-    _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions"] } } } };
+    _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } };
   if (provider === "claude") return { ...ACP_DELEGATED_FS_CAPABILITIES,
     _meta: { "subagent-transcript": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } };
   if (provider === "agy" || provider === "deepseek") return ACP_SERVER_EXECUTED_CAPABILITIES;
@@ -2018,6 +2020,12 @@ export class AcpClient extends EventEmitter {
     const liveBackground = !normalized.childSessionId && this.ownsBackgroundUpdate(sessionId)
       && !meta?.isReplay && !u?._meta?.isReplay;
     if (liveBackground) {
+      if (this.provider === "codex" && this.backgroundCommands.acceptCodex(u, (id, running) =>
+        this.delegatedStopToken("backgroundCommand", id, running, !running))) {
+        // A stopped exec still produces its final output, with failed/-1 on
+        // the adapter rail. Publish the user's cancellation on the tool rail.
+        normalized.update = { ...normalized.update, status: "cancelled" };
+      }
       if (this.provider === "claude") {
         this.backgroundCommands.acceptClaude(u, (id, running) =>
           this.delegatedStopToken("backgroundCommand", id, running, !running));
@@ -2118,7 +2126,7 @@ export class AcpClient extends EventEmitter {
         && this.liveCommandOutput.accept(this.provider, u)) return;
     this.routeUpdate(u, meta, foreign ? sessionId : normalized.childSessionId);
     if (liveBackground && this.provider === "grok" && u?.sessionUpdate === "tool_call_update") {
-      this.backgroundCommands.acceptGrokReceipt(u);
+      this.backgroundCommands.acceptGrokReceipt(u, (id, running) => this.grokBackgroundStopToken(id, running));
     }
     if (liveBackground && this.provider === "claude" && u?.sessionUpdate === "usage_update"
         && u._meta?.["_claude/origin"]?.kind === "task-notification" && this.backgroundCommands.endFollowUp()) {
@@ -2136,15 +2144,37 @@ export class AcpClient extends EventEmitter {
     if (!target || target.token !== stopToken || target.submitted) return;
     const taskId = kind === "backgroundCommand" ? this.backgroundCommands.taskToStop(id) : id;
     if (!taskId) return;
+    if (this.provider === "grok" && kind === "backgroundCommand") {
+      const terminalId = this.runningGrokTerminal(id);
+      if (!terminalId) return;
+      target.submitted = true;
+      this.backgroundCommands.requestedStop(taskId, true);
+      this.terminal!.kill(terminalId);
+      return;
+    }
     const call = this.backend.stopDelegatedWork?.(this.sessionId, kind, taskId);
     if (!call) return;
     target.submitted = true;
+    const codexShell = this.provider === "codex" && kind === "backgroundCommand";
+    if (codexShell) this.backgroundCommands.requestedStop(taskId, true);
     try {
-      await this.request(call.method, call.params);
+      const result = await this.request(call.method, call.params);
+      if (codexShell && result?.stopped === false) this.backgroundCommands.requestedStop(taskId, false);
     } catch {
+      if (codexShell) this.backgroundCommands.requestedStop(taskId, false);
       target.submitted = false;
       this.opts.log("[acp] Delegated work stop request failed.");
     }
+  }
+
+  private runningGrokTerminal(id: string): string | undefined {
+    const terminalId = this.liveCommandOutput.grokTerminalForCall(id);
+    if (terminalId && this.terminalCommands.has(terminalId) && this.terminal?.isRunning?.(terminalId)) return terminalId;
+  }
+
+  private grokBackgroundStopToken(id: string, running: boolean): string | undefined {
+    const available = running && this.runningGrokTerminal(id) !== undefined;
+    return this.delegatedStopToken("backgroundCommand", id, available, !available);
   }
 
   private tagDelegatedStop(kind: DelegatedWorkKind, id: unknown, update: any, ended: boolean): void {
@@ -2165,7 +2195,7 @@ export class AcpClient extends EventEmitter {
   }
 
   private ownsBackgroundUpdate(sessionId: unknown): boolean {
-    return (this.provider === "claude" || this.provider === "grok" || this.provider === "muse")
+    return (this.provider === "claude" || this.provider === "grok" || this.provider === "muse" || this.provider === "codex")
       && !!this.sessionId && sessionId === this.sessionId
       && !this.loadingSessionId && !this.openingSession && !this.processExited;
   }
@@ -2411,12 +2441,15 @@ export class AcpClient extends EventEmitter {
           this.terminalCommands.delete(params.terminalId);
           try {
             const snap = this.terminal.output(params.terminalId);
+            const stopped = toolCallId && this.backgroundCommands.releaseGrok(toolCallId, snap.exitStatus?.exitCode ?? null,
+              (id, running) => this.grokBackgroundStopToken(id, running));
             this.emit("commandDone", {
               command: cmd,
               ...(toolCallId ? { toolCallId } : {}),
               output: snap.output,
               exitCode: snap.exitStatus ? snap.exitStatus.exitCode : null,
               truncated: snap.truncated,
+              ...(stopped ? { cancelled: true } : {}),
             });
           } catch { /* terminal already gone — nothing to report */ }
         }
@@ -2480,7 +2513,8 @@ export class AcpClient extends EventEmitter {
         const upd = params?.update as { sessionUpdate?: unknown; reasoning_effort?: unknown; model_id?: unknown } | undefined;
         if (this.provider === "grok" && this.ownsBackgroundUpdate(params?.sessionId ?? this.sessionId)
             && !params?._meta?.isReplay && !params?.update?._meta?.isReplay) {
-          if (upd?.sessionUpdate === "background_tasks") this.backgroundCommands.acceptGrokSnapshot(params.update.tasks);
+          if (upd?.sessionUpdate === "background_tasks") this.backgroundCommands.acceptGrokSnapshot(params.update.tasks,
+            (id, running) => this.grokBackgroundStopToken(id, running));
           if (upd?.sessionUpdate === "turn_completed" && typeof params.update.prompt_id === "string") {
             const taskId = /^task-completed-(.+)$/.exec(params.update.prompt_id)?.[1];
             if (taskId && this.backgroundCommands.endFollowUp(taskId)) {

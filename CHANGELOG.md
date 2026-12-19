@@ -10,6 +10,7 @@
 
 - **Command steps name the command.** Where an agent gives no description, the step shows the command itself, shortened to fit, with the full command one tap away.
 - **Muse background commands and follow-up replies stay visible.** Running background commands appear in the strip above the composer, with Stop where supported. A reply Muse starts on its own shows a working indicator as it streams and a timestamp when it finishes.
+- **Stop background commands on Codex and Grok.** Codex now lists detached commands above the composer, and Grok offers Stop for commands with an identified running terminal. Stopped commands retain their output and show their outcome on the desk and linked devices.
 
 ## 4.17.45 — 2026-12-18
 

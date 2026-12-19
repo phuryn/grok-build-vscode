@@ -45,16 +45,16 @@ afterAll(() => {
   if (out) rmSync(out, { recursive: true, force: true });
 });
 
-function launch(args: string[]) {
+function launch(args: string[], timeoutMs = 30_000) {
   // This launches the bundled Electron runtime, including native process
   // startup and adapter imports. Under the six-worker gate, different launches
   // in this file have failed with the old 10 s subprocess budget. Use the same 30 s
   // ceiling as the suite's other real-process tests and report slow launches.
   const started = Date.now();
-  const result = spawnSync(spec.command, args, { cwd: root, env: spec.env, encoding: "utf8", timeout: 30_000 });
+  const result = spawnSync(spec.command, args, { cwd: root, env: spec.env, encoding: "utf8", timeout: timeoutMs });
   const elapsed = Date.now() - started;
   const error = result.error as NodeJS.ErrnoException | undefined;
-  if (elapsed >= 10_000) console.info(`Claude preload fixture launch took ${elapsed} ms`);
+  if (elapsed >= 10_000 || timeoutMs > 30_000) console.info(`Claude preload fixture launch took ${elapsed} ms`);
   expect(result.error, `Claude preload subprocess after ${elapsed} ms (${error?.code ?? "no error code"})`).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   return result;
@@ -134,8 +134,12 @@ it("starts the installed adapter when the optional preload file is missing", () 
   try {
     // The version entry point does not start the provider CLI or a conversation.
     const manifest = require("@agentclientprotocol/claude-agent-acp/package.json");
-    expect(launch([...spec.args, "--version"]).stdout.trim()).toBe(manifest.version);
+    // This case imports the installed adapter's full entry and SDK. The
+    // six-worker gate hit ETIMEDOUT after 32.021 s on 2026-12-19, while the
+    // whole file passed alone in 22 s. Give this heavier launch headroom,
+    // retaining the exit and version assertions and the other probes' budget.
+    expect(launch([...spec.args, "--version"], 60_000).stdout.trim()).toBe(manifest.version);
   } finally {
     renameSync(saved, preload);
   }
-});
+}, 65_000);

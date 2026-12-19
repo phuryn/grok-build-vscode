@@ -15433,7 +15433,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       this.emit(session, { type: "subagentUpdate", update: u });
     });
-    client.on("commandDone", (info: { command: string; output: string; exitCode: number | null; truncated: boolean; toolCallId?: string }) => {
+    client.on("commandDone", (info: { command: string; output: string; exitCode: number | null; truncated: boolean; toolCallId?: string; cancelled?: boolean }) => {
       if (gen !== session.gen) return;
       // Defensive display cap on top of the terminal's own byte limit — a huge
       // buffer must not stall postMessage/DOM (#41). Grok saw the same capped

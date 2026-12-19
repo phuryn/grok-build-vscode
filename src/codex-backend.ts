@@ -12,6 +12,7 @@ import type {
   BackendSpawnOptions,
   BackendSpawnSpec,
   BackendUpdate,
+  DelegatedWorkKind,
 } from "./acp-backend";
 import { normalizeAdapterPromptResult } from "./acp-dispatch";
 import { compactCeiling } from "./auto-compact";
@@ -380,6 +381,10 @@ export class CodexBackend implements AcpBackend {
   fork = acpForkRequest;
   normalizeUpdate(update: any, meta: any): BackendUpdate { return normalizeCodexUpdate(update, meta); }
   normalizePermissionParams(params: any): any { return normalizeCodexPermissionParams(params); }
+
+  stopDelegatedWork(sessionId: string, kind: DelegatedWorkKind, id: string) {
+    if (kind === "backgroundCommand") return { method: "_session/async_task/stop", params: { sessionId, asyncTaskId: id } };
+  }
 
   setModel(sessionId: string, modelId: string): { method: string; params: any } {
     return { method: "session/set_config_option", params: { sessionId, configId: "model", value: modelId } };

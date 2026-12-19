@@ -533,6 +533,7 @@ export class TerminalManager {
     create(params: TerminalCreateParams): { terminalId: string };
     output(terminalId: string): TerminalOutputResult;
     liveOutput(terminalId: string): string | undefined;
+    isRunning(terminalId: string): boolean;
     waitForExit(terminalId: string): Promise<{ exitCode: number }>;
     kill(terminalId: string): void;
     release(terminalId: string): void;
@@ -543,6 +544,12 @@ export class TerminalManager {
       liveOutput: (id) => {
         const entry = this.terminals.get(id);
         return entry?.owner === owner ? entry.liveTail : undefined;
+      },
+      isRunning: (id) => {
+        const entry = this.terminals.get(id);
+        return !!entry && entry.owner === owner && entry.proc.pid !== undefined
+          && entry.exitCode === null && entry.pendingExitCode === undefined
+          && entry.proc.exitCode === null && entry.proc.signalCode === null;
       },
       waitForExit: (id) => this.waitForExit(id),
       kill: (id) => this.kill(id),
@@ -700,8 +707,9 @@ export class TerminalManager {
         pid != null ? buildKillPlan(pid, platform) : { kind: "signal", signal: "SIGTERM" };
       // Windows has no cheap way to ask whether a pid's tree still exists, and
       // `taskkill /T` on a recycled pid would kill somebody else's tree. The
-      // exit code is the best answer available there.
-      if (plan.kind === "taskkill" && t.exitCode != null) return;
+      // wrapper exit event is the best answer available there, even while the
+      // final output is still draining.
+      if (plan.kind === "taskkill" && (t.exitCode != null || t.pendingExitCode != null)) return;
       if (plan.kind === "taskkill") {
         const exec = this.deps.execFileImpl ?? execFile;
         exec(plan.file, plan.args, (err) => {
@@ -709,9 +717,9 @@ export class TerminalManager {
           // tree still alive — fire-and-forget left the agent's wait_for_exit
           // pending forever. Fall back to a direct signal so the exit listeners
           // always eventually fire. (An already-gone tree errors too, but then
-          // exitCode is set and the signal is skipped; a signal racing a
+          // the wrapper's exit code is recorded and the signal is skipped; a signal racing a
           // just-died wrapper is a harmless no-op.)
-          if (err && t.exitCode == null) {
+          if (err && t.exitCode == null && t.pendingExitCode == null) {
             try {
               t.proc.kill("SIGTERM");
             } catch {
@@ -738,7 +746,7 @@ export class TerminalManager {
         // `nohup job &`, `disown` — which outlives the wrapper and is neither
         // tracked nor killed. That is what detaching MEANS, and it is a leak we
         // can see rather than a signal we cannot aim.
-        if (t.exitCode != null) return;
+        if (t.exitCode != null || t.pendingExitCode != null) return;
         const killImpl = this.deps.killImpl ?? ((p: number, sig: NodeJS.Signals | 0) => process.kill(p, sig));
         try {
           killImpl(-plan.pid, plan.signal);

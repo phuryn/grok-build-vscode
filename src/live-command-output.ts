@@ -129,6 +129,11 @@ export class LiveCommandOutput {
     }
   }
 
+  grokTerminalForCall(toolCallId: string): string | undefined {
+    const call = this.calls.get(toolCallId);
+    return call?.grokTerminal && !call.complete ? call.terminalId : undefined;
+  }
+
   endTurn(provider: AcpProvider): void {
     // An unanswered Grok permission or an abandoned pending call cannot own a
     // terminal created on the next turn. Already delegated work can outlive it.

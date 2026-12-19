@@ -17070,7 +17070,12 @@ ${fullText}`
     body.className = "cmd-out-body";
     const output = typeof msg.output === "string" ? msg.output : "";
     const hasOutput = output.trim() !== "";
-    if (msg.exitCode != null && msg.exitCode !== 0) {
+    if (commandOutputWasCancelled(msg)) {
+      const mark = document.createElement("div");
+      mark.className = "cmd-out-marker muted";
+      mark.textContent = msg.exitCode == null ? "[Cancelled] no exit code" : l10n("exit {0}", msg.exitCode);
+      body.appendChild(mark);
+    } else if (msg.exitCode != null && msg.exitCode !== 0) {
       outRow.classList.add("failed");
       details.querySelector(".tool-error-label")?.remove();
       body.appendChild(toolErrorLabel());
@@ -17080,15 +17085,6 @@ ${fullText}`
       body.appendChild(mark);
       const row = details.closest(".tool-item, .tool-flat");
       if (row) flagToolFailure(row);
-    } else if (commandOutputWasCancelled(msg)) {
-      // Live kill. This host always states `cancelled` (true/false). Absence is
-      // an older host, which never hydrated replay commandOutput, so null exit
-      // was a kill. Do not infer from state.replaying: historyReplay also
-      // wraps buffer rebuilds.
-      const mark = document.createElement("div");
-      mark.className = "cmd-out-marker muted";
-      mark.textContent = "[Cancelled] no exit code";
-      body.appendChild(mark);
     } else if (msg.exitCode === 0 && !hasOutput) {
       // exit 0 with nothing on stdout: a bare "(no output)" pre read as broken.
       // A muted "done" marker (process success, not a claim about the task) is
@@ -17154,9 +17150,17 @@ ${fullText}`
     if (readLinkRef(rowCall) && readLinkMode() === "file") return true;
     attachCommandOutput(
       entry.details,
-      isReadTool(rowCall) ? { ...res, agentSawCut: false, openFileRef: readOpenFileRef(rowCall) } : { ...res, launchReceipt },
+      isReadTool(rowCall) ? { ...res, agentSawCut: false, openFileRef: readOpenFileRef(rowCall) }
+        : { ...res, launchReceipt, cancelled: res.cancelled || stoppedBackgroundCommand(call) },
     );
     return true;
+  }
+
+  function stoppedBackgroundCommand(call) {
+    if (call?.status !== "cancelled") return false;
+    const row = state.toolItemsByToolCallId.get(call.toolCallId);
+    return backgroundCommands.get(call.toolCallId)?.status === "stopped"
+      || row?._call?._meta?.jetbrains?.air?.asyncTasks?.backgrounded === true;
   }
 
   // Render one edit region as a colored inline diff on the shared code-block
@@ -27490,7 +27494,8 @@ ${fullText}`
         // reads as an [Error] exit N in its OUT box, matching grok-build's
         // terminal-fed rows. No-op (returns false) for grok-build, whose row
         // already has OUT.
-        if (String(msg.call?.status).toLowerCase() === "completed" && maybeAttachToolResultOutput(msg.call)) {
+        if ((String(msg.call?.status).toLowerCase() === "completed" || stoppedBackgroundCommand(msg.call))
+            && maybeAttachToolResultOutput(msg.call)) {
           break;
         }
         // A failed tool (e.g. `image_to_video failed: image reference not readable`)

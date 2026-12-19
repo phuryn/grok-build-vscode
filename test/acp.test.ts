@@ -999,11 +999,11 @@ describe("acpClientCapabilities", () => {
     });
   });
 
-  it("adds native subagents only for Codex, retaining delegated fs", () => {
+  it("adds native subagents and shell async tasks for Codex, retaining delegated fs", () => {
     expect(acpClientCapabilities("codex")).toEqual({ ...ACP_DELEGATED_FS_CAPABILITIES, subagents: {},
-      _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions"] } } } });
+      _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } });
     expect(acpClientCapabilities("codex", "1.0.4", true)).toEqual({ ...ACP_DELEGATED_FS_CAPABILITIES, subagents: {},
-      _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions"] } } } });
+      _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } });
     expect(acpClientCapabilities("claude")).toEqual({ ...ACP_DELEGATED_FS_CAPABILITIES,
       _meta: { "subagent-transcript": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } });
     for (const provider of ["grok", "muse"] as const) {

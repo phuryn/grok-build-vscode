@@ -1006,6 +1006,7 @@ export function commandOutputFromLiveTerminal(info: {
   exitCode: number | null;
   truncated: boolean;
   toolCallId?: string;
+  cancelled?: boolean;
 }): CommandOutputPayload {
   const capped = capCommandOutput(info.output, info.truncated);
   return {
@@ -1013,7 +1014,7 @@ export function commandOutputFromLiveTerminal(info: {
     output: capped.output,
     exitCode: info.exitCode,
     truncated: capped.truncated,
-    cancelled: info.exitCode == null,
+    cancelled: info.cancelled === true || info.exitCode == null,
     agentSawCut: true,
     ...(info.toolCallId ? { terminalToolCallId: info.toolCallId } : {}),
   };

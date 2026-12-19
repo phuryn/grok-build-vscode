@@ -53,7 +53,7 @@ more than it gains. The choice per provider is in `acpClientCapabilities`
 | Provider | Opt-in sent | Why |
 |---|---|---|
 | Grok | none needed | Grok reports subagents and workflows on its own `_x.ai/session_notification` rail, and replays them on `_x.ai/session/update`. |
-| Codex | `subagents: {}` plus the AIR metadata capability `nativeSubagentSessions` (`_meta.jetbrains.air`) | Without it Codex sends only "Start subagent", `wait` and "Complete subagent" rows and never the child's output. With it the child's output streams live and comes back on reopen. The adapter's `initialize` parser drops the plain `subagents` field, so the AIR capability is what actually turns it on. |
+| Codex | `subagents: {}` plus the AIR metadata capabilities `nativeSubagentSessions` and `asyncTasks` (`_meta.jetbrains.air`) | The native subagent capability streams child activity live and on reopen. The adapter's `initialize` parser drops the plain `subagents` field. `asyncTasks` identifies detached shell commands and supplies their Stop handles. |
 | Claude Code | `_meta["subagent-transcript"]` and the AIR capability `asyncTasks` | Claude sends child activity with the launching tool call ID. The host keeps the `Agent` tool card and uses AIR task events for workflow progress. |
 | Muse Code | none | The bundled adapter reads Muse's own workflow and subagent items, and subscribes to each subagent's session for its activity (see below). |
 
@@ -299,7 +299,7 @@ conversation stopped showing its history.
   and priority in the summary. Opening shows a row for each in start order.
   The workflow row opens its own steps, agents and supported controls. A
   command's name takes the person to the step in the conversation. Stop for
-  background commands and eligible subagents lives in the strip when the host supplies a token.
+  background commands and eligible subagents lives in the strip when the host supplies a token. Codex and Claude Code use native AIR shell tasks, Muse uses its native shell tasks, and Grok can stop commands whose host terminals are confidently attributed.
 - **One transcript trace.** While a workflow runs, the transcript shows the
   workflow icon and “Workflow *name* started · live below”. The line does
   not open. When a workflow finishes, its strip entry disappears and the

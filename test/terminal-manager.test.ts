@@ -804,6 +804,20 @@ describe("anyRunning — the honest answer to 'is this machine still doing somet
 });
 
 describe("commands belong to whoever started them", () => {
+  it("only offers a running terminal to its owner and excludes the exit-to-drain interval", () => {
+    const m = new TerminalManager();
+    const owner = {}, other = {};
+    const entries = (m as any).terminals;
+    const entry = { owner, proc: { pid: 123, exitCode: null, signalCode: null }, exitCode: null, pendingExitCode: undefined as number | undefined };
+    entries.set("t-fixture", entry);
+    const own = m.ownedBy(owner);
+    expect(own.isRunning("t-fixture")).toBe(true);
+    expect(m.ownedBy(other).isRunning("t-fixture")).toBe(false);
+    expect(own.isRunning("unknown")).toBe(false);
+    // The wrapper has exited, but the final output still waits for pipe drain.
+    entry.pendingExitCode = 0;
+    expect(own.isRunning("t-fixture")).toBe(false);
+  });
   /**
    * A terminal is a child of the extension, not of the agent, so it outlives the
    * ACP client that asked for it — and once that client is gone nothing can

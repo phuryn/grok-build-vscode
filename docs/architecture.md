@@ -673,7 +673,10 @@ quotes Claude Code's receipt line, so a task whose call's structured result
 a command asked to run in the background, or moved there at its timeout, names
 its task. The adapter's progress beats for a long call (status `in_progress`,
 elapsed seconds only) are not that result. Grok links its terminal
-launch receipt to the task ID in its full `background_tasks` snapshots. The task
+launch receipt to the task ID in its full `background_tasks` snapshots. Codex
+advertises AIR `asyncTasks` alongside `nativeSubagentSessions`. Parent shell
+spawns identify their command by matching `asyncTaskId` and `toolCallId`.
+The original exec completion provides the exit code and final output. The task
 outcome is independent of the tool call's launch result. If the process exits
 or Grok stops reporting a running task in the snapshot, its live row shows
 **Status unavailable**. The idle reaper skips sessions with a running command.
@@ -682,13 +685,23 @@ or Grok stops reporting a running task in the snapshot, its live row shows
 when tasks change and from `sessionUiSnapshot` on attach or reconnect. It carries
 elapsed time, which the renderer advances on a monotonic clock in the composer
 strip while a command runs. Cold history loads build tool rows from the provider
-transcript. Only the current snapshot contributes commands to the strip. A running
+transcript. Codex replays a stopped exec as failed with exit -1 and omits the
+AIR task lifecycle. The active host's buffer and task snapshot preserve the
+stopped outcome on warm reopen and reconnect. Only the current snapshot
+contributes commands to the strip. A running
 command's transcript row says “Running in background · live below”. Its finished,
 failed or stopped row shows the outcome, reported exit code and fixed duration.
 Selecting a command name in the open strip reveals its transcript step, loading
 older history or reconstructing the launch row from the snapshot if necessary.
-For Claude Code, an opaque Stop token joins the strip's control to the existing
-session-bound `stopDelegatedWork` path to the native async task ID.
+An opaque Stop token joins the strip's control to the existing session-bound
+`stopDelegatedWork` path. Claude Code and Codex use the native async task ID.
+Muse uses its native shell task ID. Grok uses the terminal association in
+`LiveCommandOutput`, checking terminal ownership and process liveness before
+killing it, including the interval while final output drains after exit.
+Unattributed Grok tasks have no Stop token. Codex's failed exec with exit -1
+following a requested Stop is shown as stopped, retaining its output and exit
+code. Grok confirms a requested termination on terminal release or its task
+snapshot. A stopped command's OUT preserves its exit code without a failure marker.
 
 The first output of an idle task follow-up starts a chat turn, after a command
 finished or failed; a command stopped by hand expects no reply. Grok closes it

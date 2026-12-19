@@ -519,7 +519,12 @@ Claude's native-subagent opt-in loses the Agent call on replay, so the client
 keeps that opt-in disabled and normalizes the hand-back. Muse workflow snapshots use
 provider metadata on a standard ACP update, then the shared workflow card.
 Codex's bundled initialize schema strips `subagents`, so the client also sends
-AIR `nativeSubagentSessions`; Codex's `asyncTasks` remains disabled. Claude
+AIR `nativeSubagentSessions`. Codex also advertises AIR `asyncTasks` for its
+background shell commands. On the parent thread the `asyncTaskId` is the
+`toolCallId`, and `_session/async_task/stop` stops that terminal. A stopped
+task can complete its tool call as failed with exit -1. The live client preserves
+the stopped outcome and final output through warm reopen and reconnect. A cold
+Codex load replays the failed exec and omits its stopped task lifecycle. Claude
 uses `asyncTasks` to upgrade a correlated launch receipt into observed live
 phases/agents and terminal state. A literal parse of `rawInput.script` seeds up to
 64 pending phase titles (200 characters each) at launch and on replay when input

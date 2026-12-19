@@ -1,0 +1,39 @@
+[
+  {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "exec-59567238-7d61-448a-8f84-04b5c76a6ce7",
+    "status": "in_progress",
+    "kind": "execute",
+    "title": "node ticker.cjs 12 5000",
+    "content": [
+      {
+        "type": "terminal",
+        "terminalId": "exec-59567238-7d61-448a-8f84-04b5c76a6ce7"
+      }
+    ],
+    "rawInput": {
+      "command": "node ticker.cjs 12 5000"
+    },
+    "_meta": {
+      "terminal_info": {
+        "terminal_id": "exec-59567238-7d61-448a-8f84-04b5c76a6ce7"
+      }
+    }
+  },
+  {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "exec-59567238-7d61-448a-8f84-04b5c76a6ce7",
+    "status": "completed",
+    "rawOutput": {
+      "formatted_output": "PROBE_TICK_1\nPROBE_TICK_2\nPROBE_TICK_3\nPROBE_TICK_4\nPROBE_TICK_5\nPROBE_TICK_6\nPROBE_TICK_7\nPROBE_TICK_8\nPROBE_TICK_9\nPROBE_TICK_10\nPROBE_TICK_11\nPROBE_TICK_12\n",
+      "exit_code": 0
+    },
+    "_meta": {
+      "terminal_exit": {
+        "exit_code": 0,
+        "signal": null,
+        "terminal_id": "exec-59567238-7d61-448a-8f84-04b5c76a6ce7"
+      }
+    }
+  }
+]

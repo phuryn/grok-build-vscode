@@ -176,7 +176,7 @@ describe("Claude AIR workflows", () => {
     const { clientSupportsSubagents } = await import(pathToFileURL(join(dir, "dist/acp-subagents.js")).href);
     for (const provider of ["grok", "codex", "claude", "muse"] as const) {
       const caps = schema.zInitializeRequest.parse({ protocolVersion: 1, clientCapabilities: acpClientCapabilities(provider) }).clientCapabilities;
-      expect(clientSupportsAsyncTasks(caps)).toBe(provider === "claude");
+      expect(clientSupportsAsyncTasks(caps)).toBe(provider === "claude" || provider === "codex");
       expect(clientSupportsSubagents(caps)).toBe(provider === "codex");
       expect(caps._meta?.["subagent-transcript"]).toBe(provider === "claude" ? true : undefined);
     }
