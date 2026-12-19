@@ -334,21 +334,19 @@ describe("live smoke regressions", () => {
     expect(cardResultEvidence(cards, events, { provider: "claude" })[0].required).toBe(true);
     expect(() => assertRenderedScenario({ ...scenario, resultEvidence: [{ reported: false }], opened: { cards: [{ ...cards[0], terminal: false }] } })).toThrow(/nonterminal/);
   });
-  it("keeps the three Codex terminal metadata namespaces as accepted backlog gaps, and pins that no reader exists", () => {
+  it("classifies Codex terminal metadata as handled by the live output and background command readers", () => {
     const names = ["terminal_info", "terminal_output_delta", "terminal_exit"];
     const events = names.map(key => ({ direction: "receive", message: { params: { update: {
       sessionUpdate: "tool_call_update", toolCallId: "exec-1", _meta: { [key]: { terminal_id: "exec-1" } },
     } } } }));
-    const audit = classifyBoundaries(events, knownBoundaries(root, "codex"));
+    const known = knownBoundaries(root, "codex");
+    const audit = classifyBoundaries(events, known);
     expect(audit.unhandled).toEqual([]);
-    expect(audit.ignored.map((r: any) => r.kind).sort()).toEqual([...names].sort());
-    expect(audit.ignored.every((r: any) => /^ACCEPTED pre-existing gap \(backlog\)/.test(r.reason))).toBe(true);
-    const normalized = normalizeCodexUpdate({ sessionUpdate: "tool_call_update", toolCallId: "exec-1",
-      _meta: { terminal_output_delta: { data: "streamed output", terminal_id: "exec-1" } } });
-    expect(normalized.update.rawOutput).toBeUndefined();
-    for (const file of ["src/codex-backend.ts", "src/acp.ts", "src/acp-dispatch.ts", "src/sidebar.ts", "media/chat.js", "media/webview-helpers.js"]) {
-      expect(readFileSync(resolve(root, file), "utf8")).not.toMatch(/terminal_(?:info|output_delta|exit)/);
-    }
+    expect(audit.ignored).toEqual([]);
+    expect(known.namespaces).toEqual(expect.arrayContaining(names));
+    expect(audit.seen.filter((row: any) => row.boundary === "ACP metadata")).toEqual(
+      [...names].sort().map(kind => ({ boundary: "ACP metadata", kind, status: "KNOWN", count: 1 })),
+    );
   });
   it.each(["codex", "claude"])("documents captured %s permission and accounting annotations", provider => {
     const metadata = provider === "claude" ? { permission: {}, quota: {}, "_claude/origin": { kind: "human" } } : { permission: {} };

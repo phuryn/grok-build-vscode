@@ -84,7 +84,7 @@ export function extractMetaNamespaces(source) {
 
 export function knownBoundaries(root, provider) {
   const shared = ["src/acp.ts", "src/acp-dispatch.ts", "src/sidebar.ts", "src/run-progress.ts", "src/subscription-usage.ts"];
-  const files = [...shared, `src/${provider}-backend.ts`, ...(provider === "claude" ? ["src/claude-workflows.ts"] : []), ...(provider === "grok" ? ["src/feedback.ts", "src/slash-filter.ts"] : []), "media/webview-helpers.js", "media/chat.js"];
+  const files = [...shared, `src/${provider}-backend.ts`, ...(provider === "claude" ? ["src/claude-workflows.ts"] : []), ...(provider === "codex" ? ["src/live-command-output.ts", "src/background-commands.ts"] : []), ...(provider === "grok" ? ["src/feedback.ts", "src/slash-filter.ts"] : []), "media/webview-helpers.js", "media/chat.js"];
   const texts = files.map(file => fs.readFileSync(path.join(root, file), "utf8"));
   const merge = sets => ({ values: [...new Set(sets.flatMap(s => s.values))].sort(), prefixes: [...new Set(sets.flatMap(s => s.prefixes))].sort() });
   const chat = fs.readFileSync(path.join(root, "media/chat.js"), "utf8");
@@ -104,10 +104,6 @@ export function knownBoundaries(root, provider) {
       ...(provider === "codex" ? {
         codex: "src/codex-backend.ts normalizeCodexUpdate uses native subagent_spawned/subagent_state_update, standard tool status and message chunks; captured threadStatus/collaboration/phase annotations are not UI inputs. No _meta.codex.subagent reader exists in this checkout.",
         quota: "src/codex-backend.ts normalizeCodexPromptResult reads standard result.usage; duplicate _meta.quota.token_count/model_usage accounting is not a separate host quota surface.",
-        // ACCEPTED: a real, pre-existing gap, triaged and backlogged ("Codex streams command output in _meta.terminal_*").
-        terminal_info: "ACCEPTED pre-existing gap (backlog): no reader for Codex's provider-owned terminal id/cwd; host terminal/* RPC handling is a different path.",
-        terminal_output_delta: "ACCEPTED pre-existing gap (backlog): Codex's streamed exec output is not consumed; normalizeCodexUpdate maps only the final rawOutput.formatted_output.",
-        terminal_exit: "ACCEPTED pre-existing gap (backlog): Codex's terminal exit metadata is not consumed; standard tool status and the final rawOutput still render.",
       } : {}),
     },
     "ACP method": {

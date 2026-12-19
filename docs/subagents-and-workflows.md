@@ -239,7 +239,7 @@ conversation stopped showing its history.
   ("Subagent" or "Workflow"), name, step dots (workflows only), status, time,
   and a chevron. The two cards used to be built separately, and each dropped a
   different part of its header depending on state and provider. Both now use
-  one blue, and red on failure; a separate colour for subagents was one more
+  one blue accent, with a warning triangle on failure; a separate colour for subagents was one more
   meaning to learn and carried no information.
   The live workflow row in the shared strip shows its icon, full name, dots
   and clock. The count above conveys ordinary running state, while the row
@@ -319,13 +319,13 @@ conversation stopped showing its history.
 - **One marker, one colour vocabulary.** The header dots and agent rows use
   9 px markers, and the stepper uses 14 px rings. **Green** means done, **blue** means
   the current step, a **grey** ring for what comes next (dashed when the
-  state is unknown), a **red** triangle means failed, and a **grey** ring with a stroke means
+  state is unknown), a warning triangle means failed, and a **grey** ring with a stroke means
   stopped. Before, the steps used text glyphs of different widths and no
   colour, so they did not visibly match the coloured dots in the header.
 - **The process on top, as rings on a track.** An open card draws its steps
   in their own band under the header: a ring per step, green filled for done,
   a blue ring for the step in progress, a hollow grey ring for what comes
-  next and a red triangle for a failed one, with the track green up to the step
+  next and a neutral warning triangle for a failed one, with the track green up to the step
   in progress. The step in progress is bold, a stopped one struck through.
   Drawn as a row, the steps read as the first item of the agent list rather
   than a picture of the run. A long run folds like the header dots: the step
