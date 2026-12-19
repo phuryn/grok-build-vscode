@@ -2,7 +2,7 @@ import type { HostMsg, ToolCallPayload } from "./protocol";
 
 const { isSubagentToolCall, parseSubagentTaskResult, subagentLabel } = require("../media/webview-helpers.js") as {
   isSubagentToolCall(call: ToolCallPayload): boolean;
-  parseSubagentTaskResult(text: string): { taskId: string } | null;
+  parseSubagentTaskResult(text: string): { taskId: string; status: string } | null;
   subagentLabel(call: ToolCallPayload): string;
 };
 
@@ -25,6 +25,12 @@ function record(value: unknown): Record<string, any> {
 
 function string(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
+}
+
+/** A task poll ends a task unless it reports the task is still going. Grok's
+ * poll can wait and then answer `status: "running"`. */
+function taskSettled(status: unknown): boolean {
+  return !/^(running|pending|queued|in_progress)$/i.test(String(status ?? ""));
 }
 
 function outputText(call: ToolCallPayload): string {
@@ -76,6 +82,12 @@ function compactSubagent(agent: Subagent): ToolCallPayload {
   };
 }
 
+/** Whether a workflow or an observed background child is still running, by the
+ * same evidence the remote replay carries across its cut. */
+export function hasLiveDelegatedWork(buffer: readonly HostMsg[]): boolean {
+  return remoteDelegatedWork(buffer, true)(Number.POSITIVE_INFINITY).before.length > 0;
+}
+
 /** Fold the session's own lifecycle messages, before the remote history cut.
  * An exit retires the owning process's work. Unpinned receipts and unobserved children
  * alone never qualify. The same terminal and exact-ID evidence drives the desk. */
@@ -110,8 +122,9 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
         const out = record(call.rawOutput);
         const results = out.type === "TaskOutput" ? [out.Result, ...(Array.isArray(out.Results) ? out.Results : [])] : [];
         const parsed = parseSubagentTaskResult(outputText(call));
-        const ids = results.map(result => string(result?.task_id ?? result?.taskId)).filter(Boolean);
-        if (parsed) ids.push(parsed.taskId);
+        const ids = results.filter(result => taskSettled(result?.status))
+          .map(result => string(result?.task_id ?? result?.taskId)).filter(Boolean);
+        if (parsed && taskSettled(parsed.status)) ids.push(parsed.taskId);
         if (!ids.length) continue;
         for (const child of agents.values()) {
           if (ids.some(id => id === child.taskId || id === child.subagentId)) child.done = true;

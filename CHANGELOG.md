@@ -5,6 +5,8 @@
 ### Fixed
 
 - **Running workflows and background subagents stay visible on reconnect.** A linked phone or browser keeps their current cards and available controls even when their launch is outside the recent conversation window. Paused workflows stay paused.
+- **Long background work is no longer cut off after an hour.** A conversation you switched away from kept its agent running only for an hour; a workflow or background subagent still running in it was stopped with it. It now stays loaded until that work ends.
+- **A Grok background subagent no longer reads done while it still runs.** When Grok checked on it and was told it was still running, its card showed done.
 
 ## 4.17.46 — 2026-12-19
 

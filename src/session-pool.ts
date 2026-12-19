@@ -32,6 +32,9 @@ export interface ReapCandidate {
   needsProvider?: boolean;
   hasDraft?: boolean;
   hasRunningBackgroundCommand?: boolean;
+  /** A running workflow or background subagent lives in the agent process:
+   * reaping it would kill that work. */
+  hasLiveDelegatedWork?: boolean;
 }
 
 export interface ReapPolicy {
@@ -66,7 +69,7 @@ export function buildReapCandidates<T extends Pick<ReapCandidate, "status" | "la
 
 /** A session is reap-eligible only if it isn't focused and isn't mid-work. */
 function isEligible(c: ReapCandidate): boolean {
-  return !c.focused && !c.needsProvider && !c.hasDraft && !c.hasRunningBackgroundCommand &&
+  return !c.focused && !c.needsProvider && !c.hasDraft && !c.hasRunningBackgroundCommand && !c.hasLiveDelegatedWork &&
     (c.status === "idle" || c.status === "done" || c.status === "error");
 }
 

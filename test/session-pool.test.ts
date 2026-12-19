@@ -72,6 +72,13 @@ describe("selectReapable — TTL", () => {
     expect(ids(selectReapable([owner, idle], { maxLive: 1, idleTtlMs: HOUR, now }))).toEqual(["idle"]);
   });
 
+  it("protects a session whose workflow or background subagent still runs from both the TTL and LRU cap", () => {
+    const now = 100 * HOUR;
+    const owner = { ...c("owner", "idle", 0), hasLiveDelegatedWork: true };
+    const idle = c("idle", "done", now - 1000);
+    expect(ids(selectReapable([owner, idle], { maxLive: 1, idleTtlMs: HOUR, now }))).toEqual(["idle"]);
+  });
+
   it("derives remote visibility from the active tab view used by the host reaper", () => {
     const now = 100 * HOUR;
     const focused = c("focused", "idle", now, true);

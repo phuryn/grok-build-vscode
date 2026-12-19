@@ -18682,6 +18682,8 @@ ${fullText}`
       if (!el) continue;
       matched = true;
       const status = String(res.status || "completed").toLowerCase();
+      // A poll can wait and then answer that the task is still running.
+      if (/^(running|pending|queued|in_progress)$/.test(status)) continue;
       finishSubagentCard(el, {
         durationMs: typeof res.duration_secs === "number" ? Math.round(res.duration_secs * 1000)
           : typeof res.duration_ms === "number" ? res.duration_ms : null,
@@ -18712,6 +18714,7 @@ ${fullText}`
       (c) => c.dataset.taskId === String(parsed.taskId) || c.dataset.subagentId === String(parsed.taskId),
     );
     if (!el) return false;
+    if (/^(running|pending|queued|in_progress)$/.test(parsed.status)) return true;
     finishSubagentCard(el, {
       durationMs: parsed.durationMs,
       output: parsed.output,

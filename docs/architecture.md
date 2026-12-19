@@ -947,7 +947,9 @@ picks victims under two rules: an **idle TTL** (a session untouched for an hour 
 torn down, swept every 5 min) and an **LRU cap** (at most ~8 live; the
 least-recently-used eligible sessions are evicted past it). It **never** reaps the
 focused sidebar session, an open editor chat, a `working`/`needs-you` session,
-or a session with a running background command. The cap can be exceeded when
+or a session with a running background command, workflow or observed background
+subagent (the same evidence the remote replay carries; killing the process would
+end that work). The cap can be exceeded when
 every spare session has work. Reaping stops the process and recomputes
 the dot — a reaped session that's still unread **stays green**, a read one goes
 gray — and re-clicking the row reloads the session from disk.

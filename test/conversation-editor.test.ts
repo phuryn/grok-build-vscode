@@ -747,6 +747,22 @@ describe("VS Code conversation editor", () => {
     expect(controller.disposeSession.mock.calls).toEqual([[second]]);
   });
 
+  it("keeps an idle conversation whose workflow still runs, and reaps it once the workflow ends", () => {
+    const { controller, first, second } = setup();
+    second.provider = "claude";
+    second.buffer.push({ type: "runProgress", update: { kind: "workflow", id: "wf-1", title: "Research", done: false } } as any);
+    first.lastActiveAt = second.lastActiveAt = 0;
+    controller.remoteClients.isActiveValueVisible = () => false;
+    controller.remoteClients.clientsForActiveValue = () => [];
+    controller.disposeSession = vi.fn();
+    controller.reapPool();
+    expect(controller.disposeSession.mock.calls.flat()).toContain(first);
+    expect(controller.disposeSession.mock.calls.flat()).not.toContain(second);
+    second.buffer.push({ type: "runProgress", update: { kind: "workflow", id: "wf-1", title: "Research", done: true } } as any);
+    controller.reapPool();
+    expect(controller.disposeSession.mock.calls.flat()).toContain(second);
+  });
+
   it("returns the phone link only to the requesting editor tab", async () => {
     const { beside, panels, controller, binding } = setup();
     controller.readDeviceToken = async () => "linked";

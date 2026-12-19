@@ -122,6 +122,7 @@ import {
 } from "./routines";
 import { RoutineRunStore } from "./routine-store";
 import { routinesMessageForRemote } from "./remote-policy";
+import { hasLiveDelegatedWork } from "./remote-delegated-work";
 import { INSTALL_MILESTONE_KEYS, PersistedState, mementoWithout } from "./persisted-state";
 import { MODEL_PINS_KEY, orderedModelPins, parseModelPins, toggleModelPin } from "./model-pins";
 import { DESK_ALERT_TITLES, deskApprovalCommand, type DeskAlert, type DeskAlertKind } from "./desk-alerts";
@@ -1082,7 +1083,7 @@ export class GrokSidebar {
    * idle past {@link IDLE_TTL_MS}, or beyond the {@link MAX_LIVE_SESSIONS} LRU cap,
    * is silently reaped (its process killed, its dot going cold) — re-focusing it
    * reloads from grok's on-disk history. Working/needs-you and the focused session
-   * are never reaped.
+   * are never reaped, nor one whose workflow or background subagent still runs.
    */
   private static readonly MAX_LIVE_SESSIONS = 8;
   private static readonly IDLE_TTL_MS = 60 * 60 * 1000; // 1h
@@ -26764,6 +26765,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return exited ?? Promise.resolve();
   }
 
+  /** A running workflow or observed background child lives in the agent process,
+   * so the reaper keeps that process. Grok can finish a workflow without a final
+   * progress frame; the same repair the remote snapshot uses runs first. */
+  private keepsDelegatedWork(session: Session): boolean {
+    if (!session.client || !hasLiveDelegatedWork(session.buffer)) return false;
+    this.refreshWorkflowCompletions(session);
+    return hasLiveDelegatedWork(session.buffer);
+  }
+
   /** Stamp a session's recency for LRU/TTL reaping (created / focused / made busy). */
   private touch(session: Session): void {
     session.lastActiveAt = Date.now();
@@ -26782,6 +26792,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       (session) => !!this.editorChatFor(session),
     ).map(candidate => ({
       ...candidate, hasRunningBackgroundCommand: candidate.session.client?.hasRunningBackgroundCommand?.(),
+      hasLiveDelegatedWork: this.keepsDelegatedWork(candidate.session),
     }));
     const doomed = selectReapable(candidates, {
       maxLive: GrokSidebar.MAX_LIVE_SESSIONS,

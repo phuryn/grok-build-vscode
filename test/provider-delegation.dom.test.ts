@@ -8,6 +8,7 @@ import { grokBackend } from "../src/grok-backend";
 import { childStreamFromRoute } from "../src/acp-dispatch";
 import { parseRunProgressUpdate } from "../src/run-progress";
 import { bracketRemoteSnapshot, REMOTE_HISTORY_BYTE_LIMIT, OUTBOUND_DISPOSITION, OUTBOUND_PROJECT_AUTH, transformHostMsgForRemote } from "../src/remote-policy";
+import { hasLiveDelegatedWork } from "../src/remote-delegated-work";
 import type { HostMsg } from "../src/protocol";
 import { Projection } from "../adapters/muse/projection.mts";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
@@ -201,6 +202,35 @@ describe("trimmed remote delegation", () => {
     expect(s.phone.doc.querySelector(".subagent-card")).toBe(card);
     expect(card?.querySelector(".subagent-status")?.textContent).toBe("done");
     expect(s.phone.doc.querySelector(".workflow-pin")).toBeNull();
+    prompts(s);
+    expect(reconnect(s).doc.querySelector(".subagent-card")).toBeNull();
+  });
+
+  it("keeps a Grok child running when its poll answers that it is still running", () => {
+    const s = setup("grok");
+    s.emit({ type: "session", sessionId: "parent", provider: "grok", models: [] });
+    s.emit({ type: "userMessage", text: "Launch a child" });
+    s.emit({ type: "agentStart" });
+    s.accept({ sessionUpdate: "tool_call", toolCallId: "grok-child", title: "spawn_subagent", status: "in_progress",
+      _meta: { "x.ai/tool": { name: "spawn_subagent" } }, rawInput: { description: "Check the output", background: true } });
+    s.client.emit("xaiNotification", { sessionUpdate: "subagent_spawned", subagent_id: "grok-id", child_session_id: "grok-id" });
+    // Grok's own poll waits, then reports the task still running
+    // (fixtures/grok-subagent-mux.jsonl:229).
+    const poll = { _meta: { "x.ai/tool": { name: "get_command_or_subagent_output", kind: "background_task_action" } } };
+    s.accept({ sessionUpdate: "tool_call", toolCallId: "poll-1", title: "get_command_or_subagent_output",
+      rawInput: { task_ids: ["grok-id"], timeout_ms: 180000 }, ...poll });
+    s.accept({ sessionUpdate: "tool_call_update", toolCallId: "poll-1", status: "completed", ...poll,
+      rawOutput: { type: "TaskOutput", Result: { task_id: "grok-id", status: "running", exit_code: null, ended: null,
+        output: "Waited the requested 180s; the task is still running." } } });
+    s.emit({ type: "agentEnd" });
+    expect(s.desk.doc.querySelector(".subagent-card .subagent-status")?.textContent).not.toBe("done");
+    expect(hasLiveDelegatedWork(s.buffer)).toBe(true);
+    prompts(s);
+    const h = reconnect(s);
+    expect(h.doc.querySelectorAll(".subagent-card")).toHaveLength(1);
+    expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+    s.client.emit("xaiNotification", { sessionUpdate: "subagent_finished", subagent_id: "grok-id", status: "completed", output: "OK" });
+    expect(hasLiveDelegatedWork(s.buffer)).toBe(false);
     prompts(s);
     expect(reconnect(s).doc.querySelector(".subagent-card")).toBeNull();
   });
