@@ -298,6 +298,74 @@ async function captureStageThree(page, surface, theme, width, height) {
 }
 
 await mkdir(out, { recursive: true });
+async function captureCommandStepAndMuseReply(page, surface, theme, width, height) {
+  const phone = surface === "phone";
+  const post = frame => hostMsg(page, frame);
+  await post({ type: "clearMessages" });
+  await post({ type: "session", sessionId: "codex-label", provider: "codex", currentModelId: "sol",
+    models: [{ modelId: "sol", name: "GPT-6.2 Sol" }] });
+  await post({ type: "providerState", providers: [{ id: "codex", connected: true }] });
+  await post({ type: "userMessage", text: "Run the integration tests." });
+  await post({ type: "agentStart" });
+  await post({ type: "setAllToolDetails", open: false });
+  const cmd = "npm run test:integration -- --grep smoke";
+  const running = command("codex-test", cmd);
+  running.call.status = "in_progress";
+  await post(running);
+  const group = page.locator(".tool-group.in-progress");
+  assert.equal(await group.locator(".tool-group-label").innerText(), cmd);
+  await group.locator(".tool-group-header").click();
+  const step = group.locator(".tool-item-label");
+  assert.equal(await step.innerText(), cmd);
+  const details = group.locator(".tool-item-details");
+  if (await details.isVisible()) await step.click();
+  assert.ok(await details.isHidden());
+  for (const w of phone ? [320, 360, 390] : [width]) {
+    await page.setViewportSize({ width: w, height });
+    const box = await step.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= w + 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), w);
+  }
+  await page.screenshot({ path: `${out}/codex-step-${surface}-${theme}.png` });
+  const long = "npm run build-" + "for-release-".repeat(10) + " -- --watch";
+  await post({ type: "toolCallUpdate", call: { toolCallId: "codex-test", rawInput: { command: long } } });
+  assert.match(await step.innerText(), /^npm run build-.*….* -- --watch$/);
+  assert.equal(await step.getAttribute("title"), long);
+  await post({ type: "agentEnd" });
+  await post({ type: "clearMessages" });
+  await post({ type: "providerState", providers: [{ id: "muse", connected: true }] });
+  await post({ type: "session", sessionId: "muse-wake", provider: "muse", currentModelId: "muse-wonder-1.0",
+    models: [{ modelId: "muse-wonder-1.0", name: "Muse Wonder" }] });
+  assert.match(await page.locator("#input").getAttribute("placeholder"), /Muse/);
+  await post({ type: "userMessage", text: "Start a ticker that prints every five seconds for one minute." });
+  await post({ type: "agentStart" });
+  const museCommand = command("muse-ticker", "node ticker.cjs 12 5000", "Start ticker in background");
+  museCommand.call.status = "in_progress";
+  await post(museCommand);
+  const ticker = backgroundCommand("muse-ticker", "running", 18000,
+    { command: "node ticker.cjs 12 5000", purpose: "Start ticker in background", stopToken: "fixture-stop" });
+  await post({ type: "backgroundCommands", commands: [ticker] });
+  await post({ type: "messageChunk", text: "Started it. The ticker is running in the background." });
+  await post({ type: "agentEnd" });
+  assert.equal(await page.locator(".workflow-pin-summary .delegation-kind").innerText(), "1 running");
+  await page.screenshot({ path: `${out}/muse-background-${surface}-${theme}.png` });
+  await post({ type: "backgroundCommands", commands: [{ ...ticker, status: "finished", elapsedMs: 60000, stopToken: undefined }] });
+  await post({ type: "toolCallUpdate", call: { toolCallId: "muse-ticker", status: "completed", rawOutput: { output: "PROBE_TICK_12\n" } } });
+  await post({ type: "agentStart" });
+  await post({ type: "messageChunk", text: "Ticker finished — all 12 ticks printed" });
+  const working = page.locator(".turn-working:visible, .grokking:visible");
+  assert.equal(await working.count(), 1);
+  assert.match(await working.innerText(), /Working/);
+  await page.screenshot({ path: `${out}/muse-streaming-${surface}-${theme}.png` });
+  await post({ type: "messageChunk", text: ", exit code 0." });
+  await post({ type: "agentEnd" });
+  assert.equal(await working.count(), 0);
+  assert.equal(await page.locator(".workflow-pin").count(), 0);
+  assert.ok(await page.locator(".msg.agent").last().locator(".msg-timestamp").innerText());
+  await page.screenshot({ path: `${out}/muse-finished-${surface}-${theme}.png` });
+  console.log(`Codex command step and Muse follow-up checked at ${surface} ${width}px, ${theme}`);
+}
+
 const browser = await chromium.launch({ channel });
 try {
   for (const [surface, width, height] of [["desk", 1280, 800], ["phone", 390, 844]]) {
@@ -441,6 +509,7 @@ try {
       await captureBackgroundCommands(page, surface, theme, width, height);
       await captureStageOne(page, surface, theme, width, height);
       await captureStageThree(page, surface, theme, width, height);
+      await captureCommandStepAndMuseReply(page, surface, theme, width, height);
       assert.deepEqual(errors, []);
       await page.close();
     }

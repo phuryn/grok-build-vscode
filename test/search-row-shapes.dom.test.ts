@@ -57,7 +57,7 @@ describe.each(shapes)("#229: $name", (shape) => {
       for (const call of shape.updates) child("toolCallUpdate", call);
     }
     if (replay) dispatch(window, { type: "historyReplay", active: false });
-    expect(doc.querySelector(".subagent-tool")?.textContent?.trim()).toBe(shape.label);
+    expect(doc.querySelector(".subagent-tool")?.textContent?.trim()).toBe(shape.childLabel ?? shape.label);
   });
 
   it("preserves the rollup wording for a group", () => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.17.46 — Unreleased
+
+### Fixed
+
+- **Command steps name the command.** Where an agent gives no description, the step shows the command itself, shortened to fit, with the full command one tap away.
+- **Muse background commands and follow-up replies stay visible.** Running background commands appear in the strip above the composer, with Stop where supported. A reply Muse starts on its own shows a working indicator as it streams and a timestamp when it finishes.
+
 ## 4.17.45 — 2026-12-18
 
 ### Added

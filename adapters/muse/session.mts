@@ -176,6 +176,7 @@ export class MuseSession {
   private replayChildren?: Map<string, { cardId: string; terminal: boolean }>;
   private childActivity?: ChildActivity;
   private pending?: PendingTurn;
+  private followUpTurnId?: string;
   private updates = Promise.resolve();
   private readonly projection: Projection;
   private readonly approvals: Approvals;
@@ -303,6 +304,7 @@ export class MuseSession {
       this.projection.forkIds = this.capabilities().fork;
       this.projection.stopWorkflows = this.methods.has("workflow/cancel");
       this.projection.stopSubagents = this.methods.has("subagent/stop");
+      this.projection.stopBackgroundCommands = this.methods.has("task/stop");
       if (this.methods.has("view/subscribe")) {
         const { connection } = this.msp;
         this.childActivity = new ChildActivity((method, params) => connection.request(method, params), this.methods,
@@ -786,12 +788,14 @@ export class MuseSession {
     return { sessionId: fork.sessionId };
   }
 
-  async stopDelegatedWork(sessionId: string, kind: "workflow" | "subagent", id: string): Promise<{ stopped: boolean }> {
+  async stopDelegatedWork(sessionId: string, kind: "workflow" | "subagent" | "backgroundCommand", id: string): Promise<{ stopped: boolean }> {
     this.assertSession(sessionId);
     const target = this.projection.stopTarget(kind, id);
     if (!target) return { stopped: false };
     try {
-      const result = kind === "workflow"
+      const result = kind === "backgroundCommand"
+        ? await this.connection().command("task/stop", { sessionId, taskId: target })
+        : kind === "workflow"
         ? await this.connection().command("workflow/cancel", { sessionId, workflowRunId: target })
         : await this.connection().command("subagent/stop", { sessionId, subagentId: target });
       return { stopped: result.status === "accepted" };
@@ -806,7 +810,16 @@ export class MuseSession {
   async cancel(sessionId: string): Promise<void> {
     this.assertSession(sessionId);
     const pending = this.pending;
-    if (!pending) return;
+    if (!pending) {
+      const turnId = this.followUpTurnId;
+      if (turnId) {
+        try { await this.connection().command("turn/cancel", { sessionId, turnId }); }
+        catch (error) {
+          if (!(error instanceof MspError) || (error.kind !== "commandRejected" && error.kind !== "notFound")) throw error;
+        }
+      }
+      return;
+    }
     pending.cancelRequested = true;
     const turnId = pending.turnId;
     if (!turnId) return; // Admission will cancel using its authoritative ID.
@@ -898,13 +911,30 @@ export class MuseSession {
         } } });
       }
     }
-    if (method === "turn/started" && this.pending && typeof params.turnId === "string") {
-      if (!this.pending.turnId) this.pending.started.add(params.turnId);
-      else if (this.pending.turnId === params.turnId) this.pending.queued = false;
+    if (method === "turn/started" && typeof params.turnId === "string") {
+      const pending = this.pending;
+      if (pending && !pending.turnId) pending.started.add(params.turnId);
+      else if (pending?.turnId === params.turnId) pending.queued = false;
+      // Muse's own wake-up turn has a fresh turn ID and no submitting command.
+      // A prompted turn can start before its admission response arrives.
+      if (!pending && !this.pendingCompact && !this.followUpTurnId && typeof params.commandId !== "string") {
+        this.followUpTurnId = params.turnId;
+        this.publish({ sessionUpdate: "session_info_update", _meta: { "muse/followUp": {
+          turnId: params.turnId, phase: "started",
+        } } });
+      }
     }
     this.projection.accept(method, params);
     this.approvals.accept(method, params);
-    if (method === "turn/completed" && typeof params.turnId === "string") this.approvals.forgetTurn(params.turnId);
+    if (method === "turn/completed" && typeof params.turnId === "string") {
+      this.approvals.forgetTurn(params.turnId);
+      if (params.turnId === this.followUpTurnId) {
+        this.followUpTurnId = undefined;
+        this.publish({ sessionUpdate: "session_info_update", _meta: { "muse/followUp": {
+          turnId: params.turnId, phase: "ended", terminal: params.terminal,
+        } } });
+      }
+    }
     if (method === "userInput/requested" || method === "view/gap") {
       this.fail(new Error(`Muse ${method} is unsupported in this boundary slice`));
     }

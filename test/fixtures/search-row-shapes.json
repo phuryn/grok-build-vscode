@@ -86,7 +86,8 @@
     "updates": [{"toolCallId":"agy-run","kind":"execute","status":"completed"}],
     "running": "Test-Path -Path sub",
     "updated": "Test-Path -Path sub",
-    "label": "Run Test-Path",
+    "label": "Test-Path -Path sub",
+    "childLabel": "Run Test-Path",
     "summary": "Ran 1 command"
   }
 ]

@@ -6,6 +6,7 @@ interface ItemState {
   revision: number;
   text: string;
   output: string;
+  backgroundCommand?: boolean;
   toolCallId?: string;
   delegationTerminal?: boolean;
   childSessionId?: string;
@@ -116,6 +117,7 @@ export class Projection {
   private readonly nativeResults = new Map<string, { status: string; text?: string }>();
   stopWorkflows = false;
   stopSubagents = false;
+  stopBackgroundCommands = false;
   forkIds = false;
   /** The reasoning item that last emitted thinking, if any. */
   private lastThoughtItem?: string;
@@ -133,11 +135,11 @@ export class Projection {
 
   replyTurnId(messageId: string): string | undefined { return this.replyTurns.get(messageId); }
 
-  stopTarget(kind: "workflow" | "subagent", id: string): string | undefined {
+  stopTarget(kind: "workflow" | "subagent" | "backgroundCommand", id: string): string | undefined {
     return this.stopTargets.get(`${kind}:${id}`);
   }
 
-  private recordStopTarget(kind: "workflow" | "subagent", id: string, target: unknown): boolean {
+  private recordStopTarget(kind: "workflow" | "subagent" | "backgroundCommand", id: string, target: unknown): boolean {
     const key = `${kind}:${id}`;
     if (typeof target === "string" && target.trim()) {
       this.stopTargets.set(key, target);
@@ -337,8 +339,22 @@ export class Projection {
       // MSP's open enum has exactly one nonterminal value. ACP has no
       // terminal-unknown status: use its non-success terminal. The reason
       // stays on rawOutput.message, which is what the row reads first.
+      // Muse 1.5.1 reports managed shell handoff on the full item revision.
+      // Its older MSP schema also defines the boolean background marker.
+      const kind = museToolKind(item.tool);
+      if (live && kind === "execute" && (item.backgroundStatus?.state === "backgrounded" || item.background === true)) {
+        state.backgroundCommand = true;
+      }
+      const backgroundCommand = live && state.backgroundCommand ? {
+        taskId: id,
+        status: item.status === "inProgress" ? "running" : item.status === "completed" ? "completed"
+          : item.status === "cancelled" ? "cancelled" : "failed",
+        canStop: this.recordStopTarget("backgroundCommand", id,
+          this.stopBackgroundCommands && item.status === "inProgress" ? id : undefined),
+        exitCode: Number.isSafeInteger(item.exitCode) ? item.exitCode : undefined,
+      } : undefined;
       const status = item.status === "inProgress" ? "in_progress"
-        : item.status === "completed" ? "completed" : "failed";
+        : item.status === "completed" || (backgroundCommand && item.status === "cancelled") ? "completed" : "failed";
       // Output has to ride the update whose status is completed. The row
       // fills its output box only from that update, and a later content-only
       // update is not merged. A failed command also carries `output` (what
@@ -349,7 +365,8 @@ export class Projection {
       const visible = status === "completed" ? printed : undefined;
       this.emit({ sessionUpdate: first ? "tool_call" : "tool_call_update",
         toolCallId: state.toolCallId!, title: item.tool || "Muse tool",
-        kind: museToolKind(item.tool), status, rawInput: parseToolInput(item.args),
+        kind, status, rawInput: parseToolInput(item.args),
+        ...(backgroundCommand ? { _meta: { "muse/backgroundCommand": backgroundCommand } } : {}),
         rawOutput: status === "failed" ? { message: museToolFailureMessage(item), output: printed ?? "" }
           : visible !== undefined ? { output: visible } : undefined,
         ...(visible !== undefined ? { content: [{ type: "content", content: { type: "text", text: visible } }] } : {}),

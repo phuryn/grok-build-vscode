@@ -16032,11 +16032,14 @@
       ? shellToolPurpose(call) || background?.purpose
       : "";
     if (purpose) return opts?.full || background ? purpose : middleElide(purpose, TOOL_LABEL_MAX);
+    if (opts?.commandPurpose && isShellToolCall(call)) {
+      const text = shellCommandText(call).replace(/\s+/g, " ").trim();
+      if (text) return opts.full ? text : middleElide(text, TOOL_LABEL_MAX);
+    }
     const pattern = searchPatternText(call);
     const url = r.url || r.uri;
-    // Collapsed rows read as a scannable summary, not a wall of shell — the
-    // full command lives one click away in the IN/OUT detail. (CSS still
-    // single-line-ellipsizes whatever remains.)
+    // Child tool rows keep compact program labels. The full command lives in
+    // the parent command step's IN/OUT detail.
     const clamp = clampToolTarget;
     // A search tool's *pattern* is the useful target — prefer it over the path it
     // searched (grep ships both `pattern` and `path:"."`, which would otherwise

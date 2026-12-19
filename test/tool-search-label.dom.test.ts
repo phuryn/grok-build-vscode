@@ -143,6 +143,6 @@ describe("Muse's search and powershell rows say what they did", () => {
   it.each(["execute", "other"])("a powershell row reads as the command it ran (kind %s)", (kind) => {
     const { window, doc } = bootWebview();
     settle(window, { toolCallId: "m4", title: "powershell", kind, rawInput: { command: "Get-ChildItem -Recurse docs" } });
-    expect(settledLabel(doc)).toBe("Run Get-ChildItem");
+    expect(settledLabel(doc)).toBe("Get-ChildItem -Recurse docs");
   });
 });

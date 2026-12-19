@@ -54,7 +54,7 @@ describe("Antigravity tool cards in the renderer", () => {
       { sessionUpdate: "tool_call_update", toolCallId: id, status: "completed", rawOutput: { commandLine: line, workingDir: WS, exitCode: 0, exit_code: 0, combinedOutput: "\tapp.js\n", formatted_output: "\tapp.js\n" } },
     ]);
     dispatch(window, { type: "messageChunk", text: "done" });
-    expect(labels(doc)).toEqual(["Run Get-ChildItem"]);
+    expect(labels(doc)).toEqual(["Get-ChildItem -Force 'sr…{ \"`t\" + $_.Name + \"`n\" }"]);
     const row = doc.querySelector(".has-details") as HTMLElement;
     click(window, row);
     expect(doc.querySelector(".tool-cmd")!.textContent).toBe(line);

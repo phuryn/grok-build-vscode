@@ -146,6 +146,7 @@ function buildMarketplaceReadme(githubReadme) {
   }
 
   body = absoluteLinks(body);
+  body = body.replace(" in the extension, or **Copy path** and **Show in folder** in the desktop app.", ".");
 
   // README.md puts Requirements → Install → Quick start right after its
   // introduction, before the feature tour, so a reader installs first. The

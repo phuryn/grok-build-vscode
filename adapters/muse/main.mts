@@ -59,9 +59,9 @@ const app = agent()
   }, ({ params }) => session.steer(params.sessionId, params.prompt))
   .onRequest("_muse/stop_delegated_work", (value: unknown) => {
     const p = value as Record<string, unknown> | null;
-    if (typeof p?.sessionId !== "string" || (p.kind !== "workflow" && p.kind !== "subagent")
+    if (typeof p?.sessionId !== "string" || (p.kind !== "workflow" && p.kind !== "subagent" && p.kind !== "backgroundCommand")
         || typeof p.id !== "string" || !p.id.trim()) throw RequestError.invalidParams();
-    return { sessionId: p.sessionId, kind: p.kind as "workflow" | "subagent", id: p.id };
+    return { sessionId: p.sessionId, kind: p.kind as "workflow" | "subagent" | "backgroundCommand", id: p.id };
   }, ({ params }) => session.stopDelegatedWork(params.sessionId, params.kind, params.id))
   .onNotification("session/cancel", async ({ params }) => {
     try { await session.cancel(params.sessionId); } catch (error) { void stop(error); }

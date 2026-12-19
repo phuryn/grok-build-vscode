@@ -97,7 +97,7 @@ The goal of layers (1)+(2) is to make the protocol surface and UI logic regressi
 - Long names in tool rows (#226, #220; `test/command-details.dom.test.ts`, `tool-summary.dom.test.ts`, `tool-search-label.dom.test.ts`): a Read link's text splits into a head that ellipsizes and a tail (last 16 characters of the name + the line range) that never shrinks, with chat.css loaded so the flex/ellipsis rules are asserted, not just the spans, including the space after "Read" on a lone settled row and a subagent's row, whose own `nowrap` rules once collapsed it into "ReadREADME.md"; a search narrowed to a folder says "in <folder>", workspace-relative, and a root search (`.` or the workspace path) says nothing extra. Checked in real VS Code with a CLI double replaying the reporter's names: before, every Read row read "Read …"; after, each row shows the distinguishing end, and a maximized panel shows whole names with no seam.
 - A tool row's label stays on its icon's line (`media/chat.css`, checked on screen only — jsdom does no layout): the row wraps so a command's details block can break onto its own line, and a wrapping row breaks lines on each item's base size, so a label wider than the row used to drop under its icon. #220's "in <folder>" made that common on search rows in a narrow panel. Checked in real VS Code at the narrow default for lone searches, commands with a chevron, a long Read and an expanded group: every label shares its icon's line and ellipsizes, a short label still sits next to its chevron, and the long Read keeps its end.
 - Muse subagent cards (`test/muse-projection.test.ts`, `test/muse-session.test.ts` § Muse child activity, `test/delegation-cards.dom.test.ts`): a native subagent's card settles at `resultReady` or on its `subagentResult` item, and its Stop goes with it; a workflow agent's card never offers Stop; cards are titled by role or objective; reference-envelope results show as text; the launch, wait and `submit_result` rows are hidden while messages to a running subagent stay. The adapter subscribes to a child once its session is known, back-fills from `view/page`, keeps concurrent lanes apart, unsubscribes at the finish or on close, and replays each child before `session/load` resolves. A delegation card ends the agent's bubble above it, so the replies on either side of a card never merge.
-- Muse's own tool names (#221's thread; `test/tool-search-label.dom.test.ts`, `test/muse-projection.test.ts`, `test/muse-approvals.test.ts`): `search` (pattern, `glob[]`, `paths[]`) reads "Search <pattern> in <folder>", or the globs when the pattern matches every line (`^`), and `powershell` reads "Run <program>" on its row like any command, with the whole command as its approval card's title (a search approval keeps the tool name). Both shapes are covered, kind `search`/`execute` from this adapter and kind `other` from older ones, since the relay serves this renderer to both.
+- Muse's own tool names (#221's thread; `test/tool-search-label.dom.test.ts`, `test/muse-projection.test.ts`, `test/muse-approvals.test.ts`): `search` (pattern, `glob[]`, `paths[]`) reads "Search <pattern> in <folder>", or the globs when the pattern matches every line (`^`), and an undescribed `powershell` call shows the command on its row, shortened when needed, with the whole command as its approval card's title (a search approval keeps the tool name). Both shapes are covered, kind `search`/`execute` from this adapter and kind `other` from older ones, since the relay serves this renderer to both.
 - Messages between conversations (`test/agent-messaging.test.ts`, `test/agent-mcp.test.ts`, `test/agent-messaging.dom.test.ts`): the tools reach only the sender's live client, a message runs as the recipient's next turn behind the person's queued sends, the fourth in a row waits for Run message, and queued and held replies name their target on a `To:` line. In the renderer, a received prompt becomes a closed row with no framing visible and no edit or rewind, a near-miss stays an ordinary prompt, Claude- and Codex-named `send_message` sends become Messaged rows outside any tool group (a receipt-only check stays in its group) (target from the `To:` line or an earlier `list_sessions`), held and failed sends mark the closed row, rows stay closed with tool details expanded, and a held message's Run message / Dismiss post what they always did. A received prompt is recognized with either opener (the current one or the one 4.17.25 wrote), after an LF or a CRLF.
 - Messages between connected machines (`test/agent-peer-messaging.test.ts`, `test/remote-uplink.test.ts`, `test/remote-e2e.test.ts`): agent tools stay local until that socket receives a peer roster; `list_sessions` asks peers in parallel, reads every bounded page, hides read-only rows and omits a peer that times out; peer ingress admits only list, deliver and receipt and blocks the browser vocabulary; envelopes between hosts are sealed with directional keys bound to both device IDs; an opaque reply handle round-trips without a listing on the receiver; queued and held receipts come from the recipient's inbox and a retransmission after it ran is deduplicated; a lost acknowledgment returns a checkable receipt without retrying delivery; and a host whose admission gate is closed (a cloud machine applying an update) refuses a peer message rather than acknowledging and losing it.
 - Unsent text across a rebuilt VS Code panel (#239, `test/composer-session-drafts.dom.test.ts`): each conversation's unsent text is kept in the webview's own state and comes back when the rebuilt panel binds that conversation, never in another one.
@@ -727,15 +727,15 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
 
 - `test/transcript-readability.dom.test.ts` replays provider-shaped shell frames,
   including Grok's background retitle and Antigravity's `CommandLine`. It checks
-  live and replayed row text, running header purposes for all six providers (Codex has
-  no purpose in the captured shape), a generic fallback, late descriptions, the newest
+  live and replayed row text, running header and command step labels for all six providers (Codex has
+  no purpose in the captured shape, so the command appears), a generic fallback, late descriptions, the newest
   running call, late background purposes and capped labels, preserved command details, export, the image strip,
   late image placement, editor opening, and viewer navigation with remote image
   responses. The DeepSeek and desk-alert suites cover the command people approve.
 - `test/tool-media-origin.test.ts` checks that the host tags ordinary tool images
   and sends standalone media for image generation and agent-message images.
   `test/remote-policy.test.ts` checks that remote inlining preserves the tool ID
-  and full-image handle at the existing byte cap.
+  and full-image handle when inlining a file within the 25 MiB full-image cap. Thumbnail tests also check the 96 KiB thumbnail cap.
 - After `npm run compile`, run `node test/transcript-readability.screens.mjs .screens chrome`
   to capture both themes at desk and 390 px touch widths in an installed Chrome.
   The local browser fixture also checks the strip and scroll position before and
@@ -747,6 +747,9 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   The queued Steer and running command scenes exercise a touch held across a duplicate
   queue snapshot and check the refusal notice and header at phone and desk widths in
   both themes, including long labels and the chevron's geometry at narrow widths.
+  The Codex step scene checks the undescribed command label with the details
+  collapsed. The Muse scenes check the strip during a background command, one
+  visible working row during its self-started reply, and the reply's timestamp.
   After syncing the renderer into a keyless relay checkout and building it, run
   `node test/queued-steer-relay.screens.mjs <relay-checkout> <capture-directory>`
   with Node 24 for the encrypted `/chat` journey. The real browser queues a message,
@@ -779,16 +782,16 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   elapsed time across different clocks, one renderer timer, session switching,
   remote project scope, and the ordinary command rail for Codex, Antigravity and
   DeepSeek.
-- `test/workflow-replay.dom.test.ts` runs recorded-shape Claude and Grok frames
+- `test/workflow-replay.dom.test.ts` runs recorded-shape Claude, Grok and Muse frames
   through the host and shared renderer. It checks a linked view opened mid-run,
   duplicate completion signals, and a live reply after the command row with no
-  user bubble or active prompt.
+  user bubble or active prompt. The Muse case checks a fresh working row, reply timestamp and linked view. `test/muse-session.test.ts` checks native turn boundaries, cancellation of a wake-up turn and Stop of an individually identified shell task.
 - `test/delegated-stop.test.ts` exercises native shell-task Stop, failure and
   cancellation alongside the existing workflow and subagent controls.
   `test/acp-integration.test.ts` checks loss of the owning process using the
   existing fake. `test/session-pool.test.ts` covers idle reaper protection.
 - `test/transcript-readability.screens.mjs` captures the running, finished and
-  failed rows with one and three running tasks. It checks the strip and header at
+  failed rows with one and three running tasks. It checks the strip, header and command step at
   320, 360 and 390 px, tap target size, and navigation to the selected command row.
 
 ### `test/media-subagent.dom.test.ts` — generated media + subagent card in a real DOM

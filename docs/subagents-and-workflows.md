@@ -232,7 +232,8 @@ conversation stopped showing its history.
   meaning to learn and carried no information.
   The live workflow row in the shared strip shows its icon, full name, dots
   and clock. The count above conveys ordinary running state, while the row
-  shows a pause, attention or stale status when applicable.
+  shows a pause, attention or stale status when applicable. Needs attention
+  takes precedence over the two-minute stale label.
 - **Closed by default, with a chevron only when there is something to open.**
   The earlier workflow card said everything it knew, all the time: on a phone
   the same run was drawn three times and the pinned copy took half the
@@ -259,7 +260,7 @@ conversation stopped showing its history.
   there is one, and the app's own measurement only while it watches the run
   live; a reopened conversation shows the provider's time or none, never an
   invented one. A running workflow with no new frame for two minutes says "no
-  update for 2 min". A settled “in background” subagent has neither a clock
+  update for 2 min" when it does not need attention. A settled “in background” subagent has neither a clock
   nor a staleness warning; it makes no claim that work is still running.
 - **At most three dots in a long workflow's header.** Eight dots crowded the
   header, most of all on a phone. Up to four steps, every dot shows. Past
@@ -304,16 +305,16 @@ conversation stopped showing its history.
   not open. When a workflow finishes, its strip entry disappears and the
   original transcript card becomes a closed report. The strip disappears
   when all its work has settled.
-- **One marker, one colour vocabulary.** The header dots, the steps and the
-  agent rows all use the same small circle: **green** for done, **blue** for
+- **One marker, one colour vocabulary.** The header dots and agent rows use
+  9 px markers, and the stepper uses 14 px rings. **Green** means done, **blue** means
   the current step, a **grey** ring for what comes next (dashed when the
-  state is unknown), **red** for failed, and a **grey** ring with a stroke for
+  state is unknown), a **red** triangle means failed, and a **grey** ring with a stroke means
   stopped. Before, the steps used text glyphs of different widths and no
   colour, so they did not visibly match the coloured dots in the header.
 - **The process on top, as rings on a track.** An open card draws its steps
   in their own band under the header: a ring per step, green filled for done,
   a blue ring for the step in progress, a hollow grey ring for what comes
-  next and a red ring for a failed one, with the track green up to the step
+  next and a red triangle for a failed one, with the track green up to the step
   in progress. The step in progress is bold, a stopped one struck through.
   Drawn as a row, the steps read as the first item of the agent list rather
   than a picture of the run. A long run folds like the header dots: the step

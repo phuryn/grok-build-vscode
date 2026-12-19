@@ -1440,6 +1440,32 @@ describe("Muse prompt input", () => {
 });
 
 describe("Muse turn admission and process ownership", () => {
+  it("publishes a self-started turn's boundaries and cancels that turn by its own id", async () => {
+    const s = await ready();
+    const prompt = s.session.prompt("session", [{ type: "text", text: "Start the ticker" }]);
+    s.admission.resolve({ status: "accepted", disposition: "started", turnId: "user" });
+    s.event("turn/started", { turnId: "user", commandId: "user" });
+    s.event("turn/completed", { turnId: "user", terminal: "completed" });
+    await prompt;
+    s.event("turn/started", { turnId: "wake" });
+    s.event("item/started", { item: { kind: "agentMessage", itemId: "reply", turnId: "wake", revision: 1, text: "Ticker finished" } });
+    await s.session.cancel("session");
+    expect(s.command).toHaveBeenCalledWith("turn/cancel", { sessionId: "session", turnId: "wake" });
+    s.command.mockRejectedValueOnce(new MspError({ code: -32030, message: "turn ended", data: { kind: "commandRejected" } }));
+    await expect(s.session.cancel("session")).resolves.toBeUndefined();
+    s.event("turn/completed", { turnId: "user", terminal: "completed" });
+    s.event("turn/completed", { turnId: "wake", terminal: "cancelled" });
+    await new Promise(resolve => setImmediate(resolve));
+    const updates = s.client.notify.mock.calls.map((call: any[]) => call[1].update);
+    const edges = updates.filter(update => update._meta?.["muse/followUp"]);
+    expect(edges.map(update => update._meta["muse/followUp"])).toEqual([
+      { turnId: "wake", phase: "started" }, { turnId: "wake", phase: "ended", terminal: "cancelled" },
+    ]);
+    const reply = updates.findIndex(update => update.sessionUpdate === "agent_message_chunk");
+    expect(reply).toBeGreaterThan(updates.indexOf(edges[0]));
+    expect(reply).toBeLessThan(updates.indexOf(edges[1]));
+  });
+
   it.each([false, true])("admits a queued prompt with delivery already observed=%s and waits for its own terminal", async observed => {
     const s = await ready();
     if (observed) s.event("turn/started", { turnId: "delivery" });
@@ -1460,8 +1486,10 @@ describe("Muse turn admission and process ownership", () => {
 
   it.each([false, true])("withdraws a queued prompt, including cancel before admission=%s", async beforeAdmission => {
     const s = await ready();
-    s.event("turn/started", { turnId: "delivery" });
+    // Stop while idle still does nothing. Once a self-started turn has begun,
+    // its own Stop is meaningful; a queued prompt must only reclaim itself.
     await s.session.cancel("session");
+    s.event("turn/started", { turnId: "delivery" });
     const prompt = s.session.prompt("session", [{ type: "text", text: "hello" }]);
     const settled = vi.fn(); void prompt.then(settled);
     if (beforeAdmission) await s.session.cancel("session");
@@ -1476,6 +1504,23 @@ describe("Muse turn admission and process ownership", () => {
     s.event("turn/unqueued", { turnId: "user" });
     await expect(prompt).resolves.toEqual({ stopReason: "cancelled" });
     expect(s.command).not.toHaveBeenCalledWith("turn/cancel", expect.anything());
+  });
+
+  it("stops the live background shell by its native task ID and drops the target when it ends", async () => {
+    const s = await ready(["task/stop"]);
+    const item = { kind: "toolCall", itemId: "task", callId: "call", tool: "powershell", revision: 1,
+      args: JSON.stringify({ command: "node ticker.cjs 12 5000" }), status: "inProgress", backgroundStatus: { state: "backgrounded" } };
+    s.event("item/updated", { item });
+    s.command.mockResolvedValueOnce({ status: "accepted", taskId: "task" });
+    await expect(s.session.stopDelegatedWork("session", "backgroundCommand", "task")).resolves.toEqual({ stopped: true });
+    expect(s.command).toHaveBeenCalledWith("task/stop", { sessionId: "session", taskId: "task" });
+    s.event("item/completed", { item: { ...item, revision: 2, status: "cancelled" } });
+    await expect(s.session.stopDelegatedWork("session", "backgroundCommand", "task")).resolves.toEqual({ stopped: false });
+    expect(s.command.mock.calls.filter(([method]) => method === "task/stop")).toHaveLength(1);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(s.client.notify.mock.calls.map((call: any[]) => call[1].update)).toContainEqual(expect.objectContaining({
+      status: "completed", _meta: { "muse/backgroundCommand": expect.objectContaining({ status: "cancelled", canStop: false }) },
+    }));
   });
 
   it("cancels only the admitted prompt when launch wins the unqueue race", async () => {

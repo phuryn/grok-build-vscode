@@ -14,7 +14,7 @@ const cases = [
   ["muse", "List files in current folder", "Get-ChildItem"],
   ["deepseek", "Print the current date", "Get-Date"],
   ["agy", "Print current date", "Get-Date"],
-  ["codex", "Run git status", "git status --short"],
+  ["codex", "git status --short", "git status --short"],
 ];
 
 describe("command purpose in the transcript", () => {
@@ -73,6 +73,27 @@ describe("command purpose in the transcript", () => {
       rawInput: { command: "rg '^#' TESTS.md", description: "List headings of the testing docs" } } });
     record();
     expect(seen).toEqual(["Read the release procedure", "List headings of the testing docs"]);
+    h.window.close();
+  });
+
+  it("shows an undescribed command in the step, with whitespace collapsed and both ends visible", () => {
+    const h = bootWebview({ remote: true });
+    const command = "npm   run\n" + "build-for-release-".repeat(5) + " -- --watch";
+    dispatch(h.window, { type: "toolCall", call: { toolCallId: "cmd", kind: "execute", title: command,
+      status: "in_progress", rawInput: { command } } });
+    const group = h.doc.querySelector(".tool-group")!;
+    click(h.window, group.querySelector(".tool-group-header")!);
+    const label = group.querySelector<HTMLElement>(".tool-item-label")!;
+    expect(label.textContent).toBe(group.querySelector(".tool-group-label")?.textContent);
+    expect(label.textContent).toHaveLength(TOOL_LABEL_MAX);
+    expect(label.textContent).toMatch(/^npm run .*….* -- --watch$/);
+    expect(label.title).toBe(command.replace(/\s+/g, " "));
+    dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "cmd", status: "completed", rawOutput: "Done" } });
+    dispatch(h.window, { type: "messageChunk", text: "Done" });
+    const row = h.doc.querySelector<HTMLElement>(".tool-flat")!;
+    expect(row.querySelector(".tool-label")?.textContent).toBe(label.textContent);
+    click(h.window, row);
+    expect(row.querySelector(".tool-cmd")?.textContent).toBe(command);
     h.window.close();
   });
 

@@ -9,6 +9,7 @@ import { RemoteClientState } from "../src/remote-client-state";
 import type { HostMsg } from "../src/protocol";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
 import background from "./fixtures/background-commands.json";
+import { Projection } from "../adapters/muse/projection.mts";
 
 const windows: Harness["window"][] = [];
 const dirs: string[] = [];
@@ -46,7 +47,7 @@ const order = (h: Harness) => [...h.doc.querySelectorAll(".msg.user .body, .work
 
 // Keep the real ACP dispatcher, sidebar listeners, emit/buffer, replay boundary
 // and renderer. Only process startup and unrelated host services are stubbed.
-async function coldReplay(h: Harness, history: (client: AcpClient) => void, provider: "grok" | "claude" = "grok") {
+async function coldReplay(h: Harness, history: (client: AcpClient) => void, provider: "grok" | "claude" | "muse" = "grok") {
   const cwd = mkdtempSync(join(tmpdir(), "workflow-replay-"));
   dirs.push(cwd);
   vi.stubEnv("GROK_HOME", cwd);
@@ -105,6 +106,58 @@ async function coldReplay(h: Harness, history: (client: AcpClient) => void, prov
 }
 
 describe("background command replies", () => {
+  it("tracks the Muse ticker after its prompt and shows one fresh working row and its reply timestamp", async () => {
+    const desk = view(80);
+    const phone = bootWebview({ remote: true });
+    windows.push(phone.window);
+    for (const h of [desk, phone]) dispatch(h.window, { type: "providerState", providers: [{ id: "muse", connected: true }] });
+    const { sidebar, session, client } = await coldReplay(desk, () => {}, "muse");
+    delete sidebar.sendRemoteSession;
+    sidebar.authorizedSessionCwds = () => [session.cwd];
+    sidebar.sendRemoteClient.mockImplementation((_id: string, message: HostMsg) => dispatch(phone.window, structuredClone(message)));
+    sidebar.displayMode = () => "agent";
+    sidebar.refreshWorkflowCompletions = vi.fn();
+    sidebar.startTurnDiffBaseline = vi.fn();
+    const emit = (message: HostMsg) => sidebar.emit(session, message);
+    const update = (frame: unknown) => wire(client, "session/update", frame);
+    const projection = new Projection(update, () => {});
+    const item = { kind: "toolCall", itemId: "task", callId: "call", turnId: "user", tool: "powershell",
+      args: JSON.stringify({ command: "node ticker.cjs 12 5000", description: "Start ticker background", yield_time_ms: 1000 }) };
+    emit({ type: "userMessage", text: "Start the ticker", chips: [] });
+    emit({ type: "agentStart" });
+    projection.accept("item/started", { item: { ...item, revision: 1, status: "inProgress" } });
+    projection.accept("item/updated", { item: { ...item, revision: 2, status: "inProgress", backgroundStatus: { state: "backgrounded" } } });
+    emit({ type: "messageChunk", text: "Ticker started." });
+    emit({ type: "agentEnd" });
+    const pin = () => desk.doc.querySelector(".workflow-pin-summary");
+    expect(pin()?.textContent).toBe("1 runningStart ticker background");
+    expect(desk.doc.querySelector(".background-command-state")?.textContent).toContain("Running in background");
+    sidebar.remoteClients.ready("phone");
+    sidebar.focusRemoteSession("phone", session, false);
+    expect(phone.doc.querySelector(".workflow-pin-summary")?.textContent).toBe(pin()?.textContent);
+    projection.accept("item/completed", { item: { ...item, revision: 3, status: "completed", backgroundStatus: { state: "backgrounded" }, visibleOutput: "PROBE_TICK_12\n" } });
+    expect(pin()).toBeNull();
+    const boundary = (turnId: string, phase: string, terminal?: string) => update({ sessionUpdate: "session_info_update", _meta: { "muse/followUp": { turnId, phase, terminal } } });
+    boundary("wake", "started");
+    const token = session.turnToken;
+    expect(token).toBeDefined();
+    boundary("wake", "started");
+    expect(session.turnToken).toBe(token);
+    answer(client, "Ticker finished — all 12 ticks printed.");
+    for (const h of [desk, phone]) expect(h.doc.querySelectorAll(".turn-working, .grokking")).toHaveLength(1);
+    boundary("other", "ended", "completed");
+    expect(session.turnToken).toBe(token);
+    boundary("wake", "ended", "completed");
+    expect(session.turnToken).toBeUndefined();
+    boundary("wake", "started");
+    expect(session.turnToken).toBeUndefined();
+    for (const h of [desk, phone]) {
+      expect(h.doc.querySelectorAll(".turn-working, .grokking")).toHaveLength(0);
+      const reply = [...h.doc.querySelectorAll(".msg.agent")].find(el => el.textContent?.includes("Ticker finished"));
+      expect(reply?.querySelector(".msg-timestamp")?.textContent).toBeTruthy();
+    }
+  });
+
   it.each(["claude", "grok"] as const)("streams the %s follow-up to desk and a phone opened during the command", async provider => {
     const desk = view(80);
     const phone = bootWebview({ remote: true });

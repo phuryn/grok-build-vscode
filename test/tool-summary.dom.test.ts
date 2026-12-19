@@ -87,18 +87,18 @@ describe("tool-call labels (single-call flat line)", () => {
     expect(flatLabel(doc)).toBe("Search image_edit|/imagine");
   });
 
-  it("a command shows 'Run <program>' (flags/payload dropped — full text is in the IN/OUT detail)", () => {
+  it("an undescribed command shows its flags and arguments", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "1", kind: "execute", title: "Execute `ls`", rawInput: { command: "ls -la /tmp" } }));
     close(window);
-    expect(flatLabel(doc)).toBe("Run ls"); // -la is a flag → dropped
+    expect(flatLabel(doc)).toBe("ls -la /tmp");
   });
 
-  it("a command keeps a non-flag subcommand: 'Run git status'", () => {
+  it("an undescribed command shows its subcommand and flags", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "1", kind: "execute", title: "Execute", rawInput: { command: "git status --short" } }));
     close(window);
-    expect(flatLabel(doc)).toBe("Run git status");
+    expect(flatLabel(doc)).toBe("git status --short");
   });
 
   it("a tool we didn't predict still renders, using grok's own title", () => {

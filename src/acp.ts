@@ -371,6 +371,8 @@ export class AcpClient extends EventEmitter {
     this.emit("backgroundCommands", this.backgroundCommands.snapshot());
   });
   private prompting = false;
+  private museFollowUpId?: string;
+  private readonly museFollowUpsSeen = new Set<string>();
 
   backgroundCommandSnapshot() { return this.backgroundCommands.snapshot(); }
 
@@ -378,6 +380,8 @@ export class AcpClient extends EventEmitter {
 
   disconnectBackgroundCommands(): void {
     this.backgroundCommands.disconnect();
+    this.museFollowUpId = undefined;
+    this.museFollowUpsSeen.clear();
   }
   private rl?: Interface;
   private nextId = 1;
@@ -720,6 +724,8 @@ export class AcpClient extends EventEmitter {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
     this.backgroundCommands.reset();
+    this.museFollowUpId = undefined;
+    this.museFollowUpsSeen.clear();
     this.currentGoal = undefined;
     this.openingSession = true;
     let raw: any;
@@ -816,6 +822,8 @@ export class AcpClient extends EventEmitter {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
     this.backgroundCommands.reset();
+    this.museFollowUpId = undefined;
+    this.museFollowUpsSeen.clear();
     // Replay precedes the response and may use a different parent wire ID.
     // Only an explicit spawn identifies a child until the load completes.
     this.loadingChildSessionIds = new Set();
@@ -2004,8 +2012,25 @@ export class AcpClient extends EventEmitter {
         this.backgroundCommands.acceptClaude(u, (id, running) =>
           this.delegatedStopToken("backgroundCommand", id, running, !running));
       }
+      if (this.provider === "muse") {
+        this.backgroundCommands.acceptMuse(u, (id, running) =>
+          this.delegatedStopToken("backgroundCommand", id, running, !running));
+        const followUp = u?.sessionUpdate === "session_info_update" && u._meta?.["muse/followUp"];
+        if (typeof followUp?.turnId === "string" && followUp.turnId) {
+          if (followUp.phase === "started" && !this.prompting && !this.museFollowUpId && !this.museFollowUpsSeen.has(followUp.turnId)) {
+            this.museFollowUpId = followUp.turnId;
+            this.museFollowUpsSeen.add(followUp.turnId);
+            this.emit("backgroundFollowUpStarted");
+          } else if (followUp.phase === "ended" && this.museFollowUpId === followUp.turnId) {
+            this.museFollowUpId = undefined;
+            this.backgroundCommands.endFollowUp();
+            this.endTurn(followUp.terminal === "cancelled" ? "cancelled" : followUp.terminal === "failed" ? "failed" : "completed");
+            this.emit("backgroundFollowUpEnded", followUp.terminal === "cancelled");
+          }
+        }
+      }
       const kind = normalized.update?.sessionUpdate;
-      if (!this.prompting && (kind === "agent_message_chunk" || kind === "agent_thought_chunk" || kind === "tool_call")
+      if (this.provider !== "muse" && !this.prompting && (kind === "agent_message_chunk" || kind === "agent_thought_chunk" || kind === "tool_call")
           && this.backgroundCommands.beginFollowUp()) this.emit("backgroundFollowUpStarted");
     }
     const compact = normalized.autoCompaction;
@@ -2125,7 +2150,7 @@ export class AcpClient extends EventEmitter {
   }
 
   private ownsBackgroundUpdate(sessionId: unknown): boolean {
-    return (this.provider === "claude" || this.provider === "grok")
+    return (this.provider === "claude" || this.provider === "grok" || this.provider === "muse")
       && !!this.sessionId && sessionId === this.sessionId
       && !this.loadingSessionId && !this.openingSession && !this.processExited;
   }

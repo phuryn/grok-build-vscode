@@ -148,6 +148,28 @@ export class BackgroundCommands {
     if (this.set(id, { ...task, toolCallId, command: task.command ?? stringValue(output.command) })) this.changed();
   }
 
+  acceptMuse(update: any, stopToken: (id: string, running: boolean) => string | undefined): void {
+    const meta = update?._meta?.["muse/backgroundCommand"];
+    const id = stringValue(meta?.taskId);
+    const toolCallId = stringValue(update?.toolCallId);
+    if (!id || !toolCallId || update.kind !== "execute") return;
+    const reported = statusOf(meta.status);
+    const status = reported === "finished" && Number.isSafeInteger(meta.exitCode) && meta.exitCode !== 0 ? "failed" : reported;
+    if (status === "unavailable") return;
+    const previous = this.tasks.get(id);
+    if (!previous && status !== "running") return;
+    if (previous && (previous.toolCallId !== toolCallId || isTerminal(previous.status))) return;
+    const canStop = meta.canStop === true && status === "running";
+    const token = stopToken(toolCallId, canStop);
+    if (this.set(id, {
+      ...previous, toolCallId, status, canStop, stopToken: token,
+      startedAt: previous?.startedAt ?? performance.now(),
+      command: stringValue(update.rawInput?.command) ?? previous?.command,
+      purpose: stringValue(update.rawInput?.description) ?? previous?.purpose,
+      exitCode: Number.isSafeInteger(meta.exitCode) ? meta.exitCode : previous?.exitCode,
+    })) this.changed();
+  }
+
   acceptGrokSnapshot(tasks: unknown): void {
     if (!Array.isArray(tasks)) return;
     const now = performance.now();
