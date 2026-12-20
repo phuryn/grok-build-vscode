@@ -22,11 +22,11 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
     expect(normalized.models.availableModels[0]).toMatchObject({ modelId: value, name: "DeepSeek V4.1 Flash 1017", description: "Catalog description" });
     expect(normalized.models.currentModelId).toBe(value);
   });
-  it("adds dsh's own 1017 badge only under dsh's condition", () => {
+  it("names deepseek-flash as DeepSeek lists it, with no release tag of ours", () => {
+    // The alias moved from 1017 to 1214 on 2026-12-14; a tag we add goes stale.
     const flash = JSON.stringify(["deepseek-official", "deepseek-flash"]);
-    expect(deepseekModelName("DeepSeek-V4.1-Flash", flash)).toBe("DeepSeek V4.1 Flash 1017");
-    expect(deepseekModelName("DeepSeek-V4.1-Flash", JSON.stringify(["deepseek-account", "deepseek-flash"]))).toBe("DeepSeek V4.1 Flash 1017");
-    expect(deepseekModelName("DeepSeek-V4.1-Flash", JSON.stringify(["someone-else", "deepseek-flash"]))).toBe("DeepSeek V4.1 Flash");
+    expect(deepseekModelName("DeepSeek-V4.1-Flash", flash)).toBe("DeepSeek V4.1 Flash");
+    expect(deepseekModelName("DeepSeek-V4.1-Flash", JSON.stringify(["deepseek-account", "deepseek-flash"]))).toBe("DeepSeek V4.1 Flash");
     expect(deepseekModelName("DeepSeek-V4.2-Flash", flash)).toBe("DeepSeek V4.2 Flash");
     expect(deepseekModelName("deepseek-v4-flash", JSON.stringify(["deepseek-official", "deepseek-v4-flash"]))).toBe("DeepSeek V4 Flash");
     expect(deepseekModelName("DeepSeek-V4.1-Flash", "not json")).toBe("DeepSeek V4.1 Flash");
@@ -91,7 +91,7 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
     client.on("contextUsage", (used, window) => usage.push({ used, window }));
     await client.start(); await client.newSession();
     expect(init[0]).toMatchObject({ authMethods: [], agentCapabilities: { promptCapabilities: { image: true } } });
-    expect(client.availableModels.map(m => m.name)).toEqual(["DeepSeek V4 Flash", "DeepSeek V4.1 Flash 1017", "DeepSeek V4 Pro"]);
+    expect(client.availableModels.map(m => m.name)).toEqual(["DeepSeek V4 Flash", "DeepSeek V4.1 Flash", "DeepSeek V4 Pro"]);
     expect(client.currentModelId).toBe('["deepseek-official","deepseek-v4-flash"]');
     expect(client.acceptsImageAttachments).toBe(false);
     const value = '["deepseek-official","deepseek-flash"]';

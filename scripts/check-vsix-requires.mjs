@@ -77,8 +77,8 @@ for (const specifier of ["@modelcontextprotocol/sdk/client/index.js", "@modelcon
     if (!file.startsWith(connectorRuntime) || !packedSet.has(file)) problems.push(`Connector check SDK is NOT packed: ${specifier}`);
   } catch { problems.push(`Connector check SDK could not resolve: ${specifier}`); }
 }
-for (const file of ["resources/deepseek/image-acp-register.mjs", "resources/deepseek/image-acp-loader.mjs"]) {
-  if (!packedSet.has(file)) problems.push(`Missing DeepSeek image negotiation resource (${file})`);
+for (const file of ["resources/deepseek/image-acp-register.mjs", "resources/deepseek/image-acp-loader.mjs", "resources/deepseek/default-model.patch.yml"]) {
+  if (!packedSet.has(file)) problems.push(`Missing DeepSeek launch resource (${file})`);
 }
 if (existsSync(path.join(root, connectorRuntime))) {
   for (const entry of readdirSync(path.join(root, connectorRuntime), { recursive: true, withFileTypes: true })) {

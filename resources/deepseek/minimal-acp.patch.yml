@@ -1,4 +1,5 @@
 # dsh 0.2.1-rc.5: retain the complete sdk-minimal tree, replace only transport.
+# The model is the newest V4.1 Flash, as in default-model.patch.yml.
 - id: sdk-app-startup
   disabled: true
 - id: sdk-jsonrpc-server
@@ -11,4 +12,4 @@
       inject: [acpAppStartup]
       config:
         provider: deepseek-official
-        model: deepseek-v4-flash
+        model: deepseek-flash

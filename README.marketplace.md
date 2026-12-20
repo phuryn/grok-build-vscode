@@ -177,7 +177,7 @@ How it works, and the choices behind it: [research/antigravity-acp.md](https://g
 - **Stop and send.** Queue a message while DeepSeek works, then choose **Stop and send** on that message to stop the running turn and send it next. The other queued messages keep their order. When a turn finishes normally, its launched subagent cards show finished, with any result reported through DeepSeek's reply.
 - **Forks as text.** Edit a prompt, branch from a reply or continue in a new chat on the same harness and model. The new chat receives the earlier turns with its first message.
 - **Connectors.** Both harnesses check your connectors when you start or reopen a chat, including a branch or continuation. The chat tells you which were left out and why.
-- **Image attachments.** Choose a model that reads images, such as V4.1 Flash, then attach or paste an image on your computer or a linked phone or browser. If you switch to a model that cannot read images, your attached image stays in the composer until you switch back or remove it. Earlier images reopen as placeholders.
+- **Image attachments.** The default model, V4.1 Flash, reads images. Attach or paste an image on your computer or a linked phone or browser. If you switch to a model that cannot read images, your attached image stays in the composer until you switch back or remove it. Earlier images reopen as placeholders.
 - **History.** Reopen a conversation after the editor or app restarts to see earlier prompts, replies and tool calls when DeepSeek's saved conversation is readable. If it is unavailable, the chat tells you.
 - **Not yet:** Mid-turn Steer, Plan, compacting on demand, and individual subagent results.
 

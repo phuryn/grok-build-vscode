@@ -33,6 +33,8 @@ it("stages the connector-check SDK and verifies its packaged entries and the Dee
   expect(check).toContain('connectorRequire.resolve(specifier)');
   expect(check).toContain('"resources/deepseek/image-acp-loader.mjs"');
   expect(check).toContain('"resources/deepseek/image-acp-register.mjs"');
+  // Every Default spawn reads it; a vsix without it cannot start DeepSeek.
+  expect(check).toContain('"resources/deepseek/default-model.patch.yml"');
 });
 
 describe("marketplace vs GitHub README", () => {

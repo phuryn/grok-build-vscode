@@ -247,10 +247,17 @@ describe("pinned private DeepSeek runtime", () => {
       expect(overlay).not.toMatch(/id: pwsh-sandbox\r?\n\s*name:/);
       expect(overlay).not.toMatch(/sandbox-policy|danger-full-access|approval:/);
       expect(full.args.at(-1)!.startsWith(full.env.DSH_HOME! + path.sep)).toBe(true);
-    } else expect(full.args).not.toContain("--patch");
+    } else expect(full.args.filter(a => a === "--patch")).toHaveLength(1);
+    // Every platform starts new Default chats on the newest V4.1 Flash, with
+    // the profile's provider restated (a config row replaces the whole block).
+    const model = full.args.find(a => a.endsWith("afk-default-model.patch.yml"))!;
+    expect(full.args[full.args.indexOf(model) - 1]).toBe("--patch");
+    expect(fs.readFileSync(model, "utf8")).toMatch(/^- id: acp\r?\n  config:\r?\n    provider: deepseek-official\r?\n    model: deepseek-flash\r?\n?$/m);
     const minimal = new DeepSeekBackend({ storageRoot, platform, harness: "minimal" }).spawn(options);
     expect(minimal.args).toContain("sdk-minimal");
     expect(fs.readFileSync(minimal.args.at(-1)!, "utf8")).not.toContain("dsh-pwsh-local");
+    expect(fs.readFileSync(minimal.args.at(-1)!, "utf8")).toMatch(/^        model: deepseek-flash$/m);
+    expect(minimal.args.some(a => a.endsWith("afk-default-model.patch.yml"))).toBe(false);
     expect(full.env.DSH_PERMISSION_MODE).toBeUndefined();
   });
 });

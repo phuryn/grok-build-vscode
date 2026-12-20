@@ -1,0 +1,11 @@
+# dsh 0.2.1-rc.5's ACP profile starts new chats on deepseek-v4-flash, an id
+# DeepSeek's /models no longer lists (read 2026-12-20) and a model that cannot
+# read images. deepseek-flash is the newest V4.1 Flash (DeepSeek moved the
+# alias to 1214 on 2026-12-14) and already the default of dsh's own base
+# composition, in 0.2.1-rc.5 and 0.3.0-rc.4 alike. A row's config replaces
+# the profile's whole block (measured: without `provider`, session/new offered
+# no model at all), so it restates the profile's provider.
+- id: acp
+  config:
+    provider: deepseek-official
+    model: deepseek-flash

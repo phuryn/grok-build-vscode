@@ -30,14 +30,10 @@ export function deepseekModelName(name: string, value?: string): string {
   if (!/^deepseek[-\s]/i.test(name)) return name;
   const pretty = name.replace(/^deepseek/i, "DeepSeek").replace(/-/g, " ")
     .replace(/\bv(?=\d)/gi, "V").replace(/\b(flash|pro)\b/gi, v => v[0].toUpperCase() + v.slice(1).toLowerCase());
-  // Mirrors dsh's own `ui-deepseek-model-label-1017` badge, under its exact
-  // condition: official/account route, id deepseek-flash, catalog name
-  // DeepSeek-V4.1-Flash. A renamed catalog entry drops it, as dsh's does.
-  let route: unknown;
-  try { route = value ? JSON.parse(value) : undefined; } catch { route = undefined; }
-  const flash1017 = name === "DeepSeek-V4.1-Flash" && Array.isArray(route) && route[1] === "deepseek-flash"
-    && (route[0] === "deepseek-official" || route[0] === "deepseek-account");
-  return flash1017 ? pretty + " 1017" : pretty;
+  // No release tag: `deepseek-flash` is an alias DeepSeek moves between
+  // releases (1017, then 1214 on 2026-12-14), so a tag copied from dsh's
+  // 0.2.1-rc.5 badge plugin named the wrong model within two months.
+  return pretty;
 }
 export function normalizeDeepSeekSession(response: any): any {
   const model = config(response?.configOptions, "model");
@@ -84,7 +80,7 @@ export class DeepSeekBackend implements AcpBackend<"deepseek"> {
     const assets = this.options.assets ?? path.join(__dirname, "../resources/deepseek");
     // The pinned bridge's initialize flag otherwise limits the whole process
     // to the default model's modality. Materialize the narrowly scoped loader
-    // alongside the overlays, without changing the configured default.
+    // alongside the overlays.
     fs.mkdirSync(env.DSH_HOME!, { recursive: true });
     for (const asset of ["image-acp-register.mjs", "image-acp-loader.mjs"]) {
       const target = path.join(this.dshHome, asset);
@@ -95,9 +91,11 @@ export class DeepSeekBackend implements AcpBackend<"deepseek"> {
       runtime.cli, "--profile", harness === "minimal" ? "sdk-minimal" : "acp"];
     // An external Node cannot read Electron's app.asar. Materialize the shipped
     // overlay in our own home; the profile's user patches stay isolated there.
-    const overlay = harness === "minimal" ? "minimal-acp.patch.yml"
-      : deepseekShellUnsandboxed(harness, this.options.platform) ? "windows-shell.patch.yml" : undefined;
-    if (overlay) {
+    // Default's model row sits apart from the Windows shell row: every
+    // platform needs the newest default, only Windows needs the shell swap.
+    const overlays = harness === "minimal" ? ["minimal-acp.patch.yml"]
+      : ["default-model.patch.yml", ...deepseekShellUnsandboxed(harness, this.options.platform) ? ["windows-shell.patch.yml"] : []];
+    for (const overlay of overlays) {
       const patch = path.join(env.DSH_HOME!, "afk-" + overlay);
       fs.mkdirSync(env.DSH_HOME!, { recursive: true });
       const content = fs.readFileSync(path.join(assets, overlay));
