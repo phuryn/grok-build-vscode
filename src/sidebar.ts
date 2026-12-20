@@ -53,7 +53,7 @@ import { AgentPeerMessaging } from "./agent-peer-messaging";
 import { AgentSessionDirectory, type AgentSessionCandidate } from "./agent-session-directory";
 import { isAgentMessageId, supportsAgentMessagingMcp } from "./agent-tools";
 import type { AcpProvider, BackendSessionListEntry } from "./acp-backend";
-import { usesAdapterHistory, isInternalProvider, INTERNAL_PROVIDERS, supportsSessionDeletion, supportsHistoryDeletion, supportsModeSwitching, supportsAutoAccept, supportsClientMcpServers, usesPerCallContextOccupancy, supportsFork } from "./acp-backend";
+import { usesAdapterHistory, isInternalProvider, INTERNAL_PROVIDERS, supportsSessionDeletion, supportsHistoryDeletion, supportsModeSwitching, supportsAutoAccept, supportsClientMcpServers, usesPerCallContextOccupancy, supportsFork, usesTextFork } from "./acp-backend";
 import { CODEX_ACP_ADAPTER_VERSION, CodexBackend, isCodexCredentialError } from "./codex-backend";
 import { locateCodexCli, resolveCodexHome } from "./codex-cli-locator";
 import { foldersWithRecentSends } from "./project-init";
@@ -174,8 +174,9 @@ import { MuseVoiceTimeoutError } from "./muse-voice";
 import { summarizeForSpeech } from "./speech-summary";
 import type { PromptResultMeta, PromptUsage, SessionInfoContext } from "./acp-dispatch";
 import { DeepSeekBackend, DEEPSEEK_COLD_REOPEN, type DeepSeekHarness } from "./deepseek-backend";
+import { readDeepSeekHistory } from "./deepseek-history";
 import { DEEPSEEK_API_KEY_SECRET, deepseekKey, validDeepSeekKey, isDeepSeekCredentialError, deepseekPromptErrorText } from "./deepseek-auth";
-import { locateDeepSeek, installManagedDeepSeek, DEEPSEEK_VERSION } from "./deepseek-managed-installer";
+import { locateDeepSeek, installManagedDeepSeek, DEEPSEEK_VERSION, deepseekRuntimePaths } from "./deepseek-managed-installer";
 import { MediaRef, adapterCompactSignal, adapterContextOccupancy, agentTimestampMsFromMeta, autoCompactStartedNote, childStreamFromRoute, commandOutputForToolCall, commandOutputFromLiveTerminal, contextUsedFromCompactNotification, enforceCompleteSessionCost, errorDetail, gateZeroTokenMeta, isAuthErrorText, isCredentialError, isIncompatibleAgentError, isResumeNotFound, isRateLimitError, isSubagentLifecycleUpdate, occupancyFromAdapterTurn, parseSessionInfoContext, permissionOutcomeFor, promptErrorText, rateLimitNoticeText, sessionInfoCacheFresh, sumUsage, summarizeBackgroundCommand, usageIsRealMeasurement, type UpdateRoute } from "./acp-dispatch";
 import { createMcpPrepareState, prepareMcpToolCall } from "./mcp-tool";
 import { HIDDEN_EFFORTS, CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
@@ -1010,12 +1011,14 @@ type DesktopWorktreeAction = Extract<WebviewMsg, { type: "desktopWorktree" }>;
 type NewChatSpawn = {
   provider: AcpProvider; modelId?: string; cwd: string; draft?: string;
   continuation?: ProviderContinuation; worktree?: Session["worktree"];
+  deepseekHarness?: DeepSeekHarness; textFork?: { name: string; prompt: string };
 };
 type StartSessionOptions = {
   silent?: boolean; canReplace?: () => boolean; modelId?: string; deepseekHarness?: DeepSeekHarness;
   museMode?: MuseDefaultMode;
   agyRemoteClientId?: string; remoteStart?: boolean; continuation?: ProviderContinuation;
   pinProvider?: boolean;
+  textFork?: NewChatSpawn["textFork"];
 };
 
 export class GrokSidebar {
@@ -4996,20 +4999,23 @@ export class GrokSidebar {
     this.postProjectsRailChatTarget();
   }
 
-  private async newEditorSession(existing: EditorChatTab | undefined, cwd: string, spawn?: NewChatSpawn): Promise<void> {
+  private async newEditorSession(existing: EditorChatTab | undefined, cwd: string, spawn?: NewChatSpawn): Promise<string | undefined> {
     const session = this.newLocalSession();
     this.setSessionCwd(session, spawn?.cwd ?? cwd, this.workspaceRoot());
     if (spawn?.worktree) session.worktree = spawn.worktree;
     session.provider = spawn?.provider ?? this.defaultProviderForProject(this.sessionCwd(session));
     const tab = this.showEditorConversation(session, spawn ? existing : this.reusableEditor(existing));
     if (!tab) return;
-    await this.startSession(undefined, session, "replace", undefined, spawn?.continuation
+    await this.startSession(undefined, session, "replace", undefined, spawn?.deepseekHarness
+      ? { modelId: spawn.modelId, deepseekHarness: spawn.deepseekHarness, textFork: spawn.textFork, pinProvider: true }
+      : spawn?.continuation
       ? { modelId: spawn.modelId, continuation: spawn.continuation }
       : spawn?.modelId ? { modelId: spawn.modelId } : undefined);
     if (spawn?.draft) this.restoreComposerFor(session, undefined, spawn.draft, undefined, true, tab);
     if (!spawn && tab.ready && this.editorChatFor(session) === tab) this.restoreClosedDesktopDraft(session, tab);
     this.sweepEmptySessions(this.sessionCwd(session));
     this.postSessionsList();
+    return session.client ? session.activeSessionId : undefined;
   }
 
   private replayEditorChat(tab: EditorChatTab, switchDraft?: boolean): void {
@@ -7855,7 +7861,17 @@ Only continue if you trust this code.`,
    *  their first prompt. Grok edits by rewinding the conversation instead. */
   private firstPromptEditable(session: Session): boolean {
     return session.provider !== "grok" && supportsFork(session.provider)
-      && (session.provider === "agy" || session.client?.supportsTurnFork?.() === true);
+      && (usesTextFork(session.provider) || session.client?.supportsTurnFork?.() === true);
+  }
+
+  private deepseekHasTranscript(session: Session): boolean {
+    return session.buffer.some(frame => frame.type === "userMessage" || frame.type === "userMessageChunk"
+      || frame.type === "messageChunk" || frame.type === "toolCall");
+  }
+
+  private turnForkSupported(session: Session): boolean {
+    if (session.provider === "deepseek") return !session.hasHistory || this.deepseekHasTranscript(session);
+    return usesTextFork(session.provider) || session.client?.supportsTurnFork?.() === true;
   }
 
   /** There is no reply before a first prompt to branch from, so editing it is
@@ -7877,6 +7893,10 @@ Only continue if you trust this code.`,
       modelId: session.client?.currentModelId || undefined,
       cwd: this.sessionCwd(session),
       draft: agyShortcuts && text ? restoreAgySkillShortcuts(text) : text,
+      ...(session.provider === "deepseek" ? {
+        deepseekHarness: session.deepseekHarness ?? "default", worktree: session.worktree,
+        modelId: this.deepseekForkModel(session),
+      } : {}),
     };
     const parentName = this.sessionDisplayName(session);
     if (origin === "remote") {
@@ -7909,13 +7929,13 @@ Only continue if you trust this code.`,
     this.restorePersistedDraft(session, recipient);
   }
 
-  private agyEditPoint(session: Session, steer = false): string | undefined {
+  private textForkEditPoint(session: Session, steer = false): string | undefined {
     return !steer && session.forkPoints.observed.size ? randomUUID() : undefined;
   }
 
   private pendingPromptHandoff(session: Session, client = session.client): string | undefined {
-    // Only an agy chat or a continuation can carry one: no meta read on every other send.
-    if (session.provider !== "agy" && !client?.continuation) return undefined;
+    // Text forks and continuations can carry one.
+    if (!usesTextFork(session.provider) && !client?.continuation) return undefined;
     const meta = this.continuationMeta(session.activeSessionId);
     return meta?.promptHandoff ?? (session.provider === "agy" ? meta?.agyForkHandoff ?? undefined : undefined);
   }
@@ -7942,8 +7962,10 @@ Only continue if you trust this code.`,
       : authored ? await client.prompt(blocks, authored) : await client.prompt(blocks);
     // A stopped turn spends a continuation's handoff only once the agent showed it working: Stop during a
     // CLI's warm-up (Codex refreshes its skills first) returns before the agent took the prompt.
-    if (id && handoff && (client.lastPromptStopReason !== "cancelled" || (client.continuation && client.lastPromptShowedOutput)))
+    if (id && handoff && (client.lastPromptStopReason !== "cancelled" || ((client.continuation || session.provider === "deepseek") && client.lastPromptShowedOutput))) {
       await this.consumePromptHandoff(id);
+      if (session.provider === "deepseek") session.deepseekHandoffPending = false;
+    }
     return result;
   }
 
@@ -8016,11 +8038,12 @@ Only continue if you trust this code.`,
   ): Promise<void> {
     const { activeSessionId: parentId, provider } = session;
     const agy = provider === "agy";
-    if (!parentId || (!session.client && !agy)) {
+    const textFork = usesTextFork(provider);
+    if (!parentId || (!session.client && !textFork)) {
       this.reportRequester(requester, "warning", "Start a session before forking it.");
       return;
     }
-    const turnFork = agy || session.client?.supportsTurnFork?.() === true;
+    const turnFork = textFork || session.client?.supportsTurnFork?.() === true;
     if (!supportsFork(provider) || (!turnFork && (point || provider !== "grok"))) {
       this.reportRequester(
         requester,
@@ -8033,6 +8056,9 @@ Only continue if you trust this code.`,
       this.reportRequester(requester, "info", "Nothing to fork yet — this session has no conversation.");
       return;
     }
+    if (provider === "deepseek" && !this.deepseekHasTranscript(session)) {
+      return void this.reportRequester(requester, "info", "Earlier messages are unavailable in this view. Send a message before continuing in a new chat.");
+    }
     if (turnFork && (sessionHasWorkInFlight(session) || session.replaying
       || session.suppressContent || session.pendingPermissions.size > 0)) {
       return void this.reportRequester(requester, "warning", "Wait for the current turn to finish before continuing in a new chat.");
@@ -8040,10 +8066,10 @@ Only continue if you trust this code.`,
     if (session.forkInFlight) {
       return void this.reportRequester(requester, "info", "A new chat is already being created from this conversation.");
     }
-    const agyCut = agy && point
-      ? buildAgyForkHandoff(session.buffer, { id: point.messageId, edit: point.draft !== undefined })
+    const handoffCut = textFork && point
+      ? buildAgyForkHandoff(session.buffer, { id: point.messageId, edit: point.draft !== undefined }, provider === "deepseek" ? { deepseek: true } : undefined)
       : undefined;
-    if (point && (agy ? !agyCut : !session.forkPoints.observed.has(point.messageId))) {
+    if (point && (textFork ? !handoffCut : !session.forkPoints.observed.has(point.messageId))) {
       return void this.reportRequester(requester, "warning", "This reply is no longer available as a fork point.");
     }
     const draft = agy && point?.draft && session.buffer.some(frame => frame.type === "userMessageChunk" && frame.forkBefore === point.messageId)
@@ -8059,13 +8085,37 @@ Only continue if you trust this code.`,
     let codexForkId: string | undefined;
     let releasedSource = false;
     try {
+      if (provider === "deepseek") {
+        const prompt = handoffCut ?? buildAgyForkHandoff(session.buffer, undefined, { deepseek: true })!;
+        const spawn: NewChatSpawn = {
+          provider, cwd: this.sessionCwd(session), modelId: this.deepseekForkModel(session),
+          deepseekHarness: session.deepseekHarness ?? "default", worktree: session.worktree,
+          draft, textFork: { name: forkName, prompt },
+        };
+        let created: string | undefined;
+        const onCreated = (id: string) => { created = id; };
+        if (requester) {
+          const current = this.resolveRemoteRequester(requester);
+          if (!current || this.remoteClients.active(current) !== session) return;
+          await this.newRemoteSession(current, true, onCreated, spawn);
+        } else if (tab) {
+          if (this.editorChatFor(session) !== tab) return;
+          created = await this.newEditorSession(tab, spawn.cwd, spawn);
+        } else {
+          if (this.focused !== session) return;
+          await this.newFocusedSession("local", undefined, onCreated, spawn);
+        }
+        if (!created) return;
+        this.reportRequester(requester, "info", this.textForkNotice(provider, forkName, parentName, point));
+        return;
+      }
       // A parked conversation can have its transcript but no process. Reopen
       // the parent normally, keeping any cut already resolved from its buffer.
       const client = session.client ?? await this.ensureClient(session, requester && this.resolveRemoteRequester(requester));
       if (!client || session.activeSessionId !== parentId) return;
       // Fork keeps the same cwd as the source, worktree-isolated ones included.
       const cwd = this.sessionCwd(session);
-      const agyHandoff = agy ? agyCut ?? buildAgyForkHandoff(session.buffer) : undefined;
+      const agyHandoff = agy ? handoffCut ?? buildAgyForkHandoff(session.buffer) : undefined;
       const agyProgram = agy ? this.agyProfileForChat(parentId) : undefined;
       const replyIds = [...session.forkPoints.observed];
       const keptReplyIds = point ? replyIds.slice(0, replyIds.indexOf(point.messageId) + 1) : replyIds;
@@ -8135,15 +8185,11 @@ Only continue if you trust this code.`,
         await this.releaseForkSource(session, client, parentId);
         await this.openSession(r.newSessionId, cwd);
       }
-      const handoffNotice = agy
-        ? " Antigravity can't branch a conversation, so it got " + (point
-          ? point.draft === undefined ? "the conversation up to that reply as text." : "the turns before your edit as text."
-          : "the conversation as text.")
-        : "";
       this.reportRequester(
         requester,
         "info",
-        `Forked into "${forkName}".${handoffNotice} The original conversation is unchanged and is in your session history` +
+        agy ? this.textForkNotice(provider, forkName, parentName, point) :
+        `Forked into "${forkName}". The original conversation is unchanged and is in your session history` +
           (parentName ? ` as "${parentName}"` : "") +
           ". Files on disk were not touched." +
           (point?.draft !== undefined ? " Attachments stay with the original message. Add them again if needed." : ""),
@@ -8182,6 +8228,23 @@ Only continue if you trust this code.`,
     }
   }
 
+  private deepseekForkModel(session: Session): string | undefined {
+    if (session.client?.currentModelId) return session.client.currentModelId;
+    for (let index = session.buffer.length - 1; index >= 0; index--) {
+      const frame = session.buffer[index];
+      if (frame.type === "modelChanged") return frame.modelId;
+      if (frame.type === "session" && frame.currentModelId) return frame.currentModelId;
+    }
+  }
+
+  private textForkNotice(provider: AcpProvider, name: string, parent: string, point?: Extract<WebviewMsg, { type: "forkAtReply" }>): string {
+    const context = point ? point.draft === undefined ? "the conversation up to that reply as text." : "the turns before your edit as text."
+      : "the conversation as text.";
+    return `Forked into "${name}". ${providerDisplayName(provider)} can't branch a conversation, so it got ${context} The original conversation is unchanged and is in your session history`
+      + (parent ? ` as "${parent}"` : "") + ". Files on disk were not touched."
+      + (point?.draft !== undefined ? " Attachments stay with the original message. Add them again if needed." : "");
+  }
+
   /**
    * Codex locks every conversation its process has opened to that process,
    * the copy a fork just made included, and refuses to load it anywhere else
@@ -8203,10 +8266,10 @@ Only continue if you trust this code.`,
   private emitForkableTurnEnd(
     session: Session, client: AcpClient, turn: SessionTurnToken, message: Extract<HostMsg, { type: "agentEnd" }>,
   ): void {
-    const forkPoint = client.supportsTurnFork?.()
+    const forkPoint = (usesTextFork(session.provider) || client.supportsTurnFork?.())
       ? session.forkPoints.settle(!turn.stopRequested && (session.provider === "agy" || client.lastPromptStopReason === "end_turn"))
       : undefined;
-    if (session.provider !== "agy" && forkPoint && session.activeSessionId) {
+    if (!usesTextFork(session.provider) && forkPoint && session.activeSessionId) {
       const id = session.activeSessionId;
       void this.updateSessionMeta((current) => ({
         ...current,
@@ -14564,7 +14627,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // toolbar shows the right one from the first paint — no Agent → Auto accept
     // flash while the session spins up and primes. Resumed sessions stay
     // verdict-driven (plan-restore decides), so they don't pre-apply it.
-    if (session.provider === "deepseek") session.deepseekHarness = (resumeId ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.deepseekHarness : opts.deepseekHarness ?? session.deepseekHarness) ?? "default";
+    if (session.provider === "deepseek") {
+      const meta = resumeId ? this.continuationMeta(resumeId) : undefined;
+      session.deepseekHarness = (resumeId ? meta?.deepseekHarness : opts.deepseekHarness ?? session.deepseekHarness) ?? "default";
+      session.deepseekHandoffPending = !!(opts.textFork || opts.continuation || meta?.promptHandoff);
+    } else session.deepseekHandoffPending = undefined;
     const rememberedYolo = !(session.provider === "deepseek" && session.deepseekHarness === "minimal") && supportsAutoAccept(session.provider) && startsInYolo(
       this.defaultModeForProvider(session.provider),
       !!resumeId,
@@ -14622,8 +14689,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.replayUserRaw = "";
     session.replayUserCounted = false;
     session.replayUserIsInterjection = false;
-    session.forkPoints.load([]);
-    session.agyReplyId = undefined;
+    if (!warmDeepSeekResume) session.forkPoints.load([]);
+    session.textForkReplyId = undefined;
     if (!warmDeepSeekResume) session.userMessageCount = 0;
     if (!resumeId || resumeId !== session.activeSessionId) {
       session.telemetrySessionOrigin = undefined;
@@ -15110,14 +15177,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       session.inUserMessage = false;
       session.historyEventCount += 1;
-      const turnFork = client.supportsTurnFork();
-      const agy = session.provider === "agy";
-      if (agy && turnFork && !session.suppressContent && (session.replaying || turnIsInFlight(session))) {
-        if (text.trim()) session.agyReplyId ??= randomUUID();
-        messageId = session.agyReplyId;
+      const textFork = usesTextFork(session.provider);
+      const turnFork = textFork || client.supportsTurnFork();
+      if (textFork && turnFork && !session.suppressContent && (session.replaying || turnIsInFlight(session))) {
+        if (text.trim()) session.textForkReplyId ??= randomUUID();
+        messageId = session.textForkReplyId;
       }
       const forkPoint = turnFork && (session.replaying || turnIsInFlight(session))
-        ? session.forkPoints.reply(agy || text.trim() ? messageId : undefined, session.replaying, agy) : undefined;
+        ? session.forkPoints.reply(textFork || text.trim() ? messageId : undefined, session.replaying, textFork) : undefined;
       if (turnFork && !session.replaying && !turnIsInFlight(session)) session.forkPoints.interrupt();
       this.emit(session, {
         type: "messageChunk", text,
@@ -15140,10 +15207,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (client.supportsTurnFork()) {
         if (session.provider === "agy") {
           if (!session.inUserMessage) {
-            session.agyReplyId = undefined;
+            session.textForkReplyId = undefined;
             session.forkPoints.interrupt();
             fork = { startsMessage: true };
-            if (countsAsUserBubble(text)) fork.forkBefore = this.agyEditPoint(session, isInterjectionText(text));
+            if (countsAsUserBubble(text)) fork.forkBefore = this.textForkEditPoint(session, isInterjectionText(text));
           }
         } else fork = session.forkPoints.replayUser(messageId);
       }
@@ -15225,7 +15292,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     client.on("thoughtChunk", (text: string) => {
       if (gen !== session.gen) return;
-      if (session.provider !== "agy") session.forkPoints.interrupt();
+      if (!usesTextFork(session.provider)) session.forkPoints.interrupt();
       session.inUserMessage = false;
       session.historyEventCount += 1;
       this.emit(session, { type: "thoughtChunk", text });
@@ -15248,7 +15315,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     client.on("mediaContent", (m: MediaRef) => {
       if (gen !== session.gen) return;
-      if (session.provider !== "agy") session.forkPoints.interrupt();
+      if (!usesTextFork(session.provider)) session.forkPoints.interrupt();
       void this.postGeneratedMedia(m, session, gen);
     });
     client.on("taskBackgrounded", (u: any) => {
@@ -15291,7 +15358,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, { type: "commandOutput", ...replayed });
     };
     const emitToolCallEvent = (type: "toolCall" | "toolCallUpdate", u: unknown) => {
-      if (session.provider !== "agy") session.forkPoints.interrupt();
+      if (!usesTextFork(session.provider)) session.forkPoints.interrupt();
       const prepared = prepareMcpToolCall(u, mcpState);
       if (prepared.action === "drop") {
         if (prepared.logLine) this.host.appendLine(prepared.logLine);
@@ -15736,7 +15803,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         else await this.replayLoadedHistory(session, load, resumeId);
         if (client.replayedAgyHandoff) await this.consumePromptHandoff(resumeId);
         clock.record("replay(post)", clock.elapsed(replayAt));
-        if (session.provider === "deepseek" && !warmDeepSeekResume) this.emit(session, { type: "planNotice", text: DEEPSEEK_COLD_REOPEN });
+        if (session.provider === "deepseek" && !warmDeepSeekResume) {
+          await this.restoreDeepSeekTranscript(session, client, gen, resumeId, cwd, cliPath);
+        }
         session.activeSessionId = replacedUnsent ? client.sessionId : resumeId;
         // A replaced unsent continuation's metadata moved to its new id.
         if (session.provider === "codex" && gen === session.gen) await this.restoreCodexApproval(session, client, session.activeSessionId ?? resumeId);
@@ -15808,6 +15877,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         session.activeSessionId = client.sessionId;
         if (opts.continuation && gen === session.gen) {
           await this.recordProviderContinuation(session, opts.continuation, defaultModel);
+        }
+        if (opts.textFork && session.activeSessionId && gen === session.gen) {
+          const id = session.activeSessionId;
+          const { name, prompt } = opts.textFork;
+          await this.updateSessionMeta(current => ({
+            ...current, [id]: { ...current[id], customName: name, activeAt: Date.now(),
+              provider: session.provider, providerCwd: cwd, promptHandoff: prompt, continuationModel: client.currentModelId,
+              deepseekHarness: session.deepseekHarness, ...this.worktreeBindingMeta(session.worktree) },
+          }));
+          session.titleGenerated = true;
+          this.sessionCache.delete(id);
         }
       }
       if (gen !== session.gen) { client.dispose(); session.client = undefined; return undefined; }
@@ -17769,7 +17849,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           this.emit(session, sessionModeMessage(session, this.displayMode(session)));
           break;
         }
-        const locked = () => session.hasHistory || session.userMessageCount > 0;
+        const locked = () => session.hasHistory || session.userMessageCount > 0 || session.deepseekHandoffPending === true;
         if (locked()) {
           reply?.(msg.sessionId);
           this.emit(session, { type: "error", text: "Start a new session to use a different DeepSeek harness." });
@@ -19736,7 +19816,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Both dsh homes are host-managed. Creation/rename/listing alone says
     // nothing about prompts; keep failed sends as well as completed turns.
     // sentAt also counts: records written before deepseekPrompted existed.
-    return !!overrides[id]?.continuationFile || overrides[id]?.deepseekPrompted === true || typeof overrides[id]?.sentAt === "number"
+    return !!overrides[id]?.continuationFile || !!overrides[id]?.promptHandoff || overrides[id]?.deepseekPrompted === true || typeof overrides[id]?.sentAt === "number"
       || [...this.pool].some((s) => s.provider === "deepseek" && s.activeSessionId === id && s.userMessageCount > 0);
   }
 
@@ -20210,7 +20290,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...this.sessionContinuationLinks(id),
       ...(session.hasHistory || this.continuationMeta(id)?.continuationFile ? { hasHistory: true } : {}),
       ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
-      ...(session.provider === "agy" || session.client?.supportsTurnFork?.() ? { turnForkSupported: true } : {}),
+      ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
       ...(owner && !pathsEqual(owner, cwd) ? { repoCwd: owner } : {}),
     };
     if (session === this.focused) {
@@ -23682,7 +23762,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, sessionModeMessage(session, this.displayMode(session)));
     }
     session.inUserMessage = false; // live send isn't part of the streamed-chunk count path
-    const forkBefore = (session.provider === "agy" ? this.agyEditPoint(session) : session.forkPoints.startPrompt())
+    const forkBefore = (usesTextFork(session.provider) ? this.textForkEditPoint(session) : session.forkPoints.startPrompt())
       ?? (isFirstSend && this.firstPromptEditable(session) ? FIRST_PROMPT_EDIT : undefined);
     this.emit(session, { type: "userMessage", text, chips: sentChips, submissionId,
       ...(stopAndSendCommit ? { stopAndSend: true } : {}),
@@ -23850,7 +23930,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // The turn is fully over — fire anything queued during it (#37).
       if (gen === session.gen) {
         if (session.worktree?.managedId && session.activeSessionId && !session.deleted) {
-          await saveWorktreeTranscript(this.context.globalStorageUri.fsPath, session.activeSessionId, session.buffer)
+          await saveWorktreeTranscript(this.context.globalStorageUri.fsPath, session.activeSessionId, session.buffer, session.provider)
             .catch(error => this.host.appendLine(`[worktrees] could not save recovery transcript: ${errorDetail(error)}`));
         }
         this.settleUnavailablePlanTurn(session, client, gen);
@@ -24325,7 +24405,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const binding = this.remoteWorktreeFileBinding(session, selected);
     const managed = !!binding.managedId;
     const project = this.canCreateRemoteWorktree() && !managed && !session.worktree && !session.hasHistory
-      && !this.continuationMeta(sessionId)?.continuationFile && pathsEqual(this.sessionCwd(session), selected)
+      && !session.deepseekHandoffPending && !this.continuationMeta(sessionId)?.continuationFile && pathsEqual(this.sessionCwd(session), selected)
       ? this.desktopWorktreeProject(session) : undefined;
     const where = project
       ? this.state.get<Record<string, { where: "project" | "worktree" }>>("grok.worktreeWhere", {})[normalizeFsPath(project)]?.where
@@ -24371,7 +24451,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const eligibleProject = this.desktopWorktreeEligibleProject(session);
       const project = enabled ? eligibleProject : undefined;
       const continuation = this.continuationMeta(sessionId);
-      const canEnable = !!eligibleProject && !enabled && !session.worktree && !managedId && !session.hasHistory && !continuation?.continuationFile;
+      const canEnable = !!eligibleProject && !enabled && !session.worktree && !managedId && !session.hasHistory && !session.deepseekHandoffPending && !continuation?.continuationFile;
       if (!project && !canEnable && !managedId && !this.desktopWorktreeOptionsShown?.has(session)) continue;
       this.desktopWorktreeOptionsShown?.add(session);
       const where = project
@@ -24379,8 +24459,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         : undefined;
       this.emitLocalTransient(session, {
         type: "desktopWorktreeState", state: "options", sessionId, where: where === "worktree" ? where : "project",
-        canChoose: !!project && !session.worktree && !managedId && !session.hasHistory && !continuation?.continuationFile,
-        canContinue: !!project && !managedId && session.hasHistory && !continuation?.continuedIn,
+        canChoose: !!project && !session.worktree && !managedId && !session.hasHistory && !session.deepseekHandoffPending && !continuation?.continuationFile,
+        canContinue: !!project && !managedId && session.hasHistory && !continuation?.continuedIn
+          && (session.provider !== "deepseek" || this.deepseekHasTranscript(session)),
         managed: !!managedId,
         ...(worktree ? { worktree } : {}),
         ...(canEnable ? { canEnable: true } : {}),
@@ -24436,13 +24517,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
     }
     if (msg.action === "where") {
-      if (session.hasHistory || session.worktree || this.continuationMeta(id)?.continuationFile) return finish();
+      if (session.hasHistory || session.worktree || session.deepseekHandoffPending || this.continuationMeta(id)?.continuationFile) return finish();
       await this.rememberWorktreeWhere(project, msg.where);
       this.postDesktopWorktreeOptions(session);
       return;
     }
     if (msg.action === "preview") {
       if (!session.hasHistory || this.continuationMeta(id)?.continuedIn) return finish();
+      if (session.provider === "deepseek" && !this.deepseekHasTranscript(session)) return finish();
       try {
         const root = gitRootForPath(project, defaultFs);
         if (!root) return finish();
@@ -24455,7 +24537,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (msg.action !== "send" && msg.action !== "continue") return;
     const continuing = msg.action === "continue";
     if (session.hasHistory !== continuing || this.continuationMeta(id)?.continuedIn
-      || (!continuing && (session.worktree || this.continuationMeta(id)?.continuationFile))) return finish();
+      || (continuing && session.provider === "deepseek" && !this.deepseekHasTranscript(session))
+      || (!continuing && (session.worktree || session.deepseekHandoffPending || this.continuationMeta(id)?.continuationFile))) return finish();
     const preview = this.desktopWorktreePreviews.get(session);
     this.desktopWorktreePreviews.delete(session);
     if (continuing && !preview) return fail(this.l10n("Review the project changes before continuing."));
@@ -24501,7 +24584,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         throw new Error(this.l10n("Check your attachments before sending."));
       }
       const mode = sending && session.client ? this.displayMode(session) : undefined;
-      const modelId = session.client?.currentModelId;
+      const modelId = continuing && session.provider === "deepseek"
+        ? this.deepseekForkModel(session) : session.client?.currentModelId;
       const { provider, deepseekHarness } = session;
       if (sending && !msg.text.trim() && !chips.some(chip => !chip.hidden)) return;
       const title = continuing ? this.sessionDisplayName(session) : msg.text;
@@ -26043,8 +26127,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * focused one, so this is behaviorally identical to `post`.)
    */
   private emit(session: Session, message: HostMsg): void {
-    if (session.provider === "agy" && message.type === "agentStart") {
-      session.agyReplyId = undefined;
+    if (usesTextFork(session.provider) && message.type === "agentStart") {
+      session.textForkReplyId = undefined;
       session.forkPoints.interrupt();
     }
     if (message.type === "contextUsage") {
@@ -26190,6 +26274,43 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.sendRemoteHistorySnapshot(session);
       },
     });
+  }
+
+  private async restoreDeepSeekTranscript(
+    session: Session, client: AcpClient, gen: number, id: string, cwd: string, cliPath: string,
+  ): Promise<void> {
+    const current = () => session.gen === gen && session.client === client && session.activeSessionId === id
+      && !turnIsInFlight(session) && session.status !== "working" && session.status !== "needs-you"
+      && session.historyEventCount === 0 && session.userMessageCount === 0;
+    if (!current()) return;
+    const history = await readDeepSeekHistory(this.context.globalStorageUri.fsPath, session.deepseekHarness ?? "default",
+      id, cwd, deepseekRuntimePaths(cliPath).node);
+    if (!current()) return;
+    if (!history?.frames.length) {
+      const meta = this.continuationMeta(id);
+      if (history && meta?.promptHandoff && meta.sentAt === undefined && !meta.deepseekPrompted) {
+        // A named fork can be reopened before its first send. A complete
+        // header proves no turns were committed; keep its pending text.
+        session.hasHistory = false;
+        return;
+      }
+      this.emit(session, { type: "planNotice", text: DEEPSEEK_COLD_REOPEN });
+      return;
+    }
+    await this.replayLoadedHistory(session, async () => {
+      if (!current()) return;
+      session.userMessageCount = history.userMessages;
+      for (const frame of history.frames) {
+        if (frame.type === "messageChunk" || frame.type === "thoughtChunk" || frame.type === "toolCall" || frame.type === "toolCallUpdate")
+          session.historyEventCount++;
+        if (frame.type === "agentEnd" && frame.forkPoint) session.forkPoints.observed.add(frame.forkPoint);
+        this.emit(session, frame);
+      }
+      if (history.handoffDelivered) {
+        await this.consumePromptHandoff(id);
+        session.deepseekHandoffPending = false;
+      }
+    }, id);
   }
 
   // ---------- session pool ----------
@@ -27688,10 +27809,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(this.focused, { type: "clearMessages" });
       const created = this.focused;
       opened = created;
-      await this.startSession(undefined, created, "replace", undefined, spawn?.continuation
+      await this.startSession(undefined, created, "replace", undefined, spawn?.deepseekHarness
+        ? { modelId: spawn.modelId, deepseekHarness: spawn.deepseekHarness, textFork: spawn.textFork, pinProvider: true }
+        : spawn?.continuation
         ? { modelId: spawn.modelId, continuation: spawn.continuation }
         : spawn?.modelId ? { modelId: spawn.modelId } : {});
-      if (created.activeSessionId) onCreated?.(created.activeSessionId);
+      if (created.activeSessionId && (!spawn?.textFork || created.client)) onCreated?.(created.activeSessionId);
       if (spawn) await this.handSpawnDraft(created, spawn, "local");
     }
     // Send can proceed as soon as the draft reply arrives. A catalog match
@@ -27794,8 +27917,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     await this.startSession(undefined, session, "replace", undefined, {
       agyRemoteClientId: clientId, ...(spawn?.modelId || spawn?.continuation ? { modelId: spawn.modelId } : {}),
       ...(spawn?.continuation ? { continuation: spawn.continuation } : {}),
+      ...(spawn?.deepseekHarness ? { deepseekHarness: spawn.deepseekHarness, textFork: spawn.textFork, pinProvider: true } : {}),
     });
-    if (session.activeSessionId) onCreated?.(session.activeSessionId);
+    if (session.activeSessionId && (!spawn?.textFork || session.client)) onCreated?.(session.activeSessionId);
     if (spawn) await this.handSpawnDraft(session, spawn, { clientId });
     await this.persistWorktreeBinding(session);
     this.sweepEmptySessions(this.sessionCwd(session));
@@ -29681,7 +29805,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ...this.sessionContinuationLinks(session.activeSessionId),
         ...(session.hasHistory || this.continuationMeta(session.activeSessionId)?.continuationFile ? { hasHistory: true } : {}),
         ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
-        ...(session.provider === "agy" || session.client?.supportsTurnFork?.() ? { turnForkSupported: true } : {}),
+        ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
       });
       const options = this.remoteWorktreeOptions(clientId, session);
       if (options) snap.push(options);

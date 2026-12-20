@@ -100,6 +100,23 @@ describe("continuation transcript", () => {
     expect(await fs.readFile(file, "utf8")).toContain("User: Fix the login\nAssistant: I found the broken redirect.");
   });
 
+  it("recovers DeepSeek's Minimal history for a missing checkout and reuses an unsent file handoff", async () => {
+    const folder = path.join(dir, "deepseek-home", "minimal", "sessions", "--fixture--", "synthetic-minimal");
+    await fs.mkdir(folder, { recursive: true });
+    await fs.copyFile(path.join(__dirname, "fixtures/deepseek-minimal.v4.jsonl"), path.join(folder, "session.v4.jsonl"));
+    const source = { id: "synthetic-minimal", cwd: "/fixture", provider: "deepseek" as const,
+      deepseekHarness: "minimal" as const, buffer: [], recoverWorktree: true };
+    const file = await writeContinuationTranscript(dir, source);
+    expect(file).toMatch(/transcript\.md$/);
+    const contents = await fs.readFile(file, "utf8");
+    expect(contents).toContain("User: SYNTHETIC_ROOT");
+    expect(contents).toContain("SYNTHETIC_OUTPUT");
+    expect(contents).not.toContain("Synthetic injected context.");
+    expect(contents).not.toContain(AGY_HANDOFF_MARKER);
+    const next = await writeContinuationTranscript(dir, { ...source, previousHandoff: file });
+    expect(await fs.readFile(next, "utf8")).toBe(contents);
+  });
+
   it("keeps the most recent words and shortens oversized turns", () => {
     const large: HostMsg = { type: "userMessage", text: "beginning" + "x".repeat(INLINE_HANDOFF_CHARS * 2) + " recent question" };
     const text = continuationPrompt([hello, large, reply], "Grok", "/handoffs/transcript.jsonl");

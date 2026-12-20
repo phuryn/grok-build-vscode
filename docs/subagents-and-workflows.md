@@ -26,7 +26,7 @@ Antigravity and DeepSeek came later and are not in the measurements below.
 Antigravity's subagents use the Subagent card with their tool calls, and the
 card settles when the turn ends because Antigravity reports no result of its
 own. DeepSeek's card shows the launch and settles when dsh confirms normal
-completion of the owning turn. Dsh delivers child results to the parent agent.
+completion of the owning turn. Cold replay marks the launches finished when the root's completed turn and recorded child-settlement notices establish that outcome. Dsh delivers child results to the parent agent.
 The card directs the person to the reply for any result. After cancellation
 or failure, a launch card still says "started", without live tracking. Details:
 [Antigravity ACP](../research/antigravity-acp.md) and

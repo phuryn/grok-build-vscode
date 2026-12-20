@@ -1136,7 +1136,8 @@ export class AcpClient extends EventEmitter {
     if (handoff) {
       if (this.provider === "agy" && !this.opts.continuation) this.privateAgyFork = true;
       else this.privateContinuation = true;
-      prompt = [{ type: "text", text: handoff }, ...prompt];
+      // dsh concatenates adjacent text blocks without a delimiter.
+      prompt = [{ type: "text", text: this.provider === "deepseek" ? handoff + "\n\n" : handoff }, ...prompt];
     }
     let raw: any;
     const turn: NonNullable<typeof this.replaceablePrompt> = {};

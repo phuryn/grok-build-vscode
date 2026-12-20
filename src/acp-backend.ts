@@ -31,7 +31,7 @@ const PROVIDER_ACTIONS: Record<AcpProvider, {
   claude: { deleteHistory: true, compact: true, adapterHistory: true, modeSwitching: true, approvalModeSwitching: false, autoAccept: true, perCallContext: true, clientMcp: true, fork: true },
   muse: { deleteHistory: false, compact: true, adapterHistory: true, modeSwitching: false, approvalModeSwitching: true, autoAccept: true, perCallContext: false, clientMcp: true, fork: true },
   agy: { deleteHistory: false, compact: false, adapterHistory: true, modeSwitching: false, approvalModeSwitching: true, autoAccept: true, perCallContext: false, clientMcp: true, fork: true },
-  deepseek: { deleteHistory: false, compact: false, adapterHistory: true, modeSwitching: false, approvalModeSwitching: false, autoAccept: true, perCallContext: false, clientMcp: false, fork: false },
+  deepseek: { deleteHistory: false, compact: false, adapterHistory: true, modeSwitching: false, approvalModeSwitching: false, autoAccept: true, perCallContext: false, clientMcp: false, fork: true },
 };
 
 /**
@@ -76,6 +76,11 @@ export function supportsAutoAccept(provider: AcpProvider): boolean {
 
 export function supportsFork(provider: AcpProvider): boolean {
   return actionsFor(provider).fork;
+}
+
+/** These providers branch by passing earlier turns to a new ordinary chat. */
+export function usesTextFork(provider: AcpProvider): boolean {
+  return provider === "agy" || provider === "deepseek";
 }
 
 export function advertisedFork(initializeResult: any): boolean {

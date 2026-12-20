@@ -69,15 +69,15 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 | Auto accept | ✓ | Allow all | Bypass permissions | Bypass permissions | ✓ | ✓ |
 | Compact at your token limit | ✓ | ✓ | own schedule | ✓ | ✓ | ✓ |
 | Compact on demand | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | — |
-| Edit a prompt, or branch from a reply | Rewind & Edit | ✓ ¹ | ✓ ² | ✓ | ✓ | — |
-| Fork a conversation | ✓ | ✓ ¹ | ✓ ² | ✓ | ✓ | — |
+| Edit a prompt, or branch from a reply | Rewind & Edit | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² |
+| Fork a conversation | ✓ | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² |
 | Subagent cards | ✓ | ✓ | ✓ | ✓ | ✓ | launch and turn settlement |
 | Workflow cards | ✓ | ✓ | — | ✓ | — | — |
 | Plan usage meter | ✓ | ✓ | ✓ Google sign-in | ✓ | ✓ | — |
 | Connectors | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | — ⁴ |
 | Image & video generation | ✓ | — | — | — | — | — |
 
-¹ With a Muse Code CLI that offers it. ² The new chat gets the earlier turns as text, up to 64,000 characters, with the commands agy ran and their results in the room the words leave.
+¹ With a Muse Code CLI that offers it. ² The new chat gets the earlier turns as text, up to 64,000 characters, with shell commands and their results in the room the words leave.
 
 ³ Muse Code 1.4.25 or later with session MCP support. ⁴ DeepSeek's ACP adapter requires an absolute server command and treats connector startup failures as chat startup failures.
 
@@ -175,7 +175,9 @@ How it works, and the choices behind it: [research/antigravity-acp.md](https://g
 - **Goals and skills.** In Default, **/** offers goal shortcuts (`/goal`, `/goal-status`, `/goal-pause`, `/goal-resume`, `/goal-done`) and the skills dsh itself would load: the project's `.dsh/skills` and `.agents/skills`, then `~/.agents/skills`. They are instructions to the model, not commands it runs.
 - **Compaction at your token limit**, layered over dsh's own limits.
 - **Stop and send.** Queue a message while DeepSeek works, then choose **Stop and send** on that message to stop the running turn and send it next. The other queued messages keep their order. When a turn finishes normally, its launched subagent cards show finished, with any result reported through DeepSeek's reply.
-- **Not yet:** Mid-turn Steer, Plan, compacting on demand, image attachments, and individual subagent results. After the editor or app restarts, a reopened conversation keeps its context but does not show its earlier messages.
+- **Forks as text.** Edit a prompt, branch from a reply or continue in a new chat on the same harness and model. The new chat receives the earlier turns with its first message.
+- **History.** Reopen a conversation after the editor or app restarts to see earlier prompts, replies and tool calls when DeepSeek's saved conversation is readable. If it is unavailable, the chat tells you.
+- **Not yet:** Mid-turn Steer, Plan, compacting on demand, image attachments, and individual subagent results.
 
 How it works: [research/deepseek-acp.md](https://github.com/phuryn/grok-build-vscode/blob/main/research/deepseek-acp.md).
 
@@ -336,9 +338,9 @@ The green/red dot is an **unread badge** — it survives a VS Code restart and c
 <details>
 <summary><strong>Fork conversation</strong> — branch a thread without touching the original</summary>
 
-The conversation's ⋯ menu → *Continue in a new chat* opens a new session named `(Fork) <the original's name>` with the earlier conversation as context. **Use this workspace** keeps the current checkout. In Coding mode with Worktrees enabled, **Continue in a new worktree** opens the conversation in an isolated checkout and lets you choose whether to move the project folder's uncommitted changes with it. A conversation already in a worktree continues in that worktree with **Use this workspace**, on an agent that can copy a conversation (not DeepSeek).
+The conversation's ⋯ menu → *Continue in a new chat* opens a new session named `(Fork) <the original's name>` with the earlier conversation as context. **Use this workspace** keeps the current checkout. On the desk, in Coding mode with Worktrees enabled, **Continue in a new worktree** opens the conversation in an isolated checkout and lets you choose whether to move the project folder's uncommitted changes with it. A conversation already in a worktree continues in that worktree with **Use this workspace**.
 
-On **Claude Code**, **Codex**, **Muse Code** and **Antigravity** you can also branch from a point. Hover a reply and click the branch icon beside copy to continue from there in a new chat, or hover one of your prompts and click the pencil to edit it in a new chat: the new chat stops just before that prompt, with its text in the message box. Confirm either action before the new chat opens. On the first prompt, the pencil opens a fresh chat on the same agent and model, with the prompt in the message box. The other icons appear only around replies AFK Pilot saw finish, and they work once the running turn has finished. Grok keeps its own **Rewind** and **Edit**. On Muse Code these need a Muse Code CLI that offers forking. Antigravity cannot copy a conversation, so for all three ways of forking its new chat gets the turns before that point as text with your first message, up to 64,000 characters, and a notice says so. Your prompts and its replies come first, chosen as before when they do not all fit; the commands agy ran fill the room that is left, newest first: each with its exit code or how it ended, then the last 2,000 characters of its output. Commands a subagent ran, other tool output and images stay behind. DeepSeek cannot copy a conversation, so it does not offer them.
+On **Claude Code**, **Codex**, **Muse Code**, **Antigravity** and **DeepSeek** you can also branch from a point. Hover a reply and click the branch icon beside copy to continue from there in a new chat, or hover one of your prompts and click the pencil to edit it in a new chat with its text in the message box. The new chat receives the turns before that prompt. Confirm either action before the new chat opens. On the first prompt, the pencil opens a fresh chat on the same agent and model, with the prompt in the message box. The other icons appear around settled replies, and they work once the running turn has finished. Grok keeps its own **Rewind** and **Edit**. On Muse Code these need a Muse Code CLI that offers forking. Antigravity and DeepSeek carry the turns before the selected point as text with your first message, up to 64,000 characters, and a notice says so. Your prompts and the agent's replies come first. The shell commands fill the room that is left, newest first, with their exit code or how they ended and the last 2,000 characters of their output. Commands a subagent ran and other tool output stay behind. Images are represented by placeholders. DeepSeek keeps the selected harness and model. On a phone or browser, the controls are available when the connected host offers them.
 
 ![Fork conversation in the gear menu](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/fork.png)
 

@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { bootWebview, click, dispatch, type Harness } from "./webview-harness";
 
 function announce(h: Harness, provider: string, turnForkSupported?: boolean) {
-  if (provider === "agy") dispatch(h.window, { type: "providerState", providers: [{ id: "agy", connected: true }] });
+  if (provider === "agy" || provider === "deepseek") dispatch(h.window, { type: "providerState", providers: [{ id: provider, connected: true }] });
   dispatch(h.window, { type: "session", sessionId: "source", provider, models: [], currentModelId: "model" });
   dispatch(h.window, { type: "sessionName", sessionId: "source", name: "Source", cwd: "/repo", turnForkSupported });
 }
@@ -16,7 +16,7 @@ function forkButtons(h: Harness, role: string) {
   return [...h.doc.querySelectorAll<HTMLButtonElement>(`.msg.${role} .msg-fork-btn`)];
 }
 
-it.each(["claude", "codex", "agy"])("offers %s's whole fork and only the settled bubble actions", async (provider) => {
+it.each(["claude", "codex", "agy", "deepseek"])("offers %s's whole fork and only the settled bubble actions", async (provider) => {
   const h = bootWebview({ vscode: true });
   announce(h, provider, true);
   click(h.window, openContinue(h)!);
@@ -56,7 +56,7 @@ it.each(["claude", "codex", "agy"])("offers %s's whole fork and only the settled
   ]);
 });
 
-it.each(["claude", "codex", "grok", "agy"])("keeps %s on the older host's controls without a new capability", (provider) => {
+it.each(["claude", "codex", "grok", "agy", "deepseek"])("keeps %s on the older host's controls without a new capability", (provider) => {
   const h = bootWebview({ vscode: true });
   announce(h, provider);
   for (let i = 0; i < 2; i++) {
@@ -70,6 +70,25 @@ it.each(["claude", "codex", "grok", "agy"])("keeps %s on the older host's contro
   expect(!!h.doc.querySelector(".msg-rewind-btn:not([hidden])")).toBe(provider === "grok");
   expect(!!h.doc.querySelector(".msg-edit-btn:not([hidden])")).toBe(provider === "grok");
   expect(h.posted.some(m => m.type === "forkAtReply")).toBe(false);
+});
+
+it.each([false, true])("a linked DeepSeek chat follows the host's turn fork capability (%s)", async supported => {
+  const h = bootWebview({ remote: true });
+  announce(h, "deepseek", supported ? true : undefined);
+  dispatch(h.window, { type: "userMessage", text: "First prompt", ...(supported ? { forkBefore: "afk:first-prompt" } : {}) });
+  dispatch(h.window, { type: "agentStart" });
+  dispatch(h.window, { type: "messageChunk", text: "Reply", messageId: "last" });
+  dispatch(h.window, { type: "agentEnd", ...(supported ? { forkPoint: "last" } : {}) });
+  expect(h.doc.body.classList.contains("turn-fork-supported")).toBe(supported);
+  expect(!!openContinue(h)).toBe(supported);
+  expect(forkButtons(h, "user")).toHaveLength(supported ? 1 : 0);
+  expect(forkButtons(h, "agent")).toHaveLength(supported ? 1 : 0);
+  if (supported) {
+    click(h.window, forkButtons(h, "user")[0]);
+    click(h.window, h.doc.querySelector(".confirm-primary")!);
+    await Promise.resolve();
+    expect(h.posted).toContainEqual({ type: "forkAtReply", sessionId: "source", messageId: "afk:first-prompt", draft: "First prompt" });
+  }
 });
 
 it("keeps phone reply points aligned as a replay window prepends older turns", async () => {

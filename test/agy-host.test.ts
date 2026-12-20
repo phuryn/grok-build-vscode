@@ -21,6 +21,9 @@ import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import * as agyLifecycle from "../src/agy-cli-lifecycle";
 import { hostToolCaller } from "../src/agent-mcp";
 import { AgentSessionDirectory } from "../src/agent-session-directory";
+import { DeepSeekBackend } from "../src/deepseek-backend";
+import { deepseekRuntimePaths } from "../src/deepseek-managed-installer";
+import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER } from "../src/agy-handoff";
 
 const FAKE = path.join(__dirname, "fixtures", "fake-agy-acp.cjs");
 const KEY = "AIza-host-test-key";
@@ -608,14 +611,14 @@ describe("Disconnect and Sign out", () => {
   });
 });
 
-describe("Antigravity forks through the host and an ACP subprocess", () => {
+describe("Text forks through the host and an ACP subprocess", () => {
   const clients = new Set<NonNullable<Session["client"]>>();
   const metaKey = "grok.sessionMeta";
   const history = () => fs.readFileSync(path.join(home, "fork-requests.jsonl"), "utf8")
     .trim().split("\n").map(line => JSON.parse(line));
   const promptRequests = (id: string) => history().filter(row => row.method === "session/prompt" && row.params.sessionId === id);
 
-  function makeHost(previous?: Record<string, unknown>) {
+  function makeHost(previous?: Record<string, unknown>, provider: "agy" | "deepseek" = "agy") {
     vi.stubEnv("FAKE_AGY_FORK_HISTORY", "1");
     vi.stubEnv("FAKE_AGY_SINK", path.join(home, "fork-requests.jsonl"));
     const sidebar = host({ connected: true, method: "api-key", key: KEY });
@@ -638,7 +641,7 @@ describe("Antigravity forks through the host and an ACP subprocess", () => {
     sidebar.providerRunSignal = () => new AbortController().signal;
     sidebar.isAuthorizedCwd = () => true;
     sidebar.authorizedSessionCwds = () => [home];
-    sidebar.connectedProviders = sidebar.usableProviders = () => ["agy"];
+    sidebar.connectedProviders = sidebar.usableProviders = () => [provider];
     sidebar.terminalManager = { ownedBy: vi.fn(), releaseOwnedBy: vi.fn() };
     sidebar.configForcesAutoApprove = () => false;
     sidebar.providerDefaultForProject = () => "";
@@ -655,17 +658,44 @@ describe("Antigravity forks through the host and an ACP subprocess", () => {
       "reportRemoteMessage", "startTurnDiffBaseline", "noteSessionActivity", "rememberProjectProvider",
       "maybeAskToAddProject", "noteLiveTurnEnded", "maybeGenerateTitle", "reportRequester",
     ]) sidebar[method] = vi.fn();
+    if (provider === "deepseek") {
+      vi.stubEnv("FAKE_DSH_SINK", path.join(home, "fork-requests.jsonl"));
+      vi.stubEnv("DSH_AGENTS_HOME", path.join(home, "agents"));
+      vi.stubEnv("DEEPSEEK_API_KEY", "");
+      const cli = deepseekRuntimePaths(home).cli;
+      fs.mkdirSync(path.dirname(cli), { recursive: true });
+      fs.mkdirSync(path.join(home, ".git"), { recursive: true });
+      fs.copyFileSync(path.join(__dirname, "fixtures/fake-deepseek-acp.cjs"), cli);
+      sidebar.focused.provider = provider;
+      sidebar.providerConnectionState = { deepseek: true };
+      sidebar.deepseekOffered = () => true;
+      sidebar.deepseekCredential = async () => ({ key: "fake-key", source: "saved" });
+      sidebar.agentMcpServerFor = async () => undefined;
+      sidebar.locateProvider = () => home;
+      sidebar.createProviderBackend = (_provider: string, harness: "default" | "minimal") =>
+        new DeepSeekBackend({ storageRoot: home, harness, nodePath: process.execPath });
+      sidebar.historyCwdFor = () => home;
+      sidebar.newLocalSession = () => new Session();
+      sidebar.defaultProviderForProject = () => "deepseek";
+      sidebar.findUnusedEmptySession = vi.fn();
+      sidebar.worktreeCache = [];
+      sidebar.captureRemoteRequester = GrokSidebar.prototype["captureRemoteRequester"];
+      for (const method of [
+        "clearSettledCliUpdates", "parkFocused", "parkRemoteSession", "dropRemoteVoice", "persistWorktreeBinding",
+        "sweepEmptySessions", "postRepoCatalog", "sendRemoteSessionList",
+      ]) sidebar[method] = vi.fn();
+    }
     const start = sidebar.startSession.bind(sidebar);
     sidebar.startSession = async (...args: any[]) => {
       const client = await start(...args);
-      expect(client, JSON.stringify(sidebar.host.appendLine.mock.calls)).toBeDefined();
+      expect(client, JSON.stringify(desk.mock.calls.filter(([frame]) => frame.type === "error"))).toBeDefined();
       clients.add(client);
       await sidebar.sessionMetaWrites;
       return client;
     };
     const open = async (id: string, cwd: string) => {
       const child = new Session();
-      child.provider = "agy";
+      child.provider = provider;
       child.cwd = cwd;
       sidebar.focused = child;
       sidebar.remoteClients.setActive("phone", child);
@@ -682,6 +712,124 @@ describe("Antigravity forks through the host and an ACP subprocess", () => {
       await client.dispose();
     }
     clients.clear();
+  });
+
+  it.each([
+    ["default", "continue", "local"], ["minimal", "branch", "local"],
+    ["minimal", "edit", "remote"], ["default", "first-edit", "remote"],
+  ] as const)("DeepSeek %s %s starts a normal new session on %s and hands over exactly the selected turns", async (harness, action, origin) => {
+    const sidebar = makeHost(undefined, "deepseek");
+    const parent: Session = sidebar.focused;
+    parent.deepseekHarness = harness;
+    const first = await sidebar.startSession(undefined, parent, "replace", undefined, {
+      modelId: '["deepseek-official","deepseek-v4-pro"]', deepseekHarness: harness,
+    });
+    const parentId = parent.activeSessionId!;
+    const model = first.currentModelId;
+    expect(model).toBe('["deepseek-official","deepseek-v4-pro"]');
+    await sidebar.updateSessionMeta(current => ({ ...current, [parentId]: { ...current[parentId], customName: "Source" } }));
+    await sidebar.handleSend("First prompt", false, parent, "local");
+    await sidebar.handleSend("Second prompt", false, parent, "local");
+    const userFrames = parent.buffer.filter(frame => frame.type === "userMessage");
+    const ends = parent.buffer.filter(frame => frame.type === "agentEnd");
+    expect(userFrames[0].forkBefore).toBe(FIRST_PROMPT_EDIT);
+    expect(ends[0].forkPoint).toBeTruthy();
+    expect(userFrames[1].forkBefore).toBeTruthy();
+    const sourceBuffer = structuredClone(parent.buffer);
+    const actionMessage: WebviewMsg = action === "continue"
+      ? { type: "forkSession", sessionId: parentId }
+      : { type: "forkAtReply", sessionId: parentId,
+        messageId: action === "branch" ? ends[0].forkPoint! : action === "edit" ? userFrames[1].forkBefore! : FIRST_PROMPT_EDIT,
+        ...(action.endsWith("edit") ? { draft: "Edited prompt" } : {}),
+      };
+    await sidebar.onMessage(actionMessage, origin, origin === "remote" ? "phone" : undefined);
+    const child: Session = origin === "remote" ? sidebar.remoteClients.active("phone") : sidebar.focused;
+    expect(child, JSON.stringify(sidebar.reportRequester.mock.calls)).not.toBe(parent);
+    expect(child.activeSessionId).not.toBe(parentId);
+    expect(child.provider, JSON.stringify(sidebar.reportRequester.mock.calls)).toBe("deepseek");
+    expect(child.deepseekHarness).toBe(harness);
+    expect(child.client?.currentModelId).toBe(model);
+    expect(parent.buffer).toEqual(sourceBuffer);
+    const id = child.activeSessionId!;
+    const meta = sidebar.memento[metaKey][id];
+    if (action === "first-edit") {
+      expect(meta.promptHandoff).toBeUndefined();
+      expect(sidebar.reportRequester).toHaveBeenLastCalledWith(expect.objectContaining({ clientId: "phone" }), "info",
+        expect.stringContaining("Your prompt is in a new chat"));
+    } else {
+      expect(meta.customName).toBe("(Fork) Source");
+      expect(meta.promptHandoff).toContain(AGY_HANDOFF_MARKER);
+      expect(meta.promptHandoff).toContain("User: First prompt\nAssistant: done");
+      expect(meta.promptHandoff.includes("Second prompt")).toBe(action === "continue");
+      expect(meta.promptHandoff.endsWith(HANDOFF_FOOTER)).toBe(true);
+      expect(sidebar.reportRequester).toHaveBeenLastCalledWith(origin === "remote" ? expect.objectContaining({ clientId: "phone" }) : undefined,
+        "info", expect.stringContaining("DeepSeek can't branch a conversation, so it got"));
+    }
+    if (action.endsWith("edit")) {
+      expect(sidebar.sendRemoteClient.mock.calls.map(([, frame]) => frame)).toContainEqual({
+        type: "restoreComposer", sessionId: id, text: "Edited prompt", draft: true,
+      });
+    }
+    await sidebar.handleSend("Follow-up", false, child, origin);
+    await sidebar.handleSend("Second send", false, child, origin);
+    expect(promptRequests(id).map(row => row.params.prompt)).toEqual([
+      [...(action === "first-edit" ? [] : [{ type: "text", text: meta.promptHandoff + "\n\n" }]), { type: "text", text: "Follow-up" }],
+      [{ type: "text", text: "Second send" }],
+    ]);
+    expect(history().filter(row => ["session/fork", "session/load", "session/truncate"].includes(row.method))).toEqual([]);
+    expect(history().filter(row => row.method === "session/new")).toHaveLength(2);
+    if (action !== "first-edit") expect(sidebar.memento[metaKey][id].promptHandoff).toBeNull();
+  });
+
+  it("DeepSeek reopens a hand-off chat through resume, hides the preamble and forks its visible turns", async () => {
+    const sidebar = makeHost(undefined, "deepseek");
+    const parent: Session = sidebar.focused;
+    await sidebar.startSession(undefined, parent, "replace", undefined, { deepseekHarness: "minimal" });
+    await sidebar.handleSend("Earlier private prompt", false, parent, "local");
+    await sidebar.forkFocusedSession(parent);
+    const child: Session = sidebar.focused;
+    const id = child.activeSessionId!;
+    const handoff = sidebar.memento[metaKey][id].promptHandoff;
+    await sidebar.handleSend("Question after fork", false, child, "local");
+    const wireText = promptRequests(id)[0].params.prompt.map((block: { text: string }) => block.text).join("");
+    // Reconstruct the fake subprocess's committed messages using the physical
+    // rows captured from the real pinned Minimal runtime.
+    const records = fs.readFileSync(path.join(__dirname, "fixtures/deepseek-minimal.v4.jsonl"), "utf8")
+      .trimEnd().split("\n").map(line => JSON.parse(line));
+    const header = { ...records[0], id, cwd: home };
+    const user = records.find(event => event.type === "user/message" && event.data.source.kind === "user");
+    const assistant = records.find(event => event.type === "assistant/message" && event.data.message.content[0].type === "text");
+    user.data.content = [{ type: "text", text: wireText }];
+    assistant.data.message.content = [{ type: "text", text: "done" }];
+    const events = [records.find(event => event.type === "turn/start"), user, assistant, records.find(event => event.type === "turn/end")];
+    const folder = path.join(home, "deepseek-home", "minimal", "sessions", "fixture-project", id);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "session.v4.jsonl"),
+      [header, ...events.map((event, seq) => ({ ...event, seq }))].map(value => JSON.stringify(value)).join("\n") + "\n");
+    // Simulate the hand-off being committed by dsh before AFK could clear its
+    // pending metadata, then destroy the live clients to force a cold open.
+    await sidebar.updateSessionMeta(current => ({ ...current, [id]: { ...current[id], promptHandoff: handoff } }));
+    for (const client of clients) {
+      client.removeAllListeners();
+      await client.dispose();
+    }
+    clients.clear();
+    const reopened = makeHost(sidebar.memento, "deepseek");
+    await reopened.startSession(id);
+    expect(reopened.focused.userMessageCount).toBe(1);
+    expect(reopened.focused.buffer).toContainEqual(expect.objectContaining({ type: "userMessageChunk", text: "Question after fork" }));
+    expect(JSON.stringify(reopened.focused.buffer)).not.toContain("Earlier private prompt");
+    expect(JSON.stringify(reopened.focused.buffer)).not.toContain(AGY_HANDOFF_MARKER);
+    expect(reopened.memento[metaKey][id].promptHandoff).toBeNull();
+    const point = reopened.focused.buffer.find(frame => frame.type === "agentEnd" && frame.forkPoint);
+    await reopened.forkFocusedSession(reopened.focused, undefined, { type: "forkAtReply", sessionId: id, messageId: point.forkPoint });
+    const next = reopened.focused.activeSessionId;
+    const nextHandoff = reopened.memento[metaKey][next].promptHandoff;
+    expect(nextHandoff).toContain("User: Question after fork\nAssistant: done");
+    expect(nextHandoff).not.toContain("Earlier private prompt");
+    expect(nextHandoff.match(/\[AFK Pilot: earlier conversation\]/g)).toHaveLength(1);
+    expect(history().filter(row => row.method === "session/resume" && row.params.sessionId === id)).toHaveLength(1);
+    expect(history().some(row => ["session/fork", "session/load", "session/truncate"].includes(row.method))).toBe(false);
   });
 
   it.each(["live", "replay", "parked"] as const)("matches a %s button to its exact cut and preserves the parent", async where => {

@@ -204,3 +204,29 @@ it("an ordinary New still reuses the empty chat and its project's agent", async 
   expect(host.findUnusedEmptySession).toHaveBeenCalled();
   expect(host.openSession).toHaveBeenCalledWith("empty-grok", "/work/repo");
 });
+
+it("opens a DeepSeek edit in the invoking editor on its own model and harness", async () => {
+  const parent = session("deepseek", false);
+  parent.deepseekHarness = "minimal";
+  parent.hasHistory = true;
+  parent.buffer.push(
+    { type: "userMessage", text: "First" },
+    { type: "messageChunk", text: "Earlier reply", messageId: "reply" },
+    { type: "agentEnd", forkPoint: "reply" },
+    { type: "userMessage", text: "Edit me", forkBefore: "edit" },
+  );
+  const { host } = spawnHost(parent);
+  const tab = { session: parent, ready: true };
+  host.editorChatFor = (target: Session) => target === tab.session ? tab : undefined;
+  host.showEditorConversation = (target: Session) => { tab.session = target; return tab; };
+  host.restoreComposerFor = vi.fn();
+  await host.forkFocusedSession(parent, undefined, { type: "forkAtReply", sessionId: parent.activeSessionId!, messageId: "edit", draft: "Edited" }, tab);
+  expect(tab.session).not.toBe(parent);
+  expect(tab.session.provider).toBe("deepseek");
+  expect(host.startSession).toHaveBeenCalledWith(undefined, tab.session, "replace", undefined, {
+    modelId: "model-b", deepseekHarness: "minimal", pinProvider: true,
+    textFork: { name: "(Fork) Parent", prompt: expect.stringContaining("User: First\nAssistant: Earlier reply") },
+  });
+  expect(host.restoreComposerFor).toHaveBeenCalledWith(tab.session, undefined, "Edited", undefined, true, tab);
+  expect((parent.client as any).forkSession).not.toHaveBeenCalled();
+});

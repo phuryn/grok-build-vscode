@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -128,9 +128,9 @@ describe("lifecycle-host stdin shutdown", () => {
       process.execPath,
       [
         "-e",
-        "setTimeout(() => process.stdout.write('[remote] relay clients: 0\\n'), 10); setInterval(() => {}, 1000)",
+        "setTimeout(() => { process.stdin.once('data', () => process.stdout.write('[remote] relay clients: 0\\n')); process.stdout.write('booted\\n'); }, 400); setInterval(() => {}, 1000)",
       ],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { stdio: ["pipe", "pipe", "pipe"] },
     );
     const stdin = new PassThrough();
     const stdout = new PassThrough();
@@ -139,14 +139,24 @@ describe("lifecycle-host stdin shutdown", () => {
     stdout.on("data", (chunk) => {
       output += String(chunk);
     });
-    const run = superviseLifecycleChild(child, {
-      readyMs: 300,
-      shutdownMs: 2_000,
-      stdin,
-      stdout,
-      stderr,
-    });
     try {
+      // The child's boot deliberately exceeds readyMs. Start the admission
+      // watchdog when the fixture is ready to emit the relay's signal, so
+      // this assertion measures the supervisor rather than OS launch time.
+      const [boot] = await Promise.race([
+        once(child.stdout, "data"),
+        once(child, "exit").then(() => { throw new Error("Lifecycle fixture exited before boot"); }),
+      ]);
+      expect(String(boot)).toContain("booted");
+      const run = superviseLifecycleChild(child, {
+        readyMs: 300,
+        shutdownMs: 2_000,
+        stdin,
+        stdout,
+        stderr,
+      });
+      void run.catch(() => {}); // The assertion below owns the outcome.
+      child.stdin.write("admit\n");
       await vi.waitFor(() => {
         expect(output).toContain(LIFECYCLE_HOST_READY_LINE);
       });

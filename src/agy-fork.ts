@@ -30,8 +30,9 @@ type Turn = { role: "User" | "Assistant"; parts: (string | Command)[] };
 /** How much of each command a turn carries: nothing, its line and outcome, or those and its output. */
 type Detail = "words" | "lines" | "output";
 
-function isCommandCall(call: Record<string, unknown>): boolean {
-  return call.tool === "run_command" || (typeof call.kind === "string" && call.kind.toLowerCase() === "execute");
+function isCommandCall(call: Record<string, unknown>, deepseek?: boolean): boolean {
+  return call.tool === "run_command" || (typeof call.kind === "string" && call.kind.toLowerCase() === "execute")
+    || (deepseek === true && (call.title === "bash" || call.title === "pwsh"));
 }
 
 function noteCommand(entry: Command, call: Record<string, unknown>): void {
@@ -99,7 +100,7 @@ function userText(text: string, imageCount: number): string {
   return [text, ...Array<string>(imageCount).fill("[image]")].filter(Boolean).join("\n");
 }
 
-function replayedUserText(raw: string): string {
+function replayedUserText(raw: string, deepseek?: boolean): string {
   const verdict = replayedUserBubbleVerdict(raw);
   if (verdict.hide) return "";
   let body = stripInterjectionEnvelope(verdict.text);
@@ -131,7 +132,7 @@ function replayedUserText(raw: string): string {
   body = body.replace(/^\[Image #\d+\] \(([^\r\n]*)\)$/gm, (line, detail: string) =>
     detail.includes(WORKSPACE_IMAGE_TAG_HINT) || detail.includes(STAGED_IMAGE_TAG_HINT) ? "[image]" : line);
   const { body: text, images } = parseImageTags(body);
-  return userText(restoreAgySkillShortcuts(text), images.length);
+  return userText(deepseek ? text : restoreAgySkillShortcuts(text), images.length);
 }
 
 function cutEnd(buffer: readonly HostMsg[], cut: AgyForkCut): number {
@@ -156,7 +157,7 @@ function cutEnd(buffer: readonly HostMsg[], cut: AgyForkCut): number {
 
 /** Cuts at the frame that drew the button. A stale ID cannot select a cut. */
 export function buildAgyForkHandoff(
-  buffer: readonly HostMsg[], cut?: AgyForkCut, options?: { header: string; budget: number; recent?: boolean },
+  buffer: readonly HostMsg[], cut?: AgyForkCut, options?: { header?: string; budget?: number; recent?: boolean; deepseek?: boolean },
 ): string | undefined {
   const end = cut ? cutEnd(buffer, cut) : buffer.length;
   if (end < 0) return undefined;
@@ -167,7 +168,7 @@ export function buildAgyForkHandoff(
   let replyId: string | undefined;
   function finishUser() {
     if (replayUser === undefined) return;
-    const text = replayedUserText(replayUser);
+    const text = replayedUserText(replayUser, options?.deepseek);
     if (text.trim()) turns.push({ role: "User", parts: [text] });
     replayUser = undefined;
   }
@@ -208,7 +209,7 @@ export function buildAgyForkHandoff(
         // completed call. Both carry the line, exit code and output.
         const call = frame.call as Record<string, unknown>;
         const id = typeof call.toolCallId === "string" ? call.toolCallId : "";
-        if (!id || !isCommandCall(call)) break;
+        if (!id || (!(options?.deepseek && commands.has(id)) && !isCommandCall(call, options?.deepseek))) break;
         finishUser();
         let entry = commands.get(id);
         if (!entry) {

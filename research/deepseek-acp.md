@@ -17,8 +17,8 @@ unverified here.
 
 `deepseek` belongs to `INTERNAL_PROVIDERS`, never the frozen `ACP_PROVIDERS`.
 Every renderer gates it on the host's `providerState`. Its action row enables
-adapter history and client-side one-shot auto acceptance only. Plan, native
-mode switching, manual compaction, deletion, native steering, client MCP, and forks are
+adapter history, client-side one-shot auto acceptance and text forks. Plan, native
+mode switching, manual compaction, deletion, native steering and client MCP are
 unavailable. The host offers explicit Stop and send on queued messages. The context popup explains the manual compaction limit. Minimal suppresses approval controls entirely, with a persistent
 full-access notice. The official harness owns all agent execution.
 
@@ -88,15 +88,47 @@ keeping the model and draft. Thereafter the row is disabled and reads
 Host checks bind each choice to session id, model and generation,
 and recheck that no first send won the race. The selected harness is fixed; a cold reopen restores `SessionMetaOverride.deepseekHarness`
 from the existing `grok.sessionMeta` store. That store already owns custom
-renames, first-prompt `autoName`, activity, provider and project metadata. No
-new title store and no parsing of dsh's unstable JSONL format.
+renames, first-prompt `autoName`, activity, provider and project metadata. A
+named fork with a pending handoff keeps the selected harness until it is sent.
 
 History uses `session/list` in both homes and `session/resume`, never
 `session/load`. The catalog only returns id and cwd, and excludes the live session on the same
 connection. The host retains the id from session/new and includes its known
 live sessions independently of the catalog. Warm host buffers remain
-visible. A cold reopen explains that dsh retained context but earlier messages
-are unavailable in this view. Context occupancy comes from `usage_update`;
+visible. On cold reopen `deepseek-history.ts` reads the root's
+`session.v4.jsonl.zstd` (Default) or `session.v4.jsonl` (Minimal) from its
+host-managed harness home. It verifies the version, id, cwd and zero
+delegation depth, projects the human prompts, committed assistant text and
+reasoning, and tool calls/results into the shared transcript frames. It skips
+synthetic model context and compaction surface replacements, and uses image
+placeholders. A torn last line retains the complete prefix. Missing,
+unreadable, unsupported, or oversized history uses the existing
+unavailable-messages notice. The reader runs once on cold open and never from
+the catalog. The input limit is 32 MiB, the expanded limit is 64 MiB and the
+frame count is bounded at 32,768. A log is an append-only sequence of independent
+checksummed Zstandard frames; Node 22.23.4's one-shot decoder returns the first
+frame only, so the reader scans the frame boundaries and decodes each one.
+On hosts with the Node Zstandard API, decompression is asynchronous;
+older hosts can use the installed DeepSeek Node with the same bound and a
+15-second limit even if the decoder's process and pipes take longer to close.
+The record format is pinned and must be rechecked when dsh
+changes.
+
+The host advertises `sessionName.turnForkSupported` for DeepSeek's text fork
+actions. `usesTextFork` selects host-generated reply and edit points and
+`buildAgyForkHandoff` cuts the visible buffer with the shared 64,000-character
+budget. The DeepSeek command titles `bash` and `pwsh` supply the shell
+lines and result text. The new chat is an ordinary `session/new` on its own
+client with the source model, harness and checkout. Its private first-message
+text lives in `SessionMetaOverride.promptHandoff`; dsh concatenates adjacent
+text blocks, so a blank line separates the handoff and authored prompt.
+Cold replay strips the marked preamble and reconciles a committed handoff
+with pending metadata. Forking the reopened chat uses its displayed turns.
+Editing the first prompt opens a fresh chat with its draft. No fork, truncate
+or load RPC is sent to dsh. The existing managed-worktree continuation uses
+the visible transcript and its private file handoff on the desk.
+
+Context occupancy comes from `usage_update`;
 no cost or subscription figures are invented.
 
 Connected hosts warm the model catalog with `session/new` before the first
@@ -120,8 +152,9 @@ process's environment variable.
 `test/fixtures/fake-deepseek-acp.cjs` implements the source-shaped ACP contract:
 no load/modes/delete, list id/cwd only, no-op authenticate, one-shot permissions,
 config options, cancellation, and resume without replay. Unit/DOM/host tests use
-only this fixture and fake downloads. They cannot prove real persistent-shell
-cancellation or approval coverage.
+this fixture, fake downloads and the synthetic v4 history fixtures generated
+with the real pinned harness and a keyless mock model adapter. They cannot
+prove real provider cancellation or approval coverage.
 
 Owner-run measurements on **2026-11-01**, dsh 0.2.1-rc.5, Node 24.11,
 Windows 11 (not run by this implementation agent):
@@ -153,7 +186,7 @@ actual long shell command then a successful shell prompt in both modes,
 switching to another advertised opaque model value, close and resume in a
 **fresh process** using the retained id, child-process cleanup, and a rejected
 key. It uses at most eight tiny prompts, sets effort off, does not retry, and
-does not repeat tool inventory or shell-persistence questions. The implementation agent has not run dsh or the probe. The owner subsequently
+does not repeat tool inventory or shell-persistence questions. The owner
 ran it against the real managed Node 22.23.4 installation on Windows: Stop and
 the next prompt, model switching, fresh-process resume, child cleanup, and
 rejected-key checks all passed. The installer completed in about 5.5 minutes.
@@ -168,9 +201,9 @@ still covered only by source-shaped fixtures, not by a live observed request.
 ## Review fixes
 
 DeepSeek restarts preserve the held transcript, including a failed send, because
-resume supplies no replay. Only a genuine cold open shows the missing-transcript
-notice. Cold resume cannot prove an empty conversation and keeps the harness
-locked. The host retains its session id if a warm startup fails before resume.
+resume supplies no replay. On a genuine cold open, a readable v4 log restores
+the conversation. The missing-transcript notice is the fallback and keeps the
+harness locked. The host retains its session id if a warm startup fails before resume.
 
 Approval cards use the tool-row input/label helpers for full shell commands and
 file paths, with the existing diff preview. A carried image is refused before

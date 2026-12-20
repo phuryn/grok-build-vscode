@@ -11,6 +11,10 @@ import type { HostMsg } from "../src/protocol";
 import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
 import { bootWebview, click, dispatch, press } from "./webview-harness";
 import * as agyLifecycle from "../src/agy-cli-lifecycle";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { tmpdir } from "node:os";
+import { DEEPSEEK_COLD_REOPEN } from "../src/deepseek-backend";
 
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
 beforeEach(() => Object.defineProperty(process, "platform", { value: "linux" }));
@@ -570,6 +574,88 @@ describe("startSession bounded spawn retry", () => {
     expect(session.hasHistory).toBe(false);
     expect(session.userMessageCount).toBe(0);
     expect(session.titleGenerated).toBe(false);
+  });
+
+  it.each(["history", "missing", "corrupt", "torn-header", "unknown-version", "torn-tail"] as const)(
+    "opens DeepSeek from a cold %s record, then keeps the held buffer on replacement", async kind => {
+      const storage = await fs.mkdtemp(path.join(tmpdir(), "deepseek-host-reopen-"));
+      try {
+        const sidebar = makeSidebar("/fixture");
+        sidebar.context.globalStorageUri.fsPath = storage;
+        const session: Session = sidebar.focused;
+        const id = "synthetic-minimal";
+        session.provider = "deepseek";
+        session.activeSessionId = id;
+        sidebar.connectedProviders = sidebar.usableProviders = () => ["deepseek"];
+        sidebar.providerConnectionState = { deepseek: true };
+        sidebar.deepseekOffered = () => true;
+        sidebar.deepseekCredential = async () => ({ key: "test-key", source: "saved" });
+        sidebar.postLocal = (frame: HostMsg) => sidebar.posted.push(frame);
+        sidebar.postDesktopMainDraftScope = vi.fn();
+        sidebar.resolveLocalRepoTarget = () => undefined;
+        sidebar.postSessionName = (target: Session) => GrokSidebar.prototype["postSessionName"].call(sidebar, target, "Synthetic history");
+        await sidebar.state.update("grok.sessionMeta", { [id]: { provider: "deepseek", deepseekHarness: "minimal" } });
+        const fixture = await fs.readFile(path.join(__dirname, "fixtures/deepseek-minimal.v4.jsonl"), "utf8");
+        let contents = fixture;
+        if (kind === "corrupt") contents = fixture.replace(/\n[^\n]+\n/, "\ninvalid\n");
+        if (kind === "torn-header") contents = '{"type":"sess';
+        if (kind === "unknown-version") contents = fixture.replace('"version":4', '"version":42');
+        if (kind === "torn-tail") contents = fixture.trimEnd().split("\n").slice(0, -1).join("\n") + '\n{"type":"turn/end"';
+        if (kind !== "missing") {
+          const dir = path.join(storage, "deepseek-home", "minimal", "sessions", "--fixture--", id);
+          await fs.mkdir(dir, { recursive: true });
+          await fs.writeFile(path.join(dir, "session.v4.jsonl"), contents);
+        }
+        expect(await sidebar.startSession(id, session, "replace")).toBeDefined();
+        const restored = kind === "history" || kind === "torn-tail";
+        const notices = () => session.buffer.filter(frame => frame.type === "planNotice" && frame.text === DEEPSEEK_COLD_REOPEN);
+        const user = () => session.buffer.filter(frame => frame.type === "userMessageChunk");
+        expect(session.deepseekHarness).toBe("minimal");
+        expect(session.hasHistory).toBe(true);
+        expect(user()).toHaveLength(restored ? 1 : 0);
+        expect(notices()).toHaveLength(restored ? 0 : 1);
+        expect(session.userMessageCount).toBe(restored ? 1 : 0);
+        const name = sidebar.posted.filter((frame: HostMsg) => frame.type === "sessionName").at(-1);
+        expect(name?.turnForkSupported).toBe(restored ? true : undefined);
+        if (restored) {
+          expect(session.buffer).toContainEqual(expect.objectContaining({ type: "messageChunk", text: "Synthetic reply." }));
+          expect(session.forkPoints.observed.size).toBe(kind === "history" ? 1 : 0);
+        }
+        const held = [...session.buffer];
+        expect(await sidebar.startSession(id, session, "replace")).toBeDefined();
+        expect(session.buffer.slice(0, held.length)).toEqual(held);
+        expect(user()).toHaveLength(restored ? 1 : 0);
+        expect(notices()).toHaveLength(restored ? 0 : 1);
+        expect(session.forkPoints.observed.size).toBe(kind === "history" ? 1 : 0);
+      } finally { await fs.rm(storage, { recursive: true, force: true }); }
+    },
+  );
+
+  it("reopens a named, unsent DeepSeek fork with its pending handoff and a locked harness", async () => {
+    const storage = await fs.mkdtemp(path.join(tmpdir(), "deepseek-unsent-fork-"));
+    try {
+      const sidebar = makeSidebar("/fixture");
+      sidebar.context.globalStorageUri.fsPath = storage;
+      const session: Session = sidebar.focused;
+      const id = "synthetic-minimal";
+      session.provider = "deepseek";
+      sidebar.connectedProviders = sidebar.usableProviders = () => ["deepseek"];
+      sidebar.providerConnectionState = { deepseek: true };
+      sidebar.deepseekOffered = () => true;
+      sidebar.deepseekCredential = async () => ({ key: "test-key", source: "saved" });
+      await sidebar.state.update("grok.sessionMeta", { [id]: { provider: "deepseek", deepseekHarness: "minimal",
+        customName: "(Fork) Source", promptHandoff: "Pending private context" } });
+      const fixture = await fs.readFile(path.join(__dirname, "fixtures/deepseek-minimal.v4.jsonl"), "utf8");
+      const folder = path.join(storage, "deepseek-home", "minimal", "sessions", "--fixture--", id);
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(path.join(folder, "session.v4.jsonl"), fixture.split("\n")[0] + "\n");
+      expect(await sidebar.startSession(id, session, "replace")).toBeDefined();
+      expect(session.hasHistory).toBe(false);
+      expect(session.deepseekHandoffPending).toBe(true);
+      expect(session.buffer.some(frame => frame.type === "planNotice" && frame.text === DEEPSEEK_COLD_REOPEN)).toBe(false);
+      expect(sidebar.state.get("grok.sessionMeta")[id].promptHandoff).toBe("Pending private context");
+      expect(sessionUiSnapshot(session, "agent").find(frame => frame.type === "modeChanged")).toMatchObject({ deepseekHarnessLocked: true });
+    } finally { await fs.rm(storage, { recursive: true, force: true }); }
   });
 
   it.each(["agent", "onRequest", "yolo"])("a new cohort keeps Muse's remembered %s above the shared preference", async mode => {

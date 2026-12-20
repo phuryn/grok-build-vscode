@@ -193,6 +193,8 @@ export class Session {
    *  session/new, shown instead of the CLI's own Agent report in between. */
   startMode?: string;
   deepseekHarness?: "default" | "minimal";
+  /** A named new chat carrying context in its first prompt. */
+  deepseekHandoffPending?: boolean;
   musePosture?: import("./mode-prefs").MusePosture;
   museAutoReviewAvailable = false;
   museAgentMessaging = false;
@@ -356,7 +358,7 @@ export class Session {
   inUserMessage = false;
   readonly forkPoints = new ForkPoints();
   /** One host-generated ID for the visible reply, including text around tool calls. */
-  agyReplyId?: string;
+  textForkReplyId?: string;
   forkInFlight = false;
 
   /**
@@ -817,7 +819,7 @@ export function sessionModeMessage(session: Session, modeId: string): Extract<Ho
       : modes.includes("autoReview") && !canChooseMuseAutoReview(session) ? { autoReview: MUSE_AUTO_REVIEW_NEW_CHAT } : {}),
   };
   return { type: "modeChanged", modeId, modes: autoReview ? ["autoReview"] : modes,
-    ...(session.provider === "deepseek" ? { deepseekHarness: session.deepseekHarness ?? "default", deepseekShellUnsandboxed: deepseekShellUnsandboxed(session.deepseekHarness), deepseekHarnessLocked: session.hasHistory || session.userMessageCount > 0,
+    ...(session.provider === "deepseek" ? { deepseekHarness: session.deepseekHarness ?? "default", deepseekShellUnsandboxed: deepseekShellUnsandboxed(session.deepseekHarness), deepseekHarnessLocked: session.hasHistory || session.userMessageCount > 0 || session.deepseekHandoffPending === true,
       ...(session.client?.sessionId ? { deepseekHarnessContext: { sessionId: session.client.sessionId, modelId: session.client.currentModelId, generation: session.gen } } : {}) } : {}),
     ...(Object.keys(disabledModes).length ? { disabledModes } : {}),
     ...(session.museSandboxUnavailable && (autoReview || modes.includes("autoReview"))

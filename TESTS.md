@@ -313,6 +313,31 @@ The installer suite simulates a Windows file lock at the publish rename. It veri
 
 DeepSeek runs only against a fake dsh subprocess in the unit suites; no suite spends a key. `test/deepseek-acp-integration.test.ts` drives the shipped client through the official ACP contract: catalog labels and release tags, `session/list` plus `session/resume` with no replay, Stop and a following prompt, one-shot permissions, a rejected key scoped to DeepSeek, skills refreshed through `commandsUpdate`, and `/goal` and skill rewrites at the transport boundary while the typed bubble and title keep what the person wrote. `test/deepseek-commands.test.ts` covers the filesystem skill catalog: ranked roots, duplicate ranks, folded YAML, the nearest git root and symlinked bundles. `test/deepseek-host.test.ts` covers the catalog warm-up on Connect and its single read per panel load, history that hides unprompted harness sessions, the advertisement on desks and cloud machines, consent before any probe or key read, the environment key first, no key published to a remote, the harness lock after a turn, and the untouched-conversation replacement with its draft. `test/deepseek-managed-installer.test.ts` pins the locked dependency tree, the checksum-verified Node download, `npm ci` before publishing, and the configured root winning without PATH. `test/deepseek-provider.dom.test.ts` gates the renderer on advertisement, the harness row, install progress, the effort order, and Minimal's full-access notice. `test/deepseek-tools.dom.test.ts` covers dsh's generic tool rows: named labels, search queries, full `pwsh` commands in approvals, the subagent card and its launch receipt. Live behaviour was checked by hand against a dev key; see [research/deepseek-acp.md](research/deepseek-acp.md).
 
+DeepSeek text forks are exercised in `test/agy-host.test.ts` through the real
+sidebar, client and fake subprocess, including branch, later edit, first
+prompt edit and whole-chat continuation. The new chat keeps its harness and
+model, receives the bounded handoff on its first send, and uses no
+`session/fork`, `session/load` or truncate request. The test reopens a handoff
+chat, reconciles its pending text and forks it again. The same suite exercises
+Antigravity's earlier behavior. `test/fork-capability.test.ts` keeps native
+fork negotiation and stale-point checks on other agents.
+`test/fork-in-new-chat.dom.test.ts` drives desk and linked DeepSeek controls
+with and without the host's advertised capability.
+
+`test/deepseek-history.test.ts` uses small synthetic transcript fixtures
+derived from the pinned harness's actual Default and Minimal JSONL logs
+generated using a keyless mock model adapter. It checks concatenated Zstandard
+frames, plaintext, prompts, replies, reasoning, shell and launch cards,
+root-only identity and version checks, corrupted or missing input, torn tails,
+image placeholders, private handoff removal and a hung decoder whose pipes
+never close after termination. Node 20 tests use the bundled
+Electron runtime in Node mode for the managed-Node decoding path when the
+binary is available. The decoding assertions allow the slower test substitute
+extra launch time and freeze the host clock during that decode. The separate
+hung-child assertion exercises the actual 15-second deadline. `test/session-start-retry.test.ts` checks the real
+host cold-reopen branch, missing-history notice and warm replacement without
+duplicate transcript frames.
+
 Stop and send coverage uses the real sidebar and ACP client with the fake dsh
 subprocess, which rejects a second in-flight prompt and delays cancellation
 settlement. It checks desk and remote selection, ordering across a later

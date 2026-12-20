@@ -479,17 +479,21 @@ describe("desktop managed worktree routing", () => {
     expect(row).not.toHaveProperty("worktreeLabel");
   });
 
-  it("uses the existing transcript handoff for a provider without native forks", async () => {
+  it.each(["live", "parked"])("uses the existing transcript handoff for a %s DeepSeek conversation", async where => {
     const { sidebar, source, project, cwd } = await desktop();
     sidebar.defaultModeCohort = "new";
     source.provider = "deepseek";
+    source.deepseekHarness = "minimal";
+    if (where === "live") source.client = { sessionId: "source", currentModelId: "chosen-model" } as Session["client"];
+    else source.buffer.push({ type: "session", sessionId: "source", models: [], currentModelId: "chosen-model", provider: "deepseek" });
     source.hasHistory = true;
     source.buffer.push({ type: "userMessage", text: "The earlier request" }, { type: "messageChunk", text: "The earlier reply" });
     sidebar.sessionDisplayName = () => "Original";
     sidebar.desktopWorktreePreviews.set(source, { root: project, status: "" });
     await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "continue", sessionId: "source", moveChanges: false }, "local");
     const opts = sidebar.startSession.mock.calls[0][4];
-    expect(sidebar.focused).toMatchObject({ cwd, provider: "deepseek" });
+    expect(sidebar.focused).toMatchObject({ cwd, provider: "deepseek", deepseekHarness: "minimal" });
+    expect(opts).toMatchObject({ modelId: "chosen-model", deepseekHarness: "minimal" });
     expect(opts.continuation).toMatchObject({ keepSource: true, parent: { id: "source", title: "Original" } });
     expect(opts.continuation.prompt).toContain("The earlier reply");
     expect(opts.continuation.prompt).toContain("a new Git worktree");

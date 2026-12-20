@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import * as zlib from "node:zlib";
 import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER } from "./agy-handoff";
 import { buildAgyForkHandoff } from "./agy-fork";
 import { claudeConfigDir, claudeProjectDirName } from "./automated-sessions";
@@ -9,6 +8,8 @@ import { resolveCodexHome } from "./codex-cli-locator";
 import type { AcpProvider } from "./acp-backend";
 import type { HostMsg } from "./protocol";
 import { isValidSessionId, resolveGrokHome, type SessionMetaOverrides } from "./sessions";
+import { readDeepSeekHistory } from "./deepseek-history";
+import { deepseekManagedDir, deepseekRuntimePaths } from "./deepseek-managed-installer";
 
 // About 2K English tokens. The native file carries the context beyond this excerpt.
 export const INLINE_HANDOFF_CHARS = 8_000;
@@ -101,9 +102,9 @@ function worktreeTranscriptPath(storage: string, id: string): string {
 
 /** Some agents can only replay in their original cwd. Keep a local handoff for
  *  a managed conversation whose checkout may be removed independently. */
-export async function saveWorktreeTranscript(storage: string, id: string, buffer: readonly HostMsg[]): Promise<void> {
+export async function saveWorktreeTranscript(storage: string, id: string, buffer: readonly HostMsg[], provider?: AcpProvider): Promise<void> {
   const file = worktreeTranscriptPath(storage, id);
-  const contents = buildAgyForkHandoff(buffer, undefined, { header: "# Earlier conversation\n\n", budget: Infinity })!
+  const contents = buildAgyForkHandoff(buffer, undefined, { header: "# Earlier conversation\n\n", budget: Infinity, deepseek: provider === "deepseek" })!
     .slice(0, -HANDOFF_FOOTER.length);
   const tmp = file + "." + randomUUID();
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -119,7 +120,7 @@ export async function removeWorktreeTranscript(storage: string, id: string): Pro
   await unlink(worktreeTranscriptPath(storage, id)).catch(error => { if (error.code !== "ENOENT") throw error; });
 }
 
-async function nativeRecord(storage: string, source: Source, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+async function nativeRecord(source: Source, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const { id, provider, cwd } = source;
   if (!isValidSessionId(id)) return;
   switch (provider) {
@@ -141,30 +142,33 @@ async function nativeRecord(storage: string, source: Source, env: NodeJS.Process
       if (file) return readFile(file, "utf8");
       break;
     }
-    case "deepseek": {
-      const decompress = (zlib as typeof zlib & { zstdDecompressSync?: (input: Buffer) => Buffer }).zstdDecompressSync;
-      if (!decompress) break;
-      const root = path.join(storage, "deepseek-home", source.deepseekHarness ?? "default", "sessions");
-      const file = await findRecord(root, 8, file => path.basename(file) === "session.v4.jsonl.zstd"
-        && path.relative(root, file).split(path.sep).includes(id));
-      if (file) return decompress(await readFile(file)).toString("utf8");
-      break;
-    }
   }
 }
 
 export async function writeContinuationTranscript(storage: string, source: Source, env = process.env): Promise<string> {
   let native: string | undefined;
+  let priorMarkdown: string | undefined;
   try {
-    const record = source.previousHandoff && isContinuationTranscript(storage, source.previousHandoff)
-      ? await readFile(source.previousHandoff, "utf8") : await nativeRecord(storage, source, env);
-    if (record) native = sliceNativeTranscript(source.provider, record);
+    const previous = source.previousHandoff && isContinuationTranscript(storage, source.previousHandoff) ? source.previousHandoff : undefined;
+    const record = previous ? await readFile(previous, "utf8") : await nativeRecord(source, env);
+    if (record) {
+      if (source.provider === "deepseek" && previous?.endsWith(".md")) priorMarkdown = record;
+      else native = sliceNativeTranscript(source.provider, record);
+    }
   } catch { /* unreadable provider record: use the replay buffer */ }
   const header = "# Earlier conversation\n\n";
-  const replay = buildAgyForkHandoff(source.buffer, undefined, { header, budget: Infinity })!.slice(0, -HANDOFF_FOOTER.length);
+  const deepseek = source.provider === "deepseek";
+  let replay = buildAgyForkHandoff(source.buffer, undefined, { header, budget: Infinity, deepseek })!.slice(0, -HANDOFF_FOOTER.length);
+  // Cold reopen already supplied the visible turns. Recovery of a removed
+  // checkout may lack that buffer; recover the same visible text directly.
+  if (deepseek && !native && !priorMarkdown && replay.trim() === header.trim()) {
+    const node = deepseekRuntimePaths(deepseekManagedDir(storage)).node;
+    const history = await readDeepSeekHistory(storage, source.deepseekHarness ?? "default", source.id, source.cwd, node);
+    if (history) replay = buildAgyForkHandoff(history.frames, undefined, { header, budget: Infinity, deepseek })!.slice(0, -HANDOFF_FOOTER.length);
+  }
   const saved = source.recoverWorktree && replay.trim() === header.trim()
     ? await readFile(worktreeTranscriptPath(storage, source.id), "utf8").catch(() => undefined) : undefined;
-  const contents = native || saved || replay;
+  const contents = native || priorMarkdown || saved || replay;
   if (source.recoverWorktree && contents.trim() === header.trim()) {
     throw new Error("Could not read the conversation to continue it in the project folder.");
   }
@@ -188,7 +192,7 @@ export function continuationPrompt(buffer: readonly HostMsg[], providerName: str
   const header = `${AGY_HANDOFF_MARKER}\nRead the following transcript by ${providerName}: ${file}\n`
     + `You continue in ${location}. `
     + "Use the earlier turns as context for the message that follows.\n\n";
-  return buildAgyForkHandoff(buffer, undefined, { header, budget: INLINE_HANDOFF_CHARS, recent: true })!;
+  return buildAgyForkHandoff(buffer, undefined, { header, budget: INLINE_HANDOFF_CHARS, recent: true, deepseek: providerName === "DeepSeek" })!;
 }
 
 export function isContinuationTranscript(storage: string, file: string): boolean {
