@@ -20557,7 +20557,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       (cwd, allowed) => sessionCwdBelongsToRepo(cwd, allowed, pathsEqual),
     );
     const provider = live?.provider ?? overrides[id]?.provider ?? cachedAdapter?.provider ?? "grok";
-    const continuationCwd = overrides[id]?.continuationFile && overrides[id]?.providerCwd;
+    // A text continuation has no transcript file but is just as bound to its project.
+    const continuationCwd = (overrides[id]?.continuationFile || overrides[id]?.promptHandoff) && overrides[id]?.providerCwd;
     if (continuationCwd && sessionCwdBelongsToRepo(continuationCwd, allowedCwds, pathsEqual)) return { cwd: continuationCwd };
     if (provider && usesAdapterHistory(provider)) {
       return cachedAdapter ? { cwd: cachedAdapter.cwd } : { reason: "gone", repoCwd: selectedCwd };
@@ -28168,7 +28169,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       sameCwd: pathsEqual,
     });
     const provider = overrides[id]?.provider ?? "grok";
-    const continuationCwd = overrides[id]?.continuationFile && overrides[id]?.providerCwd;
+    // A text continuation has no transcript file but is just as bound to its project.
+    const continuationCwd = (overrides[id]?.continuationFile || overrides[id]?.promptHandoff) && overrides[id]?.providerCwd;
     const managedCwd = overrides[id]?.managedWorktreeId ? overrides[id]?.worktreePath : undefined;
     const recordedCwd = managedCwd || continuationCwd || undefined;
     const actualCwd = usesAdapterHistory(provider)
@@ -28688,7 +28690,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       cachedCwd: o?.providerCwd ?? this.sessionCache.get(id)?.entry.cwd,
       sameCwd: pathsEqual,
     });
-    const continuationCwd = o?.continuationFile && o.providerCwd;
+    // A text continuation has no transcript file but is just as bound to its project.
+    const continuationCwd = (o?.continuationFile || o?.promptHandoff) && o.providerCwd;
     const managedCwd = o?.managedWorktreeId ? o.worktreePath : undefined;
     const recordedCwd = managedCwd || continuationCwd || undefined;
     const cwd = usesAdapterHistory(session.provider)

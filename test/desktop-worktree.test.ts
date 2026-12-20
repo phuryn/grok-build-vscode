@@ -516,6 +516,17 @@ describe("desktop managed worktree routing", () => {
     expect(row).not.toHaveProperty("worktreeLabel");
   });
 
+  it("resumes an unsent text continuation only in the project it was made in", async () => {
+    const { sidebar, project, cwd, data } = await desktop();
+    // Earlier turns travel as text (no transcript file), but they still belong to the recorded folder.
+    data.set("grok.sessionMeta", { handoff: { provider: "codex", providerCwd: cwd, customName: "Fix login 2",
+      promptHandoff: "Earlier conversation as text" } });
+    const reopened = new Session();
+    const opened = sidebar.configureLocalResumeSession(reopened, "handoff", project);
+    expect(opened ? reopened.cwd : undefined).not.toBe(project);
+    if (opened) expect(reopened.cwd).toBe(cwd);
+  });
+
   it.each(["live", "parked"])("uses the existing transcript handoff for a %s DeepSeek conversation", async where => {
     const { sidebar, source, project, cwd } = await desktop();
     sidebar.defaultModeCohort = "new";
