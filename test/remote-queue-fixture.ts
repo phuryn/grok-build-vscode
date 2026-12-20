@@ -3,8 +3,8 @@ import type { AcpBackend } from "../src/acp-backend";
 
 export const deliveryId = (name: string) => `queue-delivery-${name}`;
 
-export function queueDeliveryHost(backend?: AcpBackend) {
-  const h = effortHost(backend);
+export function queueDeliveryHost(backend?: AcpBackend, busy = true) {
+  const h = effortHost(backend, busy);
   const uplink = h.sidebar.uplink;
   uplink.queueDeliveryAvailable = true;
   uplink.hasQueueSubmit = (id: string) => id === "viewer" && uplink.queueDeliveryAvailable;

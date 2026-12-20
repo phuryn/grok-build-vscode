@@ -313,6 +313,18 @@ The installer suite simulates a Windows file lock at the publish rename. It veri
 
 DeepSeek runs only against a fake dsh subprocess in the unit suites; no suite spends a key. `test/deepseek-acp-integration.test.ts` drives the shipped client through the official ACP contract: catalog labels and release tags, `session/list` plus `session/resume` with no replay, Stop and a following prompt, one-shot permissions, a rejected key scoped to DeepSeek, skills refreshed through `commandsUpdate`, and `/goal` and skill rewrites at the transport boundary while the typed bubble and title keep what the person wrote. `test/deepseek-commands.test.ts` covers the filesystem skill catalog: ranked roots, duplicate ranks, folded YAML, the nearest git root and symlinked bundles. `test/deepseek-host.test.ts` covers the catalog warm-up on Connect and its single read per panel load, history that hides unprompted harness sessions, the advertisement on desks and cloud machines, consent before any probe or key read, the environment key first, no key published to a remote, the harness lock after a turn, and the untouched-conversation replacement with its draft. `test/deepseek-managed-installer.test.ts` pins the locked dependency tree, the checksum-verified Node download, `npm ci` before publishing, and the configured root winning without PATH. `test/deepseek-provider.dom.test.ts` gates the renderer on advertisement, the harness row, install progress, the effort order, and Minimal's full-access notice. `test/deepseek-tools.dom.test.ts` covers dsh's generic tool rows: named labels, search queries, full `pwsh` commands in approvals, the subagent card and its launch receipt. Live behaviour was checked by hand against a dev key; see [research/deepseek-acp.md](research/deepseek-acp.md).
 
+Stop and send coverage uses the real sidebar and ACP client with the fake dsh
+subprocess, which rejects a second in-flight prompt and delays cancellation
+settlement. It checks desk and remote selection, ordering across a later
+append, attachments, duplicate and stale-turn requests, failed cancellation
+writes and replies, and rejected replacement prompts that remain paused for
+explicit editing (including credential refusals).
+`test/deepseek-stop-and-send.dom.test.ts` exercises the shared renderer and
+wire parser, missing host capability, Enter with Steer by default, individual
+queue edits, and delivery status. `test/deepseek-tools.dom.test.ts` checks UUID
+and name-style receipts, ordinary result text, normal turn settlement,
+cancelled turns and later unrelated turns. These checks run in `npm test`.
+
 ### `test/mention.dom.test.ts` — "@" popover + waiting indicator in a real DOM (12 tests)
 
 - Typing `@`/`@ch` posts `mentionQuery` per keystroke; a mid-word `@` (email) posts nothing

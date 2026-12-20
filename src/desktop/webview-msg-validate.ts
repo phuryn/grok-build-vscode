@@ -565,6 +565,8 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "queueSubmit":
     case "steerQueued":
+    case "stopAndSendQueued":
+    case "clearQueuedContribution":
     case "resumeQueuedSends":
       return parseRemoteWebviewMsg(raw);
     case "queueSend":

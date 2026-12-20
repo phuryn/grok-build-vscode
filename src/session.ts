@@ -14,6 +14,7 @@ import type { SubscriptionUsageBinding } from "./subscription-usage";
 import type { TelemetrySessionOrigin } from "./telemetry";
 import {
   queuedSendsMessage,
+  queueContributionId,
   takeQueuedSendsPrefix,
   type QueuedSendEntry,
 } from "./queued-send";
@@ -26,6 +27,8 @@ export interface QueuedSendCommit {
   text: string;
   items: QueuedSendEntry[];
   canDispatch?: () => boolean;
+  stopAndSend?: true;
+  confirmed?: true;
 }
 
 export interface QueueDestination {
@@ -139,6 +142,7 @@ export interface SessionTurnToken {
   durationMs?: number;
   stopRequested?: boolean;
   cancelTimer?: ReturnType<typeof setTimeout>;
+  stopAndSendSettled?: (cancelled: boolean) => void;
   preparation?: Promise<void>;
   queueOrder?: Map<QueuedSendEntry, number>;
   corrections?: Set<{
@@ -503,9 +507,12 @@ export class Session {
   queueModeChanges = 0;
   /** Stop or failure holds this block until it is resumed, edited or removed. */
   queuedSendPaused = false;
+  stopAndSend?: { entry: QueuedSendEntry; phase: "stopping" | "sending"; aborted?: true };
+  stopAndSendError?: string;
   removedQueue?: {
     id: string; items: QueuedSendEntry[]; relay: boolean; paused: boolean; turn?: SessionTurnToken;
     sessionId?: string; gen: number; expires: number;
+    order?: QueuedSendEntry[];
   };
   readonly agentMessages = new AgentMessageInbox();
 
@@ -519,12 +526,10 @@ export class Session {
   /** A queued send that has reached the host but not yet reached handleSend's
    * commit point. The queue remains authoritative until this claim commits.
    *
-   * Known limitation: the commit point precedes `client.prompt()`. That promise
-   * resolves at TURN COMPLETION, not request acceptance, so moving the commit
-   * after it would keep already-executing text flushable for the whole turn.
-   * Restoring on a rejected prompt result can also execute a partially accepted
-   * prompt twice. Do not widen this window without an ACP acceptance signal or
-   * an explicit retained-prefix state plus a proven never-executed classifier. */
+   * Ordinary sends commit before `client.prompt()`, whose result arrives at
+   * turn completion. DeepSeek Stop and send retains its single claim through
+   * settlement, blocks other flushes and pauses on uncertain delivery so any
+   * retry requires the user. */
   queuedSendCommit?: QueuedSendCommit;
 
   /** Recently accepted dequeue ids. Delayed outbox copies are ignored even
@@ -917,7 +922,17 @@ export function sessionUiSnapshot(
 }
 
 export function sessionQueueSnapshot(session: Session, includeIds = false): Extract<HostMsg, { type: "queuedSends" }> {
-  const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused, includeIds);
+  const deepseek = session.provider === "deepseek";
+  const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused, includeIds || deepseek);
+  if (deepseek) {
+    snapshot.stopAndSend = true;
+    if (session.stopAndSend) {
+      snapshot.stopAndSendPending = session.stopAndSend.phase;
+      snapshot.stopAndSendId = queueContributionId(session.stopAndSend.entry);
+    }
+    if (session.queuedSendPaused && session.stopAndSendError && session.queuedSends.length)
+      snapshot.stopAndSendError = session.stopAndSendError;
+  }
   let pending = 0;
   for (const correction of session.turnToken?.corrections ?? []) {
     if (!correction.handedOff && !correction.restore) pending++;

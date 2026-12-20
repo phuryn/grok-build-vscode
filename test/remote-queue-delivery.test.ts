@@ -4,8 +4,42 @@ import { queueSnapshotId } from "../src/queued-send";
 import { parseRemoteWebviewMsg } from "../src/remote-frames";
 import { Session } from "../src/session";
 import { deliveryId, queueDeliveryHost, type QueueHost } from "./remote-queue-fixture";
+import { DeepSeekBackend } from "../src/deepseek-backend";
+import { tmpdir } from "node:os";
 
 describe("remote queue delivery", () => {
+  it("removes, undoes and edits only the chosen DeepSeek contribution", async () => {
+    const h = queueDeliveryHost(new DeepSeekBackend({ storageRoot: tmpdir() }));
+    await h.submit("first", "first");
+    const photo = makeImageChip("/fixture/photo.png", 1, "image/png");
+    h.session.chips = [photo];
+    await h.submit("middle", "middle", [photo.id]);
+    await h.submit("last", "last");
+    const original = h.session.queuedSends;
+    const revision = queueSnapshotId(original);
+    await h.receive({ type: "clearQueuedContribution", queueRevision: revision, contributionId: deliveryId("middle") });
+    expect(h.session.queuedSends).toEqual([original[0], original[2]]);
+    await h.submit("append", "append");
+    await h.receive({ type: "queueSend", undoRemovalId: revision, text: "", chips: [] });
+    expect(h.session.queuedSends.slice(0, 3)).toEqual(original);
+    await h.receive({ type: "clearQueuedContribution", queueRevision: queueSnapshotId(h.session.queuedSends),
+      contributionId: deliveryId("middle"), restore: true });
+    expect(h.session.queuedSends.map(item => item.text)).toEqual(["first", "last", "append"]);
+    expect(h.remote).toContainEqual(expect.objectContaining({ type: "restoreComposer", chips: [expect.objectContaining({ id: photo.id })] }));
+  });
+
+  it.each(["wrong provider", "stale queue", "old remote"])("does not cancel for Stop and send from %s", async reason => {
+    const h = reason === "wrong provider" ? queueDeliveryHost() : queueDeliveryHost(new DeepSeekBackend({ storageRoot: tmpdir() }));
+    await h.submit("selected", "a message");
+    const revision = queueSnapshotId(h.session.queuedSends);
+    if (reason === "stale queue") await h.submit("new", "another");
+    if (reason === "old remote") h.disableQueueSubmit();
+    const original = h.session.queuedSends;
+    await h.receive({ type: "stopAndSendQueued", queueRevision: revision, contributionId: deliveryId("selected") });
+    expect(h.client.cancel).not.toHaveBeenCalled();
+    expect(h.session.queuedSends).toEqual(original);
+    expect(h.session.queuedSendPaused).toBe(false);
+  });
   it.each(["unreadable image", "missing pasted text", "changed destination"])("reports a queued Steer refusal for %s", async reason => {
     const h = queueDeliveryHost();
     const steer = vi.spyOn(h.client, "interject").mockResolvedValue("ok");

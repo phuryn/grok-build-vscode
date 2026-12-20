@@ -107,21 +107,43 @@ describe("dsh generic ACP tools", () => {
     dispatch(h.window, { type: "toolCall", call: { toolCallId: "child", title: "subagent", kind: "other", status: "in_progress", rawInput: { description: "Check the parser", prompt: "Read parser.ts" } } });
     expect(h.doc.querySelector(".subagent-title")!.textContent).toBe("Check the parser");
   });
-  it.each([false, true])("shows a DeepSeek launch receipt as in background, with an explanation (remote=%s)", remote => {
+  it.each([false, true])("settles a DeepSeek launch card only after the host confirms normal settlement (remote=%s)", remote => {
     const h = defaultHarness(remote);
     dispatch(h.window, { type: "toolCall", call: { toolCallId: "child", title: "subagent", kind: "other", status: "in_progress", rawInput: { description: "Read-only project state summary" } } });
     dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "child", status: "completed", content: [{ type: "content", content: { type: "text", text: "started subagent 591754ec-37cd-43bb-b462-a49335e2f470" } }] } });
-    dispatch(h.window, { type: "agentEnd" }); // Parent completion is not child completion.
     const card = h.doc.querySelector(".subagent-card")!;
     expect(card.classList.contains("subagent-done")).toBe(false);
-    // dsh's child reports to the parent agent, never on this card: no spinner,
-    // no timer, no invented finish.
-    expect(card.querySelector(".subagent-status")!.textContent).toBe("in background");
+    expect(card.querySelector(".subagent-status")!.textContent).toBe("started");
     expect((card.querySelector(".subagent-time") as HTMLElement).hidden).toBe(true);
     expect(card.querySelector(".subagent-title")!.textContent).toBe("Read-only project state summary");
     click(h.window, card.querySelector(".subagent-row"));
-    expect(card.querySelector(".subagent-stream")!.textContent).toContain("Subagent started. DeepSeek doesn't show its work here; the main agent receives its result.");
+    expect(card.querySelector(".subagent-stream")!.textContent).toContain("DeepSeek receives any result and may include it in a reply.");
+    dispatch(h.window, { type: "agentEnd", stopped: false, deepseekSubagentsSettled: true });
+    expect(card.classList.contains("subagent-done")).toBe(true);
+    expect(card.querySelector(".subagent-status")!.textContent).toBe("finished");
+    expect((card.querySelector(".subagent-time") as HTMLElement).hidden).toBe(true);
+    expect(card.querySelector(".subagent-stream")!.textContent).toContain("DeepSeek finished this turn. See its reply for any result.");
     expect(card.querySelector(".subagent-result")!.textContent).toBe("");
+  });
+  it.each(["agent-1", "reviewer/checker", "591754ec-37cd-43bb-b462-a49335e2f470"])("recognizes %s without claiming a child outcome after Stop", receipt => {
+    const h = defaultHarness();
+    dispatch(h.window, { type: "toolCall", call: { toolCallId: "child", title: "subagent", status: "completed", rawOutput: { text: "started subagent " + receipt } } });
+    const card = h.doc.querySelector(".subagent-card") as HTMLElement;
+    expect(card.dataset.subagentId).toBe(receipt);
+    dispatch(h.window, { type: "agentEnd", stopped: true });
+    expect(card.querySelector(".subagent-status")!.textContent).toBe("started");
+    expect((card.querySelector(".subagent-time") as HTMLElement).hidden).toBe(true);
+    dispatch(h.window, { type: "userMessage", text: "another turn" });
+    dispatch(h.window, { type: "agentEnd", deepseekSubagentsSettled: true });
+    expect(card.querySelector(".subagent-status")!.textContent).toBe("started");
+  });
+  it.each(["I started subagent agent-1", "started subagent agent-1 and waited", "started subagent reviewer/checker\nResult: done"])("treats ordinary output as a result (%s)", output => {
+    const h = defaultHarness();
+    dispatch(h.window, { type: "toolCall", call: { toolCallId: "child", title: "subagent", status: "completed", rawOutput: { text: output } } });
+    const card = h.doc.querySelector(".subagent-card")!;
+    expect(card.querySelector(".subagent-status")!.textContent).toBe("done");
+    expect((card.querySelector(".subagent-result") as any)._copyText).toBe(output);
+    for (const line of output.split("\n")) expect(card.querySelector(".subagent-result")!.textContent).toContain(line);
   });
   it("still shows an actual DeepSeek launch failure", () => {
     const h = defaultHarness();

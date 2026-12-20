@@ -6422,6 +6422,7 @@
    * learns Codex steering. Neither an absent field nor a version proves support.
    */
   function steerableProvider() {
+    if (state.activeProvider === "deepseek") return false;
     if (IS_REMOTE && state.hostCaps?.remoteSteering !== true) return false;
     return state.steerSupported && state.steeringProvider === state.activeProvider;
   }
@@ -13521,6 +13522,10 @@
     state.queueId = undefined;
     state.queuePaused = false;
     state.queueCanResume = false;
+    state.queueStopAndSend = false;
+    state.queueStopAndSendPending = undefined;
+    state.queueStopAndSendId = undefined;
+    state.queueStopAndSendError = undefined;
     state.queuedWrapEl = null;
     state.queuedSubmissionPending = false;
     state.queuedSubmissionRejected = false;
@@ -18294,7 +18299,9 @@ ${fullText}`
     const background = el.classList.contains("subagent-background");
     const status = el.querySelector(".subagent-status");
     status.textContent = el.classList.contains("subagent-failed") ? "failed"
-      : el.classList.contains("subagent-cancelled") ? "stopped" : done ? "done" : background ? "in background" : "running";
+      : el.classList.contains("subagent-cancelled") ? "stopped"
+      : el._deepseekLaunchReceipt ? (done ? "finished" : "started")
+      : done ? "done" : background ? "in background" : "running";
     if (status.textContent === "failed") status.appendChild(toolFailureMarker());
     const ms = background ? undefined : done ? el._subagentDurationMs : el._liveStartedAt != null ? Date.now() - el._liveStartedAt : el._subagentDurationMs;
     const time = el.querySelector(".subagent-time");
@@ -18616,19 +18623,20 @@ ${fullText}`
     // dsh completes the launch tool while the child is still working. That
     // receipt is neither a child result nor evidence of its running time.
     const deepseekReceipt = state.activeProvider === "deepseek" && status === "completed"
-      && /^started subagent\s+([0-9a-f-]+)\s*$/i.exec(String(output || "").trim());
+      && /^started subagent\s+([a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*)$/i.exec(String(output || "").trim());
     if (deepseekReceipt) {
       el.dataset.subagentId = deepseekReceipt[1];
       el._deepseekLaunchReceipt = true;
+      el._deepseekReceiptTurn ??= state.turn;
       el._liveStartedAt = null;
-      // dsh's child reports to its parent agent (send_message), never on this
-      // tool call, so no result will land here. "in background" is the honest
-      // state: no spinner, no timer, no invented finish.
+      el._subagentDurationMs = undefined;
+      // The launch receipt identifies the child. Its work and result are
+      // private to DeepSeek; only a normal prompt settlement can settle this card.
       el.classList.add("subagent-background");
       const stream = el.querySelector(".subagent-stream");
       if (!stream.querySelector(".deepseek-subagent-started")) {
         workflowText(stream, "subagent-prose deepseek-subagent-started",
-          "Subagent started. DeepSeek doesn't show its work here; the main agent receives its result.");
+          "Subagent started. DeepSeek receives any result and may include it in a reply.");
       }
       refreshSubagentCard(el);
       return;
@@ -24584,7 +24592,7 @@ ${fullText}`
     let press;
     let suppressClick = false;
     const run = () => {
-      if (button.isConnected && !composerClosed() && !(IS_REMOTE && state.railTransition)) act();
+      if (button.isConnected && !button.disabled && !composerClosed() && !(IS_REMOTE && state.railTransition)) act();
     };
     button.onpointerdown = (e) => {
       e.stopPropagation();
@@ -24682,8 +24690,11 @@ ${fullText}`
     // One visual block: the flush is still one combined prompt. Text is joined
     // the way it will send; chips from every contribution are shown on it.
     const rejected = !!state.rejectedSubmissionText;
-    const text = rejected ? state.rejectedSubmissionText : queuedSendsText(state.sendQueue);
-    const chips = rejected ? [] : queuedSendsChips(state.sendQueue);
+    const pending = state.queueStopAndSendPending;
+    const visibleQueue = pending === "sending" && state.turn.stopAndSendNote?.isConnected
+      ? state.sendQueue.filter(item => item.id !== state.queueStopAndSendId) : state.sendQueue;
+    const text = rejected ? state.rejectedSubmissionText : queuedSendsText(visibleQueue);
+    const chips = rejected ? [] : queuedSendsChips(visibleQueue);
     if (!text && !chips.length) {
       if (wrap) wrap.remove();
       state.queuedWrapEl = null;
@@ -24701,144 +24712,184 @@ ${fullText}`
       ? !!queueId && state.sendQueue.every(item => item.id && !item.legacy)
       : !state.hostCaps?.queueSubmit && !state.sendQueue.some(item => item.admitted));
     const showSteer = !paused && !rejected && canSteerQueue && state.steerSupported && steerableProvider();
+    const showStopAndSend = !paused && !rejected && !pending && state.activeProvider === "deepseek"
+      && state.queueStopAndSend && !!queueId && (!IS_REMOTE || queueSubmitAvailable())
+      && state.sendQueue.every(item => item.id && !item.legacy);
+    // While a Stop and send is pending, keep one row per message, so the row
+    // that says Stopping or Sending is the message that was chosen.
+    const perRow = showStopAndSend || (!!pending && !rejected && state.activeProvider === "deepseek"
+      && state.queueStopAndSend && !!queueId && state.sendQueue.every(item => item.id && !item.legacy));
     // Replayed snapshots can arrive between touch down and up. Keep the actual
     // controls (and their pointer capture) when the displayed queue is identical.
     const renderKey = JSON.stringify([text, chips, rejected, paused, queueId, contributionIds,
       state.queueCanResume, state.queuedSubmissionRejected, showSteer, state.activeProviderNamed, agentName(),
-      !!state.hostCaps?.queueSubmit]);
+      !!state.hostCaps?.queueSubmit, showStopAndSend, pending, state.queueStopAndSendId, state.queueStopAndSendError]);
     if (wrap._renderKey === renderKey && wrap.parentNode === messagesEl && !wrap.dataset.pendingClear
         && !historyPark && !inAtomicCommit && !pendingTranscriptClear) return;
     wrap._renderKey = renderKey;
     wrap.innerHTML = "";
-    const msg = document.createElement("div");
-    msg.className = "msg user queued";
-    const bubble = document.createElement("div");
-    bubble.className = "msg-bubble";
-    const hdr = document.createElement("div");
-    hdr.className = "queued-hdr";
-    const tag = document.createElement("span");
-    tag.className = "queued-tag";
-    tag.innerHTML = `${ICON.clock}<span>${escapeHtml(paused || state.queuedSubmissionRejected || rejected ? l10n("Not sent") : l10n("Queued"))}</span>`;
-    tag.title = paused ? l10n("Not sent") : state.queuedSubmissionRejected || rejected
-      ? l10n("The relay rejected this prompt. Edit it to retry, or remove it.")
-      : state.activeProviderNamed
-        ? l10n("Sends when {0} finishes", agentName())
-        : l10n("Sends when the agent finishes");
-    const actions = document.createElement("span");
-    actions.className = "queued-actions";
-    if (paused && queueId && state.queueCanResume && (!IS_REMOTE || state.hostCaps?.queueSubmit)) {
-      const resume = document.createElement("button");
-      resume.type = "button";
-      resume.className = "queued-action queued-resume";
-      resume.title = l10n("Send queued messages");
-      resume.setAttribute("aria-label", resume.title);
-      resume.innerHTML = `${ICON.arrowUp}<span>${escapeHtml(l10n("Send"))}</span>`;
-      queueAction(resume, () => {
-        if ((IS_REMOTE && !queueSubmitAvailable()) || vscode.postMessage({ type: "resumeQueuedSends", queueId }) === false) {
-          hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
-        }
-      });
-      actions.appendChild(resume);
-    }
-    // Multiple attachment-only contributions join with blank separators.
-    // Preserve the wire text for Steer, but keep the edit target visible.
-    const editable = text.trim() ? text : "";
-    const rmBtn = document.createElement("button");
-    const take = (editing) => {
-      if (composerSessionId && state.contextSelectionSessionId && composerSessionId !== state.contextSelectionSessionId) return;
-      const focusUndo = document.activeElement === rmBtn;
-      // Copy before clearing. No reply can write into a later conversation.
-      if (editing) {
-        editQueuedText(editable);
-        if (queueSubmitAvailable() && chips.length) {
-          setComposerRestoredChips([...new Map([...composerRestoredChips, ...chips].map(chip => [chip.id, chip])).values()]);
-        }
-      }
-      if (rejected) {
-        state.rejectedSubmissionText = "";
-      } else {
-        state.sendQueue = [];
-        state.queuedSubmissionPending = false;
-        state.queuedSubmissionRejected = false;
-        const clear = { type: "clearQueuedSends" };
-        if (editing) clear.restore = true;
-        if (queueId) clear.queueId = queueId;
-        vscode.postMessage(clear);
-      }
-      renderQueuedBlocks();
-      if (!editing) {
-        // Older hosts cannot retain a removed attachment for Undo. Do not
-        // put it into an unrelated draft or promise to recover a discarded file.
-        const textOnly = !queueId && chips.length > 0;
-        if (textOnly && !editable) { dismissQueueUndo(); return; }
-        offerQueueUndo(queueId, editable, rejected, textOnly);
-        if (focusUndo) queueUndo.notice.querySelector("button").focus({ preventScroll: true });
-      }
-    };
-    rmBtn.type = "button";
-    rmBtn.className = "queued-action queued-remove";
-    rmBtn.title = l10n("Remove from queue");
-    rmBtn.setAttribute("aria-label", rmBtn.title);
-    rmBtn.innerHTML = ICON.x;
-    queueAction(rmBtn, () => take(false));
-    // Steer (#52): send this into the RUNNING turn instead of waiting for it.
-    // Rendered whenever the CLI supports it; `body.turn-busy` (updateSendButton)
-    // does the show/hide, so a replay that delivers queuedSends before agentStart
-    // still ends up with the button once busy lands.
-    // Attachments ride the backend's steering content — the host encodes them the
-    // same way as a send. An older CLI that ignores `content` gets the whole
-    // item queued rather than a silent drop.
-    // A local "Not sent" block can cover a different queue on the host.
-    // Its Edit and Remove actions are local, and it has no queue to claim.
-    if (showSteer) {
-      const steerBtn = document.createElement("button");
-      steerBtn.className = "queued-action queued-steer";
-      steerBtn.title = state.activeProviderNamed
-        ? l10n("Steer — submit now without interrupting {0}", agentName())
-        : l10n("Steer — submit now without interrupting the agent");
-      steerBtn.innerHTML = `${ICON.cornerDownRight}<span>${escapeHtml(l10n("Steer"))}</span>`;
-      steerBtn.type = "button";
-      queueAction(steerBtn, () => {
-        if (queueSubmitAvailable()) {
-          if (vscode.postMessage({ type: "steerQueued", queueRevision: queueId, contributionIds }) === false) {
-            addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
+    const rows = perRow
+      ? visibleQueue.map(item => ({ text: item.text, chips: item.chips, contributionId: item.id }))
+      : [{ text, chips }];
+    for (const row of rows) {
+      const { text, chips, contributionId } = row;
+      const msg = document.createElement("div");
+      msg.className = "msg user queued";
+      const bubble = document.createElement("div");
+      bubble.className = "msg-bubble";
+      const hdr = document.createElement("div");
+      hdr.className = "queued-hdr";
+      const tag = document.createElement("span");
+      tag.className = "queued-tag";
+      const chosen = !contributionId || contributionId === state.queueStopAndSendId;
+      tag.innerHTML = `${ICON.clock}<span>${escapeHtml(pending === "stopping" && chosen ? l10n("Stopping…")
+        : pending === "sending" && chosen && visibleQueue === state.sendQueue ? l10n("Sending…")
+        : pending ? l10n("Queued")
+        : paused || state.queuedSubmissionRejected || rejected ? l10n("Not sent") : l10n("Queued"))}</span>`;
+      tag.title = paused && !pending ? l10n("Not sent") : state.queuedSubmissionRejected || rejected
+        ? l10n("The relay rejected this prompt. Edit it to retry, or remove it.")
+        : state.activeProviderNamed
+          ? l10n("Sends when {0} finishes", agentName())
+          : l10n("Sends when the agent finishes");
+      const actions = document.createElement("span");
+      actions.className = "queued-actions";
+      if (!pending && paused && queueId && state.queueCanResume && (!IS_REMOTE || state.hostCaps?.queueSubmit)) {
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.className = "queued-action queued-resume";
+        resume.title = l10n("Send queued messages");
+        resume.setAttribute("aria-label", resume.title);
+        resume.innerHTML = `${ICON.arrowUp}<span>${escapeHtml(l10n("Send"))}</span>`;
+        queueAction(resume, () => {
+          if ((IS_REMOTE && !queueSubmitAvailable()) || vscode.postMessage({ type: "resumeQueuedSends", queueId }) === false) {
+            hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
           }
-          return;
+        });
+        actions.appendChild(resume);
+      }
+      // Multiple attachment-only contributions join with blank separators.
+      // Preserve the wire text for Steer, but keep the edit target visible.
+      const editable = text.trim() ? text : "";
+      const rmBtn = document.createElement("button");
+      const take = (editing) => {
+        if (composerSessionId && state.contextSelectionSessionId && composerSessionId !== state.contextSelectionSessionId) return;
+        const focusUndo = document.activeElement === rmBtn;
+        // Copy before clearing. No reply can write into a later conversation.
+        if (editing) {
+          editQueuedText(editable);
+          if (queueSubmitAvailable() && chips.length) {
+            setComposerRestoredChips([...new Map([...composerRestoredChips, ...chips].map(chip => [chip.id, chip])).values()]);
+          }
         }
-        if (IS_REMOTE && state.hostCaps?.queueSubmit) {
-          addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
-          return;
+        if (rejected) {
+          state.rejectedSubmissionText = "";
+        } else {
+          state.sendQueue = contributionId ? state.sendQueue.filter(item => item.id !== contributionId) : [];
+          state.queuedSubmissionPending = false;
+          state.queuedSubmissionRejected = false;
+          const clear = contributionId
+            ? { type: "clearQueuedContribution", queueRevision: queueId, contributionId }
+            : { type: "clearQueuedSends" };
+          if (editing) clear.restore = true;
+          if (queueId && !contributionId) clear.queueId = queueId;
+          vscode.postMessage(clear);
         }
-        // Every remoteSteering host consumes fromQueue itself. A separate
-        // clear could erase a refusal, or work added by another view.
-        const msg = { type: "steerSend", text, fromQueue: true };
-        if (chips.length) msg.chips = chips;
-        if (vscode.postMessage(msg) === false) addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
-      }, true);
-      actions.appendChild(steerBtn);
+        renderQueuedBlocks();
+        if (!editing) {
+          // Older hosts cannot retain a removed attachment for Undo. Do not
+          // put it into an unrelated draft or promise to recover a discarded file.
+          const textOnly = !queueId && chips.length > 0;
+          if (textOnly && !editable) { dismissQueueUndo(); return; }
+          offerQueueUndo(queueId, editable, rejected, textOnly);
+          if (focusUndo) queueUndo.notice.querySelector("button").focus({ preventScroll: true });
+        }
+      };
+      rmBtn.type = "button";
+      rmBtn.className = "queued-action queued-remove";
+      rmBtn.title = l10n("Remove from queue");
+      rmBtn.setAttribute("aria-label", rmBtn.title);
+      rmBtn.innerHTML = ICON.x;
+      rmBtn.disabled = !!pending;
+      queueAction(rmBtn, () => take(false));
+      // Steer (#52): send this into the RUNNING turn instead of waiting for it.
+      // Rendered whenever the CLI supports it; `body.turn-busy` (updateSendButton)
+      // does the show/hide, so a replay that delivers queuedSends before agentStart
+      // still ends up with the button once busy lands.
+      // Attachments ride the backend's steering content — the host encodes them the
+      // same way as a send. An older CLI that ignores `content` gets the whole
+      // item queued rather than a silent drop.
+      // A local "Not sent" block can cover a different queue on the host.
+      // Its Edit and Remove actions are local, and it has no queue to claim.
+      if (showSteer) {
+        const steerBtn = document.createElement("button");
+        steerBtn.className = "queued-action queued-steer";
+        steerBtn.title = state.activeProviderNamed
+          ? l10n("Steer — submit now without interrupting {0}", agentName())
+          : l10n("Steer — submit now without interrupting the agent");
+        steerBtn.innerHTML = `${ICON.cornerDownRight}<span>${escapeHtml(l10n("Steer"))}</span>`;
+        steerBtn.type = "button";
+        queueAction(steerBtn, () => {
+          if (queueSubmitAvailable()) {
+            if (vscode.postMessage({ type: "steerQueued", queueRevision: queueId, contributionIds }) === false) {
+              addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
+            }
+            return;
+          }
+          if (IS_REMOTE && state.hostCaps?.queueSubmit) {
+            addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
+            return;
+          }
+          // Every remoteSteering host consumes fromQueue itself. A separate
+          // clear could erase a refusal, or work added by another view.
+          const msg = { type: "steerSend", text, fromQueue: true };
+          if (chips.length) msg.chips = chips;
+          if (vscode.postMessage(msg) === false) addPlanNotice(l10n("Couldn't steer {0}. Your message is still queued.", agentName()), undefined, true);
+        }, true);
+        actions.appendChild(steerBtn);
+      }
+      if (contributionId && showStopAndSend) {
+        const stopSend = document.createElement("button");
+        stopSend.type = "button";
+        stopSend.className = "queued-action queued-stop-send";
+        stopSend.title = l10n("Stop the running turn and send this message next");
+        stopSend.textContent = l10n("Stop and send");
+        queueAction(stopSend, () => {
+          if (!queueTargetReady() || vscode.postMessage({ type: "stopAndSendQueued", queueRevision: queueId, contributionId }) === false) {
+            addPlanNotice(l10n("Couldn't stop and send. Your message is still queued."), undefined, true);
+          }
+        });
+        actions.appendChild(stopSend);
+      }
+      actions.appendChild(rmBtn);
+      hdr.appendChild(tag);
+      hdr.appendChild(actions);
+      // Same order as a sent user bubble (`addMessage`): header, then text, then
+      // chips. The pending block is a preview of that bubble, not of the composer.
+      bubble.appendChild(hdr);
+      const body = document.createElement("button");
+      body.type = "button";
+      body.disabled = !!pending;
+      body.className = "queued-text";
+      body.textContent = editable || l10n("Edit attachments");
+      body.title = editable || l10n("Edit — back to the composer");
+      body.setAttribute("aria-label", editable ? l10n("Edit queued message: {0}", editable) : body.textContent);
+      queueAction(body, () => take(true));
+      bubble.appendChild(body);
+      if (chips.length) {
+        const chipsRow = document.createElement("div");
+        chipsRow.className = "msg-chips";
+        for (const chip of chips) chipsRow.appendChild(makeMsgChipTag(chip.relPath, chip));
+        bubble.appendChild(chipsRow);
+      }
+      if (paused && state.queueStopAndSendError) {
+        const reason = document.createElement("div");
+        reason.className = "queued-reason";
+        reason.textContent = state.queueStopAndSendError;
+        bubble.appendChild(reason);
+      }
+      msg.appendChild(bubble);
+      wrap.appendChild(msg);
     }
-    actions.appendChild(rmBtn);
-    hdr.appendChild(tag);
-    hdr.appendChild(actions);
-    // Same order as a sent user bubble (`addMessage`): header, then text, then
-    // chips. The pending block is a preview of that bubble, not of the composer.
-    bubble.appendChild(hdr);
-    const body = document.createElement("button");
-    body.type = "button";
-    body.className = "queued-text";
-    body.textContent = editable || l10n("Edit attachments");
-    body.title = editable || l10n("Edit — back to the composer");
-    body.setAttribute("aria-label", editable ? l10n("Edit queued message: {0}", editable) : body.textContent);
-    queueAction(body, () => take(true));
-    bubble.appendChild(body);
-    if (chips.length) {
-      const chipsRow = document.createElement("div");
-      chipsRow.className = "msg-chips";
-      for (const chip of chips) chipsRow.appendChild(makeMsgChipTag(chip.relPath, chip));
-      bubble.appendChild(chipsRow);
-    }
-    msg.appendChild(bubble);
-    wrap.appendChild(msg);
     appendTranscriptChild(wrap); // (re)pin to the end of the conversation
     if (inAtomicCommit) {
       for (const old of messagesEl.querySelectorAll('.queued-msgs[data-pending-clear="1"]')) old.remove();
@@ -27135,15 +27186,15 @@ ${fullText}`
       }
       case "userMessage": {
         if (Array.isArray(msg.contributionIds)) {
-          for (const id of msg.contributionIds) confirmQueueSubmit(id, true, msg.steerUncertain);
+          for (const id of msg.contributionIds) confirmQueueSubmit(id, !msg.stopAndSend, msg.steerUncertain);
         }
         // The host's echo of our own submission is its acknowledgement, whatever
         // a reset in between did to the pending-submission fields.
-        if (IS_REMOTE && sendWait && !msg.steer && (msg.submissionId
+        if (!msg.stopAndSend && IS_REMOTE && sendWait && !msg.steer && (msg.submissionId
           ? msg.submissionId === sendWait.submissionId
           : msg.text === sendWait.text && sameChipIds(msg.chips, sendWait.chipIds))) {
           finishRemoteSendWait(sendWait, true);
-        } else settleMirroredQueueSend(msg, msg.steer ? "steerSend" : "queueSend", msg.steerUncertain);
+        } else if (!msg.stopAndSend) settleMirroredQueueSend(msg, msg.steer ? "steerSend" : "queueSend", msg.steerUncertain);
         // Live send, including a buffer rebuild inside historyReplay. A prior
         // hidden turn's skip ends here — this event is never hidden.
         state.skipUserBubble = false;
@@ -27179,6 +27230,15 @@ ${fullText}`
           bubble.dataset.steerSettled = "1";
         }
         if (msg.steerUncertain) showUncertainSteer(bubble, msg.text);
+        if (msg.stopAndSend === true) {
+          const note = document.createElement("div");
+          note.className = "queued-reason";
+          note.textContent = l10n("Sending…");
+          note.setAttribute("role", "status");
+          bubble.querySelector(".msg-bubble")?.prepend(note);
+          state.turn.stopAndSendNote = note;
+          renderQueuedBlocks();
+        }
         break;
       }
       case "turnDiffBaseline":
@@ -27864,6 +27924,7 @@ ${fullText}`
         break;
       }
       case "agentError":
+        if (state.turn.stopAndSendNote) state.turn.stopAndSendNote.textContent = l10n("Delivery unconfirmed");
         if (IS_REMOTE && !state.replaying) {
           if (sendWait) agentErrorHandBack = { text: sendWait.text, sessionId: sendWait.sessionId, until: Date.now() + 5000 };
           for (const pending of remoteSendWaits()) recoverRemoteSend(pending, true);
@@ -27884,12 +27945,24 @@ ${fullText}`
         state.ttsTurnText = "";
         break;
       case "agentEnd":
+        if (state.turn.stopAndSendNote) {
+          if (msg.stopAndSendConfirmed === true) state.turn.stopAndSendNote.remove();
+          else state.turn.stopAndSendNote.textContent = l10n("Delivery unconfirmed");
+        }
         stopProcessingCue();
         hideGrokking(); // turn ended (defensive — content normally clears it first)
         hideThinkingIndicator();
         // A turn that ends with NO content (grok's [Plan cancelled] ack can be
         // empty) would otherwise orphan the dots forever — content-based
         // clearing never fires.
+        if (msg.deepseekSubagentsSettled === true && state.activeProvider === "deepseek") {
+          for (const card of state.subagentCards.values()) {
+            if (card._deepseekReceiptTurn !== state.turn || card.classList.contains("subagent-done")) continue;
+            const explanation = card.querySelector(".deepseek-subagent-started");
+            if (explanation) explanation.textContent = "DeepSeek finished this turn. See its reply for any result.";
+            finishSubagentCard(card, {});
+          }
+        }
         finishTurn();
         if (msg.forkPoint) addForkAction(state.turnAgentActionsEl, msg.forkPoint);
         revealTurnFooter({ end: msg });
@@ -27901,6 +27974,7 @@ ${fullText}`
         speakCompletedTurn();
         break;
       case "exit":
+        if (state.turn.stopAndSendNote) state.turn.stopAndSendNote.textContent = l10n("Delivery unconfirmed");
         // The owning process is gone. A partial OUT has no final result to
         // show and must not reappear from a late frame.
         for (const id of liveCommandOutputs.keys()) {
@@ -27981,6 +28055,10 @@ ${fullText}`
         } else pendingCorrection?.remove();
         state.queuePaused = !!msg.paused;
         state.queueCanResume = !!msg.canResume;
+        state.queueStopAndSend = msg.stopAndSend === true;
+        state.queueStopAndSendPending = msg.stopAndSendPending;
+        state.queueStopAndSendId = msg.stopAndSendId;
+        state.queueStopAndSendError = msg.stopAndSendError;
         state.queueId = msg.queueId;
         state.sendQueue = normalizeQueuedSends(msg);
         if (state.busy) updateSendButton();

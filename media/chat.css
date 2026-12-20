@@ -2567,8 +2567,8 @@ body:has(.prompt-prev-btn.visible) .queued-msgs {
 /* Steer (#52): only meaningful while a turn is running ÔÇö `turn-busy` is stamped
    on <body> by updateSendButton. Carries a label because, unlike Edit/Remove, it
    sends: an unlabeled icon here would be a scary thing to click blind. */
-.queued-steer { display: none; }
-body.turn-busy .queued-steer, .queued-resume {
+.queued-steer, .queued-stop-send { display: none; }
+body.turn-busy .queued-steer, body.turn-busy .queued-stop-send, .queued-resume {
   display: inline-flex;
   gap: 4px;
   padding: 2px 8px;
@@ -2578,7 +2578,7 @@ body.turn-busy .queued-steer, .queued-resume {
   border: 1px solid var(--vscode-contrastBorder, transparent);
   color: var(--vscode-foreground);
 }
-body.turn-busy .queued-steer:hover, .queued-resume:hover {
+body.turn-busy .queued-steer:hover, body.turn-busy .queued-stop-send:hover, .queued-resume:hover {
   background: var(--vscode-button-secondaryBackground, var(--vscode-toolbar-hoverBackground));
 }
 .queued-text {
@@ -2600,6 +2600,14 @@ body.turn-busy .queued-steer:hover, .queued-resume:hover {
   overflow-wrap: anywhere;
 }
 .queued-text:hover { text-decoration: underline; }
+.queued-action:disabled, .queued-text:disabled { cursor: default; opacity: 0.6; }
+.queued-stop-send { white-space: nowrap; }
+.queued-hdr:has(.queued-stop-send) { flex-wrap: wrap; }
+.queued-reason {
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .queue-undo {
   text-align: center;
   font-size: 12px;
@@ -2622,7 +2630,7 @@ body.turn-busy .queued-steer:hover, .queued-resume:hover {
   .queued-actions .queued-action, .queued-text, .queue-undo button { min-height: 44px; }
   .queued-remove { width: 44px; }
   .queued-action svg { width: 18px; height: 18px; }
-  body.turn-busy .queued-steer, .queued-resume, .queue-undo { font-size: 13px; }
+  body.turn-busy .queued-steer, body.turn-busy .queued-stop-send, .queued-resume, .queue-undo { font-size: 13px; }
 }
 .msg.agent {
   background: transparent;

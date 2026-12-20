@@ -954,7 +954,7 @@ export type HostMsg =
    *  NOT a prompt and gets no rewind point, so the bubble must not consume a
    *  rewind index — see refreshUserRewindButtons. */
   | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string;
-      correctionId?: string; steerUncertain?: true }
+      correctionId?: string; steerUncertain?: true; stopAndSend?: true }
   | ({ type: "steerPreview"; correctionId: string } & ({ text: string; chips: FileChip[]; contributionIds?: string[]; remove?: never } | { remove: true }))
   | { type: "agentStart" }
   | { type: "thoughtChunk"; text: string }
@@ -1022,7 +1022,7 @@ export type HostMsg =
   | { type: "agentReset" }
   // suppressTurnSound is only attached when delivering a live outcome to the other local view.
   | { type: "agentError"; text: string; suppressTurnSound?: true }
-  | { type: "agentEnd"; meta?: PromptResultMeta; forkPoint?: string; durationMs?: number; stopped?: boolean; suppressTurnSound?: true }
+  | { type: "agentEnd"; meta?: PromptResultMeta; forkPoint?: string; durationMs?: number; stopped?: boolean; suppressTurnSound?: true; deepseekSubagentsSettled?: true; stopAndSendConfirmed?: true }
   | { type: "exit"; code: number | null }
   | { type: "setBusy"; value: boolean; locked?: boolean }
   | { type: "backgroundCommands"; commands: BackgroundCommand[] }
@@ -1259,7 +1259,7 @@ export type HostMsg =
   // `items` stays string[] so an older webview still renders text. `queued` is
   // additive: same contributions plus per-item chips. A client that never sees
   // it keeps today's text-only block.
-  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; paused?: true; canResume?: true; pendingCorrections?: number; turnElapsedMs?: number; refusedClearId?: string }
+  | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; paused?: true; canResume?: true; pendingCorrections?: number; turnElapsedMs?: number; refusedClearId?: string; stopAndSend?: true; stopAndSendPending?: "stopping" | "sending"; stopAndSendId?: string; stopAndSendError?: string }
   | { type: "agentMessageInbox"; cards: AgentMessageCard[] }
   // A remote queued prompt is ready to run. The browser echoes this as an
   // ordinary send carrying the same host-issued id, so relay quota/rate metering
@@ -1747,6 +1747,8 @@ export type WebviewMsg =
   | { type: "queueSend"; text: string; chips?: FileChip[]; requireChips?: true; undoRemovalId?: string }
   | { type: "queueSubmit"; text: string; chipIds: string[]; submissionId: string; sessionId: string; steerNow?: true }
   | { type: "steerQueued"; queueRevision: string; contributionIds: string[] }
+  | { type: "stopAndSendQueued"; queueRevision: string; contributionId: string }
+  | { type: "clearQueuedContribution"; queueRevision: string; contributionId: string; restore?: true }
   | { type: "resumeQueuedSends"; queueId: string }
   // Old webviews: `index: 0` is the pending block (every host entry). Chip-aware
   // clients use `clearQueuedSends` for that block; a live host therefore treats
@@ -1879,7 +1881,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   pasteImage: true, pasteText: true, uploadFile: true, voiceStart: true,
   voiceStop: true, setVoiceBackend: true, configureOpenAiVoice: true, remoteVoiceStart: true, remoteVoiceChunk: true,
   configureGoogleVoice: true,
-  remoteVoiceStop: true, queueSend: true, queueSubmit: true, steerQueued: true, resumeQueuedSends: true, dequeueSend: true, clearQueuedSends: true,
+  remoteVoiceStop: true, queueSend: true, queueSubmit: true, steerQueued: true, stopAndSendQueued: true, clearQueuedContribution: true, resumeQueuedSends: true, dequeueSend: true, clearQueuedSends: true,
   steerSend: true, turnFeedback: true, forkSession: true, forkAtReply: true,
   newWorktreeSession: true, applyWorktree: true, removeWorktree: true,
   listManagedWorktrees: true, setManagedWorktrees: true, removeManagedWorktree: true, openWorktreeTrust: true,

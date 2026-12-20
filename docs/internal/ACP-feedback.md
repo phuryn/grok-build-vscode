@@ -4,7 +4,9 @@ DeepSeek Default on Windows uses the official `dsh-pwsh-local` component through
 a launch patch because its ACL sandbox can fail before shell execution while
 granting workspace access. Its ACP bridge omits human command dispatch and
 per-child result/lifecycle projection: Compact is unavailable, and a launch
-receipt leaves the subagent card "in background" with an explanation. dsh
+card settles only on normal prompt settlement. Cancellation can leave child
+work alive. The host offers Stop and send using cancellation followed by a
+new prompt once the cancelled prompt has settled. dsh
 0.2.1-rc.5 never answers `initialize` when it inherits `VSCODE_IPC_HOOK`, so
 it is spawned without the editor's `VSCODE_*` variables. Evidence and verification limits:
 [DeepSeek ACP](../../research/deepseek-acp.md#first-test-feedback-source-evidence).

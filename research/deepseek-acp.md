@@ -18,8 +18,8 @@ unverified here.
 `deepseek` belongs to `INTERNAL_PROVIDERS`, never the frozen `ACP_PROVIDERS`.
 Every renderer gates it on the host's `providerState`. Its action row enables
 adapter history and client-side one-shot auto acceptance only. Plan, native
-mode switching, manual compaction, deletion, steering, client MCP, and forks are
-unavailable. The context popup explains the manual compaction limit. Minimal suppresses approval controls entirely, with a persistent
+mode switching, manual compaction, deletion, native steering, client MCP, and forks are
+unavailable. The host offers explicit Stop and send on queued messages. The context popup explains the manual compaction limit. Minimal suppresses approval controls entirely, with a persistent
 full-access notice. The official harness owns all agent execution.
 
 ## Compositions and native runtime
@@ -248,9 +248,30 @@ not be treated as completion. Parent tools remain visible as ordinary tools.
 The [runtime contract](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/packages/subagent/subagent/README.md#L137)
 describes results delivered as user-role parent notices; those notices are not
 among the ACP mapper's forwarded event types.
-A DeepSeek launch receipt leaves the card "in background", with an explanation
-and no duration: the child reports to its parent agent, never on this tool call.
-A launch failure still shows its error; parent completion does not finish a card.
+A DeepSeek launch receipt shows "started", with an explanation and no duration.
+The [pinned settlement loop](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/packages/acp/acp/src/session.ts#L512-L556)
+waits for the root and progressing descendants, then drains output and rechecks
+root activity. On normal settlement, the owning turn's launch cards show
+"finished" and direct the person to DeepSeek's reply for any result. Idle
+descendants with parked input may still exist. A cancelled or failed turn leaves
+its launch cards at "started", without live tracking. A launch failure still
+shows its error. The receipt parser accepts both the pinned UUID and
+the name-style receipts used by 0.3.0-rc.4.
+
+### Stop and send
+
+The [pinned ACP session](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/packages/acp/acp/src/session.ts#L246-L334)
+holds one prompt slot and refuses a second request while it is occupied.
+[Cancellation](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/packages/acp/acp/src/session.ts#L493-L539)
+aborts admission, or cancels an admitted root turn and waits for its activity
+and output to settle. The reply returns `cancelled` after the slot is cleared.
+The [root driver](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/packages/core/agent-loop/src/agent.ts#L155-L190)
+also clears pending root input. Children can survive and wake the root later.
+The host retains its own queue, selects one entry by revision and identity,
+waits for the cancelled prompt to settle, and then submits that entry through
+the normal send path. The selected entry stays reserved until the new prompt
+settles normally. Failures pause the queue with its original text and attachments.
+The host never automatically retries an unconfirmed replacement.
 
 Measured live on Windows, 2026-11-02/03 (Flash, one prompt each). The first
 overlay (`- id: pwsh-sandbox` with `name: '@deepseek-ai/dsh-pwsh-local'`) was

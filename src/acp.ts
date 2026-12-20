@@ -378,6 +378,7 @@ export class AcpClient extends EventEmitter {
     try { return this.terminal?.liveOutput?.(id); } catch { return undefined; }
   });
   private prompting = false;
+  get hasPromptInFlight(): boolean { return this.prompting; }
   private museFollowUpId?: string;
   private readonly museFollowUpsSeen = new Set<string>();
 

@@ -53,29 +53,43 @@ rl.on('line', async line => {
       save(); update(p.sessionId, { sessionUpdate: 'config_option_update', configOptions: config(s) }); return ok({ configOptions: config(s) });
     }
     case 'session/cancel': {
-      const id = pending.get(p.sessionId); pending.delete(p.sessionId);
-      if (id !== undefined) write({ id, result: { stopReason: 'cancelled' } });
+      const turn = pending.get(p.sessionId);
+      if (turn && !turn.cancelling) {
+        turn.cancelling = true;
+        // dsh retains the in-flight slot while admission, root work and output drain.
+        setTimeout(() => {
+          if (pending.get(p.sessionId) !== turn) return;
+          pending.delete(p.sessionId);
+          if (turn.cancelError) write({ id: turn.id, error: { code: -32603, message: 'Cancellation failed' } });
+          else write({ id: turn.id, result: { stopReason: 'cancelled' } });
+        }, 60);
+      }
       return;
     }
     case 'session/prompt': {
+      if (pending.has(p.sessionId)) return fail('a prompt is already in flight for this session', undefined, -32602);
       // dsh ACP queues text verbatim, including /compact; it exposes no commands.
       if (process.env.DEEPSEEK_API_KEY === 'rejected') return fail('Internal error', 'turn failed: AuthenticationError: 401 Invalid API key');
       const text = p.prompt.map(v => v.text || '').join('');
-      if (text === 'failed prompt') return fail('Internal error', 'turn failed: TypeError: Cannot read properties of undefined\n    at model.js:401:12');
+      if (text.endsWith('failed prompt')) return fail('Internal error', 'turn failed: TypeError: Cannot read properties of undefined\n    at model.js:401:12');
       if (text === 'require key' && !process.env.DEEPSEEK_API_KEY) return fail('Internal error', 'turn failed: llm-deepseek: no API key for provider route "deepseek-official"');
-      if (text === 'long') { pending.set(p.sessionId, m.id); return; }
+      const turn = { id: m.id, cancelling: false, cancelError: text === 'long cancel error' };
+      pending.set(p.sessionId, turn);
+      if (text === 'long' || turn.cancelError) return;
       if (text === 'permission' && !process.argv.includes('sdk-minimal')) {
         const id = 'permission-1';
         const answer = new Promise(resolve => permissions.set(id, resolve));
         write({ id, method: 'session/request_permission', params: { sessionId: p.sessionId, toolCall: { toolCallId: 'tool-1', title: 'write', kind: 'other', rawInput: { file_path: 'probe.txt', content: 'ok' } }, options: [{ kind: 'allow_once', optionId: 'allow-once', name: 'Allow once' }, { kind: 'reject_once', optionId: 'reject-once', name: 'Reject' }] } });
         await answer;
       }
+      if (turn.cancelling || pending.get(p.sessionId) !== turn) return;
       if (text === 'shell') {
         update(p.sessionId, { sessionUpdate: 'tool_call', toolCallId: 'shell-1', title: 'pwsh', kind: 'other', status: 'in_progress', rawInput: { command: 'echo 42', description: 'Print 42' } });
         update(p.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'shell-1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '42' } }] });
       }
       update(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } });
       update(p.sessionId, { sessionUpdate: 'usage_update', used: 123, size: 1000000 });
+      pending.delete(p.sessionId);
       return ok({ stopReason: 'end_turn' });
     }
     default: return fail('Method not found', undefined, -32601); // Includes session/load, modes, delete, fork.

@@ -108,14 +108,14 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 | Remote Control: watch, approve, send from a phone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Connect and sign in from a phone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Installed for you from Settings | ✓ | ✓ | ✓ | your CLI | ✓ | ✓ |
-| Steer a running turn | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | — |
+| Steer a running turn | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | Stop and send |
 | Plan mode | ✓ | `/plan` skill ¹ | ✓ | ✓ | ✓ | — |
 | Auto accept | ✓ | Allow all | Bypass permissions | Bypass permissions | ✓ | ✓ |
 | Compact at your token limit | ✓ | ✓ | own schedule | ✓ | ✓ | ✓ |
 | Compact on demand | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | — |
 | Edit a prompt, or branch from a reply | Rewind & Edit | ✓ ¹ | ✓ ² | ✓ | ✓ | — |
 | Fork a conversation | ✓ | ✓ ¹ | ✓ ² | ✓ | ✓ | — |
-| Subagent cards | ✓ | ✓ | ✓ | ✓ | ✓ | launch only |
+| Subagent cards | ✓ | ✓ | ✓ | ✓ | ✓ | launch and turn settlement |
 | Workflow cards | ✓ | ✓ | — | ✓ | — | — |
 | Plan usage meter | ✓ | ✓ | ✓ Google sign-in | ✓ | ✓ | — |
 | Connectors | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | — ⁴ |
@@ -218,7 +218,8 @@ How it works, and the choices behind it: [research/antigravity-acp.md](research/
 - **Two harnesses.** Pick one in the context popup before the first message. **Default** is dsh's standard agent, which asks before the actions it flags (on Windows its shell commands run without dsh's sandbox). **Minimal** is a lean tool set with full access and no approval prompts. Default offers Agent mode and Auto accept in the mode picker; Minimal has no mode picker.
 - **Goals and skills.** In Default, **/** offers goal shortcuts (`/goal`, `/goal-status`, `/goal-pause`, `/goal-resume`, `/goal-done`) and the skills dsh itself would load: the project's `.dsh/skills` and `.agents/skills`, then `~/.agents/skills`. They are instructions to the model, not commands it runs.
 - **Compaction at your token limit**, layered over dsh's own limits.
-- **Not yet:** Steer, Plan, compacting on demand, image attachments, and a subagent's result (its card shows the launch). After the editor or app restarts, a reopened conversation keeps its context but does not show its earlier messages.
+- **Stop and send.** Queue a message while DeepSeek works, then choose **Stop and send** on that message to stop the running turn and send it next. The other queued messages keep their order. When a turn finishes normally, its launched subagent cards show finished, with any result reported through DeepSeek's reply.
+- **Not yet:** Mid-turn Steer, Plan, compacting on demand, image attachments, and individual subagent results. After the editor or app restarts, a reopened conversation keeps its context but does not show its earlier messages.
 
 How it works: [research/deepseek-acp.md](research/deepseek-acp.md).
 
@@ -259,11 +260,11 @@ While a device is linked or a local agent turn is in flight, the extension also 
 <details>
 <summary><strong>Queue or steer</strong> — type while the agent works, without ever interrupting it</summary>
 
-A message you send mid-turn **never cancels** anything. By default it goes straight into the running turn when the agent can steer. With **Steer by default** off, or when steering is unavailable, the message queues at the end of the chat. On a supported host, queued messages and their photos stay with the chat and can send when the turn finishes, even after you close the linked tab. If you stop the turn or it fails, the block stays visible as **Not sent**. Further messages you queue join the paused block. When **Send** appears on the block, choose it to send the messages and attachments as written. Tap the text or **Edit attachments** to bring it back to the composer. **×** removes the block immediately. Choose **Undo** within five seconds to put it back. If the turn has ended, it comes back as a draft unless it was paused. With an older host, removing a message discards its attachments. **Undo text** recovers only the text.
+Typing and sending a message mid-turn **never cancels** anything. By default it goes straight into the running turn when the agent can steer. With **Steer by default** off, or when steering is unavailable, the message queues at the end of the chat. On a supported host, queued messages and their photos stay with the chat and can send when the turn finishes, even after you close the linked tab. If you stop the turn or it fails, the block stays visible as **Not sent**. Further messages you queue join the paused block. When **Send** appears on the block, choose it to send the messages and attachments as written. Tap the text or **Edit attachments** to bring it back to the composer. **×** removes the block immediately. Choose **Undo** within five seconds to put it back. If the turn has ended, it comes back as a draft unless it was paused. With an older host, removing a message discards its attachments. **Undo text** recovers only the text.
 
 Hit **Steer** on a queued message to redirect the agent now without losing the tool work in flight. The chat shows whether the message was taken or queued. If the agent is waiting for your answer, approval or plan review, the host explains why the message stays queued. A correction is pinned in the transcript as soon as the agent confirms it and stays there if you stop. Change **Steer by default** in **Settings → General** on the desk or from a linked browser that supports the setting. Older hosts show a read-only switch in the browser.
 
-Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code CLI that offers it); on DeepSeek the Steer button never appears and anything you send while it works simply queues. A steer carries your text and the files you attached to that message — images included, where that agent accepts them; where it doesn't, the whole message is queued rather than sent without its pixels, and the chat tells you so. What it leaves out is the ambient editor selection: the running turn already has the version it started with.
+Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code CLI that offers it). DeepSeek always queues a typed follow-up. On a supporting host, **Stop and send** on a queued message stops the current turn and sends that message next, ahead of the other queued messages. If stopping or sending fails, the queue stays editable and waits for you to decide what to send. A steer carries your text and the files you attached to that message — images included, where that agent accepts them; where it doesn't, the whole message is queued rather than sent without its pixels, and the chat tells you so. What it leaves out is the ambient editor selection: the running turn already has the version it started with.
 
 <img src="docs/screenshots/queue_steer.webp" width="440" alt="A Grok turn with a subagent still running and a queued message offering Steer">
 

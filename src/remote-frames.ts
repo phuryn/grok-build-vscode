@@ -571,6 +571,16 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
           new Set(contributionIds).size !== contributionIds.length) return null;
       return { type: "steerQueued", queueRevision, contributionIds };
     }
+    case "stopAndSendQueued":
+    case "clearQueuedContribution": {
+      const { queueRevision, contributionId, restore } = value;
+      if (Object.keys(value).some(key => key !== "type" && key !== "queueRevision" && key !== "contributionId" &&
+            !(key === "restore" && value.type === "clearQueuedContribution" && restore === true)) ||
+          typeof queueRevision !== "string" || !REMOTE_SUBMISSION_ID_RE.test(queueRevision) ||
+          typeof contributionId !== "string" || !REMOTE_SUBMISSION_ID_RE.test(contributionId)) return null;
+      return value.type === "stopAndSendQueued" ? { type: value.type, queueRevision, contributionId }
+        : { type: value.type, queueRevision, contributionId, ...(restore === true ? { restore } : {}) };
+    }
     case "queueSend": {
       if (value.undoRemovalId !== undefined) {
         return typeof value.undoRemovalId === "string" && REMOTE_TAB_TOKEN_RE.test(value.undoRemovalId)

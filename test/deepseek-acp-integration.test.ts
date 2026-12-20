@@ -9,6 +9,10 @@ import { supportsCompaction } from "../src/acp-backend";
 import { DEEPSEEK_GOAL_COMMANDS } from "../src/deepseek-commands";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
+import { queueDeliveryHost } from "./remote-queue-fixture";
+import { queueContributionId, queueSnapshotId } from "../src/queued-send";
+import { makeExplicitChip } from "../src/chips";
+import { bootWebview, click, dispatch } from "./webview-harness";
 
 describe("DeepSeek official ACP contract (fake subprocess only)", () => {
   it("cleans catalog labels and preserves supplied release tags, descriptions and opaque values", () => {
@@ -108,10 +112,169 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
     const turn = client.prompt("long");
     // Wait for admission at the fake, avoiding a race between writes.
     while (!received().some(v => v.method === "session/prompt" && v.params.prompt[0].text === "long")) await new Promise(r => setTimeout(r, 10));
+    await expect((client as any).request("session/prompt", {
+      sessionId: client.sessionId, prompt: [{ type: "text", text: "too early" }],
+    })).rejects.toMatchObject({ code: -32602, message: "a prompt is already in flight for this session" });
     await client.cancel(); await turn;
     expect(received().some(v => v.method === "session/cancel")).toBe(true);
     const chunks: string[] = []; client.on("messageChunk", v => chunks.push(v));
     await client.prompt("next"); expect(chunks).toEqual(["done"]);
+  });
+  async function runningHost(text = "long") {
+    const client = make();
+    await client.start();
+    await client.newSession();
+    const h = queueDeliveryHost(new DeepSeekBackend({ storageRoot: root }), false);
+    h.session.client = client;
+    h.session.activeSessionId = client.sessionId;
+    h.sidebar.emitForkableTurnEnd = GrokSidebar.prototype["emitForkableTurnEnd"];
+    const original = h.sidebar.handleSend(text, false, h.session, "local");
+    await vi.waitFor(() => expect(received().filter(v => v.method === "session/prompt")).toHaveLength(1), { timeout: 5000 });
+    return { ...h, client, original };
+  }
+  const promptTexts = () => received().filter(v => v.method === "session/prompt").map(v => v.params.prompt[0].text);
+  it.each(["local", "remote"] as const)("stops, waits for dsh's cancelled reply, and sends only the chosen queue entry first (%s)", async origin => {
+    const h = await runningHost();
+    const file = path.join(root, "note.txt");
+    fs.writeFileSync(file, "attachment");
+    const chip = makeExplicitChip(file, "note.txt");
+    h.session.chips = [chip];
+    await h.sidebar.onMessage({ type: "queueSend", text: "first", chips: [] }, "local");
+    if (origin === "remote") {
+      await h.receive({ type: "queueSubmit", text: "selected", chipIds: [chip.id], submissionId: "selected-submission", sessionId: h.client.sessionId });
+    } else await h.sidebar.onMessage({ type: "queueSend", text: "selected", chips: [chip] }, "local");
+    await h.sidebar.onMessage({ type: "queueSend", text: "third", chips: [] }, "local");
+    const selected = h.session.queuedSends[1];
+    const action = { type: "stopAndSendQueued", queueRevision: queueSnapshotId(h.session.queuedSends),
+      contributionId: queueContributionId(selected) };
+    let request = action;
+    if (origin === "remote") {
+      const view = bootWebview({ remote: true, ready: false, beforeScripts(win) {
+        (win as any).afkpilotHostLink = { reachable: true, phase: "up", since: Date.now(), restored: true, connection: 1 };
+      } });
+      try {
+        dispatch(view.window, { type: "initialState", capabilities: { queueSubmit: true, queueSendChips: true } });
+        dispatch(view.window, { type: "providerState", providers: [{ id: "deepseek", connected: true }] });
+        dispatch(view.window, { type: "session", sessionId: h.client.sessionId, provider: "deepseek", models: [] });
+        dispatch(view.window, { type: "sessions", activeId: h.client.sessionId, entries: [], offset: 0, total: 0, query: "" });
+        dispatch(view.window, { type: "agentStart" });
+        dispatch(view.window, h.remote.filter(frame => frame.type === "queuedSends").at(-1)!);
+        click(view.window, view.doc.querySelectorAll(".queued-stop-send")[1]);
+        request = view.posted.find(message => message.type === action.type) as typeof action;
+        expect(request).toEqual(action);
+      } finally { view.window.close(); }
+    }
+    const cancel = h.client.cancel.bind(h.client);
+    vi.spyOn(h.client, "cancel").mockImplementationOnce(async reason => {
+      expect(h.session.stopAndSend?.phase).toBe("stopping");
+      expect(promptTexts()).toEqual(["long"]);
+      await h.sidebar.onMessage({ type: "queueSend", text: "fourth", chips: [] }, "local");
+      // Replaying the same request while cancellation is reserved cannot cancel again.
+      await h.sidebar.onMessage(action, "local");
+      return cancel(reason);
+    });
+    const operation = origin === "remote" ? h.receive(request) : h.sidebar.onMessage(request, "local");
+    await operation;
+    await h.original;
+    await vi.waitFor(() => expect(promptTexts()).toHaveLength(3), { timeout: 5000 });
+    expect(promptTexts()[1]).toContain("selected");
+    expect(promptTexts()[1]).toContain("note.txt");
+    expect(promptTexts()[1]).not.toMatch(/first|third|fourth/);
+    expect(promptTexts()[2]).toBe("first\n\nthird\n\nfourth");
+    expect(received().filter(v => v.method === "session/cancel")).toHaveLength(1);
+    expect(h.session.queuedSends).toEqual([]);
+    const stopped = h.session.buffer.find(message => message.type === "agentEnd" && message.stopped);
+    expect(stopped).toBeDefined();
+    expect(stopped).not.toHaveProperty("deepseekSubagentsSettled");
+    expect(h.session.buffer).toContainEqual(expect.objectContaining({ type: "agentEnd", stopAndSendConfirmed: true, deepseekSubagentsSettled: true }));
+  });
+  it("keeps the original queue, including attachments, when the stop notification cannot be written", async () => {
+    const h = await runningHost();
+    const chip = makeExplicitChip(path.join(root, "note.txt"), "note.txt");
+    h.session.chips = [chip];
+    await h.sidebar.onMessage({ type: "queueSend", text: "keep me", chips: [chip] }, "local");
+    const queued = h.session.queuedSends[0];
+    vi.spyOn(h.client, "cancel").mockResolvedValueOnce(false);
+    await h.receive({ type: "stopAndSendQueued", queueRevision: queueSnapshotId(h.session.queuedSends), contributionId: queueContributionId(queued) });
+    expect(h.session.queuedSends).toEqual([queued]);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(h.session.stopAndSendError).toContain("Couldn't stop");
+    expect(promptTexts()).toEqual(["long"]);
+    await h.client.cancel();
+    await h.original;
+    expect(promptTexts()).toEqual(["long"]);
+    expect(h.session.queuedSends).toEqual([queued]);
+  });
+  it("does not deliver the selected message when the cancelled prompt answers with an error", async () => {
+    const h = await runningHost("long cancel error");
+    await h.sidebar.onMessage({ type: "queueSend", text: "keep me", chips: [] }, "local");
+    const queue = h.session.queuedSends;
+    await h.receive({ type: "stopAndSendQueued", queueRevision: queueSnapshotId(queue), contributionId: queueContributionId(queue[0]) });
+    await h.original;
+    expect(promptTexts()).toEqual(["long cancel error"]);
+    expect(h.session.queuedSends).toEqual(queue);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(h.session.stopAndSendError).toContain("Couldn't stop");
+  });
+  it("rejects a delayed Stop and send from a previous turn even when the queue entries are unchanged", async () => {
+    const h = await runningHost();
+    await h.receive({ type: "queueSubmit", text: "keep me", chipIds: [], submissionId: "delayed-submission", sessionId: h.client.sessionId });
+    const queued = h.session.queuedSends[0];
+    const revision = queueSnapshotId(h.session.queuedSends);
+    const action = { type: "stopAndSendQueued", queueRevision: revision, contributionId: queueContributionId(queued) };
+    // A concurrent mode change can delay the automatic flush when a turn ends.
+    h.session.queueModeChanges++;
+    await h.client.cancel();
+    await h.original;
+    expect(h.session.queuedSends).toEqual([queued]);
+    const next = h.sidebar.handleSend("long", false, h.session, "local");
+    await vi.waitFor(() => expect(promptTexts()).toEqual(["long", "long"]), { timeout: 5000 });
+    h.session.queueModeChanges--;
+    await h.receive(action);
+    expect(h.session.queuedSendPaused).toBe(false);
+    expect(queueSnapshotId(h.session.queuedSends)).not.toBe(revision);
+    expect(received().filter(v => v.method === "session/cancel")).toHaveLength(1);
+    await h.sidebar.onMessage({ type: "cancel" }, "local");
+    await next;
+    expect(promptTexts()).toEqual(["long", "long"]);
+    expect(h.session.queuedSends).toEqual([queued]);
+  });
+  it("keeps a replacement denied for missing credentials queued and preserves the sign-in notice", async () => {
+    const h = await runningHost();
+    await h.sidebar.onMessage({ type: "queueSend", text: "require key", chips: [] }, "local");
+    const queue = h.session.queuedSends;
+    await h.receive({ type: "stopAndSendQueued", queueRevision: queueSnapshotId(queue), contributionId: queueContributionId(queue[0]) });
+    await h.original;
+    expect(h.sidebar.setProviderNeedsLogin).toHaveBeenCalledWith("deepseek", true);
+    expect(h.session.queuedSends).toEqual(queue);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(promptTexts()).toEqual(["long", "require key"]);
+  });
+  it("retains a rejected replacement and other messages for explicit editing without automatically retrying", async () => {
+    const h = await runningHost();
+    await h.receive({ type: "queueSubmit", text: "first", chipIds: [], submissionId: "first-submission", sessionId: h.client.sessionId });
+    const file = path.join(root, "note.txt");
+    fs.writeFileSync(file, "attachment");
+    const chip = makeExplicitChip(file, "note.txt");
+    h.session.chips = [chip];
+    await h.receive({ type: "queueSubmit", text: "failed prompt", chipIds: [chip.id], submissionId: "failed-submission", sessionId: h.client.sessionId });
+    const originalQueue = h.session.queuedSends;
+    await h.receive({ type: "stopAndSendQueued", queueRevision: queueSnapshotId(originalQueue), contributionId: queueContributionId(originalQueue[1]) });
+    await h.original;
+    expect(promptTexts()).toEqual(["long", expect.stringContaining("failed prompt")]);
+    expect(promptTexts()[1]).toContain("note.txt");
+    expect(h.session.queuedSends).toEqual(originalQueue);
+    expect(h.session.queuedSendPaused).toBe(true);
+    expect(h.session.stopAndSendError).toContain("Couldn't confirm");
+    expect(h.session.buffer).toContainEqual(expect.objectContaining({ type: "agentError" }));
+    expect(h.session.buffer).not.toContainEqual(expect.objectContaining({ type: "agentEnd", stopAndSendConfirmed: true }));
+    await h.sidebar.maybeFlushQueuedSends(h.session);
+    expect(promptTexts()).toHaveLength(2);
+    await h.receive({ type: "clearQueuedSends", queueId: queueSnapshotId(originalQueue), restore: true });
+    expect(h.session.queuedSends).toEqual(originalQueue);
+    await h.receive({ type: "clearQueuedSends", queueId: queueSnapshotId(h.session.queuedSends), restore: true });
+    expect(h.session.queuedSends).toEqual([]);
+    expect(h.remote).toContainEqual(expect.objectContaining({ type: "restoreComposer", chips: [expect.objectContaining({ id: chip.id })] }));
   });
   it("authenticate is no proof and a rejected key is scoped to DeepSeek", async () => {
     const client = make("default", "rejected"); await client.start(); await client.newSession();
