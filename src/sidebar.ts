@@ -173,7 +173,7 @@ import { OPENAI_STT_MODEL } from "./openai-voice";
 import { MuseVoiceTimeoutError } from "./muse-voice";
 import { summarizeForSpeech } from "./speech-summary";
 import type { PromptResultMeta, PromptUsage, SessionInfoContext } from "./acp-dispatch";
-import { DeepSeekBackend, DEEPSEEK_COLD_REOPEN, type DeepSeekHarness } from "./deepseek-backend";
+import { DeepSeekBackend, DEEPSEEK_COLD_REOPEN, DEEPSEEK_IMAGE_REFUSAL, type DeepSeekHarness } from "./deepseek-backend";
 import { readDeepSeekHistory } from "./deepseek-history";
 import { DEEPSEEK_API_KEY_SECRET, deepseekKey, validDeepSeekKey, isDeepSeekCredentialError, deepseekPromptErrorText } from "./deepseek-auth";
 import { locateDeepSeek, installManagedDeepSeek, DEEPSEEK_VERSION, deepseekRuntimePaths } from "./deepseek-managed-installer";
@@ -3648,7 +3648,7 @@ export class GrokSidebar {
       type: "providerState",
       providerContinuation: true,
       providers: [
-        { id: "deepseek", connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true,
+        { id: "deepseek", connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true, clientMcp: true,
           keySource: this.deepseekKeySource, ...(needsLogin.deepseek ? { needsLogin: true } : {}), ...(located.deepseek ? { cliVersion: DEEPSEEK_VERSION } : {}) },
         { id: "muse", connected: museConnected, ...button, clientMcp: true,
           ...(museConnected ? { museApproval: this.museApprovalSettings() } : {}),
@@ -3971,6 +3971,8 @@ export class GrokSidebar {
       worktree: !!session.worktree,
       provider: session.provider,
       ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
+      ...(session.provider === "deepseek" && client.deepseekAgentMessaging ? { deepseekAgentMessaging: true } : {}),
+      ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}),
     };
   }
 
@@ -3989,6 +3991,8 @@ export class GrokSidebar {
       worktree: !!session.worktree,
       provider: session.provider,
       ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
+      ...(session.provider === "deepseek" && client.deepseekAgentMessaging ? { deepseekAgentMessaging: true } : {}),
+      ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}),
     });
   }
 
@@ -5516,7 +5520,8 @@ export class GrokSidebar {
     if (session.nextEffort !== choice) return;
     session.nextEffort = undefined;
     if (!effortTargetMatches(session, choice)) return;
-    this.emit(session, { type: "modelChanged", modelId, effort: client.currentReasoningEffort ?? "", nextEffort: "" });
+    this.emit(session, { type: "modelChanged", modelId, effort: client.currentReasoningEffort ?? "", nextEffort: "",
+      ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}) });
     if (!accepted || level !== client.currentReasoningEffort) {
       this.emit(session, { type: "hostNotice", level: "warning",
         text: this.l10n("The agent did not confirm the requested effort for this message.") });
@@ -15022,6 +15027,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         worktree: !!session.worktree,
         provider: session.provider,
         ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
+        ...(session.provider === "deepseek" && client.deepseekAgentMessaging ? { deepseekAgentMessaging: true } : {}),
+        ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}),
       });
       postSessionGoal();
       if (compactAt !== undefined && client.autoCompactThreshold?.() !== undefined) this.emit(session, { type: "contextUsage" });
@@ -15067,7 +15074,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     client.on("modelChanged", (id) => {
       if (gen !== session.gen) return;
       if (session.nextEffort && session.nextEffort.modelId !== id) session.nextEffort = undefined;
-      this.emit(session, { type: "modelChanged", modelId: id, effort: client.currentReasoningEffort ?? "" });
+      this.emit(session, { type: "modelChanged", modelId: id, effort: client.currentReasoningEffort ?? "",
+        ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}) });
       if (compactAt !== undefined && client.autoCompactThreshold?.() !== undefined) this.emit(session, { type: "contextUsage" });
       if (session.provider === "deepseek") this.emit(session, sessionModeMessage(session, this.displayMode(session)));
       // Antigravity's meter shows the quota of the model in use; another model may draw on the other one.
@@ -15922,7 +15930,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // death consumed an auth-recovery resend with no error anywhere).
       // Throw into the classifier instead: the retry budget owns transient
       // startup deaths, and the final failure surfaces like any other.
+      const connectorNotice = client.connectorNotice;
       if (session.client !== client) throw new Error("the provider exited during startup");
+      if (connectorNotice) this.emit(session, { type: "planNotice", text: connectorNotice });
       this.reportActivation("activation_agent_connected", session.provider);
       if (session.provider === "agy") {
         this.publishSubscriptionUsage(session);
@@ -18972,7 +18982,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           { name: "MCP_REMOTE_CONFIG_DIR", value: mcpAuthRoot(process.env, os.homedir()) },
         );
         let nodeOptions = "";
-        if (session.provider === "agy" || session.provider === "muse") {
+        if (session.provider === "agy" || session.provider === "muse" || session.provider === "deepseek") {
           // Antigravity keeps session MCP env in conversation data. Give the
           // adapter only a path and let the proxy read the key at spawn.
           const header = server.env.find(({ name }) => name === MCP_REMOTE_AUTH_HEADER_ENV);
@@ -23137,7 +23147,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   ): Promise<Session | undefined> {
     const target = owner();
     const generation = target?.gen;
-    if (target?.provider === "deepseek") throw new Error("DeepSeek does not accept image attachments on this ACP route.");
+    if (target?.provider === "deepseek" && !target.client?.acceptsImageAttachments) throw new Error(DEEPSEEK_IMAGE_REFUSAL);
     const dir = this.imageStagingDir();
     await fs.promises.mkdir(dir, { recursive: true });
     const absPath = path.join(dir, `image-${randomUUID()}${extFromMime(mimeType)}`);
@@ -23150,7 +23160,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // raced a reconnect that is about to come back.
       return undefined;
     }
-    if (session.provider === "deepseek") throw new Error("DeepSeek does not accept image attachments on this ACP route.");
+    if (session.provider === "deepseek" && !session.client?.acceptsImageAttachments) throw new Error(DEEPSEEK_IMAGE_REFUSAL);
     const rel = originPath
       ? normalizeRelPath(path.relative(this.sessionCwd(session), originPath))
       : undefined;
@@ -23248,8 +23258,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.host.appendLine(`[image] import failed for ${absPath}: ${(e as Error).message}`);
       }
       if (sameOwner()) {
-        const reason = target.provider === "deepseek"
-          ? "DeepSeek does not accept image attachments on this ACP route."
+        const reason = target.provider === "deepseek" && !target.client?.acceptsImageAttachments
+          ? DEEPSEEK_IMAGE_REFUSAL
           : "Choose a readable image up to 20 MiB and try again.";
         this.emit(target, { type: "chips", chips: target.chips,
           attachmentWarning: `${path.basename(absPath)} wasn’t attached. ${reason}` });
@@ -23670,6 +23680,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
 
+    // A co-attached view may change DeepSeek's model while image reads or an
+    // effort update are pending. Recheck before consuming either draft or queue.
+    if (images.length && this.refuseUnsupportedDeepSeekImages(session)) {
+      if (queuedSendCommit) this.pauseQueuedSends(session);
+      else onPreflightFailure?.();
+      return;
+    }
+
     if (queuedSendCommit) {
       if (queuedSendCommit.canDispatch && !queuedSendCommit.canDispatch()) return;
       if (queuedSendCommit.stopAndSend) {
@@ -23742,6 +23760,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           worktree: !!session.worktree,
           provider: session.provider,
           ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
+          ...(session.provider === "deepseek" && session.client.deepseekAgentMessaging ? { deepseekAgentMessaging: true } : {}),
+          ...(session.provider === "deepseek" && session.client.acceptsImageAttachments ? { imageAttachments: true } : {}),
         });
       }
       // Image-only first message: leave the title source empty so grok's own
@@ -25279,17 +25299,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     void wv.postMessage({ type: "setBusy", ...rehydrateBusyChrome(session) });
   }
 
+  private refuseUnsupportedDeepSeekImages(session: Session): boolean {
+    if (session.provider === "deepseek" && !session.client?.acceptsImageAttachments) {
+      const text = DEEPSEEK_IMAGE_REFUSAL;
+      this.emit(session, session.turnToken ? { type: "chips", chips: session.chips, attachmentWarning: text }
+        : { type: "agentError", text });
+      return true;
+    }
+    return false;
+  }
+
   private async readImageChip(
     chip: FileChip,
     session: Session,
     gen: number,
   ): Promise<PromptImageInput | "failed" | "gone"> {
-    if (session.provider === "deepseek") {
-      const text = "DeepSeek does not accept image attachments on this ACP route. Remove the image to send this message.";
-      this.emit(session, session.turnToken ? { type: "chips", chips: session.chips, attachmentWarning: text }
-        : { type: "agentError", text });
-      return "failed";
-    }
+    if (this.refuseUnsupportedDeepSeekImages(session)) return "failed";
     try {
       const bytes = await fs.promises.readFile(chip.path);
       if (!bytes.length || bytes.length > MAX_VISION_IMAGE_BYTES) throw new Error("invalid image size");

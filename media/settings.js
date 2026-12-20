@@ -136,6 +136,11 @@
     const supports = globalThis.GrokWebviewHelpers?.providerSupports;
     const agy = supports?.("agy", "clientMcp", providerOf(snapshot, "agy"));
     const muse = supports?.("muse", "clientMcp", providerOf(snapshot, "muse"));
+    const deepseek = supports?.("deepseek", "clientMcp", providerOf(snapshot, "deepseek"));
+    if (deepseek) {
+      const base = connectorBlurb({ ...snapshot, providers: (snapshot.providers || []).filter(p => p.id !== "deepseek") }, env);
+      return l10n("{0} DeepSeek also uses connectors that pass a startup check and tells you if any are left out.", base);
+    }
     if (!agy && !muse) return remote ? CONNECTOR_BLURB_HERE_REMOTE_CONNECT : CONNECTOR_BLURB_HERE;
     if (agy && muse) return remote ? CONNECTOR_BLURB_HERE_REMOTE_CONNECT_EXTENDED : CONNECTOR_BLURB_HERE_EXTENDED;
     const agents = agy ? l10n("Grok, Codex, Claude, and Antigravity")

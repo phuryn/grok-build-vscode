@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as fs from "node:fs";
 import * as os from "node:os";
+import { pathToFileURL } from "node:url";
 import type { AcpBackend, BackendConfigState, BackendSpawnOptions } from "./acp-backend";
 import { isDeepSeekCredentialError } from "./deepseek-auth";
 import { deepseekRuntimePaths } from "./deepseek-managed-installer";
@@ -12,6 +13,7 @@ import { compactCeiling, type RunAutoCompact } from "./auto-compact";
 const DEEPSEEK_CONTEXT_WINDOW = 1_048_576;
 const DEEPSEEK_COMPACT_HEADROOM = 65_536;
 const DEEPSEEK_DEFAULT_MAX_OUTPUT = 256_000;
+export const DEEPSEEK_IMAGE_REFUSAL = "This DeepSeek model cannot read images. Choose a model that can, or remove the image to send this message.";
 
 export type DeepSeekHarness = "default" | "minimal";
 export const DEEPSEEK_COLD_REOPEN = "Conversation resumed. DeepSeek retains its context, but earlier messages are unavailable in this view.";
@@ -79,7 +81,18 @@ export class DeepSeekBackend implements AcpBackend<"deepseek"> {
     // Nor the editor's own plumbing: with VSCODE_IPC_HOOK inherited, dsh 0.2.1-rc.5
     // never answers initialize (measured: >90s, vs ~15s without it).
     for (const key of Object.keys(env)) if (key.startsWith("VSCODE_")) delete env[key];
-    const args = [runtime.cli, "--profile", harness === "minimal" ? "sdk-minimal" : "acp"];
+    const assets = this.options.assets ?? path.join(__dirname, "../resources/deepseek");
+    // The pinned bridge's initialize flag otherwise limits the whole process
+    // to the default model's modality. Materialize the narrowly scoped loader
+    // alongside the overlays, without changing the configured default.
+    fs.mkdirSync(env.DSH_HOME!, { recursive: true });
+    for (const asset of ["image-acp-register.mjs", "image-acp-loader.mjs"]) {
+      const target = path.join(this.dshHome, asset);
+      const content = fs.readFileSync(path.join(assets, asset), "utf8");
+      if (!fs.existsSync(target) || fs.readFileSync(target, "utf8") !== content) writeFileAtomic(target, content);
+    }
+    const args = ["--import", pathToFileURL(path.join(this.dshHome, "image-acp-register.mjs")).href,
+      runtime.cli, "--profile", harness === "minimal" ? "sdk-minimal" : "acp"];
     // An external Node cannot read Electron's app.asar. Materialize the shipped
     // overlay in our own home; the profile's user patches stay isolated there.
     const overlay = harness === "minimal" ? "minimal-acp.patch.yml"
@@ -87,7 +100,7 @@ export class DeepSeekBackend implements AcpBackend<"deepseek"> {
     if (overlay) {
       const patch = path.join(env.DSH_HOME!, "afk-" + overlay);
       fs.mkdirSync(env.DSH_HOME!, { recursive: true });
-      const content = fs.readFileSync(path.join(this.options.assets ?? path.join(__dirname, "../resources/deepseek"), overlay));
+      const content = fs.readFileSync(path.join(assets, overlay));
       // Another conversation can still be reading this path during startup.
       if (!fs.existsSync(patch) || !fs.readFileSync(patch).equals(content)) fs.writeFileSync(patch, content);
       args.push("--patch", patch);

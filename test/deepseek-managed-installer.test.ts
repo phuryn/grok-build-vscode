@@ -218,7 +218,8 @@ describe("pinned private DeepSeek runtime", () => {
     const full = new DeepSeekBackend({ storageRoot }).spawn(args);
     const minimal = new DeepSeekBackend({ storageRoot, harness: "minimal" }).spawn(args);
     expect(full.env.DSH_HOME).not.toBe(minimal.env.DSH_HOME);
-    expect(full.args.slice(1, 3)).toEqual(["--profile", "acp"]);
+    expect(full.args.slice(3, 5)).toEqual(["--profile", "acp"]);
+    expect(full.args[0]).toBe("--import");
     expect(minimal.args).toContain("sdk-minimal"); expect(minimal.args).toContain("--patch");
     expect(minimal.env.ELECTRON_RUN_AS_NODE).toBeUndefined(); expect(minimal.env.DSH_SYSTEM_PROMPT).toBeUndefined();
     // With VS Code's IPC hook inherited, dsh 0.2.1-rc.5 never answers initialize.
@@ -233,7 +234,7 @@ describe("pinned private DeepSeek runtime", () => {
     const storageRoot = root();
     const options = { cliPath: storageRoot, cwd: storageRoot, env: {} };
     const full = new DeepSeekBackend({ storageRoot, platform }).spawn(options);
-    expect(full.args.slice(1, 3)).toEqual(["--profile", "acp"]);
+    expect(full.args.slice(3, 5)).toEqual(["--profile", "acp"]);
     if (platform === "win32") {
       expect(full.args.at(-2)).toBe("--patch");
       const overlay = fs.readFileSync(full.args.at(-1)!, "utf8");

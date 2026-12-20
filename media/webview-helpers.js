@@ -54,8 +54,9 @@
     deepseek: { label: "DeepSeek", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
   };
   function providerSupports(provider, action, advertised) {
-    if (action === "clientMcp" && (provider === "agy" || provider === "muse")) return advertised?.clientMcp === true;
+    if (action === "clientMcp" && (provider === "agy" || provider === "muse" || provider === "deepseek")) return advertised?.clientMcp === true;
     if (action === "agentMessaging" && provider === "muse") return advertised?.museAgentMessaging === true;
+    if (action === "agentMessaging" && provider === "deepseek") return advertised?.deepseekAgentMessaging === true;
     return Object.hasOwn(PROVIDER_ACTIONS, provider || "grok")
       && PROVIDER_ACTIONS[provider || "grok"][action] === true;
   }

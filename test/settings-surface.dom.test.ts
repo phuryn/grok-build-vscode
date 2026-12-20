@@ -3704,6 +3704,10 @@ describe("the connectors header speaks to the surface it is standing on", () => 
       expect(blurb).toContain("Muse Code requires workspace trust, which is on by default.");
       expect(blurb).not.toContain("DeepSeek");
     }
+    const withDeepSeek = [...providers, { id: "deepseek", clientMcp: true }];
+    for (const blurb of [header({}, { providers: withDeepSeek }).blurb, header({ isRemote: true }, { providers: withDeepSeek, mcpRemoteConnect: true }).blurb]) {
+      expect(blurb).toContain("DeepSeek also uses connectors that pass a startup check");
+    }
   });
 
   it("does not explain Disconnect to someone who has not pressed it", () => {

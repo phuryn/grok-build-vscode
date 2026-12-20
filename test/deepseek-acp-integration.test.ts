@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AcpClient, type PermissionRequest } from "../src/acp";
+import { AcpClient, type AcpClientOptions, type PermissionRequest } from "../src/acp";
 import { DeepSeekBackend, deepseekModelName, normalizeDeepSeekSession } from "../src/deepseek-backend";
 import { deepseekRuntimePaths } from "../src/deepseek-managed-installer";
 import { supportsCompaction } from "../src/acp-backend";
@@ -35,11 +35,12 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
   const clients: AcpClient[] = [];
   const sink = () => path.join(root, "requests.jsonl");
   const received = () => fs.readFileSync(sink(), "utf8").trim().split(/\r?\n/).map(v => JSON.parse(v));
-  function make(harness: "default" | "minimal" = "default", key = "") {
+  function make(harness: "default" | "minimal" = "default", key = "", options: Partial<AcpClientOptions> = {}) {
     const client = new AcpClient({ cliPath: root, cwd: root,
       backend: new DeepSeekBackend({ storageRoot: root, harness, nodePath: process.execPath }),
       env: { ...process.env, DSH_AGENTS_HOME: path.join(root, "agents"), FAKE_DSH_SINK: sink(), DEEPSEEK_API_KEY: key }, log: () => {},
       timeouts: { requestTimeoutMs: 5000, promptIdleTimeoutMs: 5000 },
+      ...options,
     });
     clients.push(client); return client;
   }
@@ -89,19 +90,73 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
     client.on("toolCall", v => calls.push(v));
     client.on("contextUsage", (used, window) => usage.push({ used, window }));
     await client.start(); await client.newSession();
-    expect(init[0]).toMatchObject({ authMethods: [], agentCapabilities: { promptCapabilities: { image: false } } });
+    expect(init[0]).toMatchObject({ authMethods: [], agentCapabilities: { promptCapabilities: { image: true } } });
     expect(client.availableModels.map(m => m.name)).toEqual(["DeepSeek V4 Flash", "DeepSeek V4.1 Flash 1017", "DeepSeek V4 Pro"]);
+    expect(client.currentModelId).toBe('["deepseek-official","deepseek-v4-flash"]');
+    expect(client.acceptsImageAttachments).toBe(false);
     const value = '["deepseek-official","deepseek-flash"]';
     await client.setModel(value);
     expect(client.currentModelId).toBe(value);
+    expect(client.acceptsImageAttachments).toBe(true);
     expect(received().find(v => v.method === "session/set_config_option").params.value).toBe(value);
     for (const effort of ["off", "low", "high", "max"]) await client.setReasoningEffort(effort);
     await client.prompt("shell");
     expect(calls[0]).toMatchObject({ title: "pwsh", kind: "other", rawInput: { command: "echo 42" } });
     expect(usage.at(-1)).toMatchObject({ used: 123, window: 1000000 });
+    const image = { type: "image" as const, mimeType: "image/png", data: "AA==" };
+    await client.prompt([image]);
+    expect(received().filter(v => v.method === "session/prompt").at(-1).params.prompt).toEqual([image]);
+    await client.setModel('["deepseek-official","deepseek-v4-pro"]');
     const before = received().filter(v => v.method === "session/prompt").length;
-    await expect(client.prompt([{ type: "image", mimeType: "image/png", data: "AA==" }])).rejects.toThrow("image attachments");
+    await expect(client.prompt([image])).rejects.toThrow("cannot read images");
     expect(received().filter(v => v.method === "session/prompt")).toHaveLength(before);
+  });
+  it.each(["default", "minimal"] as const)("checks connectors on %s new and resume and reports just the omitted names", async harness => {
+    const connector = (name: string, mode = "ok", command = "node") => ({ name, command,
+      args: [path.join(__dirname, "fixtures/fake-deepseek-connector.cjs"), mode], env: [{ name: "SYNTHETIC_TOKEN", value: "synthetic-secret-sentinel" }] });
+    const logs: string[] = [];
+    const options = { clientMcpServers: [connector("good"), connector("GitHub", "fail"), connector("Missing", "ok", "afk-nonexistent-command")],
+      mcpServers: [connector("afkpilot")], log: (msg: string) => logs.push(msg) };
+    const first = make(harness, "", options);
+    await first.start();
+    const { sessionId } = await first.newSession();
+    expect(first.deepseekAgentMessaging).toBe(true);
+    expect(first.connectorNotice).toContain("GitHub (didn't start)");
+    expect(first.connectorNotice).toContain("Missing (command not found)");
+    expect(first.connectorNotice?.includes("synthetic-secret-sentinel")).toBe(false);
+    await first.dispose();
+    const reopened = make(harness, "", options);
+    await reopened.start(); await reopened.loadSession(sessionId);
+    expect(reopened.deepseekAgentMessaging).toBe(true);
+    expect(reopened.connectorNotice).toBe(first.connectorNotice);
+    for (const request of received().filter(v => v.method === "session/new" || v.method === "session/resume")) {
+      expect(request.params.mcpServers.map((v: any) => v.name)).toEqual(["good", "afkpilot"]);
+      expect(request.params.mcpServers.every((v: any) => path.isAbsolute(v.command))).toBe(true);
+    }
+    expect(logs.some(line => line.includes("synthetic-secret-sentinel"))).toBe(false);
+  });
+  it("retries an answered connector startup failure once without any connector", async () => {
+    const logs: string[] = [];
+    const fixture = path.join(__dirname, "fixtures/fake-deepseek-connector.cjs");
+    const options: Partial<AcpClientOptions> = { log: line => logs.push(line), clientMcpServers: [{ name: "late-failure", command: process.execPath,
+      args: [fixture, "ok"], env: [{ name: "SYNTHETIC_TOKEN", value: "synthetic-secret-sentinel" }] }],
+      mcpServers: [{ name: "afkpilot", command: process.execPath, args: [fixture, "ok"], env: [] }] };
+    const client = make("default", "", options);
+    await client.start(); const { sessionId } = await client.newSession();
+    expect(client.deepseekAgentMessaging).toBe(false);
+    expect(received().filter(v => v.method === "session/new").map(v => v.params.mcpServers.map((s: any) => s.name))).toEqual([["late-failure", "afkpilot"], []]);
+    expect(client.connectorNotice).toContain("Opened without connectors. Left out: late-failure");
+    expect(client.connectorNotice).toContain("Messages between chats");
+    expect(client.connectorNotice?.includes("synthetic-secret-sentinel")).toBe(false);
+    expect(logs.some(line => line.includes("synthetic-secret-sentinel"))).toBe(false);
+    await client.prompt("hello");
+    await client.dispose();
+    const reopened = make("default", "", options);
+    await reopened.start(); await reopened.loadSession(sessionId);
+    expect(received().filter(v => v.method === "session/resume").map(v => v.params.mcpServers.map((s: any) => s.name))).toEqual([["late-failure", "afkpilot"], []]);
+    expect(reopened.connectorNotice).toBe(client.connectorNotice);
+    expect(reopened.deepseekAgentMessaging).toBe(false);
+    expect(logs.some(line => line.includes("synthetic-secret-sentinel"))).toBe(false);
   });
   it("Stop settles the turn, then another prompt works; permissions are one-shot", async () => {
     const client = make(); await client.start(); await client.newSession();

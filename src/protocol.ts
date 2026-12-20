@@ -758,7 +758,7 @@ export type HostMsg =
       /** Rising per host (clock-seeded). A client drops a frame older than one it handled; snapshots omit it. */
       seq?: number }
   // `worktree` gates the gear's Apply/Remove worktree items to worktree sessions.
-  | { type: "session"; sessionId: string; models: ModelInfo[]; currentModelId: string | undefined; worktree?: boolean; provider?: AcpProvider; museAgentMessaging?: true }
+  | { type: "session"; sessionId: string; models: ModelInfo[]; currentModelId: string | undefined; worktree?: boolean; provider?: AcpProvider; museAgentMessaging?: true; deepseekAgentMessaging?: true; imageAttachments?: true }
   // A new chat's agent, model and effort before its agent has started, so the
   // composer shows the chat being opened. `session` replaces it once the agent is up.
   // A client that does not know it keeps the previous chat's footer until then.
@@ -783,7 +783,7 @@ export type HostMsg =
   | { type: "contextWindowSelection"; selection: ContextWindowSelection }
   // `effort`: the level the session runs at after the switch ("" when the
   // agent reports none). Older hosts send no effort.
-  | { type: "modelChanged"; modelId: string; effort?: string; nextEffort?: string }
+  | { type: "modelChanged"; modelId: string; effort?: string; nextEffort?: string; imageAttachments?: true }
   | { type: "modelPins"; pins: readonly ModelPin[] }
   // `modes` is the set this session offers. Absent on an older host: the page
   // keeps its previous rule (Muse's button hidden, Codex without Plan).

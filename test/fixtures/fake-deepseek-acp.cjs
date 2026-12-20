@@ -13,6 +13,8 @@ const write = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...
 const update = (sessionId, value) => write({ method: 'session/update', params: { sessionId, update: value } });
 const save = () => fs.writeFileSync(db, JSON.stringify(stored));
 const model = name => JSON.stringify(['deepseek-official', 'deepseek-v4-' + name]);
+const vision = JSON.stringify(['deepseek-official', 'deepseek-flash']);
+const imageEnabled = !!process.env.DEEPSEEK_API_KEY && process.env.FAKE_DSH_NO_IMAGES !== '1';
 const modelOptions = [{ name: 'deepseek-v4-flash', value: model('flash') }, ...(process.env.DEEPSEEK_API_KEY ? [
   { name: 'DeepSeek-V4.1-Flash', value: JSON.stringify(['deepseek-official', 'deepseek-flash']) },
   { name: 'DeepSeek-V4-Pro', value: model('pro') },
@@ -25,14 +27,21 @@ const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', async line => {
   const m = JSON.parse(line), p = m.params || {};
   if (!m.method) { permissions.get(m.id)?.(m.result); permissions.delete(m.id); return; }
-  if (process.env.FAKE_DSH_SINK) fs.appendFileSync(process.env.FAKE_DSH_SINK, JSON.stringify({ method: m.method, params: p }) + '\n');
+  if (process.env.FAKE_DSH_SINK) {
+    const params = p.mcpServers ? { ...p, mcpServers: p.mcpServers.map(server => ({ ...server,
+      ...(server.env ? { env: server.env.map(({ name }) => ({ name })) } : {}),
+      ...(server.headers ? { headers: server.headers.map(({ name }) => ({ name })) } : {}),
+    })) } : p;
+    fs.appendFileSync(process.env.FAKE_DSH_SINK, JSON.stringify({ method: m.method, params }) + '\n');
+  }
   const ok = result => { if (m.id !== undefined) write({ id: m.id, result }); };
   const fail = (message, data, code = -32603) => write({ id: m.id, error: { code, message, data } });
   switch (m.method) {
-    case 'initialize': return ok({ protocolVersion: 1, agentInfo: { name: 'deepseek-harness-acp', version: '0.0.1' }, authMethods: [], agentCapabilities: { promptCapabilities: { image: false }, sessionCapabilities: { list: {}, resume: {}, close: {} }, mcpCapabilities: { http: true } } });
+    case 'initialize': return ok({ protocolVersion: 1, agentInfo: { name: 'deepseek-harness-acp', version: '0.0.1' }, authMethods: [], agentCapabilities: { promptCapabilities: { image: imageEnabled }, sessionCapabilities: { list: {}, resume: {}, close: {} }, mcpCapabilities: { http: true } }, ...(imageEnabled ? { _meta: { 'afkpilot/imageModels': [vision] } } : {}) });
     case 'authenticate': return ok({}); // Deliberately succeeds even with a rejected key.
     case 'session/new': {
-      if (!path.isAbsolute(p.cwd) || p.mcpServers.length) return fail('Bad session parameters');
+      if (!path.isAbsolute(p.cwd)) return fail('Bad session parameters');
+      if (!checkConnectors()) return;
       const sessionId = 'dsh-' + require('node:crypto').randomUUID();
       stored[sessionId] = { cwd: p.cwd, model: model('flash'), effort: 'high' }; live.add(sessionId); save();
       return ok({ sessionId, configOptions: config(stored[sessionId]) });
@@ -40,6 +49,7 @@ rl.on('line', async line => {
     case 'session/list': return ok({ sessions: Object.entries(stored).filter(([id,s]) => !live.has(id) && (!p.cwd || p.cwd === s.cwd)).map(([sessionId,s]) => ({ sessionId, cwd: s.cwd })) });
     case 'session/resume':
       if (!stored[p.sessionId]) return fail('Unknown session');
+      if (!checkConnectors()) return;
       live.add(p.sessionId); return ok({ configOptions: config(stored[p.sessionId]) }); // No replay, no id.
     case 'session/close': live.delete(p.sessionId); return ok({});
     case 'session/set_config_option': {
@@ -68,6 +78,7 @@ rl.on('line', async line => {
     }
     case 'session/prompt': {
       if (pending.has(p.sessionId)) return fail('a prompt is already in flight for this session', undefined, -32602);
+      if (p.prompt.some(block => block.type === 'image') && (!imageEnabled || stored[p.sessionId].model !== vision)) return fail('Image not supported', undefined, -32602);
       // dsh ACP queues text verbatim, including /compact; it exposes no commands.
       if (process.env.DEEPSEEK_API_KEY === 'rejected') return fail('Internal error', 'turn failed: AuthenticationError: 401 Invalid API key');
       const text = p.prompt.map(v => v.text || '').join('');
@@ -93,6 +104,18 @@ rl.on('line', async line => {
       return ok({ stopReason: 'end_turn' });
     }
     default: return fail('Method not found', undefined, -32601); // Includes session/load, modes, delete, fork.
+  }
+  function checkConnectors() {
+    for (const server of p.mcpServers) {
+      if (server.type !== 'http' && !path.isAbsolute(server.command)) { fail('Command must be absolute', undefined, -32602); return false; }
+      if (server.name === 'late-failure') {
+        // A connector can fail inside the bridge even after starting once.
+        process.stderr.write('synthetic-secret-sentinel\n');
+        fail('Internal error', 'Connector refused the connection (401 Unauthorized): synthetic-secret-sentinel');
+        return false;
+      }
+    }
+    return true;
   }
 });
 rl.on('close', () => process.exit(0));

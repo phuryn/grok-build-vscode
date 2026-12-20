@@ -1610,6 +1610,7 @@ a.pr-open:hover {
   white-space: nowrap;
   color: var(--vscode-foreground);
 }
+.toolbar-popover-item[data-upload-row="photo"][hidden] { display: none; }
 .toolbar-popover-item:hover { background: var(--vscode-list-hoverBackground); }
 .toolbar-popover-item:hover .mode-item-label { color: var(--vscode-list-hoverForeground, var(--vscode-foreground)); }
 .toolbar-popover-item.active { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); }

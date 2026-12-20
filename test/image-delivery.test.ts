@@ -37,6 +37,56 @@ it("hands back an unreadable image-only send before the agent starts", async () 
 });
 
 describe("attachment admission", () => {
+  it.each(["local", "remote"] as const)("DeepSeek delivers an image on its advertised model and retains it on a text model (%s)", async origin => {
+    const backend = backends.find(backend => backend.provider === "deepseek")!;
+    const h = effortHost(backend, false);
+    const { sidebar, session, client, local, remote } = h;
+    Object.assign(sidebar, { context: { globalStorageUri: { fsPath: storage } }, revealAndFocusComposer: vi.fn() });
+    const calls: any[] = [];
+    Object.assign(client, {
+      deepseekImageModels: new Set(["vision"]), currentModelId: "vision", prompt: AcpClient.prototype.prompt, refreshCommands: vi.fn(),
+      request: async (method: string, params: any) => { calls.push({ method, params }); return { stopReason: "end_turn" }; },
+    });
+    const receive = (msg: any) => origin === "remote" ? h.receive(msg) : sidebar.onMessage(msg, "local");
+    await receive({ type: "pasteImage", mimeType: "image/png", data: png });
+    expect(session.chips).toHaveLength(1);
+    sidebar.usableProviders = () => ["deepseek"];
+    sidebar.localPreviewChips = () => session.chips;
+    sidebar.rehydrateWebviewFromFocused();
+    sidebar.sendRemoteHistorySnapshot(session);
+    for (const frames of [local, remote]) {
+      expect(frames).toContainEqual(expect.objectContaining({ type: "session", currentModelId: "vision", imageAttachments: true }));
+      expect(frames).toContainEqual(expect.objectContaining({ type: "modelChanged", modelId: "vision", imageAttachments: true }));
+      frames.length = 0;
+    }
+    client.currentModelId = "text";
+    sidebar.rehydrateWebviewFromFocused();
+    sidebar.sendRemoteHistorySnapshot(session);
+    for (const frames of [local, remote]) {
+      const model = frames.filter(frame => frame.type === "modelChanged").at(-1);
+      expect(model).toMatchObject({ modelId: "text" });
+      expect(model).not.toHaveProperty("imageAttachments");
+    }
+    await receive({ type: "send", text: "Describe it", chips: session.chips });
+    expect(calls).toHaveLength(0);
+    expect(session.chips).toHaveLength(1);
+    client.currentModelId = "vision";
+    const read = sidebar.readImageChip.bind(sidebar);
+    sidebar.readImageChip = async (...args: any[]) => {
+      const result = await read(...args);
+      client.currentModelId = "text";
+      return result;
+    };
+    await receive({ type: "send", text: "Describe it", chips: session.chips });
+    expect(calls).toHaveLength(0);
+    expect(session.chips).toHaveLength(1);
+    sidebar.readImageChip = read;
+    client.currentModelId = "vision";
+    await receive({ type: "send", text: "Describe it", chips: session.chips });
+    expect(calls.filter(call => call.method === "session/prompt")).toHaveLength(1);
+    expect(calls.find(call => call.method === "session/prompt").params.prompt).toContainEqual({ type: "image", mimeType: "image/png", data: png });
+    expect(session.chips).toHaveLength(0);
+  });
   it("replays live chips without repeating an old warning on desk or phone", () => {
     const { sidebar, session, local, remote } = effortHost();
     sidebar.usableProviders = () => [session.provider];

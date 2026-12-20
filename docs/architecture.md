@@ -749,7 +749,8 @@ no live frames keeps the usual IN-only running step.
 AFK Pilot supplies a stdio MCP server to every supported harness, including both
 DeepSeek profiles. Muse starts it when its CLI grants `sessionMcp` and trusts the
 workspace. The messaging server has its own lifecycle outside the connector
-list. Creating a fork's copy
+list. DeepSeek checks it alongside the configured connectors and can open a chat
+without it when a connector fails. Creating a fork's copy
 passes no servers, so the parent keeps its own; the copy gets its own when a
 client loads it. Its two tools,
 `list_sessions` and `send_message`, call a loopback listener with a capability
@@ -1963,6 +1964,20 @@ Settings → General stores `grok.autoCompactEnabled` and `grok.autoCompactAt` o
 ### DeepSeek provider
 
 `deepseek-backend.ts` drives the official dsh ACP bridge for both Default and Minimal. `deepseek-managed-installer.ts` verifies and installs the private Node/runtime tree; `deepseek-auth.ts` resolves host-only credentials and scopes failures. The Windows installer retries access and file-lock errors on the final rename for about 30 seconds. `isDeepSeekCredentialError` requires an explicit credential or authentication signal, such as a structured HTTP 401 status. The context popup offers Default/Minimal after model selection; session/model/generation checks permit replacement only before the first message, otherwise a note explains that a new session is required. Connected hosts warm the catalog without prompting and discard pending reads when the key changes. Default on Windows selects dsh's official local PowerShell executor through a launch overlay; session snapshots carry the access fact for desk and phone. Default publishes best-effort goal and filesystem-skill shortcuts through `AcpClient.availableCommands` / `commandsUpdate`; `AcpClient.prompt` rewrites only the outbound authored text, retaining typed host transcript records. Skills rescan on start/resume, reopen and send without a watcher; Minimal offers neither family. Manual Compact remains unavailable over ACP, with an explanation in the popup. A DeepSeek launch receipt marks its subagent card "started" with no duration. The host sets `deepseekSubagentsSettled` on a normally settled prompt, and the renderer marks the owning turn's launch cards "finished" with an explanation that any result reaches DeepSeek. On cold replay the completed root turn and root inbox settlement notices must establish settlement of its launches. Cancelled, failed and uncertain turns keep a static launch status. dsh is spawned without the editor's `VSCODE_*` variables. The existing session metadata owns titles and harness choice. `session/resume` restores context. `readDeepSeekHistory` reads the pinned v4 root log once on cold open and projects prompts, assistant text and reasoning, and tool calls/results into the shared replay window. It retains complete parsed rows from a torn tail and strips the text handoff from the first user message. Missing, invalid, foreign, or oversized logs show the existing notice. Warm sessions keep their held buffer and fork points. The shared installer progress frame carries an optional provider discriminator. See [DeepSeek ACP](../research/deepseek-acp.md) for the composition, capability limits and manual probe.
+
+Both DeepSeek compositions use `prepareDeepSeekConnectors` on the shared
+`requestSessionWithMcp` new and resume path. Checks resolve stdio commands,
+perform initial discovery concurrently and close their client transports.
+An answered startup failure retries once without any connectors. The resulting
+`planNotice` is emitted after history restoration and travels with the session
+buffer to linked views. The host's private preload keeps connector credentials
+outside the session declaration. `image-acp-loader.mjs` negotiates the image
+flag and eligible route ids from the pinned bridge's own model declarations,
+without changing the configured default. `AcpClient.acceptsImageAttachments`
+gates staging and prompt admission. The optional `imageAttachments: true`
+field travels on `session` and `modelChanged`, also in snapshots, for the
+confirmed selected route. The renderer preserves an incompatible composer chip
+and refuses send; an older host's missing field keeps the photo action hidden.
 
 Antigravity and DeepSeek advertise `remoteSetup: true` per provider in
 `providerState`. Only that capability enables remote install/key controls; an

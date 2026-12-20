@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { bootWebview, click, dispatch, type Harness } from "./webview-harness";
 import { DEEPSEEK_GOAL_COMMANDS } from "../src/deepseek-commands";
+import { DEEPSEEK_IMAGE_REFUSAL } from "../src/deepseek-backend";
 
 const modelId = '["deepseek-official","deepseek-v4-flash"]';
 const identity = { sessionId: "s", modelId, generation: 2 };
@@ -208,7 +209,7 @@ describe("DeepSeek renderer capabilities", () => {
     else click(h.window, h.doc.getElementById("send-btn"));
     expect(input.value).toBe("Keep this typed text");
     expect(h.posted.some(m => m.type === "send" || m.type === "queueSend")).toBe(false);
-    expect(h.doc.body.textContent).toContain("Remove the image to send this message");
+    expect(h.doc.getElementById("deepseek-image-compatibility")?.textContent).toBe(DEEPSEEK_IMAGE_REFUSAL);
     expect(h.doc.getElementById("send-btn")!.classList.contains("busy")).toBe(false);
     dispatch(h.window, { type: "chips", chips: [] });
     click(h.window, h.doc.getElementById("send-btn"));

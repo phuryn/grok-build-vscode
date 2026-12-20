@@ -18,8 +18,8 @@ unverified here.
 `deepseek` belongs to `INTERNAL_PROVIDERS`, never the frozen `ACP_PROVIDERS`.
 Every renderer gates it on the host's `providerState`. Its action row enables
 adapter history, client-side one-shot auto acceptance and text forks. Plan, native
-mode switching, manual compaction, deletion, native steering and client MCP are
-unavailable. The host offers explicit Stop and send on queued messages. The context popup explains the manual compaction limit. Minimal suppresses approval controls entirely, with a persistent
+mode switching, manual compaction, deletion and native steering are unavailable.
+Both compositions accept client MCP after host startup checks. The host offers explicit Stop and send on queued messages. The context popup explains the manual compaction limit. Minimal suppresses approval controls entirely, with a persistent
 full-access notice. The official harness owns all agent execution.
 
 ## Compositions and native runtime
@@ -33,6 +33,51 @@ overlay in `resources/deepseek/` disables SDK startup/JSON-RPC and inserts
 the official ACP startup and bridge. It retains the shipped minimal tool tree,
 persona and compaction. The Web UI's preset registry is not on ACP's session
 creation path. No composed replacement for dsh-base and no SDK adapter is used.
+
+## Connectors and images
+
+The ACP bridge mounts stdio and Streamable HTTP clients in the session's
+unpublished agent scope (`packages/acp/acp/src/mcp.ts`, `session.ts` at the
+pin). Both Default and Minimal include the tool and attachment services.
+`prepareDeepSeekConnectors` resolves commands to absolute paths, checks the
+initial handshake and tool discovery concurrently with a three-second deadline,
+and closes each check before passing it on. The host uses headless connector
+preloads and keeps credentials outside the bridge's session declaration. A
+short-lived server may start twice. If a subsequent connector mount rejects the
+session RPC, `requestSessionWithMcp` retries once with an empty list. An
+unanswered RPC is ambiguous and is not retried there. The notice names skipped
+connectors and uses fixed reasons; connector-controlled diagnostics are kept
+out of startup logs. On reopen it follows the restored transcript.
+The host resolves its check SDK from the staged connector runtime on both
+installed surfaces; the compile and VSIX file-list checks verify that tree.
+The host advertises agent messaging for DeepSeek's actual session only when
+its server passed the checks and the bridge mounted the list. The pin's
+model-facing names are `mcp__<server>__<tool>` and match the shared messaging
+renderer. Delivery and the next-turn inbox policy use the existing host tools.
+
+The official bridge's initialize image flag uses only the configured default;
+its prompt admission checks the actual selected route (`content.ts`). The pin's
+configured `deepseek-v4-flash` can be absent from the model catalog, so selecting
+`deepseek-flash` at profile startup and trying to switch back is unreliable.
+`image-acp-loader.mjs` changes only the exact pinned bridge's initialize
+calculation in memory, using dsh's own `listModels`, declared `inputModalities`
+and `supportsAcpImagePrompts`. The bridge reports the opaque eligible model ids
+in `_meta["afkpilot/imageModels"]`. An unmatched distribution retains the
+original behavior. The configured and restored model selections and the
+per-prompt route check remain owned by dsh. The host accepts an image only on
+an advertised route and sends `imageAttachments` on the session and model
+frames, including reconnect snapshots. The same renderer handles desk and
+linked composers; absent capability keeps the DeepSeek image control gated.
+An incompatible model switch leaves the existing chip and blocks send until
+the person changes model or removes it. Cold history uses placeholders.
+
+In a disposable Windows home, the pinned dsh on Node 22.23.4 and 24 completed
+the same keyless loopback Messages-adapter probe in both compositions. The
+default request used `deepseek-v4-flash`; after selection, the requests used
+`deepseek-flash` and contained a base64 JPEG after the local Files service
+intentionally failed. The registered `mcp__afkpilot__list_sessions` synthetic
+tool was called and its result reached the follow-up request. The API service's
+acceptance of images and real connectors still needs the owner's keyed run.
 
 The two profiles have separate persistent `deepseek-home/default` and
 `deepseek-home/minimal` directories in host storage. The overlay is copied
@@ -164,7 +209,8 @@ Windows 11 (not run by this implementation agent):
   Windows PowerShell 5.1 was sufficient.
 - Initialize took about 6.7-7.6 seconds for Default, 1.5-2.1 seconds for Minimal.
   It reported no auth methods, no image prompts, close/list/resume and HTTP MCP.
-  Settings connectors are withheld: dsh 0.2.1-rc.5 requires absolute stdio commands and fails session startup on MCP initialization errors. The AFK messaging server already uses an absolute executable from the host. Image attachments are refused before sending.
+  These are measurements of the unmodified initialize path. Both compositions
+  now use the connector check and model-specific image negotiation above.
 - Model values are opaque JSON tuple strings. The original names below were
   supplied by dsh; the client now formats their labels. Keyless listed only deepseek-v4-flash; keyed added DeepSeek-V4.1-Flash
   (deepseek-flash) and DeepSeek-V4-Pro. Efforts: off, low, high, max; default high.
@@ -206,11 +252,11 @@ the conversation. The missing-transcript notice is the fallback and keeps the
 harness locked. The host retains its session id if a warm startup fails before resume.
 
 Approval cards use the tool-row input/label helpers for full shell commands and
-file paths, with the existing diff preview. A carried image is refused before
-the composer consumes text or enters busy; the host also restores the sender's
-text and ends busy if an older renderer sends it. Environment-key connection
-offers only Connect. Subscription placeholders and unsupported connector tips
-are hidden. The rail glyph names DeepSeek.
+file paths, with the existing diff preview. An image on an incompatible model
+is refused before the composer consumes text or enters busy; the host also
+restores the sender's text and ends busy if an older renderer sends it.
+Environment-key connection offers only Connect. Subscription placeholders are
+hidden. The rail glyph names DeepSeek.
 
 The context popup is right-anchored and capped to its panel width; locked copy
 wraps. Happy DOM tests cover the positioning

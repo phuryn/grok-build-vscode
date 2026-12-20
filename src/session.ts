@@ -892,6 +892,7 @@ export function sessionUiSnapshot(
     // fell back to the model's default level until a later frame corrected it.
     const pending = session.nextEffort;
     messages.push({ type: "modelChanged", modelId: session.client.currentModelId, effort: session.client.currentReasoningEffort ?? "",
+      ...(session.provider === "deepseek" && session.client.acceptsImageAttachments ? { imageAttachments: true } : {}),
       ...(pending && effortTargetMatches(session, pending) ? { nextEffort: pending.level } : {}) });
   }
   if (session.client?.provider === "grok") messages.push({ type: "contextWindowSelection", selection: session.client.contextWindowSelection });

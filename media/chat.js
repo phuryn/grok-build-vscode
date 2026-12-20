@@ -726,6 +726,7 @@
     deviceLoginByProvider: {},
     codexInstall: { phase: "idle", receivedBytes: 0, totalBytes: 0, reason: "" },
     deepseekHarness: "default",
+    deepseekImageModelId: null,
     deepseekInstall: { phase: "idle", receivedBytes: 0, totalBytes: 0, reason: "" },
     agyInstall: { phase: "idle", receivedBytes: 0, totalBytes: 0, reason: "" },
     availableModels: [],
@@ -6358,6 +6359,7 @@
     // Relay upload adapters insert their document row immediately after this
     // marker, never after the first generic action in a mixed menu.
     item.dataset.uploadRow = "photo";
+    if (IS_REMOTE && !canAttachComposerImages()) item.hidden = true;
     item.innerHTML = `<span class="add-item-icon">${ICON.upload}</span><span>${escapeHtml(l10n("Upload from computer"))}</span>`;
     item.onclick = (e) => {
       e.stopPropagation();
@@ -22719,6 +22721,7 @@ ${fullText}`
   }
 
   function renderChips() {
+    renderImageCompatibility();
     chipsEl.innerHTML = "";
     attachmentsEl.innerHTML = "";
     const imagePreviews = previewCacheForCurrentSession();
@@ -23490,9 +23493,36 @@ ${fullText}`
       actualIds.every((id, index) => id === expectedIds[index]);
   }
 
+  function canAttachComposerImages() {
+    return state.activeProvider !== "deepseek" || (!!state.deepseekImageModelId && state.deepseekImageModelId === state.currentModelId);
+  }
+
+  function unsupportedComposerImages() {
+    return !canAttachComposerImages() && state.chips.some(c => !c.hidden && c.imageIndex != null);
+  }
+
+  function imageCompatibilityText() {
+    return l10n("This DeepSeek model cannot read images. Choose a model that can, or remove the image to send this message.");
+  }
+
+  function renderImageCompatibility() {
+    let warning = $("deepseek-image-compatibility");
+    if (unsupportedComposerImages()) {
+      if (!warning) {
+        warning = document.createElement("div");
+        warning.id = "deepseek-image-compatibility";
+        warning.className = "attachment-warning";
+        warning.setAttribute("role", "status");
+        warning.appendChild(document.createElement("span"));
+        attachmentsEl.before(warning);
+      }
+      warning.firstElementChild.textContent = imageCompatibilityText();
+    } else warning?.remove();
+  }
+
   function refuseUnsupportedComposerImages() {
-    if (state.activeProvider !== "deepseek" || !state.chips.some(c => !c.hidden && c.imageIndex != null)) return false;
-    addError("DeepSeek does not accept image attachments on this ACP route. Remove the image to send this message.");
+    if (!unsupportedComposerImages()) return false;
+    renderImageCompatibility();
     return true;
   }
 
@@ -26810,8 +26840,12 @@ ${fullText}`
 
         state.currentModelId = msg.currentModelId;
         state.activeProvider = provider;
+        state.deepseekImageModelId = provider === "deepseek" && msg.imageAttachments === true ? msg.currentModelId : null;
+        renderImageCompatibility();
+        if (!addPopover.hidden) renderAddPopover();
         if (usageChanged && !contextPopover.hidden) renderContextPopover();
         state.museAgentMessaging = msg.museAgentMessaging === true;
+        state.deepseekAgentMessaging = msg.deepseekAgentMessaging === true;
         state.activeProviderNamed = typeof msg.provider === "string" && !!msg.provider;
         if (IS_REMOTE && state.activeProviderNamed) storeRemotePref(REMOTE_AGENT_KEY, state.activeProvider);
         // modeChanged is posted before session, so the button was painted for
@@ -26868,7 +26902,11 @@ ${fullText}`
           state.effort = "";
         }
         state.activeProvider = provider;
+        state.deepseekImageModelId = null;
+        renderImageCompatibility();
+        if (!addPopover.hidden) renderAddPopover();
         state.museAgentMessaging = false;
+        state.deepseekAgentMessaging = false;
         state.activeProviderNamed = true;
         updateModeBtn(state.currentModeId);
         renderQueuedBlocks();
@@ -26943,6 +26981,9 @@ ${fullText}`
         if (state.currentModelId !== msg.modelId) state.nextEffort = null;
         if (typeof msg.nextEffort === "string") state.nextEffort = msg.nextEffort || null;
         state.currentModelId = msg.modelId;
+        state.deepseekImageModelId = state.activeProvider === "deepseek" && msg.imageAttachments === true ? msg.modelId : null;
+        renderImageCompatibility();
+        if (!addPopover.hidden) renderAddPopover();
         if (!contextPopover.hidden) renderContextPopover();
         // The host reports the level the agent now runs at, and "" when it runs
         // at its default. Claude drops a level on the way through Haiku, so
@@ -28219,6 +28260,9 @@ ${fullText}`
         addSessionContextBanner();
         break;
       case "clearMessages":
+        state.deepseekImageModelId = null;
+        state.deepseekAgentMessaging = false;
+        renderImageCompatibility();
         if (newComposerHold) {
           newComposerHold.targeted = false;
           newComposerHold.candidateId = null;
@@ -29985,8 +30029,8 @@ ${fullText}`
       updateMention();
       renderInputHighlight();
     }
-    if (blobs.length && state.activeProvider === "deepseek") {
-      addError("DeepSeek does not accept image attachments on this ACP route.");
+    if (blobs.length && !canAttachComposerImages()) {
+      addError(imageCompatibilityText());
       return;
     }
     const owner = composerSessionId;

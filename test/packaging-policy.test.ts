@@ -25,6 +25,16 @@ it("includes the standalone AFK Pilot MCP entry and its tool definitions on both
   expect(desktop).not.toMatch(/^\s*- "!out\/agent-(mcp|tools)\.js"$/m);
 });
 
+it("stages the connector-check SDK and verifies its packaged entries and the DeepSeek negotiation loader", () => {
+  expect(read("scripts/stage-mcp-remote.cjs")).toMatch(/^include\("@modelcontextprotocol\/sdk", ""\);$/m);
+  expect(read(".vscodeignore")).toMatch(/^!out\/mcp-remote-runtime\/\*\*$/m);
+  expect(read("electron-builder.yml")).toContain("from: out/mcp-remote-runtime");
+  const check = read("scripts/check-vsix-requires.mjs");
+  expect(check).toContain('connectorRequire.resolve(specifier)');
+  expect(check).toContain('"resources/deepseek/image-acp-loader.mjs"');
+  expect(check).toContain('"resources/deepseek/image-acp-register.mjs"');
+});
+
 describe("marketplace vs GitHub README", () => {
   const github = read("README.md");
   const marketplace = read("README.marketplace.md");

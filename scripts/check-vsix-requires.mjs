@@ -29,7 +29,7 @@
  */
 import { execSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { builtinModules } from "node:module";
+import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkEsmPackageGraph } from "./check-esm-package-graph.mjs";
@@ -69,6 +69,16 @@ const connectorRuntime = "out/mcp-remote-runtime/";
 const connectorEntry = `${connectorRuntime}node_modules/mcp-remote/dist/proxy.js`;
 if (!packedSet.has(connectorEntry)) {
   problems.push(`Missing connector bridge (${connectorEntry})`);
+}
+const connectorRequire = createRequire(path.join(root, connectorEntry));
+for (const specifier of ["@modelcontextprotocol/sdk/client/index.js", "@modelcontextprotocol/sdk/client/stdio.js", "@modelcontextprotocol/sdk/client/streamableHttp.js"]) {
+  try {
+    const file = path.relative(root, connectorRequire.resolve(specifier)).replace(/\\/g, "/");
+    if (!file.startsWith(connectorRuntime) || !packedSet.has(file)) problems.push(`Connector check SDK is NOT packed: ${specifier}`);
+  } catch { problems.push(`Connector check SDK could not resolve: ${specifier}`); }
+}
+for (const file of ["resources/deepseek/image-acp-register.mjs", "resources/deepseek/image-acp-loader.mjs"]) {
+  if (!packedSet.has(file)) problems.push(`Missing DeepSeek image negotiation resource (${file})`);
 }
 if (existsSync(path.join(root, connectorRuntime))) {
   for (const entry of readdirSync(path.join(root, connectorRuntime), { recursive: true, withFileTypes: true })) {

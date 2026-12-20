@@ -96,8 +96,22 @@ describe("empty-state advice", () => {
       dismissed: ["continueWithAgent", "routines", "remote", "readAloud", "voice", "mentions", "dragShift", "pasteScreenshot"],
     });
     dispatch(h.window, { type: "session", sessionId: "s", provider, models: [] });
-    if (provider === "muse") expect(tipId(h)).not.toBe("agentMessaging");
-    expect(offeredTips(h).includes("agentMessaging")).toBe(provider !== "muse");
+    if (provider === "muse" || provider === "deepseek") expect(tipId(h)).not.toBe("agentMessaging");
+    expect(offeredTips(h).includes("agentMessaging")).toBe(provider !== "muse" && provider !== "deepseek");
+  });
+
+  it("offers DeepSeek messaging after the host confirms that the connector mounted", () => {
+    const h = bootWebview({ remote: true, ready: false });
+    const providers = [{ id: "deepseek", connected: true, clientMcp: true }];
+    dispatch(h.window, { type: "providerState", providers });
+    const session = { type: "session", sessionId: "d", provider: "deepseek", models: [] };
+    dispatch(h.window, session);
+    settle(h, { providers, linked: true, dismissed: ["providers", "continueWithAgent", "routines", "remote", "readAloud", "voice", "mentions", "dragShift", "pasteScreenshot"] });
+    expect(tipId(h)).not.toBe("agentMessaging");
+    dispatch(h.window, { ...session, deepseekAgentMessaging: true });
+    expect(tipId(h)).toBe("agentMessaging");
+    dispatch(h.window, { ...session, sessionId: "without" });
+    expect(tipId(h)).not.toBe("agentMessaging");
   });
 
   it("uses the current Muse session capability on a phone, including when linked to 4.17.33", () => {

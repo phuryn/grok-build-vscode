@@ -390,12 +390,14 @@ describe("Sign in with Google", () => {
     const device = () => sidebar.sendRemoteClient.mock.calls.map((c: any[]) => c[1].device).filter(Boolean).at(-1);
     try {
       await sidebar.onMessage({ type: "agySignIn", method: "google" }, "remote", "phone");
-      await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }));
+      // This waits for a real subprocess to boot and publish its link. Use
+      // the same readiness budget as the browser-login fixture below.
+      await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }), { timeout: 15_000 });
       expect(new URL(device().url).searchParams.get("redirect_uri")).toBe("https://antigravity.google/oauth-callback");
       await sidebar.onMessage({ type: "submitDeviceLoginCode", provider: "agy", code: "  4/0Asentinel-login-code " }, "remote", "phone");
       expect(device()).toMatchObject({ status: "waiting", submitted: true });
-      await vi.waitFor(() => expect(device()).toEqual({ status: "done" }));
-      await vi.waitFor(() => expect(sidebar.adoptSessionsForConnectedProvider).toHaveBeenCalledWith("agy", sidebar.focused));
+      await vi.waitFor(() => expect(device()).toEqual({ status: "done" }), { timeout: 15_000 });
+      await vi.waitFor(() => expect(sidebar.adoptSessionsForConnectedProvider).toHaveBeenCalledWith("agy", sidebar.focused), { timeout: 15_000 });
       expect(fs.existsSync(token())).toBe(true);
       expect(sidebar.providerNeedsLogin.agy).toBe(false);
       expect(sidebar.agyGoogleAuthenticated.cli).toBe(true);
@@ -414,9 +416,9 @@ describe("Sign in with Google", () => {
     const sidebar = host();
     const device = () => sidebar.sendRemoteClient.mock.calls.map((c: any[]) => c[1].device).filter(Boolean).at(-1);
     await sidebar.onMessage({ type: "agySignIn", method: "google" }, "remote", "phone");
-    await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }));
+    await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }), { timeout: 15_000 });
     await sidebar.onMessage({ type: "submitDeviceLoginCode", provider: "agy", code: "4/0Astale" }, "remote", "phone");
-    await vi.waitFor(() => expect(device()).toMatchObject({ status: "failed", message: expect.stringMatching(/^Google did not accept that code\./) }));
+    await vi.waitFor(() => expect(device()).toMatchObject({ status: "failed", message: expect.stringMatching(/^Google did not accept that code\./) }), { timeout: 15_000 });
     expect(sidebar.deviceLogins.size).toBe(0);
     expect(fs.existsSync(token())).toBe(false);
   });
@@ -429,10 +431,10 @@ describe("Sign in with Google", () => {
     const sidebar = host({ connected: true });
     const device = () => deviceFrames(sidebar).at(-1);
     await sidebar.startDeviceLogin("agy", FAKE, undefined, { remote: false, agyProfile: "server" });
-    await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }));
+    await vi.waitFor(() => expect(device()).toMatchObject({ status: "waiting", needsCode: true }), { timeout: 15_000 });
     expect(JSON.parse(fs.readFileSync(sink, "utf8"))).toEqual(["acp", "--gemini-dir", path.resolve(home), "--app-data-dir", "antigravity-acp", "--login"]);
     await sidebar.onMessage({ type: "submitDeviceLoginCode", provider: "agy", code: "4/0Agood" }, "local");
-    await vi.waitFor(() => expect(device()).toEqual({ status: "done" }));
+    await vi.waitFor(() => expect(device()).toEqual({ status: "done" }), { timeout: 15_000 });
     expect(fs.existsSync(token("antigravity-acp"))).toBe(true);
     expect(sidebar.agyGoogleAuthenticated.server).toBe(true);
   });
@@ -670,7 +672,10 @@ describe("Text forks through the host and an ACP subprocess", () => {
       sidebar.providerConnectionState = { deepseek: true };
       sidebar.deepseekOffered = () => true;
       sidebar.deepseekCredential = async () => ({ key: "fake-key", source: "saved" });
-      sidebar.agentMcpServerFor = async () => undefined;
+      const connector = (name: string, mode = "ok") => ({ name, command: process.execPath,
+        args: [path.join(__dirname, "fixtures/fake-deepseek-connector.cjs"), mode], env: [] });
+      sidebar.hostMcpServersFor = async () => [connector("good"), connector("GitHub", "fail")];
+      sidebar.agentMcpServerFor = async () => connector("afkpilot");
       sidebar.locateProvider = () => home;
       sidebar.createProviderBackend = (_provider: string, harness: "default" | "minimal") =>
         new DeepSeekBackend({ storageRoot: home, harness, nodePath: process.execPath });
@@ -778,6 +783,12 @@ describe("Text forks through the host and an ACP subprocess", () => {
     ]);
     expect(history().filter(row => ["session/fork", "session/load", "session/truncate"].includes(row.method))).toEqual([]);
     expect(history().filter(row => row.method === "session/new")).toHaveLength(2);
+    expect(history().filter(row => row.method === "session/new").map(row => row.params.mcpServers.map((server: any) => server.name)))
+      .toEqual([["good", "afkpilot"], ["good", "afkpilot"]]);
+    for (const chat of [parent, child]) expect(chat.buffer.filter(frame => frame.type === "planNotice" && frame.text.includes("GitHub (didn't start)"))).toHaveLength(1);
+    const notice = expect.objectContaining({ type: "planNotice", text: expect.stringContaining("GitHub (didn't start)") });
+    expect(frames(sidebar.postLocal)).toContainEqual(notice);
+    expect(sidebar.sendRemoteClient.mock.calls.map(([, frame]) => frame)).toContainEqual(notice);
     if (action !== "first-edit") expect(sidebar.memento[metaKey][id].promptHandoff).toBeNull();
   });
 
@@ -818,6 +829,12 @@ describe("Text forks through the host and an ACP subprocess", () => {
     await reopened.startSession(id);
     expect(reopened.focused.userMessageCount).toBe(1);
     expect(reopened.focused.buffer).toContainEqual(expect.objectContaining({ type: "userMessageChunk", text: "Question after fork" }));
+    const restored = reopened.focused.buffer;
+    const omissions = restored.filter((frame: any) => frame.type === "planNotice" && frame.text.includes("GitHub (didn't start)"));
+    expect(omissions).toHaveLength(1);
+    expect(restored.indexOf(omissions[0])).toBeGreaterThan(restored.findIndex((frame: any) => frame.type === "userMessageChunk"));
+    expect(frames(reopened.postLocal)).toContainEqual(omissions[0]);
+    expect(reopened.sendRemoteClient.mock.calls.map(([, frame]) => frame)).toContainEqual(omissions[0]);
     expect(JSON.stringify(reopened.focused.buffer)).not.toContain("Earlier private prompt");
     expect(JSON.stringify(reopened.focused.buffer)).not.toContain(AGY_HANDOFF_MARKER);
     expect(reopened.memento[metaKey][id].promptHandoff).toBeNull();
@@ -829,6 +846,7 @@ describe("Text forks through the host and an ACP subprocess", () => {
     expect(nextHandoff).not.toContain("Earlier private prompt");
     expect(nextHandoff.match(/\[AFK Pilot: earlier conversation\]/g)).toHaveLength(1);
     expect(history().filter(row => row.method === "session/resume" && row.params.sessionId === id)).toHaveLength(1);
+    expect(history().filter(row => row.method === "session/resume" && row.params.sessionId === id)[0].params.mcpServers.map((server: any) => server.name)).toEqual(["good", "afkpilot"]);
     expect(history().some(row => ["session/fork", "session/load", "session/truncate"].includes(row.method))).toBe(false);
   });
 

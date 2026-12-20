@@ -80,7 +80,9 @@ import {
   type AcpTimeoutInput,
   type AcpTimeouts,
 } from "./acp-timeout";
-import type { AcpMcpStdioServer } from "./mcp-connectors";
+import type { AcpMcpServer } from "./mcp-connectors";
+import { DEEPSEEK_IMAGE_REFUSAL } from "./deepseek-backend";
+import { AGENT_MCP_SERVER_NAME } from "./agent-tools";
 import {
   FEEDBACK_RPC_METHOD,
   buildClientFeedbackParams,
@@ -146,7 +148,7 @@ export interface AcpClientOptions {
    * Omitted / empty is the historical `[]` — the field is still sent because
    * grok rejects session/new without it.
    */
-  mcpServers?: AcpMcpStdioServer[] | ((onDispose: (dispose: () => void) => void) => AcpMcpStdioServer[] | Promise<AcpMcpStdioServer[]>);
+  mcpServers?: AcpMcpServer[] | ((onDispose: (dispose: () => void) => void) => AcpMcpServer[] | Promise<AcpMcpServer[]>);
   clientMcpServers?: AcpClientOptions["mcpServers"];
 }
 
@@ -402,6 +404,14 @@ export class AcpClient extends EventEmitter {
   private humanWaitActive = false;
   private steering: BackendSteeringCapabilities;
   private forkAdvertised = false;
+  private deepseekImageModels = new Set<string>();
+  private deepseekConnectorDiagnosticsPrivate = false;
+  private deepseekConnectorStartAttempt = false;
+  connectorNotice?: string;
+  deepseekAgentMessaging = false;
+  get acceptsImageAttachments(): boolean {
+    return this.provider !== "deepseek" || (!!this.currentModelId && this.deepseekImageModels.has(this.currentModelId));
+  }
   private creatingEmptyFork = false;
   private privateAgyFork = false;
   private privateContinuation = false;
@@ -638,7 +648,7 @@ export class AcpClient extends EventEmitter {
     });
 
     this.proc.stderr.on("data", (d) => {
-      if (this.privateAgyFork) return;
+      if (this.privateAgyFork || this.deepseekConnectorDiagnosticsPrivate) return;
       const raw = d.toString();
       const text = this.opts.redactInbound?.(raw) ?? raw;
       this.opts.log(`[stderr] ${text}`);
@@ -685,12 +695,16 @@ export class AcpClient extends EventEmitter {
     }, undefined, this.opts.initializeTimeoutMs);
     this.steering = this.backend.steeringCapabilities(init, this.opts);
     this.forkAdvertised = advertisedFork(init);
+    const imageModels = init?._meta?.["afkpilot/imageModels"];
+    if (this.provider === "deepseek" && init?.agentCapabilities?.promptCapabilities?.image === true && Array.isArray(imageModels)) {
+      this.deepseekImageModels = new Set(imageModels.filter((id: unknown) => typeof id === "string"));
+    }
     this.emit("initialized", init);
     const auth = this.opts.startupAuth;
     if (auth) await this.authenticate(auth.methodId, this.timeouts.requestTimeoutMs);
   }
 
-  private async mcpServersForSession(value = this.opts.mcpServers): Promise<AcpMcpStdioServer[]> {
+  private async mcpServersForSession(value = this.opts.mcpServers): Promise<AcpMcpServer[]> {
     if (typeof value === "function") return await value((dispose) => {
       if (this.mcpFilesDisposed) dispose();
       else this.mcpFileDisposers.add(dispose);
@@ -699,13 +713,43 @@ export class AcpClient extends EventEmitter {
   }
 
   private async requestSessionWithMcp(method: "session/new" | "session/load" | "session/resume", params: Record<string, unknown>) {
-    let connectors: AcpMcpStdioServer[] = [];
+    let connectors: AcpMcpServer[] = [];
+    this.connectorNotice = undefined;
+    this.deepseekAgentMessaging = false;
+    let preparationFailed = false;
     try {
       if (this.opts.clientMcpServers) connectors = await this.mcpServersForSession(this.opts.clientMcpServers);
     } catch {
+      preparationFailed = true;
       this.opts.log("[mcp] Could not prepare connectors. Starting the conversation without them.");
     }
     const sessionServers = await this.mcpServersForSession();
+    if (this.provider === "deepseek") {
+      const { connectorLabel, prepareDeepSeekConnectors } = await import("./deepseek-connectors");
+      const all = [...connectors, ...sessionServers];
+      this.deepseekConnectorDiagnosticsPrivate ||= all.length > 0;
+      const { servers, leftOut } = await prepareDeepSeekConnectors(all, this.opts.cwd, this.opts.env ?? process.env, this.opts.signal);
+      if (preparationFailed) leftOut.push("Some connectors (couldn't prepare them)");
+      let raw: any;
+      let retried = false;
+      try {
+        this.deepseekConnectorStartAttempt = servers.length > 0;
+        raw = await this.request(method, { ...params, mcpServers: servers });
+      } catch (error) {
+        // The pinned bridge rolls back failed startup on both new and resume.
+        // Only retry an answered RPC, never an ambiguous timeout/disconnect.
+        if (!servers.length || this.opts.signal?.aborted || typeof (error as any)?.code !== "number") throw error;
+        leftOut.push(...servers.map(server => `${connectorLabel(server)} (couldn't open with connectors)`));
+        this.deepseekConnectorStartAttempt = false;
+        retried = true;
+        raw = await this.request(method, { ...params, mcpServers: [] });
+      } finally {
+        this.deepseekConnectorStartAttempt = false;
+      }
+      if (leftOut.length) this.connectorNotice = `${retried ? "Opened without connectors. " : ""}Left out: ${leftOut.join(", ")}. Check your connectors in Settings.`;
+      this.deepseekAgentMessaging = !retried && servers.some(server => server.name === AGENT_MCP_SERVER_NAME);
+      return raw;
+    }
     try {
       return await this.request(method, { ...params, mcpServers: [...connectors, ...sessionServers] });
     } catch (error) {
@@ -1105,8 +1149,8 @@ export class AcpClient extends EventEmitter {
       typeof textOrBlocks === "string"
         ? [{ type: "text", text: textOrBlocks }]
         : textOrBlocks;
-    if (this.provider === "deepseek" && prompt.some(block => block.type === "image"))
-      throw new Error("DeepSeek does not accept image attachments on this ACP route.");
+    if (!this.acceptsImageAttachments && prompt.some(block => block.type === "image"))
+      throw new Error(DEEPSEEK_IMAGE_REFUSAL);
     if (this.backend.rewritePrompt) {
       if (!this.backend.backgroundCommands) await this.refreshCommands();
       // Copy at the transport boundary: callers retain the authored message for
@@ -1926,7 +1970,7 @@ export class AcpClient extends EventEmitter {
     const ev = parseAcpLine(this.opts.redactInbound?.(line) ?? line);
     if (!ev) return;
     if (ev.kind === "non-json") {
-      if (!this.privateAgyFork && !this.privateContinuation) this.opts.log(`[non-json] ${ev.line.slice(0, 200)}`);
+      if (!this.privateAgyFork && !this.privateContinuation && !this.deepseekConnectorDiagnosticsPrivate) this.opts.log(`[non-json] ${ev.line.slice(0, 200)}`);
       return;
     }
     if (ev.kind === "response") {
@@ -1943,7 +1987,10 @@ export class AcpClient extends EventEmitter {
         this.touchPendingPromptTimers();
         if (ev.error) {
           let error = ev.error;
-          const credential = this.provider !== "grok" && this.backend.isCredentialError(error);
+          const credential = !this.deepseekConnectorStartAttempt && this.provider !== "grok" && this.backend.isCredentialError(error);
+          if (this.deepseekConnectorDiagnosticsPrivate && (p.method === "session/new" || p.method === "session/resume")) {
+            error = { code: ev.error.code, message: credential ? "DeepSeek authentication failed." : "DeepSeek could not open this conversation." };
+          }
           if (this.privateAgyFork) {
             error = credential ? { code: -32000, message: "Antigravity authentication required." }
               : { code: ev.error.code, message: p.method === "session/load"

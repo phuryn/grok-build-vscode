@@ -3,6 +3,7 @@
 // send hold), the send payload (host-owned chips — no chips echo), and the
 // session-restore rebuild of [Image #N] tags into chips via parseImageTags.
 import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { bootWebview, dispatch, click } from "./webview-harness";
 import { MAX_PASTED_TEXT_BYTES } from "../src/chips";
 import { buildPastedTextContext } from "../src/prompt-builder";
@@ -29,6 +30,46 @@ function pngFile(window: any): any {
 }
 
 describe("composer paste handler", () => {
+  it.each([{ vscode: true }, { remote: true }])("uses the host's current DeepSeek image capability and retains a draft on model change (%j)", async surface => {
+    const { window, doc, posted } = bootWebview(surface);
+    const input = doc.getElementById("input") as HTMLTextAreaElement;
+    const image = () => pasteEvent(window, [{ kind: "file", type: "image/png", file: pngFile(window) }]);
+    dispatch(window, { type: "providerState", providers: [{ id: "deepseek", connected: true }] });
+    const session = { type: "session", sessionId: "deepseek-chat", provider: "deepseek", currentModelId: "vision", models: [] };
+    dispatch(window, session); // An older host may name the model, with no capability.
+    input.dispatchEvent(image());
+    expect(posted.filter(m => m.type === "pasteImage")).toHaveLength(0);
+    if (surface.remote) {
+      const style = doc.createElement("style");
+      style.textContent = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
+      doc.head.appendChild(style);
+      click(window, doc.getElementById("add-btn")!);
+      const photo = doc.querySelector('[data-upload-row="photo"]') as HTMLElement;
+      expect(photo.hidden).toBe(true);
+      expect(window.getComputedStyle(photo).display).toBe("none");
+      click(window, doc.getElementById("add-btn")!);
+    }
+    dispatch(window, { ...session, imageAttachments: true });
+    input.dispatchEvent(image());
+    await vi.waitFor(() => expect(posted.filter(m => m.type === "pasteImage")).toHaveLength(1));
+    if (surface.remote) {
+      click(window, doc.getElementById("add-btn")!);
+      const photo = doc.querySelector('[data-upload-row="photo"]') as HTMLElement;
+      expect(photo.hidden).toBe(false);
+      expect(window.getComputedStyle(photo).display).toBe("flex");
+      click(window, doc.getElementById("add-btn")!);
+    }
+    dispatch(window, { type: "chips", chips: [{ id: "image:one", path: "/a.png", relPath: "a.png", imageIndex: 1, mimeType: "image/png" }] });
+    dispatch(window, { type: "modelChanged", modelId: "text" });
+    expect(doc.getElementById("deepseek-image-compatibility")?.textContent).toContain("cannot read images");
+    click(window, doc.getElementById("send-btn")!);
+    expect(posted.filter(m => m.type === "send")).toHaveLength(0);
+    expect(doc.querySelector(".attachment-remove")).not.toBeNull();
+    dispatch(window, { type: "modelChanged", modelId: "vision", imageAttachments: true });
+    expect(doc.getElementById("deepseek-image-compatibility")).toBeNull();
+    expect(doc.querySelector(".attachment-remove")).not.toBeNull();
+    window.close();
+  });
   it.each([{}, { vscode:true }, { remote:true }])("stops with a draft without sending, clearing or losing it (%j)", surface => {
     const { doc, window, posted } = bootWebview(surface);
     const input = doc.getElementById("input") as HTMLTextAreaElement;

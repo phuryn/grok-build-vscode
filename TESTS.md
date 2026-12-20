@@ -313,6 +313,25 @@ The installer suite simulates a Windows file lock at the publish rename. It veri
 
 DeepSeek runs only against a fake dsh subprocess in the unit suites; no suite spends a key. `test/deepseek-acp-integration.test.ts` drives the shipped client through the official ACP contract: catalog labels and release tags, `session/list` plus `session/resume` with no replay, Stop and a following prompt, one-shot permissions, a rejected key scoped to DeepSeek, skills refreshed through `commandsUpdate`, and `/goal` and skill rewrites at the transport boundary while the typed bubble and title keep what the person wrote. `test/deepseek-commands.test.ts` covers the filesystem skill catalog: ranked roots, duplicate ranks, folded YAML, the nearest git root and symlinked bundles. `test/deepseek-host.test.ts` covers the catalog warm-up on Connect and its single read per panel load, history that hides unprompted harness sessions, the advertisement on desks and cloud machines, consent before any probe or key read, the environment key first, no key published to a remote, the harness lock after a turn, and the untouched-conversation replacement with its draft. `test/deepseek-managed-installer.test.ts` pins the locked dependency tree, the checksum-verified Node download, `npm ci` before publishing, and the configured root winning without PATH. `test/deepseek-provider.dom.test.ts` gates the renderer on advertisement, the harness row, install progress, the effort order, and Minimal's full-access notice. `test/deepseek-tools.dom.test.ts` covers dsh's generic tool rows: named labels, search queries, full `pwsh` commands in approvals, the subagent card and its launch receipt. Live behaviour was checked by hand against a dev key; see [research/deepseek-acp.md](research/deepseek-acp.md).
 
+`test/deepseek-connectors.test.ts` opens synthetic stdio and local HTTP
+servers, checks initial discovery, absolute commands and termination. The ACP
+integration suite checks omissions, safe notices and the connector-free retry,
+including an apparent authentication error from a connector. The real sidebar
+fork journeys in `test/agy-host.test.ts` verify new, resumed, branch and
+continuation sessions receive the checked list and cold notices follow replay.
+Both compositions are covered. `test/image-attach.dom.test.ts` checks the
+composer and linked photo-row gate, including an older host and a retained
+image after a model switch. `test/image-delivery.test.ts` drives the real host
+and ACP prompt admission on both surfaces. The fake ACP integration test
+checks the original default and advertised vision-model prompt shape. An
+out-of-gate keyless pinned-dsh probe uses the real Messages serializer with a
+loopback stand-in to check image bytes and a connector tool round trip. A keyed
+run remains necessary to confirm the service accepts the image.
+`scripts/stage-mcp-remote.cjs` stages and loads the connector-check SDK from
+the shipped runtime. `npm run check:vsix` checks its resolved modules, all
+staged files and the two image negotiation resources against the actual packed
+file list. The packaging policy test pins these paths for both hosts.
+
 DeepSeek text forks are exercised in `test/agy-host.test.ts` through the real
 sidebar, client and fake subprocess, including branch, later edit, first
 prompt edit and whole-chat continuation. The new chat keeps its harness and

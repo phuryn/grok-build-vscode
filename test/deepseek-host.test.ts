@@ -8,6 +8,7 @@ import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { AcpClient } from "../src/acp";
 import type { SessionMetaOverrides } from "../src/sessions";
 import { projectProviderKey } from "../src/provider-ui";
+import { DEEPSEEK_IMAGE_REFUSAL } from "../src/deepseek-backend";
 
 function host(enabled = true): any {
   const s = Object.create(GrokSidebar.prototype);
@@ -186,7 +187,7 @@ describe("DeepSeek desk boundary and credentials", () => {
     s.captureRemoteRequester = () => requester;
     await s.onMessage({ type: "send", text: "Keep my image question" }, origin, origin === "remote" ? "phone" : undefined);
     expect(s.restoreComposerFor).toHaveBeenCalledWith(session, origin === "remote" ? requester : undefined, "Keep my image question", undefined, false, undefined);
-    expect(s.emit).toHaveBeenCalledWith(session, { type: "agentError", text: expect.stringContaining("Remove the image") });
+    expect(s.emit).toHaveBeenCalledWith(session, { type: "agentError", text: DEEPSEEK_IMAGE_REFUSAL });
     expect(session.chips).toHaveLength(1);
     expect(session.client.prompt).not.toHaveBeenCalled();
   });

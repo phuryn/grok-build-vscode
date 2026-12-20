@@ -24,7 +24,7 @@ const messages = [
 
 describe("provider registration across surfaces", () => {
   it("enables client MCP for the verified session transports", () => {
-    expect(INTERNAL_PROVIDERS.filter(supportsClientMcpServers)).toEqual(["grok", "codex", "claude", "muse", "agy"]);
+    expect(INTERNAL_PROVIDERS.filter(supportsClientMcpServers)).toEqual([...INTERNAL_PROVIDERS]);
   });
 
   it("keeps host catalogs, advertisement, backend routing and renderer actions set-equal", () => {
@@ -63,9 +63,9 @@ describe("provider registration across surfaces", () => {
         expect(providerSupports(id, "compact")).toBe(supportsCompaction(id));
       }
       expect(providerSupports(id, "clientMcp", advertised.find((p: any) => p.id === id))).toBe(supportsClientMcpServers(id));
-      expect(providerSupports(id, "agentMessaging", { museAgentMessaging: true })).toBe(supportsAgentMessagingMcp(id));
-      if (id === "agy" || id === "muse") expect(providerSupports(id, "clientMcp")).toBe(false);
-      if (id === "muse") expect(providerSupports(id, "agentMessaging")).toBe(false);
+      expect(providerSupports(id, "agentMessaging", { museAgentMessaging: true, deepseekAgentMessaging: true })).toBe(supportsAgentMessagingMcp(id));
+      if (id === "agy" || id === "muse" || id === "deepseek") expect(providerSupports(id, "clientMcp")).toBe(false);
+      if (id === "muse" || id === "deepseek") expect(providerSupports(id, "agentMessaging")).toBe(false);
       expect(providerSupports(id, "deleteHistory")).toBe(supportsHistoryDeletion(id));
       expect(!!host.createProviderBackend(id)).toBe(usesAdapterHistory(id));
       expect(!!host.adapterHistory(id)).toBe(usesAdapterHistory(id));

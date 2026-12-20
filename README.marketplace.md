@@ -74,12 +74,12 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 | Subagent cards | ✓ | ✓ | ✓ | ✓ | ✓ | launch and turn settlement |
 | Workflow cards | ✓ | ✓ | — | ✓ | — | — |
 | Plan usage meter | ✓ | ✓ | ✓ Google sign-in | ✓ | ✓ | — |
-| Connectors | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | — ⁴ |
+| Connectors | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | checked at chat start ⁴ |
 | Image & video generation | ✓ | — | — | — | — | — |
 
 ¹ With a Muse Code CLI that offers it. ² The new chat gets the earlier turns as text, up to 64,000 characters, with shell commands and their results in the room the words leave.
 
-³ Muse Code 1.4.25 or later with session MCP support. ⁴ DeepSeek's ACP adapter requires an absolute server command and treats connector startup failures as chat startup failures.
+³ Muse Code 1.4.25 or later with session MCP support. ⁴ DeepSeek starts with the connectors that pass a short check. If DeepSeek reports a startup failure with them, it retries without connectors and tells you which were left out when the chat opens.
 
 #### What you get only here
 
@@ -176,8 +176,10 @@ How it works, and the choices behind it: [research/antigravity-acp.md](https://g
 - **Compaction at your token limit**, layered over dsh's own limits.
 - **Stop and send.** Queue a message while DeepSeek works, then choose **Stop and send** on that message to stop the running turn and send it next. The other queued messages keep their order. When a turn finishes normally, its launched subagent cards show finished, with any result reported through DeepSeek's reply.
 - **Forks as text.** Edit a prompt, branch from a reply or continue in a new chat on the same harness and model. The new chat receives the earlier turns with its first message.
+- **Connectors.** Both harnesses check your connectors when you start or reopen a chat, including a branch or continuation. The chat tells you which were left out and why.
+- **Image attachments.** Choose a model that reads images, such as V4.1 Flash, then attach or paste an image on your computer or a linked phone or browser. If you switch to a model that cannot read images, your attached image stays in the composer until you switch back or remove it. Earlier images reopen as placeholders.
 - **History.** Reopen a conversation after the editor or app restarts to see earlier prompts, replies and tool calls when DeepSeek's saved conversation is readable. If it is unavailable, the chat tells you.
-- **Not yet:** Mid-turn Steer, Plan, compacting on demand, image attachments, and individual subagent results.
+- **Not yet:** Mid-turn Steer, Plan, compacting on demand, and individual subagent results.
 
 How it works: [research/deepseek-acp.md](https://github.com/phuryn/grok-build-vscode/blob/main/research/deepseek-acp.md).
 

@@ -193,6 +193,10 @@ export interface AcpMcpStdioServer {
   env: { name: string; value: string }[];
 }
 
+export type AcpMcpServer = AcpMcpStdioServer | {
+  type: "http"; name: string; url: string; headers: { name: string; value: string }[];
+};
+
 export interface ConnectedConnectorRecord {
   endpoint: string;
   /** GitHub `X-MCP-Readonly`. Preference, not a credential. */
