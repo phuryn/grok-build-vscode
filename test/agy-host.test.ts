@@ -767,6 +767,8 @@ describe("Text forks through the host and an ACP subprocess", () => {
       expect(meta.promptHandoff).toContain("User: First prompt\nAssistant: done");
       expect(meta.promptHandoff.includes("Second prompt")).toBe(action === "continue");
       expect(meta.promptHandoff.endsWith(HANDOFF_FOOTER)).toBe(true);
+      const sessionFrames = origin === "remote" ? sidebar.sendRemoteClient.mock.calls.map(([, frame]) => frame) : frames(sidebar.postLocal);
+      expect(sessionFrames).toContainEqual(expect.objectContaining({ type: "sessionName", sessionId: id, hasHistory: true }));
       expect(sidebar.reportRequester).toHaveBeenLastCalledWith(origin === "remote" ? expect.objectContaining({ clientId: "phone" }) : undefined,
         "info", expect.stringContaining("DeepSeek can't branch a conversation, so it got"));
     }
@@ -790,6 +792,42 @@ describe("Text forks through the host and an ACP subprocess", () => {
     expect(frames(sidebar.postLocal)).toContainEqual(notice);
     expect(sidebar.sendRemoteClient.mock.calls.map(([, frame]) => frame)).toContainEqual(notice);
     if (action !== "first-edit") expect(sidebar.memento[metaKey][id].promptHandoff).toBeNull();
+  });
+
+  it("switches an unsent DeepSeek reply branch to Antigravity through ACP and sends its selected turns", async () => {
+    const sidebar = makeHost(undefined, "deepseek");
+    const parent: Session = sidebar.focused;
+    await sidebar.startSession(undefined, parent);
+    await sidebar.handleSend("First prompt", false, parent, "local");
+    await sidebar.handleSend("Later prompt", false, parent, "local");
+    const point = parent.buffer.find(frame => frame.type === "agentEnd" && frame.forkPoint);
+    await sidebar.forkFocusedSession(parent, undefined, { type: "forkAtReply", sessionId: parent.activeSessionId, messageId: point.forkPoint });
+    const branch: Session = sidebar.focused;
+    const before = sidebar.memento[metaKey][branch.activeSessionId!];
+    expect(branch.hasHistory).toBe(false);
+    expect(before.promptHandoff).toContain("User: First prompt\nAssistant: done");
+    expect(before.promptHandoff).not.toContain("Later prompt");
+    expect(before.continuationFile).toBeUndefined();
+
+    sidebar.providerConnectionState.agy = true;
+    sidebar.connectedProviders = sidebar.usableProviders = () => ["deepseek", "agy"];
+    sidebar.locateProvider = (provider: string) => provider === "agy" ? FAKE : home;
+    sidebar.focusSession = (target: Session) => { sidebar.focused = target; };
+    sidebar.sessionCwdsForRepo = () => [home];
+    sidebar.buildSessionsList = () => ({ entries: [] });
+    await sidebar.switchModel("", branch, undefined, "agy");
+    const target: Session = sidebar.focused;
+    expect(target).not.toBe(branch);
+    expect(target.provider).toBe("agy");
+    expect(target.client?.continuation).toBe(true);
+    const id = target.activeSessionId!;
+    expect(sidebar.memento[metaKey][id]).toMatchObject({ promptHandoff: before.promptHandoff });
+    expect(sidebar.memento[metaKey][id].continuationFile).toBeUndefined();
+    await sidebar.handleSend("Follow-up", false, target, "local");
+    expect(promptRequests(id).map(row => row.params.prompt)).toEqual([
+      [{ type: "text", text: before.promptHandoff }, { type: "text", text: "Follow-up" }],
+    ]);
+    expect(sidebar.memento[metaKey][id].promptHandoff).toBeNull();
   });
 
   it("DeepSeek reopens a hand-off chat through resume, hides the preamble and forks its visible turns", async () => {

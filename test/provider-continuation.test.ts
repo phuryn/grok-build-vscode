@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AcpClient } from "../src/acp";
+import { CodexBackend } from "../src/codex-backend";
 import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER, stripPromptHandoff } from "../src/agy-handoff";
 import { claudeProjectDirName } from "../src/automated-sessions";
 import {
@@ -265,6 +266,47 @@ describe("provider picker host continuation", () => {
     expect(await fs.readFile(file!, "utf8")).toContain("I found the broken redirect.");
   });
 
+  function unsentDeepSeekBranch() {
+    source.provider = "deepseek";
+    source.hasHistory = false;
+    source.buffer = [];
+    const prompt = `${AGY_HANDOFF_MARKER}\nUser: Fix the login\nAssistant: I found the broken redirect.\n${HANDOFF_FOOTER}`;
+    meta["source-id"] = { provider: "deepseek", providerCwd: source.cwd, customName: "(Fork) Fix login", promptHandoff: prompt };
+    return prompt;
+  }
+
+  it("sends an unsent DeepSeek branch's earlier turns to the newly picked agent exactly once", async () => {
+    const prompt = unsentDeepSeekBranch();
+    // Keep host continuation persistence and first-prompt admission real. Only
+    // provider startup and the ACP request boundary stand in for the CLI.
+    host.startSession = vi.fn(async (_id, target: Session, _intent, _clock, opts) => {
+      target.activeSessionId = "target-id";
+      const client = new AcpClient({ cwd: source.cwd, cliPath: process.execPath, log: () => {}, backend: new CodexBackend(), continuation: !!opts.continuation });
+      client.sessionId = "target-id";
+      (client as any).request = vi.fn(async () => ({ stopReason: "end_turn" }));
+      target.client = client;
+      await host.recordProviderContinuation(target, opts.continuation, opts.modelId);
+      return client;
+    });
+    host.focusSession = (target: Session) => { host.focused = target; };
+    await host.switchModel("gpt", source, undefined, "codex");
+    const target: Session = host.focused;
+    expect(target).not.toBe(source);
+    expect(target.provider).toBe("codex");
+    expect(meta["target-id"].promptHandoff).toBe(prompt);
+    expect(meta["target-id"].continuationFile).toBeUndefined();
+    expect(meta["target-id"].continuedFrom).toEqual({ id: "source-id", title: "(Fork) Fix login" });
+    expect(meta["source-id"].continuedIn?.id).toBe("target-id");
+    await host.promptWithHandoff(target, target.client, "Follow-up", undefined, "");
+    await host.promptWithHandoff(target, target.client, "Second send", undefined, "");
+    const requests = (target.client as any).request.mock.calls.filter(([method]: [string]) => method === "session/prompt");
+    expect(requests.map(([, params]: [string, any]) => params.prompt)).toEqual([
+      [{ type: "text", text: prompt }, { type: "text", text: "Follow-up" }],
+      [{ type: "text", text: "Second send" }],
+    ]);
+    expect(meta["target-id"].promptHandoff).toBeNull();
+  });
+
   it.each(["working", "replay", "permission"] as const)("refuses switching during %s", async busy => {
     if (busy === "working") source.status = "working";
     if (busy === "replay") source.replaying = true;
@@ -383,6 +425,21 @@ describe("provider picker host continuation", () => {
       expect(handed).toEqual([undefined, "Start with the tests"]);
       expect(meta["target-id"]).toBeUndefined();
       expect(host.editorDrafts.has("target-id")).toBe(false);
+    });
+
+    it.each(["refused", "failed"])("keeps an unsent DeepSeek branch and its editor draft when startup is %s", async failure => {
+      const prompt = unsentDeepSeekBranch();
+      const draft = { text: "Keep the revised request", chips: [] };
+      host.editorDrafts.set(source, draft);
+      host.startSession = vi.fn(async () => {
+        if (failure === "failed") throw new Error("Startup failed");
+        return undefined;
+      });
+      await host.switchModel("gpt", source, undefined, "codex");
+      expect(tab.session).toBe(source);
+      expect(host.editorDrafts.get(source)).toEqual(draft);
+      expect(meta["source-id"].promptHandoff).toBe(prompt);
+      expect(meta["source-id"].continuedIn).toBeUndefined();
     });
   });
 });

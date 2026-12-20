@@ -268,4 +268,21 @@ describe("remote account boundary", () => {
     await vi.waitFor(() => expect(sidebar.startSession).toHaveBeenCalledWith(undefined, session));
     expect(sidebar.setProviderConnected).not.toHaveBeenCalled();
   });
+
+  it("retries a clientless Codex continuation carrying pending text under its own id", async () => {
+    const sidebar = makeSidebar();
+    sidebar.remoteTargetableCwd = vi.fn(() => true);
+    sidebar.authorizedSessionCwds = vi.fn(() => ["/repo"]);
+    sidebar.isAuthorizedCwd = vi.fn(() => true);
+    sidebar.remoteClients.ready("phone");
+    const session = new Session();
+    session.provider = "codex";
+    session.cwd = "/repo";
+    session.activeSessionId = "pending-text";
+    sidebar.state.get.mockImplementation((key: string, fallback: unknown) => key === "grok.sessionMeta"
+      ? { "pending-text": { provider: "codex", promptHandoff: "Earlier turns" } } : fallback);
+    sidebar.remoteClients.setActive("phone", session);
+    sidebar.installTestHooks().fromRemote({ type: "retryProviderSession", provider: "codex" }, "phone");
+    await vi.waitFor(() => expect(sidebar.startSession).toHaveBeenCalledWith("pending-text", session));
+  });
 });

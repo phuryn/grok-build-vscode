@@ -338,7 +338,16 @@ prompt edit and whole-chat continuation. The new chat keeps its harness and
 model, receives the bounded handoff on its first send, and uses no
 `session/fork`, `session/load` or truncate request. The test reopens a handoff
 chat, reconciles its pending text and forks it again. The same suite exercises
-Antigravity's earlier behavior. `test/fork-capability.test.ts` keeps native
+switching an unsent branch to Antigravity through ACP and checks that the
+named branch advertises a conversation to the picker. `test/provider-continuation.test.ts`
+checks the earlier turns reach Codex exactly once and that refused or failed
+startup preserves an editor draft. `test/desktop-worktree.test.ts` checks New
+Worktree Session opens a fresh composer from an unsent branch, and
+`test/conversation-editor.test.ts` closes and reopens its parked draft by id.
+`test/provider-config-host.test.ts` and `test/provider-needs-login.test.ts`
+cover retaining the id on restart and retry before the handoff is sent.
+The Antigravity suite also exercises its original fork behavior.
+`test/fork-capability.test.ts` keeps native
 fork negotiation and stale-point checks on other agents.
 `test/fork-in-new-chat.dom.test.ts` drives desk and linked DeepSeek controls
 with and without the host's advertised capability.

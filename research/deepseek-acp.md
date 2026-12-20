@@ -167,6 +167,12 @@ lines and result text. The new chat is an ordinary `session/new` on its own
 client with the source model, harness and checkout. Its private first-message
 text lives in `SessionMetaOverride.promptHandoff`; dsh concatenates adjacent
 text blocks, so a blank line separates the handoff and authored prompt.
+`sessionHasConversation` also recognizes a pending handoff before any user
+turn has been sent. The host retains the chat and its drafts by session id,
+and New Worktree Session starts a separate chat. Picking another agent
+starts a continuation with the same pending text and the branch's checkout.
+The host binds the new chat after successful startup and then links it to
+the source branch in history.
 Cold replay strips the marked preamble and reconciles a committed handoff
 with pending metadata. Forking the reopened chat uses its displayed turns.
 Editing the first prompt opens a fresh chat with its draft. No fork, truncate

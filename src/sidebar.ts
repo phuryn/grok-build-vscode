@@ -1008,15 +1008,16 @@ function guessMediaMime(p: string): string {
 type DesktopWorktreeMessage = Extract<HostMsg, { type: "desktopWorktreeState" }>;
 type WorktreeWindowLaunch = { worktree: ManagedWorktree; request: ClaimedWorktreeWindowHandoff };
 type DesktopWorktreeAction = Extract<WebviewMsg, { type: "desktopWorktree" }>;
+type SessionContinuation = Omit<ProviderContinuation, "file"> & { file?: string };
 type NewChatSpawn = {
   provider: AcpProvider; modelId?: string; cwd: string; draft?: string;
-  continuation?: ProviderContinuation; worktree?: Session["worktree"];
+  continuation?: SessionContinuation; worktree?: Session["worktree"];
   deepseekHarness?: DeepSeekHarness; textFork?: { name: string; prompt: string };
 };
 type StartSessionOptions = {
   silent?: boolean; canReplace?: () => boolean; modelId?: string; deepseekHarness?: DeepSeekHarness;
   museMode?: MuseDefaultMode;
-  agyRemoteClientId?: string; remoteStart?: boolean; continuation?: ProviderContinuation;
+  agyRemoteClientId?: string; remoteStart?: boolean; continuation?: SessionContinuation;
   pinProvider?: boolean;
   textFork?: NewChatSpawn["textFork"];
 };
@@ -4591,7 +4592,7 @@ export class GrokSidebar {
         !this.saveDesktopPaneDraft(webview, promoted)) return false;
 
     const saved = this.context.workspaceState?.get<DesktopMainDraft>(DESKTOP_MAIN_DRAFT);
-    const confirmed = saved && saved.sessionId === (leaving.hasHistory ? leaving.activeSessionId : undefined)
+    const confirmed = saved && saved.sessionId === (this.sessionHasConversation(leaving) ? leaving.activeSessionId : undefined)
       && pathsEqual(saved.cwd, this.sessionCwd(leaving)) ? saved : undefined;
     const closingDraft = snapshot.text === null ? confirmed : this.desktopDraftFromSnapshot(leaving, snapshot);
     if (closingDraft) this.parkClosedDesktopDraft(leaving, closingDraft);
@@ -4760,7 +4761,7 @@ export class GrokSidebar {
 
   private writeDesktopMainDraft(session: Session, draft: EditorChatDraft | undefined): void {
     this.writeEditorWorkspaceState(DESKTOP_MAIN_DRAFT, draft && {
-      ...draft, cwd: this.sessionCwd(session), sessionId: session.hasHistory ? session.activeSessionId : undefined,
+      ...draft, cwd: this.sessionCwd(session), sessionId: this.sessionHasConversation(session) ? session.activeSessionId : undefined,
     });
   }
 
@@ -4773,7 +4774,7 @@ export class GrokSidebar {
       if (saved && !session.activeSessionId && (saved.sessionId || this.conversationToReopen())) return;
       this.desktopMainDraftPending = false;
       if (saved && pathsEqual(saved.cwd, this.sessionCwd(session))
-          && saved.sessionId === (session.hasHistory ? session.activeSessionId : undefined)) {
+          && saved.sessionId === (this.sessionHasConversation(session) ? session.activeSessionId : undefined)) {
         this.restoreComposerFor(session, undefined, saved.text, saved.chips, true);
       }
     }
@@ -5263,10 +5264,10 @@ export class GrokSidebar {
       placeHolder: session.hasHistory ? "Pick a model" : "Pick an agent and model",
     });
     if (!picked) return;
-    if (picked.provider !== session.provider && (session.hasHistory || this.pendingPromptHandoff(session) || session.client?.continuation)) {
+    if (picked.provider !== session.provider && (this.sessionHasConversation(session) || this.pendingPromptHandoff(session) || session.client?.continuation)) {
       const sessionId = session.activeSessionId;
       const label = this.l10n("Continue");
-      const detail = session.hasHistory
+      const detail = session.hasHistory || (this.sessionHasConversation(session) && !this.continuationMeta(sessionId)?.continuedFrom)
         ? this.l10n("{0} picks up this conversation in a new chat. This chat becomes read-only.").replace("{0}", providerDisplayName(picked.provider))
         : this.l10n("Your draft moves to a new chat.");
       const ok = await this.confirmHostExecute(this.l10n("Continue with {0}?").replace("{0}", picked.label), detail, label);
@@ -5292,7 +5293,7 @@ export class GrokSidebar {
     const client = session.client;
     const id = session.activeSessionId;
     const pendingFork = this.pendingPromptHandoff(session);
-    if (provider !== session.provider && (session.hasHistory || pendingFork || session.client?.continuation)) {
+    if (provider !== session.provider && (this.sessionHasConversation(session) || pendingFork || session.client?.continuation)) {
       await this.continueWithProvider(session, provider, modelId, requester);
       return;
     }
@@ -5325,7 +5326,7 @@ export class GrokSidebar {
     }
     if (modelId === client.currentModelId) return;
     if (!modelId) {
-      if (session.hasHistory || pendingFork || this.continuationMeta(id)?.continuationFile) return;
+      if (this.sessionHasConversation(session) || pendingFork) return;
       const discardId = session.activeSessionId;
       await this.rememberProjectProvider(this.sessionCwd(session), provider, undefined);
       if (provider === "grok") await this.rememberGrokConfig("defaultModel", "");
@@ -5357,7 +5358,7 @@ export class GrokSidebar {
         this.reportRequester(requester, "error", `Failed to set model: ${(e as Error).message}`);
         return;
       }
-      if (!session.hasHistory && !pendingFork) {
+      if (!this.sessionHasConversation(session) && !pendingFork) {
         // Empty session (no real conversation): a cross-agent switch restarts it
         // with a fresh grok id. There is nothing to summarize or preserve.
         // Drop it after the restart, carrying over any rename the user made.
@@ -5386,12 +5387,20 @@ export class GrokSidebar {
     return id ? this.state?.get<SessionMetaOverrides>(SESSION_META_KEY, {})?.[id] : undefined;
   }
 
+  private sessionHasConversation(session: Session): boolean {
+    if (session.hasHistory) return true;
+    const meta = this.continuationMeta(session.activeSessionId);
+    return !!(meta?.continuationFile || meta?.promptHandoff);
+  }
+
   /** Opens the new chat in the view that shows the one being left. False when that view moved on meanwhile. */
   private async spawnContinuation(
     session: Session, id: string, spawn: NewChatSpawn, tab: EditorChatTab | undefined, requester?: RemoteRequester,
   ): Promise<boolean> {
     if (session.activeSessionId !== id || session.deleted) return false;
-    if (requester) {
+    if (spawn.continuation && !spawn.continuation.file) {
+      if (await this.spawnTextContinuation(session, id, spawn, tab, requester)) return true;
+    } else if (requester) {
       const clientId = this.resolveRemoteRequester(requester);
       if (!clientId || this.remoteClients.active(clientId) !== session) return false;
       await this.newRemoteSession(clientId, true, undefined, spawn);
@@ -5415,6 +5424,60 @@ export class GrokSidebar {
       else this.postLocal({ type: "hostNotice", level: "warning", text });
     }
     return started;
+  }
+
+  /** A text fork has no transcript file to prove startup. Start it offscreen
+   *  so a refused start leaves the branch and its composer bound to the view. */
+  private async spawnTextContinuation(
+    source: Session, id: string, spawn: NewChatSpawn, tab: EditorChatTab | undefined, requester?: RemoteRequester,
+  ): Promise<boolean> {
+    const continuation = spawn.continuation!;
+    const remoteOwner = () => requester && this.resolveRemoteRequester(requester);
+    const current = () => {
+      if (source.activeSessionId !== id || source.deleted) return false;
+      const owner = remoteOwner();
+      return requester ? !!owner && this.remoteClients.active(owner) === source
+        : tab ? this.editorChatFor(source) === tab : this.focused === source;
+    };
+    if (!current()) return false;
+    const target = this.newLocalSession();
+    this.setSessionCwd(target, spawn.cwd, this.workspaceRoot());
+    target.provider = spawn.provider;
+    target.worktree = spawn.worktree;
+    const client = await this.startSession(undefined, target, "replace", undefined, {
+      modelId: spawn.modelId, continuation: { ...continuation, keepSource: true },
+      silent: true, pinProvider: true, canReplace: current, agyRemoteClientId: remoteOwner(),
+    });
+    if (!client || target.client !== client || !target.activeSessionId || !current()) {
+      if (target.client) await this.disposeSession(target);
+      return false;
+    }
+    // The branch itself is the real source of this continuation. Link it only
+    // after the new agent has started and durably recorded the same handoff.
+    await this.recordProviderContinuation(target, continuation, spawn.modelId);
+    if (!current()) {
+      // The new chat is in history, but the invoking view has moved on.
+      spawn.draft = undefined;
+      this.postSessionsList();
+      return true;
+    }
+    const owner = remoteOwner();
+    if (owner) {
+      this.parkRemoteSession(owner, target);
+      this.dropRemoteVoice(owner);
+      this.focusRemoteSession(owner, target);
+    } else if (tab) {
+      spawn.draft = this.editorDrafts?.get(source)?.text || undefined;
+      this.showEditorConversation(target, tab);
+      if (spawn.draft) this.restoreComposerFor(target, undefined, spawn.draft, undefined, true, tab);
+    } else {
+      this.parkFocused();
+      this.focusSession(target);
+    }
+    await this.persistWorktreeBinding(target);
+    this.postRepoCatalog();
+    this.postSessionsList();
+    return true;
   }
 
   private async continueWithProvider(session: Session, provider: AcpProvider, modelId: string, requester?: RemoteRequester): Promise<void> {
@@ -5448,7 +5511,7 @@ export class GrokSidebar {
       // Nothing sent yet in a continuation: move its handoff to the newly picked agent
       // rather than continuing an empty chat.
       const unsent = overrides[id];
-      if (!session.hasHistory && unsent?.promptHandoff && unsent.continuationFile && unsent.continuedFrom) {
+      if (!session.hasHistory && unsent?.promptHandoff && unsent.continuedFrom) {
         const continuation = { parent: unsent.continuedFrom, name: unsent.customName?.trim() || title,
           file: unsent.continuationFile, prompt: unsent.promptHandoff };
         const spawn = { provider, modelId, cwd, worktree: session.worktree, continuation, draft: typedNow() };
@@ -5477,13 +5540,16 @@ export class GrokSidebar {
         if (meta.customName && dir && cwds.some(allowed => pathsEqual(allowed, dir))) names.push(meta.customName.trim());
       }
       const name = continuationName(title, names);
-      file = await writeContinuationTranscript(storage, {
-        id, cwd, provider: session.provider, deepseekHarness: session.deepseekHarness, buffer: session.buffer,
-      });
-      const prompt = continuationPrompt(session.buffer, providerDisplayName(session.provider), file);
-      const typed = typedNow();
-      const spawn = { provider, modelId, cwd, worktree: session.worktree, continuation: { parent: { id, title }, name, file, prompt }, draft: typed };
+      let prompt = !session.hasHistory ? unsent?.promptHandoff : undefined;
+      if (!prompt) {
+        file = await writeContinuationTranscript(storage, {
+          id, cwd, provider: session.provider, deepseekHarness: session.deepseekHarness, buffer: session.buffer,
+        });
+        prompt = continuationPrompt(session.buffer, providerDisplayName(session.provider), file);
+      }
+      const spawn = { provider, modelId, cwd, worktree: session.worktree, continuation: { parent: { id, title }, name, file, prompt }, draft: typedNow() };
       if (!await this.spawnContinuation(session, id, spawn, tab, requester)) return;
+      const typed = spawn.draft;
       const parked = typed ? this.takeParkedEditorDraftForId(id) : undefined;
       // The text moved; the chat left keeps only its attachments. Text other than what moved stays with it.
       if (parked && parked.text !== typed) this.parkEditorDraftForId(id, parked, true);
@@ -7939,9 +8005,12 @@ Only continue if you trust this code.`,
   }
 
   private pendingPromptHandoff(session: Session, client = session.client): string | undefined {
-    // Text forks and continuations can carry one.
-    if (!usesTextFork(session.provider) && !client?.continuation) return undefined;
+    // Ordinary live sessions cannot carry a handoff. A provider continuation
+    // advertises that it can, even when it has no transcript file.
+    if (client && !usesTextFork(session.provider) && !client.continuation) return undefined;
     const meta = this.continuationMeta(session.activeSessionId);
+    // The host's promptHandoff is portable across providers. Antigravity's
+    // older fork field still applies only to its own sessions.
     return meta?.promptHandoff ?? (session.provider === "agy" ? meta?.agyForkHandoff ?? undefined : undefined);
   }
 
@@ -7974,7 +8043,7 @@ Only continue if you trust this code.`,
     return result;
   }
 
-  private async recordProviderContinuation(session: Session, continuation: ProviderContinuation, modelId: string | undefined): Promise<void> {
+  private async recordProviderContinuation(session: Session, continuation: SessionContinuation, modelId: string | undefined): Promise<void> {
     const id = session.activeSessionId;
     if (!id) throw new Error("The provider did not return a session id.");
     const { parent, name, file, prompt } = continuation;
@@ -8855,7 +8924,7 @@ Only continue if you trust this code.`,
       return;
     }
     await this.rememberWorktreeWhere(project, "worktree");
-    if (session.hasHistory || this.continuationMeta(session.activeSessionId)?.continuationFile) {
+    if (this.sessionHasConversation(session)) {
       const spawn = { cwd: project, provider: session.provider, modelId: session.client?.currentModelId };
       if (tab) {
         await this.newEditorSession(this.reusableEditor(tab), project, spawn);
@@ -11707,7 +11776,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const snapshot: EditorChatState = {
       cwd: this.sessionCwd(session),
       provider: session.provider,
-      sessionId: tab.targetId ?? (session.hasHistory ? session.activeSessionId ?? previous?.sessionId : undefined),
+      sessionId: tab.targetId ?? (this.sessionHasConversation(session) ? session.activeSessionId ?? previous?.sessionId : undefined),
       draft,
       ...(this.host.canSwitchWorkspaceFolder ? { title: tab.panel.title } : {}),
     };
@@ -11721,7 +11790,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.editorDrafts.delete(session);
     const id = session.activeSessionId ?? tab.targetId;
     if (!id) return;
-    this.parkEditorDraftForId(id, draft, !!tab.targetId || session.hasHistory);
+    this.parkEditorDraftForId(id, draft, !!tab.targetId || this.sessionHasConversation(session));
   }
 
   private parkEditorDraftForId(id: string, draft: EditorChatDraft, durable: boolean): void {
@@ -11730,7 +11799,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private parkClosedDesktopDraft(session: Session, draft: EditorChatDraft, targetId?: string): void {
-    const id = targetId ?? (session.hasHistory ? session.activeSessionId : undefined);
+    const id = targetId ?? (this.sessionHasConversation(session) ? session.activeSessionId : undefined);
     if (id) {
       this.parkEditorDraftForId(id, draft, true);
       return;
@@ -11742,7 +11811,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private restoreClosedDesktopDraft(session: Session, tab?: EditorChatTab): void {
-    if (!this.host?.canSwitchWorkspaceFolder || !session.activeSessionId || session.hasHistory) return;
+    if (!this.host?.canSwitchWorkspaceFolder || !session.activeSessionId || this.sessionHasConversation(session)) return;
     const drafts = this.context.workspaceState?.get<DesktopMainDraft[]>(DESKTOP_CLOSED_NEW_DRAFTS) ?? [];
     const index = drafts.findIndex(draft => pathsEqual(draft.cwd, this.sessionCwd(session)));
     if (index < 0) return;
@@ -11778,7 +11847,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private keepUnrecordedEditor(tab: EditorChatTab, id?: string): boolean {
     if (!id) return true;
     const { session } = tab;
-    if (tab.targetId || session.hasHistory || session.userMessageCount) return false;
+    if (tab.targetId || this.sessionHasConversation(session) || session.userMessageCount) return false;
     // Some providers mint an id before they write any history. A draft parked
     // against that id would have no conversation to reopen.
     return !!this.editorDrafts?.has(session) || session.queuedSends.length > 0;
@@ -12997,7 +13066,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // clears the ids this needs.
     const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const shells = [...affectedSessions]
-      .filter((s) => !s.hasHistory && !s.worktree && s.chips.length === 0 && !s.priming
+      .filter((s) => !this.sessionHasConversation(s) && !s.worktree && s.chips.length === 0 && !s.priming
         && !s.strandedDraft && s.queuedSends.length === 0 && !!s.activeSessionId
         && !meta[s.activeSessionId]?.queuedDraft && !meta[s.activeSessionId]?.queuedDraftChips?.length)
       .map((s) => ({ id: s.activeSessionId, cwd: this.sessionCwd(s), provider: s.provider }));
@@ -13173,7 +13242,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // session against an agent that just refused to authenticate.
       const nowUsable = this.usableProviders();
       const pendingFork = this.pendingPromptHandoff(session);
-      const strandedOnUnusable = !session.hasHistory && !pendingFork
+      const strandedOnUnusable = !this.sessionHasConversation(session) && !pendingFork
         && !nowUsable.includes(session.provider)
         && nowUsable.includes(provider);
       // Say it worked. An empty session looks exactly like a re-check that did
@@ -13205,7 +13274,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.startSession(undefined, session);
       } else if (session.provider === provider && !session.client) {
         // Retry a provider whose first real session exposed a credential error.
-        await this.startSession(session.hasHistory || pendingFork ? session.activeSessionId : undefined, session);
+        await this.startSession(this.sessionHasConversation(session) || pendingFork ? session.activeSessionId : undefined, session);
       } else {
         // Adding a second account must not restart or change a conversation
         // with history on screen. But an EMPTY one has nothing to protect,
@@ -14487,7 +14556,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // into it. Treating that as empty handed a Grok rail click to Codex, then
     // blamed Codex for the spawn that followed.
     const missingConnectedAgy = target.provider === "agy" && this.hasProviderConsent("agy") && !this.installedAgyCli();
-    if (!resumeId && !opts.pinProvider && !opts.deepseekHarness && !target.hasHistory && !missingConnectedAgy && !this.usableProviders().includes(target.provider)) {
+    if (!resumeId && !opts.pinProvider && !opts.deepseekHarness && !this.sessionHasConversation(target) && !missingConnectedAgy && !this.usableProviders().includes(target.provider)) {
       const fallback = this.defaultProviderForProject(this.sessionCwd(target));
       if (fallback !== target.provider && this.usableProviders().includes(fallback)) {
         this.host.appendLine(
@@ -14853,6 +14922,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       : session.provider === "grok" ? this.buildEnv(cwd) : { ...process.env, ...(deepseekCredential?.key ? { DEEPSEEK_API_KEY: deepseekCredential.key } : {}) };
     const savedContinuation = this.continuationMeta(resumeId);
     const handoffFile = opts.continuation?.file ?? savedContinuation?.continuationFile;
+    const providerContinuation = !!(opts.continuation || savedContinuation?.continuedFrom || savedContinuation?.promptHandoff || handoffFile);
     const unsentContinuation = savedContinuation?.promptHandoff && savedContinuation.sentAt === undefined;
     const defaultModel = opts.modelId ?? (unsentContinuation ? savedContinuation.continuationModel : undefined)
       ?? this.providerDefaultForProject(cwd, session.provider) ?? "";
@@ -14919,7 +14989,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       },
       ...(agyMethod ? { initializeTimeoutMs: 4_000 } : {}),
       ...(agyMethod && resumeId ? { agyFork: this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.agyForkHandoff !== undefined } : {}),
-      ...(handoffFile ? { continuation: true, ...(session.provider === "claude" ? { claudeHandoffDirectory: path.dirname(handoffFile) } : {}) } : {}),
+      ...(providerContinuation ? { continuation: true } : {}),
+      ...(handoffFile && session.provider === "claude" ? { claudeHandoffDirectory: path.dirname(handoffFile) } : {}),
       ...(agyKey ? { startupAuth: { methodId: AGY_KEY_METHOD } } : {}),
       ...(session.provider === "grok"
         ? { grokVersion: grokHandshakeVersion, grokVersionVerified }
@@ -15043,7 +15114,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (gen !== session.gen || !title.trim()) return;
       const sid = client.sessionId ?? session.activeSessionId;
       if (!sid) return;
-      if (handoffFile || title.includes(AGY_HANDOFF_MARKER)) return;
+      if (providerContinuation || title.includes(AGY_HANDOFF_MARKER)) return;
       if (session.provider === "agy" && this.continuationMeta(sid)?.agyForkHandoff !== undefined) return;
       session.agentTitle = capAutoName(title);
       void this.updateSessionMeta((current) => {
@@ -17206,7 +17277,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const provider = isInternalProvider(msg.provider)
           ? msg.provider
           : this.providerForRequestedModel(msg.modelId, session.provider);
-        const continuing = provider !== session.provider && (session.hasHistory || this.pendingPromptHandoff(session) || this.continuationMeta(session.activeSessionId)?.continuationFile);
+        const continuing = provider !== session.provider && (this.sessionHasConversation(session) || this.pendingPromptHandoff(session));
         if (!continuing && session.provider === "grok" && (session.priming || turnIsInFlight(session) || session.client?.contextWindowSelection?.changing)) break;
         // A stale picker close carries the other model's level. It cannot
         // replace a choice for the current model while switching is blocked.
@@ -18000,7 +18071,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           break;
         }
         if (session.provider === provider && !session.client) {
-          await this.startSession(session.hasHistory ? session.activeSessionId : undefined, session);
+          await this.startSession(this.sessionHasConversation(session) ? session.activeSessionId : undefined, session);
         }
         break;
       }
@@ -18252,7 +18323,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (!canReplace()) break;
         // The ordinary start path replaces the process and reloads its history.
         // Recheck after its async prerequisites, before it replaces the process.
-        await this.startSession(session.hasHistory ? session.activeSessionId : undefined, session, "replace", undefined, { canReplace });
+        await this.startSession(this.sessionHasConversation(session) ? session.activeSessionId : undefined, session, "replace", undefined, { canReplace });
         break;
       }
       case "listProjectDir": {
@@ -20276,7 +20347,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  waits for its first prompt, so it is not a new chat. */
   private sessionIsNewChat(session: Session): boolean {
     const id = session.activeSessionId;
-    if (!id || session.hasHistory || session.agentTitle || this.continuationMeta(id)?.continuationFile) return false;
+    if (!id || this.sessionHasConversation(session) || session.agentTitle) return false;
     const override = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
     return !override?.customName?.trim() && !override?.agyForkHandoff;
   }
@@ -20298,7 +20369,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       name,
       cwd,
       ...this.sessionContinuationLinks(id),
-      ...(session.hasHistory || this.continuationMeta(id)?.continuationFile ? { hasHistory: true } : {}),
+      ...(this.sessionHasConversation(session) ? { hasHistory: true } : {}),
       ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
       ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
       ...(owner && !pathsEqual(owner, cwd) ? { repoCwd: owner } : {}),
@@ -24424,8 +24495,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const selected = this.remoteClients.cwd(clientId);
     const binding = this.remoteWorktreeFileBinding(session, selected);
     const managed = !!binding.managedId;
-    const project = this.canCreateRemoteWorktree() && !managed && !session.worktree && !session.hasHistory
-      && !session.deepseekHandoffPending && !this.continuationMeta(sessionId)?.continuationFile && pathsEqual(this.sessionCwd(session), selected)
+    const project = this.canCreateRemoteWorktree() && !managed && !session.worktree && !this.sessionHasConversation(session)
+      && !session.deepseekHandoffPending && pathsEqual(this.sessionCwd(session), selected)
       ? this.desktopWorktreeProject(session) : undefined;
     const where = project
       ? this.state.get<Record<string, { where: "project" | "worktree" }>>("grok.worktreeWhere", {})[normalizeFsPath(project)]?.where
@@ -24471,7 +24542,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const eligibleProject = this.desktopWorktreeEligibleProject(session);
       const project = enabled ? eligibleProject : undefined;
       const continuation = this.continuationMeta(sessionId);
-      const canEnable = !!eligibleProject && !enabled && !session.worktree && !managedId && !session.hasHistory && !session.deepseekHandoffPending && !continuation?.continuationFile;
+      const canEnable = !!eligibleProject && !enabled && !session.worktree && !managedId && !this.sessionHasConversation(session) && !session.deepseekHandoffPending;
       if (!project && !canEnable && !managedId && !this.desktopWorktreeOptionsShown?.has(session)) continue;
       this.desktopWorktreeOptionsShown?.add(session);
       const where = project
@@ -24479,7 +24550,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         : undefined;
       this.emitLocalTransient(session, {
         type: "desktopWorktreeState", state: "options", sessionId, where: where === "worktree" ? where : "project",
-        canChoose: !!project && !session.worktree && !managedId && !session.hasHistory && !session.deepseekHandoffPending && !continuation?.continuationFile,
+        canChoose: !!project && !session.worktree && !managedId && !this.sessionHasConversation(session) && !session.deepseekHandoffPending,
         canContinue: !!project && !managedId && session.hasHistory && !continuation?.continuedIn
           && (session.provider !== "deepseek" || this.deepseekHasTranscript(session)),
         managed: !!managedId,
@@ -24537,7 +24608,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
     }
     if (msg.action === "where") {
-      if (session.hasHistory || session.worktree || session.deepseekHandoffPending || this.continuationMeta(id)?.continuationFile) return finish();
+      if (this.sessionHasConversation(session) || session.worktree || session.deepseekHandoffPending) return finish();
       await this.rememberWorktreeWhere(project, msg.where);
       this.postDesktopWorktreeOptions(session);
       return;
@@ -24558,7 +24629,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const continuing = msg.action === "continue";
     if (session.hasHistory !== continuing || this.continuationMeta(id)?.continuedIn
       || (continuing && session.provider === "deepseek" && !this.deepseekHasTranscript(session))
-      || (!continuing && (session.worktree || session.deepseekHandoffPending || this.continuationMeta(id)?.continuationFile))) return finish();
+      || (!continuing && (session.worktree || session.deepseekHandoffPending || this.sessionHasConversation(session)))) return finish();
     const preview = this.desktopWorktreePreviews.get(session);
     this.desktopWorktreePreviews.delete(session);
     if (continuing && !preview) return fail(this.l10n("Review the project changes before continuing."));
@@ -25243,8 +25314,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const root = this.workspaceRoot();
     if (!root) return;
     const session = this.focused;
-    const id = session.hasHistory && !session.deleted ? session.activeSessionId : undefined;
-    if (!id && !commitBlank && (session.hasHistory || !session.client)) return;
+    const hasConversation = this.sessionHasConversation(session);
+    const id = hasConversation && !session.deleted ? session.activeSessionId : undefined;
+    if (!id && !commitBlank && (hasConversation || !session.client)) return;
     const key = normalizeRepoPath(root);
     const remembered = this.state.get<Record<string, string>>(LAST_CONVERSATION_KEY, {});
     if (remembered[key] === id) return;
@@ -26360,7 +26432,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  ends up with two identical "New session" rows. */
   private sessionIsReusableEmpty(session: Session): boolean {
     return !!session.activeSessionId
-      && !session.hasHistory
+      && !this.sessionHasConversation(session)
       && !this.pendingPromptHandoff(session)
       && !this.desktopWorktreeCreates?.has(session)
       && !session.worktree
@@ -26658,7 +26730,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // never auto-delete it as an empty session, even before the first
     // message (that's what made creating/leaving a worktree replace the current
     // one). It's removed only via Remove worktree.
-    if (cur.hasHistory || busy || cur.chips.length > 0 || cur.worktree || this.continuationMeta(cur.activeSessionId)?.continuationFile) return;
+    if (this.sessionHasConversation(cur) || busy || cur.chips.length > 0 || cur.worktree) return;
     // Still starting: `hasHistory` is the flag that says "this conversation is
     // real, do not delete it", and on a RESUME it is set at the very end of
     // startSession — after the client has already reported the session id and
@@ -26688,15 +26760,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
     if (
-      current.hasHistory ||
+      this.sessionHasConversation(current) ||
       busy ||
       current.needsProvider ||
       !!current.strandedDraft ||
       current.priming ||
       current.queuedSends.length > 0 ||
       current.chips.length > 0 ||
-      current.worktree ||
-      this.continuationMeta(current.activeSessionId)?.continuationFile
+      current.worktree
     ) return;
     // Co-attached elsewhere (the VS Code view, or — defensively — another
     // tab): the session is still on screen there; only this tab lets go.
@@ -29828,7 +29899,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         name: this.sessionDisplayName(session),
         cwd: sessionCwd,
         ...this.sessionContinuationLinks(session.activeSessionId),
-        ...(session.hasHistory || this.continuationMeta(session.activeSessionId)?.continuationFile ? { hasHistory: true } : {}),
+        ...(this.sessionHasConversation(session) ? { hasHistory: true } : {}),
         ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
         ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
       });

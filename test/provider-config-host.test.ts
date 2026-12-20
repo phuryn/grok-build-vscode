@@ -331,6 +331,15 @@ describe("restart after a config edit", () => {
     expect(guard()).toBe(false);
   });
 
+  it("restarts an unsent DeepSeek branch under its own id", async () => {
+    const sidebar = host();
+    sidebar.focused.provider = "deepseek";
+    sidebar.state = { get: (key: string, fallback: unknown) => key === "grok.sessionMeta"
+      ? { "desk-session": { provider: "deepseek", promptHandoff: "Earlier turns" } } : fallback };
+    await sidebar.onMessage({ type: "restartProviderSession", provider: "deepseek", sessionId: "desk-session" }, "local");
+    expect(sidebar.startSession).toHaveBeenCalledWith("desk-session", sidebar.focused, "replace", undefined, { canReplace: expect.any(Function) });
+  });
+
   it("refuses an unbound remote, a different session/provider and a busy session", async () => {
     const sidebar = host();
     await sidebar.onMessage({ type: "restartProviderSession", provider: "grok", sessionId: "desk-session" }, "remote", "phone");

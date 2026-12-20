@@ -344,6 +344,43 @@ describe("desktop managed worktree routing", () => {
     expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
   });
 
+  it("opens a fresh worktree composer from an unsent DeepSeek branch", async () => {
+    const { sidebar, source, project, data, messages } = await desktop();
+    source.provider = "deepseek";
+    source.deepseekHandoffPending = true;
+    const branchMeta = { provider: "deepseek", providerCwd: project, customName: "(Fork) Source", promptHandoff: "Earlier turns" };
+    data.set("grok.sessionMeta", { source: branchMeta });
+    sidebar.host.revealChatView = vi.fn();
+    sidebar.postLocal = vi.fn();
+    sidebar.discardEmptySession = vi.fn();
+    sidebar.stopSplitSidebarVoice = vi.fn();
+    // Stand in for provider startup, keeping the command and Where/send gates real.
+    sidebar.newFocusedSession = vi.fn(async (_origin, _cwd, _created, spawn) => {
+      GrokSidebar.prototype["parkFocused"].call(sidebar);
+      const fresh = new Session();
+      fresh.activeSessionId = "fresh";
+      fresh.cwd = spawn.cwd;
+      fresh.provider = spawn.provider;
+      sidebar.focused = fresh;
+      sidebar.pool.add(fresh);
+      sidebar.postDesktopWorktreeOptions(fresh);
+    });
+    await sidebar.newWorktreeSession();
+    expect(sidebar.newFocusedSession).toHaveBeenCalledWith("local", undefined, undefined, { cwd: project, provider: "deepseek" });
+    expect(sidebar.focused).not.toBe(source);
+    expect(messages.at(-1)).toMatchObject({ sessionId: "fresh", canChoose: true, where: "worktree" });
+    expect(sidebar.pool.has(source)).toBe(true);
+    expect(data.get("grok.sessionMeta")).toEqual({ source: branchMeta });
+    expect(sidebar.discardEmptySession).not.toHaveBeenCalled();
+    expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "fresh", text: "New task" }, "local");
+    expect(sidebar.managedWorktrees.create).toHaveBeenCalledOnce();
+    expect(sidebar.handleSend).toHaveBeenCalledWith("New task", false,
+      expect.objectContaining({ cwd: sidebar.focused.cwd, activeSessionId: "isolated" }), "local",
+      undefined, undefined, undefined, [], expect.any(Function), false);
+    expect(sidebar.focused.cwd).not.toBe(project);
+  });
+
   it("keeps the Grok Apply RPC for older checkouts and guards it for managed ones", async () => {
     const { sidebar, source, project, cwd, worktree } = await desktop();
     const applyWorktree = vi.fn(async () => ({ status: "done", files: [] }));

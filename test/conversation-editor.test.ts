@@ -1049,6 +1049,29 @@ describe("desktop Projects routing", () => {
     ]);
   });
 
+  it("parks a closed unsent DeepSeek branch draft under its conversation id", async () => {
+    const { controller, panels, binding, first, second, main } = desktop();
+    const stored = editorWorkspaceState();
+    controller.context.workspaceState = stored;
+    first.provider = "deepseek";
+    first.hasHistory = false;
+    first.buffer = [];
+    controller.state.update("grok.sessionMeta", { one: { provider: "deepseek", customName: "(Fork) Source", promptHandoff: "Earlier turns" } });
+    await controller.openDesktopConversationBeside("one", "/repo");
+    const pane = panels[0];
+    pane.receive({ type: "ready" });
+    pane.receive({ type: "editorChatDraft", binding: binding(pane), text: "Draft for this branch" });
+    pane.dispose();
+    expect(stored.get("grok.editorChatDraft.one")).toEqual({ text: "Draft for this branch", chips: [] });
+    controller.focused = second;
+    second.hasHistory = false;
+    controller.restoreClosedDesktopDraft(second);
+    expect(main).not.toHaveBeenCalledWith(expect.objectContaining({ type: "restoreComposer", text: "Draft for this branch" }));
+    await controller.openDesktopConversationBeside("one", "/repo");
+    panels[1].receive({ type: "ready" });
+    expect(panels[1].webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "restoreComposer", text: "Draft for this branch" }));
+  });
+
   it("restores saved panes in creation order with independent drafts and the last-used target after quit", async () => {
     const profile = mkdtempSync(join(tmpdir(), "afk-split-restore-"));
     const file = join(profile, "workspaceState.json");
