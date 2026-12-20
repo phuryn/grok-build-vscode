@@ -15,6 +15,7 @@ function bootChat({ capable = true, bound = capable, projectNew = capable, watch
   const h = bootWebview({
     remote,
     beforeScripts(window) {
+      if (vi.isFakeTimers()) Object.assign(window, { setTimeout, clearTimeout });
       Object.assign(window, {
         grokDesktopShell: !remote,
         grokDesktopConversations: { open },
@@ -194,22 +195,211 @@ it("does not hold Send on a host whose draft reply can come before the chat open
   } finally { await h.window.happyDOM.close(); }
 });
 
-it("keeps the typed New draft after its watchdog and leaves a late reply with an empty draft", async () => {
-  const h = bootChat({ watchdogMs: 20 });
+it.each([false, true])("keeps text typed during a New taking over a minute (remote: %s)", async remote => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const h = bootChat({ remote });
+  try {
+    h.frame({ type: "providerState", providers: [{ id: "deepseek", connected: true }] });
+    h.identify("a", alpha.cwd, "deepseek", true);
+    if (remote) h.link(true);
+    h.typeDraft("Draft for A");
+    h.newHere();
+    const request = h.posted.find(msg => msg.type === "newSession")!;
+    expect(request.draftId).toBeTruthy();
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "sessionTarget", provider: "deepseek" });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    h.typeDraft();
+    vi.advanceTimersByTime(68_000);
+    h.expectWaiting();
+    h.identify("new", alpha.cwd, "deepseek");
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new" });
+    expect(h.input.value).toBe(prompt);
+    expect(h.button.disabled).toBe(false);
+    expect(h.requests()).toEqual([]);
+    h.identify("a", alpha.cwd, "deepseek", true);
+    expect(h.input.value).toBe("Draft for A");
+    h.identify("new", alpha.cwd, "deepseek");
+    expect(h.input.value).toBe(prompt);
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
+});
+
+it("keeps a phone New that is still starting past the long watchdog", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const h = bootChat({ remote: true });
+  try {
+    h.link(true);
+    h.newHere();
+    const request = h.posted.find(msg => msg.type === "newSession")!;
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    h.typeDraft();
+    vi.advanceTimersByTime(11 * 60_000);
+    h.expectWaiting();
+    // The host can return the binding before its name frame.
+    h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new" });
+    h.identify("new", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.input.value).toBe(prompt);
+    expect(h.button.disabled).toBe(false);
+    expect(h.requests()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
+});
+
+it("keeps a phone New in another project while waiting for the host to start it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const h = bootChat({ remote: true });
+  try {
+    h.link(true);
+    h.typeDraft("Draft for A");
+    h.newInBeta();
+    const request = h.posted.find(msg => msg.type === "selectRepo")!;
+    expect(request).toEqual({ type: "selectRepo", cwd: beta.cwd, newSession: true, draftId: expect.any(String) });
+    h.typeDraft();
+    vi.advanceTimersByTime(68_000);
+    h.expectWaiting();
+    h.repos(beta.cwd);
+    h.frame({ type: "clearMessages" });
+    h.identify("new-beta", beta.cwd);
+    h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new-beta" });
+    h.frame({ type: "setBusy", value: false });
+    expect(h.input.value).toBe(prompt);
+    expect(h.button.disabled).toBe(false);
+    expect(h.requests()).toEqual([]);
+    h.identify("a", alpha.cwd);
+    expect(h.input.value).toBe("Draft for A");
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
+});
+
+it.each([
+  { remote: false, cwd: beta.cwd }, { remote: true, cwd: beta.cwd },
+  { remote: false, cwd: alpha.cwd }, { remote: true, cwd: alpha.cwd },
+])("does not carry a long New's text into a different conversation ($remote, $cwd)", async ({ remote, cwd }) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const h = bootChat({ remote });
+  try {
+    if (remote) h.link(true);
+    h.typeDraft("Draft for A");
+    h.newHere();
+    const request = h.posted.find(msg => msg.type === "newSession")!;
+    h.typeDraft();
+    vi.advanceTimersByTime(68_000);
+    expect(h.input.value).toBe(prompt);
+    h.repos(cwd);
+    h.frame({ type: "clearMessages" });
+    if (cwd === beta.cwd) {
+      // Even an empty chat in a different project cannot be this New. The
+      // catalog may name the active conversation before its name arrives.
+      h.list("other", [{ ...conversation("other", cwd), numMessages: 0 }]);
+      expect(h.input.value).toBe("");
+    }
+    h.identify("other", cwd, "grok", cwd === alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.input.value).toBe("");
+    expect(h.requests()).toEqual([]);
+    h.identify("a", alpha.cwd);
+    expect(h.input.value).toBe("Draft for A");
+    h.identify("other", cwd, "grok", true);
+    expect(h.input.value).toBe("");
+    // Even if the requested New later binds, only that conversation gets
+    // the parked draft. The foreign conversation's draft remains separate.
+    h.typeDraft("Other conversation's draft");
+    h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new" });
+    expect(h.input.value).toBe("Other conversation's draft");
+    expect(h.button.disabled).toBe(true);
+    h.enter();
+    expect(h.requests()).toEqual([]);
+    h.identify("new", alpha.cwd);
+    expect(h.input.value).toBe(prompt);
+    expect(h.button.disabled).toBe(false);
+    h.identify("other", cwd, "grok", true);
+    expect(h.input.value).toBe("Other conversation's draft");
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
+});
+
+it("returns a parked New's draft to its original conversation if the host refuses it", async () => {
+  const h = bootChat({ remote: true });
+  try {
+    h.link(true);
+    h.typeDraft("Draft for A");
+    h.newHere();
+    const request = h.posted.find(msg => msg.type === "newSession")!;
+    h.typeDraft();
+    h.repos(beta.cwd);
+    h.identify("other", beta.cwd, "grok", true);
+    expect(h.input.value).toBe("");
+    h.typeDraft("Other conversation's draft");
+    h.frame({ type: "error", text: "Could not open a new chat." });
+    expect(h.input.value).toBe("Other conversation's draft");
+    h.identify("a", alpha.cwd);
+    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new" });
+    h.identify("new", alpha.cwd);
+    expect(h.input.value).toBe("");
+    h.identify("a", alpha.cwd);
+    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it.each([false, true])("keeps the legacy New watchdog fallback (draft replies: %s)", async capable => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const h = bootChat({ capable, bound: false });
+  try {
+    h.typeDraft("Draft for A");
+    click(h.window, h.doc.getElementById("new-btn")!);
+    const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
+    expect(draftId).toBeTruthy();
+    expect(h.input.value).toBe("");
+    h.typeDraft();
+    vi.advanceTimersByTime(60_001);
+    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    h.identify("late", alpha.cwd);
+    if (capable) h.frame({ type: "composerDraftSession", draftId, sessionId: "late" });
+    expect(h.input.value).toBe("");
+    h.identify("a", alpha.cwd);
+    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
+});
+
+it("keeps a bound-capable New's draft under its request when its watchdog expires", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const h = bootChat();
   try {
     h.typeDraft("Draft for A");
     h.newHere();
     const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
     h.typeDraft();
     h.expectWaiting();
-    await vi.waitFor(() => expect(h.button.disabled).toBe(false));
-    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    vi.advanceTimersByTime(10 * 60_000 + 1);
+    expect(h.button.disabled).toBe(false);
+    expect(h.input.value).toBe("Draft for A");
     h.identify("late", alpha.cwd);
     h.frame({ type: "composerDraftSession", draftId, sessionId: "late" });
-    expect(h.input.value).toBe("");
+    expect(h.input.value).toBe(prompt);
     h.identify("a", alpha.cwd);
-    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
-  } finally { await h.window.happyDOM.close(); }
+    expect(h.input.value).toBe("Draft for A");
+    h.identify("late", alpha.cwd);
+    expect(h.input.value).toBe(prompt);
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
 });
 
 it("unlocks the displayed composer at the watchdog and keeps the resume's draft with its conversation", async () => {
