@@ -27,7 +27,8 @@ full-access notice. The official harness owns all agent execution.
 The provider mark comes from dsh-web-frontend's MIT-licensed favicon; its notice
 is included in resources/deepseek/LICENSE.
 
-The pin is `@deepseek-ai/dsh@0.2.1-rc.5`. Default uses `--profile acp`.
+The pin is `@deepseek-ai/dsh@0.2.1-rc.5`. Default uses `--profile acp --patch <default-model.patch.yml>`,
+which starts new chats on `deepseek-official` / `deepseek-flash` (V4.1 Flash) on every platform.
 Minimal uses `--profile sdk-minimal --patch <minimal-acp.patch.yml>`; the
 overlay in `resources/deepseek/` disables SDK startup/JSON-RPC and inserts
 the official ACP startup and bridge. It retains the shipped minimal tool tree,

@@ -1,5 +1,24 @@
 # Changelog
 
+## 4.18.0 — 2026-12-21
+
+### Added
+
+- **DeepSeek: Stop and send.** Queue a message while DeepSeek works, then choose **Stop and send** on it to stop the running turn and send it next. The other queued messages keep their order.
+- **DeepSeek: edit, branch and fork.** Edit a prompt, branch from a reply or continue in a new chat on the same harness and model. The new chat receives the earlier turns with its first message.
+- **DeepSeek: earlier messages after a restart.** Reopen a conversation after the editor or app restarts to see earlier prompts, replies and tool calls when DeepSeek's saved conversation is readable. If it is unavailable, the chat tells you.
+- **DeepSeek: images.** Attach or paste an image on your computer or a linked phone or browser when the model reads images. If you switch to one that cannot, the image stays in the composer until you switch back or remove it.
+- **DeepSeek: connectors.** Your connectors now reach DeepSeek in both harnesses. It starts with the ones that pass a short check when you start or reopen a chat, including a branch or continuation, and tells you which were left out and why.
+
+### Changed
+
+- **New DeepSeek chats start on V4.1 Flash**, which reads images, unless you pick another model. Its name no longer carries a "1017" tag: DeepSeek now serves a newer release under the same model.
+
+### Fixed
+
+- **Text typed while a new chat opens stays there.** When a new conversation took over a minute to start, what you typed meanwhile could move to the previous chat, and the new one opened empty. It now waits while the agent is still starting the chat, for up to ten minutes.
+- **DeepSeek's launched subagent cards show finished** when the turn that launched them finishes normally.
+
 ## 4.17.47 — 2026-12-19
 
 ### Fixed
