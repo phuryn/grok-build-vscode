@@ -8,22 +8,23 @@ const conversation = (id: string, cwd: string) => ({
 });
 const prompt = "Keep this draft for the destination.";
 
-function bootChat({ capable = true, bound = capable, projectNew = capable, watchdogMs, remote = false }: {
+function bootChat({ capable = true, bound = capable, projectNew = capable, watchdogMs, remote = false, vscode = false, initialSession = true }: {
   capable?: boolean; bound?: boolean; projectNew?: boolean; watchdogMs?: number; remote?: boolean;
+  vscode?: boolean; initialSession?: boolean;
 } = {}) {
   const open = vi.fn();
   const h = bootWebview({
-    remote,
+    remote, vscode,
     beforeScripts(window) {
-      if (vi.isFakeTimers()) Object.assign(window, { setTimeout, clearTimeout });
+      if (vi.isFakeTimers()) Object.assign(window, { setTimeout, clearTimeout, Date });
       Object.assign(window, {
-        grokDesktopShell: !remote,
+        grokDesktopShell: !remote && !vscode,
         grokDesktopConversations: { open },
         __grokRailTransitionTimeoutMs: watchdogMs,
       });
       if (remote) Object.defineProperty(window, "innerWidth", { value: 390 });
-      else window.document.body.classList.add("desk");
-      window.document.body.insertAdjacentHTML("afterbegin", '<aside id="projects-rail"><div id="rail-scroll"></div></aside>');
+      else if (!vscode) window.document.body.classList.add("desk");
+      if (!vscode) window.document.body.insertAdjacentHTML("afterbegin", '<aside id="projects-rail"><div id="rail-scroll"></div></aside>');
     },
   });
   const frame = (msg: Posted) => dispatch(h.window, msg);
@@ -39,8 +40,10 @@ function bootChat({ capable = true, bound = capable, projectNew = capable, watch
     composerDraftSession: capable, composerDraftSessionBound: bound, newSessionInProject: projectNew, queueSendChips: true,
   } });
   repos(alpha.cwd);
-  identify("a", alpha.cwd);
-  list("a");
+  if (initialSession) {
+    identify("a", alpha.cwd);
+    list("a");
+  } else frame({ type: "sessions", activeId: null, entries: [], dots: {}, offset: 0 });
   frame({ type: "setBusy", value: false });
   const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
   const button = h.doc.querySelector<HTMLButtonElement>("#send-btn")!;
@@ -196,7 +199,7 @@ it("does not hold Send on a host whose draft reply can come before the chat open
 });
 
 it.each([false, true])("keeps text typed during a New taking over a minute (remote: %s)", async remote => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const h = bootChat({ remote });
   try {
     h.frame({ type: "providerState", providers: [{ id: "deepseek", connected: true }] });
@@ -228,33 +231,8 @@ it.each([false, true])("keeps text typed during a New taking over a minute (remo
   }
 });
 
-it("keeps a phone New that is still starting past the long watchdog", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const h = bootChat({ remote: true });
-  try {
-    h.link(true);
-    h.newHere();
-    const request = h.posted.find(msg => msg.type === "newSession")!;
-    h.frame({ type: "clearMessages" });
-    h.frame({ type: "setBusy", value: true, locked: true });
-    h.typeDraft();
-    vi.advanceTimersByTime(11 * 60_000);
-    h.expectWaiting();
-    // The host can return the binding before its name frame.
-    h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new" });
-    h.identify("new", alpha.cwd);
-    h.frame({ type: "setBusy", value: false });
-    expect(h.input.value).toBe(prompt);
-    expect(h.button.disabled).toBe(false);
-    expect(h.requests()).toEqual([]);
-  } finally {
-    vi.useRealTimers();
-    await h.window.happyDOM.close();
-  }
-});
-
-it("keeps a phone New in another project while waiting for the host to start it", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+it("keeps a phone New in its requested project during a locked startup", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const h = bootChat({ remote: true });
   try {
     h.link(true);
@@ -262,100 +240,86 @@ it("keeps a phone New in another project while waiting for the host to start it"
     h.newInBeta();
     const request = h.posted.find(msg => msg.type === "selectRepo")!;
     expect(request).toEqual({ type: "selectRepo", cwd: beta.cwd, newSession: true, draftId: expect.any(String) });
+    h.repos(beta.cwd);
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "setBusy", value: true, locked: true });
     h.typeDraft();
     vi.advanceTimersByTime(68_000);
     h.expectWaiting();
-    h.repos(beta.cwd);
-    h.frame({ type: "clearMessages" });
     h.identify("new-beta", beta.cwd);
+    h.frame({ type: "setBusy", value: false });
     h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new-beta" });
-    h.frame({ type: "setBusy", value: false });
     expect(h.input.value).toBe(prompt);
     expect(h.button.disabled).toBe(false);
-    expect(h.requests()).toEqual([]);
-    h.identify("a", alpha.cwd);
+    h.identify("a", alpha.cwd, "grok", true);
     expect(h.input.value).toBe("Draft for A");
+    h.identify("b", alpha.cwd, "grok", true);
+    expect(h.input.value).toBe("");
+    h.identify("new-beta", beta.cwd);
+    expect(h.input.value).toBe(prompt);
+    expect(h.requests()).toEqual([]);
   } finally {
     vi.useRealTimers();
     await h.window.happyDOM.close();
   }
 });
 
-it.each([
-  { remote: false, cwd: beta.cwd }, { remote: true, cwd: beta.cwd },
-  { remote: false, cwd: alpha.cwd }, { remote: true, cwd: alpha.cwd },
-])("does not carry a long New's text into a different conversation ($remote, $cwd)", async ({ remote, cwd }) => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const h = bootChat({ remote });
+it("releases Send when the New reply arrives with another chat open in VS Code", async () => {
+  const h = bootChat({ vscode: true });
   try {
-    if (remote) h.link(true);
-    h.typeDraft("Draft for A");
-    h.newHere();
-    const request = h.posted.find(msg => msg.type === "newSession")!;
-    h.typeDraft();
-    vi.advanceTimersByTime(68_000);
-    expect(h.input.value).toBe(prompt);
-    h.repos(cwd);
+    click(h.window, h.doc.getElementById("new-btn")!);
+    const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
+    expect(draftId).toBeTruthy();
     h.frame({ type: "clearMessages" });
-    if (cwd === beta.cwd) {
-      // Even an empty chat in a different project cannot be this New. The
-      // catalog may name the active conversation before its name arrives.
-      h.list("other", [{ ...conversation("other", cwd), numMessages: 0 }]);
-      expect(h.input.value).toBe("");
-    }
-    h.identify("other", cwd, "grok", cwd === alpha.cwd);
+    h.frame({ type: "setBusy", value: true, locked: true });
+    // VS Code's separate Projects view changes the focused conversation.
+    // There is no navigation gesture in the chat webview itself.
+    h.frame({ type: "clearMessages" });
+    h.identify("b", alpha.cwd, "grok", true);
+    h.list("b");
     h.frame({ type: "setBusy", value: false });
-    expect(h.input.value).toBe("");
-    expect(h.requests()).toEqual([]);
-    h.identify("a", alpha.cwd);
-    expect(h.input.value).toBe("Draft for A");
-    h.identify("other", cwd, "grok", true);
-    expect(h.input.value).toBe("");
-    // Even if the requested New later binds, only that conversation gets
-    // the parked draft. The foreign conversation's draft remains separate.
-    h.typeDraft("Other conversation's draft");
-    h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new" });
-    expect(h.input.value).toBe("Other conversation's draft");
-    expect(h.button.disabled).toBe(true);
-    h.enter();
-    expect(h.requests()).toEqual([]);
-    h.identify("new", alpha.cwd);
-    expect(h.input.value).toBe(prompt);
+    expect(h.button.title).toBe("Opening the conversation…");
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
     expect(h.button.disabled).toBe(false);
-    h.identify("other", cwd, "grok", true);
-    expect(h.input.value).toBe("Other conversation's draft");
-  } finally {
-    vi.useRealTimers();
-    await h.window.happyDOM.close();
-  }
-});
-
-it("returns a parked New's draft to its original conversation if the host refuses it", async () => {
-  const h = bootChat({ remote: true });
-  try {
-    h.link(true);
-    h.typeDraft("Draft for A");
-    h.newHere();
-    const request = h.posted.find(msg => msg.type === "newSession")!;
-    h.typeDraft();
-    h.repos(beta.cwd);
-    h.identify("other", beta.cwd, "grok", true);
-    expect(h.input.value).toBe("");
-    h.typeDraft("Other conversation's draft");
-    h.frame({ type: "error", text: "Could not open a new chat." });
-    expect(h.input.value).toBe("Other conversation's draft");
-    h.identify("a", alpha.cwd);
-    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
-    h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new" });
-    h.identify("new", alpha.cwd);
-    expect(h.input.value).toBe("");
-    h.identify("a", alpha.cwd);
-    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    expect(h.button.title).toBe("Send");
+    expect(h.requests()).toEqual([]);
   } finally { await h.window.happyDOM.close(); }
 });
 
+it("keeps the composer editable after an unlocked New is refused for onboarding", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const h = bootChat({ vscode: true, initialSession: false });
+  try {
+    h.frame({ type: "providerState", providers: [{ id: "grok", connected: false }] });
+    click(h.window, h.doc.getElementById("new-btn")!);
+    expect(h.posted).toContainEqual({ type: "newSession", draftId: expect.any(String) });
+    h.typeDraft();
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "onboarding", state: "connect-agent", provider: "grok" });
+    vi.advanceTimersByTime(59_999);
+    h.expectWaiting();
+    vi.advanceTimersByTime(1);
+    expect(h.input.value).toBe(prompt);
+    expect(h.button.disabled).toBe(false);
+    expect(h.button.title).toBe("Send");
+    // Connecting a provider starts the first chat without a New draft reply.
+    h.frame({ type: "providerState", providers: [{ id: "grok", connected: true }] });
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    h.identify("connected", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.input.value).toBe(prompt);
+    expect(h.button.disabled).toBe(false);
+    expect(h.requests()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
+});
+
 it.each([false, true])("keeps the legacy New watchdog fallback (draft replies: %s)", async capable => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const h = bootChat({ capable, bound: false });
   try {
     h.typeDraft("Draft for A");
@@ -363,39 +327,73 @@ it.each([false, true])("keeps the legacy New watchdog fallback (draft replies: %
     const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
     expect(draftId).toBeTruthy();
     expect(h.input.value).toBe("");
+    h.frame({ type: "setBusy", value: true, locked: true });
     h.typeDraft();
-    vi.advanceTimersByTime(60_001);
+    vi.advanceTimersByTime(59_999);
+    expect(h.input.value).toBe(prompt);
+    vi.advanceTimersByTime(1);
     expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    h.frame({ type: "setBusy", value: false });
     h.identify("late", alpha.cwd);
     if (capable) h.frame({ type: "composerDraftSession", draftId, sessionId: "late" });
     expect(h.input.value).toBe("");
     h.identify("a", alpha.cwd);
     expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    expect(h.requests()).toEqual([]);
   } finally {
     vi.useRealTimers();
     await h.window.happyDOM.close();
   }
 });
 
-it("keeps a bound-capable New's draft under its request when its watchdog expires", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+it("aborts a locked New at ten minutes even if the host never clears the lock", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const h = bootChat();
   try {
     h.typeDraft("Draft for A");
     h.newHere();
     const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
+    expect(draftId).toBeTruthy();
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "setBusy", value: true, locked: true });
     h.typeDraft();
+    vi.advanceTimersByTime(10 * 60_000 - 1);
     h.expectWaiting();
-    vi.advanceTimersByTime(10 * 60_000 + 1);
+    vi.advanceTimersByTime(1);
+    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    expect(h.button.title).toBe("Initializing…");
+    h.frame({ type: "setBusy", value: false });
     expect(h.button.disabled).toBe(false);
-    expect(h.input.value).toBe("Draft for A");
     h.identify("late", alpha.cwd);
     h.frame({ type: "composerDraftSession", draftId, sessionId: "late" });
-    expect(h.input.value).toBe(prompt);
+    expect(h.input.value).toBe("");
     h.identify("a", alpha.cwd);
-    expect(h.input.value).toBe("Draft for A");
-    h.identify("late", alpha.cwd);
+    expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
+    expect(h.requests()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
+});
+
+it("takes the ordinary abort path on the next New watchdog tick after the lock clears", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const h = bootChat();
+  try {
+    h.newHere();
+    expect(h.posted).toContainEqual({ type: "newSession", draftId: expect.any(String) });
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    h.typeDraft();
+    vi.advanceTimersByTime(68_000);
+    h.expectWaiting();
+    h.frame({ type: "setBusy", value: false });
+    vi.advanceTimersByTime(51_999);
+    h.expectWaiting();
+    vi.advanceTimersByTime(1);
+    expect(h.button.disabled).toBe(false);
     expect(h.input.value).toBe(prompt);
+    expect(h.requests()).toEqual([]);
   } finally {
     vi.useRealTimers();
     await h.window.happyDOM.close();

@@ -7216,14 +7216,19 @@
   // cold session/load over a slow link and short enough that a dropped request
   // is still visibly "nothing happened" rather than a stuck selection.
   const RAIL_TRANSITION_TIMEOUT_MS = 10000;
-  // A NEW conversation can need a cold CLI start (~30 s on a desk). Hosts
-  // without a bound draft reply get this fallback for their optimistic paint.
+  // A NEW conversation is a CLI start, not a load: ~7 s warm and ~30 s cold on a
+  // desk (measured 2026-10-16), and the host sends nothing in between. At 10 s
+  // the "New session" placeholder vanished mid-start, so there was no sign the
+  // conversation was being made until its real row appeared. Any error the host
+  // sends still ends the transition at once.
   const RAIL_NEW_TRANSITION_TIMEOUT_MS = 60000;
   /** Projects are folders you chose, so an empty list says how they get there. */
   const RAIL_NO_PROJECTS = l10n("Your projects appear here. Open a folder, create one, or add one from Recent.");
-  // A cold open can take over a minute, or wait behind another view's load.
-  // A resume acknowledged by sessionOpening and a New with a bound draft
-  // reply both have a host confirmation to wait for.
+  // Once the host has said it is opening the click (`sessionOpening`), the
+  // silence that timer guards against is ruled out: the host ends the open with
+  // the conversation or with `failed`. A cold load can take a minute (and a
+  // click can wait behind another view's load), so this only backs up a host
+  // that dies mid-open.
   const RAIL_TRANSITION_ACKED_TIMEOUT_MS = 10 * 60_000;
 
   let railEl = null;
@@ -8276,7 +8281,7 @@
       if (pendingWelcomeReveal === "loading") pendingWelcomeReveal = null;
       completeRailTransition(t.token);
     }
-    if (state.railTransition || pendingNewOpen?.expectsDraftReply || !state.railIdentityUnknown) return;
+    if (state.railTransition || !state.railIdentityUnknown) return;
     // The paint may have been abandoned by the watchdog, but the REQUEST is
     // still out there — resumes are serialised host-side, so a superseded one
     // can confirm long afterwards. On rapid A→B→C where C outlives the
@@ -8721,7 +8726,7 @@
     renderInputHighlight();
   }
 
-  function confirmComposerSession(sessionId, identity) {
+  function confirmComposerSession(sessionId) {
     if (sessionId !== state.contextSelectionSessionId) dismissQueueUndo();
     if (!sessionId) return; // A loading host can temporarily have no active id.
     if (editorChat) {
@@ -8734,21 +8739,6 @@
     // Identity echoes can arrive after another gesture. Only the correlated
     // New reply may bind its draft; ordinary frames cannot guess which New.
     if (pendingComposerDrafts.has(composerSessionId)) {
-      const t = pendingNewOpen;
-      const repoCwd = identity?.repoCwd || identity?.projectCwd || identity?.worktreeInfo?.projectPath || identity?.cwd;
-      // A host-driven switch to a different project or an established chat
-      // cannot be this New. Park the draft under its request id, so only its
-      // own reply can deliver it later.
-      if (t?.expectsDraftReply && t.draftId === composerSessionId && sessionId !== t.previousSessionId &&
-          !state.railExpectedIdentity?.waitingForLegacyNew &&
-          (identity?.hasHistory === true || (repoCwd && t.repoCwd && !sameCwd(repoCwd, t.repoCwd)))) {
-        composerLoadDraft = null;
-        switchComposerDraft(sessionId);
-        completeRailTransition(t.token);
-        releaseNewComposerHold();
-        syncFocusedRemoteHandoff();
-        return;
-      }
       // A host that predates that reply never sends it. There, the first
       // identity that can only be the conversation the New created binds it.
       if (!(state.hostCaps && state.hostCaps.composerDraftSession)
@@ -8762,21 +8752,16 @@
     switchComposerDraft(sessionId, true);
     composerLoadDraft = null;
     composerExpectedSessionId = null;
-    settlePendingNewOpen();
     syncFocusedRemoteHandoff();
-  }
-
-  function settlePendingNewOpen() {
-    if (!pendingNewOpen?.boundSessionId || composerSessionId !== pendingNewOpen.boundSessionId) return;
-    pendingNewOpen = null;
-    if (!state.railTransition && !newComposerHold) clearRailTransitionTimer();
-    updateSendButton();
   }
 
   function bindComposerDraft(draftId, sessionId) {
     if (!sessionId || !pendingComposerDrafts.delete(draftId)) return;
-    if (pendingNewOpen?.draftId === draftId) {
+    const settlesNew = pendingNewOpen && pendingNewOpen.draftId === draftId;
+    if (settlesNew) {
       pendingNewOpen.boundSessionId = sessionId;
+      pendingNewOpen = null;
+      if (!state.railTransition && !newComposerHold) clearRailTransitionTimer();
     }
     if (composerSessionId === draftId) {
       composerSessionId = sessionId;
@@ -8787,18 +8772,10 @@
         if (!input.value.includes(draft.text)) input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
         setComposerRestoredChips([...draft.chips, ...composerRestoredChips]);
         renderInputHighlight();
-      } else {
-        const saved = composerDrafts.get(sessionId);
-        composerDrafts.set(sessionId, saved ? {
-          text: saved.text === draft.text ? saved.text : [saved.text, draft.text].filter(Boolean).join("\n\n"),
-          chips: [...new Map([...saved.chips, ...draft.chips].map(chip => [chip.id, chip])).values()],
-        } : draft);
-      }
+      } else composerDrafts.set(sessionId, draft);
     }
     composerDrafts.delete(draftId);
-    // If a foreign identity parked this New, keep Send waiting until the
-    // confirmed destination is also the conversation in the composer.
-    settlePendingNewOpen();
+    if (settlesNew) updateSendButton();
     syncFocusedRemoteHandoff();
   }
 
@@ -8821,6 +8798,7 @@
     if (state.sessionSuperseded) clearSessionSuperseded();
     clearRailTransitionTimer();
     const token = ++railTransitionSeq;
+    const deadline = Date.now() + RAIL_TRANSITION_ACKED_TIMEOUT_MS;
     const previousRemembered = rememberedRemoteSession ||
       (state.railTransition || pendingNewOpen)?.previousRemembered;
     pendingNewOpen = null;
@@ -8881,15 +8859,14 @@
       renderSessionName();
       renderSessionHead();
     }
-    const defaultMs = pendingNewOpen?.expectsDraftReply ? RAIL_TRANSITION_ACKED_TIMEOUT_MS
+    const ms = Number(window.__grokRailTransitionTimeoutMs) > 0
+      ? Number(window.__grokRailTransitionTimeoutMs)
       : fields.kind === "new" ? RAIL_NEW_TRANSITION_TIMEOUT_MS : RAIL_TRANSITION_TIMEOUT_MS;
-    const ms = Number(window.__grokRailTransitionTimeoutMs) > 0 ? Number(window.__grokRailTransitionTimeoutMs) : defaultMs;
     function expire() {
       railTransitionTimer = null;
-      // Startup is still running on a host that confirms the New's binding.
-      // Its own completion/failure (or a lost link) ends the wait.
-      if (pendingNewOpen?.token === token && pendingNewOpen.expectsDraftReply && (state.busyLocked || !state.activeSessionId)) {
-        railTransitionTimer = setTimeout(expire, ms);
+      const remaining = deadline - Date.now();
+      if (pendingNewOpen?.token === token && pendingNewOpen.expectsDraftReply && state.busyLocked && remaining > 0) {
+        railTransitionTimer = setTimeout(expire, Math.min(ms, remaining));
         return;
       }
       if (state.railTransition?.token === token || pendingNewOpen?.token === token) abortRailTransition();
@@ -8944,18 +8921,12 @@
       state.repoSwitchPending = false;
       renderRepoChip();
     }
-    // On refusal (or a legacy watchdog) a New's draft has nowhere to bind,
-    // so it comes back with the composer. A capable host can still answer a
-    // timed-out New: keep its draft under the request id until that reply.
-    const keepOpenDraft = t.kind === "new" && (cancelled || !t.expectsDraftReply)
+    // A New's pending draft has nowhere to stay, so what was typed comes back
+    // with the composer. A resume's draft belongs to that real conversation and
+    // stays with it, earlier draft included.
+    const keepOpenDraft = t.kind === "new"
       && (composerSessionId === t.draftId || composerSessionId === t.boundSessionId);
     if (t.kind === "new" && !t.expectsDraftReply) pendingComposerDrafts.delete(t.draftId);
-    // A foreign identity may already have parked the pending draft. On an
-    // explicit refusal return it to the conversation we left, never to the
-    // foreign one the host is displaying now.
-    if (cancelled && t.kind === "new" && t.previousSessionId && composerDrafts.has(t.draftId)) {
-      bindComposerDraft(t.draftId, t.previousSessionId);
-    }
     composerExpectedSessionId = null;
     if (state.activeSessionId || keepOpenDraft) {
       switchComposerDraft(state.activeSessionId, false, true, keepOpenDraft);
@@ -26982,7 +26953,7 @@ ${fullText}`
         if (continuationCarry && msg.sessionId && msg.sessionId !== continuationCarry.from
             && !continuationCarry.continues.includes(msg.continuedFrom?.id)) endContinuationCarry();
         // Host-confirmed identity only. Optimistic rail clicks never write here.
-        confirmComposerSession(msg.sessionId, msg);
+        confirmComposerSession(msg.sessionId);
         state.activeSessionId = msg.sessionId;
         state.turnForkSessionId = msg.turnForkSupported === true ? msg.sessionId : null;
         document.body.classList.toggle("turn-fork-supported", turnForkAvailable());
@@ -28510,7 +28481,7 @@ ${fullText}`
           // Still an identity frame for the rail transition — activeId is this
           // tab's, even when the popover is about to re-request a filtered page.
           if (msg.activeId !== undefined) {
-            confirmComposerSession(msg.activeId || null, entries.find(entry => entry.id === msg.activeId));
+            confirmComposerSession(msg.activeId || null);
             state.activeSessionId = msg.activeId || null;
             noteRailTransitionSessions(msg, entries);
             noteHostIdentityKnown(msg.activeId || null);
@@ -28544,11 +28515,11 @@ ${fullText}`
           // noteHostIdentityKnown is deliberately NOT here — this handler's
           // noteRailTransitionSessions runs at the end (it needs the adopted
           // rows), and the latch has to be read after it. See below.
-          const activeEntry = entries.find(entry => entry.id === msg.activeId)
-            || state.sessions.find(entry => entry.id === msg.activeId);
-          confirmComposerSession(msg.activeId || null, activeEntry);
+          confirmComposerSession(msg.activeId || null);
           state.activeSessionId = msg.activeId || null;
           if (state.activeSessionId) {
+            const activeEntry = entries.find((entry) => entry.id === state.activeSessionId)
+              || state.sessions.find((entry) => entry.id === state.activeSessionId);
             // repoCwd must name the repo this SESSION lives in, not the one the
             // list happens to be showing. Those diverge whenever you browse
             // another repo's history (the chip literally says "Browsing X; live
