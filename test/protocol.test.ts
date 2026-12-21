@@ -117,6 +117,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
       imageReceipts: true,
       removeRestoredChip: true,
       nextTurnEffort: true,
+      pickerCommitAcknowledgment: true,
       // Project file browse for AFK Pilot. Absent on older hosts.
       browseProjectFiles: true,
       // Edit+save existing files — separate from browse so a host can offer

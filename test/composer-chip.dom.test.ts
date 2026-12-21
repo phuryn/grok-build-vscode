@@ -58,8 +58,9 @@ describe("composer chip", () => {
     h.window.close();
   });
 
-  it("keeps effort and model previews while applying mode immediately on a narrow opted-in surface", () => {
+  it("commits effort and model before applying mode on a narrow opted-in surface", () => {
     const h = boot("compact");
+    dispatch(h.window, { type: "initialState", effort: "high", capabilities: { pickerCommitAcknowledgment: true } });
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
     open(h, "input");
     open(h);
@@ -71,15 +72,19 @@ describe("composer chip", () => {
     pickerPage(h.window, h.doc, "main");
     click(h.window, h.doc.querySelector('.model-picker-row[aria-checked="false"]')!);
     pickerPage(h.window, h.doc, "mode");
+    const change = h.posted.find(m => m.type === "setModel")!;
+    expect(change).toEqual({ type: "setModel", modelId: "grok-fast", provider: "grok", effort: "medium", pickerCommitId: expect.any(String) });
+    expect(mode("yolo").disabled).toBe(true);
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"], provider: "grok", modelId: "grok-fast", pickerCommitId: change.pickerCommitId });
     click(h.window, mode("yolo"));
-    expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([{ type: "setMode", modeId: "yolo" }]);
+    expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([change, { type: "setMode", modeId: "yolo" }]);
     dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
     expect(mode("yolo").getAttribute("aria-checked")).toBe("true");
     click(h.window, mode("yolo"));
     open(h);
     expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([
+      change,
       { type: "setMode", modeId: "yolo" },
-      { type: "setModel", modelId: "grok-fast", provider: "grok", effort: "medium" },
     ]);
     h.window.close();
   });

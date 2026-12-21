@@ -259,6 +259,7 @@ describe("model picker provider marks and manage-providers", () => {
 
   it("preserves all four Muse modes when previewing another Muse model", async () => {
     const h = bootWebview();
+    dispatch(h.window, { type: "initialState", capabilities: { pickerCommitAcknowledgment: true } });
     dispatch(h.window, { type: "providerState", providers: [{ id: "muse", connected: true }] });
     openModelPicker(h, [
       { provider: "muse", modelId: "muse-spark-1.3", name: "muse-spark-1.3" },

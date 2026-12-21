@@ -5297,6 +5297,7 @@ textarea#input {
 .model-sheet .picker-page-back svg { width: 22px; height: 22px; }
 .model-sheet .picker-group { display: flex; flex-direction: column; gap: var(--picker-row-gap); border-radius: var(--picker-group-radius); overflow: hidden; margin: 0 0 var(--picker-group-gap); border: 0; padding: 0; }
 .model-sheet .picker-group:last-child { margin-bottom: 0; }
+.model-sheet .picker-group > * { flex-shrink: 0; }
 .model-sheet #gear-popover .toolbar-popover-item { box-sizing: border-box; min-height: var(--picker-row-height); width: 100%; margin: 0; padding: 8px 16px; border-radius: 0; gap: 12px; white-space: normal; }
 .model-sheet .model-picker-option, .model-sheet #gear-popover .toolbar-popover-item { background: var(--picker-row-background); }
 .model-sheet .model-picker-option { margin: 0; border-radius: 0; }

@@ -167,6 +167,7 @@ describe("chat panel pseudo-locale", () => {
     const { window, doc, posted } = h;
     dispatch(window, { type: "initialized", info: { provider: "grok", steeringSupported: true, init: {} } });
     session(h);
+    dispatch(window, { type: "setBusy", value: false });
     dispatch(window, { type: "voiceState", configured: true });
     const toolbar = element(doc, ".composer-card");
     const input = element(doc, "#input") as HTMLTextAreaElement;

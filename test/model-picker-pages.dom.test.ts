@@ -25,6 +25,7 @@ function setup(surface: "desk" | "sheet" | "pane" | "wide") {
 describe.each(["desk", "sheet", "pane", "wide"] as const)("picker pages on %s", surface => {
   it("before any pin shows each agent's first model, the current one and its agent's next models up to five, without descriptions; then the pinned models and the current one", () => {
     const h = setup(surface);
+    h.post("initialState", { effort: "high", capabilities: { pickerCommitAcknowledgment: true } });
     h.open();
     expect(h.node("#gear-popover").dataset.page).toBe("main");
     expect(!!h.node(".model-sheet[open]")).toBe(surface === "sheet");
@@ -48,12 +49,76 @@ describe.each(["desk", "sheet", "pane", "wide"] as const)("picker pages on %s", 
     h.go("main");
     expect(h.node('[data-picker-page="effort"] .picker-value').textContent).toBe("Low");
     h.go("mode");
+    const change = h.posted.find(m => m.type === "setModel")!;
+    expect(change).toEqual({type: "setModel", modelId: "m3", provider: "claude", effort: "low", pickerCommitId: expect.any(String)});
+    expect((h.node('[data-mode="plan"]') as HTMLButtonElement).disabled).toBe(true);
+    h.post("modeChanged", {modeId: "agent", modes: ["agent", "plan", "yolo"], provider: "claude", modelId: "m3", pickerCommitId: change.pickerCommitId});
     h.tap('[data-mode="plan"]');
     expect(h.posted.filter(m => m.type === "setMode")).toEqual([{type: "setMode", modeId: "plan"}]);
-    expect(h.posted.some(m => m.type === "setModel" || m.type === "setEffort")).toBe(false);
     h.node("#gear-popover").dispatchEvent(new h.window.KeyboardEvent("keydown", {key: "Escape", bubbles: true}) as any);
-    expect(h.posted.filter(m => m.type === "setModel")).toEqual([{type: "setModel", modelId: "m3", provider: "claude", effort: "low"}]);
+    expect(h.posted.filter(m => m.type === "setModel")).toEqual([change]);
     expect(h.doc.activeElement).toBe(h.node("#gear-btn"));
+    h.window.close();
+  });
+
+  it.each(["provider", "reset"] as const)("commits %s before permitting Plan on the resulting session", changeKind => {
+    const h = setup(surface);
+    const provider = changeKind === "provider" ? "codex" : "grok";
+    const model = { provider, modelId: "target", name: "Target", reasoningEfforts: ["low", "high"] };
+    h.post("providerState", { providers: [{id: "claude", connected: true}, {id: provider, connected: true}] });
+    h.post("session", { provider: changeKind === "provider" ? "claude" : provider,
+      sessionId: "old", currentModelId: changeKind === "provider" ? "m7" : model.modelId, models: [...h.models, model] });
+    h.post("initialState", {effort: "high", capabilities: {pickerCommitAcknowledgment: true}});
+    h.post("modeChanged", {modeId: "yolo", modes: ["agent", "plan", "yolo"]});
+    h.open();
+    if (changeKind === "provider") h.tap('[data-model-key="codex:target"] .model-picker-row');
+    else {
+      h.go("effort");
+      h.tap(".effort-reset");
+      h.go("main");
+    }
+    const commits = () => h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type));
+    expect(commits()).toEqual([]);
+    h.go("mode");
+    const change = commits()[0];
+    expect(change).toEqual(changeKind === "provider"
+      ? {type: "setModel", modelId: "target", provider: "codex", pickerCommitId: expect.any(String)}
+      : {type: "setEffort", level: "", pickerCommitId: expect.any(String)});
+    const attemptPlan = () => {
+      for (const row of h.doc.querySelectorAll<HTMLButtonElement>(".mode-popover-item")) {
+        expect(row.disabled).toBe(true);
+        click(h.window, row);
+      }
+      expect(commits()).toEqual([change]);
+    };
+    // The restart lock has not arrived yet (preference writes can await).
+    attemptPlan();
+    h.post("setBusy", {value: true, locked: true});
+    h.post("clearMessages");
+    h.post("initialized", {info: {provider}});
+    h.post("modeChanged", {modeId: "yolo", modes: ["agent", "plan", "yolo"]});
+    h.post("session", {provider, sessionId: "new", currentModelId: model.modelId, models: [model]});
+    attemptPlan();
+    h.post("setBusy", {value: false});
+    // An ordinary mode or busy update does not acknowledge the whole commit.
+    attemptPlan();
+    h.post("modeChanged", {modeId: "yolo", modes: ["agent", "plan", "yolo"], provider, modelId: "target", pickerCommitId: change.pickerCommitId});
+    expect((h.node('[data-mode="plan"]') as HTMLButtonElement).disabled).toBe(false);
+    h.tap('[data-mode="plan"]');
+    expect(commits()).toEqual([change, {type: "setMode", modeId: "plan"}]);
+    h.post("modeChanged", {modeId: "plan", modes: ["agent", "plan", "yolo"]});
+    expect(h.node('[data-mode="plan"]').getAttribute("aria-checked")).toBe("true");
+    // The modal sheet needs dismissal. The anchored picker can send directly.
+    if (surface === "sheet") {
+      h.go("main");
+      h.tap(".picker-page-back");
+    }
+    const input = h.node("#input") as HTMLTextAreaElement;
+    input.value = "Plan the task";
+    input.dispatchEvent(new h.window.Event("input", {bubbles: true}) as any);
+    h.tap("#send-btn");
+    expect(commits()).toEqual([change, {type: "setMode", modeId: "plan"}]);
+    expect(h.posted.find(m => m.type === "send")?.text).toBe("Plan the task");
     h.window.close();
   });
 
@@ -164,5 +229,40 @@ it("cycles Tab within the sheet and restores the pill on close", () => {
   expect(h.doc.activeElement).toBe(first);
   click(h.window, first);
   expect(h.doc.activeElement).toBe(h.node("#gear-btn"));
+  h.window.close();
+});
+
+it("closes on a pending commit when the host does not advertise an acknowledgment", () => {
+  const h = setup("sheet");
+  h.open();
+  h.go("effort");
+  h.tap(".effort-reset");
+  h.go("mode");
+  expect(h.posted.filter(m => m.type === "setEffort" || m.type === "setMode")).toEqual([{type: "setEffort", level: ""}]);
+  expect(h.node("#gear-popover").hidden).toBe(true);
+  h.post("setBusy", {value: true, locked: true});
+  h.post("setBusy", {value: false});
+  h.open();
+  h.go("mode");
+  h.tap('[data-mode="plan"]');
+  expect(h.posted.filter(m => m.type === "setEffort" || m.type === "setMode")).toEqual([
+    {type: "setEffort", level: ""}, {type: "setMode", modeId: "plan"},
+  ]);
+  h.window.close();
+});
+
+it("uses the confirmed provider's modes if the pending provider switch is refused", () => {
+  const h = setup("desk");
+  h.post("initialState", { effort: "high", capabilities: { pickerCommitAcknowledgment: true } });
+  h.open();
+  h.tap('[data-model-key="grok:grok"] .model-picker-row');
+  h.go("mode");
+  const change = h.posted.find(m => m.type === "setModel")!;
+  h.post("modeChanged", {pickerCommitId: "unrelated", provider: "grok", modelId: "grok", modeId: "yolo", modes: ["agent", "yolo"]});
+  expect([...h.doc.querySelectorAll<HTMLButtonElement>(".mode-popover-item")].every(row => row.disabled)).toBe(true);
+  h.post("modeChanged", {pickerCommitId: change.pickerCommitId, provider: "claude", modelId: "m7", modeId: "auto", modes: ["agent", "auto", "acceptEdits", "plan", "yolo"]});
+  expect(h.node("#gear-btn").textContent).toContain("Model 7");
+  expect(h.node('[data-mode="auto"]').getAttribute("aria-checked")).toBe("true");
+  expect((h.node('[data-mode="plan"]') as HTMLButtonElement).disabled).toBe(false);
   h.window.close();
 });
