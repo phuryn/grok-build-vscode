@@ -6188,7 +6188,7 @@
   }
 
   function modelSelectionLocked() {
-    if (newComposerHold || state.busyLocked || state.startingPhase || composerClosed()) return true;
+    if (newComposerHold || state.busyLocked || composerClosed()) return true;
     if (state.activeProvider === "grok" && (state.busy || state.contextWindowSelection?.changing)) return true;
     return state.busy || !currentModel() || (state.providersKnown
       && !state.providers.some((p) => p.connected && !p.needsLogin));
@@ -6577,7 +6577,10 @@
   }
 
   function modeSelectionLocked() {
-    return !!(state.busyLocked || state.startingPhase || composerClosed());
+    // Startup is not a lock here: a phase that a conversation switch leaves
+    // uncleared would hold the picker until a reload. The host ignores mode
+    // and model changes while a session primes.
+    return !!(state.busyLocked || composerClosed());
   }
 
   function openModePopover(fromLabel = false) {

@@ -96,8 +96,9 @@ describe.each(["desk", "sheet", "pane", "wide"] as const)("picker pages on %s", 
     h.post("session", {provider, sessionId: "new", currentModelId: model.modelId, models: [model]});
     h.open();
     h.go("mode");
-    // The catalog has arrived, but startup is still in progress.
-    attemptPlan();
+    // Startup alone does not lock the rows (the host ignores a mode while a
+    // session primes); the host's busy lock does.
+    expect((h.node('[data-mode="plan"]') as HTMLButtonElement).disabled).toBe(false);
     h.post("setBusy", {value: true, locked: true});
     attemptPlan();
     h.post("setBusy", {value: false});
