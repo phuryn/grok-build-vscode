@@ -2337,7 +2337,7 @@ describe("IPC sender validation helper", () => {
 });
 
 describe("file-tree panel assets", () => {
-  it("orders the desktop chat controls with the Files divider before Files and Close", () => {
+  it("orders the desktop chat controls with Files directly before Close", () => {
     // Owner preference: Remote, Session history, New, ⋯, |, Panel — not ⋯ first.
     // Separator lives on the Panel toggle so remote (no panel) has no dangling |.
     const sidebar = fs.readFileSync(
@@ -2367,11 +2367,7 @@ describe("file-tree panel assets", () => {
     const headActionsRule = chatCss.match(/#session-head-actions\s*\{[^}]+\}/)?.[0] ?? "";
     expect(headActionsRule).toBeTruthy();
     expect(headActionsRule).not.toMatch(/border-right/);
-    // The separator is its OWN element now, not a border on the toggle. As a
-    // border it made the button read as a box and pushed its glyph off centre —
-    // a border on a fixed-size button always distorts the button. Still
-    // desktop-only by construction: remote mounts neither node.
-    expect(filePanelCss).toMatch(/\.desk-ft-top-sep\s*\{[\s\S]*?background:/);
+    expect(filePanelCss).not.toContain(".desk-ft-top-sep");
     const toggleRule = filePanelCss.match(/\.desk-ft-top-toggle\s*\{[^}]+\}/)?.[0] ?? "";
     expect(toggleRule).toBeTruthy();
     expect(toggleRule).not.toMatch(/border-left/);
@@ -2388,12 +2384,8 @@ describe("file-tree panel assets", () => {
     expect(iconBtnRule).toMatch(/color:\s*var\(--vscode-descriptionForeground\)/);
     expect(chatCss).toMatch(/#add-popover \.toolbar-popover-item\s*\{[^}]*justify-content:\s*flex-start/s);
 
-    // Created and torn down together. A border could not be orphaned; a
-    // sibling can, and a re-inject would stack them up.
     const boot = fileTreePanelBootSource();
-    expect(boot).toContain('separator.id = "desk-ft-top-sep"');
-    expect(boot).toContain('getElementById("desk-ft-top-sep")?.remove()');
-    expect(boot).toContain("topBar.insertBefore(separator, closeChat)");
+    expect(boot).not.toContain("desk-ft-top-sep");
     expect(boot).toContain("topBar.insertBefore(panel.toggleElement, closeChat)");
   });
 

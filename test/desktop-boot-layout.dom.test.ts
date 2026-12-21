@@ -213,11 +213,11 @@ describe("desktop composer focus border follows the keyboard", () => {
     expect(unfocused(doc)).toBe(false);
   });
 
-  it("chat.css drops the focus border only under the desktop mark", () => {
+  it("chat.css paints the field's engaged border and respects the desktop focus mark", () => {
     const css = readFileSync(path.join(__dirname, "..", "media", "chat.css"), "utf8");
-    expect(css).toMatch(/\.composer-card:focus-within\s*\{\s*border-color:\s*var\(--vscode-focusBorder\);/);
+    expect(css).toMatch(/\.composer-card\.field-engaged:has\(#input:focus\)\s*\{\s*border-color:\s*var\(--vscode-focusBorder\);/);
     expect(css).toMatch(
-      /html\.desk-page-unfocused \.composer-card:focus-within\s*\{\s*border-color:\s*var\(--vscode-input-border, var\(--vscode-editorWidget-border\)\);/,
+      /html\.desk-page-unfocused \.composer-card\.field-engaged:has\(#input:focus\)\s*\{\s*border-color:\s*var\(--vscode-input-border, var\(--vscode-editorWidget-border\)\);/,
     );
   });
 });

@@ -6028,6 +6028,10 @@
     return Object.hasOwn(EFFORT_LABELS, level) ? EFFORT_LABELS[level] : capitalize(level);
   }
 
+  function effortDisplayLabel(level, levels) {
+    return level === "xhigh" && levels.length >= 5 ? l10n("X-high") : effortLabel(level);
+  }
+
   function modelOffersEffort(model) {
     return model?.supportsReasoningEffort !== false || !!model.reasoningEfforts?.length;
   }
@@ -6059,12 +6063,8 @@
       : "Loading…";
     const level = current && !unavailable && modelOffersEffort(current) ? effectiveEffort() : "";
     const effort = effortLabel(level);
-    // Name, effort bars and effort word, and nothing else. The provider is
-    // already spelled out by the model name itself, and a chevron on this button
-    // and none on the mode button beside it made one of the two look like the
-    // menu (owner, 2026-09-13 -- both are toolbar buttons that open a popover).
-    // The bars stay when a narrow or touch composer hides the word, so a phone
-    // still shows the level (owner chose this on 2026-11-23).
+    // The picker and chip use the same visible effort word. The full label
+    // remains in the tooltip and accessible name even when space is tight.
     const model = document.createElement("span");
     model.className = "model-chip-name";
     model.textContent = name;
@@ -6073,8 +6073,8 @@
       const levels = effortLevelsForModel();
       const word = document.createElement("span");
       word.className = "model-chip-effort";
-      word.textContent = effort;
-      gearBtn.append(effortBars(levels.indexOf(level), levels.length), word);
+      word.textContent = effortDisplayLabel(level, levels);
+      gearBtn.append(word);
     }
     // Selection can lock and stay openable, because provider recovery lives
     // in there. Only a catalog still on its way closes the chip itself.
@@ -6253,7 +6253,7 @@
       stop.title = effortTooltip(level);
       stop.disabled = locked;
       const word = document.createElement("span");
-      word.textContent = level === "xhigh" && levels.length >= 5 ? l10n("X-high") : effortLabel(level);
+      word.textContent = effortDisplayLabel(level, levels);
       stop.append(effortBars(index, levels.length), word);
       stop.onclick = (e) => { e.stopPropagation(); preview(level); };
       stop.onkeydown = (e) => {
@@ -21763,6 +21763,7 @@ ${fullText}`
         // Escape is "not now", never an implicit reject.
         e.preventDefault();
         input.focus();
+        engageComposerField();
         return;
       }
       if (isTypeThroughKey(e)) {
@@ -21771,6 +21772,7 @@ ${fullText}`
         // and let the keystroke land there.
         e.preventDefault();
         input.focus();
+        engageComposerField();
         const pos = input.selectionStart ?? input.value.length;
         input.value = input.value.slice(0, pos) + e.key + input.value.slice(input.selectionEnd ?? pos);
         input.selectionStart = input.selectionEnd = pos + 1;
@@ -23147,7 +23149,7 @@ ${fullText}`
     let canStopWithDraft = false;
     if (worktreeRequest) {
       draftStop.hidden = true;
-      sendBtn.classList.remove("stop", "initializing");
+      sendBtn.classList.remove("stop", "initializing", "quiet");
       sendBtn.disabled = true;
       return;
     }
@@ -23246,6 +23248,7 @@ ${fullText}`
     }
     sendBtn.classList.toggle("initializing", initializing);
     sendBtn.classList.toggle("stop", stop);
+    sendBtn.classList.toggle("quiet", !state.busy && !sendBtn.disabled && !composerHasSendIntent(input.value, state.chips));
     if (canStopWithDraft && !draftStop.firstChild) {
       draftStop.innerHTML = ICON.square;
       draftStop.title = l10n("Stop");
@@ -29490,17 +29493,7 @@ ${fullText}`
 
   function placeRemoteFilesButton(btn) {
     const host = remoteFilesButtonHost();
-    if (!host) return;
-    let sep = document.getElementById("files-browse-sep");
-    if (!sep) {
-      sep = document.createElement("span");
-      sep.id = "files-browse-sep";
-      sep.className = "files-browse-sep";
-      sep.setAttribute("aria-hidden", "true");
-    }
-    if (host.lastElementChild === btn && sep.nextElementSibling === btn) return;
-    host.appendChild(sep);
-    host.appendChild(btn);
+    if (host && host.lastElementChild !== btn) host.appendChild(btn);
   }
 
   /**
@@ -29988,7 +29981,21 @@ ${fullText}`
     updateSendButton();
   }
 
+  const composerCard = input.closest(".composer-card");
+  const engageComposerField = () => composerCard?.classList.add("field-engaged");
+  const disengageComposerField = () => composerCard?.classList.remove("field-engaged");
+  // Tab's default action moves focus after keydown. Keep the signal for that
+  // action only, so a later automatic focus cannot light the border.
+  let tabMovingFocus = false;
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    tabMovingFocus = true;
+    setTimeout(() => { tabMovingFocus = false; }, 0);
+  }, true);
+  window.addEventListener("blur", disengageComposerField);
+
   input.addEventListener("paste", (e) => {
+    engageComposerField();
     const clipboard = e.clipboardData;
     if (!clipboard) return;
     const pastedText = clipboard.getData("text/plain");
@@ -30076,14 +30083,20 @@ ${fullText}`
   });
 
   input.addEventListener("focus", () => {
+    if (tabMovingFocus) engageComposerField();
     if (!IS_REMOTE) vscode.postMessage({ type: "composerFocus", focused: true });
   });
   input.addEventListener("blur", () => {
+    disengageComposerField();
     composerPreferredColumn = null;
     if (!IS_REMOTE) vscode.postMessage({ type: "composerFocus", focused: false });
   });
-  input.addEventListener("pointerdown", () => { composerPreferredColumn = null; });
-  input.addEventListener("input", () => {
+  input.addEventListener("pointerdown", () => {
+    engageComposerField();
+    composerPreferredColumn = null;
+  });
+  input.addEventListener("input", (e) => {
+    if (e.isTrusted) engageComposerField();
     if (input.value) cancelPendingStarPrompt();
     recalledPrompt = null;
     if (composerLoadDraft) composerLoadDraft.edited = true;
@@ -30126,6 +30139,7 @@ ${fullText}`
   }
 
   input.addEventListener("keydown", (e) => {
+    engageComposerField();
     // IME composition (#38): while a CJK IME is composing (preedit underline /
     // candidate window open), Enter confirms the candidate and arrows navigate
     // it — the composer must not intercept ANY key, or a half-composed

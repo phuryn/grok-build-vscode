@@ -79,7 +79,6 @@ export function fileTreePanelBootSource(_iconsDir?: string): string {
 
     window.__grokDisposeDesktopFiles?.();
     try { window.__grokDeskFilePanel?.destroy?.(); } catch (_) { /* reload */ }
-    document.getElementById("desk-ft-top-sep")?.remove();
     document.body.classList.remove("desk-ft-closed", "desk-ft-resizing", "desk-ft-maximized");
 
     const layoutHost = document.querySelector(".app-main") || document.body;
@@ -121,15 +120,6 @@ export function fileTreePanelBootSource(_iconsDir?: string): string {
     const composer = chat.querySelector(".composer");
     const closeChat = document.getElementById("desk-conversation-close");
     document.body.classList.add("desk-with-ft");
-
-    let separator = document.getElementById("desk-ft-top-sep");
-    if (!separator && topBar) {
-      separator = document.createElement("span");
-      separator.id = "desk-ft-top-sep";
-      separator.className = "desk-ft-top-sep";
-      separator.setAttribute("aria-hidden", "true");
-      topBar.insertBefore(separator, closeChat);
-    }
 
     const normalizeRoot = (value) => value && value.ok !== false && value.root
       ? { id: value.root, label: value.name || value.root, title: value.root }

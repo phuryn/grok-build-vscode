@@ -877,11 +877,7 @@ body.rail-resizing * {
     var(--vscode-list-activeSelectionBackground) 28%
   );
 }
-/* Conversation overflow (⋯) in the top-right cluster: Remote, History, New, ⋯,
-   then (desktop only) a separator + Panel. Only rail hosts render the slot —
-   VS Code has no session header, so its gear still carries the Session group.
-   The separator lives on the Panel toggle (desktop inject), not here: a remote
-   client has no panel, so a trailing rule after ⋯ would be a dangling divider. */
+/* Conversation overflow in the header, followed by Files where available. */
 #session-head-actions {
   display: flex;
   flex: 0 0 auto;
@@ -4661,12 +4657,12 @@ body.host-wait-visible #startup-strip { display: none; }
      position:fixed descendants; the toolbar popovers are siblings in .composer. */
   container: composer-card / inline-size;
 }
-.composer-card:focus-within {
+.composer-card.field-engaged:has(#input:focus) {
   border-color: var(--vscode-focusBorder);
 }
 /* Desktop: a chat without the keyboard still has its composer focused inside
    its own page; only the chat you are typing in shows the focus border. */
-html.desk-page-unfocused .composer-card:focus-within {
+html.desk-page-unfocused .composer-card.field-engaged:has(#input:focus) {
   border-color: var(--vscode-input-border, var(--vscode-editorWidget-border));
 }
 
@@ -5062,9 +5058,16 @@ textarea#input {
   flex: 0 1 auto;
   min-width: 0;
   gap: 5px;
+  row-gap: 0;
   padding: 0 7px;
   font-size: 12px;
   font-weight: 500;
+  /* The word wraps below the visible single line when it cannot fit beside
+     the model. The name gets that line's space before effort does. */
+  flex-wrap: wrap;
+  align-content: flex-start;
+  line-height: 28px;
+  overflow: hidden;
 }
 /* "Add <folder> to Projects?" above the message box (renderProjectPrompt). */
 .project-prompt {
@@ -5100,8 +5103,9 @@ textarea#input {
    not a button -- no hover fill and no pointer. */
 #gear-btn.model-chip.model-chip-loading { cursor: default; opacity: .65; }
 #gear-btn.model-chip.model-chip-loading:hover { background: transparent; }
-.model-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.model-chip-effort { flex: none; color: var(--vscode-descriptionForeground); }
+.model-chip-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.model-chip-effort { flex: none; color: var(--vscode-descriptionForeground); font-weight: 400; }
+.model-chip-name:not(:empty) + .model-chip-effort::before { content: "· "; }
 #chips:empty { display: none; }
 /* The donut's numbers are the LAST rung, not the first.
    They used to go first, on the reasoning that nothing in the message depends
@@ -5112,53 +5116,20 @@ textarea#input {
    be to ensure the context is displayed first, and then the model name", and
    "I check the context window size much more than the model name."
    So the ladder now sheds the chip's own text first and keeps the number. */
-@container composer-card (max-width: 470px) {
-  .model-chip-effort { display: none; }
-}
 @container composer-card (max-width: 430px) {
   #mode-btn .btn-label { display: none; }
 }
 @container composer-card (max-width: 300px) {
   .model-chip-name { max-width: 66px; }
 }
-/* Keep the model name visible alongside the effort bars at the narrow rungs. */
 @container composer-card (max-width: 272px) {
   .model-chip-name { max-width: 44px; }
-  #gear-btn.model-chip:has(> .effort-bars) { padding-inline: 2px; gap: 2px; }
-  #gear-btn.model-chip .effort-bars { margin-left: 0; }
+  #gear-btn.model-chip { padding-inline: 2px; gap: 2px; }
 }
 /* Only here, with the name already down to a stub, is there nothing cheaper
    left to spend than the figure itself. */
 @container composer-card (max-width: 224px) {
   .context-donut #donut-label { display: none; }
-}
-/* At 250px the chip is down to a name stub, and the effort bars (~16px)
-   would squeeze it to nothing. The name outranks the effort (#172), so the
-   bars go here; the picker still shows the level. */
-@container composer-card (max-width: 250px) {
-  #gear-btn .effort-bars { display: none; }
-}
-@media (hover: none), (pointer: coarse) {
-  /* min-width, not just height: the mode word is the first rung of the collapse
-     ladder, so on a phone this button is its glyph alone — and a 32px-wide
-     glyph button is under the tap floor the rest of the app is held to. */
-  #gear-btn.model-chip, #mode-btn { height: 36px; font-size: 15px; }
-  #mode-btn { min-width: 36px; justify-content: center; }
-  /* The bars keep the effort visible while the word makes room on touch. */
-  .model-chip-effort { display: none; }
-  @container composer-card (max-width: 296px) {
-    .model-chip-name { max-width: 82px; }
-  }
-  /* The final rungs reclaim spacing too. Six toolbar controls still need
-     real hit targets when the composer itself is only 240px wide. */
-  @container composer-card (max-width: 272px) {
-    .composer-toolbar { padding-left: 0; padding-right: 0; gap: 2px; }
-    .toolbar-right { gap: 2px; }
-    #gear-btn.model-chip { padding: 0 2px; gap: 2px; min-width: 36px; }
-  }
-  @container composer-card (max-width: 250px) {
-    .model-chip-name { max-width: 52px; }
-  }
 }
 
 /* ---- model picker: pinned strip, scrolling models, pinned recovery ---- */
@@ -5292,13 +5263,12 @@ textarea#input {
 }
 .effort-bars .filled { background: color-mix(in srgb, var(--vscode-descriptionForeground) 50%, var(--vscode-editorWidget-background)); }
 .effort-strip-stop:where(:enabled):hover .effort-bars .filled { background: var(--vscode-descriptionForeground); }
-.effort-strip-stop[aria-checked="true"] .effort-bars .filled, #gear-btn .effort-bars .filled { background: var(--effort-bar-color); }
-:where(#gear-btn) .effort-bars { --effort-bar-width: 2.5px; --effort-bar-gap: 1.5px; height: 11px; margin-left: 2px; }
+.effort-strip-stop[aria-checked="true"] .effort-bars .filled { background: var(--effort-bar-color); }
 .effort-bars:has(> :nth-child(7)) { --effort-bar-width: 2px; --effort-bar-gap: 1px; }
 .effort-strip-tip { font-size: 11.5px; color: var(--vscode-descriptionForeground); padding: 2px 4px 0; min-height: 16px; }
 @media (forced-colors: active) {
   .effort-bars i { background: GrayText; }
-  .effort-bars .filled, .effort-strip-stop:where(:enabled):hover .effort-bars .filled, #gear-btn .effort-bars .filled { background: CanvasText; }
+  .effort-bars .filled, .effort-strip-stop:where(:enabled):hover .effort-bars .filled { background: CanvasText; }
   .effort-strip-stop[aria-checked="true"] .effort-bars .filled { background: Highlight; }
   .model-picker button.effort-strip-stop[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .model-picker-option.active { outline: 1px solid CanvasText; }
@@ -5739,18 +5709,16 @@ textarea#input {
   background: var(--vscode-button-background);
   color: var(--vscode-button-foreground);
   border: none;
-  border-radius: 5px;
+  border-radius: 50%;
   cursor: pointer;
 }
 .send[hidden] { display: none; }
 .send:hover { background: var(--vscode-button-hoverBackground); }
 .send:disabled { opacity: 0.4; cursor: default; }
-/* Stop mode: same button position, different look. Subtle so it doesn't shout. */
-.send.stop {
-  background: var(--vscode-button-secondaryBackground, var(--vscode-button-background));
-  color: var(--vscode-button-secondaryForeground, var(--vscode-button-foreground));
-}
-.send.stop:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-hoverBackground)); }
+.send.quiet { background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); color: var(--vscode-descriptionForeground); }
+.send.quiet:hover { background: color-mix(in srgb, var(--vscode-foreground) 14%, transparent); }
+.send.stop { background: var(--vscode-foreground); color: var(--vscode-editor-background); }
+.send.stop:hover { background: color-mix(in srgb, var(--vscode-foreground) 85%, var(--vscode-editor-background)); }
 /* Initialization spinner: locked busy state (e.g. session-start priming).
    Button is disabled; the spinner SVG inside rotates. */
 .send.initializing {
@@ -7235,17 +7203,6 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
      of these two lines is simply overwritten. */
   .context-donut { min-width: 36px; height: 36px; justify-content: center; }
   #donut-label { display: none; }
-  /* Six controls at a 36px tap floor need 224px of pure button and this rung
-     has less. The donut goes rather than something shrinking below the floor:
-     a control too small to hit is worse than one that is honestly not there,
-     and the figure survives one tap away in the context popover.
-     This is a tap-target argument, NOT the desktop ladder's priority argument —
-     which since #172 keeps the context figure longest, not shortest. The two
-     read as if they contradict each other and do not: they answer different
-     questions, and `test/composer-collapse-ladder.test.ts` holds them apart. */
-  @container composer-card (max-width: 250px) {
-    .context-donut { display: none; }
-  }
 }
 
 /* Touch devices: both floating controls match the 36px control row — one token
@@ -7321,10 +7278,8 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
    explicit `width`/`height` in the cascade — so this is a floor over the whole
    set instead of six separate edits that the next new button would not inherit.
 
-   36 is the number the owner picked after comparing against real phone apps.
-   It clears the WCAG 2.5.8 AA floor (24px) with room; it is deliberately below
-   Apple's 44 and Material's 48, which measured as excessive for a dense
-   developer tool. `npm run e2e:screens` asserts it from a real browser. */
+   Rows keep the 36px floor to preserve density. The conversation bars have
+   their own 44px tier below. `npm run e2e:screens` measures both. */
 @media (hover: none) and (pointer: coarse) {
   .icon-btn,
   .rail-action-btn,
@@ -7360,6 +7315,61 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
   .confirm-input {
     font-size: 16px;
   }
+}
+
+/* Conversation bars have finger-sized, visible targets. Repeat the header's
+   id-scoped rules so the smaller desk and rail sizes cannot win the cascade. */
+@media (hover: none) {
+  #session-head .icon-btn,
+  #session-head .rail-action-btn,
+  #session-head-actions .rail-action-btn,
+  #vscode-session-actions .rail-action-btn,
+  .top-bar .icon-btn,
+  .top-bar .rail-icon-btn,
+  .top-bar .gfp-toggle,
+  #desk-ft-top-toggle,
+  body.desk:not(.desk-with-ft) .top-bar .rail-action-btn {
+    width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+    flex: none; margin: 0; padding: 0; border-radius: 50%;
+    background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
+  }
+  #session-head .icon-btn svg,
+  #session-head .rail-action-btn svg,
+  #session-head-actions .rail-action-btn svg,
+  #vscode-session-actions .rail-action-btn svg,
+  .top-bar .icon-btn svg,
+  .top-bar .rail-icon-btn svg,
+  .top-bar .gfp-toggle svg,
+  #desk-ft-top-toggle svg,
+  body.desk:not(.desk-with-ft) .top-bar .icon-btn svg,
+  body.desk:not(.desk-with-ft) .top-bar .rail-icon-btn svg,
+  body.desk:not(.desk-with-ft) #vscode-session-actions .rail-action-btn svg { width: 22px; height: 22px; }
+  #session-head-actions, #vscode-session-actions, .top-bar { gap: 6px; }
+  .top-bar .session-name-edit { opacity: 1; }
+
+  #add-btn, #mic-btn, .composer-toolbar .send {
+    width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+    border-radius: 50%;
+  }
+  #add-btn, #mic-btn:not(.listening) { background: color-mix(in srgb, var(--vscode-foreground) 9%, transparent); }
+  #add-btn, #mic-btn:not(.listening):not(.transcribing):not(.connecting):not(.busy-elsewhere) {
+    color: var(--vscode-foreground); opacity: 1;
+  }
+  #add-btn svg { width: 24px; height: 24px; }
+  #mic-btn svg, .composer-toolbar .send svg, #mode-btn svg { width: 22px; height: 22px; }
+  textarea#input::placeholder { color: var(--vscode-descriptionForeground); opacity: 1; }
+  #gear-btn.model-chip, #mode-btn, #donut { height: 44px; min-width: 44px; }
+  #gear-btn.model-chip, #mode-btn { font-size: 15px; }
+  #mode-btn, .context-donut { justify-content: center; }
+  .context-donut svg { width: 22px; height: 22px; }
+  #donut-label { display: none; }
+  .composer-toolbar { flex-wrap: wrap; gap: 4px; }
+  .toolbar-left { flex: 1 1 min-content; min-width: 0; max-width: 100%; gap: 4px; }
+  .toolbar-right { margin-left: auto; gap: 4px; }
+  /* The word can wrap out of the one-line chip before the name needs an
+     ellipsis. The toolbar can wrap as a group when the name needs more room. */
+  #gear-btn.model-chip { padding-inline: 4px; line-height: 44px; }
+  .model-chip-name { max-width: 100%; flex: 0 1 auto; }
 }
 
 

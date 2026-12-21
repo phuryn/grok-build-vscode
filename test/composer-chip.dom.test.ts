@@ -41,11 +41,10 @@ describe("composer chip", () => {
     const h = boot(surface);
     const chip = h.doc.getElementById("gear-btn")!;
     expect([...chip.children].map((el) => el.classList[0])).toEqual([
-      "model-chip-name", "effort-bars", "model-chip-effort",
+      "model-chip-name", "model-chip-effort",
     ]);
     expect(chip.textContent).toBe("Grok BuildHigh");
-    const bars = chip.querySelector('.effort-bars[aria-hidden="true"]')!;
-    expect([...bars.children].map((bar) => bar.classList.contains("filled"))).toEqual([true, true, true, false]);
+    expect(chip.querySelector(".effort-bars")).toBeNull();
     open(h);
     const pop = h.doc.getElementById("gear-popover")!;
     expect(pop.hidden).toBe(false);
@@ -75,9 +74,9 @@ describe("composer chip", () => {
     expect(extraHigh.getAttribute("aria-label")).toBe("Extra high");
     expect(extraHigh.title).toBe("Extra high — deepest reasoning, slowest");
     expect(h.doc.querySelector(".effort-strip-tip")?.textContent).toBe(extraHigh.title);
-    expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("Extra high");
+    expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe(words.at(-1));
     expect(h.doc.getElementById("gear-btn")?.getAttribute("aria-label")).toContain("Extra high");
-    expect(h.doc.querySelectorAll("#gear-btn .effort-bars .filled")).toHaveLength(levels.length);
+    expect(extraHigh.querySelectorAll(".effort-bars .filled")).toHaveLength(levels.length);
   });
 
   it("leaves the name out of the tooltip for a provider's unnamed default model", () => {

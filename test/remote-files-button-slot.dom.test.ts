@@ -62,17 +62,14 @@ function sendRepos(h: Harness) {
 }
 
 describe("remote files button placement", () => {
-  it("sits last in the top bar, behind a separator, when the page has no rail", () => {
-    // A panel toggle, placed like the desktop panel's: at the end, after a
-    // separator. It used to sit between History and the overflow, where it read
-    // as one more conversation action.
+  it("sits last in the top bar when the page has no rail", () => {
     const h = remoteWithFiles();
     const btn = h.doc.getElementById("files-browse-btn");
     expect(btn).toBeTruthy();
     const bar = btn!.closest(".top-bar");
     expect(bar).toBeTruthy();
     expect(bar!.lastElementChild).toBe(btn);
-    expect(btn!.previousElementSibling?.id).toBe("files-browse-sep");
+    expect(h.doc.getElementById("files-browse-sep")).toBeNull();
   });
 
   it("moves out of the hidden top bar into the session head when the rail arrives", () => {
@@ -88,7 +85,7 @@ describe("remote files button placement", () => {
     expect(btn.closest(".top-bar")).toBeNull();
     expect(btn.parentElement?.id).toBe("session-head");
     expect(btn.parentElement!.lastElementChild).toBe(btn);
-    expect(btn.previousElementSibling?.id).toBe("files-browse-sep");
+    expect(h.doc.getElementById("files-browse-sep")).toBeNull();
     expect((btn as HTMLButtonElement).hidden).toBe(false);
   });
 
@@ -98,7 +95,7 @@ describe("remote files button placement", () => {
     sendRepos(h);
     sendRepos(h);
     expect(h.doc.querySelectorAll("#files-browse-btn").length).toBe(1);
-    expect(h.doc.querySelectorAll("#files-browse-sep").length).toBe(1);
+    expect(h.doc.querySelectorAll("#files-browse-sep").length).toBe(0);
     expect(h.doc.getElementById("session-head")!.lastElementChild).toBe(
       h.doc.getElementById("files-browse-btn"),
     );

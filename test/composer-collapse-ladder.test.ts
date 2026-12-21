@@ -73,7 +73,7 @@ describe("the composer's collapse ladder keeps the context figure longest (#172)
   it("finds the ladder at all", () => {
     // If this ever goes to zero the rest of the file passes vacuously, which is
     // the failure mode of every assertion made against source text.
-    expect(all.length).toBeGreaterThanOrEqual(5);
+    expect(all.length).toBeGreaterThanOrEqual(4);
     expect(desktop.length).toBeGreaterThanOrEqual(4);
   });
 
@@ -99,22 +99,22 @@ describe("the composer's collapse ladder keeps the context figure longest (#172)
     expect(donut.width).toBe(narrowest);
   });
 
-  it("still has the effort label going first, since it is a tap away in the chip", () => {
-    const widest = desktop.reduce((a, b) => (a.width >= b.width ? a : b));
-    expect(widest.body).toMatch(/\.model-chip-effort\s*\{[^}]*display:\s*none/);
+  it("lets the effort word wrap out of the visible line before the name shrinks", () => {
+    const chip = css.match(/#gear-btn\.model-chip\s*\{[^}]+\}/)?.[0];
+    expect(chip).toMatch(/flex-wrap:\s*wrap/);
+    expect(chip).toMatch(/line-height:\s*28px/);
+    expect(chip).toMatch(/overflow:\s*hidden/);
+    expect(css).toMatch(/\.model-chip-effort\s*\{[^}]*flex:\s*none/);
   });
 
   /**
-   * The touch branch is deliberately NOT held to the order above. There
-   * `#donut-label` is hidden unconditionally, for tap-target geometry: six
-   * controls at a 36px floor need 224px of pure button. That is a different
-   * argument from priority, and both #172 reporters are on a desktop. This
-   * asserts the separation so a future edit does not read the rule above as
-   * covering a surface it never covered.
+   * The touch branch keeps the context ring and wraps the toolbar when the
+   * 44px targets need more room. The number remains in the context popover.
    */
   it("leaves the touch branch's own reasoning alone", () => {
     const touch = css.slice(css.indexOf("@media (hover: none), (pointer: coarse) {"));
     expect(touch).toMatch(/#donut-label\s*\{\s*display:\s*none/);
-    expect(all.some((r) => r.nested)).toBe(true);
+    expect(touch).toMatch(/\.composer-toolbar\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(touch).toMatch(/\.model-chip-name\s*\{\s*max-width:\s*100%/);
   });
 });

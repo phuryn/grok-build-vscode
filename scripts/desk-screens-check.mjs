@@ -102,18 +102,9 @@ const BLANK_ICONS = `() => {
   return bad;
 }`;
 
-/** Bar-icon primitive: an unpainted box (no border, transparent background)
- *  around a glyph at one of TWO sizes, split by region rather than by class.
- *
- *  20px — chat chrome that is not part of a panel: the composer's buttons and
- *         the rail's open control.
- *  16px — the PANEL scale, shared by the file explorer (header and rows), the
- *         row above the messages, and the project rail's in-row controls. These
- *         three sit side by side on one screen, and until 2026-09-02 the rail's
- *         were 13px against the explorer's 20px, which is what the owner saw.
- *
- *  Pencil stays 16; the in-tab X stays 14 (15 on coarse). Overflow … is a tab,
- *  not a member. */
+/** Bar icons use the mouse's compact scales or the touch conversation bar's
+ *  44px circles. The rail and file panel keep their own scale. Send is round
+ *  at either density, and the in-tab X keeps its smaller glyph. */
 const BAR_ICONS = `() => {
   const isTransparent = (c) => {
     if (!c || c === "transparent") return true;
@@ -139,8 +130,7 @@ const BAR_ICONS = `() => {
     return { borderNone, bgClear: isTransparent(s.backgroundColor), bg: s.backgroundColor, border: s.borderTopStyle };
   };
   const labelOf = (el) => el.id || el.getAttribute("aria-label") || el.title || String(el.className || "").trim().split(/\\s+/)[0] || "?";
-  // What is LEFT at 20: the composer's own buttons. Everything that belongs to a
-  // panel or to the bar above the messages is 16 (14 in VS Code).
+  // Split by region because header controls use several element classes.
   const CHROME = [
     ".icon-btn:not(.session-name-edit):not(#session-head-edit):not(#session-head .icon-btn):not(.top-bar .icon-btn)",
   ].join(",");
@@ -159,8 +149,8 @@ const BAR_ICONS = `() => {
     "#session-head-actions .rail-action-btn",
     "#vscode-session-actions .rail-action-btn",
   ].join(",");
-  const SEL = CHROME + "," + PANEL;
-  const TOUCH = window.matchMedia && window.matchMedia("(hover: none)").matches;
+  const SEL = CHROME + "," + PANEL + ",.composer-toolbar .send";
+  const TOUCH = matchMedia("(hover: none)").matches;
   const bad = [];
   const seen = [];
   const members = [];
@@ -171,25 +161,37 @@ const BAR_ICONS = `() => {
     const box = noPaintedBox(el);
     const what = labelOf(el);
     members.push({ what, glyph: g, bg: box.bg, border: box.border });
-    // THREE tiers, and the third is the viewport's, not the selector's: under
-    // (hover: none) the panel scale goes back to 20, because a 16px glyph read
-    // at arm's length inside a 36px target is not the same problem as a 16px
-    // glyph read at desk distance. Asserting 16 everywhere failed on the tablet
-    // render for a UI that was behaving correctly.
-    const want = el.matches(PANEL) ? (TOUCH ? 20 : 16) : 20;
+    const send = el.matches(".send");
+    const bar = el.matches("#add-btn, #mic-btn, .send") || !!el.closest("#session-head, .top-bar");
+    const want = TOUCH && bar ? (el.id === "add-btn" ? 24 : 22)
+      : send ? (el.classList.contains("stop") ? 12 : 14)
+      : el.matches(PANEL) ? (TOUCH ? 20 : 16) : 20;
     if (Math.abs(g - want) > 1) bad.push(what + " glyph " + g + "px (want " + want + ")");
     if (!box.borderNone) bad.push(what + " border-style " + box.border);
-    if (!box.bgClear) bad.push(what + " background " + box.bg);
+    if (send || (TOUCH && bar)) {
+      const { width, height } = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const textStatus = el.id === "e2e-status" && !el.querySelector("#e2e-label").hidden;
+      if (TOUCH && (Math.abs(height - 44) > 1 || width < 43.5 || (!textStatus && Math.abs(width - 44) > 1))) {
+        bad.push(what + " target " + width + "x" + height + "px (want 44px)");
+      }
+      if (box.bgClear) bad.push(what + " lacks button fill");
+      if (style.borderTopLeftRadius !== "50%" && parseFloat(style.borderTopLeftRadius) < height / 2) bad.push(what + " lacks round shape");
+      if (TOUCH && (parseFloat(style.marginLeft) < 0 || parseFloat(style.marginRight) < 0)) bad.push(what + " overlaps its neighbours");
+    } else if (!box.bgClear) bad.push(what + " background " + box.bg);
   }
   const pencil = document.querySelector("#session-head-edit, button.session-name-edit");
   if (pencil && isVisible(pencil)) {
     const g = glyphW(pencil);
     const box = noPaintedBox(pencil);
     members.push({ what: "pencil", glyph: g, exempt: true });
-    const pw = TOUCH ? 20 : 16;
+    const pw = TOUCH ? 22 : 16;
     if (Math.abs(g - pw) > 1) bad.push("pencil glyph " + g + "px (want " + pw + ")");
     if (!box.borderNone) bad.push("pencil border-style " + box.border);
-    if (!box.bgClear) bad.push("pencil background " + box.bg);
+    if (TOUCH) {
+      const { width, height } = pencil.getBoundingClientRect();
+      if (Math.abs(width - 44) > 1 || Math.abs(height - 44) > 1 || box.bgClear) bad.push("pencil lacks 44px filled target");
+    } else if (!box.bgClear) bad.push("pencil background " + box.bg);
   }
   const tabX = document.querySelector(".gfp-tab-active:not([hidden]) .gfp-tab-close");
   if (tabX && isVisible(tabX)) {
@@ -199,7 +201,7 @@ const BAR_ICONS = `() => {
     members.push({ what: "tab-X", glyph: g, exempt: true });
     if (Math.abs(g - want) > 1) bad.push("tab-X glyph " + g + "px (want " + want + ")");
   }
-  return { bad, members };
+  return { bad, members, touch: TOUCH };
 }`;
 
 // GROK_HOME is the supported override for the session store (`resolveGrokHome`),
@@ -273,7 +275,8 @@ try {
     assert.deepEqual(blank, [], `${where}: icons rendered with no size — ${JSON.stringify(blank)}`);
   };
   const assertBarIcons = async (where) => {
-    const { bad, members } = await page.evaluate(`(${BAR_ICONS})()`);
+    const { bad, members, touch } = await page.evaluate(`(${BAR_ICONS})()`);
+    assert.equal(touch, false, `${where}: desk Chromium reports (hover: none)`);
     assert.ok(members.length > 0, `${where}: bar-icon gate measured nothing`);
     assert.deepEqual(bad, [], `${where}: bar-icon primitive — ${JSON.stringify(bad)} (saw ${JSON.stringify(members)})`);
     const selected = await page.evaluate(() => {

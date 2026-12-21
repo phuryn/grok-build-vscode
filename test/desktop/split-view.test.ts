@@ -310,7 +310,7 @@ it("routes desktop chats and keeps them usable through Files, overlays, and resi
       .filter(id => ["session-name-label", "remote-btn", "history-btn", "new-btn", "session-head-actions",
         "desk-ft-top-sep", "desk-ft-top-toggle", "desk-conversation-close"].includes(id));
     const orderedControls = ["session-name-label", "remote-btn", "history-btn", "new-btn", "session-head-actions",
-      "desk-ft-top-sep", "desk-ft-top-toggle", "desk-conversation-close"];
+      "desk-ft-top-toggle", "desk-conversation-close"];
     await vi.waitFor(async () => {
       expect(await page.evaluate(headerControls)).toEqual(orderedControls);
       expect(await paneEval(app!, `(${headerControls.toString()})()`)).toEqual(orderedControls);

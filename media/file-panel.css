@@ -38,22 +38,6 @@ body.desk-with-ft.has-rail > .app-main {
   overflow: hidden;
   background: var(--vscode-sideBar-background, #252526);
 }
-.desk-ft-top-sep {
-  flex: none;
-  align-self: center;
-  width: 1px;
-  height: 18px;
-  margin: 0 4px;
-  background: var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.35));
-}
-.files-browse-sep {
-  flex: none;
-  align-self: center;
-  width: 1px;
-  height: 18px;
-  margin: 0 4px;
-  background: var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.35));
-}
 .desk-ft-top-toggle {
   color: var(--vscode-descriptionForeground, #999);
   border: 0;
