@@ -170,34 +170,57 @@ describe("compact composer disclosure", () => {
     expect(h.open()).toBe(false);
   });
 
-  it("offers mode via Add only at rest and changes it during a turn", () => {
+  it("keeps Add for attachments and changes mode through the model picker during a turn", () => {
     const h = setup();
     h.post("setBusy", { value: true });
     h.tap("#add-btn");
-    expect(h.node(".compact-mode-item")).toBeTruthy();
-    h.tap(".compact-mode-item");
-    expect(h.node("#mode-popover").hidden).toBe(false);
-    const bypass = [...h.doc.querySelectorAll(".mode-popover-item")].find(el => el.textContent?.includes("Bypass permissions"))!;
-    click(h.window, bypass);
-    expect(h.posted).toContainEqual({ type: "setMode", modeId: "yolo" });
+    expect(h.node("#add-popover").hidden).toBe(false);
+    expect(h.node("#add-popover").textContent).not.toContain("Pick mode");
+    expect(h.node("#add-popover [data-upload-row=photo]")).toBeTruthy();
+    h.tap("#add-btn");
     expect(h.open()).toBe(false);
     h.tap("#input");
+    h.tap("#gear-btn");
+    expect(h.node("#gear-popover").hidden).toBe(false);
+    expect(h.node('.model-picker-modes [aria-checked="true"]').textContent).toContain("Agent");
+    h.tap('.model-picker-modes [data-mode="yolo"]');
+    expect(h.posted.filter(msg => msg.type === "setMode")).toEqual([{ type: "setMode", modeId: "yolo" }]);
+    expect(h.node("#gear-popover").hidden).toBe(false);
+    h.post("modeChanged", { modeId: "yolo", modes: ["agent", "auto", "acceptEdits", "plan", "yolo"] });
+    expect(h.node('.model-picker-modes [aria-checked="true"]').textContent).toContain("Bypass permissions");
+    h.tap("#gear-btn");
+    expect(h.posted.filter(msg => msg.type === "setMode")).toHaveLength(1);
     h.tap("#add-btn");
-    expect(h.doc.querySelector(".compact-mode-item")).toBeNull();
+    expect(h.node("#add-popover").textContent).not.toContain("Pick mode");
   });
 
-  it("shows only reported context above 90% and the provider's risky mode", () => {
+  it("moves one live context ring and its popover into the header at every fullness", () => {
     const h = setup();
-    const warning = h.node(".compact-context-warning");
-    const mode = h.node(".compact-mode-warning");
-    h.post("contextUsage", { used: 90000, window: 100000 });
-    expect(warning.hidden).toBe(true);
-    h.post("contextUsage", { used: 94000, window: 100000 });
-    expect(warning.hidden).toBe(false);
-    expect(warning.textContent).toBe("Context 94%");
-    h.tap(".compact-context-warning");
+    const ring = h.node("#donut");
+    expect(ring.parentElement).toBe(h.node("#session-head"));
+    expect(h.node("#context-popover").parentElement).toBe(h.node("#session-head"));
+    expect(h.doc.querySelector(".composer #donut, .compact-context-warning")).toBeNull();
+    for (const [used, percent, color] of [[0, 0, "green"], [62000, 62, "green"], [90000, 90, "yellow"], [90499, 90, "yellow"], [90500, 91, "red"], [100000, 100, "red"], [94000, 94, "red"]] as const) {
+      h.post("contextUsage", { used, window: 100000 });
+      expect(h.node("#donut-arc").getAttribute("stroke")).toContain(`charts-${color}`);
+      expect(h.node("#donut-label").textContent).toBe(String(percent));
+      expect(ring.getAttribute("aria-label")).toContain(`(${percent}%)`);
+    }
+    expect(ring.getAttribute("aria-label")).toContain("94%");
+    h.tap("#session-head #donut");
     expect(h.node("#context-popover").hidden).toBe(false);
-    h.tap(".compact-context-warning");
+    expect(h.node("#context-popover").style.bottom).toBe("auto");
+    expect(h.node("#context-popover").textContent).toContain("94%");
+    h.doc.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event);
+    expect(h.node("#context-popover").hidden).toBe(true);
+    h.tap("#input");
+    expect(h.node("#donut")).toBe(ring);
+    expect(ring.parentElement).toBe(h.node("#session-head"));
+  });
+
+  it("preserves the provider's risky mode label and its direct menu", () => {
+    const h = setup();
+    const mode = h.node(".compact-mode-warning");
     for (const modeId of ["auto", "acceptEdits", "plan", "agent"]) {
       h.post("modeChanged", { modeId });
       expect(mode.hidden).toBe(true);
@@ -213,11 +236,22 @@ describe("compact composer disclosure", () => {
     h.post("modeChanged", { modeId: "yolo", modes: ["yolo", "agent"] });
     expect(mode.textContent).toBe("Allow all");
     expect(mode.hidden).toBe(false);
-    h.post("contextUsage", { used: 94000, window: 100000 });
     h.draft("A longer draft");
-    expect(warning.textContent).toBe("Context 94%");
-    expect(warning.hidden).toBe(true);
-    expect(mode.hidden).toBe(true);
+    expect(mode.hidden).toBe(false);
+    expect(h.node(".compact-composer-warnings").nextElementSibling).toBe(h.card);
+  });
+
+  it("hides the header context action when the conversation becomes read-only, then restores it", () => {
+    const h = setup();
+    h.post("contextUsage", { used: 94000, window: 100000 });
+    h.tap("#donut");
+    expect(h.node("#context-popover").hidden).toBe(false);
+    h.post("sessionName", { sessionId: "s1", name: "Field notes", continuedIn: { id: "s2", title: "Continued" } });
+    expect(h.node("#donut").hidden).toBe(true);
+    expect(h.node("#context-popover").hidden).toBe(true);
+    h.post("sessionName", { sessionId: "s2", name: "Continued" });
+    expect(h.node("#donut").hidden).toBe(false);
+    expect(h.node("#donut").parentElement).toBe(h.node("#session-head"));
   });
 
   it("keeps a pressed Stop in place through a turn transition without sending the draft", async () => {
@@ -256,6 +290,13 @@ describe("compact composer disclosure", () => {
       expect(h.card.classList.contains("compact-composer")).toBe(false);
       expect(h.open()).toBe(false);
       expect(h.input.closest(".composer-toolbar")).toBeNull();
+      expect(h.node(".composer-toolbar #donut")).toBeTruthy();
+      expect(h.node(".composer #context-popover")).toBeTruthy();
+      expect(h.doc.querySelector(".compact-model-slot")).toBeNull();
+      h.post("contextUsage", { used: 62000, window: 100000 });
+      expect(h.node("#donut-label").textContent).toBe("62K/100K");
+      h.tap("#gear-btn");
+      expect(h.doc.querySelector(".model-picker-modes")).toBeNull();
       h.tap("#add-btn");
       expect(h.doc.querySelector(".compact-mode-item")).toBeNull();
     });

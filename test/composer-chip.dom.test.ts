@@ -7,8 +7,12 @@ const models = [
   { provider: "grok", modelId: "grok-fast", name: "Grok Fast", reasoningEffort: "low", reasoningEfforts: ["low", "medium"] },
 ];
 function boot(surface = "vscode", connected = true) {
-  const h = bootWebview({ remote: surface === "remote" || surface === "phone", vscode: surface === "vscode",
+  const h = bootWebview({ remote: surface === "remote" || surface === "phone" || surface === "compact", vscode: surface === "vscode",
     beforeScripts: (w) => {
+      if (surface === "compact") {
+        w.happyDOM.setViewport({ width: 320, height: 844 });
+        w.document.documentElement.setAttribute("data-compact-composer", "");
+      }
       if (surface === "vscode") return;
       const rail = w.document.createElement("aside"); rail.id = "projects-rail";
       rail.innerHTML = '<div id="rail-scroll"></div><div class="rail-foot"></div>';
@@ -29,6 +33,92 @@ const sequence = (h: H) => [...h.doc.querySelector("#add-popover")!.children].ma
   (el.classList.contains("popover-section") ? "heading: " : "row: ") + el.textContent?.trim());
 
 describe("composer chip", () => {
+  it("gives the model the narrow pill's full width before yielding the name and restores the effort when it fits", () => {
+    const h = boot("compact");
+    const slot = h.doc.querySelector<HTMLElement>(".compact-model-slot")!;
+    const chip = h.doc.querySelector<HTMLElement>("#gear-btn")!;
+    const name = chip.querySelector<HTMLElement>(".model-chip-name")!;
+    const word = chip.querySelector<HTMLElement>(".model-chip-effort")!;
+    expect(slot.contains(chip)).toBe(true);
+    // Supply layout widths to the disclosure path. The browser screens gate
+    // measures the actual pill, text, clipping and resizing in Chromium.
+    let nameRoom = 45;
+    Object.defineProperty(slot, "clientWidth", { get: () => 144 });
+    Object.defineProperty(chip, "clientWidth", { get: () => 144 });
+    Object.defineProperty(chip, "scrollWidth", { get: () => 144 });
+    Object.defineProperty(name, "clientWidth", { get: () => nameRoom });
+    Object.defineProperty(name, "scrollWidth", { get: () => 63 });
+    open(h, "input");
+    expect(word.hidden).toBe(true);
+    expect(chip.getAttribute("aria-label")).toContain("High");
+    click(h.window, h.doc.getElementById("messages")!);
+    nameRoom = 63;
+    open(h, "input");
+    expect(word.hidden).toBe(false);
+    h.window.close();
+  });
+
+  it("keeps effort and model previews while applying mode immediately on a narrow opted-in surface", () => {
+    const h = boot("compact");
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
+    open(h, "input");
+    open(h);
+    const mode = (id: string) => h.doc.querySelector<HTMLButtonElement>(`.model-picker-modes [data-mode="${id}"]`)!;
+    expect(mode("agent").getAttribute("aria-checked")).toBe("true");
+    expect(h.doc.querySelector("#gear-btn .effort-bars")).toBeNull();
+    click(h.window, effortButton(h, "medium"));
+    click(h.window, h.doc.querySelector('.model-picker-row[aria-checked="false"]')!);
+    click(h.window, mode("yolo"));
+    expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([{ type: "setMode", modeId: "yolo" }]);
+    dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
+    expect(mode("yolo").getAttribute("aria-checked")).toBe("true");
+    click(h.window, mode("yolo"));
+    open(h);
+    expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([
+      { type: "setMode", modeId: "yolo" },
+      { type: "setModel", modelId: "grok-fast", provider: "grok", effort: "medium" },
+    ]);
+    h.window.close();
+  });
+
+  it("locks model selection during a turn, and modes only during startup or an advertised restriction", () => {
+    const h = boot("compact");
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"], disabledModes: { plan: "Unavailable" } });
+    dispatch(h.window, { type: "setBusy", value: true });
+    open(h, "input");
+    open(h);
+    const mode = (id: string) => h.doc.querySelector<HTMLButtonElement>(`.model-picker-modes [data-mode="${id}"]`)!;
+    expect([...h.doc.querySelectorAll<HTMLButtonElement>(".model-picker-row")].every(row => row.disabled)).toBe(true);
+    expect(mode("yolo").disabled).toBe(false);
+    expect(mode("plan").disabled).toBe(true);
+    dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    expect(mode("yolo").disabled).toBe(true);
+    dispatch(h.window, { type: "setBusy", value: true, locked: false });
+    expect(mode("yolo").disabled).toBe(false);
+    open(h);
+    expect(h.posted.some(m => m.type === "setMode")).toBe(false);
+    h.window.close();
+  });
+
+  it("keeps a confirmed mode reply with its provider during a different provider preview", () => {
+    const h = boot("compact");
+    dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }, { id: "codex", connected: true }] });
+    dispatch(h.window, { type: "session", provider: "grok", currentModelId: "grok-build",
+      models: [...models, { provider: "codex", modelId: "codex-one", name: "Codex one" }] });
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
+    open(h, "input");
+    open(h);
+    click(h.window, h.doc.querySelector('.model-picker-modes [data-mode="yolo"]')!);
+    click(h.window, h.doc.querySelector('[data-model-key="codex:codex-one"] .model-picker-row')!);
+    dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
+    expect(h.doc.querySelector<HTMLElement>(".model-picker-modes")!.hidden).toBe(true);
+    click(h.window, h.doc.querySelector('[data-model-key="grok:grok-build"] .model-picker-row')!);
+    expect(h.doc.querySelector('.model-picker-modes [aria-checked="true"]')?.getAttribute("data-mode")).toBe("yolo");
+    open(h);
+    expect(h.posted.filter(m => ["setMode", "setModel"].includes(m.type))).toEqual([{ type: "setMode", modeId: "yolo" }]);
+    h.window.close();
+  });
+
   it("outlines both picker selections in forced colours", () => {
     const css = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
     const blocks = [...css.matchAll(/@media \(forced-colors: active\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)];
@@ -52,6 +142,7 @@ describe("composer chip", () => {
       "model-effort-strip", "model-picker-list", "model-picker-footer",
     ]);
     expect(pop.querySelector(".popover-back")).toBeNull();
+    expect(pop.querySelector(".model-picker-modes")).toBeNull();
     expect(chip.getAttribute("aria-expanded")).toBe("true");
     open(h); expect(pop.hidden).toBe(true);
     expect(chip.getAttribute("aria-expanded")).toBe("false");
