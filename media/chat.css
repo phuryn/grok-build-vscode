@@ -2655,8 +2655,7 @@ body.turn-busy .queued-steer:hover, body.turn-busy .queued-stop-send:hover, .que
 }
 /* Keep the row's space and tab stops when resting. Removing its height would
    move the next message under a pointer when the previous reveal closes.
-   The last settled footer is selected from the transcript itself, including
-   replayed, prepended and truncated histories. */
+   The renderer marks the latest settled reply and ordinary prompt. */
 .msg:is(.user, .agent) > .msg-actions {
   opacity: 0;
   pointer-events: none;
@@ -2667,8 +2666,7 @@ body.turn-busy .queued-steer:hover, body.turn-busy .queued-stop-send:hover, .que
 .msg:is(.user, .agent) > .msg-actions.has-rating,
 .msg:is(.user, .agent) > .msg-actions.steer-uncertain-actions,
 body.show-turn-duration .msg:is(.user, .agent) > .msg-actions:has(.msg-duration),
-#messages > .msg.agent:not(:has(~ .msg.agent > .msg-actions:not([hidden]))) > .msg-actions:not([hidden]),
-#messages > .msg.user:not([data-steer]):not(:has(~ .msg.user:not([data-steer]) > .msg-actions)) > .msg-actions {
+#messages > .msg.latest-actions > .msg-actions:not([hidden]) {
   opacity: 1;
   pointer-events: auto;
 }

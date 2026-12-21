@@ -33,40 +33,109 @@ function conversation(remote = false, vscode = false) {
   };
   const rows = (role: string) => [...h.doc.querySelectorAll<HTMLElement>(`#messages > .msg.${role} > .msg-actions`)];
   const revealed = () => h.doc.querySelector(".message-actions-revealed");
-  return { ...h, emit, turn, tap, rows, revealed, copied };
+  const expectLatest = async (agentIndex: number | null, userIndex: number | null) => {
+    await Promise.resolve(); // MutationObserver runs before the next paint.
+    for (const [role, index] of [["agent", agentIndex], ["user", userIndex]] as const) {
+      const marks = [...h.doc.querySelectorAll(`#messages > .msg.${role}.latest-actions`)];
+      expect(marks).toHaveLength(index === null ? 0 : 1);
+      if (index !== null) expect(marks[0]).toBe(rows(role)[index].parentElement);
+    }
+    expect(h.doc.querySelectorAll("#messages > .latest-actions")).toHaveLength(Number(agentIndex !== null) + Number(userIndex !== null));
+  };
+  return { ...h, emit, turn, tap, rows, revealed, copied, expectLatest };
 }
 
 describe.each(["desk", "linked", "vscode"])("message actions on %s", surface => {
-  it("uses the last settled turn footer through streaming, truncation and replay", () => {
+  it("uses the last settled turn footer through streaming, truncation and replay", async () => {
     const h = conversation(surface === "linked", surface === "vscode");
-    // The browser checks the sibling selector's computed opacity. Here check
-    // the real renderer's ordered, settled footers that feed that selector.
-    const latest = () => h.rows("agent").filter(row => !row.hidden).at(-1);
-    const prompt = () => h.rows("user").at(-1);
     h.turn("First");
-    expect(latest()).toBe(h.rows("agent")[0]);
+    await h.expectLatest(0, 0);
     h.emit({ type: "userMessage", text: "Second" });
     h.emit({ type: "agentStart" });
     h.emit({ type: "messageChunk", text: "Working" });
     h.emit({ type: "promptComplete" });
-    expect(latest()).toBe(h.rows("agent")[0]);
+    await h.expectLatest(0, 1);
     expect(h.rows("agent")[1].hidden).toBe(true);
-    expect(prompt()).toBe(h.rows("user")[1]);
     h.emit({ type: "agentEnd" });
-    expect(latest()).toBe(h.rows("agent")[1]);
+    await h.expectLatest(1, 1);
     expect(h.rows("agent").map(row => row.hidden)).toEqual([false, false]);
     h.emit({ type: "truncateMessages", surviving: 1 });
-    expect(latest()).toBe(h.rows("agent")[0]);
-    expect(prompt()).toBe(h.rows("user")[0]);
-    expect(prompt()?.querySelector<HTMLButtonElement>(".msg-edit-btn")?.hidden).toBe(false);
+    await h.expectLatest(0, 0);
+    expect(h.rows("user")[0].querySelector<HTMLButtonElement>(".msg-edit-btn")?.hidden).toBe(false);
     h.emit({ type: "clearMessages" });
     h.emit({ type: "historyReplay", active: true });
     h.turn("Restored first");
     h.turn("Restored second");
     h.emit({ type: "historyReplay", active: false });
-    expect(latest()).toBe(h.rows("agent")[1]);
-    expect(prompt()).toBe(h.rows("user")[1]);
+    await h.expectLatest(1, 1);
   });
+});
+
+it("keeps the latest marks through history prepend, Rewind and Edit", async () => {
+  const h = conversation();
+  (h.window as any).__grokHistoryWindow = 2;
+  h.emit({ type: "historyReplay", active: true });
+  for (const prompt of ["First", "Second", "Third", "Fourth"]) h.turn(prompt);
+  h.emit({ type: "historyReplay", active: false });
+  expect(h.rows("user")).toHaveLength(2);
+  await h.expectLatest(1, 1);
+  (h.window as any).__grokHistory.expandMore();
+  expect(h.rows("user")).toHaveLength(4);
+  await h.expectLatest(3, 3);
+
+  h.tap(h.rows("user")[2].parentElement!.querySelector(".body")!);
+  h.tap(h.rows("user")[2].querySelector(".msg-rewind-btn")!);
+  expect(h.posted).toContainEqual(expect.objectContaining({ type: "rewindSession", userBubbleIndex: 2 }));
+  h.emit({ type: "truncateMessages", surviving: 2 });
+  await h.expectLatest(1, 1);
+  h.tap(h.rows("user")[1].querySelector(".msg-edit-btn")!);
+  expect(h.posted).toContainEqual(expect.objectContaining({ type: "editLastMessage", userBubbleIndex: 1 }));
+  h.emit({ type: "truncateMessages", surviving: 1 });
+  await h.expectLatest(0, 0);
+  h.turn("Edited second");
+  await h.expectLatest(1, 1);
+  h.emit({ type: "truncateMessages", surviving: 0 });
+  await h.expectLatest(null, null);
+});
+
+it("keeps the ordinary prompt marked through steer and uncertain steer messages", async () => {
+  const h = conversation();
+  h.turn("First");
+  h.emit({ type: "userMessage", text: "Second" });
+  h.emit({ type: "agentStart" });
+  h.emit({ type: "messageChunk", text: "Working" });
+  h.emit({ type: "userMessage", text: "Steer", steer: true });
+  h.emit({ type: "userMessage", text: "Uncertain steer", steer: true, steerUncertain: true });
+  expect(h.rows("user")[3].classList.contains("steer-uncertain-actions")).toBe(true);
+  await h.expectLatest(0, 1);
+  h.emit({ type: "messageChunk", text: "Finished" });
+  h.emit({ type: "agentEnd" });
+  await h.expectLatest(1, 1);
+});
+
+it("recomputes marks on a repainted transcript and direct footer or steer changes", async () => {
+  const h = conversation(true);
+  const messages = h.doc.getElementById("messages")!;
+  messages.innerHTML = `
+    <div class="msg user latest-actions"><div class="msg-actions"></div></div>
+    <div class="msg agent latest-actions"><div class="msg-actions"></div></div>
+    <div class="msg user"><div class="msg-actions"></div></div>
+    <div class="msg agent"><div class="msg-actions"></div></div>
+    <div class="msg user latest-actions" data-steer="1"><div class="msg-actions"></div></div>
+    <div class="msg agent latest-actions"><div class="msg-actions" hidden></div></div>`;
+  await h.expectLatest(1, 1);
+  h.rows("agent")[2].hidden = false;
+  h.rows("user")[2].parentElement!.removeAttribute("data-steer");
+  await h.expectLatest(2, 2);
+  h.rows("agent")[2].hidden = true;
+  h.rows("user")[2].parentElement!.setAttribute("data-steer", "1");
+  await h.expectLatest(1, 1);
+  const footer = h.rows("agent")[1];
+  const agent = footer.parentElement!;
+  footer.remove();
+  await h.expectLatest(0, 1);
+  agent.appendChild(footer);
+  await h.expectLatest(1, 1);
 });
 
 it("moves and toggles a touch reveal, while mouse and cancelled or moved touches leave it alone", () => {

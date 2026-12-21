@@ -433,6 +433,12 @@ describe("message actions disclose on demand", () => {
     expect(css).toMatch(/\.msg-actions \{[^}]*color:\s*var\(--vscode-descriptionForeground\)/);
   });
 
+  it("uses the renderer's latest marks to reveal settled rows", () => {
+    const reveal = css.match(/\.msg:is\(\.user, \.agent\)\.message-actions-revealed > \.msg-actions,[^{}]*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/)![0];
+    expect(reveal).toContain("#messages > .msg.latest-actions > .msg-actions:not([hidden])");
+    expect(reveal).not.toMatch(/:has\(\s*~/);
+  });
+
   it("keeps rating, enabled duration and uncertain corrections at full strength", () => {
     const reveal = css.match(/\.msg:is\(\.user, \.agent\)\.message-actions-revealed > \.msg-actions,[^{}]*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/)![0];
     expect(reveal).toContain("> .msg-actions.has-rating,");

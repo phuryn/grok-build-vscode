@@ -15251,6 +15251,20 @@
     }
   }
 
+  function refreshLatestActions() {
+    let foundAgent = false;
+    let foundUser = false;
+    for (let message = messagesEl.lastElementChild; message; message = message.previousElementSibling) {
+      let latest = false;
+      if (!foundAgent && message.matches(".msg.agent") && message.querySelector(":scope > .msg-actions:not([hidden])")) {
+        foundAgent = latest = true;
+      } else if (!foundUser && message.matches(".msg.user:not([data-steer])") && message.querySelector(":scope > .msg-actions")) {
+        foundUser = latest = true;
+      }
+      if (message.classList.contains("latest-actions") !== latest) message.classList.toggle("latest-actions", latest);
+    }
+  }
+
   function applyShowTurnDuration(value) {
     state.showTurnDuration = value;
     document.body.classList.toggle("show-turn-duration", value);
@@ -21195,6 +21209,24 @@ ${fullText}`
     attributes: true,
     attributeFilter: ["hidden", "class", "style"],
   });
+
+  // Only transcript order, direct footers and steer status can change which
+  // rows are latest. Ignore streamed content inside a bubble, and recompute
+  // from the DOM so cached and prepended messages are handled too.
+  const latestActionsObserver = new MutationObserver(records => {
+    if (records.some(({ target, type, attributeName }) => {
+      if (type === "childList") return target === messagesEl || target.parentElement === messagesEl && target.matches(".msg");
+      if (attributeName === "data-steer") return target.parentElement === messagesEl && target.matches(".msg.user");
+      return target.parentElement?.parentElement === messagesEl && target.matches(".msg-actions");
+    })) refreshLatestActions();
+  });
+  latestActionsObserver.observe(messagesEl, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["hidden", "data-steer"],
+  });
+  refreshLatestActions();
 
   // Pin state is a user-intent bit, not a distance-from-bottom measurement.
   // Content growth, focus(), programmatic scrollTop, and UA scroll-into-view
