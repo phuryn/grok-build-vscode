@@ -7,6 +7,8 @@ import { createGunzip } from "node:zlib";
 import { downloadCodexAsset, extractTarFile, type CodexDownload, type DownloadProgress } from "./codex-managed-installer";
 import { extractZipFile } from "./zip-extract";
 
+// Bumping this: re-test dsh's Windows shell sandbox before keeping or dropping
+// resources/deepseek/windows-shell.patch.yml (research/deepseek-acp.md § Windows shell).
 export const DEEPSEEK_VERSION = "0.2.1-rc.5";
 export const DEEPSEEK_NODE_VERSION = "22.23.4";
 /** The pinned tree's npm lock, as shipped in resources/deepseek. */

@@ -299,6 +299,23 @@ elevated launch, temp-path workaround or vendor edit is needed. Minimal already
 uses a persistent full-access terminal. Muse's precedent is commit `40f793c`;
 its launch rule is unchanged.
 
+**Measured 2026-12-21, to revisit on every dsh bump.** dsh's own runner
+(`dsh-sandbox-windows-acl/lib/runner.js`, `workspace-write`), run from a
+non-elevated shell on scratch folders, at 0.2.1-rc.5 and 0.3.0-rc.4:
+
+- It cannot start on a folder created under a folder made at the root of `C:`
+  (such as `C:\GitHub`): `SetNamedSecurityInfoW failed (Win32 5)`. The creator
+  gets WRITE_DAC as owner but not WRITE_OWNER, because root-level ACLs carry no
+  CREATOR OWNER entry. It starts on folders under the user profile.
+- Inside it, reads, workspace edits, node, tsc and local git work. These fail:
+  any Node child process with piped stdio (`spawn EPERM`; the README lists this
+  limit), so npm install scripts and vitest; npm's default cache under
+  `%LOCALAPPDATA%`; git over HTTPS (schannel `SEC_E_NO_CREDENTIALS`); Python
+  3.13 venv, pip and `tempfile` cleanup (`WinError 5`).
+
+Until those pass, the Windows Default overlay stays. Re-run the same checks
+when `DEEPSEEK_VERSION` changes.
+
 ### Catalog, Compact and child results
 
 The [model controller](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.5/packages/acp/acp/src/model-control.ts#L145)
