@@ -514,11 +514,43 @@ describe("model pins in the composer picker", () => {
     h.posted.length = 0;
     pinButton(h.doc, fast).focus();
     click(h.window, pinButton(h.doc, fast));
-    expect(h.doc.activeElement).toBe(catalogPin());
+    // The Pinned section keeps focus: the row now in the unpinned row's place.
+    expect(h.doc.activeElement).toBe(pinButton(h.doc, claude));
+    expect(h.doc.activeElement?.closest("[data-pinned]")).toBeTruthy();
     expect(pinButton(h.doc, fast).getAttribute("aria-pressed")).toBe("false");
     expect(items(h.doc)).toEqual(original);
     expect(h.posted).toEqual([{ type: "toggleModelPin", provider: "grok", modelId: "grok-fast", pinned: false }]);
     await h.window.happyDOM.close();
+  });
+
+  it("unpins several models from the Pinned section without scrolling to the catalog", async () => {
+    const h = bootWebview({ remote: true });
+    dispatch(h.window, { type: "providerState", providers });
+    advertise(h, grok, fast, claude);
+    openModelPicker(h, [grok, fast, claude]);
+    const pinnedPin = (model: typeof grok) =>
+      h.doc.querySelector<HTMLButtonElement>(`.model-picker-option[data-pinned] [data-model-pin="${model.provider}:${model.modelId}"]`);
+    const scrolled: string[] = [];
+    const original = h.window.HTMLElement.prototype.scrollIntoView;
+    h.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.closest(".model-picker-option")?.hasAttribute("data-pinned") ? "pinned" : "catalog");
+    };
+    try {
+      pinnedPin(grok)!.focus();
+      click(h.window, pinnedPin(grok)!);
+      expect(h.doc.activeElement).toBe(pinnedPin(fast)); // the next pinned row took its place
+      click(h.window, pinnedPin(fast)!);
+      expect(h.doc.activeElement).toBe(pinnedPin(claude));
+      click(h.window, pinnedPin(claude)!); // the last pin: nothing pinned is left
+      expect(h.doc.querySelector("[data-pinned]")).toBeNull();
+      expect(h.doc.activeElement).toBe(pinButton(h.doc, claude));
+      expect(scrolled).toEqual([]);
+      expect(h.posted.filter(m => m.type === "toggleModelPin").map(m => `${m.modelId}:${m.pinned}`))
+        .toEqual(["grok-build:false", "grok-fast:false", "sonnet:false"]);
+    } finally {
+      h.window.HTMLElement.prototype.scrollIntoView = original;
+      await h.window.happyDOM.close();
+    }
   });
 
   it("keeps identical model ids from different providers distinct", async () => {

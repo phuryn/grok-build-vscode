@@ -5428,6 +5428,8 @@
     refreshPickerPins = () => {
       const active = document.activeElement;
       const previous = active?.closest(".model-picker-option[data-pinned]");
+      const pinnedRows = () => [...list.querySelectorAll(".model-picker-option[data-pinned]")];
+      const previousIndex = previous ? pinnedRows().indexOf(previous) : -1;
       const top = scroller.scrollTop;
       const anchor = list.querySelector(".model-picker-option:not([data-pinned])");
       const before = anchor?.offsetTop;
@@ -5446,9 +5448,22 @@
         }
         list.prepend(shortcuts);
       }
-      if (top && anchor) scroller.scrollTop = top + anchor.offsetTop - before;
-      if (previous) refocus(previous.dataset.modelKey, true, active);
-      else if (list.contains(active)) active.scrollIntoView?.({ block: "nearest" });
+      // A toggle from the Pinned section keeps that section where it is, so
+      // the next pinned row slides under the finger; one from the catalog keeps
+      // the catalog row still instead.
+      if (top && anchor && !previous) scroller.scrollTop = top + anchor.offsetTop - before;
+      const key = previous?.dataset.modelKey;
+      if (key && pinnedRows().some(row => row.dataset.modelKey === key)) refocus(key, true, active);
+      else if (previous) {
+        // Unpinned from the Pinned section: stay there, on the row that took
+        // its place, and never scroll down to the model's catalog row.
+        const rows = pinnedRows();
+        const row = rows[Math.min(previousIndex, rows.length - 1)];
+        const sameKind = active.dataset.modelPin ? ".model-picker-pin" : ".model-picker-row";
+        const target = row?.querySelector(sameKind) ||
+          [...list.querySelectorAll(`.model-picker-option ${sameKind}`)].find(button => button.closest(".model-picker-option").dataset.modelKey === key);
+        target?.focus({ preventScroll: true });
+      } else if (list.contains(active)) active.scrollIntoView?.({ block: "nearest" });
     };
     let group = "";
     for (const m of models) {
