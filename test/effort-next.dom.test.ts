@@ -55,7 +55,7 @@ describe("effort for the next turn", () => {
       const changes = () => posted.filter(m => ["setEffort", "setModel", "cancel"].includes(m.type));
       const expected = { type: "setEffort", level: "low", ...(busy ? {
         nextTurn: { sessionId: "current", provider: "codex", modelId },
-      } : { pickerCommitId: expect.any(String) }) };
+      } : {}) };
       if (busy) expect(changes()).toEqual([expected]);
       toggle();
       if (busy) {

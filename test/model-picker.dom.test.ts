@@ -241,8 +241,8 @@ describe("model picker provider marks and manage-providers", () => {
       else if (row.textContent?.includes("muse-spark")) expect(heading).toBe("Muse Code");
     }
     pickerPage(h.window, h.doc, "main");
-    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
-    click(h.window, $(h.doc, "gear-btn"));
+    pickerPage(h.window, h.doc, "mode");
+    expect($(h.doc, "gear-popover").hidden).toBe(true);
     expect(h.posted).toContainEqual({ type: "setModel", modelId: "grok-4.7", provider: "grok" });
     expect(h.posted).not.toContainEqual({ type: "setMode", modeId: "plan" });
     // Older hosts omit modes and row providers. Their original fallbacks still
@@ -257,9 +257,8 @@ describe("model picker provider marks and manage-providers", () => {
     await h.window.happyDOM.close();
   });
 
-  it("preserves all four Muse modes when previewing another Muse model", async () => {
+  it("preserves all four Muse modes after committing another Muse model", async () => {
     const h = bootWebview();
-    dispatch(h.window, { type: "initialState", capabilities: { pickerCommitAcknowledgment: true } });
     dispatch(h.window, { type: "providerState", providers: [{ id: "muse", connected: true }] });
     openModelPicker(h, [
       { provider: "muse", modelId: "muse-spark-1.3", name: "muse-spark-1.3" },
@@ -267,6 +266,12 @@ describe("model picker provider marks and manage-providers", () => {
     ], { provider: "muse", currentModelId: "muse-spark-1.3" });
     dispatch(h.window, { type: "modeChanged", modeId: "denyUnmatched", modes: ["yolo", "agent", "onRequest", "denyUnmatched"] });
     click(h.window, h.doc.querySelectorAll(".model-picker-row")[1]);
+    pickerPage(h.window, h.doc, "mode");
+    expect($(h.doc, "gear-popover").hidden).toBe(true);
+    expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([
+      { type: "setModel", modelId: "muse-spark-1.2", provider: "muse" },
+    ]);
+    dispatch(h.window, { type: "modelChanged", modelId: "muse-spark-1.2" });
     pickerPage(h.window, h.doc, "mode");
     expect($(h.doc, "gear-btn").title).toContain("Deny unmatched");
     expect([...h.doc.querySelectorAll(".mode-item-label")].map(row => row.textContent)).toEqual(["Allow all", "Prompt unmatched", "On request", "Deny unmatched"]);

@@ -594,7 +594,6 @@
   let effortBaseline = null;  // what the host had when this opening began
   let modelPending = null;    // {modelId, provider} the list is showing, once it has moved
   let modelBaseline = null;   // what the host had when this opening began
-  let pickerCommitId = null;  // the host has not finished applying the commit
   let pickerStateKey = "";
   let compactChipSlot;
   const sendBtn = $("send-btn");
@@ -5183,8 +5182,8 @@
   const pickerTitles = { main: l10n("Model"), effort: l10n("Effort"), mode: l10n("Mode"), more: l10n("More models") };
 
   function setPickerPage(page, returnTo) {
-    if (page === "mode" && flushPicker() && !pickerCommitId) {
-      // Older hosts cannot confirm that a live change or restart has finished.
+    if (page === "mode" && flushPicker()) {
+      // Reopen Mode after the model or effort change has been applied.
       closePopovers();
       return;
     }
@@ -5212,7 +5211,7 @@
     const focusedOption = focused?.closest(".model-picker-option");
     const focusedKey = focusedOption?.dataset.modelKey;
     const focusedCopy = focusedOption?.hasAttribute("data-pinned");
-    if ((pickerPage === "mode" && !modeAvailable && !pickerCommitId) || (pickerPage === "effort" && (!currentModel() || !modelOffersEffort(currentModel())))) pickerPage = "main";
+    if ((pickerPage === "mode" && !modeAvailable) || (pickerPage === "effort" && (!currentModel() || !modelOffersEffort(currentModel())))) pickerPage = "main";
     state.gearView = "model";
     gearPopover.replaceChildren();
     gearPopover.classList.add("model-picker");
@@ -5416,7 +5415,7 @@
       const settings = document.createElement("div");
       settings.className = "picker-group picker-settings";
       if (modelOffersEffort(currentModel()) && currentModel()) settings.appendChild(pickerNavigation("effort", effortDisplayLabel(effectiveEffort(), effortLevelsForModel()) || l10n("Default")));
-      if (modeAvailable || (state.hostCaps?.pickerCommitAcknowledgment && (modelPending || pickerCommitId))) {
+      if (modeAvailable || modelPending) {
         settings.appendChild(pickerNavigation("mode", modeAvailable ? modeMeta(state.currentModeId).label.replace(/ mode$/i, "") : ""));
       }
       if (settings.childElementCount) scroller.appendChild(settings);
@@ -6182,15 +6181,14 @@
         modelCatalogFailsafe = null;
         setModelCatalogPending(false);
       }, Number(window.__grokModelCatalogFailsafeMs) > 0 ? Number(window.__grokModelCatalogFailsafeMs) : MODEL_CATALOG_FAILSAFE_MS);
-      // Keep Mode open through its own commit so it can show the new catalog.
-      // Other pickers close with the catalog they were opened on.
-      if (!gearPopover.hidden && state.gearSurface === "composer" && !(pickerPage === "mode" && pickerCommitId)) closePopovers();
+      // A picker already open on the old catalog closes with it.
+      if (!gearPopover.hidden && state.gearSurface === "composer") closePopovers();
     }
     syncModelChip();
   }
 
   function modelSelectionLocked() {
-    if (newComposerHold || pickerCommitId || state.busyLocked || state.startingPhase || composerClosed()) return true;
+    if (newComposerHold || state.busyLocked || state.startingPhase || composerClosed()) return true;
     if (state.activeProvider === "grok" && (state.busy || state.contextWindowSelection?.changing)) return true;
     return state.busy || !currentModel() || (state.providersKnown
       && !state.providers.some((p) => p.connected && !p.needsLogin));
@@ -6200,7 +6198,7 @@
     if (!state.busy) return modelSelectionLocked();
     const model = currentModel();
     // An older host would run a live setter or even restart on this message.
-    return !state.hostCaps?.nextTurnEffort || pickerCommitId || state.busyLocked || state.startingPhase || state.startupStatus
+    return !state.hostCaps?.nextTurnEffort || state.busyLocked || state.startingPhase || state.startupStatus
       || state.replaying || composerClosed() || !state.contextSelectionSessionId
       || modelPending !== null || !model?.supportsReasoningEffort
       || !model.reasoningEfforts?.some(level => level && !HIDDEN_EFFORTS.has(level))
@@ -6355,13 +6353,7 @@
       message = { type: "setEffort", level };
     }
     if (!message) return false;
-    if (state.hostCaps?.pickerCommitAcknowledgment && hostWait.available()) {
-      pickerCommitId = newRemoteTabToken();
-      if (pickerCommitId) message.pickerCommitId = pickerCommitId;
-    }
-    if (vscode.postMessage(message) === false) pickerCommitId = null;
-    syncModelChip();
-    syncModeWarning();
+    vscode.postMessage(message);
     return true;
   }
 
@@ -6519,7 +6511,7 @@
     return JSON.stringify([offeredModeIds(), state.activeProvider, state.currentModeId, state.disabledModes,
       state.busy, state.busyLocked, state.startingPhase, state.planModeAvailable, state.planModeRecheckable,
       state.planModeUnavailableReason, state.autoReviewUnsandboxed, modeAvailable,
-      modelPending, effortPending, pickerCommitId, visibleUserBubbleCount(), effectiveEffort(), effortSelectionLocked()]);
+      modelPending, effortPending, visibleUserBubbleCount(), effectiveEffort(), effortSelectionLocked()]);
   }
 
   function refreshPickerState() {
@@ -6585,7 +6577,7 @@
   }
 
   function modeSelectionLocked() {
-    return !!(pickerCommitId || state.busyLocked || state.startingPhase || composerClosed());
+    return !!(state.busyLocked || state.startingPhase || composerClosed());
   }
 
   function openModePopover(fromLabel = false) {
@@ -26402,11 +26394,6 @@ ${fullText}`
         // more detail and with the phase attached. Answering both would abandon
         // the in-flight reads twice for one reconnection.
         if (hostWait.snapshot()) break;
-        if (pickerCommitId) {
-          pickerCommitId = null;
-          refreshModelControls();
-          syncModeWarning();
-        }
         receiveBackgroundCommands([]);
         syncRecentRailSearch(true);
         if (recentRailSearch) renderRail();
@@ -26421,13 +26408,6 @@ ${fullText}`
         // `git status` riding on every flap of a phone's radio.
         if (!msg.link) break;
         if (!msg.link.reachable) {
-          // A lost connection can also lose the private commit reply. The
-          // restored session snapshot supplies the confirmed catalog.
-          if (pickerCommitId) {
-            pickerCommitId = null;
-            refreshModelControls();
-            syncModeWarning();
-          }
           receiveBackgroundCommands([...backgroundCommands.values()].map(command => command.status === "running"
             ? { ...command, status: "unavailable", stopToken: undefined } : command));
         }
@@ -27389,17 +27369,6 @@ ${fullText}`
         break;
       }
       case "modeChanged": {
-        if (msg.pickerCommitId) {
-          if (msg.pickerCommitId !== pickerCommitId) break;
-          pickerCommitId = null;
-          // A refused switch can leave the old session in place. Use the
-          // confirmed provider and model along with its mode catalog.
-          state.activeProvider = shownProvider(msg.provider);
-          state.activeProviderNamed = true;
-          if (typeof msg.modelId === "string") state.currentModelId = msg.modelId;
-          syncModelChip();
-          syncProviderVoice();
-        }
         const offered = Array.isArray(msg.modes)
           ? msg.modes.filter((id) => Object.hasOwn(MODE_META, id) || Object.hasOwn(MUSE_MODE_META, id))
           : null;
@@ -28631,7 +28600,6 @@ ${fullText}`
           state.repoSwitchPending = false;
           renderRepoChip();
         }
-        updateSendButton();
         if (!state.busy) {
           // Anything typed during startup is flushed by the host. Reveal the
           // version only now; initialized fires before session startup finishes.
@@ -28641,6 +28609,7 @@ ${fullText}`
             if (!welcomeHoldActive()) setWelcomeStatus(`Connected${ver}`, false); // settled — no spinner
           }
         }
+        updateSendButton();
         // The end of startup opens the chip whether or not a catalog came: on
         // a failed start it shows what the picker shows on failure.
         if (!state.busy && !state.replaying && state.modelCatalogPending) setModelCatalogPending(false);

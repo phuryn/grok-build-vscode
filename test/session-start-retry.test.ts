@@ -896,7 +896,7 @@ describe("startSession bounded spawn retry", () => {
     expect(el("gear-btn").textContent).toContain("Grok 4.7");
     expect(h.posted.filter(m => m.type === "setModel")).toEqual([]);
     pickerPage(h.window, h.doc, "main");
-    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
+    expect(h.doc.querySelector('[data-picker-page="mode"] .picker-value')?.textContent).toBe("");
     click(h.window, el("gear-btn"));
     expect.soft((el("input") as HTMLTextAreaElement).placeholder).toContain("Ask Grok");
     const pick = h.posted.find(m => m.type === "setModel")!;

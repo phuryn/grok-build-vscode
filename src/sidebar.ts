@@ -5595,7 +5595,7 @@ export class GrokSidebar {
   }
 
   /** Idle changes apply live where supported and retain their restart flow.
-   *  The picker commit's private mode snapshot is sent by onMessage. The chip sets the
+   *  Deliberately NOT acknowledged back to the renderer. The chip sets the
    *  level optimistically and reconciles on the next `initialState` —
    *  exactly as the effort dots did before it. Emitting `initialState` as
    *  an acknowledgement looks free and is not: `emit` buffers it into the
@@ -16237,18 +16237,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async onMessage(msg: WebviewMsg, origin: MsgOrigin, clientId?: string, tab?: EditorChatTab): Promise<void> {
-    const pickerCommitId = (msg.type === "setModel" || msg.type === "setEffort") ? msg.pickerCommitId : undefined;
-    const pickerRequester = pickerCommitId && clientId ? this.captureRemoteRequester(clientId) : undefined;
+    if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) {
+      const refusal: HostMsg = { type: "error", text: CLOUD_UPDATE_REFUSAL,
+        ...(msg.type === "queueSubmit" ? { submissionId: msg.submissionId, deliveryRefused: true } : {}) };
+      if (msg.type === "toggleModelPin") this.post(this.modelPinsMessage());
+      if (origin === "remote" && clientId) this.sendRemoteClient(clientId, refusal);
+      else if (tab) this.emitEditorSession(tab.session, refusal);
+      else this.post(refusal);
+      return;
+    }
     try {
-      if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) {
-        const refusal: HostMsg = { type: "error", text: CLOUD_UPDATE_REFUSAL,
-          ...(msg.type === "queueSubmit" ? { submissionId: msg.submissionId, deliveryRefused: true } : {}) };
-        if (msg.type === "toggleModelPin") this.post(this.modelPinsMessage());
-        if (origin === "remote" && clientId) this.sendRemoteClient(clientId, refusal);
-        else if (tab) this.emitEditorSession(tab.session, refusal);
-        else this.post(refusal);
-        return;
-      }
       const dispatch = () => this.onAdmittedMessage(msg, origin, clientId, tab);
       await this.withCloudHostWork(dispatch);
     } catch (error) {
@@ -16260,23 +16258,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (clientId) this.sendRemoteClient(clientId, reply);
       else if (tab) this.emitEditorSession(tab.session, reply);
       else this.postLocal(reply);
-    } finally {
-      if (pickerCommitId) {
-        // Even a live effort change may finish without emitting any frame.
-        // Reply privately after the entire picker operation, including a
-        // restart or refusal, with the mode catalog of the resulting session.
-        const target = pickerRequester ? this.resolveRemoteRequester(pickerRequester) : undefined;
-        const session = pickerRequester ? (target && this.remoteClients.active(target)) : tab?.session ?? this.focused;
-        if (session) {
-          const reply: HostMsg = {
-            ...sessionModeMessage(session, this.displayMode(session)),
-            pickerCommitId, provider: session.provider, modelId: session.client?.currentModelId,
-          };
-          if (target) this.sendRemoteClient(target, reply);
-          else if (tab) this.emitEditorSession(session, reply);
-          else this.postLocal(reply);
-        }
-      }
     }
   }
 

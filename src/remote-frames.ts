@@ -303,17 +303,13 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         ? msg as WebviewMsg : null;
     case "setEffort": {
       if (typeof value.level !== "string") return null;
-      if (value.pickerCommitId !== undefined && (typeof value.pickerCommitId !== "string" || !REMOTE_TAB_TOKEN_RE.test(value.pickerCommitId))) return null;
-      if (value.nextTurn === undefined) return { type: "setEffort", level: value.level, ...(value.pickerCommitId ? { pickerCommitId: value.pickerCommitId } : {}) };
+      if (value.nextTurn === undefined) return { type: "setEffort", level: value.level };
       const target = value.nextTurn as Record<string, unknown> | null;
       if (!target || typeof target.sessionId !== "string" || typeof target.provider !== "string"
         || typeof target.modelId !== "string") return null;
       const { sessionId, provider, modelId } = target;
       return { type: "setEffort", level: value.level, nextTurn: { sessionId, provider, modelId } };
     }
-    case "setModel":
-      return value.pickerCommitId === undefined || (typeof value.pickerCommitId === "string" && REMOTE_TAB_TOKEN_RE.test(value.pickerCommitId))
-        ? msg as WebviewMsg : null;
     case "setMode":
       if (!isModeId(value.modeId)) return null;
       if (value.modeId !== "autoReview") return { type: "setMode", modeId: value.modeId };

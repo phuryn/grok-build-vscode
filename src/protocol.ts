@@ -103,7 +103,6 @@ export const HOST_CAPABILITIES = {
   imageReceipts: true,
   removeRestoredChip: true,
   nextTurnEffort: true,
-  pickerCommitAcknowledgment: true,
   // Read-only project file browse for AFK Pilot (phone/browser). Field presence
   // is the gate — never a version check. Local VS Code / desktop webviews
   // receive the flag but must not draw a second explorer; only IS_REMOTE clients
@@ -435,8 +434,6 @@ export type HostUiCapabilities = {
   removeRestoredChip?: boolean;
   /** A busy setEffort can be saved without touching the running prompt. */
   nextTurnEffort?: boolean;
-  /** Model/effort commits can request a mode snapshot after the change settles. */
-  pickerCommitAcknowledgment?: boolean;
 };
 
 /** One host-owned queued follow-up. `chips` omitted means none. */
@@ -792,7 +789,7 @@ export type HostMsg =
   // keeps its previous rule (Muse's button hidden, Codex without Plan).
   // Muse's native-id advertisement (three on cloud, four on desk) gates its names and new setMode values;
   // disabledModes adds launch restrictions without removing the choices.
-  | { type: "modeChanged"; deepseekHarness?: "default" | "minimal"; deepseekShellUnsandboxed?: boolean; deepseekHarnessLocked?: boolean; deepseekHarnessContext?: { sessionId: string; modelId?: string; generation: number }; modeId: string; modes?: ModeId[]; disabledModes?: Partial<Record<ModeId, string>>; autoReviewUnsandboxed?: true; pickerCommitId?: string; provider?: AcpProvider; modelId?: string }
+  | { type: "modeChanged"; deepseekHarness?: "default" | "minimal"; deepseekShellUnsandboxed?: boolean; deepseekHarnessLocked?: boolean; deepseekHarnessContext?: { sessionId: string; modelId?: string; generation: number }; modeId: string; modes?: ModeId[]; disabledModes?: Partial<Record<ModeId, string>>; autoReviewUnsandboxed?: true }
   | { type: "openModePopover" }
   | { type: "voiceState"; status: "listening" | "transcribing" | "idle"; backend?: "muse" }
   | { type: "voiceConfigured"; value: boolean; sendPhrase?: string; keyterms?: string[]; backendState?: VoiceBackendState }
@@ -1345,7 +1342,7 @@ export type WebviewMsg =
       sites?: { oldText: string; newText: string; oldLine?: number; newLine?: number }[];
     }
   | { type: "exportExpr"; action: string; kind: string; current?: string; svg?: string; png?: string; svgDark?: string; svgLight?: string }
-  | { type: "setEffort"; level: string; pickerCommitId?: string; nextTurn?: { sessionId: string; provider: string; modelId: string } }
+  | { type: "setEffort"; level: string; nextTurn?: { sessionId: string; provider: string; modelId: string } }
   | { type: "addProjectFolder"; openSession?: boolean }
   | { type: "openProjectImport"; offerId: string }
   | { type: "addImportedProjects"; offerId: string; projectIds: string[] }
@@ -1540,7 +1537,7 @@ export type WebviewMsg =
   // before the switch beside it had written one. A host too old to read the
   // field applies the model and ignores the level — the picker then reconciles
   // to what the session runs at, and changing effort alone still works.
-  | { type: "setModel"; modelId: string; provider?: AcpProvider; effort?: string; pickerCommitId?: string }
+  | { type: "setModel"; modelId: string; provider?: AcpProvider; effort?: string }
   | { type: "installCodex" }
   | { type: "cancelCodexInstall" }
   | { type: "installAgy" }

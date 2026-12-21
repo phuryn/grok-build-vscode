@@ -60,7 +60,7 @@ describe("composer chip", () => {
 
   it("commits effort and model before applying mode on a narrow opted-in surface", () => {
     const h = boot("compact");
-    dispatch(h.window, { type: "initialState", effort: "high", capabilities: { pickerCommitAcknowledgment: true } });
+    dispatch(h.window, { type: "initialState", effort: "high" });
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
     open(h, "input");
     open(h);
@@ -73,9 +73,11 @@ describe("composer chip", () => {
     click(h.window, h.doc.querySelector('.model-picker-row[aria-checked="false"]')!);
     pickerPage(h.window, h.doc, "mode");
     const change = h.posted.find(m => m.type === "setModel")!;
-    expect(change).toEqual({ type: "setModel", modelId: "grok-fast", provider: "grok", effort: "medium", pickerCommitId: expect.any(String) });
-    expect(mode("yolo").disabled).toBe(true);
-    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"], provider: "grok", modelId: "grok-fast", pickerCommitId: change.pickerCommitId });
+    expect(change).toEqual({ type: "setModel", modelId: "grok-fast", provider: "grok", effort: "medium" });
+    expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([change]);
+    expect(h.doc.getElementById("gear-popover")!.hidden).toBe(true);
+    dispatch(h.window, { type: "modelChanged", modelId: "grok-fast", effort: "medium" });
+    pickerPage(h.window, h.doc, "mode");
     click(h.window, mode("yolo"));
     expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([change, { type: "setMode", modeId: "yolo" }]);
     dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
@@ -124,7 +126,7 @@ describe("composer chip", () => {
     click(h.window, h.doc.querySelector('[data-model-key="codex:codex-one"] .model-picker-row')!);
     dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
     pickerPage(h.window, h.doc, "main");
-    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
+    expect(h.doc.querySelector('[data-picker-page="mode"] .picker-value')?.textContent).toBe("");
     pickerPage(h.window, h.doc, "more");
     click(h.window, h.doc.querySelector('[data-model-key="grok:grok-build"] .model-picker-row')!);
     pickerPage(h.window, h.doc, "mode");

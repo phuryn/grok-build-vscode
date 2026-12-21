@@ -279,7 +279,6 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "setEffort":
       if (!isString(raw.level)) return null;
-      if (!opt(raw.pickerCommitId, isString)) return null;
       if (raw.nextTurn !== undefined) {
         const target = raw.nextTurn as Record<string, unknown>;
         if (!target || !isString(target.sessionId) || !isString(target.provider) || !isString(target.modelId)) return null;
@@ -408,7 +407,6 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "setModel":
       if (!isString(raw.modelId)) return null;
-      if (!opt(raw.pickerCommitId, isString)) return null;
       if (!opt(raw.provider, isInternalProvider)) return null;
       break;
     case "listSessions":
