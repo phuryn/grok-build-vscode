@@ -55,6 +55,7 @@ describe("per-turn thumbs (#114)", () => {
     expect(posted).toEqual([{ type: "turnFeedback", rating: 1 }]);
     dispatch(window, { type: "turnFeedbackAck", rating: 1 });
     expect(footers[1].querySelector(".msg-thumb-up")!.getAttribute("aria-pressed")).toBe("true");
+    expect(footers[1].classList.contains("has-rating")).toBe(true);
     posted.length = 0;
     click(window, footers[1].querySelector(".msg-thumb-up")!);
     expect(posted[0]).toMatchObject({ type: "turnFeedback", rating: 0 });

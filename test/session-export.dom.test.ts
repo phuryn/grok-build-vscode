@@ -1,4 +1,4 @@
-// DOM regression for session Markdown export + dimmed message actions.
+// DOM regression for session Markdown export + message actions.
 // Drives the real media/chat.js path: the ⋯ menu records the same host events
 // the renderer consumes, then posts openText (desk) or triggers an <a download>
 // (remote).
@@ -415,29 +415,29 @@ describe("VS Code session overflow", () => {
   });
 });
 
-describe("message actions stay dimmed until hover or focus", () => {
-  it("defaults .msg-actions to a dim opacity, not hidden", () => {
-    const rule = css.slice(css.indexOf(".msg-actions {"));
-    const body = rule.slice(0, rule.indexOf("}"));
-    expect(body).toMatch(/opacity:\s*0\.4/);
-    expect(body).not.toMatch(/opacity:\s*0\s*;/);
+describe("message actions disclose on demand", () => {
+  it("keeps earlier rows laid out and keyboard reachable at rest", () => {
+    const body = css.match(/\.msg:is\(\.user, \.agent\) > \.msg-actions \{[^}]*\}/)?.[0];
+    expect(body).toMatch(/opacity:\s*0;/);
+    expect(body).toMatch(/pointer-events:\s*none/);
+    expect(body).not.toMatch(/display:\s*none|visibility:\s*hidden/);
   });
 
-  it("raises them to full opacity on hover and :focus-visible", () => {
-    expect(css).toMatch(
-      /\.msg\.user:hover \.msg-actions,\s*\.msg\.agent:hover \.msg-actions,\s*\.msg-actions:focus-within,\s*\.msg-actions:focus-visible\s*\{[^}]*opacity:\s*1/,
-    );
+  it("raises them to full opacity on hover and keyboard focus", () => {
+    expect(css).toMatch(/\.msg:is\(\.user, \.agent\) > \.msg-actions:focus-within,[^{}]*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
+    expect(css).toMatch(/@media \(hover: hover\) \{\s*body:not\(\.message-touch-input\) \.msg:is\(\.user, \.agent\):hover > \.msg-actions \{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
   });
 
-  it("lets the touch resting row READ, muting it with the token not opacity", () => {
-    // The row used to rest at 0.4 on touch, and on touch that resting state is
-    // permanent — there is no hover to reveal it. Two mutings then multiply:
-    // `descriptionForeground` is already the muted token (~4.9:1 on white) and
-    // 0.4 of it lands near 1.7:1, under even the 3:1 floor for interface
-    // elements. The row still reads as secondary, because the token says so.
-    expect(css).toMatch(
-      /@media \(hover: none\)\s*\{\s*\.msg\.user \.msg-actions,\s*\.msg\.agent \.msg-actions\s*\{[^}]*opacity:\s*1/,
-    );
+  it("keeps revealed touch rows at full strength with the muted colour token", () => {
+    expect(css).toMatch(/\.msg:is\(\.user, \.agent\)\.message-actions-revealed > \.msg-actions,[^{}]*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
+    expect(css).toMatch(/\.msg-actions \{[^}]*color:\s*var\(--vscode-descriptionForeground\)/);
+  });
+
+  it("keeps rating, enabled duration and uncertain corrections at full strength", () => {
+    const reveal = css.match(/\.msg:is\(\.user, \.agent\)\.message-actions-revealed > \.msg-actions,[^{}]*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/)![0];
+    expect(reveal).toContain("> .msg-actions.has-rating,");
+    expect(reveal).toContain("> .msg-actions.steer-uncertain-actions,");
+    expect(reveal).toContain("body.show-turn-duration .msg:is(.user, .agent) > .msg-actions:has(.msg-duration),");
   });
 
   it("gives the revealed row one colour, so the icons match the timestamp", () => {

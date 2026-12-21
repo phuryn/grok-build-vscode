@@ -1,0 +1,141 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bootWebview, dispatch, type Harness, type Posted } from "./webview-harness";
+
+const opened: Harness[] = [];
+afterEach(() => {
+  for (const h of opened.splice(0)) h.window.happyDOM.abort();
+});
+
+function conversation(remote = false, vscode = false) {
+  const copied = vi.fn(async (_text: string) => {});
+  const h = bootWebview({ remote, vscode, beforeScripts(w) {
+    Object.defineProperty(w.navigator, "clipboard", { value: { writeText: copied } });
+  } });
+  opened.push(h);
+  const emit = (m: Posted) => dispatch(h.window, m);
+  emit({ type: "initialState", capabilities: { remoteRewind: true } });
+  emit({ type: "session", sessionId: "fixture", provider: "grok", models: [] });
+  const turn = (prompt: string, reply = "Reply " + prompt) => {
+    emit({ type: "userMessage", text: prompt });
+    emit({ type: "agentStart" });
+    emit({ type: "messageChunk", text: reply });
+    emit({ type: "agentEnd" });
+  };
+  const tap = (target: Element, options: { move?: boolean; cancel?: boolean; long?: boolean; type?: string; afterDown?: () => void } = {}) => {
+    const pointer = { bubbles: true, pointerId: 1, pointerType: options.type ?? "touch", isPrimary: true, clientX: 10, clientY: 10 };
+    target.dispatchEvent(new h.window.PointerEvent("pointerdown", pointer));
+    options.afterDown?.();
+    if (options.move) target.dispatchEvent(new h.window.PointerEvent("pointermove", { ...pointer, clientY: 40 }));
+    const clock = options.long ? vi.spyOn(h.window.performance, "now").mockReturnValue(h.window.performance.now() + 1000) : null;
+    target.dispatchEvent(new h.window.PointerEvent(options.cancel ? "pointercancel" : "pointerup", pointer));
+    clock?.mockRestore();
+    target.dispatchEvent(new h.window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+  };
+  const rows = (role: string) => [...h.doc.querySelectorAll<HTMLElement>(`#messages > .msg.${role} > .msg-actions`)];
+  const revealed = () => h.doc.querySelector(".message-actions-revealed");
+  return { ...h, emit, turn, tap, rows, revealed, copied };
+}
+
+describe.each(["desk", "linked", "vscode"])("message actions on %s", surface => {
+  it("uses the last settled turn footer through streaming, truncation and replay", () => {
+    const h = conversation(surface === "linked", surface === "vscode");
+    // The browser checks the sibling selector's computed opacity. Here check
+    // the real renderer's ordered, settled footers that feed that selector.
+    const latest = () => h.rows("agent").filter(row => !row.hidden).at(-1);
+    const prompt = () => h.rows("user").at(-1);
+    h.turn("First");
+    expect(latest()).toBe(h.rows("agent")[0]);
+    h.emit({ type: "userMessage", text: "Second" });
+    h.emit({ type: "agentStart" });
+    h.emit({ type: "messageChunk", text: "Working" });
+    h.emit({ type: "promptComplete" });
+    expect(latest()).toBe(h.rows("agent")[0]);
+    expect(h.rows("agent")[1].hidden).toBe(true);
+    expect(prompt()).toBe(h.rows("user")[1]);
+    h.emit({ type: "agentEnd" });
+    expect(latest()).toBe(h.rows("agent")[1]);
+    expect(h.rows("agent").map(row => row.hidden)).toEqual([false, false]);
+    h.emit({ type: "truncateMessages", surviving: 1 });
+    expect(latest()).toBe(h.rows("agent")[0]);
+    expect(prompt()).toBe(h.rows("user")[0]);
+    expect(prompt()?.querySelector<HTMLButtonElement>(".msg-edit-btn")?.hidden).toBe(false);
+    h.emit({ type: "clearMessages" });
+    h.emit({ type: "historyReplay", active: true });
+    h.turn("Restored first");
+    h.turn("Restored second");
+    h.emit({ type: "historyReplay", active: false });
+    expect(latest()).toBe(h.rows("agent")[1]);
+    expect(prompt()).toBe(h.rows("user")[1]);
+  });
+});
+
+it("moves and toggles a touch reveal, while mouse and cancelled or moved touches leave it alone", () => {
+  const h = conversation();
+  h.turn("First"); h.turn("Second"); h.turn("Third");
+  const [first, second] = h.doc.querySelectorAll("#messages > .msg.agent");
+  const body = (el: Element) => el.querySelector(".body")!;
+  h.tap(body(first));
+  expect(h.revealed()).toBe(first);
+  h.tap(body(second), { move: true });
+  h.tap(body(second), { cancel: true });
+  h.tap(body(second), { long: true });
+  h.tap(body(second), { type: "mouse" });
+  expect(h.revealed()).toBe(first);
+  h.tap(body(second));
+  expect(h.revealed()).toBe(second);
+  h.tap(body(second));
+  expect(h.revealed()).toBeNull();
+  h.tap(body(first));
+  h.tap(h.doc.getElementById("messages")!);
+  expect(h.revealed()).toBeNull();
+});
+
+it("leaves links, code copy, images, text selection and message copy to their existing handlers", async () => {
+  const h = conversation();
+  h.emit({ type: "userMessage", text: "First", chips: [
+    { relPath: "picture.png", imageIndex: 1, previewSrc: "data:image/png;base64,AA==" },
+  ] });
+  h.emit({ type: "agentStart" });
+  h.emit({ type: "messageChunk", text: "A [link](https://example.test/)\n\n```js\nconst x = 1;\n```" });
+  h.emit({ type: "agentEnd" });
+  h.turn("Second");
+  const first = h.doc.querySelector("#messages > .msg.agent")!;
+  const link = first.querySelector("a")!;
+  let linkClicked = false;
+  link.addEventListener("click", e => {
+    expect(e.defaultPrevented).toBe(false);
+    linkClicked = true;
+    e.preventDefault();
+  });
+  h.tap(link);
+  expect(linkClicked).toBe(true);
+  expect(h.revealed()).toBeNull();
+  h.tap(h.doc.querySelector(".msg-chip-preview img")!);
+  expect(h.revealed()).toBeNull();
+  expect(h.doc.querySelector(".image-preview-overlay")).toBeTruthy();
+  h.tap(h.doc.querySelector(".image-preview-close")!);
+  h.tap(first.querySelector(".code-copy-btn")!);
+  expect(h.copied).toHaveBeenLastCalledWith("const x = 1;\n");
+  expect(h.revealed()).toBeNull();
+  const selection = h.window.getSelection()!;
+  selection.selectAllChildren(first.querySelector(".body")! as any);
+  h.tap(first.querySelector(".body")!, { afterDown: () => selection.removeAllRanges() });
+  expect(h.revealed()).toBeNull();
+  h.tap(first.querySelector(".body")!, { afterDown: () => selection.selectAllChildren(first.querySelector(".body")! as any) });
+  expect(h.revealed()).toBeNull();
+  h.tap(first.querySelector(".body")!);
+  expect(h.revealed()).toBeNull();
+  selection.removeAllRanges();
+  h.tap(first.querySelector(".body")!);
+  expect(h.revealed()).toBe(first);
+  h.tap(first.querySelector(".msg-copy-btn")!);
+  expect(h.copied).toHaveBeenLastCalledWith(expect.stringContaining("A [link]"));
+  expect(h.revealed()).toBe(first);
+  const copy = first.querySelector<HTMLButtonElement>(".msg-copy-btn")!;
+  copy.focus();
+  expect(h.doc.activeElement).toBe(copy);
+  expect(first.querySelector(".msg-actions")?.contains(h.doc.activeElement)).toBe(true);
+  h.tap(h.doc.getElementById("messages")!);
+  expect(h.revealed()).toBeNull();
+  expect(h.doc.activeElement).not.toBe(copy);
+});

@@ -1204,6 +1204,88 @@ try {
   await hostMsg(page, { type: "userMessage", text: "Start the chat" });
   await page.locator("#new-chat-top-row").waitFor({ state: "hidden" });
 
+  // The actual desktop renderer must expose the last settled reply and prompt
+  // at rest, and earlier rows on a genuine mouse hover or keyboard focus.
+  await page.evaluate(() => window.__grokFontScale.set(1));
+  await page.setViewportSize({ width: 720, height: 900 });
+  assert.equal(await page.evaluate(() => matchMedia("(hover: hover)").matches), true);
+  await hostMsg(page, { type: "clearMessages" });
+  await hostMsg(page, { type: "chips", chips: [] });
+  await hostMsg(page, { type: "sessionName", sessionId: fresh, name: "Report checks", cwd: workspace, hasHistory: true });
+  await hostMsg(page, { type: "initialized", info: { provider: "grok", version: "1.0.5", cwd: workspace } });
+  await hostMsg(page, { type: "session", sessionId: fresh, provider: "grok", currentModelId: "grok-build", models: [
+    { modelId: "grok-build", name: "Grok Build", provider: "grok", reasoningEfforts: ["low", "medium", "high", "xhigh"], reasoningEffort: "high" },
+  ] });
+  await hostMsg(page, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
+  await hostMsg(page, { type: "showTurnDuration", value: false });
+  await hostMsg(page, { type: "feedbackAvailability", available: true });
+  for (let i = 1; i <= 5; i++) {
+    await hostMsg(page, { type: "userMessage", text: `Question ${i}` });
+    await hostMsg(page, { type: "agentStart" });
+    await hostMsg(page, { type: "messageChunk", text: `Answer ${i}. The report is ready.` });
+    await hostMsg(page, { type: "agentEnd", durationMs: 4000 });
+  }
+  await hostMsg(page, { type: "setBusy", value: false });
+  const actionRows = page.locator("#messages > .msg > .msg-actions");
+  assert.equal(await actionRows.count(), 10);
+  const actionState = () => actionRows.evaluateAll(rows => rows.map(row => ({
+    text: row.parentElement.querySelector(".body").textContent, opacity: getComputedStyle(row).opacity,
+  })));
+  const visibleRows = async () => (await actionState()).filter(row => row.opacity === "1").map(row => row.text);
+  const waitRows = async expected => {
+    // The desktop's CSP disallows the string evaluation used by
+    // waitForFunction. Poll the rendered state through the existing locator.
+    const deadline = Date.now() + 3000;
+    let rows;
+    do {
+      rows = await actionState();
+      if (expected.every(text => rows.some(row => row.text === text)) &&
+          rows.every(row => row.opacity === (expected.includes(row.text) ? "1" : "0"))) return;
+      await page.waitForTimeout(20);
+    } while (Date.now() < deadline);
+    assert.fail(`message action rows did not settle to ${JSON.stringify(expected)}: ${JSON.stringify(rows)}`);
+  };
+  const latestRows = ["Question 5", "Answer 5. The report is ready."];
+  await page.mouse.move(0, 0);
+  await waitRows(latestRows);
+  const reserved = await actionRows.evaluateAll(rows => rows.filter(row => getComputedStyle(row).opacity === "0")
+    .reduce((sum, row) => sum + row.getBoundingClientRect().height + parseFloat(getComputedStyle(row).marginTop) +
+      parseFloat(getComputedStyle(row.parentElement).rowGap), 0));
+  log(`message actions: reserved hidden rows ${reserved}px`);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => {
+      localStorage.setItem("grok-desktop-theme", theme);
+      window.__grokRefreshDesktopTheme();
+    }, theme);
+    await waitRows(latestRows);
+    assert.deepEqual(await visibleRows(), latestRows);
+    assert.ok(await actionRows.evaluateAll(rows => rows.slice(0, -2).every(row =>
+      getComputedStyle(row).opacity === "0" && getComputedStyle(row).pointerEvents === "none")));
+    await shot(`message-actions-rest-${theme}`);
+    const earlier = page.getByText("Answer 3. The report is ready.", { exact: true });
+    await earlier.hover();
+    await waitRows(["Answer 3. The report is ready.", ...latestRows]);
+    await shot(`message-actions-hover-${theme}`);
+    await page.mouse.move(0, 0);
+    await waitRows(latestRows);
+  }
+  const earlierCopy = page.locator("#messages > .msg.agent").nth(2).locator(".msg-copy-btn");
+  await page.locator("#messages > .msg.user").nth(2).locator(".msg-rewind-btn").focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await earlierCopy.evaluate(el => document.activeElement === el), true);
+  await waitRows(["Answer 3. The report is ready.", ...latestRows]);
+  await page.keyboard.press("Tab");
+  assert.notEqual(await earlierCopy.evaluate(el => document.activeElement === el), true);
+  await page.locator("#input").focus();
+  await waitRows(latestRows);
+  await hostMsg(page, { type: "showTurnDuration", value: true });
+  await waitRows([1, 2, 3, 4].map(i => `Answer ${i}. The report is ready.`).concat(latestRows));
+  await hostMsg(page, { type: "showTurnDuration", value: false });
+  await waitRows(latestRows);
+  await hostMsg(page, { type: "truncateMessages", surviving: 3 });
+  await waitRows(["Question 3", "Answer 3. The report is ready."]);
+  log("message actions: five turns, mouse rest and hover in both themes, keyboard focus, duration and truncation");
+
   // The desktop app must have written a log somebody can actually retrieve.
   //
   // This runs the REAL startup path, which is the only thing that would have

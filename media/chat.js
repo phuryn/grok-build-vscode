@@ -15033,6 +15033,7 @@
 
   function finishPreviousTurnForPrompt(steer) {
     if (steer) return;
+    messagesEl.querySelector(".message-actions-revealed")?.classList.remove("message-actions-revealed");
     revealTurnFooter();
     retireLiveTurnFeedback(state.turnAgentActionsEl);
     state.turnAgentActionsEl = null;
@@ -15214,6 +15215,10 @@
   function revealTurnFooter({ timestampMs, end, replaying = state.replaying } = {}) {
     const a = state.turnAgentActionsEl;
     if (!a || (!a.hidden && !end)) return;
+    if (a.hidden) {
+      // The newly settled reply takes over from the previous one.
+      messagesEl.querySelector(".message-actions-revealed")?.classList.remove("message-actions-revealed");
+    }
     a.hidden = false;
     const ts = a.querySelector(".msg-timestamp");
     if (!ts) return;
@@ -21301,6 +21306,46 @@ ${fullText}`
   messagesEl.addEventListener("touchmove", handleTouchMove, { passive: true });
   messagesEl.addEventListener("touchend", endTouchScroll, { passive: true });
   messagesEl.addEventListener("touchcancel", endTouchScroll, { passive: true });
+
+  // Recognize a plain touch tap without consuming the click. Links, media,
+  // disclosures, code actions and selection keep their own gesture handlers.
+  let messageActionTap = null;
+  document.addEventListener("pointerdown", (e) => {
+    document.body.classList.toggle("message-touch-input", e.pointerType === "touch");
+    messageActionTap = e.pointerType === "touch" && e.isPrimary && document.getSelection()?.isCollapsed !== false
+      ? { id: e.pointerId, x: e.clientX, y: e.clientY, start: performance.now(), ended: false }
+      : null;
+  }, true);
+  document.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse") document.body.classList.remove("message-touch-input");
+    if (messageActionTap?.id === e.pointerId &&
+        Math.hypot(e.clientX - messageActionTap.x, e.clientY - messageActionTap.y) > 8) messageActionTap = null;
+  }, { capture: true, passive: true });
+  document.addEventListener("pointerup", (e) => {
+    if (messageActionTap?.id !== e.pointerId) return;
+    if (performance.now() - messageActionTap.start >= 500 ||
+        Math.hypot(e.clientX - messageActionTap.x, e.clientY - messageActionTap.y) > 8) {
+      messageActionTap = null;
+    } else {
+      messageActionTap.ended = true;
+    }
+  }, true);
+  document.addEventListener("pointercancel", () => { messageActionTap = null; }, true);
+  document.addEventListener("contextmenu", () => { messageActionTap = null; }, true);
+  document.addEventListener("click", (e) => {
+    const tap = messageActionTap;
+    messageActionTap = null;
+    if (!tap?.ended || e.detail === 0 || document.getSelection()?.isCollapsed === false) return;
+    const target = e.target;
+    const bubble = target.closest?.("#messages > .msg:is(.user, .agent)");
+    if (bubble && target.closest("a, button, input, textarea, select, label, summary, [role='button'], [role='link'], [contenteditable], [tabindex], img, video, audio, .generated-image, .math-export, .mermaid-block, .msg-actions")) return;
+    const row = bubble?.querySelector(":scope > .msg-actions:not([hidden])");
+    const previous = messagesEl.querySelector(".message-actions-revealed");
+    const active = document.activeElement;
+    if (active?.closest(".msg-actions") && !active.contains(target)) active.blur();
+    previous?.classList.remove("message-actions-revealed");
+    if (row && bubble !== previous && !isPendingClearNode(bubble)) bubble.classList.add("message-actions-revealed");
+  }, true);
   messagesEl.addEventListener("pointerdown", (e) => {
     // Chromium targets the scrollport itself for the scrollbar thumb/track;
     // touch taps on padding/gaps must go through the 8px touch-slop gate above.

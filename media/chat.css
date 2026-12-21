@@ -2648,36 +2648,39 @@ body.turn-busy .queued-steer:hover, body.turn-busy .queued-stop-send:hover, .que
   margin-top: 4px;
   font-size: 11px;
   color: var(--vscode-descriptionForeground);
-  opacity: 0.4;
-  transition: opacity 0.12s;
 }
 .msg.user .msg-actions {
   justify-content: flex-end;
   padding: 0 10px;
 }
-.msg.user:hover .msg-actions,
-.msg.agent:hover .msg-actions,
-.msg-actions:focus-within,
-.msg-actions:focus-visible { opacity: 1; }
-.msg-actions.has-rating,
-body.show-turn-duration .msg-actions:has(.msg-duration) { opacity: 1; }
+/* Keep the row's space and tab stops when resting. Removing its height would
+   move the next message under a pointer when the previous reveal closes.
+   The last settled footer is selected from the transcript itself, including
+   replayed, prepended and truncated histories. */
+.msg:is(.user, .agent) > .msg-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.msg:is(.user, .agent).message-actions-revealed > .msg-actions,
+.msg:is(.user, .agent) > .msg-actions:focus-within,
+.msg:is(.user, .agent) > .msg-actions.has-rating,
+.msg:is(.user, .agent) > .msg-actions.steer-uncertain-actions,
+body.show-turn-duration .msg:is(.user, .agent) > .msg-actions:has(.msg-duration),
+#messages > .msg.agent:not(:has(~ .msg.agent > .msg-actions:not([hidden]))) > .msg-actions:not([hidden]),
+#messages > .msg.user:not([data-steer]):not(:has(~ .msg.user:not([data-steer]) > .msg-actions)) > .msg-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) {
+  body:not(.message-touch-input) .msg:is(.user, .agent):hover > .msg-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .msg-actions.steer-uncertain-actions { flex-wrap: wrap; opacity: 1; }
 .steer-uncertain-note { flex-basis: 100%; text-align: end; }
 .msg-action-btn.steer-use-draft { width: auto; padding-inline: var(--pad); font-size: inherit; }
-/* Touch has no hover, so this row's resting state is its PERMANENT state —
-   the rename pencil has the same problem, and must exist without a gesture.
-
-   It used to rest at 0.4, and that compounded: `descriptionForeground` is
-   already the muted token (~4.9:1 on white), and 0.4 of it lands near 1.7:1,
-   below even the 3:1 floor for interface elements. Two muting mechanisms
-   multiplying is the trap; the token was tuned by somebody and does not need
-   help. Opacity stays what it is for on a pointer — hidden becoming shown —
-   and here, where nothing is ever revealed, the row simply reads. */
-@media (hover: none) {
-  .msg.user .msg-actions,
-  .msg.agent .msg-actions { opacity: 1; }
-  .msg-actions.has-rating { opacity: 1; }
-}
 /* Codex-style ghost action: 16px glyph centered in a 28px rounded-square hit
    target (glyph size and hit area are deliberately separate ÔÇö a 28px glyph
    would look heavy). Same recipe as .icon-btn / .code-copy-btn. */

@@ -103,12 +103,19 @@ describe.each(["live", "replay"])("%s sent prompts", (path) => {
     expect(more.textContent).toBe("Show more");
     expect(chips[0].nextElementSibling).toBe(more);
     more.focus();
-    click(h.window, more);
+    const pointer = { bubbles: true, pointerId: 1, pointerType: "touch", isPrimary: true };
+    const tap = (button: HTMLElement) => {
+      button.dispatchEvent(new h.window.PointerEvent("pointerdown", pointer) as any);
+      button.dispatchEvent(new h.window.PointerEvent("pointerup", pointer) as any);
+      button.dispatchEvent(new h.window.MouseEvent("click", { bubbles: true, detail: 1 }) as any);
+      expect(el.classList.contains("message-actions-revealed")).toBe(false);
+    };
+    tap(more);
     const less = toggle(el, true);
     expect(less.textContent).toBe("Show less");
     expect(h.doc.activeElement).toBe(less);
     expect(chips[0].nextElementSibling).toBe(less);
-    click(h.window, less);
+    tap(less);
     expect(h.doc.activeElement).toBe(toggle(el, false));
   });
 
