@@ -89,7 +89,9 @@ try {
           const card = document.querySelector(".composer-card"), cardStyle = getComputedStyle(card);
           return { composer: box(".composer"), query: card.clientWidth - parseFloat(cardStyle.paddingLeft) - parseFloat(cardStyle.paddingRight),
             toolbar: box(".composer-toolbar"), left: box(".toolbar-left"), mode: box("#mode-btn .btn-label"),
-            name: box(".model-chip-name"), effort: box(".model-chip-effort"), chip: box("#gear-btn"), glyph: box("#gear-btn .effort-bars"),
+            name: box(".model-chip-name"), effort: box(".model-chip-effort"), chip: box("#gear-btn"),
+            chipBars: document.querySelectorAll("#gear-btn .effort-bars").length,
+            compact: card.classList.contains("compact-composer"),
             donutLabel: box("#donut-label"),
             buttons: ["#add-btn", "#mic-btn", "#gear-btn", "#donut", "#mode-btn", "#send-btn"].map(box),
             padding: ["#input", ".input-highlight"].map((s) => {
@@ -99,6 +101,7 @@ try {
         });
         const tag = `${surface}/${theme}/${width} (query ${m.query})`;
         assert.equal(m.composer.width, width, tag);
+        assert.equal(m.compact, false, `${tag}: only the opt-in top-level narrow client changes layout`);
         assert(m.micInToolbar, tag);
         for (const padding of m.padding) assert.deepEqual(padding, ["8px", "8px"], `${tag}: no mic lane`);
         // A hidden control is not a tap target that is too small — it is not a
@@ -106,31 +109,28 @@ try {
         const shown = m.buttons.filter((c) => c.display !== "none");
         for (const c of shown) {
           assert(c.width > 0 && c.x >= m.toolbar.x && c.right <= m.toolbar.right + .5, `${tag}: toolbar overflow ${JSON.stringify(c)}`);
-          if (touch) assert(c.width >= 36 && c.height >= 36, `${tag}: under the tap floor ${JSON.stringify(c)}`);
+          if (touch) assert(c.width >= 44 && c.height >= 44, `${tag}: under the tap floor ${JSON.stringify(c)}`);
         }
         for (const c of m.buttons.slice(0, 4)) {
           if (c.display !== "none") assert(c.right <= m.left.right + .5, `${tag}: left-group clipping ${JSON.stringify(c)}`);
         }
-        // The effort word goes first on desktop, then mode, then the donut numbers.
+        // The effort word can wrap below the chip as space runs out. The
+        // mode label and mouse context number keep their container rungs.
         assert.equal(m.donutLabel.display === "none", touch || m.query <= 224, `${tag}: donut rung`);
         assert.equal(m.mode.display === "none", m.query <= 430, `${tag}: mode rung`);
-        assert.equal(m.effort.display === "none", touch || m.query <= 470, `${tag}: effort word rung`);
-        // The chip's effort bars outlive the word, down to the last rung, where
-        // the name stub outranks them (#172).
-        assert.equal(m.glyph.display === "none", m.query <= 250, `${tag}: effort glyph rung`);
-        if (m.query > 250) {
-          assert(m.glyph.width > 0 && m.glyph.right <= m.chip.right + .5, `${tag}: effort glyph stays visible ${JSON.stringify({ glyph: m.glyph, chip: m.chip, name: m.name })}`);
-        }
+        assert.equal(m.chipBars, 0, `${tag}: chip uses the picker word`);
+        assert.equal(m.effort.text, "High", tag);
         assert.notEqual(m.name.display, "none", `${tag}: name rung`);
         assert(m.name.width > 0, `${tag}: name must not silently shrink away`);
         assert(m.name.x >= m.chip.x && m.name.right <= m.chip.right + .5, `${tag}: name clipped by the chip`);
         if (surface === "vscode" && width === 334) {
           assert(m.name.width > 0 && m.name.client >= m.name.scroll, `${tag}: model rendered and unclipped`);
         }
-        if (m.effort.display !== "none") {
-          assert(m.effort.client >= m.effort.scroll && m.effort.right <= m.chip.right + .5, `${tag}: effort word rendered and unclipped`);
-        }
-        if (touch) assert.equal(m.buttons[1].width, 36, `${tag}: mic sized once`);
+        assert(m.effort.y >= m.chip.bottom - .5 ||
+          (m.effort.bottom <= m.chip.bottom + .5 && m.effort.right <= m.chip.right + .5 && m.effort.client >= m.effort.scroll),
+          `${tag}: word fully shown or yields its line to the name`);
+        if (width >= 640) assert(m.effort.bottom <= m.chip.bottom + .5, `${tag}: effort is visible with room`);
+        if (touch) assert.equal(m.buttons[1].width, 44, `${tag}: mic sized once`);
         measurements.push({ surface, theme, width, ...m });
       }
       // A long identity actually reaches the truncation rung, rather than
@@ -196,15 +196,9 @@ try {
           dispatch({ type: "setBusy", value: false });
         }, { provider, name, levels });
         const tag = `${surface}/${theme}/${provider}`;
-        const nameClipping = await page.evaluate(() => {
-          const name = document.querySelector(".model-chip-name"), glyph = document.querySelector("#gear-btn .effort-bars");
-          const withGlyph = name.scrollWidth > name.clientWidth;
-          glyph.style.display = "none";
-          const withoutGlyph = name.scrollWidth > name.clientWidth;
-          glyph.style.removeProperty("display");
-          return { withGlyph, withoutGlyph };
-        });
-        if (!touch) assert.equal(nameClipping.withGlyph, nameClipping.withoutGlyph, `${tag}: glyph brings forward name truncation`);
+        assert.equal(await page.locator("#gear-btn .model-chip-name").textContent(), name, tag);
+        assert.equal(await page.locator("#gear-btn .model-chip-effort").textContent(), "High", tag);
+        assert.equal(await page.locator("#gear-btn .effort-bars").count(), 0, tag);
         await page.locator("#gear-btn").click();
         const stops = await page.locator(".effort-strip-stop").evaluateAll((buttons) => buttons.map((button) => {
           const box = button.getBoundingClientRect(), group = button.parentElement.getBoundingClientRect();

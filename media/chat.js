@@ -577,6 +577,18 @@
   const $ = (id) => document.getElementById(id);
   const messagesEl = $("messages");
   const input = $("input");
+  const composerCard = input.closest(".composer-card");
+  const composerInputWrap = input.closest(".composer-input-wrap");
+  const composerToolbar = composerCard.querySelector(".composer-toolbar");
+  const compactComposerMedia = IS_REMOTE && document.documentElement.hasAttribute("data-compact-composer") &&
+    !document.documentElement.hasAttribute("data-browser-pane")
+    ? window.matchMedia("(max-width: 899px)") : null;
+  let compactComposer = false;
+  let compactOpen = false;
+  let compactCloseRequested = false;
+  let compactPickerCount = 0;
+  let compactGesture = null;
+  let compactWarnings, compactContextWarning, compactModeWarning;
   const sendBtn = $("send-btn");
   const draftStop = document.createElement("button");
   draftStop.type = "button";
@@ -1713,6 +1725,7 @@
     modeBtn.classList.toggle("plan-active", modeId === "plan");
     modeBtn.classList.toggle("yolo-active", modeId === "yolo");
     modeBtn.title = modeButtonTitle(modeId);
+    syncCompactComposer();
   }
 
   newBtn.innerHTML = ICON.squarePen;
@@ -2748,6 +2761,7 @@
     contextPopover.hidden = true;
     wherePopover.hidden = true;
     whereBtn.setAttribute("aria-expanded", "false");
+    syncCompactComposer();
   }
 
   // Context details on demand (donut click): what's in the window, what the turns
@@ -3128,7 +3142,8 @@
   /** Size it to its content, then reveal it. Both halves, always — see the
    * knowledge-work return above for what happens when only some of it runs. */
   function showContextPopover() {
-    positionPopover(contextPopover, donutEl);
+    positionPopover(contextPopover, compactComposer && !compactOpen
+      ? (!compactContextWarning.hidden ? compactContextWarning : addBtn) : donutEl);
     contextPopover.hidden = false;
   }
 
@@ -6338,7 +6353,8 @@
       };
       modePopover.appendChild(el);
     }
-    positionPopover(modePopover, modeBtn);
+    positionPopover(modePopover, compactComposer && !compactOpen
+      ? (!compactModeWarning.hidden ? compactModeWarning : addBtn) : modeBtn);
     modePopover.hidden = false;
   }
 
@@ -6367,6 +6383,18 @@
       closePopovers();
     };
     addPopover.appendChild(item);
+    if (compactComposer && !compactOpen && !modeBtn.hidden) {
+      const modeItem = document.createElement("button");
+      modeItem.type = "button";
+      modeItem.className = "toolbar-popover-item compact-mode-item";
+      modeItem.disabled = state.busyLocked;
+      modeItem.innerHTML = `<span class="add-item-icon">${modeMeta(state.currentModeId).icon}</span><span>${escapeHtml(l10n("Pick mode"))}</span>`;
+      modeItem.onclick = (e) => {
+        e.stopPropagation();
+        if (!state.busyLocked) openModePopover();
+      };
+      addPopover.appendChild(modeItem);
+    }
     if (ownsApp) renderGearApp(addPopover);
   }
 
@@ -22844,6 +22872,7 @@ ${fullText}`
     const reading = `${used.toLocaleString()} / ${max.toLocaleString()} tokens (${pct}%)`;
     donutLabel.title = reading;
     donutEl.title = `Context usage — ${reading}`;
+    syncCompactComposer();
     // Occupancy can move without a contextUsage frame (promptComplete,
     // modelChanged). Re-paint, then re-fetch session/info while the popover
     // is open so the group stays and catches up instead of vanishing.
@@ -23127,6 +23156,15 @@ ${fullText}`
       atomicSendButtonDirty = true;
       return;
     }
+    if (compactGesture) {
+      // The control pressed must retain its position and meaning through click.
+      // A turn transition invalidates a press on a now different send action.
+      if (compactGesture.busy !== state.busy || compactGesture.locked !== state.busyLocked ||
+          compactGesture.session !== state.activeSessionId ||
+          compactGesture.sendIntent !== composerHasSendIntent(input.value, state.chips)) compactGesture.changed = true;
+      return;
+    }
+    syncCompactComposer();
     // Keep an uninterrupted Stop button's existing icon across the swap.
     const keepStopIcon = atomicSendButtonDirty && sendBtn.classList.contains("stop");
     atomicSendButtonDirty = false;
@@ -23234,7 +23272,9 @@ ${fullText}`
     } else if (composerHasSendIntent(input.value, state.chips)) {
       canStopWithDraft = true;
       sendBtn.innerHTML = ICON.arrowUp;
-      sendBtn.title = state.queuePaused && state.sendQueue.length
+      sendBtn.title = compactComposer && state.steerByDefault && steerableProvider() &&
+          (!queueSubmitAvailable() || !state.queuePaused) ? l10n("Steer")
+        : state.queuePaused && state.sendQueue.length
         ? l10n("Add to paused queue")
         : state.activeProviderNamed
         ? l10n("Queue — sends when {0} finishes", agentName())
@@ -23255,6 +23295,8 @@ ${fullText}`
       draftStop.setAttribute("aria-label", draftStop.title);
     }
     draftStop.hidden = !canStopWithDraft;
+    const compactModeItem = addPopover.querySelector(".compact-mode-item");
+    if (compactModeItem) compactModeItem.disabled = state.busyLocked;
   }
 
   // Queue whatever is staged for send-at-turn-end. Returns true if something was
@@ -23290,6 +23332,7 @@ ${fullText}`
     }
     stopVoiceForManualSend();
     if (!queueOutgoing(t, chips)) return true;
+    if (compactComposerMedia) compactCloseRequested = true;
     input.value = "";
     setComposerRestoredChips([]);
     renderInputHighlight(); // also flips the busy button back to Stop (empty composer)
@@ -23694,11 +23737,13 @@ ${fullText}`
   }
 
   function clearSentComposer(keepAttachments = false) {
+    if (compactComposerMedia) compactCloseRequested = true;
     input.value = "";
     if (!keepAttachments) setComposerRestoredChips([]);
     renderInputHighlight();
     slashPopover.hidden = true;
     hideMention();
+    syncCompactComposer();
   }
 
   function remoteSendWaits() {
@@ -23715,6 +23760,7 @@ ${fullText}`
     if (pending?.kind === "queueSubmit") {
       if (delivered && !quiet) pending.op.success = "Message sent.";
       finishRemoteSendWait(pending, !quiet);
+      if (quiet) syncCompactComposer();
     }
     if (unconfirmedQueueSends.delete(id)) {
       if (!quiet) hostWait.showReturnedSend(delivered
@@ -23738,6 +23784,7 @@ ${fullText}`
         : msg.text !== pending.text || !sameChipIds(msg.chips, pending.chipIds)) continue;
       if (!quiet) pending.op.success = "Message sent.";
       finishRemoteSendWait(pending, !quiet);
+      if (quiet) syncCompactComposer();
       break;
     }
   }
@@ -23750,6 +23797,7 @@ ${fullText}`
     if (success) op.succeed();
     else op.cancel();
     window.__grokForgetLiveOutbound?.(pending.submissionId);
+    if (success) syncCompactComposer();
   }
 
   function unpaintRemoteSend(submissionId, ownsCurrentComposer = false) {
@@ -23888,6 +23936,7 @@ ${fullText}`
   // setup failure (no API key, ffmpeg missing), sends "voiceError" to reset us.
   function renderMic() {
     if (!micBtn) return;
+    syncCompactComposer();
     if (state.mic === "idle") state.voiceRecordingBackend = undefined;
     const museRecording = state.voiceRecordingBackend === "muse";
     const showStatus = museRecording && state.mic === "transcribing" && !state.localVoiceBusy;
@@ -24321,6 +24370,7 @@ ${fullText}`
   // have to re-drag every time you want the history back is worse than one that
   // is simply large enough. See composerMaxLines for why a phone gets fewer.
   function autosizeInput() {
+    if (compactGesture) return;
     const cs = window.getComputedStyle(input);
     const line = parseFloat(cs.lineHeight) || 20;
     const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
@@ -26351,6 +26401,7 @@ ${fullText}`
         // Live toggle (grok.steerByDefault). Pure policy for the next send —
         // the queued block's Steer button is unaffected.
         state.steerByDefault = !!msg.value;
+        if (compactComposer) updateSendButton();
         break;
       case "showTurnDiffSummary":
         if (!IS_REMOTE) {
@@ -28850,8 +28901,8 @@ ${fullText}`
 
   // ---------- wire ----------
 
-  sendBtn.onclick = sendOrStop;
-  draftStop.onclick = () => { if (!draftStop.hidden) stopRunningTurn(); };
+  sendBtn.onclick = (e) => { if (!compactGesture?.changed) sendOrStop(e); };
+  draftStop.onclick = () => { if (!draftStop.hidden && !compactGesture?.changed) stopRunningTurn(); };
   updateSendButton();
   if (micBtn) {
     micBtn.onclick = (e) => { e.stopPropagation(); toggleMic(); };
@@ -29981,8 +30032,166 @@ ${fullText}`
     updateSendButton();
   }
 
-  const composerCard = input.closest(".composer-card");
-  const engageComposerField = () => composerCard?.classList.add("field-engaged");
+  function compactComposerHasContent() {
+    return !!input.value || state.chips.some(chip => !chip.id.startsWith("implicit:")) ||
+      state.pendingPaste > 0 || state.mic !== "idle" || state.voiceLive ||
+      state.composingIME || compactPickerCount > 0 ||
+      (compactCloseRequested && remoteSendWaits().some(pending => pending.composerId === composerSessionId));
+  }
+
+  function compactComposerHasMenu() {
+    return [modePopover, gearPopover, addPopover, contextPopover, slashPopover, mentionPopover, wherePopover]
+      .some(popover => popover && !popover.hidden);
+  }
+
+  function syncCompactComposer() {
+    if (!compactWarnings || compactGesture) return;
+    if (input.value) compactCloseRequested = false;
+    if (compactComposerHasContent()) compactOpen = true;
+    else if (compactCloseRequested && !compactComposerHasMenu()) {
+      compactOpen = false;
+      compactCloseRequested = false;
+    }
+    if (!compactComposer) return;
+    const changed = composerCard.classList.contains("composer-open") !== compactOpen;
+    composerCard.classList.toggle("composer-open", compactOpen);
+    const pct = Math.min(100, Math.round((state.usedTokens || 0) / state.contextWindow * 100));
+    compactContextWarning.hidden = compactOpen || !(pct > 90);
+    compactContextWarning.textContent = `Context ${pct}%`;
+    const meta = modeMeta(state.currentModeId);
+    const risky = state.currentModeId === "yolo" &&
+      (BYPASS_PROVIDERS.has(state.activeProvider) || offersMuseModes());
+    compactModeWarning.hidden = compactOpen || modeBtn.hidden || !risky;
+    compactModeWarning.disabled = state.busyLocked;
+    const modeMarkup = `${meta.icon}<span>${escapeHtml(meta.label)}</span>`;
+    if (compactModeWarning.innerHTML !== modeMarkup) compactModeWarning.innerHTML = modeMarkup;
+    compactWarnings.hidden = compactContextWarning.hidden && compactModeWarning.hidden;
+    if (changed) {
+      autosizeInput();
+      if (!addPopover.hidden) renderAddPopover();
+    }
+  }
+
+  function engageCompactComposer() {
+    if (!compactComposerMedia) return;
+    compactCloseRequested = false;
+    compactOpen = true;
+    syncCompactComposer();
+  }
+
+  function syncCompactComposerLayout() {
+    const enabled = compactComposerMedia.matches && !document.documentElement.hasAttribute("data-browser-pane");
+    if (enabled === compactComposer) return;
+    const focused = document.activeElement === input;
+    compactComposer = enabled;
+    composerCard.classList.toggle("compact-composer", enabled);
+    if (enabled) {
+      composerToolbar.prepend(composerInputWrap);
+      if (!gearPopover.hidden && state.gearSurface === "composer") compactOpen = true;
+      syncCompactComposer();
+    } else {
+      newChatTopRow.after(composerInputWrap);
+      compactWarnings.hidden = true;
+      composerCard.classList.remove("composer-open");
+      compactGesture = null;
+      composerToolbar.style.removeProperty("--compact-gesture-columns");
+      composerToolbar.style.removeProperty("--compact-gesture-rows");
+    }
+    if (focused && document.activeElement !== input) input.focus({ preventScroll: true });
+    autosizeInput();
+    updateSendButton();
+    if (!addPopover.hidden) {
+      renderAddPopover();
+      positionPopover(addPopover, addBtn);
+    }
+    if (!gearPopover.hidden && state.gearSurface === "composer") positionPopover(gearPopover, gearBtn);
+    if (!modePopover.hidden) positionPopover(modePopover, compactComposer && !compactOpen
+      ? (!compactModeWarning.hidden ? compactModeWarning : addBtn) : modeBtn);
+    if (!contextPopover.hidden) showContextPopover();
+  }
+
+  if (compactComposerMedia) {
+    compactWarnings = document.createElement("div");
+    compactWarnings.className = "compact-composer-warnings";
+    compactWarnings.hidden = true;
+    compactContextWarning = document.createElement("button");
+    compactContextWarning.type = "button";
+    compactContextWarning.className = "compact-context-warning toolbar-btn";
+    compactContextWarning.onclick = (e) => {
+      e.stopPropagation();
+      if (contextPopover.hidden) openContextPopover(); else closePopovers();
+    };
+    compactModeWarning = document.createElement("button");
+    compactModeWarning.type = "button";
+    compactModeWarning.className = "compact-mode-warning toolbar-btn";
+    compactModeWarning.onclick = (e) => {
+      e.stopPropagation();
+      if (!state.busyLocked) openModePopover();
+    };
+    compactWarnings.append(compactContextWarning, compactModeWarning);
+    composerToolbar.before(compactWarnings);
+    // The relay owns its system file choosers. Hold the disclosure through
+    // selection, cancellation and asynchronous reading without changing admission.
+    window.grokHoldComposerPicker = () => {
+      compactPickerCount++;
+      engageCompactComposer();
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        compactPickerCount--;
+        syncCompactComposer();
+      };
+    };
+    const composer = composerCard.closest(".composer");
+    document.addEventListener("pointerdown", (e) => {
+      if (!compactComposer) return;
+      if (composer.contains(e.target) || wherePopover.contains(e.target)) {
+        if (compactGesture) {
+          compactGesture.pointers.add(e.pointerId);
+          return;
+        }
+        compactGesture = { pointers: new Set([e.pointerId]), busy: state.busy, locked: state.busyLocked,
+          session: state.activeSessionId, sendIntent: composerHasSendIntent(input.value, state.chips) };
+        const grid = window.getComputedStyle(composerToolbar);
+        composerToolbar.style.setProperty("--compact-gesture-columns", grid.gridTemplateColumns);
+        composerToolbar.style.setProperty("--compact-gesture-rows", grid.gridTemplateRows);
+      }
+    }, true);
+    const finishGesture = (e) => {
+      if (!compactGesture) return;
+      const gesture = compactGesture;
+      if (e.type === "blur") gesture.pointers.clear();
+      else if (!gesture.pointers.delete(e.pointerId)) return;
+      if (gesture.pointers.size) return;
+      // Click follows pointerup. Let it act on the control as drawn.
+      setTimeout(() => {
+        if (compactGesture !== gesture || gesture.pointers.size) return;
+        compactGesture = null;
+        composerToolbar.style.removeProperty("--compact-gesture-columns");
+        composerToolbar.style.removeProperty("--compact-gesture-rows");
+        updateSendButton();
+        syncCompactComposer();
+        autosizeInput();
+      }, 0);
+    };
+    document.addEventListener("pointerup", finishGesture, true);
+    document.addEventListener("pointercancel", finishGesture, true);
+    window.addEventListener("blur", finishGesture);
+    document.addEventListener("click", (e) => {
+      if (!composer.contains(e.target) && !wherePopover.contains(e.target) &&
+          !compactComposerHasContent() && !compactComposerHasMenu()) {
+        compactCloseRequested = true;
+        syncCompactComposer();
+      }
+    }, true);
+    compactComposerMedia.addEventListener("change", syncCompactComposerLayout);
+    syncCompactComposerLayout();
+  }
+  const engageComposerField = () => {
+    composerCard?.classList.add("field-engaged");
+    engageCompactComposer();
+  };
   const disengageComposerField = () => composerCard?.classList.remove("field-engaged");
   // Tab's default action moves focus after keydown. Keep the signal for that
   // action only, so a later automatic focus cannot light the border.
@@ -30092,8 +30301,14 @@ ${fullText}`
     if (!IS_REMOTE) vscode.postMessage({ type: "composerFocus", focused: false });
   });
   input.addEventListener("pointerdown", () => {
-    engageComposerField();
+    composerCard?.classList.add("field-engaged");
     composerPreferredColumn = null;
+  });
+  input.addEventListener("click", () => {
+    if (compactComposer) engageComposerField(); else engageCompactComposer();
+  });
+  input.addEventListener("beforeinput", () => {
+    if (compactComposer) engageComposerField(); else engageCompactComposer();
   });
   input.addEventListener("input", (e) => {
     if (e.isTrusted) engageComposerField();
@@ -30114,7 +30329,7 @@ ${fullText}`
   // A permission card must not steal focus mid-IME-composition (#68/#38): the
   // preedit buffer holds text that `input.value` doesn't show yet, so an empty
   // composer is NOT proof the user has nothing in flight.
-  input.addEventListener("compositionstart", () => { state.composingIME = true; });
+  input.addEventListener("compositionstart", () => { state.composingIME = true; engageCompactComposer(); });
   input.addEventListener("compositionend", () => { state.composingIME = false; });
 
   function recallComposerPrompt(e) {
@@ -30139,7 +30354,8 @@ ${fullText}`
   }
 
   input.addEventListener("keydown", (e) => {
-    engageComposerField();
+    composerCard?.classList.add("field-engaged");
+    if (!["Tab", "Escape", "Shift", "Control", "Alt", "Meta"].includes(e.key)) engageCompactComposer();
     // IME composition (#38): while a CJK IME is composing (preedit underline /
     // candidate window open), Enter confirms the candidate and arrows navigate
     // it — the composer must not intercept ANY key, or a half-composed
