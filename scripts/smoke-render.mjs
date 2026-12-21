@@ -129,7 +129,10 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
           await page.waitForTimeout(200);
         }
         const open = await page.locator(rows).first().isVisible().catch(() => false);
-        if (!open) await page.locator("#gear-btn").click();
+        if (!open) {
+          if (!(await page.locator("#gear-popover").isVisible())) await page.locator("#gear-btn").click();
+          if (await page.locator('[data-picker-page="more"]').isVisible()) await page.locator('[data-picker-page="more"]').click();
+        }
         try {
           await page.locator(rows).first().waitFor({ state: "visible", timeout: Math.min(5000, Math.max(1, deadline - Date.now())) });
           return;
@@ -141,6 +144,7 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
     const closePicker = () => page.keyboard.press("Escape");
     const chooseModel = async model => {
       await picker();
+      if (await page.locator('[data-picker-page="more"]').isVisible()) await page.locator('[data-picker-page="more"]').click();
       const rows = await page.locator("#gear-popover .model-picker-row").evaluateAll(elements => elements.map(el => ({
         title: el.title, name: el.querySelector(".model-picker-name")?.textContent,
         provider: [...(el.querySelector(".provider-glyph")?.classList || [])].find(c => c.startsWith("provider-") && c !== "provider-glyph")?.slice(9),
@@ -217,7 +221,9 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
           process.env[`ACP_SMOKE_${provider.toUpperCase()}_EFFORT`]).effort;
       if (selection.effort && switched.effort !== selection.effort) {
         await picker();
-        const effort = page.locator("#gear-popover .effort-strip-stop");
+        if (!(await page.locator('[data-picker-page="effort"]').isVisible())) await page.locator(".picker-page-back").click();
+        await page.locator('[data-picker-page="effort"]').click();
+        const effort = page.locator("#gear-popover .effort-picker-row");
         const values = await effort.evaluateAll(elements => elements.map(el => el.getAttribute("data-effort")));
         const index = values.indexOf(selection.effort);
         assert(index >= 0, `picker does not offer ${selection.effort}`);

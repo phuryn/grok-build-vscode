@@ -1170,6 +1170,37 @@ try {
     }, theme);
     await shot(`new-chat-top-row-${theme}`);
   }
+  // The preceding regression intentionally leaves a zoomed, 400px sidebar.
+  // Capture the picker at ordinary desktop density after those original shots.
+  await page.evaluate(() => window.__grokFontScale.set(1));
+  await page.setViewportSize({ width: 720, height: 760 });
+  await hostMsg(page, { type: "providerState", providers: [{id: "grok", connected: true}] });
+  await hostMsg(page, { type: "session", sessionId: fresh, provider: "grok", currentModelId: "grok-build", models: [
+    {modelId: "grok-build", name: "Grok Build", provider: "grok", reasoningEfforts: ["low", "medium", "high", "xhigh"], reasoningEffort: "high"},
+    {modelId: "grok-fast", name: "Grok Fast", provider: "grok", reasoningEfforts: ["low", "medium", "high"]},
+  ] });
+  await hostMsg(page, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
+  await hostMsg(page, { type: "modelPins", pins: [] });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => {
+      localStorage.setItem("grok-desktop-theme", theme);
+      window.__grokRefreshDesktopTheme();
+    }, theme);
+    await page.locator("#gear-btn").click();
+    for (const screen of ["main", "effort", "mode", "more"]) {
+      if (screen !== "main") await page.locator(`[data-picker-page="${screen}"]`).click();
+      const pop = page.locator(`#gear-popover[data-page="${screen}"]`);
+      await pop.waitFor();
+      const bounds = await pop.boundingBox();
+      assert(bounds.x >= 0 && bounds.y >= 0 && bounds.width <= 302 && bounds.x + bounds.width <= 721 && bounds.y + bounds.height <= 761,
+        `picker ${screen} fits the desktop: ${JSON.stringify(bounds)}`);
+      await shot(`picker-${screen}-${theme}`);
+      if (screen !== "main") await pop.locator(".picker-page-back").click();
+    }
+    await page.keyboard.press("Escape");
+  }
+  await page.evaluate(() => window.__grokFontScale.set(1.6));
+  await page.setViewportSize({ width: 400, height: 760 });
   await hostMsg(page, { type: "userMessage", text: "Start the chat" });
   await page.locator("#new-chat-top-row").waitFor({ state: "hidden" });
 

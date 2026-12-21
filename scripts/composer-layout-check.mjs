@@ -88,12 +88,12 @@ try {
           };
           const card = document.querySelector(".composer-card"), cardStyle = getComputedStyle(card);
           return { composer: box(".composer"), query: card.clientWidth - parseFloat(cardStyle.paddingLeft) - parseFloat(cardStyle.paddingRight),
-            toolbar: box(".composer-toolbar"), left: box(".toolbar-left"), mode: box("#mode-btn .btn-label"),
+            toolbar: box(".composer-toolbar"), left: box(".toolbar-left"), modeAbsent: !document.querySelector("#mode-btn"),
             name: box(".model-chip-name"), effort: box(".model-chip-effort"), chip: box("#gear-btn"),
             chipBars: document.querySelectorAll("#gear-btn .effort-bars").length,
             compact: card.classList.contains("compact-composer"),
             donutLabel: box("#donut-label"),
-            buttons: ["#add-btn", "#mic-btn", "#gear-btn", "#donut", "#mode-btn", "#send-btn"].map(box),
+            buttons: ["#add-btn", "#mic-btn", "#gear-btn", "#donut", "#send-btn"].map(box),
             padding: ["#input", ".input-highlight"].map((s) => {
               const c = getComputedStyle(document.querySelector(s)); return [c.paddingLeft, c.paddingRight];
             }), micInToolbar: document.querySelector("#mic-btn").parentElement.classList.contains("toolbar-left"),
@@ -117,7 +117,7 @@ try {
         // The effort word can wrap below the chip as space runs out. The
         // mode label and mouse context number keep their container rungs.
         assert.equal(m.donutLabel.display === "none", touch || m.query <= 224, `${tag}: donut rung`);
-        assert.equal(m.mode.display === "none", m.query <= 430, `${tag}: mode rung`);
+        assert(m.modeAbsent, `${tag}: mode is inside the picker`);
         assert.equal(m.chipBars, 0, `${tag}: chip uses the picker word`);
         assert.equal(m.effort.text, "High", tag);
         assert.notEqual(m.name.display, "none", `${tag}: name rung`);
@@ -141,21 +141,35 @@ try {
       });
       const truncated = await page.locator(".model-chip-name").evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth, text: el.textContent }));
       assert(truncated.client > 0 && truncated.scroll > truncated.client, `${surface}/${theme}: long name truncates ${JSON.stringify(truncated)}`);
+      await setWidth(300);
+      await page.locator("#gear-btn").click();
+      for (const screen of ["main", "effort", "mode", "more"]) {
+        if (screen !== "main") await page.locator(`[data-picker-page="${screen}"]`).click();
+        const pop = page.locator(`#gear-popover[data-page="${screen}"]`);
+        await pop.waitFor();
+        const geometry = await pop.evaluate(el => {
+          const box = el.getBoundingClientRect(), composer = el.parentElement.getBoundingClientRect();
+          return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, composerLeft: composer.left,
+            composerRight: composer.right, viewportHeight: innerHeight, fits: el.scrollWidth <= el.clientWidth + 1 };
+        });
+        assert(geometry.fits && geometry.left >= geometry.composerLeft && geometry.right <= geometry.composerRight + 1 &&
+          geometry.top >= 0 && geometry.bottom <= geometry.viewportHeight, `${surface}/${theme}/${screen}: 300px picker fits ${JSON.stringify(geometry)}`);
+        if (screen !== "main") await pop.locator(".picker-page-back").click();
+      }
+      await page.keyboard.press("Escape");
       await setWidth(334);
       await page.locator("#gear-btn").click();
+      await page.locator('[data-picker-page="more"]').click();
       const pinned = async () => page.evaluate(() => {
         const rect = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.top, r.bottom]; };
-        return { strip: rect(".model-effort-strip"), footer: rect(".model-picker-footer"), pop: rect("#gear-popover") };
+        return { header: rect(".picker-page-header"), footer: rect(".model-picker-footer"), pop: rect("#gear-popover") };
       });
       const before = await pinned();
       assert(before.pop[0] >= 0 && before.pop[1] <= 850, `${surface}: picker stays in viewport ${JSON.stringify(before)}`);
-      await page.locator(".model-picker-list").evaluate((el) => { el.scrollTop = el.scrollHeight; });
-      assert.deepEqual(await pinned(), before, `${surface}: pinned effort/footer`);
-      assert(before.footer[1] <= before.pop[1] && before.strip[0] >= before.pop[0], `${surface}: footer reachable`);
-      const listScrolled = await page.evaluate(() => {
-        const list = document.querySelector(".model-picker-list");
-        return list.scrollHeight > list.clientHeight && list.scrollTop > 0;
-      });
+      await page.locator(".model-picker-list").evaluate(el => { el.scrollTop = el.scrollHeight; });
+      assert.deepEqual(await pinned(), before, `${surface}: pinned header/footer`);
+      assert(before.footer[1] <= before.pop[1] && before.header[0] >= before.pop[0], `${surface}: footer reachable`);
+      const listScrolled = await page.locator(".model-picker-list").evaluate(list => list.scrollHeight > list.clientHeight && list.scrollTop > 0);
       assert(listScrolled, `${surface}: list really scrolls`);
       await page.evaluate(() => { document.querySelector(".model-chip-name").textContent = "Sonnet 5"; });
       const clip = await page.evaluate(() => {
@@ -200,16 +214,17 @@ try {
         assert.equal(await page.locator("#gear-btn .model-chip-effort").textContent(), "High", tag);
         assert.equal(await page.locator("#gear-btn .effort-bars").count(), 0, tag);
         await page.locator("#gear-btn").click();
-        const stops = await page.locator(".effort-strip-stop").evaluateAll((buttons) => buttons.map((button) => {
+        await page.locator('[data-picker-page="effort"]').click();
+        const stops = await page.locator(".effort-picker-row").evaluateAll((buttons) => buttons.map((button) => {
           const box = button.getBoundingClientRect(), group = button.parentElement.getBoundingClientRect();
-          const label = button.lastElementChild, text = label.getBoundingClientRect();
+          const label = button.children[1], text = label.getBoundingClientRect();
           return { word: label.innerText, top: box.top, height: box.height,
             fits: text.left >= box.left && text.right <= box.right && box.right <= group.right,
             glyphFits: button.scrollWidth <= button.clientWidth };
         }));
         assert.deepEqual(stops.map(({ word }) => word), words, tag);
-        assert(stops.every((s) => s.top === stops[0].top && s.height >= 44 && s.fits && s.glyphFits),
-          `${tag}: segment layout ${JSON.stringify(stops)}`);
+        assert(stops.every((s) => s.top >= stops[0].top && s.height >= (touch ? 40 : 24) && s.fits && s.glyphFits),
+          `${tag}: effort row layout ${JSON.stringify(stops)}`);
         ladderCases++;
         await page.locator("#gear-btn").click();
       }
@@ -219,5 +234,5 @@ try {
     await context.close();
   }
   writeFileSync(path.join(out, "measurements.json"), JSON.stringify(measurements, null, 2));
-  console.log(`Composer layout: ${measurements.length} surface/theme/width cases and ${ladderCases} effort ladder cases passed, including 334px unclipped text, 400px phone segment labels, touch sizing, collapse order and pinned picker.`);
+  console.log(`Composer layout: ${measurements.length} surface/theme/width cases and ${ladderCases} effort ladder cases passed, including 334px unclipped text, 400px touch effort rows, touch sizing, collapse order and pinned picker.`);
 } finally { await browser.close(); }
