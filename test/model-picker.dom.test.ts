@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { bootWebview, click, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch, pickerPage } from "./webview-harness";
 import { normalizeClaudeSessionResponse } from "../src/claude-backend";
 
 const $ = (doc: Document, id: string) => doc.getElementById(id) as HTMLElement;
@@ -30,7 +30,7 @@ function openModelPicker(h: ReturnType<typeof bootWebview>, models: object[], ex
     models,
     ...extra,
   });
-  click(h.window, $(h.doc, "gear-btn"));
+  pickerPage(h.window, h.doc, "more");
 }
 
 describe("model picker provider marks and manage-providers", () => {
@@ -58,7 +58,7 @@ describe("model picker provider marks and manage-providers", () => {
       await settle();
       expect(h.doc.querySelector(".confirm-overlay")).toBeNull();
       expect(h.posted.filter(m => m.type === "setModel")).toEqual([]);
-      click(h.window, $(h.doc, "gear-btn"));
+      pickerPage(h.window, h.doc, "more");
       await pickContinuation(h, "Sonnet");
       expect(h.posted).toContainEqual({ type: "setModel", modelId: "sonnet", provider: "claude" });
     } else expect(sonnet).toBeUndefined();
@@ -232,7 +232,7 @@ describe("model picker provider marks and manage-providers", () => {
       { provider: "grok", modelId: "grok-4.7", name: "Grok 4.7" },
     ] });
     dispatch(h.window, { type: "modeChanged", modeId: "onRequest", modes: ["yolo", "agent", "onRequest", "denyUnmatched"] });
-    click(h.window, $(h.doc, "gear-btn"));
+    pickerPage(h.window, h.doc, "more");
     click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Grok 4.7"))!);
     expect($(h.doc, "gear-btn").textContent).toContain("Grok 4.7");
     let heading = "";
@@ -240,14 +240,10 @@ describe("model picker provider marks and manage-providers", () => {
       if (row.classList.contains("model-provider-heading")) heading = row.textContent ?? "";
       else if (row.textContent?.includes("muse-spark")) expect(heading).toBe("Muse Code");
     }
-    click(h.window, $(h.doc, "mode-btn"));
-    expect($(h.doc, "mode-btn").textContent).toBe("Agent mode");
-    expect($(h.doc, "mode-popover").textContent).not.toMatch(/Unknown mode|On request|Deny unmatched/);
+    pickerPage(h.window, h.doc, "main");
+    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
+    click(h.window, $(h.doc, "gear-btn"));
     expect(h.posted).toContainEqual({ type: "setModel", modelId: "grok-4.7", provider: "grok" });
-    // Until Grok's session exists no mode can take effect, so none is clickable.
-    const planRow = [...h.doc.querySelectorAll(".mode-popover-item")].find(row => row.textContent?.includes("Plan mode"))!;
-    expect(planRow.textContent).toContain("Available once Grok has started");
-    click(h.window, planRow as HTMLElement);
     expect(h.posted).not.toContainEqual({ type: "setMode", modeId: "plan" });
     // Older hosts omit modes and row providers. Their original fallbacks still
     // apply after the confirmed provider arrives, in startup's mode-first order.
@@ -255,6 +251,7 @@ describe("model picker provider marks and manage-providers", () => {
     dispatch(h.window, { type: "session", sessionId: "grok", provider: "grok", currentModelId: "grok-4.7", models: [
       { modelId: "grok-4.7", name: "Grok 4.7" },
     ] });
+    pickerPage(h.window, h.doc, "mode");
     expect([...h.doc.querySelectorAll(".mode-item-label")].map(row => row.textContent)).toEqual(["Agent mode", "Plan mode", "Auto accept"]);
     expect($(h.doc, "gear-btn").textContent).toContain("Grok 4.7");
     await h.window.happyDOM.close();
@@ -269,8 +266,8 @@ describe("model picker provider marks and manage-providers", () => {
     ], { provider: "muse", currentModelId: "muse-spark-1.3" });
     dispatch(h.window, { type: "modeChanged", modeId: "denyUnmatched", modes: ["yolo", "agent", "onRequest", "denyUnmatched"] });
     click(h.window, h.doc.querySelectorAll(".model-picker-row")[1]);
-    click(h.window, $(h.doc, "mode-btn"));
-    expect($(h.doc, "mode-btn").textContent).toBe("Deny unmatched");
+    pickerPage(h.window, h.doc, "mode");
+    expect($(h.doc, "gear-btn").title).toContain("Deny unmatched");
     expect([...h.doc.querySelectorAll(".mode-item-label")].map(row => row.textContent)).toEqual(["Allow all", "Prompt unmatched", "On request", "Deny unmatched"]);
     await h.window.happyDOM.close();
   });
@@ -286,9 +283,9 @@ describe("model picker provider marks and manage-providers", () => {
     const pick = (name: string) => click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes(name))!);
     pick("Grok 4.7");
     pick("muse-spark-1.3");
-    click(h.window, $(h.doc, "mode-btn"));
+    pickerPage(h.window, h.doc, "mode");
     expect(h.posted.filter(m => m.type === "setModel")).toEqual([]);
-    expect($(h.doc, "mode-btn").textContent).toBe("On request");
+    expect($(h.doc, "gear-btn").title).toContain("On request");
     expect([...h.doc.querySelectorAll(".mode-item-label")].map(row => row.textContent)).toEqual(["Allow all", "Prompt unmatched", "On request", "Deny unmatched"]);
     expect(h.doc.querySelector(".mode-item-disabled-note")?.textContent).toBe("Test restriction");
     await h.window.happyDOM.close();
@@ -453,11 +450,11 @@ describe("model pins in the composer picker", () => {
     const chip = $(h.doc, "gear-btn");
     click(h.window, chip);
     advertise(h, fast, grok, claude);
-    click(h.window, chip);
+    pickerPage(h.window, h.doc, "more");
     expect(items(h.doc)).toEqual(["Grok Fast", "Grok Build", "|", "Grok Build", "Grok Fast"]);
     click(h.window, chip);
     advertise(h);
-    click(h.window, chip);
+    pickerPage(h.window, h.doc, "more");
     expect(items(h.doc)).toEqual(["Grok Build", "Grok Fast"]);
     await h.window.happyDOM.close();
   });
@@ -512,7 +509,7 @@ describe("model pins in the composer picker", () => {
     expect(h.doc.querySelectorAll(".model-picker-row.active")).toHaveLength(2);
     const chip = $(h.doc, "gear-btn");
     click(h.window, chip);
-    click(h.window, chip);
+    pickerPage(h.window, h.doc, "more");
     expect(items(h.doc)).toEqual(pinned);
     h.posted.length = 0;
     pinButton(h.doc, fast).focus();

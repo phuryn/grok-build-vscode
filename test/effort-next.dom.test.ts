@@ -4,7 +4,7 @@ import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { allowFromRemote, remoteRequiresBoundSession } from '../src/remote-policy';
 import { parseRemoteWebviewMsg } from '../src/remote-frames';
 import { effortHost } from "./effort-harness";
-import { bootWebview, click, dispatch } from './webview-harness';
+import { bootWebview, click, dispatch, pickerPage } from './webview-harness';
 
 describe("effort for the next turn", () => {
   it("uses the existing bound-session preference route", () => {
@@ -46,10 +46,11 @@ describe("effort for the next turn", () => {
       ]) dispatch(window, msg);
       const toggle = () => click(window, doc.getElementById("gear-btn")!);
       toggle();
-      posted.length = 0;
-      const low = doc.querySelector<HTMLButtonElement>('.effort-strip-stop[data-effort="low"]')!;
-      expect(low.disabled).toBe(false);
       if (busy) expect(doc.querySelector<HTMLButtonElement>(".model-picker-row")!.disabled).toBe(true);
+      pickerPage(window, doc, "effort");
+      posted.length = 0;
+      const low = doc.querySelector<HTMLButtonElement>('.effort-picker-row[data-effort="low"]')!;
+      expect(low.disabled).toBe(false);
       click(window, low);
       const changes = () => posted.filter(m => ["setEffort", "setModel", "cancel"].includes(m.type));
       const expected = { type: "setEffort", level: "low", ...(busy ? {
@@ -59,9 +60,9 @@ describe("effort for the next turn", () => {
       toggle();
       if (busy) {
         dispatch(window, { type: "modelChanged", modelId: model.modelId, effort: "high" });
-        toggle();
-        expect(doc.querySelector('.effort-strip-stop[aria-checked="true"]')?.getAttribute("data-effort")).toBe("low");
-        doc.querySelector(".effort-strip-stop")!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as any);
+        pickerPage(window, doc, "effort");
+        expect(doc.querySelector('.effort-picker-row[aria-checked="true"]')?.getAttribute("data-effort")).toBe("low");
+        doc.querySelector(".effort-picker-row")!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as any);
         expect(doc.getElementById("gear-popover")!.hidden).toBe(true);
       }
       expect(changes()).toEqual([expected]);

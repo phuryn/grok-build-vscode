@@ -4,7 +4,7 @@ import { Window } from "happy-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { rewindConfirmMessage } from "../src/rewind";
 import { webviewHtmlText } from "../src/webview-l10n";
-import { bootWebview, click, dispatch, press, type Posted } from "./webview-harness";
+import { bootWebview, click, dispatch, press, type Posted, pickerPage } from "./webview-harness";
 
 const { collect } = createRequire(import.meta.url)("../scripts/l10n-extract.cjs") as {
   collect(): { keys: string[] };
@@ -185,7 +185,9 @@ describe("chat panel pseudo-locale", () => {
 
     click(window, element(doc, "#gear-btn"));
     const picker = element(doc, "#gear-popover");
+    pickerPage(window, doc, "more");
     expect(picker.textContent).toContain(pseudo("Manage providers"));
+    pickerPage(window, doc, "effort");
     expect(picker.textContent).toContain(pseudo("Reset"));
     expectLocalized(picker);
     const high = element(picker, `[aria-label="${pseudo("High")}"]`);
@@ -221,10 +223,10 @@ describe("chat panel pseudo-locale", () => {
     dispatch(h.window, { type: "modeChanged", modeId: modes[0], modes,
       disabledModes: { [modes[1]]: "The host disabled this mode." } });
     expect(element(h.doc, "#input").getAttribute("placeholder")).toBe(pseudo(`Ask ${name}…`));
-    const button = element(h.doc, "#mode-btn");
-    expectLocalized(button);
-    click(h.window, button);
-    const menu = element(h.doc, "#mode-popover");
+    pickerPage(h.window, h.doc, "main");
+    expectLocalized(element(h.doc, '[data-picker-page="mode"]'));
+    pickerPage(h.window, h.doc, "mode");
+    const menu = element(h.doc, "#gear-popover");
     const items = menu.querySelectorAll(".mode-popover-item");
     expect(items).toHaveLength(modes.length);
     expect(menu.querySelector(".mode-item-disabled-note")?.textContent).toBe("The host disabled this mode.");
@@ -235,7 +237,7 @@ describe("chat panel pseudo-locale", () => {
     if (provider === "grok") {
       dispatch(h.window, { type: "modeChanged", modeId: "agent", modes });
       dispatch(h.window, { type: "planModeAvailability", available: false });
-      click(h.window, button);
+      pickerPage(h.window, h.doc, "mode");
       expect(menu.querySelector(".mode-item-disabled-note")?.textContent).toBe(pseudo("Plan mode is unavailable."));
       expectLocalized(menu);
     }

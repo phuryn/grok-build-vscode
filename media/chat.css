@@ -4944,14 +4944,7 @@ textarea#input {
   gap: 6px;
   flex-shrink: 0;
 }
-#mode-btn {
-  flex-shrink: 1;
-  min-width: 0;
-  overflow: hidden;
-  max-width: 120px;
-}
-/* Same 28px hit-target + 8px radius as .icon-btn so the mode button's icon
-   size and highlight height match the gear/history/new buttons exactly. */
+/* Same 28px hit-target and radius as the other toolbar controls. */
 .toolbar-btn {
   display: inline-flex;
   align-items: center;
@@ -4970,8 +4963,7 @@ textarea#input {
 }
 .toolbar-btn svg { width: 16px; height: 16px; flex: none; }
 /* Author `display: inline-flex` above beats the UA `[hidden]` rule, same
-   trap as .icon-btn. A hidden mode button would still paint. */
-#mode-btn[hidden],
+   trap as .icon-btn. A hidden toolbar button would still paint. */
 .toolbar-btn[hidden] { display: none; }
 .toolbar-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
 #new-chat-top-row {
@@ -5116,9 +5108,6 @@ textarea#input {
    be to ensure the context is displayed first, and then the model name", and
    "I check the context window size much more than the model name."
    So the ladder now sheds the chip's own text first and keeps the number. */
-@container composer-card (max-width: 430px) {
-  #mode-btn .btn-label { display: none; }
-}
 @container composer-card (max-width: 300px) {
   .model-chip-name { max-width: 66px; }
 }
@@ -5140,12 +5129,12 @@ textarea#input {
   overflow: hidden;
   width: 300px;
   min-width: 0;
-  max-width: 100%;
-  max-height: min(420px, 70vh);
+  max-width: calc(100% - 12px);
+  max-height: min(520px, 70vh);
 }
 #gear-popover.model-picker[hidden] { display: none; }
 .model-picker > :not(.model-picker-list) { flex: none; }
-.model-picker-list { flex: 1 1 auto; min-height: 0; max-height: 230px; overflow-y: auto; }
+.model-picker-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .model-picker button.toolbar-popover-item,
 #where-popover button.toolbar-popover-item {
   width: 100%; border: 0; background: transparent; color: inherit;
@@ -5215,42 +5204,32 @@ textarea#input {
   background: var(--vscode-textLink-foreground); color: var(--vscode-editorWidget-background);
   font-size: 10px; line-height: 1;
 }
-/* Effort and the model list are two groups, divided by the same rule that sits
-   above Manage providers. 8px under the hint line, 4px (the list's own padding)
-   above the first row. */
-.model-effort-strip { padding: 6px 6px 8px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
-.effort-strip-header { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
-.effort-strip-header > span { color: var(--vscode-descriptionForeground); }
-.effort-reset {
-  margin-left: auto; height: 24px; padding: 0 6px; border: 0;
-  border-radius: 5px; background: transparent; color: var(--vscode-descriptionForeground);
-  font: inherit; cursor: pointer;
+/* Picker pages share the popover's row, border and selection treatment. */
+.picker-page-header { display: flex; align-items: center; gap: 8px; padding: 4px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
+.picker-heading-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0; border: 0; }
+.picker-page-header h2 { font-size: inherit; margin: 0; font-weight: 600; }
+.picker-page-back, .effort-reset {
+  display: grid; place-items: center; min-width: 28px; min-height: 28px;
+  padding: 4px; border: 0; border-radius: 6px; background: transparent;
+  color: inherit; font: inherit; cursor: pointer;
 }
-.effort-reset:hover { background: var(--vscode-toolbar-hoverBackground); }
-.effort-strip-segments {
-  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); gap: 2px;
-  margin: 6px -2px 0; padding: 2px; border-radius: 8px;
-}
-.effort-strip-stop {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-  min-height: 44px; padding: 4px 2px; border: 0; border-radius: 6px;
-  background: transparent; color: var(--vscode-descriptionForeground); font: inherit; font-size: 11.5px;
-  white-space: nowrap; cursor: pointer;
-}
-/* Seven or more levels (Muse has seven) get a wider picker: at 300px Muse's
-   words fit but touch ("None Minimal"). 348px adds about 6px a column, and
-   still sits inside a 400px phone viewport. */
-#gear-popover.model-picker:has(.effort-strip-segments > :nth-child(7)) { width: 348px; }
-.effort-strip-segments:has(> :nth-child(7)) { gap: 1px; }
-.effort-strip-segments:has(> :nth-child(7)) .effort-strip-stop { padding-inline: 1px; }
-.effort-strip-stop:enabled:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-foreground); }
-.model-picker button.effort-strip-stop[aria-checked="true"] {
+.picker-page-back svg { width: 18px; height: 18px; }
+.picker-page-back:hover, .effort-reset:hover { background: var(--vscode-toolbar-hoverBackground); }
+.picker-models:empty { display: none; }
+.picker-settings { border-top: 1px solid var(--vscode-editorWidget-border); border-bottom: 1px solid var(--vscode-editorWidget-border); padding-block: 4px; margin-block: 4px; }
+.picker-navigation .picker-value { margin-left: auto; min-width: 0; white-space: normal; text-align: right; color: var(--vscode-descriptionForeground); }
+.picker-navigation svg { flex: none; color: var(--vscode-descriptionForeground); }
+.effort-strip-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px; color: var(--vscode-descriptionForeground); }
+.effort-picker-word { flex: 1; text-align: left; }
+.effort-picker-row .popover-check { margin-left: auto; }
+.effort-picker-row .popover-check[hidden] { display: inline-block; visibility: hidden; }
+.model-picker button.effort-picker-row[aria-checked="true"], .model-picker button.mode-popover-item.active {
   background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-foreground);
   outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-contrastBorder, var(--vscode-textLink-foreground)));
   outline-offset: -1px;
 }
-.effort-strip-stop[aria-checked="true"]:enabled { color: var(--vscode-foreground); }
-.model-picker button:is(.model-picker-row, .model-picker-pin, .effort-strip-stop):focus-visible {
+.model-picker button:is(.model-picker-row, .model-picker-pin, .effort-picker-row):focus-visible {
   outline: 2px dashed var(--vscode-focusBorder); outline-offset: -2px;
 }
 .effort-bars {
@@ -5262,17 +5241,16 @@ textarea#input {
   background: color-mix(in srgb, var(--vscode-descriptionForeground) 25%, var(--vscode-editorWidget-background));
 }
 .effort-bars .filled { background: color-mix(in srgb, var(--vscode-descriptionForeground) 50%, var(--vscode-editorWidget-background)); }
-.effort-strip-stop:where(:enabled):hover .effort-bars .filled { background: var(--vscode-descriptionForeground); }
-.effort-strip-stop[aria-checked="true"] .effort-bars .filled { background: var(--effort-bar-color); }
+.effort-picker-row .effort-bars .filled { background: var(--effort-bar-color); }
 .effort-bars:has(> :nth-child(7)) { --effort-bar-width: 2px; --effort-bar-gap: 1px; }
-.effort-strip-tip { font-size: 11.5px; color: var(--vscode-descriptionForeground); padding: 2px 4px 0; min-height: 16px; }
+.effort-picker-tip { font-size: 11.5px; color: var(--vscode-descriptionForeground); padding: 2px 4px 0; min-height: 16px; }
 @media (forced-colors: active) {
   .effort-bars i { background: GrayText; }
-  .effort-bars .filled, .effort-strip-stop:where(:enabled):hover .effort-bars .filled { background: CanvasText; }
-  .effort-strip-stop[aria-checked="true"] .effort-bars .filled { background: Highlight; }
-  .model-picker button.effort-strip-stop[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .effort-bars .filled, .effort-picker-row:where(:enabled):hover .effort-bars .filled { background: CanvasText; }
+  .effort-picker-row .effort-bars .filled { background: Highlight; }
+  .model-picker button.effort-picker-row[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .model-picker-option.active { outline: 1px solid CanvasText; }
-  .model-picker button:is(.model-picker-row, .model-picker-pin, .effort-strip-stop):focus-visible { outline: 2px dashed Highlight; outline-offset: -2px; }
+  .model-picker button:is(.model-picker-row, .model-picker-pin, .effort-picker-row):focus-visible { outline: 2px dashed Highlight; outline-offset: -2px; }
 }
 @media (hover: none), (pointer: coarse) {
   .model-picker-list { max-height: none; }
@@ -5283,7 +5261,64 @@ textarea#input {
   /* 82% muted ink gives about 4.3:1 in dark and 3.4:1 in light on the default popovers. */
   .model-picker-option:not(.active) > .model-picker-pin[aria-pressed="false"] svg { opacity: .82; }
 }
-#mode-btn.disabled { opacity: .45; cursor: not-allowed; pointer-events: none; }
+/* Mode state is visible above the card when it changes the agent's powers. */
+.compact-composer-warnings { display: flex; flex-wrap: wrap; padding-inline: 2px; }
+.compact-composer-warnings[hidden], body.session-superseded .compact-composer-warnings { display: none; }
+.compact-mode-warning { font-size: 13px; }
+.compact-mode-warning.yolo-active svg { color: var(--vscode-charts-yellow); }
+.compact-mode-warning:disabled { opacity: .6; cursor: default; }
+@media (hover: none), (pointer: coarse) { .compact-mode-warning { min-height: 44px; } }
+
+/* The opted-in narrow layout uses the same picker in a native modal sheet. */
+.model-sheet {
+  position: fixed; inset: auto 0 0; margin: 0; padding: 0;
+  width: 100%; max-width: none; max-height: none; border: 0;
+  background: transparent; color: var(--vscode-foreground);
+  zoom: calc(1 / var(--chat-zoom, 1));
+}
+.model-sheet::backdrop { background: rgba(0, 0, 0, .5); }
+.model-sheet #gear-popover.model-picker {
+  --picker-row-height: 54px;
+  --picker-group-gap: 12px;
+  --picker-row-gap: 2px;
+  --picker-group-radius: 16px;
+  --picker-row-background: color-mix(in srgb, var(--vscode-foreground) 7%, var(--vscode-editorWidget-background));
+  /* Keep the accent readable on the tinted rows in both palettes. */
+  --picker-accent: color-mix(in srgb, var(--vscode-textLink-foreground) 80%, var(--vscode-foreground));
+  position: static; box-sizing: border-box; width: 100%; max-width: none;
+  max-height: min(680px, calc(var(--visual-viewport-height, 100dvh) - 16px));
+  border-radius: 24px 24px 0 0; padding: 6px 12px max(16px, env(safe-area-inset-bottom));
+  font-size: 16px; line-height: 1.35;
+}
+.model-sheet .picker-page-header { position: relative; min-height: 56px; padding: 0; border: 0; }
+.model-sheet .picker-page-header h2 { position: absolute; inset-inline: 44px; text-align: center; font-size: 17px; pointer-events: none; }
+.model-sheet .picker-page-back { width: 44px; height: 44px; }
+.model-sheet .picker-page-back svg { width: 22px; height: 22px; }
+.model-sheet .picker-group { display: flex; flex-direction: column; gap: var(--picker-row-gap); border-radius: var(--picker-group-radius); overflow: hidden; margin: 0 0 var(--picker-group-gap); border: 0; padding: 0; }
+.model-sheet .picker-group:last-child { margin-bottom: 0; }
+.model-sheet #gear-popover .toolbar-popover-item { box-sizing: border-box; min-height: var(--picker-row-height); width: 100%; margin: 0; padding: 8px 16px; border-radius: 0; gap: 12px; white-space: normal; }
+.model-sheet .model-picker-option, .model-sheet #gear-popover .toolbar-popover-item { background: var(--picker-row-background); }
+.model-sheet .model-picker-option { margin: 0; border-radius: 0; }
+.model-sheet [data-page="more"] .model-picker-option { margin-block: 2px; border-radius: 8px; }
+.model-sheet [data-page="more"] .model-manage-providers { border-radius: 8px; }
+.model-sheet #gear-popover .model-picker-option .model-picker-row { background: transparent; width: auto; }
+.model-sheet #gear-popover .toolbar-popover-item:enabled:hover { background: var(--vscode-list-hoverBackground); }
+.model-sheet #gear-popover .model-picker-option.active, .model-sheet #gear-popover button[aria-checked="true"] { outline: none; color: var(--picker-accent); }
+.model-sheet #gear-popover button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
+.model-sheet .model-picker-row.active .popover-check { background: transparent; color: var(--picker-accent); font-size: 20px; width: auto; }
+.model-sheet .popover-check { font-size: 20px; color: var(--picker-accent); }
+.model-sheet .picker-navigation svg { width: 20px; height: 20px; }
+.model-picker .mode-popover-item { min-width: 0; }
+.model-sheet .mode-item-label { font-size: 16px; font-weight: normal; line-height: 1.35; }
+.model-sheet .mode-item-desc, .model-sheet .mode-item-disabled-note, .model-sheet .effort-picker-tip { font-size: 14px; }
+.model-sheet .mode-item-icon svg { width: 20px; height: 20px; }
+.model-sheet .model-picker-pin { flex-basis: 44px; min-height: 44px; }
+.model-sheet .effort-reset { min-height: 44px; min-width: 44px; }
+.model-sheet .effort-bars { min-width: 30px; }
+.model-sheet .model-picker-description { font-size: 14px; color: var(--vscode-descriptionForeground); }
+.model-sheet #gear-popover .model-picker-row:has(.model-picker-description) { row-gap: 2px; padding-block: 6px; }
+.model-sheet [data-page="main"] .model-picker-description { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
 
 .context-fullness {
   height: 6px; border-radius: 3px; background: var(--vscode-panel-border);
@@ -7191,7 +7226,7 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
   .mic-btn svg { width: 18px; height: 18px; }
 }
 
-/* Touch devices, continued: the composer's mode button glyph and the context
+/* Touch devices, continued: the composer glyphs and the context
    donut were sized for the desktop's 28px row ÔÇö scale them with the 36px
    targets, and drop the donut's % label (the arc alone reads fine at phone
    sizes; the number is in the context popover). */
@@ -7356,11 +7391,11 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
     color: var(--vscode-foreground); opacity: 1;
   }
   #add-btn svg { width: 24px; height: 24px; }
-  #mic-btn svg, .composer-toolbar .send svg, #mode-btn svg { width: 22px; height: 22px; }
+  #mic-btn svg, .composer-toolbar .send svg { width: 22px; height: 22px; }
   textarea#input::placeholder { color: var(--vscode-descriptionForeground); opacity: 1; }
-  #gear-btn.model-chip, #mode-btn, #donut { height: 44px; min-width: 44px; }
-  #gear-btn.model-chip, #mode-btn { font-size: 15px; }
-  #mode-btn, .context-donut { justify-content: center; }
+  #gear-btn.model-chip, #donut { height: 44px; min-width: 44px; }
+  #gear-btn.model-chip { font-size: 15px; }
+  .context-donut { justify-content: center; }
   .context-donut svg { width: 22px; height: 22px; }
   #donut-label { display: none; }
   .composer-toolbar { flex-wrap: wrap; gap: 4px; }

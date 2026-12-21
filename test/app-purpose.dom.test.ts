@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootWebview, type Harness } from "./webview-harness";
+import { bootWebview, pickerPage, type Harness } from "./webview-harness";
 
 function dispatch(window: any, msg: object) {
   window.dispatchEvent(
@@ -27,6 +27,7 @@ function openGear(h: Harness) {
   const btn = h.doc.getElementById("gear-btn") || h.doc.getElementById("rail-gear-btn");
   click(h.window, btn);
   expect(h.doc.getElementById("gear-popover")!.hidden).toBe(false);
+  pickerPage(h.window, h.doc, "more");
 }
 
 function gearText(h: Harness): string {
@@ -512,7 +513,7 @@ describe("rail gear placement (DOM)", () => {
     const h = liveRail();
     click(h.window, h.doc.getElementById("gear-btn"));
     const composerMenu = gearText(h);
-    expect(composerMenu).toContain("Effort");
+    expect(composerMenu).toContain("More models");
     // Session actions moved to the header's ⋯ menu, so this popover is model
     // and effort ALONE — how the agent answers, nothing about which
     // conversation you are in.
@@ -590,7 +591,7 @@ describe("rail gear placement (DOM)", () => {
     // dismiss this one and make you click again.
     click(h.window, composer);
     expect(pop.hidden).toBe(false);
-    expect(gearText(h)).toContain("Effort");
+    expect(gearText(h)).toContain("More models");
     click(h.window, rail);
     expect(pop.hidden).toBe(false);
     expect(gearText(h)).toContain("Use this app for");
@@ -634,7 +635,7 @@ describe("rail gear placement (DOM)", () => {
     expect(composerGear.querySelector(".model-chip-name")?.textContent).toBeTruthy();
     openGear(h);
     // The chip keeps the conversation controls; + takes the app rows.
-    expect(gearText(h)).toContain("Effort");
+    expect(gearText(h)).toContain("More models");
     expect(gearText(h)).not.toContain("Continue in a new chat");
     expect(gearText(h)).not.toContain("Use this app for");
     click(h.window, h.doc.getElementById("add-btn"));

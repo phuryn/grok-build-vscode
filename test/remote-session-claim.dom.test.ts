@@ -77,7 +77,7 @@ describe("remote session claim (client)", () => {
     // EVERY composer control, not just the textarea: a frozen conversation that
     // still offers Send or the mode picker is offering actions the host
     // refuses, and `disabled` is what makes them unclickable rather than faded.
-    for (const id of ["input", "send-btn", "add-btn", "gear-btn", "mode-btn", "mic-btn"]) {
+    for (const id of ["input", "send-btn", "add-btn", "gear-btn", "mic-btn"]) {
       const el = doc.getElementById(id) as HTMLButtonElement | HTMLTextAreaElement | null;
       expect(el && el.disabled, id).toBe(true);
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
+import { bootWebview, click, dispatch, type Harness, type Posted, pickerPage } from "./webview-harness";
 
 const opened: Harness[] = [];
 const sleepLink = (connection = 1) => ({ reachable: false, phase: "waking", since: Date.now(), restored: false, connection });
@@ -411,12 +411,13 @@ describe("one page-local waiting strip", () => {
       { modelId: "another-model", name: "Another model" },
     ] });
     dispatch(h.window, { type: "setBusy", value: false });
-    click(h.window, h.doc.getElementById("mode-btn")!);
+    pickerPage(h.window, h.doc, "mode");
     const mode = [...h.doc.querySelectorAll(".mode-popover-item")].find((el) => el.textContent?.includes("Auto accept"));
     click(h.window, mode!);
     expect(latest(h, "setMode").modeId).toBe("yolo");
     click(h.window, h.doc.getElementById("gear-btn")!);
-    click(h.window, h.doc.querySelector(".effort-strip-stop")!);
+    pickerPage(h.window, h.doc, "effort");
+    click(h.window, h.doc.querySelector(".effort-picker-row")!);
     // The picker previews and commits on CLOSE, so the tap alone sends nothing
     // (research/composer-chip.md). Close it, then reopen for the model row.
     expect(requests(h, "setEffort")).toHaveLength(0);

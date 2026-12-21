@@ -588,7 +588,9 @@
   let compactCloseRequested = false;
   let compactPickerCount = 0;
   let compactGesture = null;
-  let compactWarnings, compactModeWarning;
+  let modeAvailable = false;
+  let pickerPage = "main";
+  let pickerStateKey = "";
   let compactChipSlot;
   const sendBtn = $("send-btn");
   const draftStop = document.createElement("button");
@@ -606,8 +608,9 @@
   let remoteHandoffSerial = 0;
   let remoteLinkReturn = null;
   const repoBtn = $("repo-btn");
-  const modeBtn = $("mode-btn");
   const gearBtn = $("gear-btn");
+  gearBtn.setAttribute("aria-haspopup", "dialog");
+  gearBtn.setAttribute("aria-expanded", "false");
   const newChatTopRow = document.createElement("div");
   newChatTopRow.id = "new-chat-top-row";
   input.closest(".composer-input-wrap").before(newChatTopRow);
@@ -641,8 +644,23 @@
   const donutNext = donutEl.nextSibling;
   const slashPopover = $("slash-popover");
   const mentionPopover = $("mention-popover");
-  const modePopover = $("mode-popover");
   const gearPopover = $("gear-popover");
+  const gearHome = gearPopover.parentElement;
+  const gearNext = gearPopover.nextSibling;
+  const pickerSheet = document.createElement("dialog");
+  pickerSheet.className = "model-sheet";
+  pickerSheet.setAttribute("aria-labelledby", "picker-heading");
+  pickerSheet.setAttribute("aria-modal", "true");
+  const compactWarnings = document.createElement("div");
+  compactWarnings.className = "compact-composer-warnings";
+  compactWarnings.hidden = true;
+  const compactModeWarning = document.createElement("button");
+  compactModeWarning.type = "button";
+  compactModeWarning.setAttribute("aria-haspopup", "dialog");
+  compactModeWarning.className = "compact-mode-warning toolbar-btn";
+  compactModeWarning.hidden = true;
+  compactWarnings.append(compactModeWarning);
+  composerCard.before(compactWarnings);
   const addPopover = $("add-popover");
   const historyPopover = $("history-popover");
   const repoPopover = $("repo-popover");
@@ -1705,34 +1723,30 @@
     return l10n("{0} acts directly, asking approval only for changes it judges sensitive", name);
   }
 
-  // The title carries the mode name because the label beside the glyph is the
-  // first thing dropped in a narrow composer — take the id from the caller so
-  // the tooltip can never name a different mode than the icon is showing.
-  function modeButtonTitle(modeId) {
-    const meta = modeMeta(modeId);
-    if (state.busyLocked) return l10n("{0} — available once the session is ready", meta.label);
-    if (offeredModeIds().includes("plan") && !state.planModeAvailable) {
-      return l10n("{0} — Pick mode — {1}", meta.label, state.planModeUnavailableReason);
-    }
-    return l10n("{0} — Pick mode", meta.label);
-  }
-
   let newComposerHold = null;
   // The rail can finish painting before a capable host answers the New.
   let pendingNewOpen = null;
 
-  function updateModeBtn(modeId) {
+  function updateModeControls() {
     if (newComposerHold) return;
-    modeBtn.hidden = offeredModeIds().length === 0;
+    modeAvailable = offeredModeIds().length > 0;
     renderDeepSeekHarness();
-    const meta = modeMeta(modeId);
-    modeBtn.innerHTML = `${meta.icon}<span class="btn-label">${escapeHtml(meta.label)}</span>`;
-    modeBtn.classList.toggle("plan-active", modeId === "plan");
-    modeBtn.classList.toggle("yolo-active", modeId === "yolo");
-    modeBtn.title = modeButtonTitle(modeId);
-    syncCompactComposer();
+    syncModeWarning();
     syncModelChipModeTitle();
-    refreshPickerModes();
+    refreshPickerState();
+  }
+
+  function syncModeWarning() {
+    const id = state.currentModeId;
+    const meta = modeMeta(id);
+    const risky = id === "yolo" && (BYPASS_PROVIDERS.has(state.activeProvider) || offersMuseModes());
+    compactModeWarning.hidden = composerClosed() || !modeAvailable || !(id === "plan" || risky);
+    compactModeWarning.disabled = state.busyLocked || composerClosed();
+    compactModeWarning.classList.toggle("plan-active", id === "plan");
+    compactModeWarning.classList.toggle("yolo-active", risky);
+    const markup = `${meta.icon}<span>${escapeHtml(meta.label)}</span>`;
+    if (compactModeWarning.innerHTML !== markup) compactModeWarning.innerHTML = markup;
+    compactWarnings.hidden = compactModeWarning.hidden;
   }
 
   newBtn.innerHTML = ICON.squarePen;
@@ -1775,7 +1789,7 @@
   promptPrevBtn.innerHTML = ICON.chevronUp;
   scrollBottomBtn.before(promptPrevBtn);
   // Wait for the host's resolved mode instead of painting an assumed Agent default.
-  modeBtn.hidden = true;
+
 
   // ---------- markdown ----------
 
@@ -2757,11 +2771,19 @@
     remoteHandoff = null;
     if (remoteBtn) remoteBtn.setAttribute("aria-expanded", "false");
     gearBtn.setAttribute("aria-expanded", "false");
-    gearPopover.classList.remove("model-picker", "model-picker-with-mode");
+    const sheetOpen = pickerSheet.open;
+    gearPopover.classList.remove("model-picker");
+    pickerPage = "main";
     gearPopover.removeAttribute("role");
     gearPopover.removeAttribute("aria-label");
-    modePopover.hidden = true;
     gearPopover.hidden = true;
+    if (sheetOpen) {
+      pickerSheet.close();
+      gearHome.insertBefore(gearPopover, gearNext);
+      pickerSheet.remove();
+      reportLayerDepth();
+      gearBtn.focus({ preventScroll: true });
+    }
     addPopover.hidden = true;
     historyPopover.hidden = true;
     repoPopover.hidden = true;
@@ -4137,7 +4159,7 @@
       // once -- the project files panel, with Settings then raising the config
       // editor over it -- and each needs its own entry, or one Back closes
       // both and the person loses a panel they never dismissed.
-      return Number(!!document.getElementById("settings-overlay"))
+      return Number(pickerSheet.open) + Number(!!document.getElementById("settings-overlay"))
         + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing);
     },
     dismissTop() {
@@ -4156,6 +4178,7 @@
       // those -- so whenever it is up, it went up last. Its own full-screen
       // backdrop then hides the controls that would open anything else, so
       // nothing can arrive over it either.
+      if (pickerSheet.open) { closePopovers(); return true; }
       if (openImageLayer()) { closeImagePreview(); return true; }
       const settings = document.getElementById("settings-overlay");
       const files = openFilesLayer();
@@ -4481,6 +4504,7 @@
   }
 
   function renderGearMain() {
+    if (state.gearSurface !== "rail") { renderModelPicker(); return; }
     state.gearView = "main";
     gearPopover.classList.remove("model-picker");
     gearPopover.removeAttribute("role");
@@ -4488,7 +4512,6 @@
     gearPopover.innerHTML = "";
     gearPopover.classList.remove("popover-centered");
 
-    if (state.gearSurface !== "rail") { renderModelPicker(); return; }
     renderGearApp();
     renderProviderAccounts();
   }
@@ -5152,32 +5175,78 @@
     button.firstElementChild.setAttribute("aria-hidden", "true");
   }
 
+  const pickerTitles = { main: l10n("Model"), effort: l10n("Effort"), mode: l10n("Mode"), more: l10n("More models") };
+
+  function setPickerPage(page, returnTo) {
+    pickerPage = page;
+    renderModelPicker();
+    const target = returnTo ? gearPopover.querySelector(`[data-picker-page="${returnTo}"]`) : gearPopover.querySelector(".picker-page-back");
+    target?.focus({ preventScroll: true });
+  }
+
+  function pickerNavigation(page, value = "") {
+    const button = document.createElement("button");
+    button.className = "toolbar-popover-item picker-navigation";
+    button.type = "button";
+    button.dataset.pickerPage = page;
+    button.innerHTML = `<span>${escapeHtml(pickerTitles[page])}</span><span class="picker-value">${escapeHtml(value)}</span>${ICON.chevronRight}`;
+    button.onclick = () => setPickerPage(page);
+    return button;
+  }
+
   function renderModelPicker() {
     const oldList = gearPopover.querySelector(".model-picker-list");
-    const scroll = gearPopover.hidden ? 0 : oldList?.scrollTop || 0;
-    const focused = gearPopover.contains(document.activeElement) ? document.activeElement : null;
+    const samePage = gearPopover.dataset.page === pickerPage;
+    const scroll = !samePage || gearPopover.hidden ? 0 : oldList?.scrollTop || 0;
+    const focused = samePage && gearPopover.contains(document.activeElement) ? document.activeElement : null;
     const focusedOption = focused?.closest(".model-picker-option");
     const focusedKey = focusedOption?.dataset.modelKey;
     const focusedCopy = focusedOption?.hasAttribute("data-pinned");
+    if ((pickerPage === "mode" && !modeAvailable) || (pickerPage === "effort" && (!currentModel() || !modelOffersEffort(currentModel())))) pickerPage = "main";
     state.gearView = "model";
-    gearPopover.innerHTML = "";
+    gearPopover.replaceChildren();
     gearPopover.classList.add("model-picker");
-    gearPopover.setAttribute("role", "dialog");
-    gearPopover.setAttribute("aria-label", l10n("Model and effort") + (compactComposer && !modeBtn.hidden ? " · " + l10n("Pick mode") : ""));
-    renderEffortStrip();
+    gearPopover.dataset.page = pickerPage;
+    if (!compactComposer) gearPopover.setAttribute("role", "dialog");
+    gearPopover.setAttribute("aria-label", pickerTitles[pickerPage]);
+    const header = document.createElement("div");
+    header.className = "picker-page-header";
+    if (compactComposer || pickerPage !== "main") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "picker-page-back";
+      button.setAttribute("aria-label", pickerPage === "main" ? l10n("Close") : l10n("Back"));
+      button.innerHTML = pickerPage === "main" ? ICON.x : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg>`;
+      button.onclick = () => pickerPage === "main" ? closePopovers() : setPickerPage("main", pickerPage);
+      header.appendChild(button);
+    } else header.classList.add("picker-heading-only");
+    const heading = document.createElement("h2");
+    heading.id = "picker-heading";
+    heading.textContent = pickerTitles[pickerPage];
+    header.appendChild(heading);
+    gearPopover.appendChild(header);
     const scroller = document.createElement("div");
     scroller.className = "model-picker-list";
-    gearPopover.classList.toggle("model-picker-with-mode", compactComposer);
     gearPopover.appendChild(scroller);
-    const list = compactComposer ? document.createElement("div") : scroller;
-    if (compactComposer) {
-      const modes = document.createElement("div");
-      modes.className = "model-picker-modes";
-      scroller.append(modes, list);
-      refreshPickerModes();
-    }
+    const list = pickerPage === "main" ? document.createElement("div") : scroller;
+    if (pickerPage === "main") list.className = "picker-models picker-group";
     list.setAttribute("role", "radiogroup");
     list.setAttribute("aria-label", l10n("Model"));
+    pickerStateKey = pickerRefreshKey();
+    refreshPickerPins = () => renderModelPicker();
+    if (pickerPage === "effort" || pickerPage === "mode") {
+      if (pickerPage === "effort") renderEffortPage(scroller);
+      else {
+        scroller.classList.add("picker-group");
+        scroller.setAttribute("role", "radiogroup");
+        scroller.setAttribute("aria-label", l10n("Mode"));
+        renderModeChoices(scroller);
+      }
+      scroller.scrollTop = scroll;
+      restorePickerFocus(focused);
+      return;
+    }
+    if (list !== scroller) scroller.appendChild(list);
     let models = state.availableModels.length
       ? state.availableModels
       : [{ modelId: state.currentModelId || "grok-build", name: state.currentModelId || "grok-build", defaultImplied: true }];
@@ -5231,7 +5300,7 @@
         (active ? '<span class="popover-check" aria-hidden="true">✓</span>' : "");
       const hover = modelRowHover(m, label);
       if (hover) el.title = hover;
-      if (modelProvider === "muse" && m.description && m.modelId) {
+      if (m.description && m.modelId && (pickerPage === "main" ? hover === m.description.trim() : modelProvider === "muse")) {
         const description = document.createElement("span");
         description.className = "model-picker-description";
         description.textContent = m.description;
@@ -5264,7 +5333,7 @@
       if (parent !== list) row.dataset.pinned = "";
       row.classList.toggle("active", active);
       row.appendChild(el);
-      if (modelPins && pinnable(m)) {
+      if (pickerPage === "more" && modelPins && pinnable(m)) {
         const key = keyFor(m);
         const pin = document.createElement("button");
         pin.type = "button";
@@ -5311,12 +5380,36 @@
       }
     };
     const byKey = new Map(models.filter(pinnable).map((m) => [keyFor(m), m]));
+    if (pickerPage === "main") {
+      const pinned = [...(modelPins || [])].map(key => byKey.get(key)).filter(Boolean);
+      const active = models.find(m => m.modelId === state.currentModelId && (m.provider || state.activeProvider) === state.activeProvider);
+      const quick = pinned.length ? pinned : models.filter(m => (m.provider || state.activeProvider) === state.activeProvider).slice(0, 5);
+      if (active && !quick.includes(active)) {
+        if (!pinned.length && quick.length === 5) quick.pop();
+        quick.push(active);
+      }
+      quick.forEach(m => renderModelRow(m));
+      const settings = document.createElement("div");
+      settings.className = "picker-group picker-settings";
+      if (modelOffersEffort(currentModel()) && currentModel()) settings.appendChild(pickerNavigation("effort", effortDisplayLabel(effectiveEffort(), effortLevelsForModel()) || l10n("Default")));
+      if (modeAvailable) settings.appendChild(pickerNavigation("mode", modeMeta(state.currentModeId).label.replace(/ mode$/i, "")));
+      if (settings.childElementCount) scroller.appendChild(settings);
+      const more = document.createElement("div");
+      more.className = "picker-group";
+      more.appendChild(pickerNavigation("more"));
+      scroller.appendChild(more);
+      scroller.scrollTop = scroll;
+      restorePickerFocus(focused);
+      return;
+    }
     const refocus = (key, copy, control) => {
       const options = [...list.querySelectorAll(".model-picker-option")].filter(row => row.dataset.modelKey === key);
       const row = options.find(row => row.hasAttribute("data-pinned") === copy) || options.at(-1);
       const button = row?.querySelector(control.dataset.modelPin ? ".model-picker-pin" : ".model-picker-row");
-      button?.focus({ preventScroll: true });
-      button?.scrollIntoView?.({ block: "nearest" });
+      if (button && !button.disabled) {
+        button.focus({ preventScroll: true });
+        button.scrollIntoView?.({ block: "nearest" });
+      } else restorePickerFocus(control);
     };
     // Keep the full catalog and its focus targets mounted. Only the shortcuts
     // change when a pin is toggled or a host corrects our optimistic order.
@@ -5358,11 +5451,20 @@
     addManageProvidersRow();
     scroller.scrollTop = scroll;
     if (focusedKey) refocus(focusedKey, focusedCopy, focused);
-    else if (focused?.dataset.mode) {
-      gearPopover.querySelector(`[data-mode="${focused.dataset.mode}"]`)?.focus({ preventScroll: true });
-    } else if (focused?.dataset.effort) {
-      [...gearPopover.querySelectorAll(".effort-strip-stop")].find(el => el.dataset.effort === focused.dataset.effort)?.focus({ preventScroll: true });
-    }
+    else restorePickerFocus(focused);
+  }
+
+  function restorePickerFocus(focused) {
+    if (!focused) return;
+    const key = focused.closest(".model-picker-option")?.dataset.modelKey;
+    const next = [...gearPopover.querySelectorAll("button")].find(button => {
+      if (key) return button.closest(".model-picker-option")?.dataset.modelKey === key && button.classList.contains("model-picker-row");
+      for (const attr of ["pickerPage", "effort", "mode"]) {
+        if (focused.dataset[attr]) return button.dataset[attr] === focused.dataset[attr];
+      }
+      return ["picker-page-back", "effort-reset", "model-manage-providers"].some(cls => focused.classList.contains(cls) && button.classList.contains(cls));
+    });
+    (next && !next.disabled ? next : gearPopover.querySelector(".picker-page-back:not([hidden]), button:not(:disabled)"))?.focus({ preventScroll: true });
   }
 
   /** The trigger for the surface currently being rendered. */
@@ -5409,27 +5511,40 @@
     positionPopover(gearPopover, gearBtn);
   }
 
-  function openGearPopover(fromBtn) {
+  function openGearPopover(fromBtn, page = "main") {
     gearPopover.classList.remove("popover-centered");
-    // The chip opens model + effort directly; the rail gear keeps the app menu.
+    // The chip opens the picker; the rail gear keeps the app menu.
     const surface = fromBtn && fromBtn.id === "rail-gear-btn" ? "rail" : "composer";
-    if (surface === "composer" && modelChipLoading()) return;
+    // A second finger or a host command cannot cover a pressed composer control.
+    if (surface === "composer" && (modelChipLoading() || (compactComposer && compactGesture?.pointers.size))) return;
     // Clicking the button that is already showing closes it — clicking the OTHER
     // one switches to it. Closing on any open popover made the two surfaces
     // cost two clicks to move between: the first only dismissed the other menu.
     if (!gearPopover.hidden) {
       const showingThis = state.gearSurface === surface;
       closePopovers();
-      if (showingThis) return;
+      if (showingThis && page === "main") return;
     }
     // One popover at a time (#148): the donut, mode and add menus stayed up
     // under the gear because only their own openers dismissed the others.
     closePopovers();
     state.gearSurface = surface;
+    pickerPage = page;
     renderGearMain();
-    positionGearPopover(fromBtn || activeGearButton());
     gearPopover.hidden = false;
     gearBtn.setAttribute("aria-expanded", String(surface === "composer"));
+    if (surface === "composer" && compactComposer) {
+      engageCompactComposer();
+      gearPopover.style.cssText = "";
+      pickerSheet.appendChild(gearPopover);
+      document.body.appendChild(pickerSheet);
+      pickerSheet.showModal();
+      gearPopover.querySelector(".picker-page-back")?.focus({ preventScroll: true });
+      reportLayerDepth();
+    } else {
+      positionGearPopover(fromBtn || activeGearButton());
+      if (page !== "main") gearPopover.querySelector(".picker-page-back")?.focus({ preventScroll: true });
+    }
   }
 
   // Welcome "about" link → Settings → About. VS Code opens the editor tab;
@@ -6033,7 +6148,7 @@
   }
 
   function modelSelectionLocked() {
-    if (newComposerHold) return true;
+    if (newComposerHold || state.busyLocked || composerClosed()) return true;
     if (state.activeProvider === "grok" && (state.busy || state.contextWindowSelection?.changing)) return true;
     return state.busy || !currentModel() || (state.providersKnown
       && !state.providers.some((p) => p.connected && !p.needsLogin));
@@ -6128,7 +6243,7 @@
         : detail.length
           ? l10n(locked ? "{0} · Model and effort — selection available once the session is ready" : "{0} · Model and effort", detail[0])
           : l10n(locked ? "Model and effort — selection available once the session is ready" : "Model and effort");
-    gearBtn.setAttribute("aria-label", loading ? l10n("Model and effort: loading models") : gearBtn.title);
+    gearBtn.dataset.baseTitle = gearBtn.title;
     syncModelChipModeTitle();
     fitCompactModelChip();
   }
@@ -6146,11 +6261,11 @@
   }
 
   function syncModelChipModeTitle() {
-    const suffix = " · " + l10n("Pick mode");
-    const hasSuffix = gearBtn.title.endsWith(suffix);
-    const show = compactComposer && !gearBtn.disabled && !modeBtn.hidden;
-    if (show === hasSuffix) return;
-    gearBtn.title = show ? gearBtn.title + suffix : gearBtn.title.slice(0, -suffix.length);
+    if (newComposerHold) return;
+    const base = gearBtn.dataset.baseTitle || gearBtn.title;
+    const modeTitle = modeMeta(state.currentModeId).label;
+    const reason = offeredModeIds().includes("plan") && !state.planModeAvailable ? ` · ${state.planModeUnavailableReason}` : "";
+    gearBtn.title = modeAvailable ? `${base} · ${modeTitle}${reason}` : base;
     gearBtn.setAttribute("aria-label", gearBtn.title);
   }
 
@@ -6161,7 +6276,7 @@
   }
 
   // At idle the picker previews while it is open and commits ONCE, when it closes --
-  // the effort strip and the model list alike. Committing per tap was unusable
+  // the effort page and the model list alike. Committing per tap was unusable
   // on an empty session: the first tap restarts the session, `busy` locks the
   // control mid-selection, and the host drops every later change with its own
   // `session.priming` guard -- so a mis-tap could not be corrected until the
@@ -6172,12 +6287,11 @@
   // be changing the effort"). Picking a model used to close the popover, so
   // "this model at that effort" cost two visits -- and the second could not
   // start until the first had finished restarting.
-  let effortPending = null;   // the level the strip is showing, once it has moved
+  let effortPending = null;   // the level the picker is showing, once it has moved
   let effortBaseline = null;  // what the host had when this opening began
   let modelPending = null;    // {modelId, provider} the list is showing, once it has moved
   let modelBaseline = null;   // what the host had when this opening began
-  // No separate line says the new level after a model switch: the chip's effort
-  // bars show it (Pawel, 2026-12-17: "I can see that").
+  // The chip shows the previewed effort word directly.
 
   /** Commit what the picker is showing, as ONE message. Two posts would race:
    *  the host does not serialize its async message handlers, so a `setEffort`
@@ -6236,9 +6350,12 @@
       state.autoReviewUnsandboxed = original && modelBaseline.autoReviewUnsandboxed;
     }
     state.activeProvider = provider;
-    updateModeBtn(state.currentModeId);
+    updateModeControls(state.currentModeId);
     // The preview has no host-owned mode yet. Its first modeChanged paints it.
-    if (provider !== modelBaseline.provider) modeBtn.hidden = true;
+    if (provider !== modelBaseline.provider) {
+      modeAvailable = false;
+      syncModeWarning();
+    }
     syncProviderVoice();
     modelPending = { modelId: m.modelId, provider, declared: m.provider };
     // A model carries its own ladder, so a level previewed against the PREVIOUS
@@ -6254,11 +6371,11 @@
     renderModelPicker();
   }
 
-  function renderEffortStrip() {
+  function renderEffortPage(parent) {
     const model = currentModel();
     if (!modelOffersEffort(model)) return;
     const box = document.createElement("div");
-    box.className = "model-effort-strip";
+    box.className = "effort-picker";
     const levels = model ? effortLevelsForModel() : [];
     const locked = effortSelectionLocked();
     const preview = (level) => {
@@ -6284,12 +6401,12 @@
       if (!level && currentModel()) currentModel().reasoningEffort = undefined;
       syncModelChip();
       update();
-      refreshPickerModes();
+      pickerStateKey = pickerRefreshKey();
     };
     const header = document.createElement("div");
     header.className = "effort-strip-header";
     const label = document.createElement("span");
-    label.textContent = state.busy && !locked ? l10n("Effort for next turn") : l10n("Effort");
+    label.textContent = state.busy && !locked ? l10n("Effort for next turn") : "";
     const reset = document.createElement("button");
     reset.type = "button";
     reset.className = "effort-reset";
@@ -6299,23 +6416,28 @@
     reset.onclick = (e) => { e.stopPropagation(); preview(""); };
     header.append(label, reset);
     const group = document.createElement("div");
-    group.className = "effort-strip-segments";
+    group.className = "picker-group effort-picker-levels";
     group.setAttribute("role", "radiogroup");
     group.setAttribute("aria-label", l10n("Reasoning effort"));
     const tip = document.createElement("div");
-    tip.className = "effort-strip-tip";
+    tip.className = "effort-picker-tip";
     const segments = levels.map((level, index) => {
       const stop = document.createElement("button");
       stop.type = "button";
-      stop.className = "effort-strip-stop";
+      stop.className = "toolbar-popover-item effort-picker-row";
       stop.dataset.effort = level;
       stop.setAttribute("role", "radio");
       stop.setAttribute("aria-label", effortLabel(level));
       stop.title = effortTooltip(level);
       stop.disabled = locked;
       const word = document.createElement("span");
+      word.className = "effort-picker-word";
       word.textContent = effortDisplayLabel(level, levels);
-      stop.append(effortBars(index, levels.length), word);
+      const check = document.createElement("span");
+      check.className = "popover-check";
+      check.setAttribute("aria-hidden", "true");
+      check.textContent = "✓";
+      stop.append(effortBars(index, levels.length), word, check);
       stop.onclick = (e) => { e.stopPropagation(); preview(level); };
       stop.onkeydown = (e) => {
         if (effortSelectionLocked()) return;
@@ -6336,42 +6458,31 @@
       const index = levels.indexOf(level);
       segments.forEach((stop, i) => {
         stop.setAttribute("aria-checked", String(i === index));
+        stop.querySelector(".popover-check").hidden = i !== index;
         stop.tabIndex = i === Math.max(0, index) ? 0 : -1;
       });
       tip.textContent = level ? effortTooltip(level) : l10n("Uses the provider default");
     };
     update();
-    box.append(header, group, tip);
-    gearPopover.appendChild(box);
+    box.append(group, tip, header);
+    parent.appendChild(box);
   }
 
-  function refreshPickerModes() {
-    const section = gearPopover.querySelector(".model-picker-modes");
-    if (!section || !compactComposer || !gearPopover.classList.contains("model-picker")) return;
-    const offered = offeredModeIds();
-    const key = JSON.stringify([offered, state.activeProvider, state.currentModeId, state.disabledModes,
+  function pickerRefreshKey() {
+    return JSON.stringify([offeredModeIds(), state.activeProvider, state.currentModeId, state.disabledModes,
       state.busy, state.busyLocked, state.startingPhase, state.planModeAvailable, state.planModeRecheckable,
-      state.planModeUnavailableReason, state.autoReviewUnsandboxed, modeBtn.hidden,
-      modelPending, effortPending, visibleUserBubbleCount()]);
-    if (section.dataset.key === key) return;
-    section.dataset.key = key;
-    const focused = section.contains(document.activeElement) ? document.activeElement.dataset.mode : null;
-    section.replaceChildren();
-    section.hidden = !offered.length || modeBtn.hidden;
-    if (section.hidden) return;
-    addSection(l10n("Pick mode"), section);
-    const group = document.createElement("div");
-    group.setAttribute("role", "radiogroup");
-    group.setAttribute("aria-label", l10n("Pick mode"));
-    section.appendChild(group);
-    renderModeChoices(group, true);
-    if (focused) group.querySelector(`[data-mode="${focused}"]`)?.focus({ preventScroll: true });
+      state.planModeUnavailableReason, state.autoReviewUnsandboxed, modeAvailable,
+      modelPending, effortPending, visibleUserBubbleCount(), effectiveEffort(), effortSelectionLocked()]);
   }
 
-  function renderModeChoices(parent, inPicker = false) {
+  function refreshPickerState() {
+    if (!gearPopover.hidden && state.gearView === "model" && pickerStateKey !== pickerRefreshKey()) renderModelPicker();
+  }
+
+  function renderModeChoices(parent) {
     for (const id of offeredModeIds()) {
       const meta = modeMeta(id);
-      const el = document.createElement(inPicker ? "button" : "div");
+      const el = document.createElement("button");
       const active = id === state.currentModeId;
       // Verified-old CLI: hard-disable Plan. Unverified probe: keep it clickable
       // so the host re-checks on pick instead of forcing a session restart (#105).
@@ -6381,21 +6492,19 @@
       const planRecheckable = planUnavailable && state.planModeRecheckable;
       const hostReason = Object.hasOwn(state.disabledModes, id) ? state.disabledModes[id] : "";
       const disabled = !!hostReason || !!meta.disabled || (planUnavailable && !planRecheckable) ||
-        (inPicker && (state.busyLocked || (id === "autoReview" && (!state.activeSessionId || state.busy ||
-          state.startingPhase || visibleUserBubbleCount() > 0 || modelPending !== null || effortPending !== null))));
+        (state.busyLocked || composerClosed() || (id === "autoReview" && (!state.activeSessionId || state.busy ||
+          state.startingPhase || visibleUserBubbleCount() > 0 || modelPending !== null || effortPending !== null)));
       const disabledNote = hostReason || (planUnavailable ? state.planModeUnavailableReason : meta.disabledNote);
       const currentOnly = active && id === "autoReview" && disabled;
       el.className = "toolbar-popover-item mode-popover-item" +
         (active ? " active" : "") +
         (currentOnly ? " current-only" : disabled ? " disabled" : "");
       el.setAttribute("aria-disabled", String(disabled));
-      if (inPicker) {
-        el.type = "button";
-        el.dataset.mode = id;
-        el.disabled = disabled;
-        el.setAttribute("role", "radio");
-        el.setAttribute("aria-checked", String(active));
-      }
+      el.type = "button";
+      el.dataset.mode = id;
+      el.disabled = disabled;
+      el.setAttribute("role", "radio");
+      el.setAttribute("aria-checked", String(active));
       el.innerHTML =
         `<span class="mode-item-icon">${meta.icon}</span>` +
         `<span class="mode-item-body">` +
@@ -6403,10 +6512,10 @@
           `<span class="mode-item-desc">${escapeHtml(modeDescription(id))}</span>` +
           (disabledNote ? `<span class="mode-item-disabled-note">${escapeHtml(disabledNote)}</span>` : "") +
         `</span>` +
-        (active ? '<span class="popover-check">✓</span>' : "");
+        (active ? '<span class="popover-check" aria-hidden="true">✓</span>' : "");
       el.onclick = (e) => {
         e.stopPropagation();
-        if (disabled || (inPicker && (state.busyLocked || (active && !planRecheckable)))) return;
+        if (disabled || (state.busyLocked || (active && !planRecheckable))) return;
         if (id === "autoReview") {
           if (!state.activeSessionId || state.busy || state.busyLocked || state.startingPhase || visibleUserBubbleCount() > 0) return;
           let draftId;
@@ -6424,25 +6533,16 @@
         }
         // A live mode choice takes effect immediately. Model and effort keep
         // their existing preview until the picker closes.
-        if (!inPicker || id === "autoReview") closePopovers();
+        if (id === "autoReview") closePopovers();
       };
       parent.appendChild(el);
     }
   }
 
-  function modePopoverAnchor() {
-    return compactComposer ? (!compactModeWarning.hidden ? compactModeWarning : gearBtn) : modeBtn;
-  }
-
-  function openModePopover() {
-    if (!offeredModeIds().length) return;
-    if (!modePopover.hidden) { closePopovers(); return; }
-    closePopovers();
-    if (compactComposer && compactModeWarning.hidden) engageCompactComposer();
-    modePopover.innerHTML = "";
-    renderModeChoices(modePopover);
-    positionPopover(modePopover, modePopoverAnchor());
-    modePopover.hidden = false;
+  function openModePopover(fromLabel = false) {
+    if (!modeAvailable || state.busyLocked || composerClosed() || (compactGesture && !fromLabel)) return;
+    if (!gearPopover.hidden && state.gearView === "model") { setPickerPage("mode"); return; }
+    openGearPopover(gearBtn, "mode");
   }
 
   function openAddPopover() {
@@ -9098,7 +9198,7 @@
     newComposerHold = null;
     if (!state.railTransition && !pendingNewOpen) clearRailTransitionTimer();
     syncProviderVoice();
-    updateModeBtn(state.currentModeId);
+    updateModeControls(state.currentModeId);
     refreshModelControls();
   }
 
@@ -17853,7 +17953,7 @@ ${fullText}`
    *  host will refuse — and `disabled` is what makes them genuinely unclickable
    *  rather than merely faded (owner, 2026-09-01). */
   function setComposerFrozen(frozen) {
-    for (const el of [input, micBtn, addBtn, gearBtn, modeBtn, sendBtn]) {
+    for (const el of [input, micBtn, addBtn, gearBtn, compactModeWarning, sendBtn]) {
       if (el) el.disabled = frozen;
     }
     // Rewind and Edit hang off the message bubbles rather than the composer,
@@ -23284,15 +23384,14 @@ ${fullText}`
     // keystroke, and rebuilding the block would churn its DOM (and fight the
     // text and Remove button) for what is a pure visibility flip.
     document.body.classList.toggle("turn-busy", !!state.busy);
-    // The mode switch (Agent/Plan/Auto-accept) stays available DURING a running
+    // The mode page (Agent/Plan/Auto-accept) stays available DURING a running
     // turn (#64): flipping to Auto-accept mid-run is the whole point, and the host
     // setMode gate is client-side (autoApprove) so it takes effect immediately.
     // Only the session-start window (busyLocked: spawn → session/new → priming) is
     // locked, where a setMode would throw "no session"; that flag always clears.
     renderDeepSeekHarness();
-    modeBtn.disabled = state.busyLocked;
-    modeBtn.classList.toggle("disabled", state.busyLocked);
-    modeBtn.title = modeButtonTitle(state.currentModeId);
+    syncModeWarning();
+    syncModelChipModeTitle();
     if (editorChatRestoreBlocked && !state.busyLocked) {
       sendBtn.innerHTML = ICON.arrowUp;
       sendBtn.title = l10n("Could not open this conversation.");
@@ -23383,7 +23482,7 @@ ${fullText}`
       draftStop.setAttribute("aria-label", draftStop.title);
     }
     draftStop.hidden = !canStopWithDraft;
-    refreshPickerModes();
+    refreshPickerState();
   }
 
   // Queue whatever is staged for send-at-turn-end. Returns true if something was
@@ -26299,7 +26398,7 @@ ${fullText}`
           if (connectWizard && connectWizard.provider === "deepseek") closeConnectWizard();
           if (state.onboardingInfo && state.onboardingInfo.provider === "deepseek") clearWelcome();
         }
-        if (state.activeProvider === "deepseek") updateModeBtn(state.currentModeId);
+        if (state.activeProvider === "deepseek") updateModeControls(state.currentModeId);
         state.providersKnown = true;
         state.providers = Array.isArray(msg.providers) ? msg.providers.filter((provider) =>
           provider && Object.hasOwn(globalThis.GrokWebviewHelpers.PROVIDER_ACTIONS, provider.id)) : [];
@@ -26996,9 +27095,9 @@ ${fullText}`
         state.deepseekAgentMessaging = msg.deepseekAgentMessaging === true;
         state.activeProviderNamed = typeof msg.provider === "string" && !!msg.provider;
         if (IS_REMOTE && state.activeProviderNamed) storeRemotePref(REMOTE_AGENT_KEY, state.activeProvider);
-        // modeChanged is posted before session, so the button was painted for
+        // modeChanged is posted before session, so the mode was painted for
         // the previous provider. Repaint once this frame names the new one.
-        updateModeBtn(state.currentModeId);
+        updateModeControls(state.currentModeId);
         renderQueuedBlocks();
         syncFeedbackButtons();
         syncProviderVoice();
@@ -27056,7 +27155,7 @@ ${fullText}`
         state.museAgentMessaging = false;
         state.deepseekAgentMessaging = false;
         state.activeProviderNamed = true;
-        updateModeBtn(state.currentModeId);
+        updateModeControls(state.currentModeId);
         renderQueuedBlocks();
         syncFeedbackButtons();
         syncProviderVoice();
@@ -27156,7 +27255,7 @@ ${fullText}`
           ? msg.modes.filter((id) => Object.hasOwn(MODE_META, id) || Object.hasOwn(MUSE_MODE_META, id))
           : null;
         const disabled = msg.disabledModes && typeof msg.disabledModes === "object" ? msg.disabledModes : {};
-        if (compactComposer && modelBaseline) {
+        if (modelBaseline) {
           // A live mode reply still belongs to the confirmed provider while a
           // different provider is merely previewed in the picker.
           modelBaseline.modeId = msg.modeId;
@@ -27174,8 +27273,7 @@ ${fullText}`
         state.offeredModes = offered;
         state.disabledModes = disabled;
         state.autoReviewUnsandboxed = msg.autoReviewUnsandboxed === true;
-        updateModeBtn(msg.modeId);
-        if (!modePopover.hidden) { modePopover.hidden = true; openModePopover(); }
+        updateModeControls(msg.modeId);
         break;
       }
       case "openModePopover":
@@ -29015,7 +29113,9 @@ ${fullText}`
   // wake, and what showed instead was the layout this product had before it
   // had a rail (owner, 2026-08-31).
   if (railChromeBeforeCatalog()) renderRail();
-  modeBtn.onclick = (e) => { e.stopPropagation(); if (state.busyLocked) return; openModePopover(); };
+  compactModeWarning.onclick = (e) => { e.stopPropagation(); openModePopover(true); };
+  pickerSheet.addEventListener("cancel", (e) => { e.preventDefault(); closePopovers(); });
+  pickerSheet.addEventListener("click", (e) => { if (e.target === pickerSheet) { e.stopPropagation(); closePopovers(); } });
   gearBtn.onclick = (e) => { e.stopPropagation(); openGearPopover(); };
   gearBtn.onkeydown = (e) => {
     if (e.key === "Escape" && !gearPopover.hidden && state.gearView === "model") {
@@ -29023,10 +29123,17 @@ ${fullText}`
     } else if (e.key === "ArrowDown") {
       e.preventDefault(); e.stopPropagation();
       if (gearPopover.hidden || state.gearSurface !== "composer") openGearPopover();
-      gearPopover.querySelector('.effort-strip-stop[tabindex="0"]:not(:disabled), .model-manage-providers')?.focus();
+      gearPopover.querySelector('.model-picker-row:not(:disabled), .picker-navigation')?.focus();
     }
   };
   gearPopover.addEventListener("keydown", (e) => {
+    if (pickerSheet.open && e.key === "Tab") {
+      const buttons = [...gearPopover.querySelectorAll("button:not(:disabled)")].filter(button => button.tabIndex >= 0);
+      if (e.shiftKey && document.activeElement === buttons[0] || !e.shiftKey && document.activeElement === buttons.at(-1)) {
+        e.preventDefault();
+        (e.shiftKey ? buttons.at(-1) : buttons[0])?.focus();
+      }
+    }
     if (e.key !== "Escape" || state.gearView !== "model") return;
     e.preventDefault(); e.stopPropagation();
     closePopovers(); gearBtn.focus();
@@ -29090,7 +29197,7 @@ ${fullText}`
   async function openProviderConfigFiles(provider) {
     if (!providerConfigFilesAvailable()) return;
     const scope = { id: "provider-config-files", label: "Provider config files", title: "~/" };
-    gearPopover.hidden = true;
+    closePopovers();
     if (!providerConfigPanel) {
       const request = (kind, relPath, fields, options) => {
         const entry = PROVIDER_CONFIG_ENTRIES.find((item) => item.relPath === relPath);
@@ -29758,7 +29865,6 @@ ${fullText}`
     e.stopPropagation();
     if (contextPopover.hidden) openContextPopover(); else closePopovers();
   };
-  modePopover.addEventListener("click", (e) => e.stopPropagation());
   gearPopover.addEventListener("click", (e) => e.stopPropagation());
   contextPopover.addEventListener("click", (e) => e.stopPropagation());
   repoPopover.addEventListener("click", (e) => e.stopPropagation());
@@ -30139,7 +30245,7 @@ ${fullText}`
   }
 
   function compactComposerHasMenu() {
-    return [modePopover, gearPopover, addPopover, contextPopover, slashPopover, mentionPopover, wherePopover]
+    return [gearPopover, addPopover, contextPopover, slashPopover, mentionPopover, wherePopover]
       .some(popover => popover && !popover.hidden);
   }
 
@@ -30154,14 +30260,6 @@ ${fullText}`
     if (!compactComposer) return;
     const changed = composerCard.classList.contains("composer-open") !== compactOpen;
     composerCard.classList.toggle("composer-open", compactOpen);
-    const meta = modeMeta(state.currentModeId);
-    const risky = state.currentModeId === "yolo" &&
-      (BYPASS_PROVIDERS.has(state.activeProvider) || offersMuseModes());
-    compactModeWarning.hidden = composerClosed() || modeBtn.hidden || !risky;
-    compactModeWarning.disabled = state.busyLocked;
-    const modeMarkup = `${meta.icon}<span>${escapeHtml(meta.label)}</span>`;
-    if (compactModeWarning.innerHTML !== modeMarkup) compactModeWarning.innerHTML = modeMarkup;
-    compactWarnings.hidden = compactModeWarning.hidden;
     if (changed) {
       autosizeInput();
       fitCompactModelChip();
@@ -30180,6 +30278,7 @@ ${fullText}`
     const enabled = compactComposerMedia.matches && !document.documentElement.hasAttribute("data-browser-pane");
     if (enabled === compactComposer) return;
     const focused = document.activeElement === input;
+    if (!gearPopover.hidden && state.gearSurface === "composer") closePopovers();
     const modelFocused = document.activeElement === gearBtn;
     compactComposer = enabled;
     composerCard.classList.toggle("compact-composer", enabled);
@@ -30197,7 +30296,6 @@ ${fullText}`
       donutEl.setAttribute("aria-label", donutEl.title);
       if (modelFocused || (!gearPopover.hidden && state.gearSurface === "composer")) compactOpen = true;
       syncCompactComposer();
-      if (!modePopover.hidden && compactModeWarning.hidden) engageCompactComposer();
     } else {
       newChatTopRow.after(composerInputWrap);
       compactChipSlot.before(gearBtn);
@@ -30208,7 +30306,6 @@ ${fullText}`
       contextHome.insertBefore(contextPopover, contextNext);
       donutEl.hidden = false;
       for (const attr of ["role", "tabindex", "aria-expanded", "aria-label"]) donutEl.removeAttribute(attr);
-      compactWarnings.hidden = true;
       composerCard.classList.remove("composer-open");
       compactGesture = null;
       composerToolbar.style.removeProperty("--compact-gesture-columns");
@@ -30226,11 +30323,6 @@ ${fullText}`
       renderAddPopover();
       positionPopover(addPopover, addBtn);
     }
-    if (!gearPopover.hidden && state.gearSurface === "composer") {
-      renderModelPicker();
-      positionPopover(gearPopover, gearBtn);
-    }
-    if (!modePopover.hidden) positionPopover(modePopover, modePopoverAnchor());
     if (!contextPopover.hidden) {
       if (compactComposer && donutEl.hidden) closePopovers();
       else showContextPopover();
@@ -30241,18 +30333,6 @@ ${fullText}`
     compactChipSlot = document.createElement("div");
     compactChipSlot.className = "compact-model-slot";
     if (typeof ResizeObserver === "function") new ResizeObserver(fitCompactModelChip).observe(compactChipSlot);
-    compactWarnings = document.createElement("div");
-    compactWarnings.className = "compact-composer-warnings";
-    compactWarnings.hidden = true;
-    compactModeWarning = document.createElement("button");
-    compactModeWarning.type = "button";
-    compactModeWarning.className = "compact-mode-warning toolbar-btn";
-    compactModeWarning.onclick = (e) => {
-      e.stopPropagation();
-      if (!state.busyLocked) openModePopover();
-    };
-    compactWarnings.append(compactModeWarning);
-    composerCard.before(compactWarnings);
     donutEl.addEventListener("keydown", (e) => {
       if (compactComposer && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();

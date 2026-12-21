@@ -9,7 +9,7 @@
 //   3. Reasoning traces "no longer expandable" -> header click toggles the body
 import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { openAppSettings, bootWebview, dispatch, click, Posted } from "./webview-harness";
+import { openAppSettings, bootWebview, dispatch, click, Posted, pickerPage } from "./webview-harness";
 import { countsAsUserBubble } from "../src/plan-restore";
 import { bracketRemoteSnapshot } from "../src/remote-policy";
 import { normalizeAgySessionResponse } from "../src/agy-backend";
@@ -849,7 +849,8 @@ describe("session status dots (Agent Dashboard)", () => {
 describe("mode picker (the plan-gate entry path)", () => {
   it("names the active mode in the button tooltip", () => {
     const { window, doc } = bootWebview();
-    const modeBtn = $(doc, "mode-btn") as HTMLButtonElement;
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
+    const modeBtn = $(doc, "gear-btn") as HTMLButtonElement;
     expect(modeBtn.title).toContain("Agent mode");
 
     dispatch(window, { type: "modeChanged", modeId: "plan" });
@@ -859,9 +860,10 @@ describe("mode picker (the plan-gate entry path)", () => {
 
   it("offers Agent / Plan / Auto accept and posts setMode with the chosen mode id", () => {
     const { window, posted, doc } = bootWebview();
-    const pop = $(doc, "mode-popover");
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
+    const pop = $(doc, "gear-popover");
 
-    click(window, $(doc, "mode-btn"));
+    pickerPage(window, doc, "mode");
     expect((pop as any).hidden).toBe(false);
     const labels = [...pop.querySelectorAll(".mode-item-label")].map((l) => l.textContent);
     expect(labels).toEqual(["Agent mode", "Plan mode", "Auto accept"]);
@@ -876,7 +878,7 @@ describe("mode picker (the plan-gate entry path)", () => {
     click(window, planItem);
 
     expect(posted).toContainEqual({ type: "setMode", modeId: "plan" });
-    expect((pop as any).hidden).toBe(true); // selecting a mode closes the popover
+    expect((pop as any).hidden).toBe(false); // mode applies immediately
   });
 
   // "Acts directly" (Grok's) read like Auto mode in these pickers. Claude's
@@ -891,11 +893,12 @@ describe("mode picker (the plan-gate entry path)", () => {
       "Claude explores and proposes a plan; file writes and commands are blocked until you approve it"],
   ])("describes %s's own modes in the same voice as every other row", (provider, name, modelId, agent, plan) => {
     const { window, doc } = bootWebview();
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
     dispatch(window, { type: "providerState", providers: [{ id: "grok", connected: true }, { id: provider, connected: true }] });
     dispatch(window, { type: "session", sessionId: "s", provider, currentModelId: modelId, models: [{ modelId, name: modelId, provider }] });
     dispatch(window, { type: "modeChanged", modeId: "agent", modes: ["agent", "acceptEdits", "plan"] });
-    click(window, $(doc, "mode-btn"));
-    const pop = $(doc, "mode-popover");
+    pickerPage(window, doc, "mode");
+    const pop = $(doc, "gear-popover");
     expect([...pop.querySelectorAll(".mode-item-label")].map((l) => l.textContent)).toEqual(["Agent mode", "Accept edits", "Plan mode"]);
     expect([...pop.querySelectorAll(".mode-item-desc")].map((l) => l.textContent)).toEqual([
       agent,
@@ -906,6 +909,7 @@ describe("mode picker (the plan-gate entry path)", () => {
 
   it("does not offer Grok's plan gate in a Codex conversation", () => {
     const { window, doc } = bootWebview();
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
     dispatch(window, {
       type: "session",
       sessionId: "codex-1",
@@ -914,11 +918,11 @@ describe("mode picker (the plan-gate entry path)", () => {
       models: [{ modelId: "gpt-5.6-sol", name: "GPT 5.6 Sol", provider: "codex" }],
     });
 
-    click(window, $(doc, "mode-btn"));
-    const labels = [...$(doc, "mode-popover").querySelectorAll(".mode-item-label")]
+    pickerPage(window, doc, "mode");
+    const labels = [...$(doc, "gear-popover").querySelectorAll(".mode-item-label")]
       .map((label) => label.textContent);
     expect(labels).toEqual(["Agent mode", "Auto accept"]);
-    expect([...$(doc, "mode-popover").querySelectorAll(".mode-item-desc")].map((label) => label.textContent)).toEqual([
+    expect([...$(doc, "gear-popover").querySelectorAll(".mode-item-desc")].map((label) => label.textContent)).toEqual([
       "Codex reviews requests to act outside the sandbox and asks you about potentially unsafe actions",
       "Codex has full access to files and the internet and runs without asking",
     ]);
@@ -931,25 +935,27 @@ describe("mode picker (the plan-gate entry path)", () => {
     ["agy", "Antigravity automatically approves all permission requests"],
   ])("describes Auto accept for %s without YOLO", (provider, description) => {
     const { window, doc } = bootWebview();
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
     dispatch(window, { type: "providerState", providers: [{ id: provider, connected: true }] });
     dispatch(window, { type: "session", sessionId: "s", provider, models: [] });
     dispatch(window, { type: "modeChanged", modeId: "agent", modes: ["agent", "yolo"] });
-    click(window, $(doc, "mode-btn"));
-    const descriptions = [...$(doc, "mode-popover").querySelectorAll(".mode-item-desc")].map((label) => label.textContent);
+    pickerPage(window, doc, "mode");
+    const descriptions = [...$(doc, "gear-popover").querySelectorAll(".mode-item-desc")].map((label) => label.textContent);
     expect(descriptions.at(-1)).toBe(description);
   });
 
   it("disables only Plan with the host's version reason, then re-enables it", () => {
     const { window, posted, doc } = bootWebview();
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
     const reason = "Plan mode requires Grok CLI 0.2.117 or newer; installed version is 0.2.100.";
     dispatch(window, { type: "planModeAvailability", available: false, reason });
 
-    const modeBtn = $(doc, "mode-btn") as HTMLButtonElement;
+    const modeBtn = $(doc, "gear-btn") as HTMLButtonElement;
     expect(modeBtn.disabled).toBe(false);
     expect(modeBtn.title).toContain(reason);
-    click(window, modeBtn);
+    pickerPage(window, doc, "mode");
 
-    const pop = $(doc, "mode-popover");
+    const pop = $(doc, "gear-popover");
     let planItem = [...pop.querySelectorAll(".mode-popover-item")]
       .find((el) => el.querySelector(".mode-item-label")!.textContent === "Plan mode") as HTMLElement;
     expect(planItem.className).toContain("disabled");
@@ -959,7 +965,7 @@ describe("mode picker (the plan-gate entry path)", () => {
 
     click(window, modeBtn); // close the still-open picker
     dispatch(window, { type: "planModeAvailability", available: true });
-    click(window, modeBtn);
+    pickerPage(window, doc, "mode");
     planItem = [...pop.querySelectorAll(".mode-popover-item")]
       .find((el) => el.querySelector(".mode-item-label")!.textContent === "Plan mode") as HTMLElement;
     expect(planItem.className).not.toContain("disabled");
@@ -970,6 +976,7 @@ describe("mode picker (the plan-gate entry path)", () => {
 
   it("keeps Plan clickable when the host marks an unverified probe recheckable (#105)", () => {
     const { window, posted, doc } = bootWebview();
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
     const reason =
       "Could not verify the installed Grok CLI version, so Plan mode is unavailable. " +
       "The version check failed or timed out — a first run after install can be slow. " +
@@ -982,8 +989,8 @@ describe("mode picker (the plan-gate entry path)", () => {
       recheckable: true,
     });
 
-    click(window, $(doc, "mode-btn"));
-    const pop = $(doc, "mode-popover");
+    pickerPage(window, doc, "mode");
+    const pop = $(doc, "gear-popover");
     const planItem = [...pop.querySelectorAll(".mode-popover-item")]
       .find((el) => el.querySelector(".mode-item-label")!.textContent === "Plan mode") as HTMLElement;
     expect(planItem.className).not.toContain("disabled");
@@ -995,10 +1002,11 @@ describe("mode picker (the plan-gate entry path)", () => {
 
   it("toggles the mode popover closed when the button is clicked again", () => {
     const { window, doc } = bootWebview();
-    const pop = $(doc, "mode-popover");
-    click(window, $(doc, "mode-btn"));
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
+    const pop = $(doc, "gear-popover");
+    pickerPage(window, doc, "mode");
     expect((pop as any).hidden).toBe(false);
-    click(window, $(doc, "mode-btn"));
+    click(window, $(doc, "gear-btn"));
     expect((pop as any).hidden).toBe(true);
   });
 
@@ -1007,33 +1015,36 @@ describe("mode picker (the plan-gate entry path)", () => {
   // only during the startup window (busyLocked); it stays live during a running
   // turn (#64), and busyLocked always clears so it can't get stuck.
   it("disables the mode button while starting (busyLocked) and won't open the picker or post setMode", () => {
-    const { window, posted, doc } = bootWebview({ ready: false }); // startup: busy + locked
-    const modeBtn = $(doc, "mode-btn") as HTMLButtonElement;
-    expect(modeBtn.disabled).toBe(true);
-    expect(modeBtn.className).toContain("disabled");
-
-    click(window, modeBtn);
-    expect(($(doc, "mode-popover") as any).hidden).toBe(true); // picker never opened
+    const { window, posted, doc } = bootWebview();
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
+    pickerPage(window, doc, "mode");
+    dispatch(window, { type: "setBusy", value: true, locked: true });
+    const rows = [...doc.querySelectorAll<HTMLButtonElement>(".mode-popover-item")];
+    expect(rows).toHaveLength(3);
+    expect(rows.every(row => row.disabled)).toBe(true);
+    click(window, rows[1]);
     expect(types(posted)).not.toContain("setMode");
   });
 
   it("enables the mode button once the session is ready", () => {
-    const { window, doc } = bootWebview(); // ready → busy cleared
-    const modeBtn = $(doc, "mode-btn") as HTMLButtonElement;
-    expect(modeBtn.disabled).toBe(false);
-    click(window, modeBtn);
-    expect(($(doc, "mode-popover") as any).hidden).toBe(false); // opens normally
+    const { window, doc } = bootWebview();
+    dispatch(window, { type: "modeChanged", modeId: "agent" }); // ready → busy cleared
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
+    pickerPage(window, doc, "mode");
+    expect([...doc.querySelectorAll<HTMLButtonElement>(".mode-popover-item")].every(row => !row.disabled)).toBe(true);
+    expect(($(doc, "gear-popover") as any).hidden).toBe(false); // opens normally
   });
 
   // #64: switching to Auto-accept mid-run is the whole point — a running turn
   // (busy, but NOT the locked startup window) must keep the picker usable.
   it("keeps the mode button live during a running turn so Auto-accept can be picked mid-run (#64)", () => {
-    const { window, posted, doc } = bootWebview(); // ready
+    const { window, posted, doc } = bootWebview();
+    dispatch(window, { type: "modeChanged", modeId: "agent" }); // ready
     dispatch(window, { type: "setBusy", value: true }); // a normal running turn (locked defaults false)
-    const modeBtn = $(doc, "mode-btn") as HTMLButtonElement;
-    expect(modeBtn.disabled).toBe(false);
-    click(window, modeBtn);
-    const pop = $(doc, "mode-popover");
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
+    pickerPage(window, doc, "mode");
+    expect([...doc.querySelectorAll<HTMLButtonElement>(".mode-popover-item")].every(row => !row.disabled)).toBe(true);
+    const pop = $(doc, "gear-popover");
     expect((pop as any).hidden).toBe(false); // picker opens mid-turn
     const yolo = [...pop.querySelectorAll(".mode-popover-item")]
       .find((el) => el.querySelector(".mode-item-label")!.textContent === "Auto accept") as HTMLElement;
@@ -1228,7 +1239,8 @@ describe("gear settings lock (model stays locked during a turn)", () => {
     const composer = [...doc.querySelectorAll("#gear-popover .toolbar-popover-item")]
       .find((el) => el.textContent!.includes("Composer 2.5 Fast")) as HTMLElement;
     click(window, composer);
-    click(window, doc.querySelectorAll(".effort-strip-stop")[3] as HTMLElement);
+    pickerPage(window, doc, "effort");
+    click(window, doc.querySelectorAll(".effort-picker-row")[3] as HTMLElement);
     click(window, $(doc, "gear-btn"));
 
     // Two posts would race the host's own handlers, so the level rides on the
@@ -1299,6 +1311,7 @@ describe("gear settings lock (model stays locked during a turn)", () => {
     });
     click(h.window, $(h.doc, "gear-btn"));
 
+    pickerPage(h.window, h.doc, "more");
     expect([...h.doc.querySelectorAll(".model-provider-heading")].map((el) => el.textContent))
       .toEqual(["Grok", "Codex"]);
     const codexModel = [...h.doc.querySelectorAll("#gear-popover .toolbar-popover-item")]
@@ -1344,6 +1357,7 @@ describe("gear settings lock (model stays locked during a turn)", () => {
     click(h.window, $(h.doc, "gear-btn"));
     expect((h.doc.getElementById("gear-btn") as HTMLButtonElement).disabled).toBe(false);
     expect((h.doc.querySelector(".model-picker-row") as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
+    pickerPage(h.window, h.doc, "more");
     click(h.window, h.doc.querySelector(".model-manage-providers")!);
     expect(h.doc.querySelector('[data-category="providers"].active')).toBeTruthy();
   });
@@ -1374,6 +1388,7 @@ describe("gear settings lock (model stays locked during a turn)", () => {
     // carries Manage providers, the recovery route out of this state.
     expect($(doc, "gear-popover").hidden).toBe(false);
     expect((doc.getElementById("gear-btn") as HTMLButtonElement).disabled).toBe(false);
+    pickerPage(window, doc, "more");
     expect(doc.querySelector(".model-manage-providers")).toBeTruthy();
 
     expect(modelBtn(doc).disabled).toBe(true);
@@ -1384,7 +1399,8 @@ describe("gear settings lock (model stays locked during a turn)", () => {
   it("does not offer the fallback ladder while busy without advertised effort support", () => {
     const { window, posted, doc } = bootWithModels({ value: true });
     click(window, $(doc, "gear-btn"));
-    const dot = doc.querySelector(".effort-strip-stop") as HTMLElement;
+    pickerPage(window, doc, "effort");
+    const dot = doc.querySelector(".effort-picker-row") as HTMLElement;
 
     expect((dot as HTMLButtonElement).disabled).toBe(true);
     click(window, dot);
@@ -1399,6 +1415,7 @@ describe("gear settings lock (model stays locked during a turn)", () => {
     click(window, $(doc, "gear-btn"));
     dispatch(window, { type: "agentStart" });
     expect(modelBtn(doc).disabled).toBe(true);
+    pickerPage(window, doc, "effort");
     expect(doc.querySelector<HTMLButtonElement>(".effort-reset")!.disabled).toBe(true);
     const high = doc.querySelector<HTMLButtonElement>('[data-effort="high"]')!;
     high.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true }));
@@ -1406,6 +1423,7 @@ describe("gear settings lock (model stays locked during a turn)", () => {
     expect(posted.filter(m => m.type === "setEffort")).toEqual([{ type: "setEffort", level: "low",
       nextTurn: { sessionId: "s1", provider: "grok", modelId: "grok-build" } }]);
     dispatch(window, { type: "agentEnd" });
+    pickerPage(window, doc, "main");
     expect(modelBtn(doc).disabled).toBe(false);
   });
 
@@ -1832,8 +1850,8 @@ describe("remote control onboarding", () => {
 
 describe("effort picker uses the model's advertised levels (not a hardcoded set)", () => {
   const openEffortDots = (h: any) => {
-    click(h.window, $(h.doc, "gear-btn"));
-    return [...h.doc.querySelectorAll(".effort-strip-stop")] as HTMLElement[];
+    pickerPage(h.window, h.doc, "effort");
+    return [...h.doc.querySelectorAll(".effort-picker-row")] as HTMLElement[];
   };
 
   it("shows exactly the current model's advertised efforts, ordered low→high", () => {
@@ -1862,7 +1880,9 @@ describe("effort picker uses the model's advertised levels (not a hardcoded set)
 
   it("shows Loading without inventing effort stops before model metadata arrives", () => {
     const h = bootWebview();
-    expect(openEffortDots(h)).toHaveLength(0);
+    pickerPage(h.window, h.doc, "main");
+    expect(h.doc.querySelector('[data-picker-page="effort"]')).toBeNull();
+    pickerPage(h.window, h.doc, "more");
     expect(h.doc.querySelector(".model-chip-name")?.textContent).toContain("Loading");
     expect(h.doc.querySelector(".model-manage-providers")).toBeTruthy();
   });
@@ -2580,8 +2600,9 @@ describe("gear menu — Other group + About / Settings", () => {
 describe("Auto accept mode label (#25 rename)", () => {
   it("labels the auto-approve mode 'Auto accept' and keeps YOLO only in the description", () => {
     const { window, doc } = bootWebview();
-    click(window, $(doc, "mode-btn"));
-    const pop = $(doc, "mode-popover");
+    dispatch(window, { type: "modeChanged", modeId: "agent" });
+    pickerPage(window, doc, "mode");
+    const pop = $(doc, "gear-popover");
     const yolo = [...pop.querySelectorAll(".mode-popover-item")].find(
       (el) => el.querySelector(".mode-item-label")?.textContent === "Auto accept",
     ) as HTMLElement;
@@ -2893,7 +2914,7 @@ describe("VS Code session overflow + gear worktree gating", () => {
 
     dispatch(window, { type: "session", sessionId: "s2", models: [], currentModelId: "grok-build", worktree: true });
     dispatch(window, { type: "sessionName", sessionId: "s2", name: "Worktree", cwd: "/work/repo" });
-    click(window, $(doc, "gear-btn")); // re-open
+    pickerPage(window, doc, "more"); // re-open
     expect(has(doc, "Continue in a new chat")).toBe(false);
     expect(has(doc, "Apply worktree")).toBe(true);
     expect(has(doc, "Remove worktree")).toBe(true);

@@ -2962,7 +2962,6 @@ describe("the shell can close the renderer's toolbar popovers", () => {
   const openers = [
     ["context", "donut", "context-popover"],
     ["model / gear", "gear-btn", "gear-popover"],
-    ["mode", "mode-btn", "mode-popover"],
   ] as const;
 
   it.each(openers)("closes the %s popover", (_label, button, popover) => {
@@ -2974,6 +2973,16 @@ describe("the shell can close the renderer's toolbar popovers", () => {
 
     (h.window as any).afkpilotLayers.closePopovers();
     expect(h.doc.getElementById(popover)!.hidden).toBe(true);
+  });
+
+  it("closes the picker's Mode page through the same shell entry", () => {
+    const h = bootWebview();
+    withRail(h.window);
+    dispatch(h.window, { type: "modeChanged", modeId: "agent" });
+    dispatch(h.window, { type: "openModePopover" });
+    expect(h.doc.getElementById("gear-popover")!.dataset.page).toBe("mode");
+    (h.window as any).afkpilotLayers.closePopovers();
+    expect(h.doc.getElementById("gear-popover")!.hidden).toBe(true);
   });
 
   // It is not a Back closer: a popover dismisses on the next tap anywhere, so

@@ -8,7 +8,7 @@
  * credentials that are already being refused.
  */
 import { describe, expect, it } from "vitest";
-import { bootWebview, click, dispatch, type Posted } from "./webview-harness";
+import { bootWebview, click, dispatch, type Posted, pickerPage } from "./webview-harness";
 
 const $ = (doc: Document, id: string) => doc.getElementById(id) as HTMLElement;
 const modelBtn = (doc: Document) => doc.querySelector(".model-picker-row") as HTMLButtonElement;
@@ -57,6 +57,7 @@ describe("model picker for an agent that needs a sign-in", () => {
     click(h.window, $(h.doc, "gear-btn"));
     expect($(h.doc, "gear-popover").hidden).toBe(false);
     expect(h.doc.querySelectorAll(".model-picker-row")).toHaveLength(0);
+    pickerPage(h.window, h.doc, "more");
     const manage = h.doc.querySelector(".model-manage-providers") as HTMLButtonElement;
     expect(manage.disabled).toBe(false);
     click(h.window, manage);
@@ -86,6 +87,7 @@ describe("model picker for an agent that needs a sign-in", () => {
 
     expect(popoverText(h.doc)).toContain("Grok Build");
     expect(popoverText(h.doc)).not.toContain("GPT-5.6 Sol");
+    pickerPage(h.window, h.doc, "more");
     // Codex contributes nothing at all now, so its heading goes with its rows.
     expect([...h.doc.querySelectorAll(".model-provider-heading")].map((el) => el.textContent))
       .toEqual(["Grok"]);
@@ -130,6 +132,7 @@ describe("the Accounts cluster for an agent that needs a sign-in", () => {
     });
     click(h.window, $(h.doc, "gear-btn"));
     expect(popoverText(h.doc)).not.toContain("Sign out");
+    pickerPage(h.window, h.doc, "more");
     click(h.window, h.doc.querySelector(".model-manage-providers")!);
     expect(h.doc.querySelector('[data-id="providerCodex"]')!.textContent).toContain("Sign out");
     expect(h.doc.querySelector('[data-id="providerCodex"]')!.textContent).not.toContain("Connect");

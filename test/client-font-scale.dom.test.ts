@@ -244,6 +244,6 @@ describe("VS Code webview font scale (host-owned)", () => {
     const { window, doc } = bootWebview();
     click(window, doc.getElementById("gear-btn")!);
     expect(doc.querySelector("#gear-popover input[type=range]")).toBeNull();
-    expect(doc.querySelector(".model-effort-strip")).toBeTruthy();
+    expect(doc.querySelector('[data-picker-page="more"]')).toBeTruthy();
   });
 });

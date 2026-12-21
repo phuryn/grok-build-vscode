@@ -30394,12 +30394,10 @@ ${fileShellOpen}
           <div id="chips"></div>
         </div>
         <div class="toolbar-right">
-          <button id="mode-btn" class="toolbar-btn" title="${l10n("Pick mode")}"></button>
           <button id="send-btn" class="send"></button>
         </div>
       </div>
     </div>
-    <div id="mode-popover" class="toolbar-popover" hidden></div>
     <div id="gear-popover" class="toolbar-popover gear-popover" hidden></div>
     <div id="add-popover" class="toolbar-popover" hidden></div>
     <div id="context-popover" class="toolbar-popover" hidden></div>

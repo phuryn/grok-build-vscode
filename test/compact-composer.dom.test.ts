@@ -182,13 +182,14 @@ describe("compact composer disclosure", () => {
     h.tap("#input");
     h.tap("#gear-btn");
     expect(h.node("#gear-popover").hidden).toBe(false);
-    expect(h.node('.model-picker-modes [aria-checked="true"]').textContent).toContain("Agent");
-    h.tap('.model-picker-modes [data-mode="yolo"]');
+    h.tap('[data-picker-page="mode"]');
+    expect(h.node('.mode-popover-item[aria-checked="true"]').textContent).toContain("Agent");
+    h.tap('[data-mode="yolo"]');
     expect(h.posted.filter(msg => msg.type === "setMode")).toEqual([{ type: "setMode", modeId: "yolo" }]);
     expect(h.node("#gear-popover").hidden).toBe(false);
     h.post("modeChanged", { modeId: "yolo", modes: ["agent", "auto", "acceptEdits", "plan", "yolo"] });
-    expect(h.node('.model-picker-modes [aria-checked="true"]').textContent).toContain("Bypass permissions");
-    h.tap("#gear-btn");
+    expect(h.node('.mode-popover-item[aria-checked="true"]').textContent).toContain("Bypass permissions");
+    h.tap(".model-sheet");
     expect(h.posted.filter(msg => msg.type === "setMode")).toHaveLength(1);
     h.tap("#add-btn");
     expect(h.node("#add-popover").textContent).not.toContain("Pick mode");
@@ -221,16 +222,19 @@ describe("compact composer disclosure", () => {
   it("preserves the provider's risky mode label and its direct menu", () => {
     const h = setup();
     const mode = h.node(".compact-mode-warning");
-    for (const modeId of ["auto", "acceptEdits", "plan", "agent"]) {
+    for (const modeId of ["auto", "acceptEdits", "agent"]) {
       h.post("modeChanged", { modeId });
       expect(mode.hidden).toBe(true);
     }
+    h.post("modeChanged", { modeId: "plan" });
+    expect(mode.hidden).toBe(false);
+    expect(mode.textContent).toBe("Plan mode");
     h.post("modeChanged", { modeId: "yolo" });
     expect(mode.hidden).toBe(false);
     expect(mode.textContent).toBe("Bypass permissions");
     h.tap(".compact-mode-warning");
-    expect(h.node("#mode-popover").hidden).toBe(false);
-    h.tap(".compact-mode-warning");
+    expect(h.node("#gear-popover").dataset.page).toBe("mode");
+    h.tap(".model-sheet");
     h.post("providerState", { providers: [{ id: "muse", connected: true }] });
     h.post("session", { provider: "muse", sessionId: "s2", models: [] });
     h.post("modeChanged", { modeId: "yolo", modes: ["yolo", "agent"] });
@@ -270,6 +274,29 @@ describe("compact composer disclosure", () => {
     expect(h.input.value).toBe("Steer this");
   });
 
+  it("does not cover a pressed Stop with the sheet during a second pointer gesture", async () => {
+    const h = setup();
+    h.post("setBusy", { value: true });
+    h.post("modeChanged", { modeId: "plan", modes: ["agent", "plan", "yolo"] });
+    h.tap("#input");
+    const pointer = (type: string, pointerId: number) => new h.window.PointerEvent(type, { pointerId, bubbles: true, pointerType: "touch" });
+    const stop = h.node(".send.stop:not([hidden])");
+    stop.dispatchEvent(pointer("pointerdown", 1) as unknown as Event);
+    for (const selector of ["#gear-btn", ".compact-mode-warning"]) {
+      const target = h.node(selector);
+      target.dispatchEvent(pointer("pointerdown", 2) as unknown as Event);
+      target.dispatchEvent(pointer("pointerup", 2) as unknown as Event);
+      click(h.window, target);
+      expect(h.node("#gear-popover").hidden).toBe(true);
+    }
+    h.post("openModePopover");
+    expect(h.node("#gear-popover").hidden).toBe(true);
+    stop.dispatchEvent(pointer("pointerup", 1) as unknown as Event);
+    click(h.window, stop);
+    expect(h.posted.filter(message => message.type === "cancel")).toHaveLength(1);
+    await vi.waitFor(() => expect(h.open()).toBe(true));
+  });
+
   it("does not turn a pressed quiet Send into cancellation when a turn starts", async () => {
     const h = setup();
     const pointer = (type: string) => new h.window.PointerEvent(type, { pointerId: 1, bubbles: true, pointerType: "touch" });
@@ -296,7 +323,8 @@ describe("compact composer disclosure", () => {
       h.post("contextUsage", { used: 62000, window: 100000 });
       expect(h.node("#donut-label").textContent).toBe("62K/100K");
       h.tap("#gear-btn");
-      expect(h.doc.querySelector(".model-picker-modes")).toBeNull();
+      expect(h.doc.querySelector(".model-sheet[open]")).toBeNull();
+      expect(h.doc.querySelector('[data-picker-page="mode"]')).not.toBeNull();
       h.tap("#add-btn");
       expect(h.doc.querySelector(".compact-mode-item")).toBeNull();
     });

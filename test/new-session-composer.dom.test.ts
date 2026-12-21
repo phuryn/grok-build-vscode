@@ -15,7 +15,7 @@ const idle = { type: "setBusy", value: false };
 const clear = { type: "clearMessages" };
 const composer = (h: Harness) => [
   h.doc.querySelector("#gear-btn .model-chip-name")?.textContent,
-  h.doc.getElementById("mode-btn")?.textContent,
+  h.doc.getElementById("gear-btn")?.title.split("\u00b7 ").at(-1),
   (h.doc.getElementById("input") as HTMLTextAreaElement).placeholder,
 ];
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { bootWebview, click, dispatch, type Harness } from "./webview-harness";
+import { bootWebview, click, dispatch, type Harness, pickerPage } from "./webview-harness";
 import { DEEPSEEK_GOAL_COMMANDS } from "../src/deepseek-commands";
 import { DEEPSEEK_IMAGE_REFUSAL } from "../src/deepseek-backend";
 
@@ -174,7 +174,8 @@ describe("DeepSeek renderer capabilities", () => {
     dispatch(h.window, { type: "session", sessionId: "s-effort", provider: "deepseek", currentModelId: value,
       models: [{ modelId: value, name: "DeepSeek V4 Flash", reasoningEfforts: ["low", "high", "off", "max"] }] });
     click(h.window, h.doc.getElementById("gear-btn")!);
-    const stops = [...h.doc.querySelectorAll(".effort-strip-stop")] as HTMLElement[];
+    pickerPage(h.window, h.doc, "effort");
+    const stops = [...h.doc.querySelectorAll(".effort-picker-row")] as HTMLElement[];
     expect(stops.map(s => s.dataset.effort)).toEqual(["off", "low", "high", "max"]);
   });
   it.each([490, 250])("bounds the locked popup to a %spx panel and allows its copy to wrap", width => {
@@ -218,7 +219,8 @@ describe("DeepSeek renderer capabilities", () => {
   });
   it("shows full access with no approval control, including a cold remote reopen", () => {
     const h = setup(true, "minimal", true);
-    expect(h.doc.getElementById("mode-btn")!.hidden).toBe(true);
+    pickerPage(h.window, h.doc, "main");
+    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
     expect(h.doc.getElementById("deepseek-full-access")!.hidden).toBe(false);
     expect(select(h).disabled).toBe(true);
     dispatch(h.window, { type: "onboarding", state: "deepseek-login", provider: "deepseek" });

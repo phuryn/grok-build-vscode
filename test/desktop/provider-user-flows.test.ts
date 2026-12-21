@@ -232,12 +232,14 @@ async function openModelPicker(page: Page): Promise<void> {
     await page.locator("#gear-popover").waitFor({ state: "hidden" });
   }
   await gear.click();
+  await page.locator('[data-picker-page="more"]').click();
   await page.locator("#gear-popover .model-picker-row").first().waitFor({ state: "visible" });
 }
 
 async function chooseModel(page: Page, label: RegExp): Promise<void> {
   await openModelPicker(page);
-  await page.locator("#gear-popover .toolbar-popover-item").filter({ hasText: label }).click();
+  await page.locator("#gear-popover .model-picker-row").filter({ hasText: label }).click();
+  await page.keyboard.press("Escape");
   await waitComposerReady(page);
 }
 
@@ -505,8 +507,9 @@ describe("3. Codex-only fresh install in real Electron", () => {
     await page.keyboard.press("Escape");
     expect(await page.locator("#gear-popover").isVisible()).toBe(false);
 
-    await page.locator("#mode-btn").click();
-    expect(await page.locator("#mode-popover .mode-item-label").allInnerTexts())
+    await page.locator("#gear-btn").click();
+    await page.locator('[data-picker-page="mode"]').click();
+    expect(await page.locator("#gear-popover .mode-item-label").allInnerTexts())
       .toEqual(["Agent mode", "Ask for approval", "Plan mode", "Auto accept"]);
     await page.keyboard.press("Escape");
 
@@ -539,7 +542,10 @@ describe("3. Codex-only fresh install in real Electron", () => {
     expect(codexEvents(codexSink).filter(event => event.type === "_session/steering")).toHaveLength(1);
     await page.locator("#send-btn").click();
     await waitBodyClass(page, "turn-busy", false);
-    await page.locator("#mode-btn").waitFor({ state: "visible" });
+    await page.locator("#gear-btn").click();
+    await page.locator('[data-picker-page="mode"]').click();
+    expect(await page.locator("#gear-popover .mode-popover-item:enabled").count()).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
 
   });
 

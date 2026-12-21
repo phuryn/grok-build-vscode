@@ -9,7 +9,7 @@ import { beginTurn, endTurn, Session, sessionUiSnapshot } from "../src/session";
 import { makeExplicitChip } from "../src/chips";
 import type { HostMsg } from "../src/protocol";
 import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
-import { bootWebview, click, dispatch, press } from "./webview-harness";
+import { bootWebview, click, dispatch, press, pickerPage } from "./webview-harness";
 import * as agyLifecycle from "../src/agy-cli-lifecycle";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -887,19 +887,17 @@ describe("startSession bounded spawn retry", () => {
     dispatch(h.window, { type: "providerState", providers: Object.keys(switchCatalogs).map(id => ({ id, connected: true })) });
     for (const frame of sidebar.posted) dispatch(h.window, frame);
     const modes = () => [...h.doc.querySelectorAll(".mode-item-label")].map(row => row.textContent);
-    click(h.window, el("mode-btn"));
+    pickerPage(h.window, h.doc, "mode");
     expect(modes()).toEqual(["Allow all", "Prompt unmatched", "On request"]);
-    expect(el("mode-btn").textContent).toBe("Prompt unmatched");
-    click(h.window, el("gear-btn"));
+    expect(el("gear-btn").title).toContain("Prompt unmatched");
+    pickerPage(h.window, h.doc, "more");
     const grokRow = [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Grok 4.7"))!;
     click(h.window, grokRow);
     expect(el("gear-btn").textContent).toContain("Grok 4.7");
     expect(h.posted.filter(m => m.type === "setModel")).toEqual([]);
-    // Opening the mode menu commits the picker, just as closing it on desk
-    // or phone does. Inspect the first transient before any host response.
-    click(h.window, el("mode-btn"));
-    expect.soft(modes()).toEqual(["Agent mode", "Plan mode", "Auto accept"]);
-    expect.soft(el("mode-btn").textContent).toBe("Agent mode");
+    pickerPage(h.window, h.doc, "main");
+    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
+    click(h.window, el("gear-btn"));
     expect.soft((el("input") as HTMLTextAreaElement).placeholder).toContain("Ask Grok");
     const pick = h.posted.find(m => m.type === "setModel")!;
     expect(pick).toEqual({ type: "setModel", provider: "grok", modelId: "grok-4.7" });
@@ -907,12 +905,17 @@ describe("startSession bounded spawn retry", () => {
     const assertUi = () => {
       // Inspect each frame, including the catalog refresh during the switch
       // and modeChanged BEFORE session; final-only assertions miss both bugs.
-      dispatch(h.window, { type: "openModePopover" });
-      if ((el("mode-popover") as HTMLElement).hidden) dispatch(h.window, { type: "openModePopover" });
-      expect.soft(modes()).toEqual(["Agent mode", "Plan mode", "Auto accept"]);
-      expect.soft(el("mode-btn").textContent).toBe("Agent mode");
-      expect.soft(el("mode-popover").textContent).not.toMatch(/Unknown mode|Muse|Prompt unmatched|Deny unmatched|On request/);
-      click(h.window, el("gear-btn"));
+      // While the catalog is pending, the chip may be closed. Once open,
+      // inspect the confirmed provider's model and mode pages.
+      if ((el("gear-btn") as HTMLButtonElement).disabled) return;
+      pickerPage(h.window, h.doc, "main");
+      if (h.doc.querySelector('[data-picker-page="mode"]')) {
+        pickerPage(h.window, h.doc, "mode");
+        expect.soft(modes()).toEqual(["Agent mode", "Plan mode", "Auto accept"]);
+        expect.soft(el("gear-btn").title).toContain("Agent mode");
+        expect.soft(el("gear-popover").textContent).not.toMatch(/Unknown mode|Muse|Prompt unmatched|Deny unmatched|On request/);
+      }
+      pickerPage(h.window, h.doc, "more");
       let heading = "";
       for (const row of h.doc.querySelectorAll(".model-picker-list > *")) {
         if (row.classList.contains("model-provider-heading")) heading = row.textContent ?? "";
@@ -1012,7 +1015,7 @@ describe("startSession bounded spawn retry", () => {
       expect(sidebar.displayMode(session)).toBe("agent");
       dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] } as any);
       dispatch(h.window, sidebar.posted.filter((message: HostMsg) => message.type === "modeChanged").at(-1));
-      expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Prompt unmatched");
+      expect(h.doc.getElementById("gear-btn")!.title).toContain("Prompt unmatched");
     }
     expect(sidebar.state.get("grok.sessionMeta", {}).history.musePosture).toMatchObject({ mode: "agent", trustWorkspaces: true });
     await h.window.happyDOM.close();

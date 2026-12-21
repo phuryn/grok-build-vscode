@@ -73,12 +73,10 @@ export const BODY = `
           <div id="chips"></div>
         </div>
         <div class="toolbar-right">
-          <button id="mode-btn" class="toolbar-btn" title="Pick mode"></button>
           <button id="send-btn" class="send"></button>
         </div>
       </div>
     </div>
-    <div id="mode-popover" class="toolbar-popover" hidden></div>
     <div id="gear-popover" class="toolbar-popover gear-popover" hidden></div>
     <div id="add-popover" class="toolbar-popover" hidden></div>
     <div id="context-popover" class="toolbar-popover" hidden></div>
@@ -165,12 +163,21 @@ export function press(window: Window, el: Element): void {
   el.dispatchEvent(new Ctor("pointerdown", { bubbles: true, cancelable: true }));
 }
 
+/** Navigate through the same page buttons a person uses. */
+export function pickerPage(window: Window, doc: Document, page: "main" | "effort" | "mode" | "more") {
+  const picker = doc.getElementById("gear-popover")!;
+  if (picker.hidden) click(window, doc.getElementById("gear-btn")!);
+  if (picker.dataset.page === page) return;
+  if (picker.dataset.page !== "main") click(window, picker.querySelector(".picker-page-back")!);
+  if (page !== "main") click(window, picker.querySelector(`[data-picker-page="${page}"]`)!);
+}
+
 /** Drive the app entry on the surface provided by the fixture. Tiny remote
  * fixtures without rail chrome use the chip's provider-management entry. */
 export function openAppSettings(window: any, doc: Document): void {
   const rail = doc.getElementById("rail-gear-btn") as HTMLElement | null;
   if (!rail && window.grokRemoteClient) {
-    click(window, doc.getElementById("gear-btn")!);
+    pickerPage(window, doc, "more");
     click(window, doc.querySelector(".model-manage-providers")!);
     const general = doc.querySelector('[data-category="general"]');
     if (general) click(window, general);

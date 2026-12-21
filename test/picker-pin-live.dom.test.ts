@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { bootWebview, click, dispatch } from './webview-harness';
+import { bootWebview, click, dispatch, pickerPage } from './webview-harness';
 
 for (const surface of ["desktop", "vscode", "remote"]) {
   it(`keeps both copies of a pinned selection current in the open ${surface} picker`, async () => {
@@ -22,7 +22,7 @@ for (const surface of ["desktop", "vscode", "remote"]) {
       dispatch(window, { type: "providerState", providers: [{ id: "agy", connected: true }] });
       advertise(false);
       dispatch(window, { type: "session", sessionId: "test", provider: "agy", currentModelId: first.modelId, models });
-      click(window, doc.getElementById("gear-btn")!);
+      pickerPage(window, doc, "more");
       check(false);
       toggle();
       check(true);

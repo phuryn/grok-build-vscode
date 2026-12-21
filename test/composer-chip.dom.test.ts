@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bootWebview, click, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch, pickerPage } from "./webview-harness";
 
 const models = [
   { provider: "grok", modelId: "grok-build", name: "Grok Build", reasoningEffort: "high", reasoningEfforts: ["low", "medium", "high", "xhigh"] },
@@ -27,7 +27,7 @@ function boot(surface = "vscode", connected = true) {
 }
 type H = ReturnType<typeof boot>;
 const open = (h: H, id = "gear-btn") => click(h.window, h.doc.getElementById(id)!);
-const effortGroup = (h: H) => h.doc.querySelector('#gear-popover [role="radiogroup"][aria-label="Reasoning effort"]')!;
+const effortGroup = (h: H) => { pickerPage(h.window, h.doc, "effort"); return h.doc.querySelector('#gear-popover [role="radiogroup"][aria-label="Reasoning effort"]')!; };
 const effortButton = (h: H, level: string) => effortGroup(h).querySelector<HTMLButtonElement>(`[data-effort="${level}"]`)!;
 const sequence = (h: H) => [...h.doc.querySelector("#add-popover")!.children].map((el) =>
   (el.classList.contains("popover-section") ? "heading: " : "row: ") + el.textContent?.trim());
@@ -63,11 +63,14 @@ describe("composer chip", () => {
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
     open(h, "input");
     open(h);
-    const mode = (id: string) => h.doc.querySelector<HTMLButtonElement>(`.model-picker-modes [data-mode="${id}"]`)!;
+    const mode = (id: string) => h.doc.querySelector<HTMLButtonElement>(`[data-mode="${id}"]`)!;
+    pickerPage(h.window, h.doc, "mode");
     expect(mode("agent").getAttribute("aria-checked")).toBe("true");
     expect(h.doc.querySelector("#gear-btn .effort-bars")).toBeNull();
     click(h.window, effortButton(h, "medium"));
+    pickerPage(h.window, h.doc, "main");
     click(h.window, h.doc.querySelector('.model-picker-row[aria-checked="false"]')!);
+    pickerPage(h.window, h.doc, "mode");
     click(h.window, mode("yolo"));
     expect(h.posted.filter(m => ["setMode", "setModel", "setEffort"].includes(m.type))).toEqual([{ type: "setMode", modeId: "yolo" }]);
     dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
@@ -87,13 +90,15 @@ describe("composer chip", () => {
     dispatch(h.window, { type: "setBusy", value: true });
     open(h, "input");
     open(h);
-    const mode = (id: string) => h.doc.querySelector<HTMLButtonElement>(`.model-picker-modes [data-mode="${id}"]`)!;
+    const mode = (id: string) => h.doc.querySelector<HTMLButtonElement>(`[data-mode="${id}"]`)!;
     expect([...h.doc.querySelectorAll<HTMLButtonElement>(".model-picker-row")].every(row => row.disabled)).toBe(true);
+    pickerPage(h.window, h.doc, "mode");
     expect(mode("yolo").disabled).toBe(false);
     expect(mode("plan").disabled).toBe(true);
     dispatch(h.window, { type: "setBusy", value: true, locked: true });
     expect(mode("yolo").disabled).toBe(true);
     dispatch(h.window, { type: "setBusy", value: true, locked: false });
+    pickerPage(h.window, h.doc, "mode");
     expect(mode("yolo").disabled).toBe(false);
     open(h);
     expect(h.posted.some(m => m.type === "setMode")).toBe(false);
@@ -108,12 +113,17 @@ describe("composer chip", () => {
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "plan", "yolo"] });
     open(h, "input");
     open(h);
-    click(h.window, h.doc.querySelector('.model-picker-modes [data-mode="yolo"]')!);
+    pickerPage(h.window, h.doc, "mode");
+    click(h.window, h.doc.querySelector('[data-mode="yolo"]')!);
+    pickerPage(h.window, h.doc, "more");
     click(h.window, h.doc.querySelector('[data-model-key="codex:codex-one"] .model-picker-row')!);
     dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
-    expect(h.doc.querySelector<HTMLElement>(".model-picker-modes")!.hidden).toBe(true);
+    pickerPage(h.window, h.doc, "main");
+    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
+    pickerPage(h.window, h.doc, "more");
     click(h.window, h.doc.querySelector('[data-model-key="grok:grok-build"] .model-picker-row')!);
-    expect(h.doc.querySelector('.model-picker-modes [aria-checked="true"]')?.getAttribute("data-mode")).toBe("yolo");
+    pickerPage(h.window, h.doc, "mode");
+    expect(h.doc.querySelector('.mode-popover-item[aria-checked="true"]')?.getAttribute("data-mode")).toBe("yolo");
     open(h);
     expect(h.posted.filter(m => ["setMode", "setModel"].includes(m.type))).toEqual([{ type: "setMode", modeId: "yolo" }]);
     h.window.close();
@@ -122,8 +132,8 @@ describe("composer chip", () => {
   it("outlines both picker selections in forced colours", () => {
     const css = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
     const blocks = [...css.matchAll(/@media \(forced-colors: active\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)];
-    const picker = blocks.find(([, rules]) => rules.includes(".effort-strip-stop"))?.[1];
-    expect(picker).toMatch(/\.effort-strip-stop\[aria-checked="true"\]\s*\{[^}]*outline:\s*2px solid Highlight/);
+    const picker = blocks.find(([, rules]) => rules.includes(".effort-picker-row"))?.[1];
+    expect(picker).toMatch(/\.effort-picker-row\[aria-checked="true"\]\s*\{[^}]*outline:\s*2px solid Highlight/);
     expect(picker).toMatch(/\.model-picker-option\.active\s*\{[^}]*outline:\s*1px solid CanvasText/);
   });
 
@@ -139,7 +149,7 @@ describe("composer chip", () => {
     const pop = h.doc.getElementById("gear-popover")!;
     expect(pop.hidden).toBe(false);
     expect([...pop.children].map((el) => el.className)).toEqual([
-      "model-effort-strip", "model-picker-list", "model-picker-footer",
+      "picker-page-header picker-heading-only", "model-picker-list",
     ]);
     expect(pop.querySelector(".popover-back")).toBeNull();
     expect(pop.querySelector(".model-picker-modes")).toBeNull();
@@ -158,13 +168,13 @@ describe("composer chip", () => {
       models: [{ ...models[0], reasoningEfforts: levels }] });
     open(h);
     const segments = [...effortGroup(h).querySelectorAll('[role="radio"]')];
-    expect(segments.map((el) => el.textContent)).toEqual(words);
+    expect(segments.map((el) => el.querySelector("span:not(.effort-bars):not(.popover-check)")?.textContent)).toEqual(words);
     expect(segments.map((el) => el.getAttribute("data-effort"))).toEqual(levels);
     const extraHigh = effortButton(h, "xhigh");
     click(h.window, extraHigh);
     expect(extraHigh.getAttribute("aria-label")).toBe("Extra high");
     expect(extraHigh.title).toBe("Extra high — deepest reasoning, slowest");
-    expect(h.doc.querySelector(".effort-strip-tip")?.textContent).toBe(extraHigh.title);
+    expect(h.doc.querySelector(".effort-picker-tip")?.textContent).toBe(extraHigh.title);
     expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe(words.at(-1));
     expect(h.doc.getElementById("gear-btn")?.getAttribute("aria-label")).toContain("Extra high");
     expect(extraHigh.querySelectorAll(".effort-bars .filled")).toHaveLength(levels.length);
@@ -178,10 +188,10 @@ describe("composer chip", () => {
           reasoningEffort: reasoningEfforts[0], reasoningEfforts }] });
       return h.doc.getElementById("gear-btn")!.title;
     };
-    expect(title([])).toBe("Model and effort");
-    expect(title(["low"])).toBe("Low · Model and effort");
+    expect(title([])).toBe("Model and effort \u00b7 Agent mode");
+    expect(title(["low"])).toBe("Low \u00b7 Model and effort \u00b7 Agent mode");
     dispatch(h.window, { type: "setBusy", value: true, locked: true });
-    expect(title([])).toBe("Model and effort — selection available once the session is ready");
+    expect(title([])).toContain("selection available once the session is ready");
   });
 
   it("moves the active model row and its check on preview", () => {
@@ -202,7 +212,8 @@ describe("composer chip", () => {
     open(h);
     expect((h.doc.getElementById("gear-btn") as HTMLButtonElement).disabled).toBe(false);
     expect(h.doc.getElementById("gear-popover")!.hidden).toBe(false);
-    expect([...h.doc.querySelectorAll<HTMLButtonElement>(".model-picker-row, .effort-strip-stop, .effort-reset")].every((el) => el.disabled)).toBe(true);
+    expect([...h.doc.querySelectorAll<HTMLButtonElement>(".model-picker-row, .effort-picker-row, .effort-reset")].every((el) => el.disabled)).toBe(true);
+    pickerPage(h.window, h.doc, "more");
     click(h.window, h.doc.querySelector(".model-manage-providers")!);
     expect(h.posted).toContainEqual({ type: "openSettingsSurface", category: "providers" });
     expect(h.posted.some((m) => ["setEffort", "setModel"].includes(m.type))).toBe(false);
@@ -229,6 +240,7 @@ describe("composer chip", () => {
   it("commits nothing when the selection ends where it started", () => {
     const h = boot(); // boots at high
     open(h);
+    pickerPage(h.window, h.doc, "effort");
     click(h.window, h.doc.querySelector('[data-effort="low"]')!);
     click(h.window, h.doc.querySelector('[data-effort="high"]')!);
     open(h);
@@ -240,6 +252,8 @@ describe("composer chip", () => {
     const chip = h.doc.getElementById("gear-btn")!;
     const press = (el: Element, key: string) => el.dispatchEvent(new h.window.KeyboardEvent("keydown", { key, bubbles: true }));
     press(chip, "ArrowDown");
+    pickerPage(h.window, h.doc, "effort");
+    effortButton(h, "high").focus();
     expect(h.doc.activeElement).toBe(effortButton(h, "high"));
     for (const [key, level, label] of [
       ["ArrowLeft", "medium", "Medium"], ["ArrowUp", "low", "Low"], ["ArrowLeft", "xhigh", "Extra high"],
@@ -288,8 +302,9 @@ describe("composer chip", () => {
     expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("High");
     expect(h.doc.getElementById("donut-label")?.textContent).toBe("71K/100K");
     expect(h.doc.getElementById("gear-popover")!.hidden).toBe(false);
+    pickerPage(h.window, h.doc, "effort");
     click(h.window, h.doc.querySelector(".effort-reset")!);
-    expect(h.doc.querySelectorAll('.effort-strip-stop[aria-checked="true"]')).toHaveLength(0);
+    expect(h.doc.querySelectorAll('.effort-picker-row[aria-checked="true"]')).toHaveLength(0);
     expect(h.doc.querySelector("#gear-btn .effort-bars, #gear-btn .model-chip-effort")).toBeNull();
     open(h, "donut"); // opening another popover closes this one, which commits
     expect(efforts(h)).toEqual([{ type: "setEffort", level: "" }]);
@@ -309,7 +324,8 @@ describe("composer chip", () => {
     dispatch(h.window, { type: "initialState", effort: "high" });
     expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("Low");
     open(h);
-    expect([...h.doc.querySelectorAll(".effort-strip-stop")].map((el) => el.getAttribute("data-effort"))).toEqual(["low", "medium"]);
+    pickerPage(h.window, h.doc, "effort");
+    expect([...h.doc.querySelectorAll(".effort-picker-row")].map((el) => el.getAttribute("data-effort"))).toEqual(["low", "medium"]);
   });
 
   // The chip's bars say the level; no separate line repeats it (Pawel, 2026-12-17).
@@ -366,7 +382,7 @@ describe("composer chip", () => {
     const h = boot();
     const chip = h.doc.getElementById("gear-btn")!;
     chip.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    expect(h.doc.activeElement?.getAttribute("data-effort")).toBe("high");
+    expect(h.doc.activeElement?.classList.contains("model-picker-row")).toBe(true);
     h.doc.activeElement!.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(h.doc.getElementById("gear-popover")!.hidden).toBe(true);
     expect(h.doc.activeElement).toBe(chip);
@@ -377,10 +393,12 @@ describe("composer chip", () => {
     dispatch(h.window, { type: "session", currentModelId: "grok-build", models: [{ modelId: "grok-build", name: "Grok Build" }] });
     open(h);
     expect(h.doc.querySelector("#gear-btn .effort-bars, #gear-btn .model-chip-effort")).toBeNull();
-    expect(h.doc.querySelector(".effort-strip-header")?.textContent).toBe("EffortReset");
-    expect(h.doc.querySelector(".effort-strip-tip")?.textContent).toBe("Uses the provider default");
+    pickerPage(h.window, h.doc, "effort");
+    expect(h.doc.querySelector(".effort-strip-header")?.textContent).toBe("Reset");
+    expect(h.doc.querySelector(".effort-picker-tip")?.textContent).toBe("Uses the provider default");
     expect(effortGroup(h).querySelectorAll('[aria-checked="false"]')).toHaveLength(6);
     expect(effortGroup(h).querySelector('[tabindex="0"]')).toBe(effortButton(h, "none"));
+    pickerPage(h.window, h.doc, "more");
     const logout = [...h.doc.querySelectorAll(".model-picker-footer .toolbar-popover-item")].find((el) => el.textContent === "Log out")!;
     click(h.window, logout);
     expect(h.posted).toContainEqual({ type: "logout" });
@@ -393,7 +411,7 @@ describe("composer chip", () => {
       models: [{ provider: "agy", modelId: "orchestrator", name: "Orchestrator (Neon)", supportsReasoningEffort: false }] });
     open(h);
     expect(h.doc.querySelector("#gear-btn .effort-bars, #gear-btn .model-chip-effort")).toBeNull();
-    expect(h.doc.querySelector(".model-effort-strip")).toBeNull();
+    expect(h.doc.querySelector('[data-picker-page="effort"]')).toBeNull();
     expect(h.doc.querySelector(".model-picker-row.active")?.textContent).toContain("Orchestrator (Neon)");
   });
 });
@@ -435,7 +453,7 @@ describe("VS Code + app sections", () => {
     open(h, "rail-gear-btn");
     expect(h.doc.getElementById("gear-popover")!.textContent).toContain("Use this app for");
     expect(h.doc.getElementById("gear-popover")!.textContent).toContain("Settings");
-    expect(h.doc.querySelector(".model-effort-strip")).toBeNull();
+    expect(h.doc.querySelector('[data-picker-page="effort"]')).toBeNull();
   });
 });
 
@@ -484,7 +502,7 @@ describe("the model chip while models load", () => {
     const chip = chipOf(h);
     expect(chip.disabled).toBe(true);
     expect(chip.getAttribute("aria-disabled")).toBe("true");
-    expect(chip.title).toBe("Loading models\u2026");
+    expect(chip.title).toContain("Loading models\u2026");
     expect(chip.classList.contains("model-chip-loading")).toBe(true);
     click(h.window, chip);
     chip.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }) as any);
@@ -534,7 +552,7 @@ describe("the model chip while models load", () => {
     dispatch(h.window, { type: "setBusy", value: true, locked: true });
     expect(chipOf(h).textContent).toBe("Opus 5High");
     expectClosedDoor(h);
-    expect(h.doc.querySelector("#mode-btn .btn-label")?.textContent).toBe("Auto mode");
+    expect(h.doc.getElementById("gear-btn")?.title).toContain("Auto mode");
     // Claude reports what it actually runs, and the chip opens on its catalog.
     dispatch(h.window, { type: "session", sessionId: "s2", provider: "claude", currentModelId: "opus", models: [opus] });
     dispatch(h.window, { type: "modelChanged", modelId: "opus", effort: "high" });

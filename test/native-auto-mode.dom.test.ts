@@ -4,15 +4,15 @@
  * and never offered by the fallback list an older host gets.
  */
 import { describe, expect, it } from "vitest";
-import { bootWebview, click, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch, pickerPage } from "./webview-harness";
 
 function openModes(h: ReturnType<typeof bootWebview>) {
-  const pop = h.doc.getElementById("mode-popover") as HTMLElement;
-  if (pop.hidden) click(h.window, h.doc.getElementById("mode-btn")!);
+  const pop = h.doc.getElementById("gear-popover") as HTMLElement;
+  pickerPage(h.window, h.doc, "mode");
   return pop;
 }
-const labels = (doc: Document) => [...doc.querySelectorAll("#mode-popover .mode-item-label")].map((el) => el.textContent);
-const descs = (doc: Document) => [...doc.querySelectorAll("#mode-popover .mode-item-desc")].map((el) => el.textContent);
+const labels = (doc: Document) => [...doc.querySelectorAll("#gear-popover .mode-item-label")].map((el) => el.textContent);
+const descs = (doc: Document) => [...doc.querySelectorAll("#gear-popover .mode-item-desc")].map((el) => el.textContent);
 
 describe("native Auto mode in the picker", () => {
   it.each([{}, { remote: true }])("offers Claude's Auto beside Agent, Plan and Bypass permissions, and posts it (%j)", (surface) => {
@@ -20,7 +20,7 @@ describe("native Auto mode in the picker", () => {
     dispatch(h.window, { type: "providerState", providers: [{ id: "claude", connected: true }] });
     dispatch(h.window, { type: "session", sessionId: "c", provider: "claude", models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "auto", modes: ["agent", "auto", "plan", "yolo"] });
-    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Auto mode");
+    expect(h.doc.getElementById("gear-btn")!.title).toContain("Auto mode");
     openModes(h);
     expect(labels(h.doc)).toEqual(["Agent mode", "Auto mode", "Plan mode", "Bypass permissions"]);
     expect(descs(h.doc)[1]).toBe("Claude decides which actions are safe to run and asks you about the rest");
@@ -44,7 +44,7 @@ describe("native Auto mode in the picker", () => {
       dispatch(h.window, { type: "providerState", providers: [{ id: provider as string, connected: true }] });
       dispatch(h.window, { type: "session", sessionId: "c", provider, models: [] });
       dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes });
-      expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Bypass permissions");
+      expect(h.doc.getElementById("gear-btn")!.title).toContain("Bypass permissions");
       openModes(h);
       expect(labels(h.doc).at(-1)).toBe("Bypass permissions");
       expect(labels(h.doc)).not.toContain("Auto accept");
@@ -58,7 +58,7 @@ describe("native Auto mode in the picker", () => {
     dispatch(h.window, { type: "session", sessionId: "c", provider, models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes });
     openModes(h);
-    const icons = [...h.doc.querySelectorAll("#mode-popover .mode-item-icon")].map((el) => el.innerHTML);
+    const icons = [...h.doc.querySelectorAll("#gear-popover .mode-item-icon")].map((el) => el.innerHTML);
     expect(icons).toHaveLength(modes.length);
     expect(new Set(icons).size).toBe(icons.length);
   });
@@ -67,7 +67,7 @@ describe("native Auto mode in the picker", () => {
     const h = bootWebview();
     dispatch(h.window, { type: "session", sessionId: "c", provider, models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "yolo"] });
-    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Auto accept");
+    expect(h.doc.getElementById("gear-btn")!.title).toContain("Auto accept");
   });
 });
 
@@ -76,12 +76,13 @@ describe("Codex modes in the picker", () => {
     const h = bootWebview(surface);
     dispatch(h.window, { type: "session", sessionId: "c", provider: "codex", models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "askApproval", modes: ["agent", "askApproval", "plan", "yolo"] });
-    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Ask for approval");
+    expect(h.doc.getElementById("gear-btn")!.title).toContain("Ask for approval");
     for (const [index, modeId] of ["agent", "askApproval", "plan", "yolo"].entries()) {
       openModes(h);
       expect(labels(h.doc)).toEqual(["Agent mode", "Ask for approval", "Plan mode", "Auto accept"]);
       expect(descs(h.doc)[1]).toContain("You decide every request");
       expect(descs(h.doc)[2]).toContain("review before implementation");
+      dispatch(h.window, { type: "modeChanged", modeId: modeId === "agent" ? "askApproval" : "agent", modes: ["agent", "askApproval", "plan", "yolo"] });
       click(h.window, h.doc.querySelectorAll(".mode-popover-item")[index]);
       expect(h.posted.at(-1)).toEqual({ type: "setMode", modeId });
     }

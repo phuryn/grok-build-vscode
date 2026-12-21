@@ -73,19 +73,19 @@ describe("the composer's collapse ladder keeps the context figure longest (#172)
   it("finds the ladder at all", () => {
     // If this ever goes to zero the rest of the file passes vacuously, which is
     // the failure mode of every assertion made against source text.
-    expect(all.length).toBeGreaterThanOrEqual(4);
-    expect(desktop.length).toBeGreaterThanOrEqual(4);
+    expect(all.length).toBeGreaterThanOrEqual(3);
+    expect(desktop.length).toBeGreaterThanOrEqual(3);
   });
 
   const hidesDonutNumbers = (r: Rung) => /#donut-label\s*\{[^}]*display:\s*none/.test(r.body);
   const touchesTheChip = (r: Rung) =>
-    /\.model-chip-name|\.model-chip-effort|#mode-btn\s+\.btn-label/.test(r.body);
+    /\.model-chip-name|\.model-chip-effort/.test(r.body);
 
   it("drops the model chip's own text before it drops the number", () => {
     const donut = desktop.filter(hidesDonutNumbers);
     const chip = desktop.filter(touchesTheChip);
     expect(donut).toHaveLength(1);
-    expect(chip.length).toBeGreaterThanOrEqual(3);
+    expect(chip.length).toBeGreaterThanOrEqual(2);
     for (const rung of chip) {
       // Strictly wider: the chip rung must bite first. Equal widths would make
       // the order a question of source position, which is how this inverted.

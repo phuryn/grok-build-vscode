@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bootWebview, click, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch, pickerPage } from "./webview-harness";
 import { INTERNAL_PROVIDERS, supportsCompaction } from "../src/acp-backend";
 
 const description = "Your content, including inter-session messages, may be used for product improvement.";
@@ -14,9 +14,10 @@ it.each([false, true])("renders Muse's advertised effort tiers without Ultra and
     models: [{ provider: "muse", modelId: "muse-model", name: "Muse", supportsReasoningEffort: true,
       reasoningEfforts: levels, reasoningEffort: "medium" }] });
   click(h.window, h.doc.getElementById("gear-btn"));
-  expect(h.doc.querySelector(".model-effort-strip")).not.toBeNull();
+  pickerPage(h.window, h.doc, "effort");
+  expect(h.doc.querySelector(".effort-picker")).not.toBeNull();
   // Ultra is Max plus automatic delegation, not a reasoning level: no model offers it.
-  expect([...h.doc.querySelectorAll(".effort-strip-stop")].map(el => el.getAttribute("data-effort"))).toEqual(levels.slice(0, -1));
+  expect([...h.doc.querySelectorAll(".effort-picker-row")].map(el => el.getAttribute("data-effort"))).toEqual(levels.slice(0, -1));
   expect(h.doc.querySelector('[data-effort="ultra"]')).toBeNull();
   click(h.window, h.doc.querySelector('[data-effort="max"]'));
   expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("Max");
@@ -32,7 +33,7 @@ it.each(INTERNAL_PROVIDERS)("omits the effort strip when %s explicitly advertise
     models: [{ provider, modelId: "no-effort", name: "No effort", supportsReasoningEffort: false, reasoningEfforts: [] }] });
   click(h.window, h.doc.getElementById("gear-btn"));
   expect(h.doc.querySelector(".model-picker-row")).not.toBeNull();
-  expect(h.doc.querySelector(".model-effort-strip")).toBeNull();
+  expect(h.doc.querySelector('[data-picker-page="effort"]')).toBeNull();
   expect(h.posted.some(m => m.type === "setEffort")).toBe(false);
 });
 
@@ -41,7 +42,8 @@ it("retains the legacy effort fallback when model capability metadata is missing
   dispatch(h.window, { type: "session", provider: "grok", currentModelId: "legacy",
     models: [{ modelId: "legacy", name: "Legacy" }] });
   click(h.window, h.doc.getElementById("gear-btn"));
-  expect([...h.doc.querySelectorAll(".effort-strip-stop")].map(el => el.getAttribute("data-effort")))
+  pickerPage(h.window, h.doc, "effort");
+  expect([...h.doc.querySelectorAll(".effort-picker-row")].map(el => el.getAttribute("data-effort")))
     .toEqual(["none", "minimal", "low", "medium", "high", "xhigh"]);
 });
 
@@ -50,6 +52,7 @@ it("retains every advertised provider's identity in the model picker", () => {
   dispatch(h.window, { type: "providerState", providers: INTERNAL_PROVIDERS.map(id => ({ id, connected: true })) });
   dispatch(h.window, { type: "session", sessionId: "s", provider: "grok", models: INTERNAL_PROVIDERS.map(provider => ({ provider, modelId: provider, name: provider })) });
   click(h.window, h.doc.getElementById("gear-btn"));
+  pickerPage(h.window, h.doc, "more");
   expect(h.doc.querySelectorAll(".model-picker-row")).toHaveLength(INTERNAL_PROVIDERS.length);
   for (const provider of INTERNAL_PROVIDERS) {
     expect(h.doc.querySelector(`.model-picker-row .provider-${provider}`)).not.toBeNull();
@@ -139,6 +142,7 @@ describe("Muse host advertisement", () => {
     dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }, { id: "muse", connected: true }] });
     catalog(h);
     click(h.window, h.doc.getElementById("gear-btn"));
+    pickerPage(h.window, h.doc, "more");
     const rows = [...h.doc.querySelectorAll(".model-picker-row")];
     expect(rows).toHaveLength(2);
     const muse = rows.find(row => row.querySelector(".model-picker-description"));
@@ -151,7 +155,7 @@ describe("Muse host advertisement", () => {
     const css = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
     const body = (selector: string) => {
       const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+      return css.match(new RegExp(`^${escaped}\\s*\\{([^}]*)\\}`, "m"))?.[1] ?? "";
     };
     expect(body(".model-picker-description")).toMatch(/display\s*:\s*none/);
     const touch = css.slice(css.indexOf("@media (hover: none) {\n  .model-picker-description"));

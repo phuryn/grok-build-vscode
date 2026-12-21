@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bootWebview, click, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch, pickerPage } from "./webview-harness";
 
 const CHAT_CSS = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
 
@@ -20,16 +20,16 @@ function connect(h: ReturnType<typeof bootWebview>) {
 }
 
 function labelsOf(doc: Document): string[] {
-  return [...doc.querySelectorAll("#mode-popover .mode-item-label")].map((el) => el.textContent || "");
+  return [...doc.querySelectorAll("#gear-popover .mode-item-label")].map((el) => el.textContent || "");
 }
 
 function descsOf(doc: Document): string[] {
-  return [...doc.querySelectorAll("#mode-popover .mode-item-desc")].map((el) => el.textContent || "");
+  return [...doc.querySelectorAll("#gear-popover .mode-item-desc")].map((el) => el.textContent || "");
 }
 
 function openModes(h: ReturnType<typeof bootWebview>) {
-  const pop = h.doc.getElementById("mode-popover") as HTMLElement;
-  if (pop.hidden) click(h.window, h.doc.getElementById("mode-btn")!);
+  const pop = h.doc.getElementById("gear-popover") as HTMLElement;
+  pickerPage(h.window, h.doc, "mode");
   return pop;
 }
 
@@ -42,19 +42,19 @@ describe("Muse Auto-review picker", () => {
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: MUSE_MODES });
     openModes(h);
     expect(labelsOf(h.doc)).toEqual(MUSE_LABELS);
-    click(h.window, h.doc.getElementById("mode-btn")!);
+    pickerPage(h.window, h.doc, "mode");
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: [...MUSE_MODES, "autoReview"] });
     openModes(h);
     expect(labelsOf(h.doc)).toEqual([...MUSE_LABELS, "Auto-review"]);
     click(h.window, h.doc.querySelectorAll(".mode-popover-item")[3]);
     expect(h.posted.at(-1)).toMatchObject({ type: "setMode", modeId: "autoReview", sessionId: "m" });
-    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Prompt unmatched");
+    expect(h.doc.getElementById("gear-btn")!.title).toContain("Prompt unmatched");
     dispatch(h.window, { type: "modeChanged", modeId: "autoReview", modes: ["autoReview"],
       disabledModes: { autoReview: "Start a new chat to change approval mode." } });
     openModes(h);
     expect(labelsOf(h.doc)).toEqual(["Auto-review"]);
     expect(h.doc.querySelector(".mode-item-disabled-note")?.textContent).toBe("Start a new chat to change approval mode.");
-    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Auto-review");
+    expect(h.doc.getElementById("gear-btn")!.title).toContain("Auto-review");
   });
   it("explains an unavailable Auto-review without offering it", () => {
     const h = bootWebview({ remote: true });
@@ -83,11 +83,10 @@ describe("Muse Auto-review picker", () => {
 describe("Muse Agent / Auto accept", () => {
   it("waits for the host's first mode instead of painting Agent on a fresh install", () => {
     const h = bootWebview();
-    const button = h.doc.getElementById("mode-btn") as HTMLButtonElement;
-    expect(button.hidden).toBe(true);
+    pickerPage(h.window, h.doc, "main");
+    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
     dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "plan", "yolo"] });
-    expect(button.hidden).toBe(false);
-    expect(button.textContent).toContain("Auto accept");
+    expect(h.doc.querySelector('[data-picker-page="mode"]')?.textContent).toContain("Auto accept");
   });
   it.each([{ vscode: true }, {}, { remote: true }])("uses Muse labels for a host's two advertised choices on %j", surface => {
     const h = bootWebview(surface);
@@ -97,12 +96,13 @@ describe("Muse Agent / Auto accept", () => {
     const labels = ["Allow all", "Prompt unmatched"];
     for (const [index, modeId] of modes.entries()) {
       dispatch(h.window, { type: "modeChanged", modeId, modes });
-      expect(h.doc.getElementById("mode-btn")!.textContent).toBe(labels[index]);
+      expect(h.doc.getElementById("gear-btn")!.title).toContain(labels[index]);
       openModes(h);
       expect(labelsOf(h.doc)).toEqual(labels);
       expect(h.doc.querySelector(".mode-item-disabled-note")).toBeNull();
-      click(h.window, h.doc.querySelectorAll(".mode-popover-item")[index]);
-      expect(h.posted.at(-1)).toEqual({ type: "setMode", modeId });
+      const next = (index + 1) % modes.length;
+      click(h.window, h.doc.querySelectorAll(".mode-popover-item")[next]);
+      expect(h.posted.at(-1)).toEqual({ type: "setMode", modeId: modes[next] });
     }
     expect(h.posted).not.toContainEqual({ type: "setMode", modeId: "onRequest" });
   });
@@ -113,16 +113,17 @@ describe("Muse Agent / Auto accept", () => {
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
     for (const [index, modeId] of MUSE_MODES.entries()) {
       dispatch(h.window, { type: "modeChanged", modeId, modes: MUSE_MODES });
-      expect(h.doc.getElementById("mode-btn")!.textContent).toBe(MUSE_LABELS[index]);
-      expect(h.doc.getElementById("mode-btn")!.title).toContain(MUSE_LABELS[index]);
+      expect(h.doc.getElementById("gear-btn")!.title).toContain(MUSE_LABELS[index]);
+      expect(h.doc.getElementById("gear-btn")!.title).toContain(MUSE_LABELS[index]);
       openModes(h);
       expect(labelsOf(h.doc)).toEqual(MUSE_LABELS);
       expect(descsOf(h.doc)).toEqual([
         "No prompts; everything runs.", "Prompt for anything no rule matches (the interactive default).",
         "Tools run sandboxed; prompt only on explicit permission requests.",
       ]);
-      click(h.window, h.doc.querySelectorAll(".mode-popover-item")[index] as HTMLElement);
-      expect(h.posted.at(-1)).toEqual({ type: "setMode", modeId });
+      const next = (index + 1) % MUSE_MODES.length;
+      click(h.window, h.doc.querySelectorAll(".mode-popover-item")[next] as HTMLElement);
+      expect(h.posted.at(-1)).toEqual({ type: "setMode", modeId: MUSE_MODES[next] });
     }
   });
 
@@ -132,11 +133,12 @@ describe("Muse Agent / Auto accept", () => {
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
     const buttonIcons = MUSE_MODES.map(modeId => {
       dispatch(h.window, { type: "modeChanged", modeId, modes: MUSE_MODES });
-      return h.doc.querySelector("#mode-btn svg")!.outerHTML;
+      openModes(h);
+      return h.doc.querySelector('.mode-popover-item[aria-checked="true"] .mode-item-icon svg')!.outerHTML;
     });
     expect(new Set(buttonIcons).size).toBe(MUSE_MODES.length);
     openModes(h);
-    const menuIcons = [...h.doc.querySelectorAll("#mode-popover .mode-item-icon")].map(el => el.innerHTML);
+    const menuIcons = [...h.doc.querySelectorAll("#gear-popover .mode-item-icon")].map(el => el.innerHTML);
     expect(menuIcons).toEqual(buttonIcons);
   });
 
@@ -167,7 +169,7 @@ describe("Muse Agent / Auto accept", () => {
     connect(h);
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "<future>", modes: ["agent", "yolo", "future"] });
-    expect(h.doc.getElementById("mode-btn")!.textContent).toBe("Unknown mode");
+    expect(h.doc.getElementById("gear-btn")!.title).toContain("Unknown mode");
     openModes(h);
     expect(labelsOf(h.doc)).toEqual(["Agent mode", "Auto accept"]);
   });
@@ -192,7 +194,7 @@ describe("Muse Agent / Auto accept", () => {
     dispatch(h.window, { type: "initialState", capabilities: { museNativeModes: true } });
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "yolo", modes: ["agent", "yolo"] });
-    expect(h.doc.getElementById("mode-btn")!.title).toContain("Auto accept");
+    expect(h.doc.getElementById("gear-btn")!.title).toContain("Auto accept");
     openModes(h);
     expect(descsOf(h.doc)[0]).toContain("asks for approval");
     expect(descsOf(h.doc)[1]).toContain("runs everything without asking (Allow all)");
@@ -207,7 +209,8 @@ describe("Muse Agent / Auto accept", () => {
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", currentModelId: "m", models: [] });
     dispatch(h.window, { type: "planModeAvailability", available: false, reason: PLAN_REASON });
 
-    const button = h.doc.getElementById("mode-btn") as HTMLButtonElement;
+    pickerPage(h.window, h.doc, "main");
+    const button = h.doc.querySelector<HTMLButtonElement>('[data-picker-page="mode"]')!;
     expect(button.hidden).toBe(false);
     expect(button.title).not.toContain(PLAN_REASON);
     openModes(h);
@@ -227,10 +230,10 @@ describe("Muse Agent / Auto accept", () => {
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", currentModelId: "m", models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "agent" });
 
-    const button = h.doc.getElementById("mode-btn") as HTMLButtonElement;
-    expect(button.hidden).toBe(true);
-    click(h.window, button);
-    expect((h.doc.getElementById("mode-popover") as HTMLElement).hidden).toBe(true);
+    pickerPage(h.window, h.doc, "main");
+    expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
+    dispatch(h.window, { type: "openModePopover" });
+    expect(h.doc.getElementById("gear-popover")!.dataset.page).toBe("main");
     expect(h.posted.some((message) => message.type === "setMode")).toBe(false);
   });
 
@@ -247,8 +250,8 @@ describe("Muse Agent / Auto accept", () => {
         dispatch(h.window, message);
       }
 
-      const button = h.doc.getElementById("mode-btn") as HTMLButtonElement;
-      expect(button.hidden).toBe(false);
+      pickerPage(h.window, h.doc, "main");
+      expect(h.doc.querySelector('[data-picker-page="mode"]')).not.toBeNull();
       openModes(h);
       expect(labelsOf(h.doc)).toEqual(["Agent mode", "Plan mode", "Auto accept"]);
       expect(descsOf(h.doc)[0]).toContain("Grok");
@@ -262,15 +265,16 @@ describe("Muse Agent / Auto accept", () => {
       const h = bootWebview();
       connect(h);
       dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", currentModelId: "m", models: [] });
-      expect((h.doc.getElementById("mode-btn") as HTMLButtonElement).hidden).toBe(true);
+      pickerPage(h.window, h.doc, "main");
+      expect(h.doc.querySelector('[data-picker-page="mode"]')).toBeNull();
       const mode = { type: "modeChanged", modeId: "agent" };
       const session = { type: "session", sessionId: "g", provider: "grok", currentModelId: "g", models: [] };
       for (const message of order === "mode-first" ? [mode, session] : [session, mode]) {
         dispatch(h.window, message);
       }
 
-      const button = h.doc.getElementById("mode-btn") as HTMLButtonElement;
-      expect(button.hidden).toBe(false);
+      pickerPage(h.window, h.doc, "main");
+      expect(h.doc.querySelector('[data-picker-page="mode"]')).not.toBeNull();
       openModes(h);
       expect(labelsOf(h.doc)).toContain("Plan mode");
       expect(descsOf(h.doc).join(" ")).toContain("Grok");
@@ -287,7 +291,7 @@ describe("Muse Agent / Auto accept", () => {
   });
 
   it("keeps a hidden toolbar button from painting", () => {
-    expect(CHAT_CSS).toMatch(/#mode-btn\[hidden\],\s*\.toolbar-btn\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
+    expect(CHAT_CSS).toMatch(/\.toolbar-btn\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
     const h = bootWebview();
     const style = h.doc.createElement("style");
     style.textContent = CHAT_CSS;
@@ -295,7 +299,7 @@ describe("Muse Agent / Auto accept", () => {
     connect(h);
     dispatch(h.window, { type: "session", sessionId: "m", provider: "muse", currentModelId: "m", models: [] });
 
-    const mode = h.doc.getElementById("mode-btn") as HTMLButtonElement;
+    const mode = h.doc.querySelector<HTMLButtonElement>(".compact-mode-warning")!;
     const gear = h.doc.getElementById("gear-btn") as HTMLButtonElement;
     expect(mode.hidden).toBe(true);
     expect(h.window.getComputedStyle(mode).display).toBe("none");

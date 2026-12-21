@@ -52,7 +52,7 @@ for (const backend of backends) {
           await receive(item);
         } else await receive({ type: "queueSend", text });
         expect(session.queuedSendRequiresRelay).toBe(true);
-        if (choices.length) tap("#gear-btn");
+        if (choices.length) { tap("#gear-btn"); tap('[data-picker-page="effort"]'); }
         for (const level of choices) {
           const messages = tap('[data-effort="' + level + '"]').filter(m => m.type === "setEffort");
           expect(messages).toHaveLength(1);
@@ -63,6 +63,7 @@ for (const backend of backends) {
           expect(tap("#gear-btn").filter(m => m.type === "setEffort")).toHaveLength(0);
           dispatch(view.window, { type: "modelChanged", modelId, effort: "high" });
           tap("#gear-btn");
+          tap('[data-picker-page="effort"]');
           expect(view.doc.querySelector('[aria-checked="true"][data-effort]')?.getAttribute("data-effort")).toBe(choices.at(-1));
           tap("#gear-btn");
         }

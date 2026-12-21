@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { bootWebview, click, dispatch } from "./webview-harness";
+import { bootWebview, click, dispatch, pickerPage } from "./webview-harness";
 
 const onboarding = (doc: Document) => doc.getElementById("welcome-onboarding")!;
 
@@ -12,13 +12,13 @@ describe("Antigravity in the chat renderer", () => {
     dispatch(h.window, { type: "providerState", providers: [{ id: "agy", connected: true }] });
     dispatch(h.window, { type: "session", sessionId: "s", provider: "agy", models: [] });
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "yolo"] });
-    const button = h.doc.getElementById("mode-btn")!;
-    click(h.window, button);
-    expect(h.doc.getElementById("mode-popover")!.textContent).not.toContain("Accept edits");
-    click(h.window, button);
+    const button = h.doc.getElementById("gear-btn")!;
+    pickerPage(h.window, h.doc, "mode");
+    expect(h.doc.getElementById("gear-popover")!.textContent).not.toContain("Accept edits");
+    pickerPage(h.window, h.doc, "mode");
     dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["agent", "acceptEdits", "yolo"] });
-    click(h.window, button);
-    const menu = h.doc.getElementById("mode-popover")!;
+    pickerPage(h.window, h.doc, "mode");
+    const menu = h.doc.getElementById("gear-popover")!;
     expect(menu.textContent).not.toContain("Plan mode");
     const row = [...menu.querySelectorAll(".mode-popover-item")].find(el => el.textContent?.includes("Accept edits"));
     expect(row).toBeDefined();
