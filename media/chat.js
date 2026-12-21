@@ -1739,7 +1739,7 @@
   function syncModeWarning() {
     const id = state.currentModeId;
     const meta = modeMeta(id);
-    const risky = id === "yolo" && (BYPASS_PROVIDERS.has(state.activeProvider) || offersMuseModes());
+    const risky = id === "yolo";
     compactModeWarning.hidden = composerClosed() || !modeAvailable || !(id === "plan" || risky);
     compactModeWarning.disabled = state.busyLocked || composerClosed();
     compactModeWarning.classList.toggle("plan-active", id === "plan");
@@ -5300,7 +5300,7 @@
         (active ? '<span class="popover-check" aria-hidden="true">✓</span>' : "");
       const hover = modelRowHover(m, label);
       if (hover) el.title = hover;
-      if (m.description && m.modelId && (pickerPage === "main" ? hover === m.description.trim() : modelProvider === "muse")) {
+      if (m.description && m.modelId && pickerPage !== "main" && modelProvider === "muse") {
         const description = document.createElement("span");
         description.className = "model-picker-description";
         description.textContent = m.description;
@@ -5383,11 +5383,23 @@
     if (pickerPage === "main") {
       const pinned = [...(modelPins || [])].map(key => byKey.get(key)).filter(Boolean);
       const active = models.find(m => m.modelId === state.currentModelId && (m.provider || state.activeProvider) === state.activeProvider);
-      const quick = pinned.length ? pinned : models.filter(m => (m.provider || state.activeProvider) === state.activeProvider).slice(0, 5);
-      if (active && !quick.includes(active)) {
-        if (!pinned.length && quick.length === 5) quick.pop();
-        quick.push(active);
+      // Before any pin: each connected agent's first model (its default in the
+      // list it sends), the current model in place of its agent's, then the
+      // current agent's other models up to five rows.
+      let quick = pinned;
+      if (!pinned.length) {
+        const own = (m) => (m.provider || state.activeProvider) === state.activeProvider;
+        const chosen = new Set();
+        const seen = new Set();
+        for (const m of models) {
+          const provider = m.provider || state.activeProvider;
+          if (!seen.has(provider)) { seen.add(provider); chosen.add(m); }
+        }
+        if (active) { chosen.delete(models.find(own)); chosen.add(active); }
+        for (const m of models) if (chosen.size < 5 && own(m)) chosen.add(m);
+        quick = models.filter(m => chosen.has(m));
       }
+      if (active && !quick.includes(active)) quick.push(active);
       quick.forEach(m => renderModelRow(m));
       const settings = document.createElement("div");
       settings.className = "picker-group picker-settings";

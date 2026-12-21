@@ -8,7 +8,7 @@ function setup(surface: "desk" | "sheet" | "pane" | "wide") {
     w.document.documentElement.setAttribute("data-compact-composer", "");
     if (surface === "pane") w.document.documentElement.setAttribute("data-browser-pane", "");
   } });
-  const models = Array.from({ length: 8 }, (_, i) => ({ provider: "claude", modelId: `m${i}`, name: `Model ${i}`, reasoningEfforts: ["low", "high"] }));
+  const models = Array.from({ length: 8 }, (_, i) => ({ provider: "claude", modelId: `m${i}`, name: `Model ${i}`, description: "Fast and capable", reasoningEfforts: ["low", "high"] }));
   const post = (type: string, extra: Record<string, unknown> = {}) => dispatch(h.window, { type, ...extra });
   post("modelPins", { pins: [] });
   post("providerState", { providers: [{ id: "claude", connected: true }, { id: "grok", connected: true }] });
@@ -23,14 +23,15 @@ function setup(surface: "desk" | "sheet" | "pane" | "wide") {
 }
 
 describe.each(["desk", "sheet", "pane", "wide"] as const)("picker pages on %s", surface => {
-  it("shows five active-provider models including the current one, then the pinned models and the current one", () => {
+  it("before any pin shows each agent's first model, the current one and its agent's next models up to five, without descriptions; then the pinned models and the current one", () => {
     const h = setup(surface);
     h.open();
     expect(h.node("#gear-popover").dataset.page).toBe("main");
     expect(!!h.node(".model-sheet[open]")).toBe(surface === "sheet");
     expect(h.doc.querySelector("#mode-btn")).toBeNull();
     const names = () => [...h.doc.querySelectorAll(".model-picker-name")].map(n => n.textContent);
-    expect(names()).toEqual(["Model 0", "Model 1", "Model 2", "Model 3", "Model 7"]);
+    expect(names()).toEqual(["Grok", "Model 0", "Model 1", "Model 2", "Model 7"]);
+    expect(h.doc.querySelector("#gear-popover .model-picker-description")).toBeNull();
     expect(h.node('.model-picker-row[aria-checked="true"]').textContent).toContain("Model 7");
     expect(h.node('[data-picker-page="effort"] .picker-value').textContent).toBe("High");
     expect(h.node('[data-picker-page="mode"] .picker-value').textContent).toBe("Agent");
@@ -53,6 +54,21 @@ describe.each(["desk", "sheet", "pane", "wide"] as const)("picker pages on %s", 
     h.node("#gear-popover").dispatchEvent(new h.window.KeyboardEvent("keydown", {key: "Escape", bubbles: true}) as any);
     expect(h.posted.filter(m => m.type === "setModel")).toEqual([{type: "setModel", modelId: "m3", provider: "claude", effort: "low"}]);
     expect(h.doc.activeElement).toBe(h.node("#gear-btn"));
+    h.window.close();
+  });
+
+  it("labels Auto accept above the composer for every agent, like Plan and Bypass permissions", () => {
+    const h = setup(surface);
+    const label = () => h.node(".compact-mode-warning");
+    h.post("modeChanged", { modeId: "yolo", modes: ["agent", "plan", "yolo"] });
+    expect(label().hidden).toBe(false);
+    expect(label().textContent).toBe("Bypass permissions");
+    h.post("session", { provider: "grok", sessionId: "g", currentModelId: "grok", models: [{ provider: "grok", modelId: "grok", name: "Grok" }] });
+    h.post("modeChanged", { modeId: "yolo", modes: ["agent", "plan", "yolo"] });
+    expect(label().hidden).toBe(false);
+    expect(label().textContent).toBe("Auto accept");
+    h.post("modeChanged", { modeId: "agent", modes: ["agent", "plan", "yolo"] });
+    expect(label().hidden).toBe(true);
     h.window.close();
   });
 
