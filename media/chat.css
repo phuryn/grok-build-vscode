@@ -552,6 +552,7 @@ body.rail-resizing * {
 /* Sticky section labels: full width so rows pass behind them.
    Collapsible headings retain the existing hierarchy treatment. */
 .rail-head {
+  flex: none; /* or a list longer than the screen squeezes the heading */
   position: sticky;
   top: 0;
   z-index: 1;
@@ -1064,8 +1065,8 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   white-space: nowrap;
 }
 .rail-pinned { margin-bottom: 8px; }
-.rail-head:has(+ .rail-pinned) { position: static; min-height: 0; margin-block: 8px 2px; padding-block: 4px; }
-.rail-head:has(+ .rail-pinned) .rail-head-title { font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--rail-meta-font-size); }
+.rail-head-quiet { position: static; min-height: 0; margin-block: 12px 2px; padding-block: 4px; }
+.rail-head-quiet .rail-head-title { font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--rail-meta-font-size); }
 .rail-session-repo {
   flex: 0 1 auto;
   min-width: 0;
@@ -8215,7 +8216,8 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
   .rail-new-session { margin: 6px 16px 0; }
   .rail-list { margin-inline: 8px; }
   .rail-sessions .rail-session { padding-left: 24px; }
-  .rail-head:has(+ .rail-pinned) { margin-block: 4px 0; padding-inline: 24px; }
+  /* The label lines up with Projects, New session and the tabs. */
+  .rail-head-quiet { margin-block: 12px 4px; }
   .rail-search-wrap { margin-inline: 16px; }
   .rail-search-wrap:has(.rail-search-clear:not([hidden])) #rail-search { padding-inline-end: var(--rail-control-size); }
   .history-row-actions .history-action-btn {

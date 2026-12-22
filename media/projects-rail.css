@@ -145,6 +145,7 @@ html, body {
    label being stuck while its own rows slid up underneath it. The heads scroll
    with their groups. */
 .rail-head {
+  flex: none; /* or a list longer than the screen squeezes the heading */
   display: flex;
   align-items: center;
   overflow: visible;
@@ -683,8 +684,8 @@ html, body {
 }
 
 .rail-pinned { margin-bottom: 8px; }
-.rail-head:has(+ .rail-pinned) { min-height: 0; margin-block: 8px 2px; padding-block: 4px; }
-.rail-head:has(+ .rail-pinned) .rail-head-title { font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--rail-meta-font-size); }
+.rail-head-quiet { min-height: 0; margin-block: 12px 2px; padding-block: 4px; }
+.rail-head-quiet .rail-head-title { font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--rail-meta-font-size); }
 .rail-session-actions .rail-action-btn { width: var(--rail-control-size); height: var(--rail-control-size); }
 .rail-session-actions .rail-action-btn svg { width: var(--rail-control-glyph); height: var(--rail-control-glyph); }
 

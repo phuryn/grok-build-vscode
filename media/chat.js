@@ -9735,6 +9735,7 @@
           pinnedList.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
         }
         root.appendChild(pinnedList);
+        if (entries.some((s) => !pinnedIds.has(s.id))) root.appendChild(railStaticGroupHead(l10n("Recent sessions")));
       }
       const list = document.createElement("div");
       list.className = "rail-list rail-recent";
@@ -9768,6 +9769,7 @@
     }
 
     if (groups) {
+      if (pinned.length && groups.recent.length) root.appendChild(railStaticGroupHead(l10n("Recent sessions")));
       const list = document.createElement("div");
       list.className = "rail-list rail-recent";
       for (const s of groups.recent) {
@@ -9945,7 +9947,7 @@
   /** Non-collapsible group label. */
   function railStaticGroupHead(title) {
     const head = document.createElement("div");
-    head.className = "rail-head";
+    head.className = "rail-head rail-head-quiet";
     head.innerHTML = `<span class="rail-head-title"></span>`;
     head.querySelector(".rail-head-title").textContent = title;
     return head;
@@ -9953,7 +9955,7 @@
 
   /**
    * Collapsible group header: label first, chevron AFTER (not before).
-   * Pinned uses a static label.
+   * Pinned, and the rest of Recent under it, use static labels.
    */
   function railCollapsibleGroupHead(opts) {
     const head = document.createElement("div");

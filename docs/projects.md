@@ -170,7 +170,8 @@ Recent shows up to 50 chats active in the last 30 days across folders the host
 can list, newest first. A chat sent through AFK Pilot moves up immediately.
 Chats started in a terminal appear after the next 45-second poll and provider
 listing. Recent excludes automated runs and shows eligible pinned chats first,
-followed by a single newest-first list.
+followed by **Recent sessions**, a single newest-first list. With nothing pinned
+the list has no heading.
 The agent leads each row, with its status badge. Below the title are the project's
 mark, name and time since last activity. Within a project group the title and
 time share one line. Worktree chats show their parent project.

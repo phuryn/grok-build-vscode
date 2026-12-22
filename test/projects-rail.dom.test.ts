@@ -3345,6 +3345,7 @@ describe("Recent from the host", () => {
     });
     expect(sections()).toEqual([
       ["Pinned", "Pinned chat"],
+      ["Recent sessions", "Latest chat", "Start of today", "End of yesterday", "Start of yesterday", "Before yesterday"],
     ]);
     expect(recentNames(doc)).toEqual(["Latest chat", "Start of today", "End of yesterday", "Start of yesterday", "Before yesterday"]);
     expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
@@ -3474,7 +3475,9 @@ describe("Recent from the host", () => {
     vi.advanceTimersByTime(200);
     const request = posted.find(msg => msg.type === "searchRecentSessions")!;
     dispatch(window, { type: "recentSessionSearch", requestId: request.requestId, done: true, dots: {}, entries: [recent, pin] });
-    expect(doc.querySelector(".rail-head-title")?.textContent).toBe("Pinned");
+    expect([...doc.querySelectorAll(".rail-head-title")].map((el) => el.textContent)).toEqual(["Pinned", "Recent sessions"]);
+    // A label, not a control: the group does not fold.
+    expect(doc.querySelectorAll(".rail-head-quiet button")).toHaveLength(0);
     expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
     expect(recentNames(doc)).toEqual(["Match recent"]);
     dispatch(window, { type: "pinnedSessions", entries: [], dots: {} });

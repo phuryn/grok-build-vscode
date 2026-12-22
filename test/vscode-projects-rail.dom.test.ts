@@ -816,6 +816,7 @@ describe("VS Code projects rail renderer", () => {
       });
       expect(sections()).toEqual([
         ["Pinned", "Pinned chat"],
+        ["Recent sessions", "Today chat", "Late chat", "Early chat", "Older chat"],
       ]);
       expect(names(doc)).toEqual(["Pinned chat", "Today chat", "Late chat", "Early chat", "Older chat"]);
       expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
@@ -823,7 +824,7 @@ describe("VS Code projects rail renderer", () => {
       const search = doc.querySelector<HTMLInputElement>("#rail-search")!;
       search.value = "chat";
       search.dispatchEvent(new window.Event("input"));
-      expect(sections()).toEqual([["Pinned", "Pinned chat"]]);
+      expect(sections().map(([title]) => title)).toEqual(["Pinned", "Recent sessions"]);
       expect(names(doc)).toEqual(["Pinned chat", "Today chat", "Late chat", "Early chat", "Older chat"]);
       search.value = "";
       search.dispatchEvent(new window.Event("input"));
@@ -915,7 +916,8 @@ describe("VS Code projects rail renderer", () => {
       expect(doc.querySelector(".rail-projects")).toBeNull();
       expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(50);
       expect(doc.querySelectorAll(".rail-recent .rail-more")).toHaveLength(0);
-      expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.classList).toContain("rail-recent");
+      expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.textContent).toBe("Recent sessions");
+      expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.nextElementSibling?.classList).toContain("rail-recent");
       const first = doc.querySelector<HTMLElement>(".rail-recent .rail-session")!;
       expect(first.dataset.sessionId).toBe("worktree");
       expect(first.getAttribute("aria-current")).toBe("true");

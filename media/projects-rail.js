@@ -982,6 +982,7 @@
     }
 
     if (groups) {
+      if (pinned.length && groups.recent.length) root.appendChild(staticGroupHead(l10n("Recent sessions")));
       const list = document.createElement("div");
       list.className = "rail-list rail-recent";
       for (const s of groups.recent) {
@@ -1145,7 +1146,7 @@
 
   function staticGroupHead(title) {
     const head = document.createElement("div");
-    head.className = "rail-head";
+    head.className = "rail-head rail-head-quiet";
     const label = document.createElement("span");
     label.className = "rail-head-title";
     label.textContent = title;
