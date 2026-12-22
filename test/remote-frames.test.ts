@@ -508,6 +508,13 @@ describe("parseRelayFrame", () => {
     expect(parseRelayFrame(wrap(msg))).toEqual({ t: "msg", clientId: "c1", msg });
     const start = { ...msg, newSession: true, draftId: "0123456789abcdef01234567" };
     expect(parseRelayFrame(wrap(start))).toEqual({ t: "msg", clientId: "c1", msg: start });
+    for (const where of ["project", "worktree"]) {
+      expect(parseRelayFrame(wrap({ ...start, where }))).toEqual({ t: "msg", clientId: "c1", msg: { ...start, where } });
+    }
+    for (const where of ["unknown", {}, null, true]) {
+      expect(parseRelayFrame(wrap({ ...start, where }))).toEqual({ t: "msg", clientId: "c1", msg: start });
+    }
+    expect(parseRelayFrame(wrap({ ...msg, where: "worktree" }))).toEqual({ t: "msg", clientId: "c1", msg });
     expect(parseRelayFrame(wrap({ ...start, newSession: "true" }))).toBeNull();
     expect(parseRelayFrame(wrap({ ...start, draftId: "../other" }))).toBeNull();
   });

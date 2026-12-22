@@ -391,13 +391,13 @@ import {
 } from "./plan-review";
 import { isPrimerText } from "./grok-primer";
 import { AsyncSerialQueue } from "./async-serial";
-import { HOST_CAPABILITIES, HostMsg, INTERRUPTED_SEND_CODE, SESSION_SUPERSEDED_CODE, WebviewMsg, parseChatSetupActivity, parseRailInteraction, parseRecentSessionSearch, type GithubState, type ProjectSetupGithub } from "./protocol";
+import { HOST_CAPABILITIES, HostMsg, INTERRUPTED_SEND_CODE, SESSION_SUPERSEDED_CODE, WebviewMsg, isWorktreeWhere, parseChatSetupActivity, parseRailInteraction, parseRecentSessionSearch, type GithubState, type ProjectSetupGithub } from "./protocol";
 import { withoutArchiveFields } from "./project-discovery";
 import { RemoteUplink } from "./remote-uplink";
 import { RemoteClientState, serializesRemoteSessionTransition } from "./remote-client-state";
 import { RemotePcmIngress, acceptRemotePcm } from "./remote-voice";
 import { SessionRequestState } from "./session-request-state";
-import { allowFromRemote, capabilitiesForRemote, allowRemoteNewInProject, allowRemoteRepoTarget, allowRemoteSteerPreference, allowRemoteWorktreeAction, bracketRemoteSnapshot, mayDeliverRemoteHostMsg, remoteRequiresBoundSession, repoScopeFor, repoSessionsMessageForRemote, sessionCwdBelongsToRepo, sessionForRequest, shouldAdoptDeskSession, transformHostMsgForRemote, type MediaInlineDeps, type MsgOrigin, type RemoteTier } from "./remote-policy";
+import { allowFromRemote, capabilitiesForRemote, allowRemoteNewInProject, remoteNewProjectWhere, allowRemoteRepoTarget, allowRemoteSteerPreference, allowRemoteWorktreeAction, bracketRemoteSnapshot, mayDeliverRemoteHostMsg, remoteRequiresBoundSession, repoScopeFor, repoSessionsMessageForRemote, sessionCwdBelongsToRepo, sessionForRequest, shouldAdoptDeskSession, transformHostMsgForRemote, type MediaInlineDeps, type MsgOrigin, type RemoteTier } from "./remote-policy";
 import {
   listRemoteProjectDir,
   projectFileContentForWire,
@@ -10194,7 +10194,7 @@ Only continue if you trust this code.`,
     this.postSessionsList();
   }
 
-  private async selectLocalRepoForNew(cwd: string, onCreated?: (id: string) => void): Promise<void> {
+  private async selectLocalRepoForNew(cwd: string, onCreated?: (id: string) => void, where?: unknown): Promise<void> {
     const start = async (workspaceSwitchHeld: boolean) => {
       const hit = this.resolveLocalRepoTarget(cwd);
       if (!hit || (this.host.canSwitchWorkspaceFolder && !pathsEqual(hit.cwd, this.workspaceRoot()) &&
@@ -10202,6 +10202,7 @@ Only continue if you trust this code.`,
         this.postLocal({ type: "error", text: this.l10n("AFK Pilot: selectRepo failed — This project is no longer available.") });
         return;
       }
+      if (where !== undefined) await this.rememberNewProjectWhere(this.windowCheckoutFor(hit.cwd), where);
       await this.newFocusedSession("local", hit.cwd, onCreated, undefined, workspaceSwitchHeld);
     };
     if (this.host.canSwitchWorkspaceFolder) await this.localWorkspaceSwitchQueue.run(() => start(true));
@@ -11522,7 +11523,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
-  private async selectRemoteRepo(clientId: string, cwd: string, startNew?: { onCreated?: (id: string) => void }): Promise<void> {
+  private async selectRemoteRepo(clientId: string, cwd: string, startNew?: { onCreated?: (id: string) => void; where?: unknown }): Promise<void> {
     // Same catalog the client was sent (open folders on desktop, full on VS Code).
     const hit = this.localRepoCatalogEntries().find((r) => pathsEqual(r.cwd, cwd));
     if (!hit || !hit.available) {
@@ -11534,6 +11535,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (startNew) {
       this.parkRemoteSession(clientId);
       this.remoteClients.select(clientId, hit.cwd);
+      if (startNew.where !== undefined && this.canCreateRemoteWorktree()) await this.rememberNewProjectWhere(hit.cwd, startNew.where);
       this.sendRemoteRepoCatalog(clientId);
       await this.newRemoteSession(clientId, true, startNew.onCreated);
       return;
@@ -18156,8 +18158,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "selectRepo":
         if (msg.newSession === true) {
           const onCreated = this.composerDraftReply(msg.draftId, requester);
-          if (origin === "remote" && clientId) await this.selectRemoteRepo(clientId, msg.cwd, { onCreated });
-          else await this.selectLocalRepoForNew(msg.cwd, onCreated);
+          if (origin === "remote" && clientId) await this.selectRemoteRepo(clientId, msg.cwd, { onCreated, where: remoteNewProjectWhere(msg) });
+          else await this.selectLocalRepoForNew(msg.cwd, onCreated, msg.where);
         } else if (origin === "remote" && clientId) await this.selectRemoteRepo(clientId, msg.cwd);
         else await this.selectRepo(msg.cwd);
         break;
@@ -24469,6 +24471,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cwd = session.worktree
       ? session.worktree.project ?? this.resolveLocalRepoTarget(session.worktree.path)?.cwd
       : this.sessionCwd(session);
+    return this.eligibleWorktreeProject(cwd);
+  }
+
+  private eligibleWorktreeProject(cwd: string | undefined): string | undefined {
     if (!cwd || (this.managedWorktreeRoot && pathIsInside(cwd, this.managedWorktreeRoot))) return;
     const available = this.openWorkspaceFolders().some(folder => pathsEqual(folder, cwd))
       || (this.host.openWorktreeWindow && this.isAuthorizedCwd(cwd));
@@ -24478,6 +24484,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private desktopWorktreeProject(session: Session): string | undefined {
     if (!this.managedWorktreePreferences().enabled) return;
     return this.desktopWorktreeEligibleProject(session);
+  }
+
+  private async rememberNewProjectWhere(cwd: string, where: unknown): Promise<void> {
+    if (!isWorktreeWhere(where) || !this.supportsManagedWorktrees() || !this.managedWorktreePreferences().enabled || this.appPurpose() !== "coding") return;
+    const project = this.eligibleWorktreeProject(cwd);
+    if (project && !this.managedWorktrees?.checkoutAtSync?.(cwd)) await this.rememberWorktreeWhere(project, where);
   }
 
   private async rememberWorktreeWhere(project: string, where: "project" | "worktree"): Promise<void> {
@@ -27949,7 +27961,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const msg of this.uiSnapshot(session)) {
       this.sendRemoteClient(clientId, msg);
     }
-    if (session.activeSessionId) onBound?.(session.activeSessionId);
     if (notifyCatalog) this.postRepoCatalog();
     // `clearMessages` above drops the client's latched name, and this path builds
     // its own targeted list instead of going through postSessionsList — so the
@@ -27961,6 +27972,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.sendRemoteClient(clientId, catalog);
     if (!continued) this.postSessionName(session);
     this.sendRemoteClient(clientId, { type: "setBusy", ...rehydrateBusyChrome(session) });
+    if (session.activeSessionId) onBound?.(session.activeSessionId);
     this.restorePersistedDraft(session, { clientId });
   }
 
@@ -29207,7 +29219,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           await this.onMessage(m, "remote", currentClientId);
         } else if (m.type === "selectRepo") {
           if (m.newSession === true) {
-            await this.selectRemoteRepo(currentClientId, m.cwd, { onCreated: this.composerDraftReply(m.draftId, requester) });
+            await this.selectRemoteRepo(currentClientId, m.cwd, { onCreated: this.composerDraftReply(m.draftId, requester), where: remoteNewProjectWhere(m) });
           } else await this.selectRemoteRepo(currentClientId, m.cwd);
         }
       };

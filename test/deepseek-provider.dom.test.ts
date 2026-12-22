@@ -186,8 +186,10 @@ describe("DeepSeek renderer capabilities", () => {
     // VS Code/Chromium, not a fabricated getBoundingClientRect for this popup.
     popup.parentElement!.getBoundingClientRect = () => ({ width, left: 0, right: width, top: 400, bottom: 600 } as DOMRect);
     select(h);
-    expect(popup.style.right).toBe("6px");
-    expect(popup.style.left).toBe("auto");
+    // It opens at its ring, with room to its right for the widest copy.
+    const left = parseFloat(popup.style.left);
+    expect(left).toBeGreaterThanOrEqual(6);
+    expect(left + Math.min(350, width - 12)).toBeLessThanOrEqual(width - 6);
     expect(popup.style.getPropertyValue("--context-panel-width")).toBe(`${width - 12}px`);
     expect(popup.querySelector('[data-deepseek-new-harness]')).toBeNull();
     const css = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");

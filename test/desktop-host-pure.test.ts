@@ -5632,3 +5632,16 @@ describe("desktop provider global state", () => {
     }
   });
 });
+
+
+it("validates the Where field only on a project switch for New", () => {
+  const msg = { type: "selectRepo", cwd: "/work/other" };
+  const start = { ...msg, newSession: true, draftId: "draft" };
+  for (const where of ["project", "worktree"]) {
+    expect(parseWebviewMsg({ ...start, where })).toEqual({ ...start, where });
+  }
+  for (const where of ["unknown", {}, null, true]) {
+    expect(parseWebviewMsg({ ...start, where })).toEqual(start);
+  }
+  expect(parseWebviewMsg({ ...msg, where: "worktree" })).toEqual(msg);
+});

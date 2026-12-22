@@ -5109,6 +5109,8 @@ textarea#input {
 #new-project-btn:has(.project-entry-location) > svg { flex: none; }
 .rail-menu-project-where > .rail-menu-item { flex: none; min-height: 44px; padding-inline: 12px; }
 .rail-menu-project-where > .rail-menu-heading, .rail-menu-project-where > .rail-menu-sep { flex: none; }
+.rail-menu-scroll-all { overflow-y: auto; }
+.rail-menu-scroll-all > .rail-project-choices { flex: none; overflow: visible; }
 .rail-menu-project-where .rail-menu-project .popover-check { margin-inline-start: auto; }
 #where-btn > svg:first-child { color: var(--vscode-descriptionForeground); }
 #new-project-btn:disabled, #where-btn:disabled, #project-entry:disabled:not(.project-entry-static) { cursor: default; opacity: 0.5; }

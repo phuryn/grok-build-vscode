@@ -1601,7 +1601,7 @@ export type WebviewMsg =
   // assuming it lives in the repo the tab happens to be in — pinning is offered
   // on every rail row, including other projects' conversations.
   | { type: "toggleSessionPin"; id: string; cwd?: string; pinned: boolean; requestId?: string }
-  | { type: "selectRepo"; cwd: string; newSession?: true; draftId?: string }
+  | { type: "selectRepo"; cwd: string; newSession?: true; draftId?: string; where?: WorktreeWhere }
   | { type: "toggleRepoPin"; cwd: string; pinned: boolean }
   | { type: "toggleModelPin"; provider: AcpProvider; modelId: string; pinned: boolean }
   // Where a project sits in the remote client's rail. Both answers are sent:
@@ -1946,4 +1946,10 @@ export function parseRecentSessionSearch(value: Record<string, unknown>): Extrac
   return typeof requestId === "number" && Number.isSafeInteger(requestId) && requestId > 0
     && typeof query === "string" && query.length <= 512 && query.trim()
     ? { type: "searchRecentSessions", requestId, query } : null;
+}
+
+export type WorktreeWhere = "project" | "worktree";
+
+export function isWorktreeWhere(value: unknown): value is WorktreeWhere {
+  return value === "project" || value === "worktree";
 }

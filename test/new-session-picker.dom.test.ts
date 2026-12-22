@@ -120,8 +120,9 @@ describe("Composer Project menu", () => {
   });
 
   it.each([
-    ["desktop", true], ["phone", true], ["desktop", false], ["phone", false], ["desktop", undefined], ["phone", undefined],
-  ] as const)("carries Where across a project switch on %s with destination availability %s", (surface, offered) => {
+    ["desktop", true, false], ["phone", true, false], ["desktop", false, false], ["phone", false, false],
+    ["desktop", undefined, false], ["phone", undefined, false], ["phone", true, true],
+  ] as const)("carries Where across a project switch on %s with destination availability %s, reused %s", (surface, offered, reused) => {
     const h = boot({ surface, caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
     freshProject(h);
     whereOptions(h, "fresh", true);
@@ -144,23 +145,108 @@ describe("Composer Project menu", () => {
       filter.dispatchEvent(new h.window.Event("input"));
       press(h, "Enter");
     };
-    const arrive = (id: string, cwd: string, offered: boolean | undefined, where = "project") => {
-      h.catalog(cwd);
-      dispatch(h.window, { type: "clearMessages" });
-      freshProject(h, id, cwd);
-      dispatch(h.window, { type: "composerDraftSession", sessionId: id, draftId: controls(h).at(-1)!.draftId });
-      if (offered !== undefined) whereOptions(h, id, offered, where);
-    };
     pick("Alpha");
+    const request = controls(h).at(-1)!;
     expect(h.doc.querySelector(".rail-menu-project-picker, .project-sheet")).toBeNull();
-    arrive("alpha-new", alpha.cwd, offered);
-    const carried = h.posted.filter(m => m.type === "desktopWorktree" && m.sessionId === "alpha-new");
-    expect(carried).toEqual(offered ? [{ type: "desktopWorktree", action: "where", sessionId: "alpha-new", where: "worktree" }] : []);
-    expect(entry().textContent).toBe(offered ? "Alpha · New worktree" : "Alpha");
+    // New starts the session (name, options, idle) before binding the draft;
+    // its final catalog can arrive later. The host applies the request to its
+    // project preference before starting the session.
+    h.catalog(alpha.cwd);
+    dispatch(h.window, { type: "clearMessages" });
+    if (!reused) dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    dispatch(h.window, { type: "session", sessionId: "alpha-new", provider: "grok", models: [] });
+    // focusRemoteSession replays and lists the unused conversation before its name.
+    if (reused) dispatch(h.window, { type: "sessions", activeId: "alpha-new", entries: [{ id: "alpha-new", cwd: alpha.cwd }] });
+    dispatch(h.window, { type: "sessionName", sessionId: "alpha-new", cwd: alpha.cwd, newChat: true });
+    if (offered !== undefined) whereOptions(h, "alpha-new", offered, request.where ?? "project");
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "composerDraftSession", sessionId: "alpha-new", draftId: request.draftId });
+    if (surface === "desktop") expect((entry() as HTMLButtonElement).hidden).toBe(true);
+    else expect(entry().textContent).toBe(offered ? "Alpha \u00b7 New worktree" : "Alpha");
     dispatch(h.window, { type: "voiceSubmit", text: "Run the task" });
     expect(h.posted).toContainEqual(expect.objectContaining(offered
       ? { type: "desktopWorktree", action: "send", sessionId: "alpha-new", text: "Run the task" }
       : { type: "send", text: "Run the task" }));
+    expect(request.where).toBe("worktree");
+    expect(h.posted.filter(m => m.type === "desktopWorktree" && m.action === "where" && m.sessionId === "alpha-new")).toEqual([]);
+  });
+
+  it("keeps a picked Where when changing agents replaces the empty session id", () => {
+    const h = boot({ surface: "desktop", caps: { newSessionInProject: true } });
+    freshProject(h);
+    whereOptions(h);
+    const entry = () => h.doc.getElementById("new-project-btn")!;
+    click(h.window, entry());
+    click(h.window, h.doc.querySelector('[data-where="worktree"]')!);
+    press(h, "Escape");
+    // switchModel restarts the same Session without a clearMessages frame.
+    dispatch(h.window, { type: "sessionTarget", provider: "codex" });
+    dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    dispatch(h.window, { type: "session", sessionId: "codex-new", provider: "codex", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "codex-new", cwd: beta.cwd, newChat: true });
+    whereOptions(h, "codex-new", true, "worktree");
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "sessions", activeId: "codex-new", entries: [{ id: "codex-new", cwd: beta.cwd }] });
+    click(h.window, entry());
+    click(h.window, [...h.doc.querySelectorAll(".rail-menu-project")].find(el => el.textContent?.includes("Alpha"))!);
+    expect(controls(h).at(-1)).toMatchObject({ type: "selectRepo", cwd: alpha.cwd, newSession: true, where: "worktree" });
+  });
+
+  it("uses the released host's remembered Where when it ignores the request field", () => {
+    const h = boot({ surface: "desktop", caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
+    freshProject(h);
+    whereOptions(h);
+    const entry = () => h.doc.getElementById("new-project-btn")!;
+    click(h.window, entry());
+    click(h.window, h.doc.querySelector('[data-where="worktree"]')!);
+    click(h.window, [...h.doc.querySelectorAll(".rail-menu-project")].find(el => el.textContent?.includes("Alpha"))!);
+    const request = controls(h).at(-1)!;
+    expect(request.where).toBe("worktree");
+    h.catalog(alpha.cwd);
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    dispatch(h.window, { type: "session", sessionId: "alpha-new", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "alpha-new", cwd: alpha.cwd, newChat: true });
+    whereOptions(h, "alpha-new", true, "project");
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "composerDraftSession", sessionId: "alpha-new", draftId: request.draftId });
+    dispatch(h.window, { type: "sessions", activeId: "alpha-new", entries: [{ id: "alpha-new", cwd: alpha.cwd }] });
+    expect(entry().textContent).toBe("Alpha \u00b7 Project folder");
+    dispatch(h.window, { type: "voiceSubmit", text: "Run here" });
+    expect(h.posted).toContainEqual(expect.objectContaining({ type: "send", text: "Run here" }));
+    expect(h.posted.filter(m => m.type === "desktopWorktree" && m.sessionId === "alpha-new")).toEqual([]);
+  });
+
+  it("retains the pick during a replay of the same empty conversation", () => {
+    const h = boot({ surface: "desktop", caps: { newSessionInProject: true } });
+    freshProject(h);
+    whereOptions(h);
+    const entry = () => h.doc.getElementById("new-project-btn")!;
+    click(h.window, entry());
+    click(h.window, h.doc.querySelector('[data-where="worktree"]')!);
+    press(h, "Escape");
+    dispatch(h.window, { type: "clearMessages" });
+    freshProject(h);
+    whereOptions(h, "fresh", true, "worktree");
+    click(h.window, entry());
+    click(h.window, [...h.doc.querySelectorAll(".rail-menu-project")].find(el => el.textContent?.includes("Alpha"))!);
+    expect(controls(h).at(-1)).toMatchObject({ where: "worktree" });
+  });
+
+  it("drops the pick when the host opens a different conversation", () => {
+    const h = boot({ surface: "desktop", caps: { newSessionInProject: true } });
+    freshProject(h);
+    whereOptions(h);
+    const entry = () => h.doc.getElementById("new-project-btn")!;
+    click(h.window, entry());
+    click(h.window, h.doc.querySelector('[data-where="worktree"]')!);
+    press(h, "Escape");
+    dispatch(h.window, { type: "clearMessages" });
+    freshProject(h, "another-chat");
+    whereOptions(h, "another-chat", true, "worktree");
+    click(h.window, entry());
+    click(h.window, [...h.doc.querySelectorAll(".rail-menu-project")].find(el => el.textContent?.includes("Alpha"))!);
+    expect(controls(h).at(-1)).not.toHaveProperty("where");
   });
 
   it.each(["desktop", "phone"] as const)("leaves the next project's own Where alone when none was picked here on %s", surface => {
@@ -172,6 +258,7 @@ describe("Composer Project menu", () => {
     click(h.window, entry());
     if (surface === "phone") click(h.window, h.doc.querySelector(".project-sheet .project-choice-row")!);
     click(h.window, [...h.doc.querySelectorAll(".rail-menu-project")].find(el => el.textContent?.includes("Alpha"))!);
+    expect(controls(h).at(-1)).not.toHaveProperty("where");
     h.catalog(alpha.cwd);
     dispatch(h.window, { type: "clearMessages" });
     freshProject(h, "alpha-new", alpha.cwd);

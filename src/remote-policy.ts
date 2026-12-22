@@ -10,7 +10,7 @@
 //   - inbound  (remote client -> host): WebviewMsg, gated by capability tier.
 //   - outbound (host -> remote client): HostMsg, mirrored / transformed / suppressed.
 
-import type { HostMsg, HostUiCapabilities, WebviewMsg } from "./protocol";
+import { isWorktreeWhere, type HostMsg, type HostUiCapabilities, type WebviewMsg, type WorktreeWhere } from "./protocol";
 import { isImageChip, type FileChip } from "./chips";
 import { projectMcpServersMessageForRemote } from "./mcp";
 import { historyEventCount, replayUserBoundaries, type UserBoundary } from "./rewind";
@@ -854,6 +854,11 @@ export function allowRemoteNewInProject(msg: WebviewMsg, tier: RemoteTier): bool
   return msg.type !== "selectRepo" || msg.newSession !== true || allowFromRemote("newSession", tier);
 }
 
+/** A Where preference is only meaningful on a New project switch. */
+export function remoteNewProjectWhere(msg: WebviewMsg): WorktreeWhere | undefined {
+  if (msg.type === "selectRepo" && msg.newSession === true && isWorktreeWhere(msg.where)) return msg.where;
+}
+
 /** Only pages that can use queue delivery may write this shared setting. */
 export function allowRemoteSteerPreference(queueSubmit: boolean | undefined): boolean {
   return queueSubmit === true;
@@ -936,7 +941,7 @@ export function allowRemoteWorktreeAction(
     case "send":
       return canCreate && typeof msg.text === "string";
     case "where":
-      return canCreate && (msg.where === "project" || msg.where === "worktree");
+      return canCreate && isWorktreeWhere(msg.where);
     default:
       return false;
   }

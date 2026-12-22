@@ -7,6 +7,7 @@ import {
   remoteRequiresBoundSession,
   allowFromRemote,
   allowRemoteNewInProject,
+  remoteNewProjectWhere,
   allowRemoteRepoTarget,
   allowRemoteWorktreeAction,
   bracketRemoteSnapshot,
@@ -52,6 +53,13 @@ describe("remote-policy classification tables", () => {
     expect(allowRemoteNewInProject({ type: "selectRepo", cwd }, "read-only")).toBe(true);
     expect(allowRemoteNewInProject({ type: "selectRepo", cwd, newSession: true }, "read-only")).toBe(false);
     expect(allowRemoteNewInProject({ type: "selectRepo", cwd, newSession: true }, "propose")).toBe(true);
+    for (const where of ["project", "worktree"] as const) {
+      const msg = { type: "selectRepo" as const, cwd, newSession: true as const, where };
+      expect(remoteNewProjectWhere(msg)).toBe(where);
+      expect(allowRemoteNewInProject(msg, "read-only")).toBe(false);
+    }
+    expect(remoteNewProjectWhere({ type: "selectRepo", cwd, where: "worktree" })).toBeUndefined();
+    expect(remoteNewProjectWhere({ type: "selectRepo", cwd, newSession: true, where: "unknown" } as any)).toBeUndefined();
   });
   it("mirrors steering state only within the authorized session scope", () => {
     const message: HostMsg = {

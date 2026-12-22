@@ -15,7 +15,7 @@ import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
 // speak HostMsg/WebviewMsg JSON or the E2E envelopes below. The extension<->relay
 // leg wraps them in frames so the relay can route per client.
 
-import { WEBVIEW_MESSAGE_TYPES, parseChatSetupActivity, parseProjectImportAction, parseRailInteraction, parseRecentSessionSearch, type HostMsg, type WebviewMsg } from "./protocol";
+import { WEBVIEW_MESSAGE_TYPES, isWorktreeWhere, parseChatSetupActivity, parseProjectImportAction, parseRailInteraction, parseRecentSessionSearch, type HostMsg, type WebviewMsg } from "./protocol";
 
 /** Bump when a frame shape changes incompatibly. The relay refuses a mismatched
  *  hello rather than mis-parsing — clients and extensions update independently. */
@@ -413,7 +413,8 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       if (value.newSession !== true || (value.draftId !== undefined &&
         (typeof value.draftId !== "string" || !REMOTE_TAB_TOKEN_RE.test(value.draftId)))) return null;
       return { type: "selectRepo", cwd: value.cwd, newSession: true,
-        ...(value.draftId !== undefined ? { draftId: value.draftId } : {}) };
+        ...(value.draftId !== undefined ? { draftId: value.draftId } : {}),
+        ...(isWorktreeWhere(value.where) ? { where: value.where } : {}) };
     case "clearAllSessions":
       return isRemoteCwd(value.cwd) ? msg as WebviewMsg : null;
     case "editLastMessage":

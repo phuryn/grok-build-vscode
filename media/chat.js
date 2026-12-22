@@ -642,7 +642,7 @@
   let worktreeOptions, worktreeRequest, worktreeNotice, worktreeRecovery;
   // The Where picked in this new chat. Unpicked, each project keeps the one the
   // host remembers for it, so only a pick may follow a project switch.
-  let projectWherePick, projectWhereCarry;
+  let projectWherePick;
   let remoteFileScopePending = false;
   const addBtn = $("add-btn");
   const chipsEl = $("chips");
@@ -4790,30 +4790,11 @@
     if (!keepMenu) closePopovers();
     if (!options?.canChoose || desktopWorktreeOptions()?.sessionId !== options.sessionId
       || !worktreeWhereAvailable() || newChatControlsLocked()) return;
-    projectWhereCarry = undefined;
-    projectWherePick = { sessionId: options.sessionId, where };
+    projectWherePick = where;
     worktreeOptions = { ...options, where };
     renderNewProjectSwitcher();
     vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where });
     if (!keepMenu) input.focus();
-  }
-
-  function applyCarriedWorktreeWhere() {
-    const carry = projectWhereCarry;
-    const options = desktopWorktreeOptions();
-    if (!carry?.sessionId || carry.sessionId !== options?.sessionId) return;
-    if (!options.canChoose || !isCodingPurpose()) {
-      projectWhereCarry = undefined;
-      return;
-    }
-    if (newChatControlsLocked()) return;
-    projectWhereCarry = undefined;
-    if (!worktreeWhereAvailable(options)) return;
-    projectWherePick = { sessionId: options.sessionId, where: carry.where };
-    if (options.where !== carry.where) {
-      worktreeOptions = { ...options, where: carry.where };
-      vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where: carry.where });
-    }
   }
 
   whereBtn.onclick = (event) => {
@@ -7989,6 +7970,11 @@
       el.style.width = el.style.maxWidth;
       const room = above ? unzoomClientPx(rect.top, z) : vh - unzoomClientPx(rect.bottom, z);
       el.style.maxHeight = `${Math.max(0, Math.floor(room - 12))}px`;
+      if (el.classList.contains("rail-menu-project-where")) {
+        el.classList.remove("rail-menu-scroll-all");
+        const choices = el.querySelector(".rail-project-choices");
+        el.classList.toggle("rail-menu-scroll-all", choices.clientHeight < Math.min(88, choices.scrollHeight));
+      }
     }
     // CSS also declares min-width: 190px, and a CSS minimum BEATS an inline
     // maximum — on a tiny zoomed viewport the menu would still overflow. Drop
@@ -9273,6 +9259,8 @@
   function confirmComposerSession(sessionId) {
     if (sessionId !== state.contextSelectionSessionId) dismissQueueUndo();
     if (!sessionId) return; // A loading host can temporarily have no active id.
+    const opening = state.railTransition || pendingNewOpen;
+    if (sessionId !== state.activeSessionId && !opening?.carryDraft && (opening || !worktreeOptions)) projectWherePick = undefined;
     if (editorChat) {
       // An editor tab keeps its composer across chats, so a continuation's text is already there.
       if (continuationCarry && continuationCarry.from !== sessionId) endContinuationCarry();
@@ -9337,8 +9325,6 @@
    */
   function startRailTransition(fields) {
     if (editorChat) return; // The host binding commits editor navigation.
-    projectWhereCarry = fields.kind === "new" && fields.carryDraft && projectWherePick?.sessionId === state.activeSessionId
-      && worktreeWhereAvailable() ? { where: projectWherePick.where, repoCwd: fields.repoCwd, from: state.activeSessionId } : undefined;
     endContinuationCarry(); // Navigating elsewhere: the text stays with the chat it was typed in.
     composerLoadDraft = null;
     if (state.sessionSuperseded) clearSessionSuperseded();
@@ -9454,7 +9440,6 @@
    * the state we want to fall back to when a click never confirms.
    */
   function abortRailTransition(cancelled = false) {
-    projectWhereCarry = undefined;
     const expected = state.railExpectedIdentity;
     if (cancelled && expected) expected.cancelled = true;
     releaseNewComposerHold();
@@ -10386,7 +10371,6 @@
   }
 
   function renderNewProjectSwitcher() {
-    applyCarriedWorktreeWhere();
     renderWhereChip(renderMouseProjectSwitcher());
   }
 
@@ -12394,7 +12378,8 @@
     if (state.hostCaps?.newSessionInProject) {
       window.__grokRailNewIntent = null;
       startRailNewTransition(current.cwd, "creating", state.activeSessionId, carryDraft, true);
-      selectRailRepo(current, { newSession: true, draftId: composerSessionId });
+      selectRailRepo(current, { newSession: true, draftId: composerSessionId,
+        ...(carryDraft && projectWherePick ? { where: projectWherePick } : {}) });
       return;
     }
     // Both New controls use the existing selectRepo → newSession handshake.
@@ -24541,7 +24526,6 @@ ${fullText}`
 
   function submitMessage(text, dictated = false) {
     if (composerWaitingForConversation()) return;
-    projectWhereCarry = undefined;
     // A chip can have been pasted before switching provider. Refuse while the
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
@@ -24558,12 +24542,14 @@ ${fullText}`
     if (away) {
       if (away === "held") {
         if (!dictated) stopVoiceForManualSend();
+        projectWherePick = undefined;
         clearSentComposer(true);
         updateSendButton();
       }
       return;
     }
     if (!dictated) stopVoiceForManualSend();
+    projectWherePick = undefined;
     const setupPurpose = finishChatSetup("sent");
     if (!worktreeRecovery) clearWorktreeNotice();
     if (startsWorktree && (!setupPurpose || setupPurpose === "worktrees")) {
@@ -27880,14 +27866,6 @@ ${fullText}`
           newComposerHold.identity.ignoredSessionId = msg.sessionId;
         }
         const prev = state.sessionName;
-        if (projectWhereCarry) {
-          const carry = projectWhereCarry;
-          if (carry.sessionId && carry.sessionId !== msg.sessionId) projectWhereCarry = undefined;
-          else if (!carry.sessionId && msg.sessionId !== carry.from && msg.newChat === true && !msg.hasHistory
-            && railIdentitySatisfies(msg.sessionId) && sameCwd(msg.repoCwd || msg.cwd, carry.repoCwd)) {
-            carry.sessionId = msg.sessionId;
-          }
-        }
         const next = {
           sessionId: msg.sessionId,
           name: String(msg.name || "New session"),
@@ -27918,6 +27896,7 @@ ${fullText}`
         noteHostIdentityKnown(msg.sessionId);
         renderContinuationLinks(next.cwd, msg.continuedFrom, msg.continuedIn);
         setSessionContinuedIn(msg.continuedIn, next.cwd);
+        if (msg.hasHistory || msg.newChat !== true) projectWherePick = undefined;
         next.hasHistory = msg.hasHistory === true;
         next.newChat = msg.newChat === true;
         // Same conversation coming back: do not rebuild the header. Different

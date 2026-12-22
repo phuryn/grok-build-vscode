@@ -27,6 +27,7 @@ import { isPastedText, isPasteTextId } from "../chips";
  */
 import {
   WEBVIEW_MESSAGE_TYPES,
+  isWorktreeWhere,
   parseChatSetupActivity,
   parseProjectImportAction,
   parseRailInteraction,
@@ -437,7 +438,10 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "selectRepo":
       if (!isString(raw.cwd) || (raw.newSession !== undefined && raw.newSession !== true) ||
         !opt(raw.draftId, isString)) return null;
-      break;
+      return { type: "selectRepo", cwd: raw.cwd,
+        ...(raw.newSession === true ? { newSession: true as const,
+          ...(isWorktreeWhere(raw.where) ? { where: raw.where } : {}) } : {}),
+        ...(typeof raw.draftId === "string" ? { draftId: raw.draftId } : {}) };
     case "addToProjects":
       if (!isString(raw.cwd)) return null;
       break;
