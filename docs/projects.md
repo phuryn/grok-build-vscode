@@ -186,7 +186,7 @@ field and restore the usual list.
 
 On desktop, phones and browsers, **New session** starts in the open
 conversation's project. The project button above the message box lets you
-switch before the first send. Once an empty chat shows them, the button and Where stay visible and disabled
+switch before the first send. On a touch screen in a narrow window, the Project entry opens a sheet with Project and Where choices where the host offers them. The rail's fallback project picker opens as a page. Once an empty chat shows its project controls, they stay visible and disabled
 while it starts on its first message or its first worktree prompt is being prepared.
 With no available open project or on an older
 host, choose from the project picker. Type a project name or folder path to

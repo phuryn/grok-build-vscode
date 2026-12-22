@@ -651,6 +651,8 @@ posted.
   a single Pinned group, matching search results, each agent's glyph (Grok when a
   session names none, a neutral mark for one this client does not know), one-line
   project rows and in-place status updates against a fresh row. `webview-ui.dom.test.ts` covers the same session identity in History.
+
+- `test/projects-rail.dom.test.ts` exercises touch menu ordering, current project values, redraw-safe anchors, counted History and project choice pages, and the header rename field's Save, Cancel, Enter, Escape and blur. `test/new-session-picker.dom.test.ts` exercises the combined Project entry, capability-gated Where choices, the shared searchable fallback, and carrying a text draft and attachment across a project switch. `scripts/desk-screens-check.mjs` and `scripts/hc-colour-screens.mjs` capture the compact mouse session and project menus, including current values. The linked browser checks measure the anchored card's viewport bounds and row dimensions at narrow widths and maximum zoom, and exercise the real browser Back entries.
   `recent-strict.test.ts` checks matches past 50, current names and project
   labels, scope revocation, and lazy automation reads. `remote-frames.test.ts`
   and `remote-policy.test.ts` exercise the request and remote row boundary.

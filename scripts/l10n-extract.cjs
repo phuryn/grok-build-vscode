@@ -29,6 +29,13 @@ const CALLS = new Set(["l10n", "l10nKey"]);
 /** Every key in the sources, plus calls whose key is not a literal. */
 function collect() {
   const keys = new Set();
+  // The generated icon catalogue owns these labels, including the values
+  // shown beside Set icon. Collect its literal names without duplicating them.
+  const iconCatalog = {};
+  require("node:vm").runInNewContext(fs.readFileSync(path.join(root, "media/repo-icons.js"), "utf8"), iconCatalog);
+  for (const group of iconCatalog.GrokRepoIcons.GROUPS) {
+    for (const [, label] of group.icons) keys.add(label);
+  }
   const problems = [];
   for (const file of SOURCES) {
     const text = fs.readFileSync(path.join(root, file), "utf8");

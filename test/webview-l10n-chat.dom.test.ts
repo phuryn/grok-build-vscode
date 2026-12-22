@@ -396,7 +396,7 @@ describe("Projects webview pseudo-locale", () => {
     const { doc, window } = h;
     click(window, element(doc, '[data-cwd="/work/alpha"] [title="⟦Project actions⟧"]'));
     const item = [...element(doc, ".rail-menu").querySelectorAll("button")]
-      .find((button) => button.textContent?.trim() === pseudo("Set icon"))!;
+      .find((button) => button.querySelector(".rail-menu-label")?.textContent?.trim() === pseudo("Set icon"))!;
     click(window, item);
 
     const icons = element(doc, ".repo-icon-picker");

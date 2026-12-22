@@ -18,7 +18,7 @@ const palette = shell.match(/:root \{[\s\S]*?\n\}/)[0];
 const light = shell.match(/:root\[data-theme="light"\] \{[\s\S]*?\n\}/)[0];
 const desktopCss = shell.match(/export const DESKTOP_THEME_CSS = `([\s\S]*?)`;/)[1];
 const desktopLayout = source.match(/const firstFrameLayout =[\s\S]*?\? `([\s\S]*?)`/)[1];
-const out = path.join(root, ".screens", "composer");
+const out = process.env.SCREENS_DIR || path.join(root, ".screens", "composer");
 mkdirSync(out, { recursive: true });
 const chrome = process.env.COMPOSER_CHROMIUM || (process.platform === "win32"
   && existsSync("C:/Program Files/Google/Chrome/Application/chrome.exe")

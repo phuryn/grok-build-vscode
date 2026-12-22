@@ -22,6 +22,10 @@
     if (!l10nSources) l10nSources = new Map(Object.entries(strings).map(([key, value]) => [value, key]));
     return l10nSources.get(text) || text;
   }
+  function projectIconLabel(id) {
+    const key = root.GrokRepoIcons?.labelFor(id);
+    return key ? l10n(key) : l10n("Default folder");
+  }
   // The host writes these dialogs once, in English, for every surface holding
   // the session, so the page that draws one translates it. Line by line: the
   // quoted prompt in the middle is the user's own and matches nothing here.
@@ -3771,7 +3775,7 @@
     return !event.isTrusted && event.source === null;
   }
 
-  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, railProjectCwd, recentRailGroups, paintRailTabs, appendSessionIdentity, sessionAgentId, isPageHostMessage });
+  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, projectIconLabel, railProjectCwd, recentRailGroups, paintRailTabs, appendSessionIdentity, sessionAgentId, isPageHostMessage });
 
   Object.assign(api, { USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage });
 

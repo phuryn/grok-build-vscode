@@ -11,6 +11,11 @@
   const vscode = acquireVsCodeApi();
 
   const ICON = {
+    eyeOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>`,
+    columns2: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>`,
+    palette: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="0.5" fill="currentColor"/><circle cx="17.5" cy="10.5" r="0.5" fill="currentColor"/><circle cx="8.5" cy="7.5" r="0.5" fill="currentColor"/><circle cx="6.5" cy="12.5" r="0.5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>`,
+    shapes: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect x="3" y="14" width="7" height="7" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/></svg>`,
+    smartphone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>`,
     // Lucide project marks. The outline inherits the project tint through
     // currentColor, just like the other rail glyphs.
     folderClosed: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
@@ -721,14 +726,25 @@
       // Icon and a second line are optional and only the Add project menu uses
       // them: its three entries differ by a verb, and "New project" against
       // "Import a folder" is not self-explanatory until you have used both.
-      if (item.icon || item.description) {
+      if (item.description) {
         btn.classList.add("rail-menu-item-rich");
         btn.innerHTML = `<span class="rail-menu-icon">${item.icon || ""}</span>` +
           `<span class="rail-menu-text"><span class="rail-menu-label"></span><small class="rail-menu-desc"></small></span>`;
         btn.querySelector(".rail-menu-label").textContent = item.label;
         btn.querySelector(".rail-menu-desc").textContent = item.description || "";
       } else {
-        btn.textContent = item.label;
+        btn.innerHTML = `<span class="rail-menu-icon">${item.icon || ""}</span><span class="rail-menu-label"></span>`;
+        btn.querySelector(".rail-menu-label").textContent = item.label;
+      }
+      if (item.value !== undefined) {
+        const value = document.createElement("span");
+        value.className = "rail-menu-value";
+        value.textContent = item.value;
+        btn.appendChild(value);
+        const chevron = document.createElement("span");
+        chevron.className = "rail-menu-chevron";
+        chevron.innerHTML = ICON.chevronRight;
+        btn.appendChild(chevron);
       }
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -1619,6 +1635,7 @@
       if (repo.added) {
         items.push({
           label: l10n("Hide project"),
+          icon: ICON.eyeOff,
           title: l10n("Take this project out of the list. Nothing is deleted — the folder stays on disk, and + adds it back."),
           onSelect: async () => {
             const ok = await railDialog({
@@ -1645,6 +1662,7 @@
         const inArchive = !!opts.inArchive;
         items.push({
           label: inArchive ? l10n("Move to Projects") : l10n("Archive project"),
+          icon: inArchive ? ICON.archiveRestore : ICON.archive,
           title: inArchive
             ? l10n("Show this project under Projects again")
             : l10n("Move this project out of the way. Its conversations stay, and working here brings it back."),
@@ -1663,6 +1681,8 @@
       if (colorSupported()) {
         items.push({
           label: l10n("Set color"),
+          icon: ICON.palette,
+          value: REPO_COLOR_SWATCHES.find(sw => sw.id === repoColorOf(repo))?.label || l10n("None"),
           title: l10n("Tint this project's icon so it is easy to find"),
           onSelect: () => openColorPicker(menuBtn, repo, lastMenuRect),
         });
@@ -1672,6 +1692,8 @@
       if (iconSupported()) {
         items.push({
           label: l10n("Set icon"),
+          icon: ICON.shapes,
+          value: railHelpers()?.projectIconLabel?.(repoIconOf(repo)) || l10n("Default folder"),
           title: l10n("Give this project its own icon instead of a folder"),
           onSelect: () => openIconPicker(menuBtn, repo, lastMenuRect),
         });
@@ -1679,6 +1701,7 @@
       if (colorSupported() || iconSupported()) items.push(null);
       items.push({
         label: l10n("Clear all history"),
+        icon: ICON.trash,
         danger: true,
         disabled: repo.available === false,
         onSelect: async () => {
@@ -1954,9 +1977,10 @@
       e.stopPropagation();
       const cwd = s.cwd || repo.cwd;
       openMenu(menuBtn, [
-        ...(state.conversationEditorAvailable ? [{ label: l10n("Open to the side"), onSelect: openBeside }] : []),
+        ...(state.conversationEditorAvailable ? [{ label: l10n("Open to the side"), icon: ICON.columns2, onSelect: openBeside }] : []),
         {
           label: l10n("Rename"),
+          icon: ICON.pencil,
           onSelect: async () => {
             const next = await railDialog({
               title: l10n("Rename conversation"),
@@ -1972,16 +1996,19 @@
         },
         {
           label: l10n("Continue on phone…"),
+          icon: ICON.smartphone,
           onSelect: () => vscode.postMessage({ type: "showRemoteHandoff", source: "projects", sessionId: s.id, repoCwd: repo.cwd }),
         },
         // A Recent conversation in a folder that is not one of your projects;
         // the host names the folder only where it can add it.
         ...(s.addableCwd ? [{
           label: l10n("Add to Projects"),
+          icon: ICON.folderClosed,
           onSelect: () => vscode.postMessage({ type: "addToProjects", cwd: s.addableCwd }),
         }] : []),
         {
           label: isPinned ? l10n("Unpin conversation") : l10n("Pin conversation"),
+          icon: isPinned ? ICON.pinFilled : ICON.pin,
           disabled: !state.pinnedKnown,
           onSelect: () =>
             togglePinnedRow(s, cwd),
@@ -1992,6 +2019,7 @@
         // actually reach a Muse conversation loads the helpers and hides this.
         deleteHistorySupported(s.provider) ? {
           label: l10n("Delete"),
+          icon: ICON.trash,
           danger: true,
           onSelect: async () => {
             const ok = await railDialog({

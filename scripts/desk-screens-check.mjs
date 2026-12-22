@@ -670,6 +670,17 @@ try {
     await page.locator("#history-btn").click();
     await page.locator(".history-row .session-row-time").first().waitFor();
     await shot(`phase2-desktop-history-${theme}`);
+    await page.locator("#history-btn").click();
+    await page.locator("#history-popover").waitFor({ state: "hidden" });
+    await page.locator("#session-head-actions .rail-menu-btn").click();
+    await page.locator(".rail-menu:not(.rail-menu-card)").waitFor();
+    await shot(`phase2-stage2-desktop-session-menu-${theme}`);
+    await page.keyboard.press("Escape");
+    await page.locator(".rail-repo-head .rail-menu-btn").first().click();
+    const projectMenu = page.locator(".rail-menu:not(.rail-menu-card)");
+    await projectMenu.waitFor();
+    assert.equal(await projectMenu.locator(".rail-menu-value").count(), 2);
+    await shot(`phase2-stage2-desktop-project-menu-${theme}`);
     await page.keyboard.press("Escape");
   }
   await page.evaluate(theme => {

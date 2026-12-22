@@ -61,6 +61,57 @@ function press(h: Harness, key: string) {
 }
 
 describe("New session in the rail", () => {
+  it("opens one Project sheet on touch, commits Where through the existing message, and omits unavailable rows", () => {
+    const h = boot({ surface: "phone", caps: { newSessionInProject: true } });
+    dispatch(h.window, { type: "session", sessionId: "fresh", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "fresh", name: "New session", cwd: beta.cwd, newChat: true });
+    dispatch(h.window, { type: "sessions", activeId: "fresh", entries: [], dots: {} });
+    dispatch(h.window, { type: "setBusy", value: false });
+    const entry = h.doc.querySelector<HTMLButtonElement>("#project-entry")!;
+    expect(entry).not.toBeNull();
+    expect(h.doc.getElementById("new-chat-top-row")!.classList.contains("combined-project")).toBe(true);
+    const api = (h.window as any).afkpilotLayers;
+    click(h.window, entry);
+    expect(api.depth).toBe(1);
+    expect([...h.doc.querySelectorAll(".project-sheet .project-choice-label")].map(el => el.textContent)).toEqual(["Project"]);
+    api.dismissTop();
+    expect(api.depth).toBe(0);
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fresh", canChoose: true, where: "project", managed: false, remoteOptions: true });
+    click(h.window, entry);
+    click(h.window, [...h.doc.querySelectorAll(".project-sheet .project-choice-row")].find(el => el.textContent?.startsWith("Where"))!);
+    expect(h.doc.querySelector('.project-sheet [aria-pressed="true"]')?.textContent).toBe("Project folder✓");
+    click(h.window, [...h.doc.querySelectorAll(".project-sheet .project-choice-row")].find(el => el.textContent === "New worktree")!);
+    expect(h.posted.filter(message => message.type === "desktopWorktree")).toEqual([{ type: "desktopWorktree", action: "where", sessionId: "fresh", where: "worktree" }]);
+    expect(entry.textContent).toContain("New worktree");
+    expect(api.depth).toBe(0);
+    h.window.happyDOM.abort();
+  });
+  it("keeps a plain project entry on an older host and adds only an advertised Where choice", () => {
+    const h = boot({ surface: "phone", caps: {} });
+    dispatch(h.window, { type: "session", sessionId: "fresh", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "fresh", name: "New session", cwd: beta.cwd, newChat: true });
+    dispatch(h.window, { type: "sessions", activeId: "fresh", entries: [], dots: {} });
+    dispatch(h.window, { type: "setBusy", value: false });
+    const entry = h.doc.querySelector<HTMLButtonElement>("#project-entry")!;
+    expect(entry.disabled).toBe(true);
+    expect(entry.classList.contains("project-entry-static")).toBe(true);
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fresh", canChoose: true, where: "project", remoteOptions: true });
+    expect(entry.disabled).toBe(false);
+    click(h.window, entry);
+    expect([...h.doc.querySelectorAll(".project-sheet .project-choice-label")].map(el => el.textContent)).toEqual(["Where"]);
+    h.window.happyDOM.abort();
+  });
+  it("keeps an empty named fork in its project even when Where is advertised", () => {
+    const h = boot({ surface: "phone", caps: { newSessionInProject: true } });
+    dispatch(h.window, { type: "session", sessionId: "fork", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "fork", name: "Fork of a conversation", cwd: beta.cwd, newChat: false });
+    dispatch(h.window, { type: "sessions", activeId: "fork", entries: [], dots: {} });
+    dispatch(h.window, { type: "setBusy", value: false });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fork", canChoose: true, where: "project", remoteOptions: true });
+    click(h.window, h.doc.getElementById("project-entry")!);
+    expect([...h.doc.querySelectorAll(".project-sheet .project-choice-label")].map(el => el.textContent)).toEqual(["Where"]);
+    h.window.happyDOM.abort();
+  });
   it("disables the project and Where switches while a worktree first prompt is starting", () => {
     const h = boot({ surface: "desktop", selected: beta.cwd, active: beta.cwd,
       caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
@@ -92,29 +143,30 @@ describe("New session in the rail", () => {
     expect(switcher.hidden).toBe(false);
   });
 
-  it.each(["desktop", "phone"] as const)("keeps both selectors visible and inert through a slow opening on %s", surface => {
+  it.each(["desktop", "phone"] as const)("keeps project controls visible and inert through a slow opening on %s", surface => {
     const h = boot({ surface, caps: { newSessionInProject: true } });
     dispatch(h.window, { type: "session", sessionId: "fresh", provider: "grok", models: [] });
     dispatch(h.window, { type: "sessionName", sessionId: "fresh", cwd: beta.cwd, newChat: true });
     dispatch(h.window, { type: "sessions", activeId: "fresh", entries: [], dots: {} });
     dispatch(h.window, { type: "setBusy", value: false });
     dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fresh", canChoose: true, where: "project", remoteOptions: true });
-    const project = h.doc.querySelector<HTMLButtonElement>("#new-project-btn")!;
+      const project = h.doc.querySelector<HTMLButtonElement>("#new-project-btn")!;
     const where = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
     dispatch(h.window, { type: "setBusy", value: true, locked: true });
     dispatch(h.window, { type: "startupStatus", provider: "grok", stage: "opening", elapsedMs: 20000 });
-    for (const button of [project, where]) {
+    const buttons = surface === "phone" ? [h.doc.querySelector<HTMLButtonElement>("#project-entry")!] : [project, where];
+    for (const button of buttons) {
       expect(button.hidden).toBe(false);
       expect(button.disabled).toBe(true);
       expect(button.title).toBe("Available once the conversation has finished opening");
       click(h.window, button);
     }
     expect(items(h.doc)).toHaveLength(0);
+    expect(h.doc.querySelector(".project-sheet")).toBeNull();
     expect(h.doc.getElementById("where-popover")?.hidden).toBe(true);
     dispatch(h.window, { type: "startupStatus", provider: "grok", stage: null });
     dispatch(h.window, { type: "setBusy", value: false });
-    expect(project.disabled).toBe(false);
-    expect(where.disabled).toBe(false);
+    for (const button of buttons) expect(button.disabled).toBe(false);
   });
 
   it.each(["desktop", "phone"] as const)("unlocks both selectors when the host hands a first send back on %s", surface => {
@@ -141,7 +193,7 @@ describe("New session in the rail", () => {
 
   it.each(["desktop", "phone", "browser"] as const)("starts in the open project and switches before sending on %s", (surface) => {
     const h = boot({ surface, selected: alpha.cwd, active: beta.cwd,
-      caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
+      caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true, imageReceipts: true } });
     dispatch(h.window, { type: "sessionName", sessionId: "open", name: "Open", cwd: beta.cwd, hasHistory: true });
     click(h.window, trigger(h.doc));
     expect(items(h.doc)).toHaveLength(0);
@@ -154,17 +206,27 @@ describe("New session in the rail", () => {
     dispatch(h.window, { type: "composerDraftSession", sessionId: "empty-beta", draftId: controls(h)[0].draftId });
     dispatch(h.window, { type: "setBusy", value: false });
     expect(controls(h)).toHaveLength(1);
-    const switcher = h.doc.getElementById("new-project-btn")!;
+    const switcher = h.doc.getElementById(surface === "phone" ? "project-entry" : "new-project-btn")!;
     expect(switcher.hidden).toBe(false);
     expect(switcher.textContent).toBe("Beta");
     // The project's own mark and colour, as the rail draws them, not a generic folder.
     const mark = (id: string) => { const el = h.doc.createElement("span"); el.innerHTML = (h.window as any).GrokRepoIcons.svg(id); return el.innerHTML; };
     expect(switcher.querySelector(".new-project-mark")!.innerHTML).toBe(mark("cloud"));
-    expect(switcher.dataset.repoColor).toBe("blue");
+    expect((surface === "phone" ? switcher.querySelector<HTMLElement>(".new-project-mark")! : switcher).dataset.repoColor).toBe("blue");
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
     input.value = "First prompt";
     input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    dispatch(h.window, { type: "restoreComposer", sessionId: "empty-beta", text: "", chips: [
+      { id: "file", path: "/work/beta/notes.txt", relPath: "notes.txt", kind: "file", hidden: false },
+    ] });
+    dispatch(h.window, { type: "chips", chips: [{ id: "photo", path: "/work/beta/photo.png", relPath: "photo.png", imageIndex: 1 }] });
+    expect(h.doc.getElementById("attachments")!.textContent).toContain("notes.txt");
     click(h.window, switcher);
+    if (surface === "phone") {
+      expect(h.doc.querySelector(".project-sheet[open]")).not.toBeNull();
+      click(h.window, h.doc.querySelector(".project-sheet .project-choice-row")!);
+      expect(h.doc.querySelector('.project-sheet .project-choice-row[aria-pressed="true"]')?.textContent).toContain("Beta");
+    }
     click(h.window, items(h.doc).find(button => button.textContent?.includes("Alpha"))!);
     expect(controls(h).slice(1)).toEqual([{ type: "selectRepo", cwd: alpha.cwd, newSession: true, draftId: expect.any(String) }]);
     expect((h.doc.getElementById("send-btn") as HTMLButtonElement).disabled).toBe(true);
@@ -175,15 +237,18 @@ describe("New session in the rail", () => {
     dispatch(h.window, { type: "sessionName", sessionId: "empty-alpha", name: "New session", cwd: alpha.cwd, newChat: true });
     dispatch(h.window, { type: "sessions", activeId: "empty-alpha", entries: [{ id: "empty-alpha", cwd: alpha.cwd }], dots: {} });
     dispatch(h.window, { type: "composerDraftSession", sessionId: "empty-alpha", draftId: controls(h)[1].draftId });
+    dispatch(h.window, { type: "chips", chips: [] });
     dispatch(h.window, { type: "setBusy", value: false });
     expect(switcher.textContent).toBe("Alpha");
     expect(switcher.querySelector(".new-project-mark")!.innerHTML).toBe(mark("folder_open"));
     expect(switcher.dataset.repoColor).toBeUndefined();
     expect(input.value).toBe("First prompt");
+    // The other project's chat does not hold these files, so showing them would promise a send it refuses.
+    expect(h.doc.getElementById("attachments")!.textContent).not.toMatch(/notes\.txt|photo\.png/);
     click(h.window, h.doc.getElementById("send-btn")!);
-    expect(h.posted.filter(message => message.type === "send")).toEqual([
-      expect.objectContaining({ text: "First prompt" }),
-    ]);
+    const sent = h.posted.filter(message => message.type === "send");
+    expect(sent).toEqual([expect.objectContaining({ text: "First prompt" })]);
+    expect(JSON.stringify(sent)).not.toMatch(/notes\.txt|photo\.png/);
   });
 
   it("keeps the project switch off a named empty conversation, such as an Antigravity fork", () => {
@@ -377,7 +442,7 @@ describe("New session in the rail", () => {
     const h = boot({ surface });
     click(h.window, trigger(h.doc));
     expect([...h.doc.querySelectorAll(".rail-menu-heading")].map((el) => el.textContent)).toEqual(["Start in", "Or add a project"]);
-    expect(h.doc.querySelector('.rail-menu [role="separator"]')).not.toBeNull();
+    expect(h.doc.querySelector(surface === "phone" ? '.rail-touch-page [role="separator"]' : '.rail-menu [role="separator"]')).not.toBeNull();
     expect(labels(h.doc).slice(3)).toEqual(surface === "desktop"
       ? ["Clone from GitHub", "New project", "Import a folder"]
       : ["Clone from GitHub", "New project"]);

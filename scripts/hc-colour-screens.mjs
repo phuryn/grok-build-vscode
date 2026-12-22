@@ -167,6 +167,16 @@ try {
       await rail.locator(".rail-session").first().hover();
       await rail.screenshot({ path: path.join(out, `phase2-vscode-${view}-${fixture.name}.png`) });
     }
+    await rail.locator('.rail-repo-head[title="/work/alpha"] .rail-action-btn[title="Project actions"]').click();
+    const menu = rail.locator(".rail-menu");
+    await menu.waitFor();
+    const values = await menu.locator(".rail-menu-value").allTextContents();
+    assert.deepEqual(values, ["Teal", "Cloud"], `${fixture.name}: current project values`);
+    await rail.screenshot({ path: path.join(out, `phase2-stage2-vscode-project-menu-${fixture.name}.png`) });
+    await rail.keyboard.press("Escape");
+    await rail.locator('.rail-session .rail-action-btn[title="Session actions"]').first().click();
+    await menu.waitFor();
+    await rail.screenshot({ path: path.join(out, `phase2-stage2-vscode-session-menu-${fixture.name}.png`) });
     await rail.close();
     console.log(`[hc-colour] ${fixture.name}: Projects webview Recent and Projects row geometry passed`);
 

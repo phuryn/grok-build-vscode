@@ -93,6 +93,114 @@ async function untilRailNote(doc: Document, text: string, ms = 2000): Promise<vo
 }
 
 describe("projects rail", () => {
+  describe("touch menu layers", () => {
+    function setup() {
+      const h = bootWebview({ remote: true, beforeScripts(window) {
+        withRail(window);
+        Object.defineProperty(window, "matchMedia", { value: (query: string) => ({ matches: /hover: none|pointer: coarse/.test(query) }) });
+        const head = window.document.getElementById("session-head")!;
+        head.style.setProperty("--session-head-compact-actions", "1");
+        head.appendChild(window.document.getElementById("session-head-actions")!);
+      } });
+      const entries = [{ ...repos[0], color: "teal", icon: "cloud", archived: false }, repos[1]];
+      dispatch(h.window, { type: "initialState", capabilities: { deleteActiveSession: true, removeProjectFolder: true } });
+      dispatch(h.window, { type: "repos", entries, selectedCwd: repos[0].cwd, activeCwd: repos[0].cwd });
+      dispatch(h.window, { type: "sessionName", sessionId: "s1", name: "Alpha one", cwd: repos[0].cwd });
+      dispatch(h.window, { ...sessionsFrame([row("s1", repos[0].cwd, "Alpha one"), row("s2", repos[0].cwd, "Alpha two")]), activeId: "s1" });
+      dispatch(h.window, { type: "pinnedSessions", entries: [], dots: {} });
+      const api = (h.window as any).afkpilotLayers;
+      const dots = () => h.doc.querySelector<HTMLElement>("#session-head-actions .rail-menu-btn")!;
+      const open = () => click(h.window, dots());
+      const pick = (label: string) => click(h.window, menuItem(h.doc.querySelector(".rail-menu")!, label)!);
+      const key = (value: string) => h.doc.activeElement!.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
+      return { ...h, api, dots, open, pick, key, entries };
+    }
+
+    it("keeps the conversation card through redraw, replaces it with History, and dismisses a row card first", () => {
+      const h = setup();
+      h.open();
+      const card = h.doc.querySelector(".rail-menu-card")!;
+      expect(card).not.toBeNull();
+      expect([...card.querySelectorAll(".rail-menu-label")].map(el => el.textContent)).toEqual([
+        "New session", "History", "Rename", "Continue in a new chat", "Export as Markdown", "Find in conversation", "Pin conversation", "Delete",
+      ]);
+      expect(h.api.depth).toBe(1);
+      dispatch(h.window, { type: "repos", entries: h.entries, selectedCwd: repos[0].cwd, activeCwd: repos[0].cwd });
+      expect(h.doc.querySelector(".rail-menu-card")).toBe(card);
+      h.pick("History");
+      expect(h.api.depth).toBe(1);
+      expect(h.doc.querySelector('.rail-touch-page[aria-label="History"] .history-row.active .history-current-check')).not.toBeNull();
+      click(h.window, h.doc.querySelector('.history-row[data-session-id="s2"] .rail-menu-btn')!);
+      expect(h.api.depth).toBe(2);
+      h.api.dismissTop();
+      expect(h.api.depth).toBe(1);
+      expect(h.doc.querySelector(".rail-touch-page")).not.toBeNull();
+      h.api.dismissTop();
+      expect(h.api.depth).toBe(0);
+      expect(h.doc.activeElement).toBe(h.dots());
+      h.window.happyDOM.abort();
+    });
+
+    it("offers current project values and replaces the card with a persistent color or icon page", () => {
+      const h = setup();
+      const menu = () => openMenu(h.window, h.doc.querySelector('.rail-repo-head[title="/work/alpha"]')!);
+      expect(menuItem(menu(), "Set color")?.querySelector(".rail-menu-value")?.textContent).toBe("Teal");
+      expect(menuItem(h.doc.querySelector(".rail-menu")!, "Set icon")?.querySelector(".rail-menu-value")?.textContent).toBe("Cloud");
+      h.pick("Set color");
+      expect(h.api.depth).toBe(1);
+      expect(h.doc.querySelector('.rail-touch-page .rail-color-swatch[data-repo-color="teal"][aria-selected="true"]')).not.toBeNull();
+      h.key("Escape");
+      expect(h.api.depth).toBe(0);
+      menu();
+      h.pick("Set icon");
+      expect(h.api.depth).toBe(1);
+      expect(h.doc.querySelector(".rail-touch-page .repo-icon-search")).not.toBeNull();
+      dispatch(h.window, { type: "repos", entries: h.entries, selectedCwd: repos[0].cwd, activeCwd: repos[0].cwd });
+      expect(h.doc.querySelector(".rail-touch-page .repo-icon-search")).not.toBeNull();
+      h.api.dismissTop();
+      expect(h.api.depth).toBe(0);
+      h.window.happyDOM.abort();
+    });
+
+    it("disables live-transcript actions when the conversation changes underneath the card", () => {
+      const h = setup();
+      h.open();
+      const card = h.doc.querySelector(".rail-menu-card")!;
+      dispatch(h.window, { type: "sessionName", sessionId: "s2", name: "Alpha two", cwd: repos[0].cwd });
+      dispatch(h.window, { ...sessionsFrame([row("s1", repos[0].cwd, "Alpha one"), row("s2", repos[0].cwd, "Alpha two")]), activeId: "s2" });
+      expect(h.doc.querySelector(".rail-menu-card")).toBe(card);
+      for (const label of ["Rename", "Continue in a new chat", "Export as Markdown", "Find in conversation"]) expect(disabledItem(card, label)).toBe(true);
+      click(h.window, h.doc.querySelector(".rail-menu-backdrop")!);
+      expect(h.api.depth).toBe(0);
+      expect(h.doc.activeElement).toBe(h.dots());
+      h.open();
+      h.open();
+      expect(h.api.depth).toBe(0);
+      h.window.happyDOM.abort();
+    });
+
+    it.each(["Cancel", "Save changes", "Enter", "Escape", "blur"])("edits the captured header title with %s", async action => {
+      const h = setup();
+      h.open();
+      h.pick("Rename");
+      const field = h.doc.querySelector<HTMLInputElement>(".session-name-input")!;
+      expect(field).not.toBeNull();
+      expect(h.doc.querySelectorAll(".session-rename-controls button")).toHaveLength(2);
+      field.focus();
+      field.value = "Changed title";
+      if (action === "Cancel" || action === "Save changes") {
+        const button = h.doc.querySelector<HTMLButtonElement>(`.session-rename-controls [aria-label="${action}"]`)!;
+        button.focus();
+        click(h.window, button);
+      } else if (action === "blur") h.doc.getElementById("input")!.focus();
+      else h.key(action);
+      expect(h.posted.filter(message => message.type === "renameSession")).toEqual(action === "Cancel" || action === "Escape" ? [] : [
+        { type: "renameSession", id: "s1", name: "Changed title", cwd: repos[0].cwd },
+      ]);
+      expect(h.doc.querySelector(".session-name-input")).toBeNull();
+      h.window.happyDOM.abort();
+    });
+  });
   it("paints browser pane destinations in place and routes Enter after trying an existing pane", () => {
     const split = {
       renderer: undefined as unknown as {

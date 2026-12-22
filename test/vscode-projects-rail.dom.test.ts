@@ -330,10 +330,10 @@ it("offers Set icon under Set color, and posts the chosen id", () => {
   });
   const head = doc.querySelector(".rail-repo-head") as HTMLElement;
   (head.querySelector(".rail-menu-btn, .rail-action-btn:last-child") as HTMLElement).click();
-  const labels = [...doc.querySelectorAll(".rail-menu-item")].map((e) => (e.textContent || "").trim());
+  const labels = [...doc.querySelectorAll(".rail-menu-label")].map((e) => (e.textContent || "").trim());
   expect(labels.indexOf("Set icon")).toBe(labels.indexOf("Set color") + 1);
   (([...doc.querySelectorAll(".rail-menu-item")]
-    .find((e) => (e.textContent || "").trim() === "Set icon")) as HTMLElement).click();
+    .find((e) => e.querySelector(".rail-menu-label")?.textContent === "Set icon")) as HTMLElement).click();
   const cell = doc.querySelector('.repo-icon-cell[data-icon="rocket"]') as HTMLElement;
   expect(cell).toBeTruthy();
   cell.click();

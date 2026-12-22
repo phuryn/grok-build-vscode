@@ -1288,8 +1288,8 @@ and answers the view's draft id with `composerDraftSession` once the chat is
 bound. Older hosts with only `composerDraftSession` keep their existing Send
 behaviour. With `queueSubmit`, Remote Queue and Steer name their conversation;
 on any host they wait for a rail open to finish. The linked composer also holds its displayed effort during
-identity restore. The project switch in an empty composer hides while a
-worktree first prompt is in flight. The draft reply releases Send even if the
+identity restore. The project controls in an empty composer stay visible and disabled while a
+worktree first prompt is in flight. Narrow touch layouts combine them in the Project sheet. The draft reply releases Send even if the
 rail is still waiting for the catalog. DeepSeek can finish the rail transition on the
 correlated reply once the view has its identity, since its first catalog row
 arrives after the first prompt. A refusal, lost or replaced host link, or
@@ -1393,8 +1393,8 @@ grid sizes and drafts in session storage. Closing the primary chat claims the
 first added chat's conversation through the existing `resumeSession` action
 and releases the added socket after the host confirms the move. Below 900 px
 only the primary chat is visible and the hidden panes withdraw presence.
-Browser split panes retain the full session header. The compact phone header
-puts New session, History and Rename under the session menu.
+Browser split panes retain the full session header. The compact touch header
+puts New session, History and Rename under the anchored session menu. History and project color and icon choices open full pages. The shared renderer reports each of these layers and the composer Project sheet through `afkpilotLayers` so the browser Back entry follows the visible layer count.
 
 Fresh full-device tabs can open the host's latest chat from its suggestion. With no available suggestion, a fresh tab chooses the current authorized workspace or another open folder. Reconnecting tabs revalidate restored selections and sessions before
 starting a provider; a closed selection is replaced with an open folder, or left
@@ -1836,7 +1836,7 @@ The history popover loads sessions **one page at a time** (`SESSION_PAGE_SIZE = 
 
 ## Worktree sessions
 
-The desktop app and VS Code offer **Worktrees** in Coding settings, off by default. A new composer for a Git project gets its **Where** choice from `desktopWorktreeState` and remembers it per project. The Where button has a dropdown chevron and sits beside the project switcher above the input, or on its own when the view has no switcher. Once the empty chat shows them, both choices remain visible and disabled while it starts on its first message or prepares its first worktree prompt; while a New request waits for the host, the open conversation's project is not yet known and they can be hidden. They disappear when the conversation has messages. Worktree creation, copying and startup share the running-work line and retain Cancel where available. The project rail identifies managed worktree conversations. On the desk, `canEnable` lets the command and worktree tips open the switch. On a linked tab, `remoteOptions` advertises the same picker when the host is the desktop app or a cloud machine and `canChoose` is true. VS Code leaves the picker to the desk, where the new window can request Workspace Trust. Typed and dictated first sends share the Where choice. A send to a new worktree chooses a branch name from the message and creates the checkout with cancellable progress.
+The desktop app and VS Code offer **Worktrees** in Coding settings, off by default. A new composer for a Git project gets its **Where** choice from `desktopWorktreeState` and remembers it per project. With a mouse, the Where button has a dropdown chevron and sits beside the project switcher above the input, or on its own when the view has no switcher. Narrow touch layouts offer Where in the combined Project sheet. Once the empty chat shows them, both choices remain visible and disabled while it starts on its first message or prepares its first worktree prompt; while a New request waits for the host, the open conversation's project is not yet known and they can be hidden. They disappear when the conversation has messages. Worktree creation, copying and startup share the running-work line and retain Cancel where available. The project rail identifies managed worktree conversations. On the desk, `canEnable` lets the command and worktree tips open the switch. On a linked tab, `remoteOptions` advertises the same picker when the host is the desktop app or a cloud machine and `canChoose` is true. VS Code leaves the picker to the desk, where the new window can request Workspace Trust. Typed and dictated first sends share the Where choice. A send to a new worktree chooses a branch name from the message and creates the checkout with cancellable progress.
 
 On desktop and cloud hosts, an accepted first send can start in the background while its project is authorized. `onDesktopWorktree` keeps the source out of empty-session cleanup during setup and checkout creation. It shows the result in the originating view if that view still shows the source. Otherwise the working chat appears in history while the view stays on its current conversation. A refused frame, checkout failure or startup failure leaves the draft editable in the source composer. A linked first prompt attempted while the machine is unavailable also stays editable. The text survives the host binding a chat on reconnect so it can be sent when the host is ready. In VS Code, leaving the composer before the window handoff keeps the draft there. At the desk, **Continue in a new worktree** passes the earlier transcript to the new conversation and can move the project's uncommitted changes. A conversation already in a managed worktree continues in place.
 

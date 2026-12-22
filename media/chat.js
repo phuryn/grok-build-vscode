@@ -631,6 +631,12 @@
   wherePopover.id = "where-popover";
   wherePopover.hidden = true;
   document.body.appendChild(wherePopover);
+  let touchMenuBackdrop = null;
+  let touchPage = null;
+  let projectSheet = null;
+  let replacingLayer = false;
+  const touchRailMedia = window.matchMedia("(max-width: 899px) and (hover: none) and (pointer: coarse)");
+  function touchRailLayout() { return IS_REMOTE && touchRailMedia.matches && !document.documentElement.hasAttribute("data-browser-pane"); }
   let worktreeOptions, worktreeRequest, worktreeNotice, worktreeRecovery;
   let remoteFileScopePending = false;
   const addBtn = $("add-btn");
@@ -2770,6 +2776,8 @@
   // ---------- popovers ----------
 
   function closePopovers() {
+    closeProjectSheet();
+    closeTouchPage();
     flushPicker();
     if (remoteHandoffPopover) remoteHandoffPopover.hidden = true;
     remoteHandoff = null;
@@ -4163,7 +4171,8 @@
       // once -- the project files panel, with Settings then raising the config
       // editor over it -- and each needs its own entry, or one Back closes
       // both and the person loses a panel they never dismissed.
-      return Number(pickerSheet.open) + Number(!!document.getElementById("settings-overlay"))
+      return Number(pickerSheet.open) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
+        + Number(!!document.getElementById("settings-overlay"))
         + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing);
     },
     dismissTop() {
@@ -4177,6 +4186,9 @@
         return true;
       }
       if (document.body.dataset.modalAbove) return false;
+      if (touchMenuBackdrop) { closeRailMenuOnly(); return true; }
+      if (projectSheet) { closeProjectSheet(); return true; }
+      if (touchPage) { closeTouchPage(); return true; }
       // The lightbox first, and without reading the stacking: it opens from the
       // transcript or a composer chip, and every other layer covers both of
       // those -- so whenever it is up, it went up last. Its own full-screen
@@ -4207,13 +4219,21 @@
     // left hanging there belongs to the screen underneath — the drawer is the
     // page's own layer, so only the page knows it opened.
     closePopovers() { closePopovers(); },
+    replaceLayer(action) { replaceLayer(action); },
   };
   let lastLayerDepth = window.afkpilotLayers.depth;
   function reportLayerDepth() {
+    if (replacingLayer) return;
     const depth = window.afkpilotLayers.depth;
     if (depth === lastLayerDepth) return;
     lastLayerDepth = depth;
     window.dispatchEvent(new CustomEvent("afkpilot-layers"));
+  }
+
+  // A menu's destination replaces its history entry in the same gesture.
+  function replaceLayer(action) {
+    replacingLayer = true;
+    try { action(); } finally { replacingLayer = false; reportLayerDepth(); }
   }
 
   // Every file panel reports through here, including ones written after this
@@ -4721,6 +4741,7 @@
       wherePopover.hidden = true;
       whereBtn.setAttribute("aria-expanded", "false");
     }
+    renderProjectEntry();
     if (whereBtn.hidden) return;
     const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
     // A chevron like the project button beside it: both open a choice.
@@ -7182,12 +7203,14 @@
     clearBtn.className = "history-clear-all";
     clearBtn.innerHTML = ICON.trash + `<span>${escapeHtml(l10n("Clear all history"))}</span>`;
     clearBtn.title = l10n("Delete supported providers' conversations in this repository");
+    const historyCwd = state.selectedRepoCwd;
     clearBtn.onclick = (e) => {
       e.stopPropagation();
+      if (touchPage && !sameCwd(historyCwd, state.selectedRepoCwd)) { closeTouchPage(); return; }
       closePopovers();
-      const repo = state.repos.find((r) => sameCwd(r.cwd, state.selectedRepoCwd));
-      const repoLabel = repo?.label || cwdLeaf(state.selectedRepoCwd);
-      const repoPath = repo?.cwd || state.selectedRepoCwd;
+      const repo = state.repos.find((r) => sameCwd(r.cwd, historyCwd));
+      const repoLabel = repo?.label || cwdLeaf(historyCwd);
+      const repoPath = repo?.cwd || historyCwd;
       uiConfirm({
         title: l10n("Clear history for “{0}”?", repoLabel),
         body: globalThis.GrokWebviewHelpers.clearHistoryConfirmation(repoPath),
@@ -7217,11 +7240,15 @@
   function renderSessionRows(autoPage = true) {
     const list = historyListEl;
     if (!list) return;
+    if (historyPopover.classList.contains("history-touch-content") && !sameCwd(historyPopover.dataset.historyCwd, state.selectedRepoCwd)) {
+      closeTouchPage();
+      return;
+    }
     list.innerHTML = "";
     if (state.sessions.length === 0 && !state.sessionHasMore) {
       const empty = document.createElement("div");
       empty.className = "history-empty";
-      empty.textContent = state.sessionSearch.trim() ? l10n("No matches.") : l10n("No sessions yet.");
+      empty.textContent = state.sessionLoading ? l10n("Loading…") : state.sessionSearch.trim() ? l10n("No matches.") : l10n("No sessions yet.");
       list.appendChild(empty);
     } else if (state.sessions.length > 0) {
       for (const s of state.sessions) list.appendChild(renderSessionRow(s));
@@ -7242,6 +7269,7 @@
       list.appendChild(more);
     }
     updateHistoryFooter();
+    if (railMenuEl?.dataset.anchorId.startsWith("history:")) reanchorOpenRailMenu(railMenuEl.dataset.anchorId);
     if (autoPage) requestNextSessionsPageIfUnderfilled();
   }
 
@@ -7335,6 +7363,25 @@
 
       const actions = document.createElement("div");
       actions.className = "history-row-actions";
+      if (historyPopover.classList.contains("history-touch-content")) {
+        if (active) {
+          const check = document.createElement("span");
+          check.className = "popover-check history-current-check";
+          check.textContent = "✓";
+          check.setAttribute("aria-hidden", "true");
+          actions.appendChild(check);
+        }
+        const repo = state.repos.find(r => sameCwd(r.cwd, s.cwd || state.selectedRepoCwd)) || { cwd: s.cwd || state.selectedRepoCwd };
+        const button = railMenuButton(l10n("Session actions"), () => {
+          const items = railSessionMenuItems(s, repo, active);
+          items[0].onSelect = () => { state.renamingSessionId = s.id; renderSessionRows(); };
+          return items;
+        }, `history:${s.id}`);
+        button.classList.add("history-action-btn");
+        actions.appendChild(button);
+        row.appendChild(actions);
+        return row;
+      }
       const renameBtn = document.createElement("button");
       renameBtn.className = "history-action-btn";
       renameBtn.innerHTML = ICON.pencil;
@@ -7396,6 +7443,25 @@
     state.renamingSessionId = null;
     state.sessionLoading = false;
     state.sessionHasMore = false;
+    if (touchRailLayout()) {
+      const parent = historyPopover.parentElement;
+      const anchor = railHistoryAnchor() || historyBtn;
+      historyPopover.classList.add("history-touch-content");
+      historyPopover.dataset.historyCwd = state.selectedRepoCwd || "";
+      historyPopover.style.removeProperty("max-width");
+      historyPopover.style.removeProperty("min-width");
+      historyPopover.hidden = false;
+      state.sessionLoading = true;
+      openTouchPage(l10n("History"), anchor, historyPopover, () => {
+        historyPopover.hidden = true;
+        historyPopover.classList.remove("history-touch-content");
+        delete historyPopover.dataset.historyCwd;
+        parent.appendChild(historyPopover);
+      });
+      renderHistoryList();
+      requestSessions(0);
+      return;
+    }
     renderHistoryList();
     // Where the rail exists the app-wide bar is gone, so `historyBtn` has no box
     // to hang a dropdown off — the conversation header carries its own History
@@ -7407,6 +7473,7 @@
   }
 
   function railHistoryAnchor() {
+    if (touchRailLayout() && compactSessionHead()) return document.querySelector("#session-head-actions .rail-menu-btn");
     if (!railAvailable() || !document.body.classList.contains("has-rail")) return null;
     if (compactSessionHead()) return document.querySelector("#session-head-actions .rail-menu-btn");
     return document.getElementById("session-history") || document.getElementById("session-head-main");
@@ -7745,15 +7812,66 @@
     return railPopoverAnchorFor(key || (el && el.dataset && el.dataset.railMenuKey) || "");
   }
 
+  function touchPageHeader(title, onBack, close = false) {
+    const header = document.createElement("div");
+    header.className = "picker-page-header";
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "picker-page-back";
+    back.setAttribute("aria-label", close ? l10n("Close") : l10n("Back"));
+    back.innerHTML = close ? ICON.x : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg>`;
+    back.onclick = (event) => { event.stopPropagation(); onBack(); };
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+    header.append(back, heading);
+    return header;
+  }
+
+  function openTouchPage(title, anchor, content, onClose) {
+    closeTouchPage();
+    const page = document.createElement("section");
+    page.className = "rail-touch-page";
+    page.setAttribute("role", "dialog");
+    page.setAttribute("aria-modal", "true");
+    page.setAttribute("aria-label", title);
+    page.addEventListener("click", event => event.stopPropagation());
+    page.append(touchPageHeader(title, closeTouchPage), content);
+    document.body.appendChild(page);
+    touchPage = { page, anchor, onClose };
+    anchor?.setAttribute("aria-expanded", "true");
+    page.querySelector(".picker-page-back").focus({ preventScroll: true });
+    reportLayerDepth();
+  }
+
+  function closeTouchPage() {
+    if (!touchPage) return;
+    const { page, anchor, onClose } = touchPage;
+    touchPage = null;
+    if (page.contains(railMenuAnchorEl)) closeRailMenuOnly();
+    onClose?.();
+    page.remove();
+    const trigger = liveRailAnchor(anchor);
+    trigger?.setAttribute("aria-expanded", "false");
+    trigger?.focus({ preventScroll: true });
+    reportLayerDepth();
+  }
+
   /** Just the menu. Every dismissal wants the pickers gone with it -- except a
    *  resize, which is usually the on-screen keyboard opening underneath a
    *  picker the user is working in. */
   function closeRailMenuOnly() {
-    if (railMenuEl?.matches(".rail-menu-project-picker, .rail-menu-project-import")) {
-      railMenuAnchorEl?.setAttribute("aria-expanded", "false");
+    const anchor = liveRailAnchor(railMenuAnchorEl, railMenuEl?.dataset.anchorId);
+    if (railMenuEl?.matches(".rail-menu-project-picker, .rail-menu-project-import, .rail-menu-card")) {
+      anchor?.setAttribute("aria-expanded", "false");
     }
     railMenuAnchorEl = null;
     if (railMenuEl) { railMenuEl.remove(); railMenuEl = null; }
+    if (touchMenuBackdrop) {
+      touchMenuBackdrop.remove();
+      touchMenuBackdrop = null;
+      anchor?.focus({ preventScroll: true });
+      reportLayerDepth();
+    }
   }
 
   function closeRailMenu() {
@@ -7766,6 +7884,34 @@
    *  picker so they never disagree about zoom/viewport edges). */
   function placeRailPopover(el, anchor, at) {
     const z = chatZoomFactor();
+    if (el.classList.contains("rail-menu-card")) {
+      const style = getComputedStyle(el);
+      const gap = parseFloat(style.getPropertyValue("--menu-card-gap")) || 8;
+      const max = parseFloat(style.getPropertyValue("--menu-card-max")) || 300;
+      const viewport = window.visualViewport;
+      const vw = unzoomClientPx(viewport?.width || window.innerWidth, z);
+      const vh = unzoomClientPx(viewport?.height || window.innerHeight, z);
+      const x = unzoomClientPx(viewport?.offsetLeft || 0, z);
+      const y = unzoomClientPx(viewport?.offsetTop || 0, z);
+      const rect = anchor.getBoundingClientRect();
+      const top = unzoomClientPx(rect.top, z);
+      const bottom = unzoomClientPx(rect.bottom, z);
+      const right = unzoomClientPx(rect.right, z);
+      const below = Math.max(0, y + vh - bottom - 2 * gap);
+      const above = Math.max(0, top - y - 2 * gap);
+      el.style.maxWidth = `${Math.max(0, Math.min(max, vw - 2 * gap))}px`;
+      el.style.minWidth = `${Math.max(0, Math.min(190, vw - 2 * gap))}px`;
+      el.style.maxHeight = "none";
+      const naturalHeight = unzoomClientPx(el.getBoundingClientRect().height, z);
+      const flip = naturalHeight > below && above > below;
+      el.style.maxHeight = `${Math.max(0, flip ? above : below)}px`;
+      const size = el.getBoundingClientRect();
+      const width = unzoomClientPx(size.width, z);
+      const height = unzoomClientPx(size.height, z);
+      el.style.left = `${Math.max(x + gap, Math.min(right - width, x + vw - width - gap))}px`;
+      el.style.top = `${Math.max(y + gap, flip ? top - height - gap : bottom + gap)}px`;
+      return;
+    }
     const projectPicker = el.classList.contains("rail-menu-project-picker");
     const above = el.dataset.anchorId === "new-project";
     const vh = unzoomClientPx(projectPicker ? (window.visualViewport?.height || window.innerHeight) : window.innerHeight, z);
@@ -7838,6 +7984,7 @@
     if (!anchor || !repo) return;
     railColorPickerAnchorEl = anchor;
     const current = repoColorOf(repo);
+    const page = touchRailLayout();
     const picker = document.createElement("div");
     picker.className = "rail-color-picker";
     picker.setAttribute("role", "listbox");
@@ -7857,7 +8004,7 @@
       btn.tabIndex = sw.id === current ? 0 : -1;
       btn.onclick = (e) => {
         e.stopPropagation();
-        closeRailColorPicker();
+        if (page) closeTouchPage(); else closeRailColorPicker();
         // Skip a no-op write: re-picking the current colour should not churn
         // the catalog (and a remote round-trip for nothing).
         if (sw.id === current && !pendingPreferences.has("color:" + repo.cwd)) return;
@@ -7868,6 +8015,10 @@
         paintPendingRepoColor(repo.cwd, sw.id);
       };
       picker.appendChild(btn);
+      if (page) {
+        btn.classList.add("rail-color-choice");
+        btn.innerHTML = `<span class="rail-color-choice-mark"></span><span>${escapeHtml(sw.label)}</span>${sw.id === current ? '<span class="popover-check">✓</span>' : ''}`;
+      }
       swatches.push(btn);
     }
     // Arrow-key roving tabindex across the seven swatches (left/right/up/down
@@ -7888,6 +8039,10 @@
       swatches[next].tabIndex = 0;
       swatches[next].focus();
     });
+    if (page) {
+      openTouchPage(l10n("Set color"), anchor, picker);
+      return;
+    }
     document.body.appendChild(picker);
     railColorPickerEl = picker;
     railColorPickerAnchorEl = anchor;
@@ -7909,11 +8064,12 @@
     if (!anchor || !repo) return;
     const builder = typeof globalThis !== "undefined" ? globalThis.GrokRepoIconPicker : null;
     if (!builder) return;
+    const page = touchRailLayout();
     const picker = builder.create({
       currentIcon: repoIconOf(repo),
-      onClose() { closeRailIconPicker(); },
+      onClose() { if (page) closeTouchPage(); else closeRailIconPicker(); },
       onPick(id) {
-        closeRailIconPicker();
+        if (page) closeTouchPage(); else closeRailIconPicker();
         // On a remote postPreference owns the send: it holds the setter through
         // a dropped socket and reports the outcome, and the `repos` frame it
         // watches for carries `icon`, so it settles with no extra wiring. Off
@@ -7927,6 +8083,10 @@
       },
     });
     if (!picker) return;
+    if (page) {
+      openTouchPage(l10n("Set icon"), anchor, picker.el);
+      return;
+    }
     document.body.appendChild(picker.el);
     railIconPickerEl = picker.el;
     railIconPickerAnchorEl = anchor;
@@ -7968,6 +8128,8 @@
     menu.dataset.anchorId = key || anchor.dataset.railMenuId;
     menu.setAttribute("role", "menu");
     const pickingProject = key === "new-session" || key === "new-project";
+    const card = touchRailLayout() && !at;
+    if (card) menu.classList.add("rail-menu-card");
     if (pickingProject) menu.classList.add("rail-menu-project-picker");
     const pickingImport = key === "add-project-wide" || key === "add-project-heading";
     const choices = pickingProject ? document.createElement("div") : menu;
@@ -7991,7 +8153,8 @@
       btn.type = "button";
       btn.className = "rail-menu-item" + (item.danger ? " danger" : "");
       if (!pickingProject) btn.setAttribute("role", "menuitem");
-      btn.disabled = !!item.disabled;
+      btn.disabled = !!item.disabled || !!(item.allowed && !item.allowed());
+      if (item.allowed) btn._railActionAllowed = () => !item.disabled && item.allowed();
       if (item.title) btn.title = item.title;
       // A description is optional and only the Add project menu uses one: its
       // three entries differ by a verb, and "New project" vs "Import a folder"
@@ -7999,7 +8162,7 @@
       btn.innerHTML = `<span class="rail-menu-icon">${item.icon || ""}</span>` +
         (item.description
           ? `<span class="rail-menu-text"><span class="rail-menu-label"></span><small class="rail-menu-desc"></small></span>`
-          : `<span></span>`);
+          : `<span class="rail-menu-label"></span>`);
       if (item.repo) {
         btn.classList.add("rail-menu-project");
         btn.dataset.projectFilterText = `${item.label}\n${item.repo.cwd}`.toLowerCase();
@@ -8022,10 +8185,25 @@
       } else {
         btn.lastChild.textContent = item.label;
       }
+      if (item.valueHTML !== undefined) {
+        const value = document.createElement("span");
+        value.className = "rail-menu-value";
+        value.innerHTML = item.valueHTML;
+        btn.appendChild(value);
+      }
+      if (item.navigate && (card || item.valueHTML !== undefined)) {
+        const chevron = document.createElement("span");
+        chevron.className = "rail-menu-chevron";
+        chevron.innerHTML = ICON.chevronRight;
+        btn.appendChild(chevron);
+      }
       btn.onclick = (e) => {
         e.stopPropagation();
-        closeRailMenu();
-        item.onSelect();
+        const select = () => {
+          closeRailMenu();
+          if (!item.disabled && (!item.allowed || item.allowed())) item.onSelect();
+        };
+        if (card) replaceLayer(select); else select();
       };
       choices.appendChild(btn);
     }
@@ -8034,8 +8212,10 @@
       menu.classList.add("rail-menu-project-import");
       menu.setAttribute("aria-label", l10n("Add project"));
       anchor.setAttribute("aria-expanded", "true");
+    }
+    if (pickingImport || card) {
       menu.addEventListener("keydown", (event) => {
-        const buttons = [...menu.querySelectorAll("button")];
+        const buttons = [...menu.querySelectorAll("button:not(:disabled)")];
         const index = buttons.indexOf(document.activeElement);
         if (event.key === "Escape") {
           const target = railMenuAnchorEl;
@@ -8051,6 +8231,16 @@
         event.stopPropagation();
       });
     }
+    if (card) {
+      touchMenuBackdrop = document.createElement("div");
+      touchMenuBackdrop.className = "rail-menu-backdrop";
+      touchMenuBackdrop.addEventListener("click", event => {
+        event.stopPropagation();
+        closeRailMenuOnly();
+      });
+      document.body.appendChild(touchMenuBackdrop);
+      anchor.setAttribute("aria-expanded", "true");
+    }
     document.body.appendChild(menu);
     railMenuEl = menu;
 
@@ -8061,6 +8251,7 @@
     const touch = window.matchMedia?.("(hover: none), (pointer: coarse)").matches;
     const first = menu.querySelector(".rail-menu-item:not(:disabled)");
     (filter && !touch ? filter : first)?.focus();
+    reportLayerDepth();
   }
   openRailMenu.seq = 0;
 
@@ -8119,6 +8310,7 @@
   // Rail menus are fixed-position under <body>; close on outside click / Esc /
   // resize regardless of remote vs desktop once a rail mount exists (or may).
   document.addEventListener("click", (e) => {
+    if (touchMenuBackdrop && e.target === touchMenuBackdrop) return;
     if (railIconPickerEl) {
       if (railIconPickerEl.contains(e.target)) return;
       closeRailIconPicker();
@@ -8140,7 +8332,7 @@
     // handler, so closing here would let the button reopen the menu it just
     // closed. That is why clicking the same dots twice appeared to do nothing
     // and only clicking elsewhere dismissed it.
-    if (railMenuAnchorEl && railMenuAnchorEl.contains(e.target)) return;
+    if (liveRailAnchor(railMenuAnchorEl, railMenuEl.dataset.anchorId)?.contains(e.target)) return;
     closeRailMenu();
   }, true);
   document.addEventListener("keydown", (e) => {
@@ -8156,6 +8348,25 @@
       closeRailMenu();
     }
   });
+  document.addEventListener("keydown", (e) => {
+    if (document.body.dataset.modalAbove || (!touchMenuBackdrop && !touchPage && !projectSheet)) return;
+    if (e.key === "Tab") {
+      const layer = touchMenuBackdrop ? railMenuEl : projectSheet || touchPage.page;
+      const controls = [...layer.querySelectorAll("button:not(:disabled), input:not(:disabled), [tabindex='0']")];
+      const visible = controls.filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+      if (visible.length && (e.shiftKey ? document.activeElement === visible[0] : document.activeElement === visible.at(-1))) {
+        e.preventDefault();
+        (e.shiftKey ? visible.at(-1) : visible[0]).focus();
+      }
+      return;
+    }
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (touchMenuBackdrop) closeRailMenuOnly();
+    else if (projectSheet) closeProjectSheet();
+    else closeTouchPage();
+  }, true);
   /* A resize used to close everything, which is right for a MENU -- it hangs
      under a row that has probably moved -- and wrong for a picker the user is
      working in. The on-screen keyboard is a resize: focusing the icon picker's
@@ -8173,7 +8384,7 @@
      here removes a picker except the one case that must: the anchor is gone, a
      rebuild took the row away, and there is nothing left to point at. */
   function repositionNewSessionPicker() {
-    if (!railMenuEl?.classList.contains("rail-menu-project-picker") || !railMenuAnchorEl?.isConnected) return false;
+    if (!railMenuEl?.matches(".rail-menu-project-picker, .rail-menu-card") || !railMenuAnchorEl?.isConnected) return false;
     placeRailPopover(railMenuEl, railMenuAnchorEl);
     return true;
   }
@@ -8190,6 +8401,14 @@
         placeRailPopover(railColorPickerEl, railColorPickerAnchorEl);
       } else closeRailColorPicker();
     }
+  });
+  touchRailMedia.addEventListener?.("change", () => {
+    if (!touchRailLayout()) {
+      closeTouchPage();
+      closeProjectSheet();
+      if (touchMenuBackdrop) closeRailMenuOnly();
+    }
+    renderNewProjectSwitcher();
   });
 
   /** The ⋯ button itself — same shape for a project row, a conversation row and
@@ -9077,6 +9296,8 @@
       state.railTransition.expectsDraftReply = state.hostCaps?.composerDraftSession === true
         && state.hostCaps?.composerDraftSessionBound === true;
       pendingNewOpen = state.railTransition;
+      // Attachments are held by the chat being left, so they stay parked with
+      // it. Another project's chat would refuse them, or send without them.
       const text = fields.carryDraft ? input.value : "";
       pendingComposerDrafts.add(draftId);
       switchComposerDraft(draftId);
@@ -9933,7 +10154,7 @@
     const anchor = railPopoverAnchorFor(openMenuKey);
     if (anchor) {
       railMenuAnchorEl = anchor;
-      if (railMenuEl?.matches(".rail-menu-project-picker, .rail-menu-project-import")) {
+      if (railMenuEl?.matches(".rail-menu-project-picker, .rail-menu-project-import, .rail-menu-card")) {
         anchor.setAttribute("aria-expanded", "true");
       }
       // Re-place it. Keeping the menu open but leaving it at the old fixed
@@ -9941,6 +10162,9 @@
       // frames arrive, so the menu would end up beside whichever row moved
       // into that spot while still acting on the one it was opened from.
       if (railMenuEl) placeRailPopover(railMenuEl, anchor);
+      for (const button of railMenuEl?.querySelectorAll("button") || []) {
+        if (button._railActionAllowed) button.disabled = !button._railActionAllowed();
+      }
     } else closeRailMenu();
   }
 
@@ -10060,7 +10284,8 @@
       button.appendChild(document.createTextNode(l10n("New session")));
       if (anchor) anchor.before(button);
       else root.prepend(button);
-      button.onclick = () => {
+      button.onclick = (event) => {
+        if (touchRailLayout()) event.stopPropagation();
         const project = openConversationProject();
         if (project) startRailSessionInProject(project, true);
         else openNewSessionPicker(button);
@@ -10072,7 +10297,7 @@
     button.disabled = !shortcut && !currentProject && !hasMenu;
     if (hasMenu) {
       button.setAttribute("aria-haspopup", "dialog");
-      button.setAttribute("aria-expanded", String(railMenuEl?.dataset.anchorId === "new-session"));
+      button.setAttribute("aria-expanded", String(railMenuEl?.dataset.anchorId === "new-session" || touchPage?.anchor?.dataset.railMenuKey === "new-session"));
     } else {
       if (railMenuEl?.dataset.anchorId === "new-session") closeRailMenu();
       button.removeAttribute("aria-haspopup");
@@ -10139,6 +10364,219 @@
     };
   }
 
+  function projectEntryContext() {
+    const named = state.sessionName;
+    const newChat = named?.sessionId === state.activeSessionId && named?.newChat === true && !named.hasHistory;
+    if (!touchRailLayout() || editorChat || visibleUserBubbleCount() > 0 || (!newChat && whereBtn.hidden)) return null;
+    const cwd = named?.repoCwd || named?.cwd || state.activeRepoCwd || state.selectedRepoCwd;
+    const repo = openConversationProject() || state.repos.find(r => sameCwd(r.cwd, cwd));
+    if (!repo) return null;
+    const canSwitch = !!(newChat && railAvailable() && state.hostCaps?.newSessionInProject && openConversationProject() &&
+      state.repos.some(other => other.available && !sameCwd(other.cwd, repo.cwd)));
+    const where = whereBtn.hidden ? null : desktopWorktreeOptions();
+    return { repo, canSwitch, where };
+  }
+
+  function renderProjectEntry() {
+    let button = $("project-entry");
+    const context = projectEntryContext();
+    if (projectSheet && (projectSheet.dataset.sessionId !== state.activeSessionId || projectSheet.dataset.cwd !== context?.repo.cwd)) closeProjectSheet();
+    newChatTopRow.classList.toggle("combined-project", !!context);
+    if (!context) {
+      if (button) button.hidden = true;
+      closeProjectSheet();
+      return;
+    }
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.id = "project-entry";
+      button.className = "toolbar-btn";
+      button.onclick = event => { event.stopPropagation(); openProjectSheet(button); };
+      newChatTopRow.prepend(button);
+    }
+    const { repo, canSwitch, where } = context;
+    const label = repo.label || cwdLeaf(repo.cwd);
+    const location = where ? (where.where === "worktree" ? l10n("New worktree") : l10n("Project folder")) : "";
+    const actionable = canSwitch || !!where;
+    button.hidden = false;
+    button.disabled = newChatControlsLocked() || !actionable;
+    button.title = newChatControlsLocked() ? l10n("Available once the conversation has finished opening") : label;
+    button.classList.toggle("project-entry-static", !actionable);
+    button.setAttribute("aria-haspopup", actionable ? "dialog" : "false");
+    button.setAttribute("aria-label", [label, location].filter(Boolean).join(", "));
+    button.setAttribute("aria-expanded", String(!!projectSheet));
+    button.innerHTML = `<span class="new-project-mark rail-twisty" aria-hidden="true">${repoMarkHTML(repo)}</span><span class="project-entry-copy"><span class="model-chip-name">${escapeHtml(label)}</span>${location ? `<span class="project-entry-location"> · ${escapeHtml(location)}</span>` : ""}</span>${actionable ? ICON.chevronDown : ""}`;
+    const color = repoColorOf(repo);
+    if (color) button.firstElementChild.dataset.repoColor = color;
+    if (button.disabled) closeProjectSheet();
+  }
+
+  // Both entry points use the same searchable project choices. Only the
+  // committing callback differs: rail New starts a chat, composer carries it.
+  function renderProjectChoices(items, selectedCwd, onPick) {
+    const container = document.createElement("div");
+    container.className = "project-choice-page";
+    const search = document.createElement("input");
+    search.type = "search";
+    search.className = "rail-search rail-project-filter";
+    search.placeholder = l10n("Filter projects…");
+    search.setAttribute("aria-label", l10n("Filter projects"));
+    search.setAttribute("enterkeyhint", "go");
+    const list = document.createElement("div");
+    list.className = "picker-group project-choice-list rail-project-choices";
+    const rows = [];
+    for (const item of items) {
+      if (!item) {
+        const divider = document.createElement("div");
+        divider.className = "rail-menu-sep";
+        divider.setAttribute("role", "separator");
+        list.appendChild(divider);
+        continue;
+      }
+      if (item.heading) {
+        const heading = document.createElement("div");
+        heading.className = "rail-menu-heading";
+        heading.textContent = item.heading;
+        list.appendChild(heading);
+        continue;
+      }
+      const current = item.repo && sameCwd(item.repo.cwd, selectedCwd);
+      const row = projectChoiceRow(item.label, item.icon, current, () => onPick(item));
+      row.classList.add("rail-menu-item");
+      row.querySelector(".project-choice-label").classList.add("rail-menu-label");
+      row.disabled = !!item.disabled;
+      if (item.repo) {
+        row.classList.add("rail-menu-project");
+        row.dataset.projectFilterText = `${item.label}\n${item.repo.cwd}`.toLowerCase();
+        const color = repoColorOf(item.repo);
+        if (color) row.firstElementChild.dataset.repoColor = color;
+        const hint = document.createElement("small");
+        hint.className = "rail-menu-enter";
+        hint.setAttribute("aria-hidden", "true");
+        hint.textContent = l10n("Enter");
+        row.appendChild(hint);
+      }
+      if (item.description) {
+        const label = row.querySelector(".project-choice-label");
+        const copy = document.createElement("span");
+        copy.className = "rail-menu-text";
+        label.replaceWith(copy);
+        const description = document.createElement("small");
+        description.className = "rail-menu-desc";
+        description.textContent = item.description;
+        copy.append(label, description);
+        row.classList.add("rail-menu-item-rich");
+      }
+      rows.push(row);
+      list.appendChild(row);
+    }
+    const empty = railNote(l10n("No matches."));
+    empty.hidden = true;
+    empty.setAttribute("role", "status");
+    list.appendChild(empty);
+    search.oninput = () => {
+      const query = search.value.trim().toLowerCase();
+      for (const row of list.children) {
+        if (row !== empty) row.hidden = !!query && !row.dataset.projectFilterText?.includes(query);
+      }
+      empty.hidden = rows.some(row => !row.hidden);
+      list.scrollTop = 0;
+    };
+    container.onkeydown = event => {
+      if (event.isComposing) return;
+      const buttons = rows.filter(row => !row.hidden && !row.disabled);
+      const index = buttons.indexOf(document.activeElement);
+      const filter = search.isConnected ? search : null;
+      if (event.key === "ArrowDown") (buttons[index + 1] || filter || buttons[0])?.focus();
+      else if (event.key === "ArrowUp") (buttons[index - 1] || (index === 0 && filter) || buttons.at(-1))?.focus();
+      else if (event.key === "Enter") (index < 0 ? buttons[0] : buttons[index])?.click();
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    if (items.some(item => item?.repo)) container.appendChild(search);
+    container.appendChild(list);
+    return container;
+  }
+
+  function projectChoiceRow(label, icon, current, onPick, value) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "toolbar-popover-item project-choice-row";
+    if (value === undefined) row.setAttribute("aria-pressed", String(!!current));
+    row.innerHTML = `<span class="project-choice-mark rail-twisty">${icon || ""}</span><span class="project-choice-label">${escapeHtml(label)}</span>` +
+      (value !== undefined ? `<span class="picker-value">${escapeHtml(value)}</span>${ICON.chevronRight}` : current ? '<span class="popover-check">✓</span>' : "");
+    row.onclick = event => { event.stopPropagation(); onPick(); };
+    return row;
+  }
+
+  function closeProjectSheet() {
+    if (!projectSheet) return;
+    const sheet = projectSheet;
+    projectSheet = null;
+    sheet.close();
+    sheet.remove();
+    const button = $("project-entry");
+    button?.setAttribute("aria-expanded", "false");
+    button?.focus({ preventScroll: true });
+    reportLayerDepth();
+  }
+
+  function openProjectSheet(anchor) {
+    const context = projectEntryContext();
+    if (!context || anchor.disabled || newChatControlsLocked()) return;
+    closePopovers();
+    const { repo, canSwitch, where } = context;
+    const sessionId = state.activeSessionId;
+    const valid = () => state.activeSessionId === sessionId && !newChatControlsLocked();
+    const sheet = document.createElement("dialog");
+    sheet.className = "model-sheet project-sheet";
+    sheet.dataset.sessionId = sessionId;
+    sheet.dataset.cwd = repo.cwd;
+    sheet.setAttribute("aria-label", l10n("Project"));
+    const surface = document.createElement("div");
+    surface.className = "project-sheet-surface";
+    function show(title, content, main = false) {
+      surface.replaceChildren(touchPageHeader(title, main ? closeProjectSheet : rootPage, main), content);
+      surface.querySelector(".picker-page-back").focus({ preventScroll: true });
+    }
+    function rootPage() {
+      const group = document.createElement("div");
+      group.className = "picker-group";
+      if (canSwitch) group.appendChild(projectChoiceRow(l10n("Project"), ICON.folder, false, () => {
+        const projects = railRepos();
+        const currentIndex = projects.findIndex(other => sameCwd(other.cwd, repo.cwd));
+        if (currentIndex > 0) projects.unshift(...projects.splice(currentIndex, 1));
+        const items = projects.map(other => ({ repo: other, label: other.label || cwdLeaf(other.cwd), icon: repoMarkHTML(other), disabled: !other.available }));
+        show(l10n("Choose project"), renderProjectChoices(items, repo.cwd, item => {
+          closeProjectSheet();
+          if (valid() && !sameCwd(item.repo.cwd, repo.cwd)) startRailSessionInProject(item.repo, false, true);
+        }));
+      }, repo.label || cwdLeaf(repo.cwd)));
+      if (where) group.appendChild(projectChoiceRow(l10n("Where"), ICON.gitBranch, false, () => {
+        const choices = document.createElement("div");
+        choices.className = "picker-group";
+        for (const [id, label, icon] of [["project", l10n("Project folder"), ICON.folder], ["worktree", l10n("New worktree"), ICON.gitBranch]]) {
+          choices.appendChild(projectChoiceRow(label, icon, where.where === id, () => {
+            if (valid()) chooseWorktreeWhere(id, where); else closeProjectSheet();
+          }));
+        }
+        show(l10n("Where"), choices);
+      }, where.where === "worktree" ? l10n("New worktree") : l10n("Project folder")));
+      show(l10n("Project"), group, true);
+    }
+    sheet.appendChild(surface);
+    sheet.addEventListener("cancel", event => { event.preventDefault(); closeProjectSheet(); });
+    sheet.addEventListener("click", event => { event.stopPropagation(); if (event.target === sheet) closeProjectSheet(); });
+    document.body.appendChild(sheet);
+    projectSheet = sheet;
+    rootPage();
+    sheet.showModal();
+    anchor.setAttribute("aria-expanded", "true");
+    reportLayerDepth();
+  }
+
   function openNewSessionPicker(anchor) {
     const repos = railRepos();
     if (repos.length === 1 && repos[0].available) {
@@ -10169,7 +10607,14 @@
       if (items.length) items.push(null);
       items.push({ heading: l10n("Or add a project") }, ...add);
     }
-    if (items.length) openRailMenu(anchor, items, "new-session");
+    if (items.length && touchRailLayout()) {
+      closeRailMenu();
+      openTouchPage(l10n("Project"), anchor, renderProjectChoices(items, preferred?.cwd || "", item => replaceLayer(() => {
+        closeTouchPage();
+        item.onSelect();
+      })));
+      touchPage?.page.querySelector(".project-choice-row:not(:disabled)")?.focus({ preventScroll: true });
+    } else if (items.length) openRailMenu(anchor, items, "new-session");
   }
 
   /**
@@ -10594,6 +11039,7 @@
     const edit = state.sessionNameEditing;
     if (!edit) return;
     state.sessionNameEditing = null;
+    edit.controls?.remove();
     const next = (edit.input.value || "").trim();
     // Emptying the field is how you give a conversation its grok-generated title
     // back — the host drops the custom name on an empty rename. Escape is the
@@ -10626,7 +11072,10 @@
       if (e.key === "Enter") { e.preventDefault(); finishSessionNameEdit(true); }
       else if (e.key === "Escape") { e.preventDefault(); finishSessionNameEdit(false); }
     };
-    inputEl.onblur = () => finishSessionNameEdit(true);
+    inputEl.onblur = event => {
+      if (state.sessionNameEditing?.controls?.contains(event.relatedTarget)) return;
+      finishSessionNameEdit(true);
+    };
     labelEl.replaceWith(inputEl);
     // Hidden, not REMOVED. The pencil is a fixed 28px .icon-btn and the tallest
     // thing in the chip's first row, so `hidden` collapsed that row to the
@@ -10644,6 +11093,28 @@
       label: labelEl,
       editBtn,
     };
+    if (surface === "remote" && touchRailLayout()) {
+      const controls = document.createElement("span");
+      controls.className = "session-rename-controls";
+      for (const [label, icon, commit] of [[l10n("Cancel"), ICON.x, false], [l10n("Save changes"), ICON.check, true]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `icon-btn session-rename-${commit ? "save" : "cancel"}`;
+        button.setAttribute("aria-label", label);
+        button.innerHTML = icon;
+        button.onpointerdown = event => event.preventDefault();
+        button.onclick = event => { event.stopPropagation(); finishSessionNameEdit(commit); };
+        controls.appendChild(button);
+      }
+      state.sessionNameEditing.controls = controls;
+      controls.onkeydown = event => {
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finishSessionNameEdit(false); }
+      };
+      controls.onfocusout = event => {
+        if (event.relatedTarget !== inputEl && !controls.contains(event.relatedTarget)) finishSessionNameEdit(true);
+      };
+      inputEl.after(controls);
+    }
     // The label is a row of its own now, so editing no longer hides it — this
     // keeps it correct if the conversation changed under the edit.
     renderSessionNameRepo();
@@ -10734,25 +11205,33 @@
     // on screen rather than the one at the last repaint.
     menuSlot.appendChild(railMenuButton(
       l10n("Session actions"),
-      () => [
-        ...(continueChatDestinations().length ? [{
-          label: l10n("Continue in a new chat"),
-          icon: ICON.gitFork,
-          onSelect: () => beginContinueInNewChat(state.activeSessionId),
-        }] : []),
-        {
-          label: l10n("Export conversation as Markdown"),
-          icon: ICON.download,
-          onSelect: () => exportCurrentSession(),
-        },
-        {
-          label: l10n("Find in conversation"),
-          icon: ICON.search,
-          onSelect: () => openFind(),
-        },
-      ],
+      () => {
+        const sessionId = state.activeSessionId;
+        const sameSession = () => state.activeSessionId === sessionId && railIdlessActionsAllowed();
+        return [
+          ...(continueChatDestinations().length ? [{
+            label: l10n("Continue in a new chat"),
+            icon: ICON.gitFork,
+            allowed: sameSession,
+            onSelect: () => beginContinueInNewChat(sessionId),
+          }] : []),
+          {
+            label: l10n("Export conversation as Markdown"),
+            icon: ICON.download,
+            allowed: sameSession,
+            onSelect: () => exportCurrentSession(),
+          },
+          {
+            label: l10n("Find in conversation"),
+            icon: ICON.search,
+            allowed: sameSession,
+            onSelect: () => openFind(),
+          },
+        ];
+      },
       "vscode-session-head",
     ));
+    if (railMenuEl?.dataset.anchorId === "vscode-session-head") reanchorOpenRailMenu("vscode-session-head");
   }
 
   /**
@@ -10805,15 +11284,17 @@
       "Session actions",
       () => {
         const compact = compactSessionHead();
+        const touch = touchRailLayout();
+        const sameSession = () => record ? state.activeSessionId === record.id && railIdlessActionsAllowed() : !state.activeSessionId;
         const items = record
-          ? railSessionMenuItems(record, repo, true, { inlineRename: true, followsFocus: true, compactHeader: compact })
+          ? railSessionMenuItems(record, repo, true, { inlineRename: true, followsFocus: true, compactHeader: compact && !touch })
           : [];
         if (!compact) return items;
         const edit = $("session-head-edit");
         return [
-          { label: l10n("New session"), icon: ICON.squarePen, onSelect: () => beginNewSession() },
-          { label: l10n("History"), icon: ICON.clock, onSelect: openHistoryPopover },
-          { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, onSelect: () => edit.click() },
+          { label: l10n("New session"), icon: ICON.squarePen, allowed: sameSession, onSelect: () => beginNewSession() },
+          { label: l10n("History"), icon: ICON.clock, navigate: true, allowed: sameSession, onSelect: openHistoryPopover },
+          { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, allowed: sameSession, onSelect: () => $("session-head-edit")?.click() },
           ...(items.length ? [null, ...items] : []),
         ];
       },
@@ -10821,6 +11302,7 @@
     );
     menuButton.classList.toggle("session-head-empty-actions", !record);
     menuSlot.appendChild(menuButton);
+    if (touchMenuBackdrop && railMenuEl?.dataset.anchorId === "session-head") reanchorOpenRailMenu("session-head");
   }
 
   function renderSessionName() {
@@ -11132,7 +11614,8 @@
     // after the menu closes (onSelect runs after closeRailMenu).
     // Named so right-click can build the same menu. Evaluated lazily, so the
     // `projectMenuBtn` reference below is bound by the time it runs.
-    const projectMenuItems = () => [
+    const projectMenuItems = () => {
+      const archive = [
       // First, because it is the everyday one: putting a project away is
       // housekeeping, and it has to be reachable without passing the delete.
       // The verb follows the section this row is drawn in rather than the stored
@@ -11151,13 +11634,17 @@
           cwd: repo.cwd,
           archived: !inArchive,
         }) || vscode.postMessage({ type: "setRepoArchived", cwd: repo.cwd, archived: !inArchive }),
-      }, null] : []),
+      }] : []),
+      ];
+      const appearance = [
       // Folder colour — host-persisted, capability-gated the same way as archive
       // (`color` present on catalog rows). Opens a swatch picker rather than a
       // nested menu so six hues + none stay one glance away.
       ...(railColorSupported() ? [{
         label: l10n("Set color"),
         icon: ICON.palette,
+        valueHTML: escapeHtml(REPO_COLOR_SWATCHES.find(sw => sw.id === repoColorOf(repo))?.label || l10n("None")),
+        navigate: true,
         title: l10n("Tint this project's icon so it is easy to find"),
         onSelect: () => openRepoColorPicker(projectMenuBtn, repo),
       }] : []),
@@ -11166,14 +11653,17 @@
       ...(railIconSupported() ? [{
         label: l10n("Set icon"),
         icon: ICON.shapes,
+        valueHTML: escapeHtml(globalThis.GrokWebviewHelpers.projectIconLabel(repoIconOf(repo))),
+        navigate: true,
         title: l10n("Give this project its own icon instead of a folder"),
         onSelect: () => openRepoIconPicker(projectMenuBtn, repo),
       }] : []),
-      ...(railColorSupported() || railIconSupported() ? [null] : []),
+      ];
+      const hide = [
       // Hide closes a local folder; archiving only changes its rail group.
       ...(canRemoveProjectFolder() ? [{
         label: l10n("Hide project"),
-        icon: ICON.archive,
+        icon: ICON.eyeOff,
         title:
           l10n("Take this project out of the list. Nothing is deleted — the folder stays on disk, and + adds it back."),
         // Confirmed, like every other rail act that reaches other surfaces. The
@@ -11190,8 +11680,9 @@
             if (ok) vscode.postMessage({ type: "removeProjectFolder", cwd: repo.cwd });
           });
         },
-      }, null] : []),
-      {
+      }] : []),
+      ];
+      const clear = {
         label: l10n("Clear all history"),
         icon: ICON.trash,
         danger: true,
@@ -11214,8 +11705,10 @@
             if (ok) vscode.postMessage({ type: "clearAllSessions", cwd: repo.cwd });
           });
         },
-      },
-    ];
+      };
+      const groups = touchRailLayout() ? [appearance, [...archive, ...hide], [clear]] : [archive, appearance, hide, [clear]];
+      return groups.filter(group => group.length).flatMap((group, index) => index ? [null, ...group] : group);
+    };
     const projectMenuKey = "repo:" + cwdKey(repo.cwd);
     const projectMenuBtn = railMenuButton(l10n("Project actions"), projectMenuItems, projectMenuKey);
     actions.appendChild(projectMenuBtn);
@@ -11529,6 +12022,7 @@
     // fork continues from the live transcript, so offering it on some other row
     // in the history list would promise something it cannot do.
     if (active) {
+      const sameSession = () => state.activeSessionId === s.id && railIdlessActionsAllowed();
       // Fork / apply / remove now name a sessionId, and the host refuses a
       // mismatch, but while a conversation is still opening the painted row and
       // the host can still disagree. Disabled rather than removed: they belong
@@ -11542,22 +12036,32 @@
         label: l10n("Continue in a new chat"),
         icon: ICON.gitFork,
         ...waiting,
+        allowed: sameSession,
         onSelect: () => beginContinueInNewChat(s.id),
       });
-      if (!IS_REMOTE) items.push({
-        label: l10n("Continue on phone…"), icon: ICON.smartphone,
-        onSelect: () => opts?.followsFocus
-          ? openRemoteHandoff("rail") : openRemoteHandoff("rail", s.id, repo.cwd),
-      });
+      if (!IS_REMOTE) {
+        // The header can show the pending resume before the host binds it.
+        // Handoff already waits for that binding, so compare the displayed
+        // target and let its existing pending-code UI handle the wait.
+        const displayedId = railDisplayTarget()?.id;
+        items.push({
+          label: l10n("Continue on phone…"), icon: ICON.smartphone,
+          allowed: opts?.followsFocus ? () => railDisplayTarget()?.id === displayedId : undefined,
+          onSelect: () => opts?.followsFocus
+            ? openRemoteHandoff("rail") : openRemoteHandoff("rail", s.id, repo.cwd),
+        });
+      }
       // The live transcript this client is showing — same scope as Continue.
       items.push({
         label: l10n("Export as Markdown"),
         icon: ICON.download,
+        allowed: sameSession,
         onSelect: () => exportCurrentSession(),
       });
       items.push({
         label: l10n("Find in conversation"),
         icon: ICON.search,
+        allowed: sameSession,
         onSelect: () => openFind(),
       });
       // Worktree upkeep rides along for the same reason, and only while you are
@@ -11574,6 +12078,7 @@
           label: l10n("Apply worktree"),
           icon: ICON.gitBranch,
           ...waiting,
+          allowed: sameSession,
           onSelect: () => uiConfirm({
             title: l10n("Apply worktree?"),
             body: l10n("Merges this worktree's edits back into the main checkout."),
@@ -11585,6 +12090,7 @@
           icon: ICON.gitBranch,
           danger: true,
           ...waiting,
+          allowed: sameSession,
           onSelect: () => uiConfirm({
             title: l10n("Remove worktree?"),
             body: l10n("This deletes the isolated checkout. Unapplied edits are lost."),
@@ -30879,7 +31385,7 @@ ${fullText}`
     // The SAME anchor the opener used. Where the rail exists, `historyBtn` sits
     // in a display:none top bar and measures as a zero rect, so a rotate or a
     // window drag would re-place the popover against nothing.
-    if (!historyPopover.hidden) positionDropdownPopover(historyPopover, railHistoryAnchor() || historyBtn);
+    if (!historyPopover.hidden && !historyPopover.classList.contains("history-touch-content")) positionDropdownPopover(historyPopover, railHistoryAnchor() || historyBtn);
     if (!repoPopover.hidden) positionRepoPopover();
   });
 
