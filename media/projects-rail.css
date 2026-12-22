@@ -381,7 +381,6 @@ html, body {
 .rail-session-in-project .rail-recent-title { flex: 1 1 auto; }
 .rail-session-in-project .rail-recent-meta { flex: none; }
 .session-row-time { flex: none; white-space: nowrap; }
-.session-pin-mark { display: none; }
 .session-identity > .provider-glyph {
   width: var(--rail-agent-size);
   height: var(--rail-agent-size);
@@ -1402,12 +1401,6 @@ a.add-project-github-open {
     --rail-mark-size: 20px;
     --rail-repo-font-size: 16px;
   }
-  .session-pin-mark {
-    display: inline-flex;
-    flex: none;
-    color: var(--vscode-descriptionForeground);
-  }
-  .session-pin-mark svg { width: 12px; height: 12px; }
   .rail-view-tabs {
     gap: 3px;
     padding: 3px;

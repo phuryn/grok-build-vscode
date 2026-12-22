@@ -1933,8 +1933,7 @@
       if (color) mark.dataset.repoColor = color;
     }
     railHelpers().appendSessionIdentity(row, { mark, label, branch,
-      project: showProject ? repoLabelFor(cwd) : undefined, time: s.updatedAt, agent,
-      pinIcon: showProject && isPinned ? ICON.pinFilled : undefined });
+      project: showProject ? repoLabelFor(cwd) : undefined, time: s.updatedAt, agent });
     // The click is waiting for a load another view started (sessionOpening).
     if (active && pendingResume && pendingResume.queued && pendingResume.id === s.id) {
       row.classList.add("opening");

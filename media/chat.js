@@ -11934,8 +11934,7 @@
     const cwd = showProject ? recentProjectCwd(s) || repo.cwd : repo.cwd;
     const project = showProject ? railRepoLabelFor(cwd) : undefined;
     const mark = showProject ? railSessionProjectMark(cwd) : undefined;
-    appendSessionIdentity(row, { mark, label, branch, project, time: s.updatedAt, agent,
-      pinIcon: showProject && isPinned ? ICON.pinFilled : undefined });
+    appendSessionIdentity(row, { mark, label, branch, project, time: s.updatedAt, agent });
     // The click is waiting for a load another view started (sessionOpening).
     const opening = state.railTransition;
     if (mainActive && opening && opening.kind === "resume" && opening.queued && opening.sessionId === s.id) {

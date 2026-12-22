@@ -699,7 +699,6 @@ body.rail-resizing * {
 .rail-session-in-project .rail-recent-title { flex: 1 1 auto; }
 .rail-session-in-project .rail-recent-meta { flex: none; }
 .session-row-time { flex: none; white-space: nowrap; }
-.session-pin-mark { display: none; }
 .session-identity > .provider-glyph {
   width: var(--rail-agent-size);
   height: var(--rail-agent-size);
@@ -1234,13 +1233,14 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 
 .combined-project #new-project-btn, .combined-project #where-btn { display: none; }
 #new-chat-top-row #project-entry {
-  min-height: 44px; max-width: 100%; gap: 8px; padding-inline: 12px;
-  font-size: 16px; font-weight: 400; background: var(--picker-row-background); border-radius: 8px;
+  min-height: 44px; max-width: 100%; gap: 8px; padding: 0 12px 0 0;
+  font-size: 16px; font-weight: 400; background: transparent; border-color: transparent; border-radius: 22px;
 }
 #project-entry .project-entry-copy { min-width: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap; }
 #project-entry .model-chip-name, #project-entry .project-entry-location { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #project-entry .project-entry-location { flex: 0 1 auto; max-width: 60%; white-space: pre; }
-#project-entry .new-project-mark { display: inline-flex; }
+/* The mark centers over the + below it, so the label starts where the message does. */
+#project-entry .new-project-mark { display: inline-flex; flex: 0 0 44px; justify-content: center; }
 #new-chat-top-row #project-entry.project-entry-static { opacity: 1; cursor: default; background: transparent; border-color: transparent; }
 .project-sheet-surface {
   background: var(--vscode-editorWidget-background); border-radius: 24px 24px 0 0; display: flex; flex-direction: column;
@@ -8228,12 +8228,6 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
     --rail-mark-size: 20px;
     --rail-repo-font-size: 16px;
   }
-  .session-pin-mark {
-    display: inline-flex;
-    flex: none;
-    color: var(--vscode-descriptionForeground);
-  }
-  .session-pin-mark svg { width: 12px; height: 12px; }
   .rail-view-tabs {
     gap: 3px;
     padding: 3px;

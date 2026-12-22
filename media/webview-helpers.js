@@ -611,7 +611,7 @@
 
   // Recent, Pinned, History and the project tree share the same identity.
   // An omitted project means the containing project heading already names it.
-  function appendSessionIdentity(row, { mark, label, branch, project, time, agent, pinIcon, history = false }) {
+  function appendSessionIdentity(row, { mark, label, branch, project, time, agent, history = false }) {
     const inProject = project === undefined;
     row.classList.add("session-identity");
     if (!history) row.classList.add(inProject ? "rail-session-in-project" : "rail-session-recent");
@@ -645,13 +645,6 @@
       when.dateTime = date.toISOString();
       when.title = date.toLocaleString();
       subtitle.appendChild(when);
-    }
-    if (pinIcon) {
-      const pin = document.createElement("span");
-      pin.className = "session-pin-mark";
-      pin.setAttribute("aria-hidden", "true");
-      pin.innerHTML = pinIcon;
-      subtitle.appendChild(pin);
     }
     text.append(title, subtitle);
     row.append(agent, text);
