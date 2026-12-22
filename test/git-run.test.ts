@@ -255,7 +255,7 @@ describe("readGitFileDiff", () => {
   });
 
   it("reports a failure with no output as a failure", async () => {
-    const io = fakeIo({ diff: { code: 128, stderr: "fatal: bad revision" } });
+    const io = fakeIo({ "--literal-pathspecs": { code: 128, stderr: "fatal: bad revision" } });
     const result = await readGitFileDiff("/repo", "x.ts", { io });
     expect(result).toEqual({ ok: false, reason: "bad revision" });
   });
@@ -905,6 +905,30 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
     const read = (name: string) => fs.readFileSync(path.join(root, name), "utf8").replace(/\r\n/g, "\n");
     expect(read("r.txt")).toBe("original\n");
     expect(read("other.txt")).toBe("also changed\n");
+  });
+
+  it("restores and diffs only the named file when its name reads as a pattern", async () => {
+    // Next.js routes are full of these. Git matches a[1].txt against a1.txt too,
+    // so a plain checkout threw away the neighbour's edits with it.
+    const root = await makeRepo("revert-literal");
+    for (const name of ["a[1].txt", "a1.txt"]) fs.writeFileSync(path.join(root, name), "original\n");
+    await git(root, "add", "-A");
+    await git(root, "commit", "-m", "two files");
+    for (const name of ["a[1].txt", "a1.txt"]) fs.writeFileSync(path.join(root, name), `changed ${name}\n`);
+
+    const diff = await readGitFileDiff(root, "a[1].txt");
+    if (!diff.ok) throw new Error("expected a diff");
+    expect(diff.patch).toContain("changed a[1].txt");
+    expect(diff.patch).not.toContain("changed a1.txt");
+
+    const before = await readGitStatus(root);
+    if (!before.ok) throw new Error("expected a snapshot");
+    const plan = planGitOp({ op: "revertFile", path: "a[1].txt" }, before.snapshot);
+    if (!plan.ok) throw new Error(`expected a plan: ${plan.reason}`);
+    expect(await runGitPlan(root, plan)).toMatchObject({ ok: true });
+    const read = (name: string) => fs.readFileSync(path.join(root, name), "utf8").replace(/\r\n/g, "\n");
+    expect(read("a[1].txt")).toBe("original\n");
+    expect(read("a1.txt")).toBe("changed a1.txt\n");
   });
 
   it("creates and switches to a new branch, carrying the working tree", async () => {

@@ -31,7 +31,6 @@ import {
   GIT_TURN_BASELINE_ARGS,
   GIT_HEAD_ARGS,
   buildGitStatusSnapshot,
-  gitDiffArgs,
   gitDiffUntrackedArgs,
   gitTurnDiffArgs,
   gitUnpushedArgs,
@@ -315,7 +314,7 @@ export async function readGitFileDiff(
     args = ["diff", opts.baselineBlob, blob];
   } else {
     args = opts?.untracked ? gitDiffUntrackedArgs(path)
-      : opts?.baseline ? gitTurnDiffArgs(path, opts.baseline) : gitDiffArgs(path);
+      : gitTurnDiffArgs(path, opts?.baseline || "HEAD");
   }
   const result = await runGit(root, args, { ...opts, maxBytes: GIT_DIFF_MAX_BYTES + 1024 });
   const hasPatch = result.stdout.length > 0;

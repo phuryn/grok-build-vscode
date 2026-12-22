@@ -558,7 +558,7 @@ describe("planGitOp — revertFile", () => {
     // HEAD, not the index. Without the tree-ish, `git checkout -- <path>`
     // restores the STAGED copy: on a file the agent had staged it exits 0,
     // leaves the working tree as it was, and the view reports success.
-    expect(plan.steps[0].args).toEqual(["checkout", "HEAD", "--", "src/a.ts"]);
+    expect(plan.steps[0].args).toEqual(["--literal-pathspecs", "checkout", "HEAD", "--", "src/a.ts"]);
     expect(plan.title).toBe("Discard changes to src/a.ts");
   });
 

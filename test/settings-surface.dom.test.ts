@@ -641,14 +641,14 @@ describe("dialogs above renderer layers", () => {
     expect(h.layers.depth).toBe(h.depth);
   });
 
-  // The layers under a question keep their count, so the page's history does not
-  // move, and Back answers Cancel. When the count dropped to 0, Back at
-  // "Discard changes?" left the page with the edit unsaved.
+  // A question is a layer: Back answers Cancel, and the next Back closes what is
+  // under it. When the count dropped to 0, Back at "Discard changes?" left the
+  // page with the edit unsaved.
   it.each(["Escape", "Cancel", "backdrop", "confirm", "Back"])("restores both layers after a confirm exits through %s", async (exit) => {
     const h = bootLayers("both");
     const result = choice(h);
     expect(h.layers.questionOpen).toBe(true);
-    expect(h.layers.depth).toBe(h.depth);
+    expect(h.layers.depth).toBe(h.depth + 1);
     expect(keydown(h.window, { key: "Tab" }).defaultPrevented).toBe(false);
     if (exit === "Escape") keydown(h.window, { key: "Escape" });
     else if (exit === "Back") expect(h.layers.dismissTop()).toBe(true);
@@ -657,7 +657,7 @@ describe("dialogs above renderer layers", () => {
     expect(await result).toBe(exit === "confirm" ? "confirm" : "cancel");
     expect(h.doc.querySelector(".confirm-overlay")).toBeNull();
     expect(h.layers.questionOpen).toBe(false);
-    restored(h, []);
+    restored(h, [h.depth + 1, h.depth]);
   });
 
   it.each(["Escape", "Cancel", "scrim", "done"])("restores the layer after Add project exits through %s", (exit) => {
@@ -787,7 +787,7 @@ describe("dialogs above renderer layers", () => {
     click(h.window, h.doc.querySelector(".confirm-primary")!);
     expect(await first).toBe("confirm");
     expect(await second).toBe("confirm");
-    restored(h, []);
+    restored(h, [h.depth + 1, h.depth + 2, h.depth + 1, h.depth]);
   });
 });
 

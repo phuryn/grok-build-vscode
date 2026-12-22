@@ -612,6 +612,11 @@ describe("session rows (regression: only the label was clickable)", () => {
       selectedCwd: "/work/other",
       activeCwd: "/work/other",
     });
+    // Until the new project's list arrives, the rows are still the old one's.
+    const footer = doc.querySelector(".history-footer") as HTMLElement;
+    expect(footer.hidden).toBe(true);
+    dispatch(window, { type: "sessions", entries, activeId: null });
+    expect(footer.hidden).toBe(false);
     click(window, doc.querySelector(".history-clear-all") as HTMLElement);
     expect(doc.querySelector(".confirm-body")?.textContent).toContain("/work/other");
     click(window, doc.querySelector(".confirm-overlay .confirm-danger") as HTMLElement);

@@ -1394,7 +1394,7 @@ first added chat's conversation through the existing `resumeSession` action
 and releases the added socket after the host confirms the move. Below 900 px
 only the primary chat is visible and the hidden panes withdraw presence.
 Browser split panes retain the full session header. The compact touch header
-puts New session, History and Rename under the anchored session menu. History and project color and icon choices open full pages. The shared renderer reports each of these layers and the composer Project sheet through `afkpilotLayers` so the browser Back entry follows the visible layer count.
+puts New session, History and Rename under the anchored session menu. History and project color and icon choices open full pages. The shared renderer reports each of these layers and the composer Project sheet through `afkpilotLayers` so the browser Back entry follows the visible layer count. A question counts as a layer too, and Back answers it with Cancel.
 
 Fresh full-device tabs can open the host's latest chat from its suggestion. With no available suggestion, a fresh tab chooses the current authorized workspace or another open folder. Reconnecting tabs revalidate restored selections and sessions before
 starting a provider; a closed selection is replaced with an open folder, or left

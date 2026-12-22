@@ -657,7 +657,9 @@ function planRevertFile(request: GitOpRequest, snapshot: GitStatusSnapshot): Git
   // which is neither what the button says nor what the diff above it shows
   // (that diff is `git diff HEAD -- <path>`). On a file the agent had staged
   // the two differ, and the difference is the person's work.
-  const step: GitStep = { args: ["checkout", "HEAD", "--", path], required: true };
+  //
+  // Literal: git reads a[1].ts as a pattern too, and would restore a1.ts with it.
+  const step: GitStep = { args: ["--literal-pathspecs", "checkout", "HEAD", "--", path], required: true };
   return {
     ok: true,
     op: "revertFile",

@@ -3336,8 +3336,7 @@
   // a registry of dialogs or their closers.
   let modalAboveCount = 0;
   // The open questions' Cancel answers, topmost last. Browser Back gives that
-  // answer. A question is not a layer: the layers under it keep their count, so
-  // opening one never touches the page's history, and Back cannot leave with
+  // answer, so a question counts as a layer: Back must not leave the page with
   // the unsaved edit it asks about.
   const questionCancels = [];
   function markModalAbove(dialog, name) {
@@ -4183,7 +4182,7 @@
       // both and the person loses a panel they never dismissed.
       return Number(pickerSheet.open) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
         + Number(!!document.getElementById("settings-overlay"))
-        + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing);
+        + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing) + questionCancels.length;
     },
     dismissTop() {
       if (questionCancels.length) { questionCancels.at(-1)(); return true; }
@@ -7245,7 +7244,8 @@
     // non-active by construction).
     const loadedClearable = state.sessions.some((s) => s.id !== state.activeSessionId);
     const moreUnloaded = state.sessionTotal > state.sessions.length;
-    historyFooterEl.hidden = !(loadedClearable || moreUnloaded);
+    // Right after a project switch the rows still belong to the project before.
+    historyFooterEl.hidden = state.railSessionsStale || !(loadedClearable || moreUnloaded);
   }
 
   function renderSessionRows(autoPage = true) {
@@ -11283,7 +11283,8 @@
       ? {
           id: state.activeSessionId,
           cwd: state.activeRepoCwd || state.selectedRepoCwd || "",
-          displayName: activeSessionName() || "",
+          displayName: activeSessionName()?.name || "",
+          provider: state.activeProvider,
         }
       : null);
     const cwd = record?.cwd || state.selectedRepoCwd || state.activeRepoCwd;
@@ -11313,7 +11314,7 @@
         if (!compact) return items;
         const edit = $("session-head-edit");
         return [
-          { label: l10n("New session"), icon: ICON.squarePen, onSelect: () => beginNewSession() },
+          { label: l10n("New session"), icon: ICON.squarePen, allowed: () => state.railTransition?.kind !== "new", onSelect: () => beginNewSession() },
           { label: l10n("History"), icon: ICON.clock, navigate: true, onSelect: openHistoryPopover },
           { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, allowed: () => !state.railTransition && state.activeSessionId === record?.id, onSelect: () => $("session-head-edit")?.click() },
           ...(items.length ? [null, ...items] : []),
@@ -12020,6 +12021,9 @@
   function railSessionMenuItems(s, repo, active, opts) {
     const cwd = s.cwd || repo.cwd;
     const isPinned = sessionIsPinned(s);
+    // The header's menu must not act on the conversation being left while its
+    // name already reads as the one being opened.
+    const confirmedHere = opts?.followsFocus ? () => !state.railTransition && state.activeSessionId === s.id : undefined;
     const items = opts?.inlineRename ? [] : [
       {
         label: l10n("Rename"),
@@ -12140,6 +12144,7 @@
       items.push({
         label: isPinned ? l10n("Unpin conversation") : l10n("Pin conversation"),
         icon: ICON.pin,
+        allowed: confirmedHere,
         onSelect: () => togglePinnedRow(s, cwd),
       });
     }
@@ -12158,9 +12163,7 @@
       title: activeUndeletable
         ? l10n("Update {0} on your computer to delete the conversation you have open", "AFK Pilot")
         : l10n("Delete"),
-      // The header's menu must not delete the conversation being left while its
-      // name already reads as the one being opened.
-      allowed: opts?.followsFocus ? () => !state.railTransition && state.activeSessionId === s.id : undefined,
+      allowed: confirmedHere,
       onSelect: () => {
         uiConfirm({
           title: s.displayName ? l10n("Delete \"{0}\"?", s.displayName) : l10n("Delete this session?"),
@@ -12302,6 +12305,7 @@
     state.railSelectedRows = uniqueSessionRows(entries);
     state.railSelectedRowsKnown = true;
     state.railSessionsStale = false;
+    updateHistoryFooter();
     renderRail();
     renderSessionHead();
   }
@@ -29579,6 +29583,7 @@ ${fullText}`
           }
           // The list for the new repo has not arrived yet — see railRowsFor.
           state.railSessionsStale = true;
+          updateHistoryFooter();
         }
         // The switch we asked for has landed. Release the lock here rather than
         // waiting for a session to start: a selection that opens no conversation

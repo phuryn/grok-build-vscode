@@ -3337,13 +3337,16 @@
      * easy place to press a button by accident.
      */
     async function confirmedPush(snapshot) {
+      const scopeId = currentScope?.id;
       if (snapshot.isDefaultBranch) {
         const answer = await confirmChoice({
           title: "Push to " + snapshot.branch + "?",
           body: "This is the default branch, so anyone working from it will see these commits.",
           actions: [{ id: "push", label: "Push" }],
         });
-        if (answer !== "push") return;
+        // The project or its branch can change while the question is open.
+        if (answer !== "push" || currentScope?.id !== scopeId
+            || currentState?.changes.snapshot?.branch !== snapshot.branch) return;
       }
       await runChangesOp({ op: "push" });
     }

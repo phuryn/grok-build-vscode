@@ -757,6 +757,24 @@ describe("the panel", () => {
     expect(h.runs).toEqual([]);
   });
 
+  it("pushes nothing when the project changes while the question is open", async () => {
+    let answer!: (value: string) => void;
+    const h = harness({
+      snapshot: snap({ ahead: 1 }),
+      confirm: () => new Promise(resolve => { answer = resolve; }),
+    });
+    await h.open();
+    h.q(".gfp-changes-primary")!.click();
+    await settle();
+    h.switchProject("/work/other");
+    await settle();
+    await settle();
+    answer("push");
+    await settle();
+    await settle();
+    expect(h.runs).toEqual([]);
+  });
+
   it("offers no discard where checkout HEAD could not keep the promise", async () => {
     // The webview carries its own copy of the host's `canRevertFile`, because
     // a webview cannot import `src/git-status.ts`. This is the test that pins

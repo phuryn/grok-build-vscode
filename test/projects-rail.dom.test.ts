@@ -216,7 +216,7 @@ describe("projects rail", () => {
       h.open();
       const card = h.doc.querySelector(".rail-menu-card")!;
       for (const label of ["New session", "History"]) expect(disabledItem(card, label)).toBe(false);
-      for (const label of ["Rename", "Delete"]) expect(disabledItem(card, label)).toBe(true);
+      for (const label of ["Rename", "Pin conversation", "Delete"]) expect(disabledItem(card, label)).toBe(true);
       dispatch(h.window, { type: "error", text: "Not found", resumeFailed: { id: "s2" } });
       dispatch(h.window, { ...sessionsFrame([row("s1", repos[0].cwd, "Alpha one")]), activeId: "s1" });
       h.api.dismissTop();
