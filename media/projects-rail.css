@@ -526,35 +526,6 @@ html, body {
   flex: none;
   gap: 4px;
 }
-/* The quick Pin takes no room at rest, or every title would end early beside
-   an empty gap. It covers the end of the title while the row is hovered. */
-.rail-session-actions .rail-pin-btn {
-  position: absolute;
-  right: 100%;
-  top: 50%;
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity .1s ease;
-}
-.rail-session-actions .rail-pin-btn, .rail-session-actions .rail-pin-btn:hover {
-  background:
-    linear-gradient(var(--rail-pin-surface), var(--rail-pin-surface)),
-    var(--vscode-sideBar-background);
-}
-.rail-session { --rail-pin-surface: var(--rail-hover-bg, var(--vscode-list-hoverBackground)); }
-.rail-session.active { --rail-pin-surface: var(--vscode-list-activeSelectionBackground); }
-.rail-session.open { --rail-pin-surface: var(--rail-selection-bg, var(--vscode-list-activeSelectionBackground)); }
-
-.rail-session:hover .rail-pin-btn,
-.rail-session.rail-hover-hold .rail-pin-btn,
-.rail-session:focus-within .rail-pin-btn { opacity: 1; pointer-events: auto; }
-/* A one-line row has no room for both, so Pin takes the age's place. */
-@media (hover: hover) {
-  .rail-session-in-project:has(.rail-pin-btn):is(:hover, .rail-hover-hold, :focus-within) .session-row-time { opacity: 0; }
-}
-
-.rail-rebuilding .rail-pin-btn { transition: none; }
 
 
 
@@ -1442,7 +1413,7 @@ a.add-project-github-open {
     width: var(--rail-mark-size);
     height: var(--rail-mark-size);
   }
-  .rail-session-actions .rail-pin-btn, .rail-head .rail-add-project { display: none; }
+  .rail-head .rail-add-project { display: none; }
   .rail-session { border-radius: var(--rail-control-radius); }
   .rail-repo-head { box-sizing: border-box; min-height: var(--rail-repo-min-height); }
   .rail-repo-name { height: auto; min-height: var(--rail-control-size); }

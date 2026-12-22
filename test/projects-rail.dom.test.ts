@@ -1188,12 +1188,12 @@ describe("projects rail", () => {
       const a = row("a1", "/work/alpha", "alpha one", 9);
       dispatch(window, { ...pinnedFrame([]), pinRequests: true });
       dispatch(window, sessionsFrame([a]));
-      click(window, doc.querySelector('.rail-repo [data-session-id="a1"] .rail-pin-btn') as HTMLElement);
+      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin conversation")!);
       expect(doc.querySelector('.rail-pinned [data-session-id="a1"]')).not.toBeNull();
-      expect(doc.querySelector('.rail-repo [data-session-id="a1"] .rail-pin-btn')?.getAttribute("title")).toBe("Unpin conversation");
+      expect(menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Unpin conversation")).toBeTruthy();
       const pin = posted.find((m) => m.type === "toggleSessionPin")!;
       expect(pin.requestId).toEqual(expect.any(String));
-      click(window, doc.querySelector('.rail-pinned [data-session-id="a1"] .rail-pin-btn') as HTMLElement);
+      click(window, menuItem(openMenu(window, doc.querySelector('.rail-pinned [data-session-id="a1"]')!), "Unpin conversation")!);
       const unpin = posted.filter((m) => m.type === "toggleSessionPin")[1];
       expect(unpin.pinned).toBe(false);
       expect(doc.querySelector(".rail-pinned")).toBeNull();
@@ -1201,14 +1201,14 @@ describe("projects rail", () => {
       expect(doc.querySelector(".rail-pinned")).toBeNull();
       dispatch(window, { ...pinnedFrame([]), pinRequests: true, requestId: unpin.requestId });
       dispatch(window, sessionsFrame([{ ...a, pinnedAt: 10 }]));
-      expect(doc.querySelector('.rail-repo [data-session-id="a1"] .rail-pin-btn')?.getAttribute("title")).toBe("Pin conversation");
+      expect(menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin conversation")).toBeTruthy();
     });
 
     it("does not resurrect a deleted conversation from a pending pin", () => {
       const { doc, window } = boot("/work/alpha");
       dispatch(window, { ...pinnedFrame([]), pinRequests: true });
       dispatch(window, sessionsFrame([row("a1", "/work/alpha", "one", 9)]));
-      click(window, doc.querySelector('.rail-repo [data-session-id="a1"] .rail-pin-btn') as HTMLElement);
+      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin conversation")!);
       dispatch(window, { type: "sessionRemoved", id: "a1" });
       expect(doc.querySelector('[data-session-id="a1"]')).toBeNull();
     });
@@ -1217,7 +1217,7 @@ describe("projects rail", () => {
       const { doc, window, posted } = boot("/work/alpha");
       dispatch(window, { ...pinnedFrame([]), pinRequests: true });
       dispatch(window, sessionsFrame([row("a1", "/work/alpha", "one", 9), row("a2", "/work/alpha", "two", 8)]));
-      for (const id of ["a1", "a2"]) click(window, doc.querySelector(`.rail-repo [data-session-id="${id}"] .rail-pin-btn`) as HTMLElement);
+      for (const id of ["a1", "a2"]) click(window, menuItem(openMenu(window, doc.querySelector(`.rail-repo [data-session-id="${id}"]`)!), "Pin conversation")!);
       const requests = posted.filter((m) => m.type === "toggleSessionPin");
       dispatch(window, { ...pinnedFrame([]), pinRequests: true, requestId: requests[0].requestId });
       expect(doc.querySelector('.rail-pinned [data-session-id="a1"]')).toBeNull();
@@ -1324,33 +1324,15 @@ describe("projects rail", () => {
       ]);
     });
 
-    it("shows a filled pin on pinned rows and outline on others (hover control)", () => {
-      const { doc, window } = boot("/work/alpha");
-      dispatch(window, pinnedFrame([pinned("b1", "/work/beta", "beta thing", 20)]));
-      dispatch(window, sessionsFrame([row("a1", "/work/alpha", "alpha one", 9)]));
-      const pinnedBtn = doc.querySelector(".rail-pinned .rail-pin-btn") as HTMLElement;
-      expect(pinnedBtn).toBeTruthy();
-      expect(pinnedBtn.classList.contains("active")).toBe(true);
-      // Filled variant uses fill="currentColor" on the pin head path.
-      expect(pinnedBtn.innerHTML).toMatch(/fill="currentColor"/);
-      const projectRow = doc.querySelectorAll(".rail-repo")[repoNames(doc).indexOf("alpha")]
-        .querySelector(".rail-pin-btn") as HTMLElement;
-      expect(projectRow).toBeTruthy();
-      expect(projectRow.classList.contains("active")).toBe(false);
-      expect(projectRow.innerHTML).not.toMatch(/fill="currentColor"/);
-    });
-
-    it("pins from the session-row hover control in one click", () => {
+    it("offers Pin only in the row's menu, and pins from there without opening the row", () => {
       const { doc, window, posted } = boot("/work/alpha");
-      dispatch(window, pinnedFrame([]));
+      dispatch(window, pinnedFrame([pinned("b1", "/work/beta", "beta thing", 20)]));
       dispatch(window, sessionsFrame([row("a1", "/work/alpha/wt", "alpha one", 9)]));
-      const section = doc.querySelectorAll(".rail-repo")[repoNames(doc).indexOf("alpha")];
-      const pinBtn = section.querySelector(".rail-pin-btn") as HTMLElement;
-      click(window, pinBtn);
+      for (const actions of doc.querySelectorAll(".rail-session-actions")) expect(actions.querySelectorAll("button")).toHaveLength(1);
+      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin conversation")!);
       expect(posted.filter((p) => p.type === "toggleSessionPin")).toEqual([
         { type: "toggleSessionPin", id: "a1", cwd: "/work/alpha/wt", pinned: true },
       ]);
-      // Row click is not fired by the pin control.
       expect(posted.filter((p) => p.type === "resumeSession")).toEqual([]);
     });
 
@@ -2131,16 +2113,12 @@ describe("projects rail", () => {
       expect(posted.slice(before).some((p) => p.type === "newSession")).toBe(true);
     });
 
-    it.each(["chat.css", "projects-rail.css"])("keeps the row menu visible and reserves no title width for the hidden Pin (%s)", (file) => {
+    it.each(["chat.css", "projects-rail.css"])("keeps the row menu visible, with nothing hidden beside it (%s)", (file) => {
       const css = fs.readFileSync(new URL("../media/" + file, import.meta.url), "utf8").replace(/\r\n/g, "\n");
       const actions = css.match(/\.rail-repo-actions,\s*\n\s*\.rail-session-actions\s*\{[^}]+\}/)?.[0];
       expect(actions).toMatch(/flex:\s*none/);
       expect(actions).not.toMatch(/opacity|pointer-events/);
-      // A layout-space reservation for a hidden button would cut titles short.
-      const pin = css.match(/\n\.rail-session-actions \.rail-pin-btn \{[^}]+\}/)?.[0];
-      expect(pin).toMatch(/position:\s*absolute/);
-      expect(pin).toMatch(/opacity:\s*0/);
-      expect(css).toMatch(/\.rail-session:focus-within \.rail-pin-btn \{ opacity: 1; pointer-events: auto; \}/);
+      expect(css).not.toContain("rail-pin-btn");
     });
 
     it("leaves no divider first, last or doubled when a host offers nothing in a group", () => {

@@ -331,6 +331,22 @@ describe("history popover (regression: popover that never closed)", () => {
   });
 });
 
+describe("usage popup", () => {
+  it.each([[474, 1000, 200], [474, 420, 64], [280, 340, 6]])("opens at its ring at %i px in a %i px composer", (ring, width, left) => {
+    const { window, doc } = bootWebview();
+    const popup = $(doc, "context-popover");
+    const box = (x: number, w: number) => () => ({ left: x, right: x + w, top: 700, bottom: 728, width: w, height: 28, x, y: 700 });
+    (popup.parentElement as any).getBoundingClientRect = box(274, width);
+    ($(doc, "donut") as any).getBoundingClientRect = box(ring, 79);
+    dispatch(window, { type: "contextUsage", used: 9000, window: 100000 });
+    click(window, $(doc, "donut"));
+    expect((popup as any).hidden).toBe(false);
+    // 350 px is the widest it can grow, so it never has to move once open.
+    expect(popup.style.left).toBe(left + "px");
+    expect(popup.style.right).not.toBe("6px");
+  });
+});
+
 describe("session rows (regression: only the label was clickable)", () => {
   const entries = [
     { id: "s1", displayName: "Add subtract fn", numMessages: 4, updatedAt: Date.now() - 60000 },

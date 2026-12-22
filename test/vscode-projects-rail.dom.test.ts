@@ -737,16 +737,20 @@ describe("VS Code projects rail renderer", () => {
       const a = row("a1", "/work/alpha", "here", 10);
       loadSessions(api, [a]);
       api.onMessage({ type: "pinnedSessions", entries: [], dots: {}, pinRequests: true });
-      (doc.querySelector('.rail-repo [data-session-id="a1"] .rail-pin-btn') as HTMLElement).click();
+      const pinFromMenu = (selector: string, label: string) => {
+        (doc.querySelector(selector + " .rail-session-actions button") as HTMLElement).click();
+        return menuItem(doc.querySelector(".rail-menu")!, label) as HTMLElement;
+      };
+      pinFromMenu('.rail-repo [data-session-id="a1"]', "Pin conversation").click();
       expect(doc.querySelector('.rail-pinned [data-session-id="a1"]')).not.toBeNull();
       const pin = posted.find((m) => m.type === "toggleSessionPin")!;
-      (doc.querySelector('.rail-pinned .rail-pin-btn') as HTMLElement).click();
+      pinFromMenu(".rail-pinned .rail-session", "Unpin conversation").click();
       const unpin = posted.filter((m) => m.type === "toggleSessionPin")[1];
       api.onMessage({ type: "pinnedSessions", entries: [{ ...a, pinnedAt: 10 }], dots: {}, pinRequests: true, requestId: pin.requestId });
       expect(doc.querySelector('.rail-pinned')).toBeNull();
       api.onMessage({ type: "pinnedSessions", entries: [], dots: {}, pinRequests: true, requestId: unpin.requestId });
       loadSessions(api, [{ ...a, pinnedAt: 10 } as typeof a]);
-      expect(doc.querySelector('.rail-repo [data-session-id="a1"] .rail-pin-btn')?.getAttribute("title")).toBe("Pin conversation");
+      expect(pinFromMenu('.rail-repo [data-session-id="a1"]', "Pin conversation")).toBeTruthy();
     });
 
     it("shows no Pinned group until the pinnedSessions frame arrives", () => {

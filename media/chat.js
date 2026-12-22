@@ -3200,13 +3200,19 @@
     popover.style.left = unzoomClientPx(btnRect.left - composerRect.left, z) + "px";
     popover.style.right = "auto";
     if (popover === contextPopover) {
-      // Right anchoring remains valid when a locked harness adds wider copy.
       // Cap against the actual panel (also when the UI is zoomed), not the
       // browser viewport, which can contain the projects rail as well.
-      popover.style.setProperty("--context-panel-width", Math.max(0, unzoomClientPx(composerRect.width, z) - 12) + "px");
-      popover.style.left = "auto";
-      popover.style.right = "6px";
+      const room = Math.max(0, unzoomClientPx(composerRect.width, z) - 12);
+      popover.style.setProperty("--context-panel-width", room + "px");
+      // Open at the ring, moved left just enough for the widest copy the CSS
+      // cap allows: a locked harness can add wider lines after it opens.
+      const widest = Math.min(room, window.matchMedia?.("(hover: none), (pointer: coarse)")?.matches ? 420 : 350);
+      const ringLeft = unzoomClientPx(btnRect.left - composerRect.left, z);
+      popover.style.left = Math.max(6, Math.min(ringLeft, room + 6 - widest)) + "px";
       if (compactComposer && donutEl.parentElement === popover.parentElement) {
+        // The phone's ring is in the header, so the popup hangs from its right.
+        popover.style.left = "auto";
+        popover.style.right = "6px";
         popover.style.bottom = "auto";
         popover.style.top = (unzoomClientPx(btnRect.bottom - composerRect.top, z) + 4) + "px";
       }
@@ -9842,10 +9848,9 @@
    * `renderRail()` empties the rail and builds it again, and one boot does that
    * a dozen times or more as each project's rows arrive. The browser recomputes
    * :hover only AFTER the lifecycle that paints the new nodes, so the row under
-   * a cursor that never moved paints WITHOUT its hover fill and without its
-   * action buttons for one frame, every time — which is the blinking the owner
-   * saw while the rail loaded. .rail-rebuilding only silenced the fade; the
-   * frame at the wrong state was still painted.
+   * a cursor that never moved paints WITHOUT its hover fill for one
+   * frame, every time — which is the blinking the owner saw while the rail
+   * loaded.
    *
    * So find the row the pointer is over in the same task that builds it and mark
    * it, before anything is painted. The mark is dropped on the next real pointer
@@ -9936,12 +9941,6 @@
     // to <body>, so the wipe below does not destroy it; only its anchor button
     // dies. Remember which one it belonged to and re-anchor after the rebuild.
     const openMenuKey = railMenuEl ? railMenuEl.dataset.anchorId || "" : "";
-    // Same burst, same cause, second symptom: the hover action buttons start at
-    // opacity 0 and fade in over .1s, so recreating them under a stationary
-    // cursor replayed that fade on every rebuild — a blinking row. Suppress the
-    // transition for this repaint only; hovering normally still fades.
-    root.classList.add("rail-rebuilding");
-
     root.innerHTML = "";
     syncGearPlacement();
     const hasRecent = state.recentSessions !== null;
@@ -10155,14 +10154,6 @@
       else closeRailColorPicker();
     }
     railHoldHoverAfterRebuild();
-    // Let the browser paint this rebuild with transitions off, then restore them
-    // so an ordinary hover still fades. rAF (not a timer) so it lands after the
-    // paint rather than at an arbitrary later moment.
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => root.classList.remove("rail-rebuilding"));
-    } else {
-      root.classList.remove("rail-rebuilding");
-    }
   }
 
   /** Re-hang an open ⋯ on the button that replaced its anchor, or close it
@@ -11953,21 +11944,6 @@
     if (!isRailPendingRow(s)) {
       const actions = document.createElement("div");
       actions.className = "rail-session-actions";
-      // Hover pin control (one click). Hidden until :hover / :focus-within; forced
-      // visible on touch via @media (hover: none). Capability-gated like the menu.
-      if (state.pinnedSessionsKnown) {
-        const pinBtn = document.createElement("button");
-        pinBtn.type = "button";
-        pinBtn.className = "rail-action-btn rail-pin-btn" + (isPinned ? " active" : "");
-        pinBtn.innerHTML = isPinned ? ICON.pinFilled : ICON.pin;
-        pinBtn.title = isPinned ? l10n("Unpin conversation") : l10n("Pin conversation");
-        pinBtn.setAttribute("aria-label", pinBtn.title);
-        pinBtn.onclick = (e) => {
-          e.stopPropagation();
-          togglePinnedRow(s, s.cwd || repo.cwd);
-        };
-        actions.appendChild(pinBtn);
-      }
       const menuKey = "session:" + (s.id || cwdKey(s.cwd || repo.cwd));
       const menuItems = () => {
         const items = railSessionMenuItems(s, repo, mainActive);

@@ -911,10 +911,9 @@
    * `render()` empties #rail-scroll and builds it again, and one boot does that
    * a dozen times or more as each project's rows arrive. The browser recomputes
    * :hover only AFTER the lifecycle that paints the new nodes, so the row under
-   * a cursor that never moved paints WITHOUT its hover fill and without its
-   * action buttons for one frame, every time — which is the blinking the owner
-   * saw while the rail loaded. .rail-rebuilding only silenced the fade; the
-   * frame at the wrong state was still painted.
+   * a cursor that never moved paints WITHOUT its hover fill for one
+   * frame, every time — which is the blinking the owner saw while the rail
+   * loaded.
    *
    * So find the row the pointer is over in the same task that builds it and mark
    * it, before anything is painted. The mark is dropped on the next real pointer
@@ -961,7 +960,6 @@
     if (!root) return;
     // Not while the user is working in one -- see flushDeferredRender.
     if (railPopoverOpen()) { renderDeferred = true; return; }
-    root.classList.add("rail-rebuilding");
     root.innerHTML = "";
     const helpers = railHelpers();
     helpers?.paintRailTabs(root, state.view, (view) => {
@@ -1016,7 +1014,6 @@
     }
 
     holdHoverAfterRebuild();
-    requestAnimationFrame(() => root.classList.remove("rail-rebuilding"));
   }
 
   function renderProjectTree(root, q, shown) {
@@ -1947,20 +1944,6 @@
 
     const actions = document.createElement("div");
     actions.className = "rail-session-actions";
-
-    if (state.pinnedKnown) {
-      const pinBtn = document.createElement("button");
-      pinBtn.type = "button";
-      pinBtn.className = "rail-action-btn rail-pin-btn" + (isPinned ? " active" : "");
-      pinBtn.innerHTML = isPinned ? ICON.pinFilled : ICON.pin;
-      pinBtn.title = isPinned ? l10n("Unpin conversation") : l10n("Pin conversation");
-      pinBtn.setAttribute("aria-label", pinBtn.title);
-      pinBtn.onclick = (e) => {
-        e.stopPropagation();
-        togglePinnedRow(s, s.cwd || repo.cwd);
-      };
-      actions.appendChild(pinBtn);
-    }
 
     const menuBtn = document.createElement("button");
     menuBtn.type = "button";

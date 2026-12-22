@@ -872,40 +872,6 @@ body.rail-resizing * {
   flex: none;
   gap: 4px;
 }
-/* The quick Pin takes no room at rest, or every title would end early beside
-   an empty gap. It covers the end of the title while the row is hovered. */
-.rail-session-actions .rail-pin-btn {
-  position: absolute;
-  right: 100%;
-  top: 50%;
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity .1s ease;
-}
-.rail-session-actions .rail-pin-btn, .rail-session-actions .rail-pin-btn:hover {
-  background:
-    linear-gradient(var(--rail-pin-surface), var(--rail-pin-surface)),
-    var(--vscode-sideBar-background);
-}
-.rail-session { --rail-pin-surface: var(--rail-hover-bg, var(--vscode-list-hoverBackground)); }
-.rail-session.active { --rail-pin-surface: var(--vscode-list-activeSelectionBackground); }
-.rail-session.open { --rail-pin-surface: var(--rail-selection-bg, var(--vscode-list-activeSelectionBackground)); }
-.rail-session:hover .rail-pin-btn,
-.rail-session.rail-hover-hold .rail-pin-btn,
-.rail-session:focus-within .rail-pin-btn { opacity: 1; pointer-events: auto; }
-/* A one-line row has no room for both, so Pin takes the age's place. */
-@media (hover: hover) {
-  .rail-session-in-project:has(.rail-pin-btn):is(:hover, .rail-hover-hold, :focus-within) .session-row-time { opacity: 0; }
-}
-
-/* The rail rebuilds itself wholesale, and one session load fires several of
-   those. Each rebuild recreates these buttons at opacity 0 under a cursor that
-   never moved, so the .1s fade replayed every time and the row appeared to
-   blink. The class is set for the rebuild paint only and dropped on the next
-   frame, so a real hover still fades. */
-.rail-rebuilding .rail-pin-btn { transition: none; }
-
 /* Conversation overflow in the header, followed by Files where available. */
 #session-head-actions {
   display: flex;
@@ -3029,16 +2995,10 @@ body.thinking-hidden .msg.thinking { display: none; }
 .blink-dots span:nth-child(2) { animation-delay: 0.2s; }
 .blink-dots span:nth-child(3) { animation-delay: 0.4s; }
 
-/* PHONE ONLY: two controls step out of the row.
-   The per-session PIN goes because "Pin conversation" is already in that row's
-   ... menu (chat.js openRowMenu), so the affordance is not lost — only the
-   duplicate, in the place where horizontal room is scarcest.
-   The "+" beside PROJECTS goes because the full-width "Add project" now sits
-   under the list and is the better target by every measure.
-   Both are display:none rather than a JS branch: the markup stays identical on
-   every surface, so nothing can drift between them. */
+/* Touch: the "+" beside PROJECTS goes because the full-width "Add project" now
+   sits under the list and is the better target by every measure. display:none
+   rather than a JS branch: the markup stays identical on every surface. */
 @media (hover: none) and (pointer: coarse) {
-  .rail-session-actions .rail-pin-btn,
   .rail-head .rail-add-project { display: none; }
 }
 
@@ -5113,6 +5073,13 @@ textarea#input {
    trap as .icon-btn. A hidden toolbar button would still paint. */
 .toolbar-btn[hidden] { display: none; }
 .toolbar-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
+/* The card is lighter than the page in dark, where the toolbar's hover fill
+   almost disappears on it. Mixed from the ink it reads the same in both. */
+@media (hover: hover) and (pointer: fine) {
+  .composer-card :is(.toolbar-btn, .context-donut, .icon-btn:not(.send, .listening)):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+  }
+}
 #new-chat-top-row {
   display: flex;
   flex-wrap: wrap;
@@ -5416,6 +5383,8 @@ textarea#input {
 }
 /* Mode state is visible above the card when it changes the agent's powers. */
 .compact-composer-warnings { display: flex; flex-wrap: wrap; padding-inline: 2px; }
+/* The label fills on hover; keep that fill off the card below it. */
+@media (hover: hover) and (pointer: fine) { .compact-composer-warnings { margin-bottom: 4px; } }
 .compact-composer-warnings[hidden], body.session-superseded .compact-composer-warnings { display: none; }
 .compact-mode-warning { font-size: 13px; }
 .compact-mode-warning.yolo-active svg { color: var(--vscode-charts-yellow); }
@@ -6887,14 +6856,15 @@ body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
 .history-action-btn {
   background: transparent;
   border: none;
-  color: var(--vscode-foreground);
+  color: var(--vscode-descriptionForeground);
   cursor: pointer;
   padding: 2px 4px;
   border-radius: 3px;
   display: flex;
   align-items: center;
 }
-.history-action-btn:hover { background: var(--vscode-toolbar-hoverBackground, rgba(255,255,255,0.08)); }
+/* The toolbar's hover fill almost equals a selected row's, so mix it from the ink. */
+.history-action-btn:hover { color: var(--vscode-foreground); background: color-mix(in srgb, var(--vscode-foreground) 16%, transparent); }
 .history-action-danger:hover { color: var(--vscode-errorForeground); }
 .history-rename {
   width: 100%;
@@ -7146,7 +7116,7 @@ mjx-container[display="true"] {
 }
 .confirm-btn.confirm-primary:focus {
   outline: 2px solid var(--vscode-focusBorder);
-  outline: auto 1px -webkit-focus-ring-color;
+  outline-offset: 2px;
 }
 /* Use the surface colour as ink on the theme's error text colour. */
 .confirm-btn.confirm-danger {
@@ -8275,7 +8245,7 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
     width: var(--rail-mark-size);
     height: var(--rail-mark-size);
   }
-  .rail-session-actions .rail-pin-btn, .rail-head .rail-add-project { display: none; }
+  .rail-head .rail-add-project { display: none; }
   .rail-session { border-radius: var(--rail-control-radius); }
   .rail-repo-head { box-sizing: border-box; min-height: var(--rail-repo-min-height); }
   .rail-repo-name { height: auto; min-height: var(--rail-control-size); }
