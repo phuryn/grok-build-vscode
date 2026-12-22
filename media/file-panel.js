@@ -3167,7 +3167,7 @@
       if (files.length) {
         const rule = doc.createElement("p");
         rule.className = "gfp-changes-rule";
-        rule.textContent = "Every not-committed file goes in. To leave one out, discard it from its ⋯ menu first.";
+        rule.textContent = "Every not-committed file goes in. To leave one out, open it and discard its changes first.";
         wrap.appendChild(rule);
       }
 

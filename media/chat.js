@@ -2,7 +2,7 @@
   if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
   const { l10n, l10nHostDialog, formatWorktreeTooltip, railProjectCwd, recentRailGroups,
     USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage,
-    paintRailTabs, appendSessionIdentity, sessionAgentId, isPageHostMessage } = globalThis.GrokWebviewHelpers;
+    paintRailTabs, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
   const editorChat = document.body.dataset.editorChat === "true";
   const canTrackLocalChatFocus = document.body.dataset.localChatFocus === "true";
@@ -8133,7 +8133,7 @@
     if (pickingProject) menu.classList.add("rail-menu-project-picker");
     const pickingImport = key === "add-project-wide" || key === "add-project-heading";
     const choices = pickingProject ? document.createElement("div") : menu;
-    for (const item of items) {
+    for (const item of menuItemsWithDividers(items)) {
       if (!item) {
         const sep = document.createElement("div");
         sep.className = "rail-menu-sep";

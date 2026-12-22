@@ -710,7 +710,7 @@
     const menu = document.createElement("div");
     menu.className = "rail-menu";
     menu.setAttribute("role", "menu");
-    for (const item of items) {
+    for (const item of railHelpers().menuItemsWithDividers(items)) {
       if (item === null) {
         const sep = document.createElement("div");
         sep.className = "rail-menu-sep";

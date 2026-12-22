@@ -543,6 +543,12 @@
     return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
   }
 
+  // A `null` item divides two groups. A host that offers nothing in a group
+  // must not leave its divider first, last or doubled.
+  function menuItemsWithDividers(items) {
+    return items.filter((item, i) => item || (i > 0 && items[i - 1] && items.slice(i + 1).some(Boolean)));
+  }
+
   // Hosts name the agent on every session except Grok's, so a missing name is
   // Grok. A conversation still being created has no agent to show yet.
   function sessionAgentId(row) {
@@ -3775,7 +3781,7 @@
     return !event.isTrusted && event.source === null;
   }
 
-  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, projectIconLabel, railProjectCwd, recentRailGroups, paintRailTabs, appendSessionIdentity, sessionAgentId, isPageHostMessage });
+  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, projectIconLabel, railProjectCwd, recentRailGroups, paintRailTabs, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage });
 
   Object.assign(api, { USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage });
 

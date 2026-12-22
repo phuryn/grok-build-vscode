@@ -2096,6 +2096,14 @@ describe("projects rail", () => {
       expect(css).toMatch(/\.rail-session:focus-within \.rail-pin-btn \{ opacity: 1; pointer-events: auto; \}/);
     });
 
+    it("leaves no divider first, last or doubled when a host offers nothing in a group", () => {
+      const h = boot("/work/alpha");
+      const tidy = (h.window as any).GrokWebviewHelpers.menuItemsWithDividers;
+      expect(tidy([null, "a", null, null, "b", null])).toEqual(["a", null, "b"]);
+      expect(tidy(["a", null, "b", null, "c"])).toEqual(["a", null, "b", null, "c"]);
+      expect(tidy([null, null])).toEqual([]);
+    });
+
     it("names Grok when a session arrives without an agent, and waits on one still being created", () => {
       const h = boot("/work/alpha");
       dispatch(h.window, sessionsFrame([
