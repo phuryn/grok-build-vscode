@@ -147,6 +147,8 @@ try {
         if (screen !== "main") await page.locator(`[data-picker-page="${screen}"]`).click();
         const pop = page.locator(`#gear-popover[data-page="${screen}"]`);
         await pop.waitFor();
+        // The page fits a new popup to the panel in the next frame. Measure after it.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         const geometry = await pop.evaluate(el => {
           const box = el.getBoundingClientRect(), composer = el.parentElement.getBoundingClientRect();
           return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, composerLeft: composer.left,
