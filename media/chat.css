@@ -1184,6 +1184,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   box-sizing: border-box; overflow: hidden; background: var(--vscode-sideBar-background);
   color: var(--vscode-foreground); font-size: var(--menu-card-font); touch-action: pan-y pinch-zoom;
   zoom: calc(1 / var(--chat-zoom, 1));
+  --rail-control-size: 44px; --rail-control-glyph: 22px;
   height: var(--visual-viewport-height, 100dvh);
 }
 :root[data-viewport-zoomed] :is(.rail-touch-page, .rail-menu-card, .rail-menu-backdrop) { touch-action: auto; }
@@ -8221,8 +8222,9 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
     --rail-repo-min-height: 54px;
     --rail-agent-size: 22px;
     --rail-project-mark-size: 14px;
-    --rail-control-size: 44px;
-    --rail-control-glyph: 22px;
+    /* Larger text must not enlarge the targets, or they crowd out the names. */
+    --rail-control-size: calc(44px / var(--chat-zoom, 1));
+    --rail-control-glyph: calc(22px / var(--chat-zoom, 1));
     --rail-mark-size: 20px;
     --rail-repo-font-size: 16px;
   }

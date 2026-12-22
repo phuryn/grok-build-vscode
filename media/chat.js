@@ -3336,8 +3336,9 @@
   // a registry of dialogs or their closers.
   let modalAboveCount = 0;
   // The open questions' Cancel answers, topmost last. Browser Back gives that
-  // answer; without a layer of its own a question let Back leave the page, with
-  // the unsaved edit it was asking about.
+  // answer. A question is not a layer: the layers under it keep their count, so
+  // opening one never touches the page's history, and Back cannot leave with
+  // the unsaved edit it asks about.
   const questionCancels = [];
   function markModalAbove(dialog, name) {
     if (dialog._modalAbove) return;
@@ -4174,14 +4175,15 @@
     get projectImportOpen() { return IS_REMOTE && !!(projectImportDialog || projectImportRequest); },
     get depth() {
       const importing = this.projectImportOpen;
-      if (document.body.dataset.modalAbove && !importing && !questionCancels.length) return 0;
+      if (document.body.dataset.modalAbove && !importing
+          && (!questionCancels.length || modalAboveCount > questionCancels.length)) return 0;
       // Each open overlay COUNTS, rather than "is one open": two can be up at
       // once -- the project files panel, with Settings then raising the config
       // editor over it -- and each needs its own entry, or one Back closes
       // both and the person loses a panel they never dismissed.
       return Number(pickerSheet.open) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
         + Number(!!document.getElementById("settings-overlay"))
-        + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing) + questionCancels.length;
+        + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing);
     },
     dismissTop() {
       if (questionCancels.length) { questionCancels.at(-1)(); return true; }
@@ -21677,6 +21679,7 @@ ${fullText}`
     apply: applyRestoreScroll,
     clear: clearRestoreScroll,
     isPinned: () => !!state.stickToBottom,
+    follow: scrollToBottom,
   };
 
   // Keep the reader's place when the scrollport HEIGHT changes — the mobile
