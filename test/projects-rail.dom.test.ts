@@ -496,15 +496,17 @@ describe("projects rail", () => {
     expect(sessionNames(doc, repoNames(doc).indexOf("alpha"))).toEqual(["real history"]);
   });
 
-  it("adds monochrome provider glyphs to session rows only when two agents are connected", () => {
+  it("shows known provider glyphs and project ages before provider connection state arrives", () => {
     const h = boot("/work/alpha");
     dispatch(h.window, { ...sessionsFrame([
       { ...row("g1", "/work/alpha", "Grok session", 9), provider: "grok" },
       { ...row("c1", "/work/alpha", "Codex session", 8), provider: "codex" },
     ]), dots: { g1: "working", c1: "needs-you" } });
-    expect(h.doc.querySelectorAll(".rail-session .provider-glyph")).toHaveLength(0);
-    expect(h.doc.querySelectorAll(".rail-session > .history-row-dot")).toHaveLength(2);
-    expect(h.doc.querySelectorAll(".rail-session .provider-status-badge")).toHaveLength(0);
+    expect(h.doc.querySelectorAll(".rail-session .provider-glyph")).toHaveLength(2);
+    expect(h.doc.querySelectorAll(".rail-session > .history-row-dot")).toHaveLength(0);
+    expect(h.doc.querySelectorAll(".rail-session .provider-status-badge")).toHaveLength(2);
+    expect(h.doc.querySelectorAll(".rail-session-in-project .session-row-time")).toHaveLength(2);
+    expect(h.doc.querySelector(".rail-session-in-project .rail-twisty")).toBeNull();
 
     dispatch(h.window, {
       type: "providerState",
@@ -1974,19 +1976,29 @@ describe("projects rail", () => {
       expect(posted.slice(before).some((p) => p.type === "newSession")).toBe(true);
     });
 
-    it("hidden hover actions are absolutely positioned so they do not reserve label width", () => {
-      // Assert the CSS contract: actions overlay (position:absolute) on hover-capable
-      // surfaces. A layout-space reservation would reintroduce early title truncation.
-      const cssPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "media", "chat.css");
-      const css = fs.readFileSync(cssPath, "utf8");
-      // Overlay path (default).
-      expect(css).toMatch(
-        /\.rail-repo-actions,\s*\n\s*\.rail-session-actions\s*\{[^}]*position:\s*absolute/s,
-      );
-      // Touch / no-hover: back to in-flow reservation.
-      expect(css).toMatch(
-        /@media\s*\(hover:\s*none\)\s*\{[\s\S]*?\.rail-repo-actions,\s*\n\s*\.rail-session-actions\s*\{[^}]*position:\s*static/,
-      );
+    it.each(["chat.css", "projects-rail.css"])("keeps the row menu visible and reserves no title width for the hidden Pin (%s)", (file) => {
+      const css = fs.readFileSync(new URL("../media/" + file, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+      const actions = css.match(/\.rail-repo-actions,\s*\n\s*\.rail-session-actions\s*\{[^}]+\}/)?.[0];
+      expect(actions).toMatch(/flex:\s*none/);
+      expect(actions).not.toMatch(/opacity|pointer-events/);
+      // A layout-space reservation for a hidden button would cut titles short.
+      const pin = css.match(/\n\.rail-session-actions \.rail-pin-btn \{[^}]+\}/)?.[0];
+      expect(pin).toMatch(/position:\s*absolute/);
+      expect(pin).toMatch(/opacity:\s*0/);
+      expect(css).toMatch(/\.rail-session:focus-within \.rail-pin-btn \{ opacity: 1; pointer-events: auto; \}/);
+    });
+
+    it("names Grok when a session arrives without an agent, and waits on one still being created", () => {
+      const h = boot("/work/alpha");
+      dispatch(h.window, sessionsFrame([
+        row("saved", "/work/alpha", "Saved session", 9),
+        { ...row("newer", "/work/alpha", "Session from a newer agent", 8), provider: "future" },
+        row("pending-new:1", "/work/alpha", "New session", 7),
+      ]));
+      const lead = (id: string) => h.doc.querySelector(`.rail-session[data-session-id="${id}"]`)!.firstElementChild!;
+      expect(lead("saved").classList.contains("provider-grok")).toBe(true);
+      expect(lead("newer").matches(".history-row-dot")).toBe(true);
+      expect(lead("pending-new:1").matches(".history-row-dot")).toBe(true);
     });
 
     it("hover action buttons sit flat on the row hover surface (no darker chip)", () => {
@@ -1997,10 +2009,8 @@ describe("projects rail", () => {
       );
       expect(hoverRule?.[0]).toMatch(/background:\s*transparent/);
       expect(hoverRule?.[0]).not.toContain("toolbar-hoverBackground");
-      // Scrim uses the row hover token so controls are not a second layer.
-      expect(css).toMatch(
-        /\.rail-repo-actions,\s*\n\s*\.rail-session-actions\s*\{[^}]*--rail-hover-bg/s,
-      );
+      // In-flow actions have no scrim or background of their own.
+      expect(css.match(/\.rail-repo-actions,\s*\n\s*\.rail-session-actions\s*\{[^}]+\}/)?.[0]).not.toMatch(/background:/);
     });
 
     it("a host that never mounts #projects-rail never renders the rail (VS Code property)", () => {
@@ -3302,7 +3312,7 @@ describe("Recent from the host", () => {
   const recentNames = (doc: Document) =>
     [...doc.querySelectorAll(".rail-list.rail-recent .rail-session-name")].map((e) => e.textContent);
 
-  it.each(["desktop", "browser", "phone"])("groups and labels Recent by local calendar day on %s", (surface) => {
+  it.each(["desktop", "browser", "phone"])("keeps one newest-first Recent list below Pinned on %s", (surface) => {
     const now = new Date(2026, 2, 30, 12).getTime();
     const today = new Date(2026, 2, 30).getTime();
     const yesterday = new Date(2026, 2, 29).getTime();
@@ -3334,9 +3344,10 @@ describe("Recent from the host", () => {
         ...[...head.nextElementSibling!.querySelectorAll(".rail-session-name")].map((entry) => entry.textContent)];
     });
     expect(sections()).toEqual([
-      ["Pinned", "Pinned chat"], ["Today", "Latest chat", "Start of today"],
-      ["Yesterday", "End of yesterday", "Start of yesterday"], ["Older", "Before yesterday"],
+      ["Pinned", "Pinned chat"],
     ]);
+    expect(recentNames(doc)).toEqual(["Latest chat", "Start of today", "End of yesterday", "Start of yesterday", "Before yesterday"]);
+    expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
     const subtitle = (id: string) => doc.querySelector(`[data-session-id="${id}"] .rail-recent-meta`)?.textContent;
     expect([subtitle("yesterday-end"), subtitle("yesterday-start"), subtitle("older")])
       .toEqual(["alpha · 12h", "alpha · 1d", "alpha · 2d"]);
@@ -3344,7 +3355,8 @@ describe("Recent from the host", () => {
     expect(doc.querySelector(".rail-recent-pinned")).toBeNull();
     dispatch(window, { type: "pinnedSessions", entries: [], dots: {} });
     dispatch(window, { type: "recentSessions", entries: [entries[1]], dots: {} });
-    expect(sections()).toEqual([["Today", "Start of today"]]);
+    expect(sections()).toEqual([]);
+    expect(recentNames(doc)).toEqual(["Start of today"]);
     dispatch(window, { type: "recentSessions", entries: [], dots: {} });
     expect(sections()).toEqual([]);
   });
@@ -3401,6 +3413,13 @@ describe("Recent from the host", () => {
     expect(active.querySelector(".rail-recent-title")?.firstElementChild?.className).toBe("rail-session-branch");
     expect(active.querySelector(".rail-recent-meta")?.textContent).toBe("alpha · 2m");
     expect(active.querySelector(".provider-claude .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
+    expect(active.firstElementChild?.classList.contains("provider-claude")).toBe(true);
+    expect(active.querySelector(".rail-recent-meta .rail-twisty")).not.toBeNull();
+    dispatch(window, { type: "sessionDot", id: "wt", dot: "needs-you" });
+    expect(doc.querySelector('.rail-recent [data-session-id="wt"]')).toBe(active);
+    const patched = active.outerHTML;
+    dispatch(window, { type: "recentSessions", entries: [human, worktree], dots: { wt: "needs-you" } });
+    expect(doc.querySelector('.rail-recent [data-session-id="wt"]')?.outerHTML).toBe(patched);
     const search = doc.querySelector("#rail-search") as HTMLInputElement;
     click(window, doc.getElementById("rail-search-toggle")!);
     search.value = "scheduler";
@@ -3430,6 +3449,37 @@ describe("Recent from the host", () => {
     expect(recentNames(doc)).toEqual(["Chat 9"]);
     expect(doc.querySelector("#rail-scroll .rail-head")).toBeNull();
     expect(posted.some((msg) => msg.type === "searchRecentSessions")).toBe(false);
+  });
+
+  it("keeps a matching eligible pin outside the loaded Recent page and deduplicates search replies", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { doc, window, posted } = bootWebview({ remote: true, beforeScripts: (window) => {
+      withRail(window);
+      Object.assign(window, { setTimeout, clearTimeout });
+    } });
+    const now = Date.now();
+    const pin = { ...row("pin", "/work/beta", "Match pinned", now - 60_000), pinnedAt: now, recentEligible: true };
+    const recent = row("other", "/work/alpha", "Match recent", now);
+    dispatch(window, { type: "repos", entries: repos, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
+    dispatch(window, { type: "initialState", capabilities: { recentSessionSearch: true } });
+    dispatch(window, { type: "pinnedSessions", entries: [pin], dots: {} });
+    dispatch(window, { type: "recentSessions", entries: [recent], dots: {} });
+    openRecent(doc, window);
+    expect(doc.querySelector(".rail-pinned .rail-session-name")?.textContent).toBe("Match pinned");
+    click(window, doc.getElementById("rail-search-toggle")!);
+    const input = doc.querySelector<HTMLInputElement>("#rail-search")!;
+    input.value = "match";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    expect(doc.querySelector(".rail-pinned .rail-session-name")?.textContent).toBe("Match pinned");
+    vi.advanceTimersByTime(200);
+    const request = posted.find(msg => msg.type === "searchRecentSessions")!;
+    dispatch(window, { type: "recentSessionSearch", requestId: request.requestId, done: true, dots: {}, entries: [recent, pin] });
+    expect(doc.querySelector(".rail-head-title")?.textContent).toBe("Pinned");
+    expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
+    expect(recentNames(doc)).toEqual(["Match recent"]);
+    dispatch(window, { type: "pinnedSessions", entries: [], dots: {} });
+    expect(doc.querySelector(".rail-head-title")).toBeNull();
+    expect(recentNames(doc)).toEqual(["Match recent", "Match pinned"]);
   });
 
   it("only focuses search on demand and dismisses an empty field or an explicit clear", () => {
@@ -3507,6 +3557,10 @@ describe("Recent from the host", () => {
     expect(recentNames(doc)).toEqual(["Scheduler from last week"]);
     expect(doc.querySelector("#rail-scroll .rail-head")).toBeNull();
     expect(doc.querySelector(".rail-recent .provider-claude")).not.toBeNull();
+    const result = doc.querySelector('.rail-recent [data-session-id="older"]')!;
+    expect(result.firstElementChild?.classList.contains("provider-claude")).toBe(true);
+    expect(result.querySelector(".rail-recent-meta .session-project-mark")).not.toBeNull();
+    expect(result.querySelector(".session-row-time")?.textContent).toBe("1h");
     click(window, doc.querySelector<HTMLElement>("#rail-tab-projects")!);
     expect(input.value).toBe("schedule");
     expect(repoNames(doc)).toEqual(["alpha"]);

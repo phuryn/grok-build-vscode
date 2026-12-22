@@ -21,6 +21,18 @@
   --rail-mark-size: 16px;
   --rail-row-radius: 5px;
   --rail-row-font-size: 13px;
+  --rail-meta-font-size: 12px;
+  --rail-session-height: 48px;
+  --rail-project-session-height: 28px;
+  --rail-agent-size: 18px;
+  --rail-project-mark-size: 12px;
+  --rail-control-size: 24px;
+  --rail-control-glyph: 14px;
+  --rail-control-radius: 8px;
+  --rail-control-gap: 8px;
+  --picker-row-background: color-mix(in srgb, var(--vscode-foreground) 7%, var(--vscode-editorWidget-background));
+  --rail-track: var(--picker-row-background);
+  --rail-raised: color-mix(in srgb, var(--vscode-foreground) 20%, var(--vscode-sideBar-background));
   --rail-row-line-height: 1.5;
   --rail-repo-font-size: 14px;
   --rail-repo-font-weight: 600;
@@ -330,31 +342,61 @@ html, body {
   .rail-view-tab[aria-selected="true"] { border-bottom-color: Highlight; }
 }
 
+/* Session identity is shared with History. The row's menu
+   button keeps its place at rest, so the title and the age never move. */
 .rail-session.rail-session-recent {
-  min-height: 48px;
-  padding-block: 6px;
+  min-height: var(--rail-session-height);
+  padding-block: 5px;
 }
-.rail-session-recent > .rail-twisty { margin-inline: 4px 8px; }
+.rail-session.rail-session-in-project {
+  min-height: var(--rail-project-session-height);
+  padding-block: 0;
+}
 .rail-recent-text { flex: 1 1 auto; min-width: 0; }
-.rail-recent-title { display: flex; align-items: center; gap: var(--rail-row-gap); }
-/* In Recent the chat is the row itself, so its title is the main label: full
-   foreground, with the project and time muted below. The current chat keeps
-   the selection colours. */
-.rail-session-recent:not(.active) .rail-recent-title { color: var(--vscode-foreground); }
-.rail-recent-meta {
-  display: block;
-  color: var(--vscode-descriptionForeground);
-  font-size: calc(var(--rail-row-font-size) - 2px);
-  line-height: var(--rail-row-line-height);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.rail-recent-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--rail-row-gap);
+  font-size: var(--rail-row-font-size);
+  font-weight: 400;
+  line-height: 1.35;
 }
-.rail-session.active .rail-recent-meta { color: inherit; }
-@media (hover: hover) {
-  .rail-session-recent .rail-session-actions {
-    right: calc(4px + var(--rail-mark-size) + var(--rail-row-gap));
-  }
+.rail-session:not(.active):not(.open) .rail-recent-title { color: var(--vscode-foreground); }
+.rail-recent-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--rail-meta-font-size);
+  line-height: 1.35;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.rail-session.active .rail-recent-meta,
+.rail-session.open .rail-recent-meta { color: inherit; }
+.rail-session-in-project .rail-recent-text { display: flex; align-items: center; gap: var(--rail-control-gap); }
+.rail-session-in-project .rail-recent-title { flex: 1 1 auto; }
+.rail-session-in-project .rail-recent-meta { flex: none; }
+.session-row-time { flex: none; white-space: nowrap; }
+.session-pin-mark { display: none; }
+.session-identity > .provider-glyph {
+  width: var(--rail-agent-size);
+  height: var(--rail-agent-size);
+  flex-basis: var(--rail-agent-size);
+}
+.session-identity > .history-row-dot { margin-inline: calc((var(--rail-agent-size) - 7px) / 2); }
+.session-identity .session-project-mark {
+  display: inline-flex;
+  width: var(--rail-project-mark-size);
+  height: var(--rail-project-mark-size);
+  flex: 0 0 var(--rail-project-mark-size);
+  margin: 0;
+}
+.session-identity .session-project-mark svg {
+  width: var(--rail-project-mark-size);
+  height: var(--rail-project-mark-size);
 }
 
 .rail-repo { min-width: 0; border-radius: 6px; }
@@ -479,62 +521,42 @@ html, body {
 
 .rail-repo-actions,
 .rail-session-actions {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
+  position: relative;
   display: flex;
   flex: none;
-  gap: 1px;
+  gap: 4px;
+}
+/* The quick Pin takes no room at rest, or every title would end early beside
+   an empty gap. It covers the end of the title while the row is hovered. */
+.rail-session-actions .rail-pin-btn {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
   transition: opacity .1s ease;
-  /* VS Code theme selection tokens are often translucent. The lower gradient
-     supplies the opaque side-bar surface while the upper preserves the exact
-     hover tint, so trailing text fades away instead of reading through icons. */
+}
+.rail-session-actions .rail-pin-btn, .rail-session-actions .rail-pin-btn:hover {
   background:
-    linear-gradient(
-      to right,
-      transparent 0%,
-      var(--rail-hover-bg, var(--vscode-list-hoverBackground)) 28%
-    ),
-    linear-gradient(
-      to right,
-      transparent 0%,
-      var(--vscode-sideBar-background) 28%
-    );
-  /* 28px, not 14: the scrim's fade runs from 0 to 28% of its own width, so a
-     wider element is what makes the trailing label dissolve rather than stop.
-     At 14px the gradient had ~18px to work in and read as an edge. */
-  padding-left: 28px;
-  border-radius: 4px;
+    linear-gradient(var(--rail-pin-surface), var(--rail-pin-surface)),
+    var(--vscode-sideBar-background);
+}
+.rail-session { --rail-pin-surface: var(--rail-hover-bg, var(--vscode-list-hoverBackground)); }
+.rail-session.active { --rail-pin-surface: var(--vscode-list-activeSelectionBackground); }
+.rail-session.open { --rail-pin-surface: var(--rail-selection-bg, var(--vscode-list-activeSelectionBackground)); }
+
+.rail-session:hover .rail-pin-btn,
+.rail-session.rail-hover-hold .rail-pin-btn,
+.rail-session:focus-within .rail-pin-btn { opacity: 1; pointer-events: auto; }
+/* A one-line row has no room for both, so Pin takes the age's place. */
+@media (hover: hover) {
+  .rail-session-in-project:has(.rail-pin-btn):is(:hover, .rail-hover-hold, :focus-within) .session-row-time { opacity: 0; }
 }
 
-.rail-repo-head:hover .rail-repo-actions,
-.rail-repo-head.rail-hover-hold .rail-repo-actions,
-.rail-repo-head:focus-within .rail-repo-actions,
-.rail-session:hover .rail-session-actions,
-.rail-session.rail-hover-hold .rail-session-actions,
-.rail-session:focus-within .rail-session-actions { opacity: 1; pointer-events: auto; }
+.rail-rebuilding .rail-pin-btn { transition: none; }
 
-.rail-rebuilding .rail-repo-actions,
-.rail-rebuilding .rail-session-actions { transition: none; }
 
-.rail-session.active .rail-session-actions,
-.rail-session.open .rail-session-actions {
-  background:
-    linear-gradient(
-      to right,
-      transparent 0%,
-      var(--rail-selection-bg) 28%
-    ),
-    linear-gradient(
-      to right,
-      transparent 0%,
-      var(--vscode-sideBar-background) 28%
-    );
-}
 
 /* 2px, matching PINNED/RECENT above — see the note there. Was 1px, which is
    what made a conversation inside a project sit tighter than the same
@@ -644,15 +666,11 @@ html, body {
 .rail-session.active .rail-session-branch { color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); opacity: 0.85; }
 
 .rail-session-repo {
-  flex: 0 0 auto;
-  max-width: 42%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
-  color: var(--vscode-descriptionForeground);
-  font-size: 10px;
-  letter-spacing: .02em;
   text-overflow: ellipsis;
   white-space: nowrap;
-  opacity: .85;
 }
 
 /* A click waiting for a load another view started (sessionOpening). */
@@ -664,9 +682,11 @@ html, body {
   white-space: nowrap;
 }
 
-.rail-pinned { margin-bottom: 2px; }
-.rail-session-actions .rail-action-btn { width: 24px; height: 24px; }
-.rail-session-actions .rail-action-btn svg { width: 14px; height: 14px; }
+.rail-pinned { margin-bottom: 8px; }
+.rail-head:has(+ .rail-pinned) { min-height: 0; margin-block: 8px 2px; padding-block: 4px; }
+.rail-head:has(+ .rail-pinned) .rail-head-title { font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--rail-meta-font-size); }
+.rail-session-actions .rail-action-btn { width: var(--rail-control-size); height: var(--rail-control-size); }
+.rail-session-actions .rail-action-btn svg { width: var(--rail-control-glyph); height: var(--rail-control-glyph); }
 
 .rail-more {
   align-self: flex-start;
@@ -1356,4 +1376,117 @@ a.add-project-github-open {
   .repo-icon-search { min-height: 36px; }
   .repo-icon-tab { min-height: 32px; }
   .repo-icon-grid { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); }
+}
+
+
+/* Touch density follows the pointer, independent of the rail's layout. */
+@media (hover: none) and (pointer: coarse) {
+  :root {
+    --rail-row-font-size: 16px;
+    --rail-meta-font-size: 14px;
+    --rail-session-height: 54px;
+    --rail-project-session-height: 44px;
+    --rail-repo-min-height: 54px;
+    --rail-agent-size: 22px;
+    --rail-project-mark-size: 14px;
+    --rail-control-size: 44px;
+    --rail-control-glyph: 22px;
+    --rail-mark-size: 20px;
+    --rail-repo-font-size: 16px;
+  }
+  .session-pin-mark {
+    display: inline-flex;
+    flex: none;
+    color: var(--vscode-descriptionForeground);
+  }
+  .session-pin-mark svg { width: 12px; height: 12px; }
+  .rail-view-tabs {
+    gap: 3px;
+    padding: 3px;
+    margin: var(--rail-control-gap) 8px;
+    border: 0;
+    border-radius: var(--rail-control-radius);
+    background: var(--rail-track);
+  }
+  .rail-view-tab {
+    flex: 1 1 0;
+    min-height: var(--rail-control-size);
+    margin: 0;
+    border: 0;
+    border-radius: var(--rail-control-radius);
+    font-size: var(--rail-row-font-size);
+    font-weight: 400;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  .rail-view-tab[aria-selected="true"] {
+    background: var(--rail-raised);
+    color: var(--vscode-foreground);
+  }
+  .rail-session-actions, .rail-repo-actions {
+    margin: 0;
+    gap: 0;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .rail-session-actions .rail-action-btn, .rail-repo-actions .rail-action-btn {
+    width: var(--rail-control-size);
+    height: var(--rail-control-size);
+    min-width: var(--rail-control-size);
+    min-height: var(--rail-control-size);
+    margin: 0;
+    padding: 0;
+  }
+  .rail-session-actions .rail-action-btn svg, .rail-repo-actions .rail-action-btn svg {
+    width: var(--rail-mark-size);
+    height: var(--rail-mark-size);
+  }
+  .rail-session-actions .rail-pin-btn, .rail-head .rail-add-project { display: none; }
+  .rail-session { border-radius: var(--rail-control-radius); }
+  .rail-repo-head { box-sizing: border-box; min-height: var(--rail-repo-min-height); }
+  .rail-repo-name { height: auto; min-height: var(--rail-control-size); }
+  .rail-head-title, .rail-head-btn {
+    font-size: var(--rail-meta-font-size);
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .rail-head-btn { min-height: var(--rail-control-size); padding-block: 0; }
+  .rail-more {
+    min-height: var(--rail-control-size);
+    font-size: var(--rail-meta-font-size);
+    opacity: 1;
+  }
+  .rail-add-project-wide, .rail-new-session {
+    min-height: var(--rail-control-size);
+    font-size: var(--rail-row-font-size);
+    border-radius: var(--rail-control-radius);
+  }
+  .rail-search, #rail-search {
+    min-height: var(--rail-control-size);
+    font-size: var(--rail-row-font-size);
+    border-radius: var(--rail-control-radius);
+  }
+  .rail-search-wrap { margin-block: var(--rail-control-gap); }
+  @media (forced-colors: active) {
+    .rail-view-tab[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  }
+}
+
+body.vscode-light, body.vscode-high-contrast-light { --rail-raised: white; }
+
+/* High contrast themes and forced colours need an explicit selection edge. */
+:is(body.vscode-high-contrast, body.vscode-high-contrast-light) :is(.rail-session.active) {
+  outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-contrastBorder, var(--vscode-focusBorder)));
+  outline-offset: -1px;
+}
+@media (forced-colors: active) {
+  .rail-session.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .rail-session.open {
+    outline: 1px solid GrayText;
+    outline-offset: -1px;
+  }
 }

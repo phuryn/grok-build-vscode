@@ -5037,13 +5037,13 @@ describe("rail hover controls sit on row hover surface", () => {
     expect(hoverRule).toBeTruthy();
     expect(hoverRule![0]).toMatch(/background:\s*transparent/);
     expect(hoverRule![0]).not.toMatch(/toolbar-hoverBackground/);
-    // Action-area scrim matches the row hover token, not sideBar background.
+    // In-flow action area shares the row surface.
     const actionsRule = css.match(
       /\.rail-repo-actions,\s*\n\s*\.rail-session-actions\s*\{[^}]+\}/s,
     );
     expect(actionsRule).toBeTruthy();
-    expect(actionsRule![0]).toMatch(/--rail-hover-bg|--vscode-list-hoverBackground/);
-    expect(actionsRule![0]).not.toMatch(/--vscode-sideBar-background/);
+    expect(actionsRule![0]).toMatch(/position:\s*relative/);
+    expect(actionsRule![0]).not.toMatch(/background:/);
   });
 });
 

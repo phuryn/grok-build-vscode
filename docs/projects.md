@@ -161,24 +161,24 @@ point of it.
 
 ## Recent
 
-Use **Recent** for chats across folders grouped by activity date and **Projects** to
+Use **Recent** for chats across folders ordered by activity and **Projects** to
 browse the project tree, including archived projects.
-Phones start in Recent. Wide screens and
+Narrow browser windows start in Recent. Wide screens and
 VS Code start in Projects. Your last choice is remembered on the device.
 
 Recent shows up to 50 chats active in the last 30 days across folders the host
 can list, newest first. A chat sent through AFK Pilot moves up immediately.
 Chats started in a terminal appear after the next 45-second poll and provider
 listing. Recent excludes automated runs and shows eligible pinned chats first,
-followed by **Today**, **Yesterday** and **Older** based on your local date.
-Only groups with chats appear. Each row shows the project's icon and colour
-or a folder glyph, its name, the time since the chat's last activity, and
-the agent's status. Worktree chats show their parent project.
+followed by a single newest-first list.
+The agent leads each row, with its status badge. Below the title are the project's
+mark, name and time since last activity. Within a project group the title and
+time share one line. Worktree chats show their parent project.
 
 On desktop, phones and browsers, press the Search icon in the rail header to
 open the field. Recent searches every eligible chat in the 30-day window by
-its displayed name or project name, newest first. Search results have no group
-headings. VS Code and linked devices on older hosts filter the rows they
+its displayed name or project name, newest first, with matching eligible pins
+first. VS Code and linked devices on older hosts filter the rows they
 received. Projects keeps the folder tree and filters its
 visible chats. Both tabs share the same search text. Clear it to close the
 field and restore the usual list.

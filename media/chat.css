@@ -182,6 +182,18 @@ body {
   overflow: hidden;
   /* Shared rail / file-tree row rhythm (desktop tree panel reuses these). */
   --rail-row-font-size: 13px;
+  --rail-meta-font-size: 12px;
+  --rail-session-height: 48px;
+  --rail-project-session-height: 28px;
+  --rail-agent-size: 18px;
+  --rail-project-mark-size: 12px;
+  --rail-control-size: 28px;
+  --rail-control-glyph: 16px;
+  --rail-control-radius: 8px;
+  --rail-control-gap: 8px;
+  --picker-row-background: color-mix(in srgb, var(--vscode-foreground) 7%, var(--vscode-editorWidget-background));
+  --rail-track: var(--picker-row-background);
+  --rail-raised: var(--rail-raised-light, color-mix(in srgb, var(--vscode-foreground) 20%, var(--vscode-sideBar-background)));
   --rail-row-line-height: 1.5;
   --rail-row-min-height: 24px;
   --rail-row-gap: 6px;
@@ -538,7 +550,7 @@ body.rail-resizing * {
   background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.08));
 }
 /* Sticky section labels: full width so rows pass behind them.
-   Static and collapsible headings share the same uppercase treatment. */
+   Collapsible headings retain the existing hierarchy treatment. */
 .rail-head {
   position: sticky;
   top: 0;
@@ -641,31 +653,61 @@ body.rail-resizing * {
   .rail-view-tab[aria-selected="true"] { border-bottom-color: Highlight; }
 }
 
+/* Session identity is shared with History. The row's menu
+   button keeps its place at rest, so the title and the age never move. */
 .rail-session.rail-session-recent {
-  min-height: 48px;
-  padding-block: 6px;
+  min-height: var(--rail-session-height);
+  padding-block: 5px;
 }
-.rail-session-recent > .rail-twisty { margin-inline: 4px 8px; }
+.rail-session.rail-session-in-project {
+  min-height: var(--rail-project-session-height);
+  padding-block: 0;
+}
 .rail-recent-text { flex: 1 1 auto; min-width: 0; }
-.rail-recent-title { display: flex; align-items: center; gap: var(--rail-row-gap); }
-/* In Recent the chat is the row itself, so its title is the main label: full
-   foreground, with the project and time muted below. The current chat keeps
-   the selection colours. */
-.rail-session-recent:not(.active) .rail-recent-title { color: var(--vscode-foreground); }
-.rail-recent-meta {
-  display: block;
-  color: var(--vscode-descriptionForeground);
-  font-size: calc(var(--rail-row-font-size) - 2px);
-  line-height: var(--rail-row-line-height);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.rail-recent-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--rail-row-gap);
+  font-size: var(--rail-row-font-size);
+  font-weight: 400;
+  line-height: 1.35;
 }
-.rail-session.active .rail-recent-meta { color: inherit; }
-@media (hover: hover) {
-  .rail-session-recent .rail-session-actions {
-    right: calc(4px + var(--rail-mark-size) + var(--rail-row-gap));
-  }
+.rail-session:not(.active):not(.open) .rail-recent-title { color: var(--vscode-foreground); }
+.rail-recent-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--rail-meta-font-size);
+  line-height: 1.35;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.rail-session.active .rail-recent-meta,
+.rail-session.open .rail-recent-meta { color: inherit; }
+.rail-session-in-project .rail-recent-text { display: flex; align-items: center; gap: var(--rail-control-gap); }
+.rail-session-in-project .rail-recent-title { flex: 1 1 auto; }
+.rail-session-in-project .rail-recent-meta { flex: none; }
+.session-row-time { flex: none; white-space: nowrap; }
+.session-pin-mark { display: none; }
+.session-identity > .provider-glyph {
+  width: var(--rail-agent-size);
+  height: var(--rail-agent-size);
+  flex-basis: var(--rail-agent-size);
+}
+.session-identity > .history-row-dot { margin-inline: calc((var(--rail-agent-size) - 7px) / 2); }
+.session-identity .session-project-mark {
+  display: inline-flex;
+  width: var(--rail-project-mark-size);
+  height: var(--rail-project-mark-size);
+  flex: 0 0 var(--rail-project-mark-size);
+  margin: 0;
+}
+.session-identity .session-project-mark svg {
+  width: var(--rail-project-mark-size);
+  height: var(--rail-project-mark-size);
 }
 
 .rail-repo { min-width: 0; border-radius: 6px; }
@@ -815,68 +857,48 @@ body.rail-resizing * {
   white-space: nowrap;
   line-height: var(--rail-repo-line-height);
 }
-/* Hover actions overlay the trailing edge so labels use the full row width.
-   On @media (hover: none) they return to in-flow (see below). */
+/* A row's own controls sit at its end and stay visible. */
 .rail-repo-actions,
 .rail-session-actions {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
+  position: relative;
   display: flex;
   flex: none;
-  /* 4px, the file panel's value. At 1px the + and the ... read as one blob,
-     which is what the owner saw on a phone. */
   gap: 4px;
+}
+/* The quick Pin takes no room at rest, or every title would end early beside
+   an empty gap. It covers the end of the title while the row is hovered. */
+.rail-session-actions .rail-pin-btn {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
   transition: opacity .1s ease;
-  /* Scrim matches the row hover fill so icons sit on one surface, not a second
-     dark chip over the sideBar colour. Visible only when the row is hovered
-     (opacity 0 until then). */
-  background: linear-gradient(
-    to right,
-    transparent 0%,
-    var(--rail-hover-bg, var(--vscode-list-hoverBackground)) 28%
-  );
-  /* 28px, not 14: the scrim's fade runs from 0 to 28% of its own width, so a
-     wider element is what makes the trailing label dissolve rather than stop.
-     At 14px the gradient had ~18px to work in and read as an edge. */
-  padding-left: 28px;
-  border-radius: 4px;
 }
-/* The HEAD, not the whole group. `.rail-repo` contains the session list, so
-   hovering any session inside it also revealed the project's + and Ôő» ÔÇö two sets
-   of controls lighting up for one pointer, and the ones under the cursor were
-   not the ones that appeared. */
-.rail-repo-head:hover .rail-repo-actions,
-.rail-repo-head.rail-hover-hold .rail-repo-actions,
-.rail-repo-head:focus-within .rail-repo-actions,
-.rail-session:hover .rail-session-actions,
-.rail-session.rail-hover-hold .rail-session-actions,
-.rail-session:focus-within .rail-session-actions { opacity: 1; pointer-events: auto; }
+.rail-session-actions .rail-pin-btn, .rail-session-actions .rail-pin-btn:hover {
+  background:
+    linear-gradient(var(--rail-pin-surface), var(--rail-pin-surface)),
+    var(--vscode-sideBar-background);
+}
+.rail-session { --rail-pin-surface: var(--rail-hover-bg, var(--vscode-list-hoverBackground)); }
+.rail-session.active { --rail-pin-surface: var(--vscode-list-activeSelectionBackground); }
+.rail-session.open { --rail-pin-surface: var(--rail-selection-bg, var(--vscode-list-activeSelectionBackground)); }
+.rail-session:hover .rail-pin-btn,
+.rail-session.rail-hover-hold .rail-pin-btn,
+.rail-session:focus-within .rail-pin-btn { opacity: 1; pointer-events: auto; }
+/* A one-line row has no room for both, so Pin takes the age's place. */
+@media (hover: hover) {
+  .rail-session-in-project:has(.rail-pin-btn):is(:hover, .rail-hover-hold, :focus-within) .session-row-time { opacity: 0; }
+}
 
 /* The rail rebuilds itself wholesale, and one session load fires several of
    those. Each rebuild recreates these buttons at opacity 0 under a cursor that
    never moved, so the .1s fade replayed every time and the row appeared to
    blink. The class is set for the rebuild paint only and dropped on the next
    frame, so a real hover still fades. */
-.rail-rebuilding .rail-repo-actions,
-.rail-rebuilding .rail-session-actions { transition: none; }
+.rail-rebuilding .rail-pin-btn { transition: none; }
 
-/* The scrim exists to make the icons sit on the row's own surface rather than a
-   second chip floating over it ÔÇö so it has to follow whichever surface the row
-   is actually painting. It was pinned to the hover colour, which is wrong on a
-   SELECTED row: that row paints list-activeSelectionBackground, and the actions
-   patched hover-grey over it. */
-.rail-session.active .rail-session-actions {
-  background: linear-gradient(
-    to right,
-    transparent 0%,
-    var(--vscode-list-activeSelectionBackground) 28%
-  );
-}
 /* Conversation overflow in the header, followed by Files where available. */
 #session-head-actions {
   display: flex;
@@ -1041,21 +1063,19 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   font-style: italic;
   white-space: nowrap;
 }
-.rail-pinned { margin-bottom: 2px; }
+.rail-pinned { margin-bottom: 8px; }
+.rail-head:has(+ .rail-pinned) { position: static; min-height: 0; margin-block: 8px 2px; padding-block: 4px; }
+.rail-head:has(+ .rail-pinned) .rail-head-title { font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--rail-meta-font-size); }
 .rail-session-repo {
-  flex: 0 0 auto;
-  max-width: 42%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
-  color: var(--vscode-descriptionForeground);
-  font-size: 10px;
-  letter-spacing: .02em;
   text-overflow: ellipsis;
   white-space: nowrap;
-  opacity: .85;
 }
 /* Session rows are the same control as project rows; they were 25x24/12. */
-.rail-session-actions .rail-action-btn { width: 28px; height: 28px; }
-.rail-session-actions .rail-action-btn svg { width: 16px; height: 16px; }
+.rail-session-actions .rail-action-btn { width: var(--rail-control-size); height: var(--rail-control-size); }
+.rail-session-actions .rail-action-btn svg { width: var(--rail-control-glyph); height: var(--rail-control-glyph); }
 /* Reveal control: subordinate to rows; no count in the label (see chat.js scar). */
 .rail-more {
   align-self: flex-start;
@@ -1208,7 +1228,6 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
     --rail-row-min-height: 36px;
     /* Repo header is a tap target for expand/collapse; 34px sat under the 36 floor. */
     --rail-repo-min-height: 40px;
-    --rail-row-font-size: 15px;
     --rail-repo-font-size: 16px;
     /* The mark rides with the glyphs beside it. Everything else on this row is
        20px here, and the comment on that rule says why: on a 36px tap target a
@@ -1269,7 +1288,6 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   .rail-repo-actions,
   .rail-session-actions { gap: 6px; }
 
-  .rail-session-repo { font-size: 12px; }
   .rail-menu-item { padding: 11px 10px; }
   .rail-head-btn { padding-block: 12px 8px; }
 }
@@ -5283,7 +5301,6 @@ textarea#input {
   --picker-group-gap: 12px;
   --picker-row-gap: 2px;
   --picker-group-radius: 16px;
-  --picker-row-background: color-mix(in srgb, var(--vscode-foreground) 7%, var(--vscode-editorWidget-background));
   /* Keep the accent readable on the tinted rows in both palettes. */
   --picker-accent: color-mix(in srgb, var(--vscode-textLink-foreground) 80%, var(--vscode-foreground));
   position: static; box-sizing: border-box; width: 100%; max-width: none;
@@ -8064,4 +8081,164 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
 .background-command-state {
   font-size: .92em;
   font-variant-numeric: tabular-nums;
+}
+
+
+/* Touch density follows the pointer, independent of the rail's layout. */
+@media (hover: none) and (pointer: coarse) {
+  body {
+    --rail-row-font-size: 16px;
+    --rail-meta-font-size: 14px;
+    --rail-session-height: 54px;
+    --rail-project-session-height: 44px;
+    --rail-repo-min-height: 54px;
+    --rail-agent-size: 22px;
+    --rail-project-mark-size: 14px;
+    --rail-control-size: 44px;
+    --rail-control-glyph: 22px;
+    --rail-mark-size: 20px;
+    --rail-repo-font-size: 16px;
+  }
+  .session-pin-mark {
+    display: inline-flex;
+    flex: none;
+    color: var(--vscode-descriptionForeground);
+  }
+  .session-pin-mark svg { width: 12px; height: 12px; }
+  .rail-view-tabs {
+    gap: 3px;
+    padding: 3px;
+    margin: var(--rail-control-gap) 16px;
+    border: 0;
+    border-radius: var(--rail-control-radius);
+    background: var(--rail-track);
+  }
+  .rail-view-tab {
+    flex: 1 1 0;
+    min-height: var(--rail-control-size);
+    margin: 0;
+    border: 0;
+    border-radius: var(--rail-control-radius);
+    font-size: var(--rail-row-font-size);
+    font-weight: 400;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  .rail-view-tab[aria-selected="true"] {
+    background: var(--rail-raised);
+    color: var(--vscode-foreground);
+  }
+  .rail-session-actions, .rail-repo-actions {
+    margin: 0;
+    gap: 0;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .rail-session-actions .rail-action-btn, .rail-repo-actions .rail-action-btn {
+    width: var(--rail-control-size);
+    height: var(--rail-control-size);
+    min-width: var(--rail-control-size);
+    min-height: var(--rail-control-size);
+    margin: 0;
+    padding: 0;
+  }
+  .rail-session-actions .rail-action-btn svg, .rail-repo-actions .rail-action-btn svg {
+    width: var(--rail-mark-size);
+    height: var(--rail-mark-size);
+  }
+  .rail-session-actions .rail-pin-btn, .rail-head .rail-add-project { display: none; }
+  .rail-session { border-radius: var(--rail-control-radius); }
+  .rail-repo-head { box-sizing: border-box; min-height: var(--rail-repo-min-height); }
+  .rail-repo-name { height: auto; min-height: var(--rail-control-size); }
+  .rail-head-title, .rail-head-btn {
+    font-size: var(--rail-meta-font-size);
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .rail-head-btn { min-height: var(--rail-control-size); padding-block: 0; }
+  .rail-more {
+    min-height: var(--rail-control-size);
+    font-size: var(--rail-meta-font-size);
+    opacity: 1;
+  }
+  .rail-add-project-wide, .rail-new-session {
+    min-height: var(--rail-control-size);
+    font-size: var(--rail-row-font-size);
+    border-radius: var(--rail-control-radius);
+  }
+  .rail-search, #rail-search {
+    min-height: var(--rail-control-size);
+    font-size: var(--rail-row-font-size);
+    border-radius: var(--rail-control-radius);
+  }
+  .rail-search-wrap { margin-block: var(--rail-control-gap); }
+  @media (forced-colors: active) {
+    .rail-view-tab[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  }
+}
+
+:root[data-theme="light"], body.vscode-light, body.vscode-high-contrast-light { --rail-raised-light: white; }
+
+.history-row.session-identity {
+  box-sizing: border-box;
+  min-height: var(--rail-session-height);
+  padding-block: 5px;
+}
+.history-row .rail-recent-title, .history-row-txt { font-size: var(--rail-row-font-size); font-weight: 400; }
+.history-row .rail-recent-meta { margin: 0; font-size: var(--rail-meta-font-size); }
+.history-row.active .rail-recent-meta { color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); }
+.history-row-actions { flex: none; }
+.history-row:focus-within .history-row-actions { opacity: 1; }
+.history-row:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
+
+@media (hover: none) and (pointer: coarse) {
+  .rail-top, .rail-foot {
+    padding: var(--rail-control-gap) 16px;
+    gap: var(--rail-control-gap);
+  }
+  :is(.rail-top, .rail-foot, .rail-search-wrap) .rail-icon-btn {
+    flex: 0 0 var(--rail-control-size);
+    width: var(--rail-control-size);
+    height: var(--rail-control-size);
+    min-width: var(--rail-control-size);
+    min-height: var(--rail-control-size);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
+    color: var(--vscode-foreground);
+  }
+  :is(.rail-top, .rail-foot, .rail-search-wrap) .rail-icon-btn svg {
+    width: var(--rail-control-glyph);
+    height: var(--rail-control-glyph);
+  }
+  .rail-brand .wordmark { font-size: 17px; }
+  .rail-new-session { margin: 6px 16px 0; }
+  .rail-list { margin-inline: 8px; }
+  .rail-sessions .rail-session { padding-left: 24px; }
+  .rail-head:has(+ .rail-pinned) { margin-block: 4px 0; padding-inline: 24px; }
+  .rail-search-wrap { margin-inline: 16px; }
+  .rail-search-wrap:has(.rail-search-clear:not([hidden])) #rail-search { padding-inline-end: var(--rail-control-size); }
+  .history-row-actions .history-action-btn {
+    width: var(--rail-control-size);
+    height: var(--rail-control-size);
+    justify-content: center;
+    padding: 0;
+  }
+  .history-row-actions .history-action-btn svg { width: var(--rail-mark-size); height: var(--rail-mark-size); }
+}
+
+/* High contrast themes and forced colours need an explicit selection edge. */
+:is(body.vscode-high-contrast, body.vscode-high-contrast-light) :is(.rail-session.active, .history-row.active) {
+  outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-contrastBorder, var(--vscode-focusBorder)));
+  outline-offset: -1px;
+}
+@media (forced-colors: active) {
+  .rail-session.active, .history-row.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .rail-session.open {
+    outline: 1px solid GrayText;
+    outline-offset: -1px;
+  }
 }

@@ -2,7 +2,7 @@
   if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
   const { l10n, l10nHostDialog, formatWorktreeTooltip, railProjectCwd, recentRailGroups,
     USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage,
-    paintRailTabs, appendRecentRailRow, isPageHostMessage } = globalThis.GrokWebviewHelpers;
+    paintRailTabs, appendSessionIdentity, sessionAgentId, isPageHostMessage } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
   const editorChat = document.body.dataset.editorChat === "true";
   const canTrackLocalChatFocus = document.body.dataset.localChatFocus === "true";
@@ -6721,10 +6721,16 @@
   }
 
   function makeProviderGlyph(provider, dotValue, sessionId) {
-    const id = providerLogoId(provider);
+    if (!Object.hasOwn(PROVIDER_LOGO_PATHS, provider)) {
+      const dot = document.createElement("span");
+      dot.setAttribute("data-session-dot", sessionId);
+      applySessionDot(dot, dotValue);
+      return dot;
+    }
+    const id = provider;
     const glyph = document.createElement("span");
     glyph.className = "provider-glyph provider-" + id;
-    glyph.innerHTML = providerLogoMarkup(id);
+    glyph.innerHTML = providerLogoMarkup(id, true);
     glyph.title = providerDisplayName(id);
     glyph.setAttribute("aria-label", glyph.title);
     if (sessionId) {
@@ -7246,19 +7252,12 @@
       row.className = "history-row" + (active ? " active" : "");
       row.dataset.sessionId = s.id || "";
 
-      if (showProviderGlyphs()) {
-        row.appendChild(makeProviderGlyph(s.provider, state.dots[s.id], s.id));
-      } else {
-        const dot = document.createElement("span");
-        dot.setAttribute("data-session-dot", s.id);
-        applySessionDot(dot, state.dots[s.id]);
-        row.appendChild(dot);
-      }
-
-      const main = document.createElement("div");
-      main.className = "history-row-main";
+      const agent = makeProviderGlyph(sessionAgentId(s), state.dots[s.id], s.id);
 
       if (state.renamingSessionId === s.id) {
+        const main = document.createElement("div");
+        main.className = "history-row-main";
+        row.append(agent, main);
         const inp = document.createElement("input");
         inp.type = "text";
         inp.className = "history-rename";
@@ -7293,40 +7292,36 @@
         main.appendChild(inp);
         setTimeout(() => { inp.focus(); inp.select(); }, 0);
       } else {
-        const name = document.createElement("div");
-        name.className = "history-row-name";
-        // Tooltip is the name the USER sees/gave — never a legacy primer-derived
-        // summary (rawSummary), which is internal compatibility data.
+        row.setAttribute("role", "button");
+        row.tabIndex = 0;
+        if (active) row.setAttribute("aria-current", "true");
+        row.onkeydown = (event) => {
+          if (event.target !== row || (event.key !== "Enter" && event.key !== " ")) return;
+          event.preventDefault();
+          row.click();
+        };
         const wtTooltip = s.managedWorktree ? l10n("Worktree") : !IS_REMOTE && s.worktreeInfo
           ? formatWorktreeTooltip(s.worktreeInfo, { opensOwnVsCodeWindow: false })
           : s.worktreeLabel ? l10n("Worktree: {0}", s.worktreeLabel) : "";
-        name.title = wtTooltip || sessionRowName(s);
-        // A worktree session gets a branch icon (a TYPE marker in muted gray,
-        // off the status-dot palette), not a "(WT)" text prefix like a fork's
-        // "(Fork)" — it's an isolated checkout, not a renamed conversation.
         let displayName = sessionRowName(s);
+        let branch;
         if (s.managedWorktree || (!IS_REMOTE && s.worktreeInfo) || s.worktreeLabel) {
           if (s.worktreeLabel && displayName.startsWith("(WT)")) displayName = displayName.slice(4).trim() || l10n("Worktree");
-          const branch = document.createElement("span");
+          branch = document.createElement("span");
           branch.className = "history-row-branch";
           branch.innerHTML = ICON.gitBranch;
           branch.setAttribute("aria-hidden", "true");
           branch.title = wtTooltip;
-          name.appendChild(branch);
         }
-        const txt = document.createElement("span");
-        txt.className = "history-row-txt";
-        txt.textContent = displayName;
-        name.appendChild(txt);
-        main.appendChild(name);
-
-        const meta = document.createElement("div");
-        meta.className = "history-row-meta";
-        const parts = [];
-        if (s.numMessages) parts.push(l10n("{0} msg", s.numMessages));
-        parts.push(formatRelativeTime(s.updatedAt));
-        meta.textContent = parts.join(" · ");
-        main.appendChild(meta);
+        const label = document.createElement("span");
+        label.className = "history-row-txt";
+        label.textContent = displayName;
+        label.title = wtTooltip || displayName;
+        const cwd = recentProjectCwd(s) || state.selectedRepoCwd;
+        const mark = cwd ? railSessionProjectMark(cwd) : undefined;
+        const meta = appendSessionIdentity(row, { mark, label, branch, project: cwd ? railRepoLabelFor(cwd) : "",
+          time: s.updatedAt, agent, history: true });
+        if (s.numMessages) meta.title = l10n("{0} msg", s.numMessages);
 
         // Whole row is the click target; the rename/delete buttons below
         // stopPropagation so they don't also trigger a resume.
@@ -7337,8 +7332,6 @@
           closePopovers();
         };
       }
-
-      row.appendChild(main);
 
       const actions = document.createElement("div");
       actions.className = "history-row-actions";
@@ -9729,13 +9722,27 @@
     const recentView = hasRecent && railView === "recent";
     if (recentView && recentRailQuery()) {
       const search = recentRailSearch;
+      const entries = search?.entries ?? [];
+      const ids = new Set(entries.map((s) => s.id));
+      const pins = recentRailGroups(entries, uniqueSessionRows(pinnedRows()),
+        (s) => ids.has(s.id) || railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s)))).pinned;
+      const pinnedIds = new Set(pins.map((s) => s.id));
+      if (pins.length) {
+        root.appendChild(railStaticGroupHead(l10n("Pinned")));
+        const pinnedList = document.createElement("div");
+        pinnedList.className = "rail-list rail-pinned";
+        for (const s of pins) {
+          pinnedList.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
+        }
+        root.appendChild(pinnedList);
+      }
       const list = document.createElement("div");
       list.className = "rail-list rail-recent";
-      for (const s of search?.entries ?? []) {
-        list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
+      for (const s of entries) {
+        if (!pinnedIds.has(s.id)) list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
       }
       root.appendChild(list);
-      if (!search?.done || !search.entries.length) {
+      if (!search?.done || (!search.entries.length && !pins.length)) {
         const note = railNote(search?.done ? l10n("No matches.") : l10n("Loading…"));
         note.setAttribute("role", "status");
         root.appendChild(note);
@@ -9745,11 +9752,11 @@
     }
     const pins = uniqueSessionRows(pinnedRows());
     const groups = recentView ? recentRailGroups(state.recentSessions, pins,
-      (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s))), !q) : null;
+      (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s)))) : null;
     const pinned = groups?.pinned ?? pins.filter(
       (s) => railMatches(s.displayName) || railMatches(railRepoLabelFor(s.cwd)));
     if (pinned.length) {
-      if (!recentView || !q) root.appendChild(railStaticGroupHead(l10n("Pinned")));
+      root.appendChild(railStaticGroupHead(l10n("Pinned")));
       const pinList = document.createElement("div");
       pinList.className = "rail-list rail-pinned";
       for (const s of pinned) {
@@ -9761,16 +9768,13 @@
     }
 
     if (groups) {
-      for (const { title, entries } of groups.sections) {
-        if (title) root.appendChild(railStaticGroupHead(title));
-        const list = document.createElement("div");
-        list.className = "rail-list rail-recent";
-        for (const s of entries) {
-          list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
-        }
-        root.appendChild(list);
+      const list = document.createElement("div");
+      list.className = "rail-list rail-recent";
+      for (const s of groups.recent) {
+        list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
       }
-      if (!shownAnything && q && !groups.sections.some(({ entries }) => entries.length)) {
+      root.appendChild(list);
+      if (!shownAnything && q && !groups.recent.length) {
         root.appendChild(railNote(l10n("No matches.")));
       }
     } else {
@@ -9949,7 +9953,7 @@
 
   /**
    * Collapsible group header: label first, chevron AFTER (not before).
-   * Pinned and the Recent date headings use static labels.
+   * Pinned uses a static label.
    */
   function railCollapsibleGroupHead(opts) {
     const head = document.createElement("div");
@@ -11348,6 +11352,17 @@
     }
   }
 
+  function railSessionProjectMark(cwd) {
+    const home = state.repos.find((repo) => sameCwd(repo.cwd, cwd));
+    const mark = document.createElement("span");
+    mark.className = "rail-twisty";
+    mark.setAttribute("aria-hidden", "true");
+    mark.innerHTML = repoMarkHTML(home);
+    const color = repoColorOf(home);
+    if (color) mark.dataset.repoColor = color;
+    return mark;
+  }
+
   function renderRailSessionRow(s, repo, opts) {
     const row = document.createElement("div");
     // The desktop may paint an editor's selection. Row actions still act on
@@ -11382,17 +11397,7 @@
       row.click();
     };
 
-    let agent;
-    if (opts?.recent || showProviderGlyphs()) {
-      agent = makeProviderGlyph(s.provider, state.dots[s.id], s.id);
-    } else {
-      const dot = document.createElement("span");
-      // Same attribute the history popover uses, so `sessionDot` patches both
-      // surfaces at once without the rail subscribing to anything of its own.
-      dot.setAttribute("data-session-dot", s.id);
-      applySessionDot(dot, state.dots[s.id]);
-      agent = dot;
-    }
+    const agent = makeProviderGlyph(sessionAgentId(s), state.dots[s.id], s.id);
 
     const label = document.createElement("span");
     label.className = "rail-session-name";
@@ -11407,20 +11412,13 @@
     let name = sessionRowName(s);
     if (s.worktreeLabel && name.startsWith("(WT)")) name = name.slice(4).trim() || l10n("Worktree");
     label.textContent = name;
-    if (opts?.recent) {
-      const home = state.repos.find((r) => sameCwd(r.cwd, repo.cwd));
-      const mark = document.createElement("span");
-      mark.className = "rail-twisty";
-      mark.setAttribute("aria-hidden", "true");
-      mark.innerHTML = repoMarkHTML(home);
-      const color = repoColorOf(home);
-      if (color) mark.dataset.repoColor = color;
-      appendRecentRailRow(row, { mark, label, branch, project: railRepoLabelFor(repo.cwd), time: s.updatedAt, agent });
-    } else {
-      row.appendChild(agent);
-      if (branch) row.appendChild(branch);
-      row.appendChild(label);
-    }
+    const isPinned = sessionIsPinned(s);
+    const showProject = opts?.recent || opts?.showRepo;
+    const cwd = showProject ? recentProjectCwd(s) || repo.cwd : repo.cwd;
+    const project = showProject ? railRepoLabelFor(cwd) : undefined;
+    const mark = showProject ? railSessionProjectMark(cwd) : undefined;
+    appendSessionIdentity(row, { mark, label, branch, project, time: s.updatedAt, agent,
+      pinIcon: showProject && isPinned ? ICON.pinFilled : undefined });
     // The click is waiting for a load another view started (sessionOpening).
     const opening = state.railTransition;
     if (mainActive && opening && opening.kind === "resume" && opening.queued && opening.sessionId === s.id) {
@@ -11431,23 +11429,6 @@
       row.appendChild(note);
     }
 
-    // In the Pinned group a row has left its project behind, so it has to say
-    // which one it came from — two conversations called "Untitled" are otherwise
-    // indistinguishable, and opening the wrong one moves the whole tab.
-    if (opts?.showRepo && !opts.recent) {
-      const where = document.createElement("span");
-      where.className = "rail-session-repo";
-      // Prefer the catalog's label: the host disambiguates repos that share a
-      // leaf name (two checkouts both called "project" become distinguishable
-      // there). Falling back to the leaf covers a worktree session, whose cwd is
-      // a subdirectory and so names no catalog row.
-      const home = state.repos.find((r) => sameCwd(r.cwd, s.cwd));
-      where.textContent = home?.label || cwdLeaf(s.cwd);
-      where.title = s.cwd || "";
-      row.appendChild(where);
-    }
-
-    const isPinned = sessionIsPinned(s);
     if (isPinned) row.classList.add("pinned");
 
     // Optimistic new-session placeholder: presentation only. No pin/rename/

@@ -351,19 +351,21 @@ describe("session rows (regression: only the label was clickable)", () => {
     return h;
   }
 
-  it("renders one row per session with name + meta", () => {
+  it("renders one row per session with project, age and message count available", () => {
     const { doc } = openWithSessions();
     const rows = doc.querySelectorAll(".history-row");
     expect(rows).toHaveLength(2);
     expect(rows[0].querySelector(".history-row-name")!.textContent).toBe("Add subtract fn");
-    expect(rows[0].querySelector(".history-row-meta")!.textContent).toContain("4 msg");
+    expect(rows[0].querySelector(".history-row-meta")!.textContent).toContain("project · 1m");
+    expect(rows[0].querySelector(".history-row-meta")?.getAttribute("title")).toBe("4 msg");
+    expect(rows[0].querySelector(".history-row-meta .rail-twisty svg")).not.toBeNull();
   });
 
-  it("keeps a legacy remote dot-only, then shows provider glyphs for two connected agents", () => {
+  it("leads each row with its agent, Grok when none is named, with one connected agent", () => {
     const h = openWithSessions(true);
-    expect(h.doc.querySelectorAll(".history-row .provider-glyph")).toHaveLength(0);
-    expect(h.doc.querySelectorAll(".history-row > .history-row-dot")).toHaveLength(2);
-    expect(h.doc.querySelectorAll(".history-row .provider-status-badge")).toHaveLength(0);
+    expect(h.doc.querySelectorAll(".history-row .provider-glyph.provider-grok")).toHaveLength(2);
+    expect(h.doc.querySelectorAll(".history-row > .history-row-dot")).toHaveLength(0);
+    expect(h.doc.querySelectorAll(".history-row .provider-status-badge")).toHaveLength(2);
 
     dispatch(h.window, {
       type: "sessions",
@@ -381,8 +383,8 @@ describe("session rows (regression: only the label was clickable)", () => {
         { id: "codex", connected: false },
       ],
     });
-    expect(h.doc.querySelectorAll(".history-row .provider-glyph")).toHaveLength(0);
-    expect(h.doc.querySelectorAll(".history-row > .history-row-dot")).toHaveLength(2);
+    expect(h.doc.querySelectorAll(".history-row .provider-glyph")).toHaveLength(2);
+    expect(h.doc.querySelectorAll(".history-row > .history-row-dot")).toHaveLength(0);
 
     dispatch(h.window, {
       type: "providerState",
@@ -411,11 +413,30 @@ describe("session rows (regression: only the label was clickable)", () => {
     )).toBe(true);
   });
 
+  it("renders a legacy entry without agent or timestamp as Grok, with its project and no age", () => {
+    const { window, doc } = openWithSessions(true);
+    dispatch(window, { type: "sessions", entries: [{ id: "legacy", displayName: "Legacy" }], activeId: null });
+    const row = doc.querySelector(".history-row")!;
+    expect(row.firstElementChild?.classList.contains("provider-grok")).toBe(true);
+    expect(row.querySelector(".session-row-time")).toBeNull();
+    expect(row.querySelector(".history-row-meta")?.textContent).toBe("project");
+  });
+
   it("resumes the session when the row's META area (not the label) is clicked", () => {
     const { window, posted, doc } = openWithSessions();
     const meta = doc.querySelector(".history-row .history-row-meta") as HTMLElement;
     click(window, meta); // a non-label part of the row
 
+    expect(posted).toContainEqual({ type: "resumeSession", id: "s1", cwd: undefined, claim: true });
+  });
+
+  it("opens a History row by keyboard without activating its nested actions", () => {
+    const { window, posted, doc } = openWithSessions();
+    const row = doc.querySelector<HTMLElement>('.history-row[data-session-id="s1"]')!;
+    expect(row.getAttribute("role")).toBe("button");
+    expect(row.tabIndex).toBe(0);
+    row.focus();
+    row.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(posted).toContainEqual({ type: "resumeSession", id: "s1", cwd: undefined, claim: true });
   });
 

@@ -141,7 +141,7 @@ The goal of layers (1)+(2) is to make the protocol surface and UI logic regressi
 - The operator check for the packaged Codex and adapter is `npm run smoke:acp -- --provider=codex`. Set `CODEX_CLI_PATH` to the SHA-256-verified Codex binary in temporary storage and `CODEX_HOME` to an isolated home with test credentials. Evidence is written under `.verification/acp-smoke/`.
 - Every new filesystem or network stream has fault-injection coverage for its asynchronous error paths.
 - **A green `tsc --noEmit` says nothing about this directory.** `tsconfig.json` is `include: ["src/**/*"]`, and vitest transpiles with esbuild rather than typechecking — so a type error in a test file passes every gate we run. A duplicate import in a test survived six of them. Read test code as unchecked code.
-- **Picker colour** (`npm run e2e:hc-colour`). Chromium renders the shipped CSS in light, dark, VS Code high contrast fixtures and emulated Windows forced colours. It checks selected outlines, distinct bar tones and contrast for the chosen effort and model check. Frames land in `.screens/`.
+- **Picker colour** (`npm run e2e:hc-colour`). Chromium renders the shipped CSS in light, dark, VS Code high contrast fixtures and emulated Windows forced colours. It checks selected outlines, distinct bar tones and contrast for the chosen effort and model check. It also renders the Projects webview's Recent and Projects lists and measures row geometry. Frames land in `.screens/`.
 - A VS Code colour token is used in the ROLE it was defined for, and `test/theme-token-roles.test.ts` enforces it across `media/*.css`. `button.background` is a surface, legible only under `button.foreground`; Dark High Contrast sets it to pure black, which is how a check mark and the filled effort dots became invisible (#139). A foreground mark takes a foreground token.
 
 ---
@@ -647,8 +647,10 @@ posted.
 - A phone shows the Projects tree and New session until the host supplies `recentSessions`, even with Recent saved. An empty frame enables the switch.
 - Chat rail search covers focus and dismissal, the Projects tree, old-host
   local filtering, debounce, and stale replies in `projects-rail.dom.test.ts`.
-  This suite and `vscode-projects-rail.dom.test.ts` also check Recent's local
-  day boundaries, static headings, empty groups and results without headings.
+  This suite and `vscode-projects-rail.dom.test.ts` also check newest-first Recent,
+  a single Pinned group, matching search results, each agent's glyph (Grok when a
+  session names none, a neutral mark for one this client does not know), one-line
+  project rows and in-place status updates against a fresh row. `webview-ui.dom.test.ts` covers the same session identity in History.
   `recent-strict.test.ts` checks matches past 50, current names and project
   labels, scope revocation, and lazy automation reads. `remote-frames.test.ts`
   and `remote-policy.test.ts` exercise the request and remote row boundary.

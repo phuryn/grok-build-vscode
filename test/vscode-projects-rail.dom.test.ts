@@ -792,7 +792,7 @@ describe("VS Code projects rail renderer", () => {
   });
 
   describe("Recent", () => {
-    it("groups by local activity date and keeps matching search rows in their existing order without headings", () => {
+    it("keeps one newest-first list below Pinned and matching search rows in order", () => {
       const { window, doc } = h;
       const api = railApi(window);
       loadCatalog(api);
@@ -815,20 +815,50 @@ describe("VS Code projects rail renderer", () => {
         return [head.querySelector(".rail-head-title")?.textContent, ...names(head.nextElementSibling!)];
       });
       expect(sections()).toEqual([
-        ["Pinned", "Pinned chat"], ["Today", "Today chat"],
-        ["Yesterday", "Late chat", "Early chat"], ["Older", "Older chat"],
+        ["Pinned", "Pinned chat"],
       ]);
+      expect(names(doc)).toEqual(["Pinned chat", "Today chat", "Late chat", "Early chat", "Older chat"]);
+      expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
       expect(doc.querySelector(".rail-recent-pinned")).toBeNull();
       const search = doc.querySelector<HTMLInputElement>("#rail-search")!;
       search.value = "chat";
       search.dispatchEvent(new window.Event("input"));
-      expect(sections()).toEqual([]);
+      expect(sections()).toEqual([["Pinned", "Pinned chat"]]);
       expect(names(doc)).toEqual(["Pinned chat", "Today chat", "Late chat", "Early chat", "Older chat"]);
       search.value = "";
       search.dispatchEvent(new window.Event("input"));
       api.onMessage({ type: "pinnedSessions", entries: [], dots: {} });
       api.onMessage({ type: "recentSessions", entries: [entries[1]], dots: {} });
-      expect(sections()).toEqual([["Today", "Today chat"]]);
+      expect(sections()).toEqual([]);
+      expect(names(doc)).toEqual(["Today chat"]);
+    });
+
+    it("renders all known agents with one connected, keeps unknown time empty and patches status in place", () => {
+      const { window, doc } = h;
+      const api = railApi(window);
+      loadCatalog(api);
+      const cwd = repos[0].cwd;
+      const providers = ["grok", "codex", "claude", "muse", "agy", "deepseek"];
+      const entries = providers.map((provider, i) => ({ ...row(provider, cwd, provider, Date.now() - i * 60_000), provider }));
+      const legacy = { id: "legacy", cwd, displayName: "Legacy" };
+      const newer = { ...row("newer", cwd, "Newer agent", 1), provider: "future" };
+      api.onMessage({ type: "providerState", providers: [{ id: "grok", connected: true }] });
+      const frame = { type: "recentSessions", entries: [...entries, legacy, newer], dots: {} };
+      api.onMessage(frame);
+      (doc.getElementById("rail-tab-recent") as HTMLElement).click();
+      for (const provider of providers) {
+        expect(doc.querySelector(`[data-session-id="${provider}"]`)?.firstElementChild?.classList.contains("provider-" + provider)).toBe(true);
+      }
+      const unknown = doc.querySelector('[data-session-id="legacy"]')!;
+      expect(unknown.firstElementChild?.classList.contains("provider-grok")).toBe(true);
+      expect(doc.querySelector('[data-session-id="newer"]')!.firstElementChild?.matches(".history-row-dot")).toBe(true);
+      expect(unknown.querySelector(".session-row-time")).toBeNull();
+      const before = doc.querySelector('[data-session-id="grok"]')!;
+      api.onMessage({ type: "sessionDot", id: "grok", dot: "working" });
+      expect(doc.querySelector('[data-session-id="grok"]')).toBe(before);
+      const patched = before.outerHTML;
+      api.onMessage({ ...frame, dots: { grok: "working" } });
+      expect(doc.querySelector('[data-session-id="grok"]')?.outerHTML).toBe(patched);
     });
 
     it("has no import row in either tab", () => {
@@ -885,11 +915,11 @@ describe("VS Code projects rail renderer", () => {
       expect(doc.querySelector(".rail-projects")).toBeNull();
       expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(50);
       expect(doc.querySelectorAll(".rail-recent .rail-more")).toHaveLength(0);
-      expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.classList).toContain("rail-head");
+      expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.classList).toContain("rail-recent");
       const first = doc.querySelector<HTMLElement>(".rail-recent .rail-session")!;
       expect(first.dataset.sessionId).toBe("worktree");
       expect(first.getAttribute("aria-current")).toBe("true");
-      expect(first.querySelector(".rail-twisty")?.innerHTML).toBe(treeMark.innerHTML);
+      expect(first.querySelector(".rail-recent-meta .rail-twisty")?.innerHTML).toBe(treeMark.innerHTML);
       expect(first.querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBe("blue");
       expect(first.querySelector(".rail-recent-title")?.firstElementChild?.className).toBe("rail-session-branch");
       expect(first.querySelector(".rail-recent-meta")?.textContent).toBe("beta · 1m");
@@ -1486,7 +1516,7 @@ describe("worktree markers and tooltips in the VS Code Projects rail", () => {
     api.onMessage({
       type: "sessions",
       entries: [
-        { ...row("wt-other", worktreeInfo.path, "Fix login", 10), worktreeInfo },
+        { ...row("wt-other", worktreeInfo.path, "Fix login", 10), worktreeInfo, provider: "grok" },
         { ...row("wt-here", worktreeInfo.path, "Here now", 9), worktreeInfo: { ...worktreeInfo, inWindow: true } },
         { ...row("wt-legacy", "/work/alpha/.wt", "(WT) Old worktree", 8), worktreeLabel: "old-wt", worktreeInfo: { ...worktreeInfo, managed: false, branch: "old-wt", path: "/work/alpha/.wt" } },
         row("plain", "/work/alpha", "Normal chat", 7),
@@ -1502,7 +1532,7 @@ describe("worktree markers and tooltips in the VS Code Projects rail", () => {
     (doc.querySelector(".rail-more") as HTMLElement)?.click();
 
     const otherRow = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-other"]')!;
-    expect(otherRow.querySelector(".history-row-dot")?.getAttribute("data-dot")).toBe("working");
+    expect(otherRow.querySelector(".provider-status-badge")?.getAttribute("data-dot")).toBe("working");
     expect(otherRow.querySelector(".rail-session-branch svg")).not.toBeNull();
     expect(otherRow.querySelector(".rail-session-name")?.textContent).toBe("Fix login");
     expect(otherRow.title).toBe([
@@ -1515,7 +1545,7 @@ describe("worktree markers and tooltips in the VS Code Projects rail", () => {
     expect(otherRow.title).not.toContain("Explorer, Source Control");
 
     const hereRow = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-here"]')!;
-    expect(hereRow.querySelector(".history-row-dot")?.getAttribute("data-dot")).toBe("needs-you");
+    expect(hereRow.querySelector(".provider-grok .provider-status-badge")?.getAttribute("data-dot")).toBe("needs-you");
     expect(hereRow.querySelector(".rail-session-branch svg")).not.toBeNull();
     expect(hereRow.title).not.toContain("Click to open it in its own VS Code window");
 
@@ -1536,5 +1566,7 @@ describe("worktree markers and tooltips in the VS Code Projects rail", () => {
     const otherMulti = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-other"]')!;
     expect(otherMulti.querySelector(".provider-glyph .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
     expect(otherMulti.querySelector(".rail-session-branch svg")).not.toBeNull();
+    expect(doc.querySelector('[data-session-id="wt-here"] .provider-glyph.provider-grok')).not.toBeNull();
+    expect(otherMulti.querySelector(".session-row-time")?.getAttribute("title")).toBe(new Date(10).toLocaleString());
   });
 });

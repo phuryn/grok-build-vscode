@@ -522,27 +522,14 @@
     return row.projectCwd || row.worktreeInfo?.projectPath || row.addableCwd || row.cwd;
   }
 
-  function recentRailGroups(entries, pins, matches, groupByDate) {
+  function recentRailGroups(entries, pins, matches) {
     const byId = new Map((entries || []).map((row) => [row.id, row]));
     const pinned = pins.filter((row) => row.recentEligible ?? byId.has(row.id));
+    const visiblePins = pinned.map((row) => ({ ...row, ...byId.get(row.id) })).filter(matches);
     for (const row of pinned) byId.delete(row.id);
-    const recent = [...byId.values()].filter(matches).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-    const visiblePins = pinned.filter(matches);
-    if (!groupByDate || !recent.length) return { pinned: visiblePins, sections: [{ title: "", entries: recent }] };
-
-    const now = new Date(Date.now());
-    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
-    const today = now.setHours(0, 0, 0, 0);
-    const sections = [
-      { title: l10n("Today"), entries: [] },
-      { title: l10n("Yesterday"), entries: [] },
-      { title: l10n("Older"), entries: [] },
-    ];
-    for (const row of recent) {
-      const section = row.updatedAt >= today ? sections[0] : row.updatedAt >= yesterday ? sections[1] : sections[2];
-      section.entries.push(row);
-    }
-    return { pinned: visiblePins, sections: sections.filter((section) => section.entries.length) };
+    const age = (row) => Number.isFinite(row.updatedAt) ? row.updatedAt : 0;
+    const recent = [...byId.values()].filter(matches).sort((a, b) => age(b) - age(a) || a.id.localeCompare(b.id));
+    return { pinned: visiblePins, recent };
   }
 
   // Treat each viewer-local calendar date as a UTC date so clock changes
@@ -552,15 +539,20 @@
     return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
   }
 
-  function recentRailSubtitle(project, timestamp, now = Date.now()) {
-    if (!Number.isFinite(timestamp) || timestamp <= 0) return project;
+  // Hosts name the agent on every session except Grok's, so a missing name is
+  // Grok. A conversation still being created has no agent to show yet.
+  function sessionAgentId(row) {
+    return row.provider || (String(row.id).startsWith("pending-new:") ? "" : "grok");
+  }
+
+  function railSessionAge(timestamp, now = Date.now()) {
+    if (!Number.isFinite(timestamp) || timestamp <= 0 || !Number.isFinite(new Date(timestamp).getTime())) return "";
     const minutes = Math.max(0, Math.floor((now - timestamp) / 60000));
     const days = minutes >= 1440 ? localCalendarDay(now) - localCalendarDay(timestamp) : 0;
-    const time = minutes < 1 ? l10n("Now")
+    return minutes < 1 ? l10n("Now")
       : minutes < 60 ? l10n("{0}m", minutes)
       : days > 0 ? l10n("{0}d", days)
       : l10n("{0}h", Math.floor(minutes / 60));
-    return [project, time].filter(Boolean).join(" · ");
   }
 
   function paintRailTabs(panel, view, choose, inPanel = false) {
@@ -607,19 +599,53 @@
     }
   }
 
-  function appendRecentRailRow(row, { mark, label, branch, project, time, agent }) {
-    row.classList.add("rail-session-recent");
+  // Recent, Pinned, History and the project tree share the same identity.
+  // An omitted project means the containing project heading already names it.
+  function appendSessionIdentity(row, { mark, label, branch, project, time, agent, pinIcon, history = false }) {
+    const inProject = project === undefined;
+    row.classList.add("session-identity");
+    if (!history) row.classList.add(inProject ? "rail-session-in-project" : "rail-session-recent");
     const text = document.createElement("span");
-    text.className = "rail-recent-text";
+    text.className = history ? "history-row-main rail-recent-text" : "rail-recent-text";
     const title = document.createElement("span");
-    title.className = "rail-recent-title";
+    title.className = history ? "history-row-name rail-recent-title" : "rail-recent-title";
+    if (label.title) title.title = label.title;
     if (branch) title.appendChild(branch);
     title.appendChild(label);
     const subtitle = document.createElement("span");
-    subtitle.className = "rail-recent-meta";
-    subtitle.textContent = recentRailSubtitle(project, time);
+    subtitle.className = history ? "history-row-meta rail-recent-meta" : "rail-recent-meta";
+    if (project) {
+      if (mark) {
+        mark.classList.add("session-project-mark");
+        subtitle.appendChild(mark);
+      }
+      const name = document.createElement("span");
+      name.className = "rail-session-repo";
+      name.textContent = project;
+      name.title = project;
+      subtitle.appendChild(name);
+    }
+    const age = railSessionAge(time);
+    if (age) {
+      if (project) subtitle.appendChild(document.createTextNode(" · "));
+      const when = document.createElement("time");
+      when.className = "session-row-time";
+      when.textContent = age;
+      const date = new Date(time);
+      when.dateTime = date.toISOString();
+      when.title = date.toLocaleString();
+      subtitle.appendChild(when);
+    }
+    if (pinIcon) {
+      const pin = document.createElement("span");
+      pin.className = "session-pin-mark";
+      pin.setAttribute("aria-hidden", "true");
+      pin.innerHTML = pinIcon;
+      subtitle.appendChild(pin);
+    }
     text.append(title, subtitle);
-    row.append(mark, text, agent);
+    row.append(agent, text);
+    return subtitle;
   }
 
   // Prefer the description's versioned lead when the advertised name is only a
@@ -3745,7 +3771,7 @@
     return !event.isTrusted && event.source === null;
   }
 
-  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, railProjectCwd, recentRailGroups, paintRailTabs, appendRecentRailRow, isPageHostMessage });
+  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, railProjectCwd, recentRailGroups, paintRailTabs, appendSessionIdentity, sessionAgentId, isPageHostMessage });
 
   Object.assign(api, { USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage });
 

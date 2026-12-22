@@ -632,6 +632,40 @@ try {
   );
   log(`rail shows ${shown.length} fixture conversations, newest first`);
 
+  // Capture the real catalog in both rail tabs and palettes before the
+  // independent file-panel sweep. Hover may reveal actions, never move text.
+  const originalTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => {
+      localStorage.setItem("grok-desktop-theme", theme);
+      window.__grokRefreshDesktopTheme();
+    }, theme);
+    for (const view of ["recent", "projects"]) {
+      await page.locator("#rail-tab-" + view).click();
+      const row = page.locator(".rail-session:has(.session-row-time):has(.rail-session-actions)").first();
+      await row.waitFor();
+      const geometry = async () => row.evaluate(el => {
+        const box = name => el.querySelector(name).getBoundingClientRect().toJSON();
+        return { title: box(".rail-recent-title"), time: box(".session-row-time"), actions: box(".rail-session-actions") };
+      });
+      const rest = await geometry();
+      await row.hover();
+      const hover = await geometry();
+      assert.deepEqual(hover, rest, `${theme} ${view} row actions moved text`);
+      assert.ok(hover.title.right <= hover.actions.left + 1 && hover.time.right <= hover.actions.left + 1,
+        `${theme} ${view} actions overlap identity`);
+      await shot(`phase2-desktop-${view}-${theme}`);
+    }
+    await page.locator("#history-btn").click();
+    await page.locator(".history-row .session-row-time").first().waitFor();
+    await shot(`phase2-desktop-history-${theme}`);
+    await page.keyboard.press("Escape");
+  }
+  await page.evaluate(theme => {
+    localStorage.setItem("grok-desktop-theme", theme || "dark");
+    window.__grokRefreshDesktopTheme();
+  }, originalTheme);
+
   if (!(await page.locator("#desk-ft-panel").isVisible().catch(() => false))) {
     await page.locator("#desk-ft-top-toggle").click();
   }

@@ -281,20 +281,15 @@ describe("VS Code projects rail section parity", () => {
     expect(dangerHover![1]).not.toMatch(/button-hoverBackground/);
   });
 
-  it("matches desktop row rhythm and uses an opaque layered action scrim", () => {
+  it("matches desktop row rhythm and keeps row actions in the row", () => {
     expect(railCss).toMatch(/--rail-row-font-size:\s*13px/);
     expect(railCss).toMatch(/--rail-row-min-height:\s*24px/);
     expect(railCss).toMatch(/--rail-repo-font-size:\s*14px/);
     expect(railCss).toMatch(/\.rail-repo\.collapsed\s+\.rail-sessions\s*{\s*display:\s*none/);
-    expect(railCss).toMatch(
-      /\.rail-session\.active\s+\.rail-session-actions,\s*\.rail-session\.open\s+\.rail-session-actions\s*{[\s\S]*?var\(--rail-selection-bg\)[\s\S]*?var\(--vscode-sideBar-background\)/,
-    );
-    expect(railCss).toMatch(
-      /\.rail-session\.active\s*{\s*--rail-selection-bg:\s*var\(--vscode-list-activeSelectionBackground\)/,
-    );
-    expect(railCss).toMatch(
-      /\.rail-repo-actions,[\s\S]*?\.rail-session-actions\s*{[\s\S]*?var\(--rail-hover-bg,[\s\S]*?var\(--vscode-sideBar-background\)/,
-    );
+    expect(railCss).toMatch(/\.rail-session\.active\s*{\s*--rail-selection-bg:\s*var\(--vscode-list-activeSelectionBackground\)/);
+    const actions = railCss.match(/\.rail-repo-actions,\s*\.rail-session-actions\s*{[^}]+}/)?.[0];
+    expect(actions).toMatch(/position:\s*relative/);
+    expect(actions).not.toMatch(/background:/);
     expect(railCss).not.toMatch(/#[0-9a-f]{3,8}\b/i);
   });
 });

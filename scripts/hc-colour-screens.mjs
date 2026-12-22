@@ -97,5 +97,77 @@ try {
 
     console.log(`[hc-colour] ${fixture.name}: selected effort ${mark.barRatio.toFixed(2)}:1, model check ${mark.checkRatio.toFixed(2)}:1 → ${file}`);
     await p.close();
+
+    // Render the separate Projects webview's actual row code in each palette.
+    const rail = await browser.newPage({ viewport: { width: 320, height: 720 },
+      colorScheme: fixture.light ? "light" : "dark", forcedColors: fixture.forced ? "active" : "none" });
+    const read = file => fs.readFileSync(file, "utf8");
+    const markup = read("src/sidebar.ts").match(/<aside id="projects-rail" class="projects-rail"[\s\S]*?<\/aside>/)[0]
+      .replace(/\$\{l10n\("([^"]*)"\)\}/g, "$1");
+    await rail.setContent(`<!doctype html><html data-theme="${fixture.light ? "light" : "dark"}"><head><style>
+      ${palette}${light}${read("media/projects-rail.css")}
+      body { ${fixture.tokens || ""} }
+    </style></head><body class="${fixture.body || (fixture.light ? "vscode-light" : "vscode-dark")}">${markup}</body></html>`);
+    await rail.evaluate(() => {
+      window.acquireVsCodeApi = () => ({ getState: () => ({}), setState: () => {}, postMessage: () => {} });
+    });
+    for (const file of ["webview-helpers.js", "repo-icons.js", "repo-icon-picker.js", "projects-rail.js"]) {
+      await rail.addScriptTag({ content: read("media/" + file) });
+    }
+    await rail.evaluate(() => {
+      const send = data => window.dispatchEvent(new MessageEvent("message", { data }));
+      const cwd = "/work/alpha", other = "/work/notes", now = Date.now();
+      const entry = (id, cwd, displayName, provider, minutes) =>
+        ({ id, cwd, displayName, provider, updatedAt: now - minutes * 60_000 });
+      const entries = [
+        entry("a", cwd, "Improve request retries", "claude", 0),
+        entry("b", cwd, "Review the connection flow", "codex", 60),
+        entry("c", cwd, "Update the desktop picker", "grok", 120),
+        entry("d", other, "Polish the panel header", "muse", 180),
+        entry("e", other, "Draft release notes", "agy", 2880),
+      ];
+      send({ type: "repos", selectedCwd: cwd, activeCwd: cwd, canAddProject: true, entries: [
+        { cwd, label: "alpha", available: true, color: "teal", icon: "cloud" },
+        { cwd: other, label: "Field Notes", available: true, color: "green", icon: "rocket" },
+      ] });
+      send({ type: "providerState", providers: [{ id: "grok", connected: true }] });
+      send({ type: "sessions", activeId: "a", entries: entries.slice(0, 3), dots: { a: "working", b: "needs-you" } });
+      send({ type: "repoSessions", cwd: other, entries: entries.slice(3), total: 2, dots: {} });
+      send({ type: "pinnedSessions", entries: [{ ...entries[4], pinnedAt: now, recentEligible: true }], dots: {} });
+      send({ type: "recentSessions", entries, dots: {} });
+    });
+    for (const view of ["recent", "projects"]) {
+      await rail.locator("#rail-tab-" + view).click();
+      const problems = await rail.evaluate(() => {
+        const rows = [...document.querySelectorAll(".rail-session")];
+        const bad = [];
+        for (const row of rows) {
+          const box = el => el.getBoundingClientRect();
+          const title = row.querySelector(".rail-recent-title"), time = row.querySelector(".session-row-time");
+          const actions = row.querySelector(".rail-session-actions");
+          if (!title || !time || !actions || !row.firstElementChild.matches(".provider-glyph")) {
+            bad.push("missing identity " + row.dataset.sessionId);
+            continue;
+          }
+          const height = row.classList.contains("rail-session-in-project") ? 28 : 48;
+          if (Math.abs(box(row).height - height) > 1 || box(title).right > box(actions).left + 1 ||
+              box(time).right > box(actions).left + 1) bad.push("row geometry " + row.dataset.sessionId);
+        }
+        if (!rows.length) bad.push("no rows");
+        return bad;
+      });
+      assert.deepEqual(problems, [], `${fixture.name} ${view} rail`);
+      if (fixture.forced || fixture.body?.includes("high-contrast")) {
+        const outline = await rail.locator(".rail-session.active").first().evaluate(row => {
+          const style = getComputedStyle(row);
+          return style.outlineStyle === "solid" && parseFloat(style.outlineWidth) >= 1;
+        });
+        assert.equal(outline, true, `${fixture.name} ${view}: active conversation retains a selection outline`);
+      }
+      await rail.locator(".rail-session").first().hover();
+      await rail.screenshot({ path: path.join(out, `phase2-vscode-${view}-${fixture.name}.png`) });
+    }
+    await rail.close();
+    console.log(`[hc-colour] ${fixture.name}: Projects webview Recent and Projects row geometry passed`);
   }
 } finally { await browser.close(); }

@@ -102,6 +102,9 @@ function expectLocalized(el: HTMLElement) {
     if (english.has(label)) return;
     // Message timestamps use the existing locale time formatter.
     if (node.matches(".msg-timestamp") && /^\d{1,2}:\d{2}(?:\s*[AP]M)?$/i.test(label)) return;
+    // Session age tooltips use the locale date/time formatter.
+    if (node.matches("time.session-row-time") && field === "title" &&
+      label === new Date(node.getAttribute("datetime")!).toLocaleString()) return;
     // Context usage belongs to the excluded context controls.
     if (node.closest("#donut")) return;
     let remaining = label;
@@ -265,7 +268,7 @@ describe("chat panel pseudo-locale", () => {
     click(window, history);
     catalog(h);
     const popover = element(doc, "#history-popover");
-    expect(popover.textContent).toContain(pseudo("5m ago"));
+    expect(popover.textContent).toContain(pseudo("5m"));
     expectLocalized(popover);
     click(window, element(popover, '[data-session-id="other"] .history-action-danger'));
     const confirmation = element(doc, ".confirm-overlay");

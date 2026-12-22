@@ -87,7 +87,6 @@
     previewsAsked: {},
     pinnedSessions: [],
     pinnedKnown: false,
-    showProviderGlyphs: false,
     dots: {},
     // Recent comes from the host's authorized history.
     recentSessions: null,
@@ -479,8 +478,14 @@
   };
 
   function makeProviderGlyph(provider, dot, sessionId) {
-    const id = provider === "codex" || provider === "claude" || provider === "muse" && state.museAdvertised
-      || provider === "agy" && state.agyAdvertised || provider === "deepseek" && state.deepseekAdvertised ? provider : "grok";
+    if (!Object.hasOwn(PROVIDER_LOGO_PATHS, provider)) {
+      const mark = document.createElement("span");
+      mark.className = "history-row-dot";
+      mark.setAttribute("data-session-dot", sessionId);
+      applyDot(mark, dot);
+      return mark;
+    }
+    const id = provider;
     const glyph = document.createElement("span");
     glyph.className = "provider-glyph provider-" + id;
     glyph.title = id === "codex" ? "Codex" : id === "claude" ? "Claude" : id === "muse" ? "Muse Code" : id === "agy" ? "Antigravity" : id === "deepseek" ? "DeepSeek" : "Grok";
@@ -961,11 +966,11 @@
 
     const pins = state.pinnedKnown ? uniqueSessionRows(pinnedRows()) : [];
     const groups = recentView ? helpers.recentRailGroups(state.recentSessions, pins,
-      (s) => matchesFilter(sessionRowName(s)) || matchesFilter(repoLabelFor(helpers.railProjectCwd(s))), !q) : null;
+      (s) => matchesFilter(sessionRowName(s)) || matchesFilter(repoLabelFor(helpers.railProjectCwd(s)))) : null;
     const pinned = groups?.pinned ?? pins.filter(
       (s) => matchesFilter(s.displayName) || matchesFilter(repoLabelFor(s.cwd)));
     if (pinned.length) {
-      if (!recentView || !q) root.appendChild(staticGroupHead(l10n("Pinned")));
+      root.appendChild(staticGroupHead(l10n("Pinned")));
       const list = document.createElement("div");
       list.className = "rail-list rail-pinned";
       for (const s of pinned) {
@@ -977,16 +982,13 @@
     }
 
     if (groups) {
-      for (const { title, entries } of groups.sections) {
-        if (title) root.appendChild(staticGroupHead(title));
-        const list = document.createElement("div");
-        list.className = "rail-list rail-recent";
-        for (const s of entries) {
-          list.appendChild(renderSession(s, { cwd: helpers.railProjectCwd(s), available: true }, { recent: true }));
-        }
-        root.appendChild(list);
+      const list = document.createElement("div");
+      list.className = "rail-list rail-recent";
+      for (const s of groups.recent) {
+        list.appendChild(renderSession(s, { cwd: helpers.railProjectCwd(s), available: true }, { recent: true }));
       }
-      if (!shown && q && !groups.sections.some(({ entries }) => entries.length)) {
+      root.appendChild(list);
+      if (!shown && q && !groups.recent.length) {
         const empty = document.createElement("div");
         empty.className = "rail-note";
         empty.textContent = l10n("No matches.");
@@ -1877,16 +1879,7 @@
       row.click();
     };
 
-    let agent;
-    if (opts?.recent || state.showProviderGlyphs) {
-      agent = makeProviderGlyph(s.provider, state.dots[s.id], s.id);
-    } else {
-      const dot = document.createElement("span");
-      dot.className = "history-row-dot";
-      dot.setAttribute("data-session-dot", s.id);
-      applyDot(dot, state.dots[s.id]);
-      agent = dot;
-    }
+    const agent = makeProviderGlyph(railHelpers().sessionAgentId(s), state.dots[s.id], s.id);
 
     let branch;
     if (s.managedWorktree || s.worktreeInfo || s.worktreeLabel) {
@@ -1902,20 +1895,22 @@
     let name = sessionRowName(s);
     if (s.worktreeLabel && name.startsWith("(WT)")) name = name.slice(4).trim() || l10n("Worktree");
     label.textContent = name;
-    if (opts?.recent) {
-      const home = state.repos.find((r) => sameCwd(r.cwd, repo.cwd));
-      const mark = document.createElement("span");
+    const isPinned = sessionIsPinned(s);
+    const showProject = opts?.recent || opts?.showRepo;
+    const cwd = showProject ? railHelpers().railProjectCwd(s) || repo.cwd : repo.cwd;
+    let mark;
+    if (showProject) {
+      const home = state.repos.find((r) => sameCwd(r.cwd, cwd));
+      mark = document.createElement("span");
       mark.className = "rail-twisty";
       mark.setAttribute("aria-hidden", "true");
       mark.innerHTML = repoMarkHTML(home);
       const color = repoColorOf(home);
       if (color) mark.dataset.repoColor = color;
-      railHelpers().appendRecentRailRow(row, { mark, label, branch, project: repoLabelFor(repo.cwd), time: s.updatedAt, agent });
-    } else {
-      row.appendChild(agent);
-      if (branch) row.appendChild(branch);
-      row.appendChild(label);
     }
+    railHelpers().appendSessionIdentity(row, { mark, label, branch,
+      project: showProject ? repoLabelFor(cwd) : undefined, time: s.updatedAt, agent,
+      pinIcon: showProject && isPinned ? ICON.pinFilled : undefined });
     // The click is waiting for a load another view started (sessionOpening).
     if (active && pendingResume && pendingResume.queued && pendingResume.id === s.id) {
       row.classList.add("opening");
@@ -1925,15 +1920,6 @@
       row.appendChild(note);
     }
 
-    if (opts?.showRepo && !opts.recent) {
-      const where = document.createElement("span");
-      where.className = "rail-session-repo";
-      where.textContent = repoLabelFor(s.worktreeInfo?.projectPath || s.cwd);
-      where.title = s.worktreeInfo?.projectPath || s.cwd || "";
-      row.appendChild(where);
-    }
-
-    const isPinned = sessionIsPinned(s);
     if (isPinned) row.classList.add("pinned");
 
     const actions = document.createElement("div");
@@ -2086,10 +2072,6 @@
         render();
         break;
       case "providerState":
-        state.museAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "muse");
-        state.deepseekAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "deepseek");
-        state.agyAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "agy");
-        state.showProviderGlyphs = Array.isArray(msg.providers) && msg.providers.filter((provider) => provider && provider.connected).length > 1;
         render();
         break;
       case "appPurpose":
@@ -2255,8 +2237,7 @@
       case "sessionDot": {
         if (msg.id) {
           state.dots[msg.id] = msg.dot;
-          const el = document.querySelector(`[data-session-dot="${CSS.escape(msg.id)}"]`);
-          applyDot(el, msg.dot);
+          for (const el of document.querySelectorAll(`[data-session-dot="${CSS.escape(msg.id)}"]`)) applyDot(el, msg.dot);
         }
         break;
       }

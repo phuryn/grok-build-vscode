@@ -265,6 +265,7 @@ it("routes desktop chats and keeps them usable through Files, overlays, and resi
     delete launch.env.GROK_CLOUD_ENVIRONMENT;
     launch.env.NODE_ENV = "test";
     launch.env.GROK_DESKTOP_TEST_ALLOW_MULTIPLE = "1";
+    launch.args.unshift("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4");
     app = await electron.launch({ ...launch, timeout: 45_000 });
     const page = await app.firstWindow();
     await app.evaluate(({ BrowserWindow, screen }) => {
@@ -682,6 +683,7 @@ it("shows every chat in the desktop grid and aligns split headers", async () => 
     delete launch.env.GROK_CLOUD_ENVIRONMENT;
     launch.env.NODE_ENV = "test";
     launch.env.GROK_DESKTOP_TEST_ALLOW_MULTIPLE = "1";
+    launch.args.unshift("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4");
     app = await electron.launch({ ...launch, timeout: 45_000 });
     const page = await app.firstWindow();
     const size = await app.evaluate(({ BrowserWindow, WebContentsView }) => {
@@ -1154,6 +1156,7 @@ it("docks each chat's project and restores each Files toggle independently", asy
       delete launch.env.GROK_CLOUD_ENVIRONMENT;
       launch.env.NODE_ENV = "test";
       launch.env.GROK_DESKTOP_TEST_ALLOW_MULTIPLE = "1";
+      launch.args.unshift("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4");
       return electron.launch({ ...launch, timeout: 45_000 });
     };
     app = await start();
@@ -1423,6 +1426,7 @@ it("restores all grid chats and keeps dictation with its owner", async () => {
       // Use the same single Electron preload as desktopLaunch. The fixture
       // also installs the usual passive trace hooks.
       launch.args[1] = path.join(root, "test/fixtures/fake-desktop-voice.cjs");
+      launch.args.unshift("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4");
       return electron.launch({ ...launch, timeout: 45_000 });
     };
     app = await start(temp);
