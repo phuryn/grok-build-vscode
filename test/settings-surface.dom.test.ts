@@ -614,10 +614,10 @@ describe("dialogs above renderer layers", () => {
     expect(h.layers.depth).toBe(0);
     expect(h.layers.dismissTop()).toBe(false);
   };
-  const restored = (h: H) => {
+  const restored = (h: H, during = 0) => {
     expect(h.doc.body.dataset.modalAbove).toBeUndefined();
     expect(h.layers.depth).toBe(h.depth);
-    expect(h.changes).toEqual([0, h.depth]);
+    expect(h.changes).toEqual([during, h.depth]);
   };
   const choice = (h: H) => (h.window as any).__grokFilePanelConfirm({ title: "Keep this?" });
   const wizardFrame = (h: H, device: unknown = { status: "waiting", code: "ABCD", url: "https://example.test/login" }) =>
@@ -641,18 +641,23 @@ describe("dialogs above renderer layers", () => {
     expect(h.layers.depth).toBe(h.depth);
   });
 
-  it.each(["Escape", "Cancel", "backdrop", "confirm"])("restores both layers after a confirm exits through %s", async (exit) => {
+  // A question is a layer of its own: Back answers Cancel. When it counted as
+  // nothing, Back at "Discard changes?" left the page with the edit unsaved.
+  it.each(["Escape", "Cancel", "backdrop", "confirm", "Back"])("restores both layers after a confirm exits through %s", async (exit) => {
     const h = bootLayers("both");
     const result = choice(h);
-    blocked(h);
-    expect(h.changes).toEqual([0]);
+    expect(h.layers.questionOpen).toBe(true);
+    expect(h.layers.depth).toBe(h.depth + 1);
+    expect(h.changes).toEqual([h.depth + 1]);
     expect(keydown(h.window, { key: "Tab" }).defaultPrevented).toBe(false);
     if (exit === "Escape") keydown(h.window, { key: "Escape" });
+    else if (exit === "Back") expect(h.layers.dismissTop()).toBe(true);
     else click(h.window, h.doc.querySelector(exit === "backdrop" ? ".confirm-overlay"
       : exit === "confirm" ? ".confirm-primary" : ".confirm-btn:not(.confirm-primary)")!);
     expect(await result).toBe(exit === "confirm" ? "confirm" : "cancel");
     expect(h.doc.querySelector(".confirm-overlay")).toBeNull();
-    restored(h);
+    expect(h.layers.questionOpen).toBe(false);
+    restored(h, h.depth + 1);
   });
 
   it.each(["Escape", "Cancel", "scrim", "done"])("restores the layer after Add project exits through %s", (exit) => {
@@ -778,12 +783,12 @@ describe("dialogs above renderer layers", () => {
     const second = choice(h);
     click(h.window, firstButton);
     click(h.window, firstButton);
-    blocked(h);
-    expect(h.changes).toEqual([0]);
+    expect(h.layers.depth).toBe(h.depth + 1);
     click(h.window, h.doc.querySelector(".confirm-primary")!);
     expect(await first).toBe("confirm");
     expect(await second).toBe("confirm");
-    restored(h);
+    expect(h.doc.body.dataset.modalAbove).toBeUndefined();
+    expect(h.layers.depth).toBe(h.depth);
   });
 });
 

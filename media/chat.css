@@ -1160,11 +1160,11 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-menu-value { flex: 0 1 auto; margin-inline-start: auto; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .rail-menu-chevron { display: inline-flex; flex: 0 0 16px; color: var(--vscode-descriptionForeground); }
 .rail-menu-chevron svg { width: 16px; height: 16px; }
-.rail-menu-backdrop { position: fixed; inset: 0; z-index: 59; background: var(--menu-card-dim); touch-action: none; }
+.rail-menu-backdrop { position: fixed; inset: 0; z-index: 59; background: var(--menu-card-dim); touch-action: pinch-zoom; }
 .rail-menu.rail-menu-card {
   box-sizing: border-box; width: max-content; max-width: var(--menu-card-max); gap: 0;
   border-radius: var(--menu-card-radius); overflow: auto; overscroll-behavior: contain;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 .rail-menu-card .rail-menu-item {
   box-sizing: border-box; flex: none; min-height: var(--menu-card-row); padding: 0 12px;
@@ -1182,10 +1182,11 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-touch-page {
   position: fixed; inset: 0; z-index: 58; display: flex; flex-direction: column;
   box-sizing: border-box; overflow: hidden; background: var(--vscode-sideBar-background);
-  color: var(--vscode-foreground); font-size: var(--menu-card-font); touch-action: pan-y;
+  color: var(--vscode-foreground); font-size: var(--menu-card-font); touch-action: pan-y pinch-zoom;
   zoom: calc(1 / var(--chat-zoom, 1));
   height: var(--visual-viewport-height, 100dvh);
 }
+:root[data-viewport-zoomed] :is(.rail-touch-page, .rail-menu-card, .rail-menu-backdrop) { touch-action: auto; }
 .rail-touch-page .picker-page-header { position: relative; flex: none; min-height: 60px; padding: 8px 16px; border: 0; }
 .rail-touch-page .picker-page-header h2 { position: absolute; inset-inline: 60px; text-align: center; font-size: 17px; pointer-events: none; }
 .rail-touch-page .picker-page-back { width: var(--rail-control-size); height: var(--rail-control-size); border-radius: 50%; background: var(--picker-row-background); }
@@ -1262,6 +1263,8 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .project-choice-row[aria-pressed="true"] { color: var(--vscode-textLink-foreground); }
 .project-choice-row[aria-pressed="true"]:not(.rail-menu-project) .project-choice-mark { color: inherit; }
 .project-choice-row .popover-check { font-size: 20px; color: var(--vscode-textLink-foreground); }
+/* The model sheet's groups clip; this one is the list that scrolls. */
+.project-sheet .picker-group.project-choice-list { flex: 0 1 auto; overflow-y: auto; }
 .project-sheet .rail-menu-enter { display: none; }
 .project-choice-row:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 .session-rename-controls { display: flex; gap: 6px; flex: none; }

@@ -2400,7 +2400,13 @@ describe("narrow touch open files", () => {
     expect(h.panel.isOpen()).toBe(true);
     click(h.window, h.document.querySelector(".gfp-page-back"));
     expect(h.document.querySelector(".gfp-tree:not([hidden])")).toBeTruthy();
-    await h.panel.openPath("notes.md");
+    // The tree may no longer list it, so the count stays while it is unsaved.
+    const fromTree = h.document.querySelector(".gfp-page-count") as HTMLElement;
+    expect(fromTree.hidden).toBe(false);
+    click(h.window, fromTree);
+    expect(h.document.querySelectorAll(".gfp-overflow-row")).toHaveLength(1);
+    click(h.window, h.document.querySelector(".gfp-overflow-item"));
+    await settle();
     expect((h.document.querySelector(".gfp-editor") as HTMLTextAreaElement).value).toBe("unsaved");
     click(h.window, h.document.querySelector(".gfp-close"));
     expect(h.panel.isOpen()).toBe(false);

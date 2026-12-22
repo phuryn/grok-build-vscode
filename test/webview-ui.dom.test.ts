@@ -604,6 +604,21 @@ describe("session rows (regression: only the label was clickable)", () => {
     expect(posted).toContainEqual({ type: "clearAllSessions", cwd: "/work/project" });
   });
 
+  it("clears the project on screen after a switch, not the one History opened in", async () => {
+    const { window, posted, doc } = openWithSessions();
+    dispatch(window, {
+      type: "repos",
+      entries: ["project", "other"].map(label => ({ cwd: "/work/" + label, label, available: true, pinned: false, updatedAt: 0 })),
+      selectedCwd: "/work/other",
+      activeCwd: "/work/other",
+    });
+    click(window, doc.querySelector(".history-clear-all") as HTMLElement);
+    expect(doc.querySelector(".confirm-body")?.textContent).toContain("/work/other");
+    click(window, doc.querySelector(".confirm-overlay .confirm-danger") as HTMLElement);
+    await Promise.resolve();
+    expect(posted.filter(message => message.type === "clearAllSessions")).toEqual([{ type: "clearAllSessions", cwd: "/work/other" }]);
+  });
+
   it("hides the Clear all footer when the only session is the active one", () => {
     const h = bootWebview();
     click(h.window, $(h.doc, "history-btn"));

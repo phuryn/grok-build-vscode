@@ -179,6 +179,53 @@ describe("projects rail", () => {
       h.window.happyDOM.abort();
     });
 
+    const historyMenu = (h: ReturnType<typeof setup>, id: string) => {
+      h.open();
+      h.pick("History");
+      click(h.window, h.doc.querySelector(`.history-row[data-session-id="${id}"] .rail-menu-btn`)!);
+    };
+
+    it("leaves History before Find opens in the conversation behind it", () => {
+      const h = setup();
+      historyMenu(h, "s1");
+      h.pick("Find in conversation");
+      expect(h.doc.querySelector(".rail-touch-page")).toBeNull();
+      expect((h.doc.activeElement as HTMLElement).closest(".find-bar, #find-bar")).not.toBeNull();
+      h.window.happyDOM.abort();
+    });
+
+    it("cancels a rename in History with Escape and keeps the page open", () => {
+      const h = setup();
+      historyMenu(h, "s2");
+      h.pick("Rename");
+      const field = h.doc.querySelector<HTMLInputElement>(".history-rename")!;
+      field.focus();
+      field.value = "Unwanted";
+      h.key("Escape");
+      expect(h.doc.querySelector(".history-rename")).toBeNull();
+      expect(h.doc.querySelector(".rail-touch-page")).not.toBeNull();
+      expect(h.posted.filter(message => message.type === "renameSession")).toEqual([]);
+      h.window.happyDOM.abort();
+    });
+
+    it("keeps New session and History while another conversation opens, but not Rename or Delete", () => {
+      const h = setup();
+      h.open();
+      h.pick("History");
+      click(h.window, h.doc.querySelector('.history-row[data-session-id="s2"]')!);
+      h.open();
+      const card = h.doc.querySelector(".rail-menu-card")!;
+      for (const label of ["New session", "History"]) expect(disabledItem(card, label)).toBe(false);
+      for (const label of ["Rename", "Delete"]) expect(disabledItem(card, label)).toBe(true);
+      dispatch(h.window, { type: "error", text: "Not found", resumeFailed: { id: "s2" } });
+      dispatch(h.window, { ...sessionsFrame([row("s1", repos[0].cwd, "Alpha one")]), activeId: "s1" });
+      h.api.dismissTop();
+      h.open();
+      const after = h.doc.querySelector(".rail-menu-card")!;
+      for (const label of ["New session", "History", "Rename", "Delete"]) expect(disabledItem(after, label)).toBe(false);
+      h.window.happyDOM.abort();
+    });
+
     it.each(["Cancel", "Save changes", "Enter", "Escape", "blur"])("edits the captured header title with %s", async action => {
       const h = setup();
       h.open();

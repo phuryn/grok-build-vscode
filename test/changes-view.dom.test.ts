@@ -154,6 +154,7 @@ function harness(options: {
   touch?: boolean;
   write?: () => Promise<unknown>;
   list?: (scopeId: string, relPath: string) => Promise<unknown>;
+  confirm?: () => Promise<string>;
 } = {}) {
   const window = new Window({ url: "https://example.test/" });
   if (options.touch) {
@@ -183,9 +184,11 @@ function harness(options: {
   const runs: Array<Record<string, unknown>> = [];
   const diffs: string[] = [];
   let statusCalls = 0;
+  let scopeListener: ((scope: Record<string, string>) => void) | null = null;
 
   const access: Record<string, unknown> = {
     currentScope: async () => ({ id: "/work/app", label: "app", title: "/work/app" }),
+    onScopeChanged: (fn: typeof scopeListener) => { scopeListener = fn; return () => {}; },
     list: options.list || (async () => ({ ok: true, entries: [], truncated: false })),
     // Readable, because one test needs a FILE tab open while the Changes view
     // is on screen — the state in which two tabs used to look selected.
@@ -219,8 +222,8 @@ function harness(options: {
     window,
     mount: { panelHost: document.body, toggleHost: document.body, presentation: options.presentation || "overlay" },
     ui: {
-      confirm: async (request: { actions?: Array<{ id: string }> }) =>
-        (request.actions && request.actions[0] ? request.actions[0].id : "cancel"),
+      confirm: options.confirm || (async (request: { actions?: Array<{ id: string }> }) =>
+        (request.actions && request.actions[0] ? request.actions[0].id : "cancel")),
       renderMarkdown: (source: string) => `<p>${source}</p>`,
       askAgent: options.askAgent,
       openSettings: options.openSettings,
@@ -235,6 +238,7 @@ function harness(options: {
   return {
     window, document, panel, runs, diffs, q, qq, composer,
     intervals, intervalDelays,
+    switchProject: (id: string) => scopeListener!({ id, label: id, title: id }),
     async tick() {
       for (const fn of [...intervals.values()]) fn();
       await settle();
@@ -729,6 +733,28 @@ describe("the panel", () => {
     await settle();
     await settle();
     expect(h.runs).toEqual([{ op: "revertFile", path: "src/a.ts" }]);
+  });
+
+  it("discards nothing when the project changes while the question is open", async () => {
+    // Both projects hold src/a.ts, so the path alone cannot tell them apart.
+    let answer!: (value: string) => void;
+    const h = harness({
+      snapshot: snap({ files: [file("src/a.ts", "M")] }),
+      confirm: () => new Promise(resolve => { answer = resolve; }),
+    });
+    await h.open();
+    h.q(".gfp-change-row")!.click();
+    await settle();
+    await settle();
+    h.q(".gfp-changes-discard")!.click();
+    await settle();
+    h.switchProject("/work/other");
+    await settle();
+    await settle();
+    answer("discard");
+    await settle();
+    await settle();
+    expect(h.runs).toEqual([]);
   });
 
   it("offers no discard where checkout HEAD could not keep the promise", async () => {

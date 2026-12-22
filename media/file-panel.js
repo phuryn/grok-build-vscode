@@ -1277,7 +1277,8 @@
         for (const child of title.childNodes) narrowName.appendChild(child.cloneNode(true));
         narrowName.title = title.title;
       }
-      openFiles.hidden = !tab;
+      // From the tree, an unsaved file stays one tap away even if its row is gone.
+      openFiles.hidden = !tab && ![...(currentState?.tabs.values() || [])].some(open => open.dirty);
       const count = currentState?.order.length || 0;
       openFiles.textContent = String(count);
       openFiles.insertAdjacentHTML("beforeend", ICON.chevronDown);
@@ -3420,12 +3421,15 @@
         discard.appendChild(label);
         discard.disabled = !!state.running;
         discard.addEventListener("click", async () => {
+          const scopeId = currentScope?.id;
           const answer = await confirmChoice({
             title: "Discard changes to " + fileName(path) + "?",
             body: "This restores the file to the last commit. It cannot be undone.",
             actions: [{ id: "discard", label: "Discard", danger: true }],
           });
-          if (answer !== "discard") return;
+          // The project can change while the question is open, and another project
+          // can hold a file with the same path.
+          if (answer !== "discard" || currentScope?.id !== scopeId || currentState?.changes !== state) return;
           await runChangesOp({ op: "revertFile", path: path });
         });
         foot.appendChild(discard);
@@ -4242,7 +4246,7 @@
     function openOverflowMenu(anchor, all = false) {
       if (!currentState) return;
       const paths = all
-        ? [currentState.activeRelPath, ...currentState.order.filter(path => path !== currentState.activeRelPath)]
+        ? [currentState.activeRelPath, ...currentState.order.filter(path => path !== currentState.activeRelPath)].filter(path => currentState.tabs.has(path))
         : overflowRelPaths;
       if (!paths.length) return;
       if (!beginMenu(anchor)) return;

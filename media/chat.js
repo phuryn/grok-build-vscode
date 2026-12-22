@@ -3335,6 +3335,10 @@
   // Per-element ownership makes repeated close paths harmless without keeping
   // a registry of dialogs or their closers.
   let modalAboveCount = 0;
+  // The open questions' Cancel answers, topmost last. Browser Back gives that
+  // answer; without a layer of its own a question let Back leave the page, with
+  // the unsaved edit it was asking about.
+  const questionCancels = [];
   function markModalAbove(dialog, name) {
     if (dialog._modalAbove) return;
     dialog._modalAbove = true;
@@ -3391,11 +3395,13 @@
       cancelBtn.className = "confirm-btn";
       cancelBtn.textContent = l10n("Cancel");
       let settled = false;
+      const cancel = () => done("cancel");
       const done = (v) => {
         if (settled) return;
         settled = true;
         document.removeEventListener("keydown", onKey, true);
         overlay.remove();
+        questionCancels.splice(questionCancels.indexOf(cancel), 1);
         unmarkModalAbove(overlay);
         resolve(v === undefined ? undefined : checkbox && v === "confirm" ? { checked: checkbox.checked } : opts.booleanResult ? v === "confirm" : v);
       };
@@ -3425,6 +3431,7 @@
       panel.appendChild(actions);
       overlay.appendChild(panel);
       document.body.appendChild(overlay);
+      questionCancels.push(cancel);
       markModalAbove(overlay, "confirm");
       focusButton.focus();
     });
@@ -4163,19 +4170,21 @@
     // full-screen Add-project form up it was closing the drawer BEHIND the
     // form, so the press looked like it had done nothing at all.
     get modalAbove() { return !!document.body.dataset.modalAbove; },
+    get questionOpen() { return questionCancels.length > 0; },
     get projectImportOpen() { return IS_REMOTE && !!(projectImportDialog || projectImportRequest); },
     get depth() {
       const importing = this.projectImportOpen;
-      if (document.body.dataset.modalAbove && !importing) return 0;
+      if (document.body.dataset.modalAbove && !importing && !questionCancels.length) return 0;
       // Each open overlay COUNTS, rather than "is one open": two can be up at
       // once -- the project files panel, with Settings then raising the config
       // editor over it -- and each needs its own entry, or one Back closes
       // both and the person loses a panel they never dismissed.
       return Number(pickerSheet.open) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
         + Number(!!document.getElementById("settings-overlay"))
-        + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing);
+        + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing) + questionCancels.length;
     },
     dismissTop() {
+      if (questionCancels.length) { questionCancels.at(-1)(); return true; }
       if (IS_REMOTE && projectImportDialog) { cancelProjectImport(); return true; }
       if (IS_REMOTE && projectImportRequest) {
         const { offerId, trigger } = projectImportRequest;
@@ -7203,10 +7212,10 @@
     clearBtn.className = "history-clear-all";
     clearBtn.innerHTML = ICON.trash + `<span>${escapeHtml(l10n("Clear all history"))}</span>`;
     clearBtn.title = l10n("Delete supported providers' conversations in this repository");
-    const historyCwd = state.selectedRepoCwd;
     clearBtn.onclick = (e) => {
       e.stopPropagation();
-      if (touchPage && !sameCwd(historyCwd, state.selectedRepoCwd)) { closeTouchPage(); return; }
+      // The list follows a project switch, so read the project at the press.
+      const historyCwd = state.selectedRepoCwd;
       closePopovers();
       const repo = state.repos.find((r) => sameCwd(r.cwd, historyCwd));
       const repoLabel = repo?.label || cwdLeaf(historyCwd);
@@ -7375,6 +7384,12 @@
         const button = railMenuButton(l10n("Session actions"), () => {
           const items = railSessionMenuItems(s, repo, active);
           items[0].onSelect = () => { state.renamingSessionId = s.id; renderSessionRows(); };
+          // Items that need the open conversation act on what is behind this page.
+          for (const item of items) {
+            if (!item?.allowed) continue;
+            const act = item.onSelect;
+            item.onSelect = () => { closeTouchPage(); act(); };
+          }
           return items;
         }, `history:${s.id}`);
         button.classList.add("history-action-btn");
@@ -8350,6 +8365,8 @@
   });
   document.addEventListener("keydown", (e) => {
     if (document.body.dataset.modalAbove || (!touchMenuBackdrop && !touchPage && !projectSheet)) return;
+    // A rename field in History answers its own Escape.
+    if (e.key === "Escape" && e.target.matches?.(".history-rename")) return;
     if (e.key === "Tab") {
       const layer = touchMenuBackdrop ? railMenuEl : projectSheet || touchPage.page;
       const controls = [...layer.querySelectorAll("button:not(:disabled), input:not(:disabled), [tabindex='0']")];
@@ -11029,6 +11046,9 @@
   }
 
   function sessionNameTarget() {
+    // While another conversation opens, the header already shows its name but
+    // the last confirmed id is still the one being left.
+    if (state.railTransition) return null;
     const data = activeSessionName();
     if (!data) return null;
     const record = activeSessionRecord();
@@ -11285,16 +11305,15 @@
       () => {
         const compact = compactSessionHead();
         const touch = touchRailLayout();
-        const sameSession = () => record ? state.activeSessionId === record.id && railIdlessActionsAllowed() : !state.activeSessionId;
         const items = record
           ? railSessionMenuItems(record, repo, true, { inlineRename: true, followsFocus: true, compactHeader: compact && !touch })
           : [];
         if (!compact) return items;
         const edit = $("session-head-edit");
         return [
-          { label: l10n("New session"), icon: ICON.squarePen, allowed: sameSession, onSelect: () => beginNewSession() },
-          { label: l10n("History"), icon: ICON.clock, navigate: true, allowed: sameSession, onSelect: openHistoryPopover },
-          { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, allowed: sameSession, onSelect: () => $("session-head-edit")?.click() },
+          { label: l10n("New session"), icon: ICON.squarePen, onSelect: () => beginNewSession() },
+          { label: l10n("History"), icon: ICON.clock, navigate: true, onSelect: openHistoryPopover },
+          { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, allowed: () => !state.railTransition && state.activeSessionId === record?.id, onSelect: () => $("session-head-edit")?.click() },
           ...(items.length ? [null, ...items] : []),
         ];
       },
@@ -12137,6 +12156,9 @@
       title: activeUndeletable
         ? l10n("Update {0} on your computer to delete the conversation you have open", "AFK Pilot")
         : l10n("Delete"),
+      // The header's menu must not delete the conversation being left while its
+      // name already reads as the one being opened.
+      allowed: opts?.followsFocus ? () => !state.railTransition && state.activeSessionId === s.id : undefined,
       onSelect: () => {
         uiConfirm({
           title: s.displayName ? l10n("Delete \"{0}\"?", s.displayName) : l10n("Delete this session?"),
