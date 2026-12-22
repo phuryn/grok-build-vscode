@@ -28,12 +28,7 @@ const filePanelCss = fs.readFileSync(
 
 function injectPanelCss(document: Document) {
   const style = document.createElement("style");
-  // The touch block always lays the ⋯ out; these tests are the pointer/keyboard
-  // reveal rules, so strip that media query or happy-dom's hover:none matches it.
-  style.textContent = filePanelCss.replace(
-    /@media \(hover: none\) and \(pointer: coarse\) \{[\s\S]*?^\}\s*/m,
-    "",
-  );
+  style.textContent = filePanelCss;
   document.head.appendChild(style);
 }
 
@@ -69,8 +64,18 @@ function harness(options?: {
   preferences?: { getWidth: () => number; setWidth: (width: number) => void };
   fileIcons?: { baseUrl: string };
   onMaximizedChanged?: (max: boolean) => void;
+  touch?: boolean;
 }) {
   const window = new Window({ url: "https://example.test/" });
+  if (options?.touch) {
+    window.happyDOM.setWindowSize({ width: 390, height: 844 });
+    const nativeMatch = window.matchMedia.bind(window);
+    window.matchMedia = ((query: string) => {
+      const result = nativeMatch(query);
+      if (query.includes("pointer: coarse")) Object.defineProperty(result, "matches", { value: true });
+      return result;
+    }) as typeof window.matchMedia;
+  }
   const document = window.document;
   const scopes = {
     a: { id: "scope-a", label: "app", title: "/work/app" },
@@ -969,7 +974,10 @@ describe("shared file-panel component", () => {
     expect(group, "markdown must render a .gfp-seg group").toBeTruthy();
     const modes = [...h.document.querySelectorAll(".gfp-mode")];
     expect(modes.map((m) => m.getAttribute("title"))).toEqual(["Preview", "Edit source"]);
-    expect(modes.every((m) => !m.textContent?.trim())).toBe(true);
+    // The mouse still sees the two glyphs; the labeled segments are visible
+    // only in the narrow touch page.
+    injectPanelCss(h.document);
+    expect(modes.every((m) => h.window.getComputedStyle(m.querySelector(".gfp-mode-label")!).display === "none")).toBe(true);
     expect(modes.every((m) => m.classList.contains("gfp-seg-btn"))).toBe(true);
     expect(group!.querySelectorAll(".gfp-seg-on")).toHaveLength(1);
     expect(modes[0].classList.contains("gfp-seg-on")).toBe(true);
@@ -2313,7 +2321,7 @@ describe("tab strip structure follows the overflow design", () => {
   });
 });
 
-describe("file-tree row actions stay on hover / keyboard / open menu, not a mouse click", () => {
+describe("file-tree row actions reserve their width at rest", () => {
   async function openTree() {
     const h = harness();
     injectPanelCss(h.document);
@@ -2326,21 +2334,15 @@ describe("file-tree row actions stay on hover / keyboard / open menu, not a mous
     return { h, row: row as HTMLElement, more: more! };
   }
 
-  it("a mouse click on a row does not leave its actions visible once the pointer leaves", async () => {
+  it("a mouse click and pointer departure keep the actions visible in-flow", async () => {
     const { h, row, more } = await openTree();
-    expect(actionsDisplay(row)).toBe("none");
+    expect(actionsDisplay(row)).toBe("flex");
     click(h.window, row);
     await settle();
     expect(more.getAttribute("aria-expanded")).toBe("false");
     row.dispatchEvent(new h.window.MouseEvent("mouseleave", { bubbles: true }));
-    // A mouse click must not pin the ⋯ via :focus-within. happy-dom does not
-    // focus a tabindex row on click; if it starts treating click as
-    // :focus-visible, the CSS source test is the remaining contract.
-    if (row.matches(":focus-visible") || row.querySelector(":focus-visible")) {
-      expect(filePanelCss).not.toMatch(/\.gfp-row:focus-within\s+\.gfp-row-actions/);
-    } else {
-      expect(actionsDisplay(row)).toBe("none");
-    }
+    expect(actionsDisplay(row)).toBe("flex");
+    expect(h.window.getComputedStyle(rowActions(row)).position).toBe("static");
     h.panel.destroy();
   });
 
@@ -2349,22 +2351,17 @@ describe("file-tree row actions stay on hover / keyboard / open menu, not a mous
     row.focus();
     expect(h.document.activeElement).toBe(row);
     if (!row.matches(":focus-visible")) more.focus();
-    if (row.matches(":focus-visible") || more.matches(":focus-visible")) {
-      expect(actionsDisplay(row)).toBe("flex");
-    } else {
-      expect(filePanelCss).toMatch(/\.gfp-row:focus-visible \.gfp-row-actions/);
-      expect(filePanelCss).toMatch(/\.gfp-row:has\(:focus-visible\) \.gfp-row-actions/);
-    }
+    expect(actionsDisplay(row)).toBe("flex");
     h.panel.destroy();
   });
 
   it("an open overflow menu keeps its row's actions visible", async () => {
     const { h, row, more } = await openTree();
-    expect(actionsDisplay(row)).toBe("none");
+    expect(actionsDisplay(row)).toBe("flex");
     row.classList.add("gfp-menu-open");
     expect(actionsDisplay(row)).toBe("flex");
     row.classList.remove("gfp-menu-open");
-    expect(actionsDisplay(row)).toBe("none");
+    expect(actionsDisplay(row)).toBe("flex");
 
     click(h.window, more);
     await settle();
@@ -2379,6 +2376,89 @@ describe("file-tree row actions stay on hover / keyboard / open menu, not a mous
     expect(more.getAttribute("aria-expanded")).toBe("false");
     expect(row.classList.contains("gfp-menu-open")).toBe(false);
     expect(h.document.querySelector(".gfp-menu")).toBeNull();
+    h.panel.destroy();
+  });
+});
+
+describe("narrow touch open files", () => {
+  it("lists the sole current file, preserves a cancelled close and retains the draft through Back and X", async () => {
+    const h = harness({ touch: true, confirm: async () => "cancel" });
+    await settle();
+    await h.panel.openPath("notes.md");
+    expect(h.panel.element.classList.contains("gfp-narrow-touch")).toBe(true);
+    click(h.window, h.document.querySelector(".gfp-edit"));
+    type(h.window, h.document, "unsaved");
+    const count = h.document.querySelector(".gfp-page-count")!;
+    expect(count.textContent).toBe("1");
+    click(h.window, count);
+    expect(h.document.querySelectorAll(".gfp-overflow-row")).toHaveLength(1);
+    expect(h.document.querySelector(".gfp-overflow-item[aria-current=true] .gfp-menu-check")).toBeTruthy();
+    click(h.window, h.document.querySelector(".gfp-overflow-close"));
+    await settle();
+    expect(h.document.querySelector(".gfp-overflow-menu")).toBeTruthy();
+    h.panel.openChildLayer().setOpen(false);
+    expect(h.panel.isOpen()).toBe(true);
+    click(h.window, h.document.querySelector(".gfp-page-back"));
+    expect(h.document.querySelector(".gfp-tree:not([hidden])")).toBeTruthy();
+    await h.panel.openPath("notes.md");
+    expect((h.document.querySelector(".gfp-editor") as HTMLTextAreaElement).value).toBe("unsaved");
+    click(h.window, h.document.querySelector(".gfp-close"));
+    expect(h.panel.isOpen()).toBe(false);
+    h.panel.setOpen(true);
+    expect((h.document.querySelector(".gfp-editor") as HTMLTextAreaElement).value).toBe("unsaved");
+    h.panel.destroy();
+  });
+
+  it("offers every file in a 40-file list and switches without losing text", async () => {
+    const h = harness({
+      touch: true,
+      confirm: async () => "cancel",
+      read: async (_scope, relPath) => ({ ok: true, relPath, kind: "text", text: "original", absPath: "/work/app/" + relPath, stamp: { size: 8, mtimeMs: 1 } }),
+    });
+    await settle();
+    await h.panel.openPath("file-0.txt");
+    click(h.window, h.document.querySelector(".gfp-edit"));
+    type(h.window, h.document, "unsaved");
+    for (let i = 1; i < 40; i++) await h.panel.openPath("file-" + i + ".txt");
+    click(h.window, h.document.querySelector(".gfp-page-count"));
+    expect(h.document.querySelectorAll(".gfp-overflow-row")).toHaveLength(40);
+    expect(h.document.querySelector(".gfp-overflow-item[aria-current=true] .gfp-overflow-name")?.textContent).toBe("file-39.txt");
+    const target = Array.from(h.document.querySelectorAll(".gfp-overflow-item")).find(row => row.textContent?.includes("file-0.txt"));
+    expect(target?.querySelector(".gfp-overflow-dirty")).toBeTruthy();
+    click(h.window, target!.parentElement!.querySelector(".gfp-overflow-close"));
+    await settle();
+    expect(h.document.querySelectorAll(".gfp-overflow-row")).toHaveLength(40);
+    expect(h.document.querySelector(".gfp-page-label")?.textContent).toBe("file-39.txt");
+    click(h.window, target!);
+    expect((h.document.querySelector(".gfp-editor") as HTMLTextAreaElement).value).toBe("unsaved");
+    expect(h.document.querySelector(".gfp-overflow-menu")).toBeNull();
+    h.panel.destroy();
+  });
+
+  it("reattaches a tree card to its replacement row after a refresh, keeping filter and scroll", async () => {
+    const h = harness({ touch: true });
+    await settle();
+    h.panel.setOpen(true);
+    await settle();
+    const input = h.document.querySelector(".gfp-filter") as HTMLInputElement;
+    input.value = "notes";
+    input.dispatchEvent(new h.window.Event("input"));
+    const row = treeRow(h.document, "notes.md")!;
+    click(h.window, row.querySelector("button"));
+    const card = h.document.querySelector(".gfp-menu");
+    const tree = h.document.querySelector(".gfp-tree") as HTMLElement;
+    tree.scrollTop = 42;
+    await h.panel.refreshDisplayed();
+    await settle();
+    expect(h.document.querySelector(".gfp-menu")).toBe(card);
+    const replacement = treeRow(h.document, "notes.md")!;
+    expect(replacement).not.toBe(row);
+    expect(replacement.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+    expect(input.value).toBe("notes");
+    expect(tree.scrollTop).toBe(42);
+    h.window.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(h.document.querySelector(".gfp-menu")).toBeNull();
+    expect(h.panel.isOpen()).toBe(true);
     h.panel.destroy();
   });
 });

@@ -735,6 +735,9 @@
     // lucide `arrow-up-from-line` — push. Up and away from here.
     push: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 9-6-6-6 6"/><path d="M12 3v14"/><path d="M5 21h14"/></svg>',
     pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>',
+    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
+    external: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 5h6v6m0-6-9 9M19 13v6H5V5h6"/></svg>',
   };
 
   /**
@@ -772,13 +775,14 @@
   }
 
   /**
-   * The overlay panels currently on screen, TOPMOST FIRST.
+   * The overlay panels and their touch cards/forms on screen, topmost first.
    *
    * Docked panels are deliberately absent: they sit beside the conversation
    * rather than over it, so nothing is covered and there is nothing for Back to
    * close. A panel can move between the two while it is open -- narrowing to
-   * phone width raises a docked panel to an overlay -- so this reads the class
-   * every time rather than remembering what it was.
+   * narrow width raises a docked panel to an overlay -- so this reads the class
+   * every time rather than remembering what it was. A dock's open touch card
+   * still covers the page and has its own layer.
    */
   function openOverlayPanels() {
     const open = [];
@@ -786,8 +790,10 @@
       // A panel whose element has left the document is gone for good; drop it
       // rather than let the set grow for the life of the page.
       if (!panel.element.isConnected) { livePanels.delete(panel); continue; }
-      if (!panel.isOpen() || !panel.isOverlay() || panel.element.hidden) continue;
-      open.push(panel);
+      if (!panel.isOpen() || panel.element.hidden) continue;
+      if (panel.isOverlay()) open.push(panel);
+      const layer = panel.openChildLayer();
+      if (layer) open.push(layer);
     }
     return open.sort((a, b) => {
       const za = Number(getComputedStyle(a.element).zIndex) || 0;
@@ -861,6 +867,9 @@
     /** The control that opened `menu` (a button). Used so a second click on
      *  that same control toggles closed instead of close-and-reopen. */
     let menuAnchor = null;
+    let menuScrim = null;
+    let branchSheet = null;
+    let branchSheetState = null;
     let overflowRelPaths = [];
     let copyFlashTimer = null;
     let lastStripPlan = null;
@@ -961,6 +970,36 @@
       header.append(title, changesBtn, tabsEl, closePanel);
     }
 
+    const narrowButton = (className, label, icon, action) => {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.setAttribute("aria-label", label);
+      button.innerHTML = icon;
+      button.addEventListener("click", action);
+      return button;
+    };
+    const narrowBack = narrowButton("gfp-page-back", l10n("Show file tree"), ICON.back, showTree);
+    const narrowName = doc.createElement("div");
+    narrowName.className = "gfp-page-name";
+    const openFiles = narrowButton("gfp-page-count", l10n("Open files"), "", () => openOverflowMenu(openFiles, true));
+    openFiles.setAttribute("aria-haspopup", "menu");
+    openFiles.setAttribute("aria-expanded", "false");
+    header.prepend(narrowBack, narrowName, openFiles);
+
+    const panelTabs = doc.createElement("div");
+    panelTabs.className = "gfp-page-tabs";
+    panelTabs.setAttribute("role", "tablist");
+    const filesTab = narrowButton("gfp-page-tab", l10n("Files"), "", showTree);
+    filesTab.textContent = l10n("Files");
+    const gitTab = narrowButton("gfp-page-tab", l10n("Changes"), "", () => { if (!changesMode) showChanges(); });
+    gitTab.textContent = l10n("Changes");
+    const gitCount = doc.createElement("span");
+    gitCount.className = "gfp-page-tab-count";
+    gitTab.appendChild(gitCount);
+    for (const button of [filesTab, gitTab]) button.setAttribute("role", "tab");
+    panelTabs.append(filesTab, gitTab);
+
     const filter = doc.createElement("input");
     filter.type = "search";
     filter.className = "gfp-filter desk-ft-filter";
@@ -987,7 +1026,7 @@
     if (elementIds.viewer) viewer.id = elementIds.viewer;
     if (maximizeBtn && elementIds.maximize) maximizeBtn.id = elementIds.maximize;
 
-    rootEl.append(header, filterRow, tree, changesEl, viewer);
+    rootEl.append(header, panelTabs, filterRow, tree, changesEl, viewer);
     panelHost.appendChild(resizer);
     panelHost.appendChild(rootEl);
 
@@ -1049,6 +1088,13 @@
       // The host places a compact dock inside its tile. It shares the overlay
       // controls without moving into the viewport overlay used by phones.
       const overChat = overlay || dock?.overlay === true;
+      const narrowTouch = overlay && touchPointer()
+        && win.matchMedia("(max-width: 899px)").matches;
+      if (rootEl.classList.contains("gfp-narrow-touch") !== narrowTouch) {
+        closeMenu();
+        closeBranchSheet();
+        rootEl.classList.toggle("gfp-narrow-touch", narrowTouch);
+      }
       rootEl.classList.toggle("gfp-overlay", overlay);
       rootEl.classList.toggle("gfp-docked", !overlay);
       // An overlay starts below the host's own bar, so it occupies the same band
@@ -1092,7 +1138,9 @@
         panelHost.appendChild(resizer);
         panelHost.appendChild(rootEl);
       }
+      paintPageHeader();
       applyStripShrink();
+      if (menu && menuAnchor?.isConnected) positionMenu(menuAnchor);
       if (overlay !== wasOverlay) {
         if (typeof options.onPresentationChanged === "function") options.onPresentationChanged(overlay);
         notifyOverlays();
@@ -1101,6 +1149,10 @@
 
     function setOpen(next) {
       const wasOpen = open;
+      if (!next) {
+        closeMenu();
+        closeBranchSheet();
+      }
       open = !!next;
       rootEl.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
@@ -1195,6 +1247,47 @@
       name.className = "gfp-title-label";
       name.textContent = label;
       title.append(icon, name);
+      paintPageHeader();
+    }
+
+    function paintPageHeader() {
+      if (!rootEl.classList.contains("gfp-narrow-touch")) {
+        narrowName.replaceChildren();
+        return;
+      }
+      const tab = !treeMode && !changesMode ? currentTab() : null;
+      narrowBack.hidden = !tab;
+      narrowName.replaceChildren();
+      if (tab) {
+        const icon = doc.createElement("span");
+        icon.className = "gfp-tab-icon";
+        renderFileIcon(icon, fileName(tab.relPath), "file");
+        const label = doc.createElement("span");
+        label.className = "gfp-page-label";
+        label.textContent = tab.diff?.title || fileName(tab.relPath);
+        narrowName.title = tab.relPath;
+        narrowName.append(icon, label);
+        if (tab.dirty) {
+          const dirty = doc.createElement("span");
+          dirty.className = "gfp-page-dirty";
+          dirty.textContent = "•";
+          narrowName.appendChild(dirty);
+        }
+      } else {
+        for (const child of title.childNodes) narrowName.appendChild(child.cloneNode(true));
+        narrowName.title = title.title;
+      }
+      openFiles.hidden = !tab;
+      const count = currentState?.order.length || 0;
+      openFiles.textContent = String(count);
+      openFiles.insertAdjacentHTML("beforeend", ICON.chevronDown);
+      openFiles.classList.toggle("gfp-page-count-dirty", !!currentState &&
+        currentState.order.some(path => path !== tab?.relPath && currentState.tabs.get(path)?.dirty));
+      panelTabs.hidden = !!tab || !changesAvailable();
+      filesTab.setAttribute("aria-selected", String(!changesMode));
+      gitTab.setAttribute("aria-selected", String(changesMode));
+      gitCount.textContent = changesCount.textContent;
+      gitCount.hidden = changesCount.hidden;
     }
 
     function applyStripShrink() {
@@ -1453,6 +1546,10 @@
       }
     }
 
+    function touchPointer() {
+      return !!win.matchMedia?.("(hover: none) and (pointer: coarse)").matches;
+    }
+
     function forceTighterPlan(plan) {
       const tabs = [...tabsEl.querySelectorAll(".gfp-tab")];
       const n = tabs.length;
@@ -1472,6 +1569,7 @@
     }
 
     function applyStripPlan() {
+      if (rootEl.classList.contains("gfp-narrow-touch")) return;
       // Bound the measure→plan→apply cycle: ResizeObserver can fire when we
       // hide tabs / add the chip, and a nested pass would thrash. At most two
       // applies — the second only if the first still overflows the row.
@@ -1677,7 +1775,7 @@
       if (!scope && currentScope && !clearMissing && !options.clearScopeOnMissing) return;
       const nextState = scope ? scopeState(scope) : null;
       const switched = currentState !== nextState;
-      if (switched) { cancelOperations(); abortPending(); }
+      if (switched) { closeMenu(); closeBranchSheet(); cancelOperations(); abortPending(); }
       currentState = nextState;
       currentScope = nextState ? nextState.scope : null;
       title.title = scope && (scope.title || scope.label) || "Show file tree";
@@ -1850,6 +1948,7 @@
         state.tree = rootResult;
         renderRootTree(state, listings);
         tree.scrollTop = scrollTop;
+        if (menu && menuAnchor?.isConnected) positionMenu(menuAnchor);
         return rootResult;
       })();
       paintRefresh();
@@ -1913,9 +2012,21 @@
     }
 
     function renderRootTree(state, listings) {
+      const anchorNode = menuAnchor?.closest(".gfp-node");
+      const anchorPath = anchorNode?.dataset.rel;
+      const rowAnchor = menuAnchor === anchorNode?.querySelector(":scope > .gfp-row");
       renderDirectory(tree, state.tree, "", listings);
       renderedTreeState = state;
       applyTreeFilter();
+      if (anchorPath && menu) {
+        const next = findNode(anchorPath);
+        const anchor = next?.querySelector(rowAnchor ? ":scope > .gfp-row" : ":scope > .gfp-row .gfp-row-actions button");
+        if (anchor && !next.hidden && next.dataset.kind === anchorNode.dataset.kind) {
+          menuAnchor = anchor;
+          setRowMenuOpen(anchor, true);
+          positionMenu(anchor);
+        } else closeMenu();
+      }
     }
 
     function renderDirectory(container, result, parentRelPath, listings) {
@@ -2314,6 +2425,7 @@
     function renderTabs() {
       tabsEl.textContent = "";
       overflowRelPaths = [];
+      paintPageHeader();
       if (!currentState) {
         applyStripPlan();
         return;
@@ -2423,6 +2535,7 @@
       // Changes button when there is no repository to count.
       toggleCount.hidden = !available || !count;
       toggleCount.textContent = changesCount.textContent;
+      paintPageHeader();
       paintTreeDirty();
       if (changesBtn.hidden !== wasHidden) applyStripShrink();
       syncChangesPolling();
@@ -2460,6 +2573,7 @@
 
     function showChanges() {
       if (!canGit || !currentState) return;
+      closeMenu();
       if (currentState.changes.operation) currentState.changes.operation.cancel();
       currentState.changes.operation = beginOperation("Reading what changed", "Changes loaded.", "Couldn't read what changed.");
       changesMode = true;
@@ -3076,7 +3190,7 @@
       // the work first, and that is one line rather than a second mode.
       if (files.length && snapshot.isDefaultBranch && !snapshot.detached) {
         if (typeof state.branchDraft === "string") {
-          wrap.appendChild(branchNameRow(state));
+          if (!branchSheet) wrap.appendChild(branchNameRow(state));
         } else {
           const move = doc.createElement("button");
           move.type = "button";
@@ -3085,6 +3199,11 @@
           move.disabled = state.running;
           move.addEventListener("click", () => {
             state.branchDraft = "";
+            if (rootEl.classList.contains("gfp-narrow-touch")) {
+              openBranchSheet(state);
+              renderChanges();
+              return;
+            }
             renderChanges();
             const input = changesEl.querySelector(".gfp-changes-branch-input");
             if (input) input.focus();
@@ -3104,7 +3223,47 @@
      * obviously cannot work. A second copy of the real rule here would be one
      * more thing to keep in step with isValidBranchName.
      */
-    function branchNameRow(state) {
+    function openBranchSheet(state) {
+      closeMenu();
+      branchSheetState = state;
+      branchSheet = doc.createElement("div");
+      branchSheet.className = "gfp-branch-sheet-layer";
+      const sheet = doc.createElement("section");
+      sheet.className = "gfp-branch-sheet";
+      sheet.setAttribute("role", "dialog");
+      sheet.setAttribute("aria-modal", "true");
+      sheet.setAttribute("aria-label", l10n("Move to a new branch"));
+      const head = doc.createElement("div");
+      head.className = "gfp-branch-sheet-header";
+      const heading = doc.createElement("h2");
+      heading.textContent = l10n("Move to a new branch");
+      const close = doc.createElement("button");
+      close.type = "button";
+      close.className = "gfp-icon-button";
+      close.innerHTML = ICON.close;
+      close.setAttribute("aria-label", l10n("Cancel"));
+      close.addEventListener("click", () => { closeBranchSheet(); renderChanges(); });
+      head.append(close, heading);
+      sheet.append(head, branchNameRow(state, true));
+      branchSheet.appendChild(sheet);
+      branchSheet.addEventListener("click", event => {
+        if (event.target === branchSheet) { closeBranchSheet(); renderChanges(); }
+      });
+      doc.body.appendChild(branchSheet);
+      notifyOverlays();
+      sheet.querySelector("input").focus();
+    }
+
+    function closeBranchSheet() {
+      if (!branchSheet) return;
+      branchSheet.remove();
+      branchSheet = null;
+      branchSheetState.branchDraft = null;
+      branchSheetState = null;
+      notifyOverlays();
+    }
+
+    function branchNameRow(state, inSheet = false) {
       const row = doc.createElement("div");
       row.className = "gfp-changes-branch-row";
 
@@ -3113,19 +3272,19 @@
       input.className = "gfp-changes-branch-input";
       input.placeholder = "new-branch-name";
       input.value = state.branchDraft;
-      input.setAttribute("aria-label", "Name for the new branch");
+      input.setAttribute("aria-label", l10n("Name for the new branch"));
       input.autocomplete = "off";
       input.spellcheck = false;
 
       const create = doc.createElement("button");
       create.type = "button";
       create.className = "gfp-changes-primary gfp-changes-branch-create";
-      create.textContent = "Create branch";
+      create.textContent = l10n("Create branch");
 
       const cancel = doc.createElement("button");
       cancel.type = "button";
       cancel.className = "gfp-changes-secondary gfp-changes-branch-cancel";
-      cancel.textContent = "Cancel";
+      cancel.textContent = l10n("Cancel");
 
       const usable = () => {
         const name = input.value.trim();
@@ -3136,6 +3295,7 @@
         if (!usable()) return;
         const name = input.value.trim();
         state.branchDraft = null;
+        closeBranchSheet();
         void runChangesOp({ op: "newBranch", branch: name });
       };
 
@@ -3150,14 +3310,21 @@
           event.preventDefault();
           event.stopPropagation();
           state.branchDraft = null;
+          closeBranchSheet();
           renderChanges();
         }
       });
       create.addEventListener("click", submit);
-      cancel.addEventListener("click", () => { state.branchDraft = null; renderChanges(); });
+      cancel.addEventListener("click", () => { state.branchDraft = null; closeBranchSheet(); renderChanges(); });
       sync();
 
-      row.append(input, create, cancel);
+      if (inSheet) {
+        const label = doc.createElement("label");
+        label.className = "gfp-branch-sheet-label";
+        label.textContent = l10n("Branch name");
+        label.appendChild(input);
+        row.append(label, cancel, create);
+      } else row.append(input, create, cancel);
       return row;
     }
 
@@ -3273,6 +3440,8 @@
     }
 
     function showTree() {
+      if (!treeMode || changesMode) closeMenu();
+      closeBranchSheet();
       treeMode = true;
       changesMode = false;
       changesEl.hidden = true;
@@ -3426,6 +3595,7 @@
 
     function leaveChanges() {
       if (!changesMode) return;
+      closeBranchSheet();
       changesMode = false;
       changesEl.hidden = true;
       rootEl.classList.remove("gfp-changes-mode");
@@ -3469,6 +3639,7 @@
       editingTabKey = tab.editing ? tab.key : null;
       treeMode = false;
       paintRefresh();
+      paintPageHeader();
       rootEl.classList.add("gfp-viewing");
       if (mount.viewingBodyClass) doc.body.classList.add(mount.viewingBodyClass);
       tree.hidden = true;
@@ -3599,6 +3770,10 @@
             if (mode === "code") button.classList.add("gfp-edit");
             if (tab.mode === mode) button.classList.add("gfp-seg-on");
             button.innerHTML = icon;
+            const word = doc.createElement("span");
+            word.className = "gfp-mode-label";
+            word.textContent = mode === "code" ? l10n("Code") : l10n("Preview");
+            button.appendChild(word);
             button.title = label;
             button.setAttribute("aria-label", label);
             button.setAttribute("aria-pressed", String(tab.mode === mode));
@@ -3629,6 +3804,10 @@
           });
           edit.classList.add("gfp-edit", "files-browse-action");
           edit.innerHTML = ICON.pencil;
+          const word = doc.createElement("span");
+          word.className = "gfp-mode-label";
+          word.textContent = l10n("Edit");
+          edit.appendChild(word);
           edit.title = "Edit file";
           edit.setAttribute("aria-label", "Edit file");
           head.appendChild(edit);
@@ -3649,6 +3828,8 @@
       more.innerHTML = ICON.more;
       more.title = "More actions";
       more.setAttribute("aria-label", "More actions");
+      more.setAttribute("aria-haspopup", "menu");
+      more.setAttribute("aria-expanded", "false");
       end.appendChild(more);
       if (end.childNodes.length) head.appendChild(end);
     }
@@ -3659,6 +3840,7 @@
       if (save) save.disabled = tab.saving || !savable(tab);
       const item = tabsEl.querySelector('[data-rel="' + cssEscape(tab.relPath) + '"] .gfp-tab-dirty');
       if (item) item.textContent = tab.dirty ? "•" : "";
+      paintPageHeader();
       applyStripPlan();
     }
 
@@ -3868,6 +4050,27 @@
     }
 
     function positionMenu(anchor, pointerEvent) {
+      if (menu.classList.contains("gfp-touch-menu")) {
+        const box = (anchor.closest(".gfp-row") || anchor).getBoundingClientRect();
+        const gap = parseFloat(win.getComputedStyle(menu).getPropertyValue("--menu-card-gap")) || 8;
+        const viewport = win.visualViewport;
+        const topEdge = viewport?.offsetTop || 0;
+        const leftEdge = viewport?.offsetLeft || 0;
+        const bottom = topEdge + (viewport?.height || win.innerHeight);
+        const width = viewport?.width || win.innerWidth;
+        const below = bottom - box.bottom - gap - 8;
+        const above = box.top - gap - 8 - topEdge;
+        menu.style.maxWidth = "min(var(--menu-card-max, 300px), " + Math.max(0, width - 16) + "px)";
+        menu.style.maxHeight = Math.max(0, Math.max(above, below)) + "px";
+        const height = menu.getBoundingClientRect().height;
+        const flip = height > below && above > below;
+        menu.style.maxHeight = Math.max(0, flip ? above : below) + "px";
+        const size = menu.getBoundingClientRect();
+        menu.style.top = Math.max(topEdge + 8, flip ? box.top - gap - size.height : box.bottom + gap) + "px";
+        menu.style.left = Math.max(leftEdge + 8, Math.min(box.right - size.width, leftEdge + width - size.width - 8)) + "px";
+        menu.style.right = "auto";
+        return;
+      }
       // Zoom-corrected and clamped to the viewport.
       //
       // The chat scales with `--chat-zoom`, and body zoom scales VISUAL rects
@@ -3883,12 +4086,14 @@
       const zoomOf = typeof helpers.chatZoomFactor === "function" ? helpers.chatZoomFactor : () => 1;
       const unzoom = typeof helpers.unzoomClientPx === "function" ? helpers.unzoomClientPx : (px) => px;
       const z = zoomOf();
-      const size = menu.getBoundingClientRect();
-      const menuH = unzoom(size.height, z);
-      const menuW = unzoom(size.width, z);
       const vh = unzoom(win.innerHeight, z);
       const vw = unzoom(win.innerWidth, z);
       const gap = 4;
+      menu.style.maxHeight = Math.max(0, vh - 16) + "px";
+      menu.style.maxWidth = Math.max(0, vw - 16) + "px";
+      const size = menu.getBoundingClientRect();
+      const menuH = unzoom(size.height, z);
+      const menuW = unzoom(size.width, z);
       let top;
       let left;
       if (pointerEvent) {
@@ -3899,8 +4104,16 @@
       } else {
         const box = anchor.getBoundingClientRect();
         top = unzoom(box.bottom, z) + gap;
-        // Flip above the button rather than off the bottom of the panel.
-        if (top + menuH > vh - 8) top = Math.max(8, unzoom(box.top, z) - menuH - gap);
+        const below = vh - 8 - top;
+        const above = unzoom(box.top, z) - gap - 8;
+        // A long open-files list scrolls in the space on its chosen side.
+        // The small menus retain their normal downwards/flip-up placement.
+        if (menuH > below) {
+          if (above > below) {
+            menu.style.maxHeight = Math.max(0, above) + "px";
+            top = Math.max(8, unzoom(box.top, z) - gap - Math.min(menuH, above));
+          } else menu.style.maxHeight = Math.max(0, below) + "px";
+        }
         left = unzoom(box.right, z) - menuW;
         left = Math.max(8, Math.min(left, vw - menuW - 8));
       }
@@ -3948,6 +4161,20 @@
       return true;
     }
 
+    function mountMenu(anchor, pointerEvent) {
+      menuAnchor = anchor;
+      setRowMenuOpen(anchor, true);
+      if (touchPointer()) {
+        menu.classList.add("gfp-touch-menu");
+        menuScrim = doc.createElement("div");
+        menuScrim.className = "gfp-menu-scrim";
+        doc.body.appendChild(menuScrim);
+      }
+      doc.body.appendChild(menu);
+      positionMenu(anchor, pointerEvent);
+      if (menuScrim) notifyOverlays();
+    }
+
     function openRowMenu(anchor, entry, pointerEvent) {
       if (!beginMenu(anchor)) return;
       menu = doc.createElement("div");
@@ -3956,27 +4183,24 @@
       // Folders only: it is the folder's own listing being re-read, and a file
       // row has none. The header control covers the whole tree.
       if (entry.kind === "dir") {
-        menu.appendChild(menuItem("Refresh this folder", () => refreshFolder(entry.relPath)));
+        menu.appendChild(menuItem("Refresh this folder", ICON.refresh, () => refreshFolder(entry.relPath)));
       }
       if (entry.kind !== "dir" && access.openExternal) {
-        menu.appendChild(menuItem("Open in default app", () => access.openExternal(currentScope.id, entry.relPath)));
+        menu.appendChild(menuItem("Open in default app", ICON.external, () => access.openExternal(currentScope.id, entry.relPath)));
       }
       if (access.reveal) {
-        menu.appendChild(menuItem(ui.revealLabel || "Reveal in file manager", () => access.reveal(currentScope.id, entry.relPath)));
+        menu.appendChild(menuItem(ui.revealLabel || "Reveal in file manager", ICON.folderOpen, () => access.reveal(currentScope.id, entry.relPath)));
       }
       const rel = relativeCopyPath(entry && entry.relPath);
       if (rel) {
-        menu.appendChild(menuItem("Copy relative path", () => copyEntryPath(anchor, rel)));
+        menu.appendChild(menuItem("Copy relative path", ICON.folder, opener => copyEntryPath(opener, rel)));
       }
       const cwd = scopeCwd(currentScope);
       if (cwd) {
-        menu.appendChild(menuItem("Copy path", () => copyEntryPath(anchor, joinHostPath(cwd, entry && entry.relPath))));
+        menu.appendChild(menuItem("Copy path", ICON.copy, opener => copyEntryPath(opener, joinHostPath(cwd, entry && entry.relPath))));
       }
       if (!menu.childNodes.length) return closeMenu();
-      menuAnchor = anchor;
-      setRowMenuOpen(anchor, true);
-      doc.body.appendChild(menu);
-      positionMenu(anchor, pointerEvent);
+      mountMenu(anchor, pointerEvent);
     }
 
     function writeClipboard(text) {
@@ -4015,25 +4239,26 @@
       if (ok) flashCopied(anchor);
     }
 
-    function openOverflowMenu(anchor) {
-      if (!overflowRelPaths.length || !currentState) return;
+    function openOverflowMenu(anchor, all = false) {
+      if (!currentState) return;
+      const paths = all
+        ? [currentState.activeRelPath, ...currentState.order.filter(path => path !== currentState.activeRelPath)]
+        : overflowRelPaths;
+      if (!paths.length) return;
       if (!beginMenu(anchor)) return;
       menu = doc.createElement("div");
       menu.className = "gfp-menu gfp-overflow-menu desk-ft-overflow-menu desk-ft-open";
       menu.setAttribute("role", "menu");
-      for (const relPath of overflowRelPaths) {
+      for (const relPath of paths) {
         const tab = currentState.tabs.get(relPath);
         if (!tab) continue;
-        menu.appendChild(overflowMenuItem(relPath, tab));
+        menu.appendChild(overflowMenuItem(relPath, tab, all && relPath === currentState.activeRelPath));
       }
       if (!menu.childNodes.length) return closeMenu();
-      menuAnchor = anchor;
-      setRowMenuOpen(anchor, true);
-      doc.body.appendChild(menu);
-      positionMenu(anchor);
+      mountMenu(anchor);
     }
 
-    function overflowMenuItem(relPath, tab) {
+    function overflowMenuItem(relPath, tab, selected) {
       // A row rather than a bare button, because the X is its own control and
       // interactive content cannot nest inside a <button>. This menu IS the
       // tab strip on a phone (State C lists every file but the active one
@@ -4050,8 +4275,15 @@
       renderFileIcon(icon, fileName(relPath), tab.kind === "dir" ? "dir" : "file");
       const name = doc.createElement("span");
       name.className = "gfp-overflow-name";
-      name.textContent = fileName(relPath);
+      name.textContent = tab.diff?.title || fileName(relPath);
       button.append(icon, name);
+      if (selected) {
+        button.setAttribute("aria-current", "true");
+        const check = doc.createElement("span");
+        check.className = "gfp-menu-check";
+        check.innerHTML = ICON.check;
+        button.appendChild(check);
+      }
       if (tab.dirty) {
         const dirty = doc.createElement("span");
         dirty.className = "gfp-overflow-dirty";
@@ -4082,14 +4314,19 @@
       return row;
     }
 
-    function menuItem(label, listener) {
+    function menuItem(label, icon, listener) {
       const button = doc.createElement("button");
       button.type = "button";
       button.className = "gfp-menu-item desk-ft-overflow-item";
-      button.textContent = label;
+      button.innerHTML = icon;
+      const text = doc.createElement("span");
+      text.textContent = label;
+      button.appendChild(text);
+      button.setAttribute("role", "menuitem");
       button.addEventListener("click", async () => {
+        const opener = menuAnchor;
         closeMenu();
-        await listener();
+        await listener(opener);
       });
       return button;
     }
@@ -4097,10 +4334,14 @@
     function closeMenu() {
       setRowMenuOpen(menuAnchor, false);
       if (menu) menu.remove();
+      const counted = !!menuScrim;
+      if (menuScrim) menuScrim.remove();
+      menuScrim = null;
       menu = null;
       menuAnchor = null;
       const chip = tabsEl.querySelector(".gfp-overflow-chip");
       if (chip) chip.setAttribute("aria-expanded", "false");
+      if (counted) notifyOverlays();
     }
 
     function statusLine(message, error) {
@@ -4127,6 +4368,8 @@
     }
 
     function clearMemory() {
+      closeMenu();
+      closeBranchSheet();
       abortPending();
       scopes.clear();
       currentState = currentScope ? scopeState(currentScope) : null;
@@ -4152,6 +4395,7 @@
     }
 
     function restoreTabs(records) {
+      closeMenu();
       cancelOperations();
       abortPending();
       leaveChanges();
@@ -4181,6 +4425,7 @@
       doc.body.classList.add("changes-unavailable");
       abortPending();
       closeMenu();
+      closeBranchSheet();
       if (copyFlashTimer) {
         win.clearTimeout(copyFlashTimer);
         copyFlashTimer = null;
@@ -4206,10 +4451,17 @@
     function closeMenuFromOutside(event) {
       if (!menu) return;
       if (menu.contains(event.target)) return;
+      // The dirty-file confirmation sits above the open-files card. Its
+      // Cancel and Discard buttons own their clicks; the card survives Cancel.
+      if (event.target.closest?.(".confirm-overlay")) return;
       // The open menu's own button must not be an "outside" click — the
       // opener's handler is about to run and is what toggles. Closing here
       // first made every second click close-and-reopen.
       if (isOpenMenuAnchor(event.target)) return;
+      if (menuScrim) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
       closeMenu();
     }
     // CAPTURE phase. On the bubble phase this ran AFTER the button that opened
@@ -4225,8 +4477,16 @@
     win.addEventListener("resize", applyPresentation);
     function onChromeKey(event) {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (branchSheet) {
+        closeBranchSheet();
+        renderChanges();
+        event.preventDefault();
+        return;
+      }
       if (menu) {
+        const anchor = menuAnchor;
         closeMenu();
+        if (anchor?.isConnected) anchor.focus({ preventScroll: true });
         event.preventDefault();
         return;
       }
@@ -4281,6 +4541,14 @@
       setOpen,
       isOpen: () => open,
       isOverlay: () => rootEl.classList.contains("gfp-overlay"),
+      openChildLayer: () => {
+        if (branchSheet) return {
+          element: branchSheet,
+          setOpen: () => { closeBranchSheet(); renderChanges(); },
+        };
+        if (menuScrim) return { element: menu, setOpen: closeMenu };
+        return null;
+      },
       setScope,
       /** Redraw the title. The host calls this when the project's mark or tint
        *  changed underneath us — the scope did not, so setScope would be a

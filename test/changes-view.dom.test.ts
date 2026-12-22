@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Window } from "happy-dom";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describeGitFailure } from "../src/git-status";
+import { describeGitFailure, isValidBranchName } from "../src/git-status";
 import { bootWebview, click, dispatch } from "./webview-harness";
 import { fileTreePanelBootSource } from "../src/desktop/file-tree-panel";
 // @ts-expect-error Plain-JS webview module intentionally has no TS build step.
@@ -151,10 +151,20 @@ function harness(options: {
   askAgent?: (text: string) => void;
   openSettings?: () => void;
   presentation?: "overlay" | "dock";
+  touch?: boolean;
   write?: () => Promise<unknown>;
   list?: (scopeId: string, relPath: string) => Promise<unknown>;
 } = {}) {
   const window = new Window({ url: "https://example.test/" });
+  if (options.touch) {
+    window.happyDOM.setWindowSize({ width: 390, height: 844 });
+    const nativeMatch = window.matchMedia.bind(window);
+    window.matchMedia = ((query: string) => {
+      const result = nativeMatch(query);
+      if (query.includes("pointer: coarse")) Object.defineProperty(result, "matches", { value: true });
+      return result;
+    }) as typeof window.matchMedia;
+  }
   const document = window.document;
   const intervals = new Map<number, () => void>();
   const intervalDelays: number[] = [];
@@ -654,6 +664,52 @@ describe("the panel", () => {
     input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
     await settle();
     expect(create().disabled).toBe(false);
+  });
+
+  it("uses a counted touch branch sheet with Cancel, invalid input and Create", async () => {
+    const snapshot = snap({ files: [file("src/a.ts", "M")] });
+    const h = harness({ touch: true, snapshot, run: async request => isValidBranchName(request.branch)
+      ? { ok: true, snapshot: snap({ ...snapshot, branch: request.branch, isDefaultBranch: false }) }
+      : { ok: false, snapshot, reason: "Invalid branch name" },
+    });
+    await h.open();
+    h.q(".gfp-changes-move-branch")!.click();
+    const sheet = h.q(".gfp-branch-sheet")!;
+    expect(sheet).toBeTruthy();
+    expect(h.panel.openChildLayer().element).toBe(sheet.parentElement);
+    const input = sheet.querySelector("input")!;
+    const create = sheet.querySelector<HTMLButtonElement>(".gfp-changes-branch-create")!;
+    expect(create.disabled).toBe(true);
+    input.value = "has a space";
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    expect(create.disabled).toBe(true);
+    sheet.querySelector<HTMLButtonElement>(".gfp-changes-branch-cancel")!.click();
+    expect(h.q(".gfp-branch-sheet")).toBeNull();
+    expect(h.runs).toEqual([]);
+    h.q(".gfp-changes-move-branch")!.click();
+    h.panel.openChildLayer().setOpen(false);
+    expect(h.q(".gfp-branch-sheet")).toBeNull();
+    expect(h.panel.isOpen()).toBe(true);
+    // The host remains the authority for names Git rejects even though they
+    // pass the form's minimal nonempty/no-whitespace check.
+    h.q(".gfp-changes-move-branch")!.click();
+    const invalid = h.q(".gfp-branch-sheet input") as HTMLInputElement;
+    invalid.value = "HEAD";
+    invalid.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    h.q(".gfp-branch-sheet .gfp-changes-branch-create")!.click();
+    await settle();
+    expect(h.q(".gfp-changes-notice")?.textContent).toContain("Invalid branch name");
+    expect(h.q(".gfp-changes-branch-name")?.textContent).toBe("main");
+    h.q(".gfp-changes-move-branch")!.click();
+    const name = h.q(".gfp-branch-sheet input") as HTMLInputElement;
+    name.value = "feature/retry";
+    name.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    h.q(".gfp-branch-sheet .gfp-changes-branch-create")!.click();
+    await settle();
+    expect(h.runs).toEqual([{ op: "newBranch", branch: "HEAD" }, { op: "newBranch", branch: "feature/retry" }]);
+    expect(h.q(".gfp-changes-branch-name")?.textContent).toBe("feature/retry");
+    expect(h.q(".gfp-branch-sheet")).toBeNull();
+    h.panel.destroy();
   });
 
   it("puts discard behind having looked at the diff", async () => {

@@ -206,7 +206,7 @@ const BAR_ICONS = `() => {
 
 // GROK_HOME is the supported override for the session store (`resolveGrokHome`),
 // so the app reads the fixture's history instead of this machine's.
-const env = { ...process.env, GROK_HOME: qa.grokHome };
+const env = { ...process.env, GROK_HOME: qa.grokHome, GROK_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const app = await electron.launch({
@@ -229,6 +229,17 @@ const app = await electron.launch({
 
 try {
   const page = await app.firstWindow({ timeout: 60000 });
+  const profile = await app.evaluate(({ app }, expected) => {
+    let appDataAvailable = false;
+    try { appDataAvailable = !!app.getPath("appData"); } catch { /* diagnostic */ }
+    return {
+      expectedProfile: app.getPath("userData").toLowerCase() === expected.toLowerCase(),
+      appDataAvailable,
+      commandLineOverride: process.argv.some(arg => arg.startsWith("--user-data-dir=")),
+    };
+  }, userData);
+  assert.ok(profile.expectedProfile, "the isolated desktop fixture must own its profile");
+  const logAtLaunch = fs.existsSync(path.join(userData, "logs", "desktop.log"));
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e && e.message || e)));
@@ -676,6 +687,51 @@ try {
   await assertNoBlankIcons("desk tree");
   await assertBarIcons("desk tree");
   await assertProjectMark();
+
+  // The tree action now occupies the same width whether the mouse is over the
+  // row or elsewhere. Compare painted rectangles and capture both palettes.
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => {
+      localStorage.setItem("grok-desktop-theme", theme);
+      window.__grokRefreshDesktopTheme();
+    }, theme);
+    const row = page.locator(".gfp-row", { hasText: "README.md" }).first();
+    await page.mouse.move(0, 0);
+    const boxes = () => row.evaluate(el => {
+      const name = el.querySelector(".gfp-name").getBoundingClientRect();
+      const button = el.querySelector(".gfp-row-actions button").getBoundingClientRect();
+      return { name: name.toJSON(), button: button.toJSON() };
+    });
+    const rest = await boxes();
+    assert.ok(rest.button.width >= 28 && rest.name.right <= rest.button.left + 1);
+    await row.hover();
+    assert.deepEqual(await boxes(), rest, "the mouse row must reserve only its action's width at rest");
+    await shot(`stage34-desk-${theme}-files`);
+    await row.locator("button").click();
+    const menu = page.locator(".gfp-menu");
+    assert.deepEqual(await menu.locator(".gfp-menu-item").allTextContents(), [
+      "Open in default app", process.platform === "win32" ? "Reveal in Explorer" : process.platform === "darwin" ? "Reveal in Finder" : "Show in file manager",
+      "Copy relative path", "Copy path",
+    ]);
+    await shot(`stage34-desk-${theme}-tree-actions`);
+    await row.locator("button").click();
+    await row.click();
+    await page.locator(".gfp-markdown").waitFor();
+    await shot(`stage34-desk-${theme}-preview`);
+    await page.locator(".gfp-more").click();
+    await shot(`stage34-desk-${theme}-file-actions`);
+    await page.locator(".gfp-more").click();
+    await page.locator(".gfp-edit").click();
+    await page.locator(".gfp-editor").waitFor();
+    await shot(`stage34-desk-${theme}-edit`);
+    await page.locator(".gfp-cancel").click();
+    await page.locator(".gfp-tab-active .gfp-tab-close").click();
+    await page.locator(".gfp-tree:not([hidden])").waitFor();
+  }
+  await page.evaluate(theme => {
+    localStorage.setItem("grok-desktop-theme", theme || "dark");
+    window.__grokRefreshDesktopTheme();
+  }, originalTheme);
 
   await page.locator(".gfp-row", { hasText: "README.md" }).first().click();
   await page.waitForSelector(".gfp-viewer:not([hidden])", { timeout: 25000 });
@@ -1333,7 +1389,7 @@ try {
   const logFile = path.join(userData, "logs", "desktop.log");
   assert.ok(
     fs.existsSync(logFile),
-    `the desktop app must write ${logFile} — Show logs has nothing to open without it`,
+    `the desktop app must write ${logFile} — Show logs has nothing to open without it (${JSON.stringify(profile)}, log at launch: ${logAtLaunch})`,
   );
   const logged = fs.readFileSync(logFile, "utf8");
   assert.ok(

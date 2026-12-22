@@ -140,7 +140,19 @@ const FLOWS = {
       step("7-back-to-the-file", 'await open("src/remote-uplink.ts")'),
       step("8-close-the-one-on-screen", 'await closeTabNamed("src/remote-uplink.ts")'),
     ],
-    viewports: ["desk", "phone"],
+    viewports: ["desk"],
+  },
+  touchOpenFiles: {
+    steps: [
+      step("1-three-open", 'await open("src/remote-uplink.ts"); await open("README.md"); await open("package.json")'),
+      step("2-close-inactive", 'await closeTabNamed("README.md")'),
+      step("3-tree", 'await click(".gfp-page-back")'),
+      step("4-refresh-tree", 'await click(".gfp-filter-row > .gfp-refresh")'),
+      step("5-back-to-file", 'await open("package.json")'),
+      step("6-close-current", 'await closeTabNamed("package.json")'),
+      step("7-close-last", 'await closeTabNamed("src/remote-uplink.ts")'),
+    ],
+    viewports: ["phone"],
   },
   // A dirty tab is the one case where something legitimately sits between a
   // filename and the X that closes it. Both spellings end up in frame 4.
@@ -258,7 +270,8 @@ async function mount(page, flow) {
     window.__closeTabNamed = async (rel) => {
       const own = document.querySelector('.gfp-tab[data-rel="' + CSS.escape(rel) + '"] .gfp-tab-close');
       if (own && own.offsetParent) return own.click();
-      const chip = document.querySelector(".gfp-overflow-chip");
+      const chip = document.querySelector(window.__panel.element.classList.contains("gfp-narrow-touch")
+        ? ".gfp-page-count" : ".gfp-overflow-chip");
       if (!chip) throw new Error("no tab and no overflow chip for " + rel);
       chip.click();
       await new Promise((r) => setTimeout(r, 80));
@@ -297,10 +310,11 @@ async function audit(page, label, touch) {
     // 1. Exactly one selected thing in the strip — the folder, the Changes
     //    button, or one file. Written as a COUNT so it survives the treatment
     //    changing again; it has now changed three times.
+    const narrow = panel.classList.contains("gfp-narrow-touch");
     const lit = header.querySelectorAll(
       ".gfp-title-selected, .gfp-changes-selected, .gfp-tab-active",
     ).length;
-    if (lit !== 1) bad.push(label + ": " + lit + " selected things in the strip, expected exactly 1");
+    if (!narrow && lit !== 1) bad.push(label + ": " + lit + " selected things in the strip, expected exactly 1");
 
     // 2. The strip agrees with the BODY. This is the closeTab class of defect:
     //    the folder stays underlined while an editor is on screen beneath it.
@@ -311,7 +325,10 @@ async function audit(page, label, touch) {
       : viewerEl && !viewerEl.hidden ? "viewer"
       : treeEl && !treeEl.hidden ? "tree"
       : "nothing";
-    const says = header.querySelector(".gfp-changes-selected") ? "changes"
+    const says = narrow
+      ? (!panel.querySelector(".gfp-page-back").hidden ? "viewer"
+        : panel.querySelector(".gfp-page-tab:last-child").getAttribute("aria-selected") === "true" ? "changes" : "tree")
+      : header.querySelector(".gfp-changes-selected") ? "changes"
       : header.querySelector(".gfp-tab-active") ? "viewer"
       : "tree";
     if (says !== shows) bad.push(label + ": the strip says " + says + ", the body shows " + shows);
@@ -337,7 +354,7 @@ async function audit(page, label, touch) {
     const trailing = [...header.querySelectorAll(".gfp-maximize, .gfp-close")].filter((el) => el.offsetParent).at(-1);
     const edge = trailing?.getBoundingClientRect();
     const strip = header.getBoundingClientRect();
-    if (!edge || edge.right > strip.right || strip.right - edge.right > 10) {
+    if (!edge || edge.right > strip.right || strip.right - edge.right > (narrow ? 16 : 10)) {
       bad.push(label + ": trailing controls are not pinned inside the strip");
     }
 
@@ -346,7 +363,7 @@ async function audit(page, label, touch) {
     //    gap plus a hair; a dirty dot is allowed to spend the difference, and
     //    is the one thing entitled to sit between a name and its X.
     for (const tab of header.querySelectorAll(".gfp-tab")) {
-      if (tab.hidden || tab.classList.contains("gfp-tab-icon-only")) continue;
+      if (narrow || tab.hidden || tab.classList.contains("gfp-tab-icon-only")) continue;
       const close = tab.querySelector(".gfp-tab-close");
       const name = tab.querySelector(".gfp-tab-name");
       if (!close || !close.offsetParent) {

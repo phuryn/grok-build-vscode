@@ -169,5 +169,41 @@ try {
     }
     await rail.close();
     console.log(`[hc-colour] ${fixture.name}: Projects webview Recent and Projects row geometry passed`);
+
+    // The provider-config mount uses the shared panel without git or OS-local
+    // file actions. Cover the actual panel CSS and renderer in the same palettes.
+    for (const touch of [false, true]) {
+      const file = await browser.newPage({ viewport: { width: 390, height: 844 },
+        hasTouch: touch, isMobile: touch, colorScheme: fixture.light ? "light" : "dark",
+        forcedColors: fixture.forced ? "active" : "none" });
+      await file.setContent(`<!doctype html><html data-theme="${fixture.light ? "light" : "dark"}"><head>
+        <meta name="viewport" content="width=device-width, initial-scale=1"><style>
+        ${palette}${light}${css}${read("media/file-panel.css")}
+        body { ${fixture.tokens || ""} }
+        </style></head><body class="${fixture.body || (fixture.light ? "vscode-light" : "vscode-dark")}"></body></html>`);
+      await file.addScriptTag({ content: read("media/file-panel.js") });
+      await file.evaluate(async () => {
+        const scope = { id: "provider-config-files", label: "Provider config files", title: "~/" };
+        const panel = window.GrokFilePanel.createFilePanel({
+          access: {
+            currentScope: () => scope,
+            list: async () => ({ ok: true, entries: [{ name: "settings.json", kind: "file", relPath: "settings.json" }] }),
+            read: async (_id, relPath) => ({ ok: true, relPath, kind: "json", text: '{ "mode": "default" }', stamp: { mtimeMs: 1, size: 21 }, absPath: "/fixture/settings.json" }),
+            write: async () => ({ ok: true }),
+          },
+          mount: { panelHost: document.body, presentation: "overlay" },
+        });
+        await panel.setScope(scope);
+        panel.setOpen(true);
+      });
+      await file.locator(".gfp-row").click();
+      await file.locator(".gfp-viewer-body pre").waitFor();
+      await file.locator(".gfp-more").click();
+      assert.deepEqual(await file.locator(".gfp-menu-item").allTextContents(), ["Copy relative path", "Copy path"]);
+      if (touch) assert.equal(await file.locator(".gfp-page-count").isVisible(), true);
+      else assert.equal(await file.locator(".gfp-tab-active .gfp-tab-close").isVisible(), true);
+      await file.screenshot({ path: path.join(out, `stage34-config-${touch ? "touch" : "mouse"}-${fixture.name}.png`) });
+      await file.close();
+    }
   }
 } finally { await browser.close(); }

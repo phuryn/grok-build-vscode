@@ -36,6 +36,13 @@ describe("panel translations", () => {
     expect(bundleFiles()).toContain("bundle.l10n.zh-cn.json");
   });
 
+  it("ships the Files page's new labels as Chinese text", () => {
+    const bundle = readBundle("bundle.l10n.zh-cn.json");
+    const labels = ["Branch name", "Changes", "Code", "Create branch", "Files",
+      "Move to a new branch", "Name for the new branch", "Open files", "Preview", "Show file tree"];
+    for (const label of labels) expect(bundle[label], label).toMatch(/\p{Script=Han}/u);
+  });
+
   it.each(bundleFiles())("%s translates every key and nothing else", (file) => {
     const bundle = readBundle(file);
     expect(Object.keys(bundle).sort()).toEqual([...keys].sort());

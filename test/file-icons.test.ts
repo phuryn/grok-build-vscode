@@ -113,12 +113,15 @@ describe("Seti icon assets", () => {
     expect(touch).toMatch(/\.gfp-row-actions\s*\{[^}]*display:\s*flex/s);
   });
 
-  it("reveals row actions on hover, :focus-visible, and an open ⋯ menu — not :focus-within", () => {
+  it("reserves the row action's width at rest, including keyboard focus and the open menu", () => {
+    // The row action used to reveal on hover, keyboard focus or an open menu.
+    // The visible action now occupies its own width in the row at all times.
+    const actions = filePanelCss.match(/\.gfp-row-actions\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(actions).toMatch(/position:\s*static/);
+    expect(actions).toMatch(/display:\s*flex/);
+    expect(actions).toMatch(/background:\s*transparent/);
+    expect(actions).not.toMatch(/padding-left|linear-gradient/);
     expect(filePanelCss).not.toMatch(/\.gfp-row:focus-within\s+\.gfp-row-actions/);
-    expect(filePanelCss).toMatch(/\.gfp-row:hover \.gfp-row-actions/);
-    expect(filePanelCss).toMatch(/\.gfp-row:focus-visible \.gfp-row-actions/);
-    expect(filePanelCss).toMatch(/\.gfp-row:has\(:focus-visible\) \.gfp-row-actions/);
-    expect(filePanelCss).toMatch(/\.gfp-row\.gfp-menu-open \.gfp-row-actions/);
   });
 });
 

@@ -17,8 +17,9 @@
 // the part that fails the build: touch targets, no horizontal overflow, and the
 // diff using the product's own --tdiff-* palette rather than a second one.
 import { chromium } from "playwright";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { DARK, LIGHT, VIEWPORTS, outDir, pageHtml, readMedia } from "./lib/panel-harness.mjs";
+import { DARK, LIGHT, VIEWPORTS, outDir, pageHtml, readMedia, root } from "./lib/panel-harness.mjs";
 
 // The palette, the page shell and the viewports live in scripts/lib/panel-harness.mjs
 // — shared with the viewer/editor harness, because two copies of a page shell is
@@ -303,7 +304,11 @@ async function mountCase(page, testCase, diffText) {
     await page.waitForTimeout(80);
   }
   // Enter the view the way a person does — by pressing the button.
-  await page.click(".gfp-changes-btn");
+  const narrow = await page.locator("#harness-panel").evaluate(el => el.classList.contains("gfp-narrow-touch"));
+  if (narrow) {
+    if (testCase.openFiles?.length) await page.click(".gfp-page-back");
+    await page.getByRole("tab", { name: /^Changes/ }).click();
+  } else await page.click(".gfp-changes-btn");
   await page.waitForTimeout(200);
   if (testCase.viewFile) {
     // Back out to a file, to photograph the other end of the same rule.
@@ -339,6 +344,7 @@ async function audit(page, label, touch, viewer) {
     const bad = [];
     const panel = document.getElementById("harness-panel");
     if (!panel) return [`${label}: the panel did not mount`];
+    const narrow = panel.classList.contains("gfp-narrow-touch");
 
     // 0. ONE selected thing in the strip. The folder, the Changes button and
     //    the open files share one row and used to answer "where am I" three
@@ -348,14 +354,14 @@ async function audit(page, label, touch, viewer) {
     const header = panel.querySelector(".gfp-header");
     if (!header) bad.push(`${label}: no header`);
     else {
-      const lit = header.querySelectorAll(
-        ".gfp-title-selected, .gfp-changes-selected, .gfp-tab-active",
-      ).length;
-      if (lit !== 1) bad.push(`${label}: ${lit} selected things in the strip, expected exactly 1`);
+      const lit = narrow
+        ? panel.querySelectorAll(".gfp-page-tabs:not([hidden]) [aria-selected=true]").length
+        : header.querySelectorAll(".gfp-title-selected, .gfp-changes-selected, .gfp-tab-active").length;
+      if (lit !== (narrow && viewer ? 0 : 1)) bad.push(`${label}: unexpected selection count ${lit}`);
       // Every tab that shows its name offers its own close — the phone case,
       // where opening a file to shut it is the whole cost.
       for (const tab of header.querySelectorAll(".gfp-tab")) {
-        if (tab.hidden || tab.classList.contains("gfp-tab-icon-only")) continue;
+        if (narrow || tab.hidden || tab.classList.contains("gfp-tab-icon-only")) continue;
         const close = tab.querySelector(".gfp-tab-close");
         if (!close || !close.offsetParent) {
           bad.push(`${label}: a named tab (${tab.dataset.rel}) has no visible close`);
@@ -366,6 +372,15 @@ async function audit(page, label, touch, viewer) {
     const changes = panel.querySelector(".gfp-changes");
     if (viewer) return bad;
     if (!changes || changes.hidden) return bad.concat([`${label}: the Changes body is not showing`]);
+
+    // The grouped card's rounded clipping must never hide its later rows.
+    // The Changes body owns vertical scrolling when the list and form exceed
+    // the available height.
+    const changedList = changes.querySelector(".gfp-changes-list");
+    if (changedList && changedList.scrollHeight > changedList.clientHeight + 1
+        && getComputedStyle(changedList).overflowY === "hidden") {
+      bad.push(`${label}: changed-file rows are clipped inside the grouped card`);
+    }
 
     // Typing clears one hint and keeps another (the no-remote explanation).
     // The box and buttons must hold still at phone AND desk widths, and the
@@ -426,12 +441,12 @@ async function audit(page, label, touch, viewer) {
     }
     const title = header.querySelector(".gfp-title");
     const branchName = changes.querySelector(".gfp-changes-branch-name");
-    if (title && branchName && getComputedStyle(title).color !== getComputedStyle(branchName).color) {
+    if (!narrow && title && branchName && getComputedStyle(title).color !== getComputedStyle(branchName).color) {
       bad.push(`${label}: idle project title is not muted like the branch context`);
     }
     if (title && getComputedStyle(title).fontWeight !== "400") bad.push(`${label}: project title is bold`);
     // Badge dimensions are real layout, including the smaller toggle corner.
-    for (const [selector, size] of [[".gfp-changes-count", 18], [".gfp-toggle-count", 14]]) {
+    for (const [selector, size] of [[narrow ? ".gfp-page-tab-count" : ".gfp-changes-count", 18], [".gfp-toggle-count", 14]]) {
       const badge = document.querySelector(selector);
       if (!badge || badge.hidden) continue;
       const r = badge.getBoundingClientRect();
@@ -451,10 +466,12 @@ async function audit(page, label, touch, viewer) {
       const b = branchPull.getBoundingClientRect();
       const row = branchPull.parentElement.getBoundingClientRect();
       const name = changes.querySelector(".gfp-changes-branch-name").getBoundingClientRect();
-      if (b.left < row.left || b.right > row.right + 1 || name.right > b.left || branchPull.scrollWidth > branchPull.clientWidth + 1) {
+      // The branch action has its own row below the branch name. Keep the
+      // full button inside it and verify that long names cannot overlap it.
+      if (b.left < row.left || b.right > row.right + 1 || name.bottom > b.top + 1 || branchPull.scrollWidth > branchPull.clientWidth + 1) {
         bad.push(`${label}: branch pull button is clipped or overlaps the branch name`);
       }
-      if (Math.abs(b.right - row.right) > 1) bad.push(`${label}: branch pull button is not at the right edge`);
+      if (Math.abs(b.left - row.left) > 1) bad.push(`${label}: branch pull button is not at the leading edge`);
     }
     const noticeText = changes.querySelector(".gfp-changes-notice-text")?.textContent;
     const action = changes.querySelector(".gfp-changes-notice-action");
@@ -513,7 +530,7 @@ async function audit(page, label, touch, viewer) {
     // 6. One primary action a person can actually press. The design of the
     //    view is that there is exactly one obvious next thing to do — a
     //    disabled button is not competing for it, a second live one is.
-    const live = [...changes.querySelectorAll(".gfp-changes-primary")]
+    const live = [...document.querySelectorAll(".gfp-changes .gfp-changes-primary, .gfp-branch-sheet .gfp-changes-primary")]
       .filter((b) => !b.disabled && b.offsetParent);
     if (live.length > 1) {
       bad.push(`${label}: ${live.length} live primary actions (${live.map((b) => b.textContent).join(" / ")})`);
@@ -576,16 +593,17 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 340, height: 360 }, deviceScaleFactor: 2 });
     const palette = theme === "light" ? LIGHT : DARK;
     const vars = Object.entries(palette).map(([k, v]) => `--vscode-${k}:${v};`).join("\n");
+    const markup = readFileSync(path.join(root, "src", "sidebar.ts"), "utf8")
+      .match(/<aside id="projects-rail" class="projects-rail"[\s\S]*?<\/aside>/)[0]
+      .replace(/\$\{l10n\("([^"]*)"\)\}/g, "$1");
     await page.setContent(`<!doctype html><html><head><style>:root { ${vars} }
-      ${readMedia("projects-rail.css")}</style></head><body class="vscode-${theme}">
-      <aside id="projects-rail" class="projects-rail" aria-label="Projects">
-        <div class="rail-search-wrap"><input id="rail-search" class="rail-search" type="search" placeholder="Search conversations" /></div>
-        <div id="rail-scroll" class="rail-scroll"></div>
-      </aside></body></html>`);
+      ${readMedia("projects-rail.css")}</style></head><body class="vscode-${theme}">${markup}</body></html>`);
     await page.evaluate(() => {
       window.acquireVsCodeApi = () => ({ postMessage: () => {}, getState: () => ({}), setState: () => {} });
     });
-    await page.addScriptTag({ content: readMedia("projects-rail.js") });
+    for (const file of ["webview-helpers.js", "repo-icons.js", "repo-icon-picker.js", "projects-rail.js"]) {
+      await page.addScriptTag({ content: readMedia(file) });
+    }
     await page.evaluate(() => {
       const send = (data) => window.dispatchEvent(new MessageEvent("message", { data }));
       send({ type: "repos", selectedCwd: "/work/alpha", activeCwd: "/work/alpha", entries: [
@@ -595,6 +613,9 @@ async function main() {
       send({ type: "sessions", entries: [
         { id: "one", cwd: "/work/alpha", displayName: "Refine the Changes view", updatedAt: 2, createdAt: 1, numMessages: 2 },
       ], activeId: "one", dots: {}, offset: 0, total: 1, hasMore: false, nextOffset: 1, query: "" });
+    });
+    await page.locator("#rail-tab-projects").click();
+    await page.evaluate(() => {
       const beta = [...document.querySelectorAll(".rail-repo")].find(
         (el) => el.querySelector(".rail-repo-label")?.textContent === "beta",
       );
@@ -602,15 +623,26 @@ async function main() {
     });
     failures.push(...await page.evaluate((theme) => {
       const bad = [];
-      const marks = [...document.querySelectorAll(".rail-repo .rail-twisty svg")];
-      const open = marks.find((m) => m.querySelector("path")?.getAttribute("d").startsWith("m6 14 1.5-2.9"));
-      const closed = marks.find((m) => m.querySelector("path")?.getAttribute("d").startsWith("M20 20a2 2"));
+      const open = document.querySelector('.rail-repo[data-expanded="1"]');
+      const closed = document.querySelector('.rail-repo[data-expanded="0"]');
       if (!open || !closed) return [`projects/${theme}: missing open/closed project pair`];
-      for (const mark of [open, closed]) {
+      // The shipped rail now separates project identity from disclosure.
+      // The filled default mark stays the same scale in both states, and
+      // the chevrons and accessible state distinguish open from closed.
+      const marks = [open, closed].map(repo => repo.querySelector(".rail-twisty svg"));
+      if (marks.some(mark => !mark)) return [`projects/${theme}: missing project mark`];
+      for (const mark of marks) {
         const r = mark.getBoundingClientRect();
-        if (r.width < 14 || r.height < 14 || mark.getAttribute("fill") !== "none" || mark.getAttribute("stroke") !== "currentColor") {
-          bad.push(`projects/${theme}: project mark is not a visible outline at rail scale`);
+        if (r.width < 14 || r.height < 14 || mark.getAttribute("fill") !== "currentColor") {
+          bad.push(`projects/${theme}: project mark is not visible at rail scale`);
         }
+      }
+      const openPath = open.querySelector(".rail-chevron path")?.getAttribute("d");
+      const closedPath = closed.querySelector(".rail-chevron path")?.getAttribute("d");
+      if (!openPath || !closedPath || openPath === closedPath ||
+          open.querySelector(".rail-repo-head")?.getAttribute("aria-expanded") !== "true" ||
+          closed.querySelector(".rail-repo-head")?.getAttribute("aria-expanded") !== "false") {
+        bad.push(`projects/${theme}: disclosure must distinguish open from closed`);
       }
       return bad;
     }, theme));

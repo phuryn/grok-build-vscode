@@ -546,7 +546,7 @@ body.desk-ft-maximized .gfp-panel {
   box-sizing: border-box;
   width: 100%;
   min-height: var(--rail-row-min-height, 24px);
-  padding: 3px 6px 3px calc(6px + var(--gfp-depth, 0) * 12px);
+  padding: 3px 6px 3px min(calc(6px + var(--gfp-depth, 0) * 12px), 40%);
   border-radius: var(--rail-row-radius, 5px);
   cursor: pointer;
   outline: none;
@@ -597,34 +597,17 @@ body.desk-ft-maximized .gfp-panel {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The fade that masks row text under the action buttons. It has to end in the
-   colour the row is ACTUALLY painted, and the row it appears on is a hovered
-   one — so it fades to the hover background, not the side bar's. Fading to
-   `--vscode-sideBar-background` left a visibly wrong patch at the right end of
-   every hovered row. The rail solved this the same way, via `--rail-hover-bg`. */
+/* Reserve just the action's width in the row, including at rest. */
 .gfp-row-actions {
-  position: absolute;
-  inset: 1px 2px 1px auto;
-  display: none;
+  position: static;
+  display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  padding-left: 14px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--rail-hover-bg, var(--vscode-list-hoverBackground, var(--vscode-sideBar-background, #1e1e1e))) 12px
-  );
+  margin-inline-start: -6px;
+  background: transparent;
 }
-/* Hover, keyboard focus, and an open ⋯ menu. Not :focus-within: a mouse
-   click focuses the row (and the ⋯) and would pin the actions after the
-   pointer has moved on to another row. */
-.gfp-row:hover .gfp-row-actions,
-.gfp-row:focus-visible .gfp-row-actions,
-.gfp-row:has(:focus-visible) .gfp-row-actions,
-.gfp-row.gfp-menu-open .gfp-row-actions { display: flex; }
-/* No actions, no fade. A host that supplies none — the browser client, where
-   Open-in-app and Reveal are host-local and cannot travel — still hovered up a
-   gradient with nothing in it, which reads as a shadow smeared over the row. */
 .gfp-row-actions:empty { display: none !important; }
+.gfp-row:has(.gfp-row-actions:not(:empty)) { min-height: 28px; padding-block: 0; }
 
 .gfp-status { padding: 16px 12px; color: var(--vscode-descriptionForeground, #999); text-align: center; }
 .gfp-error { color: var(--vscode-errorForeground, #f44); }
@@ -869,16 +852,21 @@ body.vscode-light {
      on mobile presented nothing (owner-caught, 2026-08-15). */
   z-index: 1300;
   display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
   min-width: 190px;
   flex-direction: column;
   padding: 4px;
-  border: 1px solid var(--gfp-border);
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-editorWidget-border, rgba(128, 128, 128, .35)));
   border-radius: 7px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   background: var(--vscode-menu-background, var(--vscode-editorWidget-background, #252526));
   color: var(--vscode-menu-foreground, inherit);
 }
 .gfp-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-height: 28px;
   padding: 4px 8px;
   border: 0;
@@ -889,6 +877,9 @@ body.vscode-light {
   text-align: start;
   cursor: pointer;
 }
+.gfp-menu-item > svg { width: 16px; height: 16px; flex: none; color: var(--vscode-descriptionForeground); }
+.gfp-menu-check { display: inline-flex; flex: none; color: var(--vscode-textLink-foreground); }
+.gfp-menu-check svg { width: 20px; height: 20px; }
 /* The rail's highlight, deliberately: `--vscode-list-hoverBackground` is what
    every other row menu in this UI uses, while `--vscode-menu-selectionBackground`
    is a different and usually much stronger, often accent-coloured token — so the
@@ -1643,4 +1634,266 @@ body.vscode-light {
 @media (hover: none) and (pointer: coarse) {
   /* iOS Safari force-zooms the page when a focused input is under 16px. */
   .gfp-changes-branch-input { font-size: 16px; min-height: 36px; }
+}
+
+/* The narrow touch page shares the rail's controls and picker surfaces. The
+   dock keeps its tab strip, including in a wide touch window. */
+.gfp-page-back, .gfp-page-name, .gfp-page-count, .gfp-page-tabs,
+.gfp-mode-label { display: none; }
+.gfp-page-back[hidden], .gfp-page-count[hidden], .gfp-page-tabs[hidden],
+.gfp-page-tab-count[hidden] { display: none !important; }
+
+@media (hover: none) and (pointer: coarse) {
+  .gfp-panel {
+    --gfp-touch-fill: var(--rail-track, color-mix(in srgb, var(--vscode-foreground) 7%, var(--vscode-editorWidget-background)));
+    --gfp-touch-circle: color-mix(in srgb, var(--vscode-foreground) 16%, var(--vscode-editorWidget-background));
+    font-size: 16px;
+  }
+  .gfp-panel.gfp-narrow-touch {
+    zoom: calc(1 / var(--chat-zoom, 1));
+    width: 100%;
+    max-width: none;
+    bottom: calc(100dvh - var(--visual-viewport-height, 100dvh) - var(--visual-viewport-top, 0px));
+    top: var(--visual-viewport-top, 0px);
+  }
+  .gfp-narrow-touch .gfp-viewer-body { zoom: var(--chat-zoom, 1); }
+  .gfp-narrow-touch .gfp-header {
+    min-height: 60px;
+    padding: 8px 16px;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+  }
+  .gfp-narrow-touch .gfp-header > :is(.gfp-title, .gfp-changes-btn, .gfp-tabs, .gfp-maximize) { display: none; }
+  .gfp-narrow-touch .gfp-page-name {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 8px;
+    align-items: center;
+    font-size: 17px;
+  }
+  .gfp-narrow-touch:not(.gfp-viewing) .gfp-page-name { padding-inline-start: 12px; }
+  .gfp-page-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gfp-page-dirty { flex: none; color: var(--vscode-textLink-foreground); }
+  .gfp-narrow-touch .gfp-page-name :is(.gfp-title-icon, .gfp-tab-icon) { flex: 0 0 20px; width: 20px; height: 20px; }
+  .gfp-narrow-touch .gfp-page-name :is(svg, img, .gfp-file-icon-mono) { width: 20px; height: 20px; }
+  .gfp-narrow-touch :is(.gfp-page-back, .gfp-page-count, .gfp-close, .gfp-refresh),
+  .gfp-narrow-touch .gfp-viewer .gfp-action.gfp-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--gfp-touch-circle);
+    color: var(--vscode-foreground);
+    font: inherit;
+  }
+  .gfp-narrow-touch :is(.gfp-page-back, .gfp-close, .gfp-refresh, .gfp-more) svg { width: 22px; height: 22px; }
+  .gfp-narrow-touch .gfp-viewer .gfp-action.gfp-more svg { width: 22px; height: 22px; }
+  .gfp-narrow-touch .gfp-page-count { gap: 2px; position: relative; }
+  .gfp-narrow-touch .gfp-page-count svg { width: 14px; height: 14px; }
+  .gfp-page-count-dirty::after {
+    content: "";
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    inset: 4px 4px auto auto;
+    background: var(--vscode-textLink-foreground);
+  }
+  .gfp-narrow-touch .gfp-page-tabs {
+    display: flex;
+    flex: none;
+    gap: 3px;
+    padding: 3px;
+    margin: 8px 16px;
+    border-radius: var(--rail-control-radius, 8px);
+    background: var(--gfp-touch-fill);
+  }
+  .gfp-page-tab {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 44px;
+    border: 0;
+    border-radius: var(--rail-control-radius, 8px);
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+    font: inherit;
+  }
+  .gfp-page-tab[aria-selected="true"],
+  .gfp-narrow-touch .gfp-seg-on,
+  .gfp-narrow-touch .gfp-seg-on:hover:not(:disabled) {
+    background: var(--rail-raised, var(--vscode-editor-background));
+    color: var(--vscode-foreground);
+  }
+  .gfp-page-tab-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0 3px;
+    border-radius: 12px;
+    font-size: 11px;
+    background: var(--tdiff-mod-line, #d7ba7d);
+    color: var(--tdiff-mod-ink, #2a2000);
+  }
+  .gfp-panel .gfp-filter-row { gap: 8px; margin: 8px 16px; }
+  .gfp-narrow-touch .gfp-filter-row { margin: 11px 24px 12px; }
+  .gfp-panel .gfp-filter { height: 44px; padding: 0 12px; border-radius: 8px; font-size: 16px; }
+  .gfp-panel .gfp-refresh { width: 44px; height: 44px; }
+  .gfp-panel .gfp-tree { padding-inline: 8px; }
+  .gfp-panel .gfp-row {
+    min-height: 44px;
+    padding-block: 0;
+    padding-inline-start: min(calc(6px + var(--gfp-depth, 0) * 12px), 40%);
+    border-radius: 8px;
+    font-size: 16px;
+  }
+  .gfp-panel .gfp-row .gfp-icon-button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: 0; }
+  .gfp-panel .gfp-row-actions { margin-inline-start: 0; }
+  .gfp-panel .gfp-lead { width: 20px; height: 20px; flex-basis: 20px; }
+  .gfp-panel .gfp-lead :is(svg, img, .gfp-file-icon-mono) { width: 20px; height: 20px; }
+  .gfp-narrow-touch .gfp-viewer-head { min-height: 0; padding: 8px 16px; gap: 8px; }
+  .gfp-docked .gfp-viewer-head { flex-wrap: wrap; }
+  .gfp-docked .gfp-viewer :is(.gfp-action, .gfp-seg-btn) { min-width: 44px; min-height: 44px; }
+  .gfp-narrow-touch .gfp-viewer .gfp-action.gfp-more:hover:not(:disabled) { background: var(--gfp-touch-circle); }
+  .gfp-narrow-touch .gfp-viewer-head .gfp-seg {
+    flex: 0 1 auto;
+    min-width: 0;
+    height: auto;
+    padding: 3px;
+    gap: 3px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--gfp-touch-fill);
+  }
+  .gfp-narrow-touch .gfp-seg-btn { width: auto; min-width: 44px; height: 44px; min-height: 44px; padding: 0 12px; gap: 6px; border-radius: 6px; font-size: 14px; }
+  .gfp-narrow-touch .gfp-seg-btn svg { width: 18px; height: 18px; }
+  .gfp-narrow-touch .gfp-mode-label { display: inline; }
+  .gfp-narrow-touch .gfp-viewer-head:has(.gfp-save) .gfp-mode-label { display: none; }
+  .gfp-narrow-touch .gfp-viewer-head:has(.gfp-save) .gfp-seg-btn { padding: 0; }
+  .gfp-narrow-touch .gfp-viewer .gfp-edit.gfp-icon-only {
+    width: auto; min-width: 44px; height: 44px; padding: 0 12px; gap: 8px;
+    background: var(--gfp-touch-fill); font-size: 16px;
+  }
+  .gfp-narrow-touch .gfp-viewer-end .gfp-action:not(.gfp-more) {
+    min-height: 44px; min-width: 44px; padding: 0 9px; font-size: 14px; border-radius: 8px;
+  }
+  .gfp-narrow-touch .gfp-viewer-head:has(.gfp-save) { gap: 4px; padding-inline: 12px; }
+  .gfp-panel .gfp-changes { padding: 0 16px 16px; gap: 12px; }
+  .gfp-narrow-touch .gfp-changes { padding-top: 4px; }
+  .gfp-panel .gfp-changes-branch { padding: 12px; border-radius: 8px; background: var(--gfp-touch-fill); }
+  .gfp-panel :is(.gfp-changes-headline, .gfp-changes-branch-name) { font-weight: 400; }
+  .gfp-panel :is(.gfp-changes-section, .gfp-change-dir, .gfp-change-stat, .gfp-changes-hint, .gfp-changes-rule) { font-size: 14px; font-weight: 400; }
+  .gfp-panel .gfp-changes-section::after { display: none; }
+  .gfp-panel .gfp-changes-list, .turn-diff-summary-list { flex: 0 0 auto; gap: 2px; border-radius: 16px; overflow: hidden; }
+  .gfp-panel .gfp-change-row, .turn-diff-summary .turn-diff-file {
+    box-sizing: border-box; min-height: 54px; padding: 8px 12px; gap: 12px;
+    border: 0; border-radius: 0; font-size: 16px; background: var(--picker-row-background);
+  }
+  .turn-diff-summary .turn-diff-file-dir { font-size: 14px; }
+  .gfp-panel .gfp-change-badge, .turn-diff-summary .turn-diff-file-status { font-size: 13px; font-weight: 400; }
+  .turn-diff-summary .turn-diff-summary-title { font-size: 16px; font-weight: 400; }
+  .turn-diff-summary .turn-diff-summary-foot button { min-height: 44px; }
+  .gfp-panel :is(.gfp-changes-primary, .gfp-changes-secondary, .gfp-changes-discard, .gfp-changes-branch-action) { min-height: 44px; font-size: 16px; font-weight: 400; border-radius: 8px; }
+  .gfp-panel .gfp-changes-message { font-size: 16px; border-radius: 8px; }
+  .gfp-narrow-touch :is(.gfp-page-back, .gfp-page-count, .gfp-page-tab):focus-visible {
+    outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px;
+  }
+}
+
+.gfp-menu-scrim, .gfp-branch-sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1299;
+  zoom: calc(1 / var(--chat-zoom, 1));
+  background: var(--menu-card-dim, rgb(0 0 0 / .4));
+}
+.gfp-touch-menu {
+  zoom: calc(1 / var(--chat-zoom, 1));
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  width: max-content;
+  min-width: min(190px, calc(100vw - 16px));
+  max-width: min(var(--menu-card-max, 300px), calc(100vw - 16px));
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-editorWidget-border));
+  border-radius: var(--menu-card-radius, 16px);
+  font-size: var(--menu-card-font, 16px);
+}
+.gfp-touch-menu .gfp-menu-item {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--menu-card-row, 48px);
+  padding: 0 12px;
+  gap: 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.gfp-touch-menu .gfp-menu-item > svg,
+.gfp-touch-menu .gfp-tab-icon,
+.gfp-touch-menu .gfp-tab-icon :is(svg, img, .gfp-file-icon-mono) {
+  width: var(--menu-card-glyph, 20px);
+  height: var(--menu-card-glyph, 20px);
+  flex-basis: var(--menu-card-glyph, 20px);
+}
+.gfp-touch-menu .gfp-overflow-item[aria-current="true"] { color: var(--vscode-textLink-foreground); }
+.gfp-touch-menu .gfp-overflow-item { padding-inline-end: 0; gap: 8px; }
+.gfp-touch-menu .gfp-overflow-close {
+  width: 44px; height: 44px; flex: 0 0 44px; margin: 0;
+}
+.gfp-touch-menu .gfp-overflow-close svg { width: 20px; height: 20px; }
+.gfp-branch-sheet-layer {
+  z-index: 1300;
+  display: flex;
+  align-items: flex-end;
+  height: var(--visual-viewport-height, 100dvh);
+  top: var(--visual-viewport-top, 0px);
+}
+.gfp-branch-sheet {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  padding: 8px 12px max(16px, env(safe-area-inset-bottom));
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 24px 24px 0 0;
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-foreground);
+  font: 16px/1.35 var(--vscode-font-family, system-ui, sans-serif);
+}
+.gfp-branch-sheet-header { position: relative; min-height: 56px; display: flex; align-items: center; }
+.gfp-branch-sheet-header h2 { position: absolute; inset-inline: 44px; margin: 0; font-size: 17px; text-align: center; }
+.gfp-branch-sheet-header .gfp-icon-button { width: 44px; height: 44px; }
+.gfp-branch-sheet-label { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.gfp-branch-sheet .gfp-changes-branch-row { gap: 8px; }
+.gfp-branch-sheet :is(input, .gfp-changes-primary, .gfp-changes-secondary) { min-height: 44px; font-size: 16px; font-weight: 400; border-radius: 8px; }
+.gfp-narrow-touch, .gfp-touch-menu, .gfp-branch-sheet-layer, .gfp-toggle { -webkit-tap-highlight-color: transparent; }
+
+:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.gfp-page-tab[aria-selected="true"], .gfp-narrow-touch .gfp-seg-on) {
+  outline: 1px solid var(--vscode-contrastBorder, var(--vscode-focusBorder));
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .gfp-page-tab[aria-selected="true"], .gfp-narrow-touch .gfp-seg-on { outline: 2px solid Highlight; outline-offset: -2px; }
+  .gfp-narrow-touch :is(.gfp-page-back, .gfp-page-count, .gfp-close, .gfp-refresh, .gfp-more) { border: 1px solid ButtonText; }
 }
