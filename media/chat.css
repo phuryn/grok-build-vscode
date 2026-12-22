@@ -5119,6 +5119,10 @@ textarea#input {
   align-items: flex-start;
   gap: 4px;
 }
+/* With a mouse the buttons fill on hover: keep that fill off the card's edge,
+   with the glyph still on the message's left line. */
+#new-chat-top-row:not(.combined-project) { padding: 4px 4px 0; }
+#new-chat-top-row:not(.combined-project) .toolbar-btn { padding-inline: 4px; }
 #new-chat-top-row:not(:has(> button:not([hidden]))) { display: none; }
 #new-chat-top-row .toolbar-btn {
   height: auto;
@@ -5129,7 +5133,9 @@ textarea#input {
   text-align: start;
 }
 #new-chat-top-row .model-chip-name { max-width: none; }
-#new-project-btn .new-project-mark { display: inline-flex; flex: none; }
+/* The rail's grey for a project without a color of its own. */
+#new-project-btn .new-project-mark { display: inline-flex; flex: none; color: var(--vscode-descriptionForeground); }
+#where-btn > svg:first-child { color: var(--vscode-descriptionForeground); }
 #new-project-btn:disabled, #where-btn:disabled, #project-entry:disabled:not(.project-entry-static) { cursor: default; opacity: 0.5; }
 @media (hover: none), (pointer: coarse) {
   #new-chat-top-row .toolbar-btn, .confirm-btn { min-height: 44px; }
