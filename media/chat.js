@@ -632,12 +632,17 @@
   wherePopover.hidden = true;
   document.body.appendChild(wherePopover);
   let touchMenuBackdrop = null;
+  // Anchored to its button but parented to <body> so the rail scroller cannot clip it.
+  let railMenuEl = null;
   let touchPage = null;
   let projectSheet = null;
   let replacingLayer = false;
   const touchRailMedia = window.matchMedia("(max-width: 899px) and (hover: none) and (pointer: coarse)");
   function touchRailLayout() { return IS_REMOTE && touchRailMedia.matches && !document.documentElement.hasAttribute("data-browser-pane"); }
   let worktreeOptions, worktreeRequest, worktreeNotice, worktreeRecovery;
+  // The Where picked in this new chat. Unpicked, each project keeps the one the
+  // host remembers for it, so only a pick may follow a project switch.
+  let projectWherePick, projectWhereCarry;
   let remoteFileScopePending = false;
   const addBtn = $("add-btn");
   const chipsEl = $("chips");
@@ -4187,6 +4192,7 @@
       // editor over it -- and each needs its own entry, or one Back closes
       // both and the person loses a panel they never dismissed.
       return Number(pickerSheet.open) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
+        + Number(!!railMenuEl?.classList.contains("rail-menu-project-where"))
         + Number(!!document.getElementById("settings-overlay"))
         + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing) + questionCancels.length;
     },
@@ -4203,6 +4209,12 @@
       }
       if (document.body.dataset.modalAbove) return false;
       if (touchMenuBackdrop) { closeRailMenuOnly(); return true; }
+      if (railMenuEl?.classList.contains("rail-menu-project-where")) {
+        const anchor = railMenuAnchorEl;
+        closeRailMenuOnly();
+        anchor?.focus({ preventScroll: true });
+        return true;
+      }
       if (projectSheet) { closeProjectSheet(); return true; }
       if (touchPage) { closeTouchPage(); return true; }
       // The lightbox first, and without reading the stacking: it opens from the
@@ -4748,10 +4760,19 @@
     return !!(state.busy || state.startupStatus || worktreeRequest || state.railTransition || identityRestoring());
   }
 
-  function renderWhereChip() {
-    const options = desktopWorktreeOptions();
+  function worktreeWhereAvailable(options = desktopWorktreeOptions()) {
     const hasHistory = state.sessionName?.sessionId === state.activeSessionId && state.sessionName?.hasHistory;
-    whereBtn.hidden = !options?.canChoose || !isCodingPurpose() || !!hasHistory || visibleUserBubbleCount() > 0;
+    return !!options?.canChoose && isCodingPurpose() && !hasHistory && visibleUserBubbleCount() === 0;
+  }
+
+  // With a mouse the model, effort and mode beside these open a choice without a
+  // chevron, and hover says it. Touch has no hover, so it keeps one.
+  function mousePointer() { return !window.matchMedia?.("(hover: none), (pointer: coarse)")?.matches; }
+  function pickerChevron() { return mousePointer() ? "" : ICON.chevronDown; }
+
+  function renderWhereChip(combined = false) {
+    const options = desktopWorktreeOptions();
+    whereBtn.hidden = combined || !worktreeWhereAvailable(options);
     whereBtn.disabled = newChatControlsLocked();
     if (whereBtn.hidden || whereBtn.disabled) {
       wherePopover.hidden = true;
@@ -4760,20 +4781,39 @@
     renderProjectEntry();
     if (whereBtn.hidden) return;
     const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
-    // A chevron like the project button beside it: both open a choice.
-    whereBtn.innerHTML = `${options.where === "worktree" ? ICON.gitBranch : ICON.folder}<span class="btn-label">${escapeHtml(label)}</span>${ICON.chevronDown}`;
+    whereBtn.innerHTML = `${options.where === "worktree" ? ICON.gitBranch : ICON.folder}<span class="btn-label">${escapeHtml(label)}</span>${pickerChevron()}`;
     whereBtn.setAttribute("aria-label", l10n("Where: {0}", label));
     whereBtn.title = whereBtn.disabled ? l10n("Available once the conversation has finished opening") : l10n("Where");
   }
 
-  function chooseWorktreeWhere(where, options = desktopWorktreeOptions()) {
-    closePopovers();
+  function chooseWorktreeWhere(where, options = desktopWorktreeOptions(), keepMenu = false) {
+    if (!keepMenu) closePopovers();
     if (!options?.canChoose || desktopWorktreeOptions()?.sessionId !== options.sessionId
-      || !isCodingPurpose() || whereBtn.hidden || newChatControlsLocked()) return;
+      || !worktreeWhereAvailable() || newChatControlsLocked()) return;
+    projectWhereCarry = undefined;
+    projectWherePick = { sessionId: options.sessionId, where };
     worktreeOptions = { ...options, where };
-    renderWhereChip();
+    renderNewProjectSwitcher();
     vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where });
-    input.focus();
+    if (!keepMenu) input.focus();
+  }
+
+  function applyCarriedWorktreeWhere() {
+    const carry = projectWhereCarry;
+    const options = desktopWorktreeOptions();
+    if (!carry?.sessionId || carry.sessionId !== options?.sessionId) return;
+    if (!options.canChoose || !isCodingPurpose()) {
+      projectWhereCarry = undefined;
+      return;
+    }
+    if (newChatControlsLocked()) return;
+    projectWhereCarry = undefined;
+    if (!worktreeWhereAvailable(options)) return;
+    projectWherePick = { sessionId: options.sessionId, where: carry.where };
+    if (options.where !== carry.where) {
+      worktreeOptions = { ...options, where: carry.where };
+      vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where: carry.where });
+    }
   }
 
   whereBtn.onclick = (event) => {
@@ -4865,7 +4905,7 @@
       const couldEnable = !!worktreeOptions?.canEnable;
       worktreeOptions = msg;
       remoteFileScopePending = false;
-      renderWhereChip();
+      renderNewProjectSwitcher();
       if (IS_REMOTE) refreshRemoteWorktreeFiles();
       if (couldChoose !== !!msg.canChoose || couldEnable !== !!msg.canEnable) renderWelcomeTip();
     } else if (msg.state === "files") {
@@ -4909,7 +4949,7 @@
       }
       if (msg.state === "failed") addError(msg.text);
       if (msg.state === "done" && msg.windowStatus) worktreeBanner(msg.windowStatus, []);
-      renderWhereChip();
+      renderNewProjectSwitcher();
       if (IS_REMOTE) refreshRemoteWorktreeFiles();
     } else {
       const text = msg.state === "copyingFiles" ? l10n("Copying worktree files")
@@ -4958,7 +4998,7 @@
   function returnWorktreeDraft() {
     finishWorktreeRequest();
     if (IS_REMOTE && !rememberedRemoteSession) handedBackFrom = composerSessionId;
-    renderWhereChip();
+    renderNewProjectSwitcher();
   }
 
   function recoverWorktreeRelayError(msg) {
@@ -7771,11 +7811,6 @@
 
   // ---------- rail overflow menus ----------
   //
-  // Anchored to the button but parented to <body> and position:fixed, because
-  // the rail is an `overflow: hidden auto` scroller: a menu positioned inside it
-  // would be clipped by the very rows it belongs to.
-  let railMenuEl = null;
-
   // The element the open menu hangs off, so the outside-click listener can tell
   // a dismissal from a toggle. Deliberately the live node rather than a key: it
   // only has to survive a single click, and identity is exactly the question.
@@ -7884,6 +7919,7 @@
    *  picker the user is working in. */
   function closeRailMenuOnly() {
     const anchor = liveRailAnchor(railMenuAnchorEl, railMenuEl?.dataset.anchorId);
+    const projectWhere = railMenuEl?.classList.contains("rail-menu-project-where");
     if (railMenuEl?.matches(".rail-menu-project-picker, .rail-menu-project-import, .rail-menu-card")) {
       anchor?.setAttribute("aria-expanded", "false");
     }
@@ -7894,7 +7930,7 @@
       touchMenuBackdrop = null;
       anchor?.focus({ preventScroll: true });
       reportLayerDepth();
-    }
+    } else if (projectWhere) reportLayerDepth();
   }
 
   function closeRailMenu() {
@@ -7945,7 +7981,8 @@
     const viewportCap = Math.max(0, vw - 16);
     const rect = anchor.getBoundingClientRect();
     const maxW = projectPicker
-      ? Math.min(viewportCap, Math.max(260, unzoomClientPx(rect.width, z)))
+      // A long project name must not stretch the menu across the composer.
+      ? Math.min(viewportCap, Math.max(260, Math.min(420, unzoomClientPx(rect.width, z))))
       : Math.min(280, Math.max(Math.min(160, viewportCap), viewportCap));
     el.style.maxWidth = `${Math.round(maxW)}px`;
     if (projectPicker) {
@@ -8151,17 +8188,20 @@
     menu.dataset.anchorId = key || anchor.dataset.railMenuId;
     menu.setAttribute("role", "menu");
     const pickingProject = key === "new-session" || key === "new-project";
+    const projectWhere = key === "new-project" && items.some(item => item?.where);
     const card = touchRailLayout() && !at;
     if (card) menu.classList.add("rail-menu-card");
     if (pickingProject) menu.classList.add("rail-menu-project-picker");
+    if (projectWhere) menu.classList.add("rail-menu-project-where");
     const pickingImport = key === "add-project-wide" || key === "add-project-heading";
     const choices = pickingProject ? document.createElement("div") : menu;
     for (const item of menuItemsWithDividers(items)) {
+      const parent = projectWhere && !item?.repo ? menu : choices;
       if (!item) {
         const sep = document.createElement("div");
         sep.className = "rail-menu-sep";
         sep.setAttribute("role", "separator");
-        choices.appendChild(sep);
+        parent.appendChild(sep);
         continue;
       }
       if (item.heading) {
@@ -8169,7 +8209,7 @@
         heading.className = "rail-head-title rail-menu-heading";
         heading.setAttribute("role", "presentation");
         heading.textContent = item.heading;
-        choices.appendChild(heading);
+        parent.appendChild(heading);
         continue;
       }
       const btn = document.createElement("button");
@@ -8208,6 +8248,8 @@
       } else {
         btn.lastChild.textContent = item.label;
       }
+      if (item.checked !== undefined) setRailMenuCheck(btn, item.checked);
+      if (item.where) btn.dataset.where = item.where;
       if (item.valueHTML !== undefined) {
         const value = document.createElement("span");
         value.className = "rail-menu-value";
@@ -8223,12 +8265,12 @@
       btn.onclick = (e) => {
         e.stopPropagation();
         const select = () => {
-          closeRailMenu();
+          if (!item.where) closeRailMenu();
           if (!item.disabled && (!item.allowed || item.allowed())) item.onSelect();
         };
         if (card) replaceLayer(select); else select();
       };
-      choices.appendChild(btn);
+      parent.appendChild(btn);
     }
     const filter = pickingProject ? addNewSessionFilter(menu, choices, anchor) : null;
     if (pickingImport) {
@@ -8278,6 +8320,19 @@
   }
   openRailMenu.seq = 0;
 
+  function setRailMenuCheck(row, checked) {
+    row.setAttribute("aria-pressed", String(checked));
+    let check = row.querySelector(".popover-check");
+    if (!check) {
+      check = document.createElement("span");
+      check.className = "popover-check";
+      check.textContent = "✓";
+      check.setAttribute("aria-hidden", "true");
+      row.appendChild(check);
+    }
+    check.hidden = !checked;
+  }
+
   function addNewSessionFilter(menu, choices, anchor) {
     menu.setAttribute("role", "dialog");
     menu.setAttribute("aria-label", menu.dataset.anchorId === "new-project" ? l10n("Switch project") : l10n("New session"));
@@ -8310,10 +8365,15 @@
       const buttons = [...choices.querySelectorAll(".rail-menu-item:not(:disabled):not([hidden])")];
       const focused = document.activeElement;
       const index = buttons.indexOf(focused);
+      const whereRows = [...menu.querySelectorAll("[data-where]:not(:disabled)")];
+      const stops = [...whereRows, ...(filter ? [filter] : []), ...buttons];
       if (e.key === "Escape") {
         const trigger = railMenuAnchorEl;
         closeRailMenu();
         trigger?.focus();
+      } else if (whereRows.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        const offset = e.key === "ArrowDown" ? 1 : -1;
+        stops[(stops.indexOf(focused) + offset + stops.length) % stops.length]?.focus();
       } else if (e.key === "ArrowDown") {
         (buttons[index + 1] || filter || buttons[0])?.focus();
       } else if (e.key === "ArrowUp") {
@@ -8321,7 +8381,7 @@
       } else if (e.key === "Enter") {
         const target = focused === filter
           ? buttons.find((button) => button.classList.contains("rail-menu-project"))
-          : buttons[index];
+          : whereRows.includes(focused) ? focused : buttons[index];
         target?.click();
       } else return;
       e.preventDefault();
@@ -9277,6 +9337,8 @@
    */
   function startRailTransition(fields) {
     if (editorChat) return; // The host binding commits editor navigation.
+    projectWhereCarry = fields.kind === "new" && fields.carryDraft && projectWherePick?.sessionId === state.activeSessionId
+      && worktreeWhereAvailable() ? { where: projectWherePick.where, repoCwd: fields.repoCwd, from: state.activeSessionId } : undefined;
     endContinuationCarry(); // Navigating elsewhere: the text stays with the chat it was typed in.
     composerLoadDraft = null;
     if (state.sessionSuperseded) clearSessionSuperseded();
@@ -9392,6 +9454,7 @@
    * the state we want to fall back to when a click never confirms.
    */
   function abortRailTransition(cancelled = false) {
+    projectWhereCarry = undefined;
     const expected = state.railExpectedIdentity;
     if (cancelled && expected) expected.cancelled = true;
     releaseNewComposerHold();
@@ -10323,18 +10386,27 @@
   }
 
   function renderNewProjectSwitcher() {
-    renderWhereChip();
+    applyCarriedWorktreeWhere();
+    renderWhereChip(renderMouseProjectSwitcher());
+  }
+
+  function renderMouseProjectSwitcher() {
     let button = $("new-project-btn");
     const named = state.sessionName;
-    const repo = state.hostCaps?.newSessionInProject && (IS_REMOTE || IS_DESKTOP_CLIENT) && railAvailable() &&
+    const canSwitchProject = state.hostCaps?.newSessionInProject && railAvailable();
+    const mouse = !touchRailLayout() && mousePointer() &&
+      !document.documentElement.hasAttribute("data-browser-pane");
+    const where = mouse && worktreeWhereAvailable() ? desktopWorktreeOptions() : null;
+    const repo = (IS_REMOTE || IS_DESKTOP_CLIENT) && (canSwitchProject || where) &&
       !editorChat &&
       // Only a chat not started yet; a named empty one (a fork) stays in its project.
       named?.sessionId && named.sessionId === state.activeSessionId && named.newChat === true && !named.hasHistory &&
-      visibleUserBubbleCount() === 0 && openConversationProject();
+      visibleUserBubbleCount() === 0 && (openConversationProject() || (where && !state.railIdentityUnknown &&
+        state.repos.find(other => other.available && sameCwd(other.cwd, named.repoCwd || named.cwd))));
     if (!repo) {
       if (button) button.hidden = true;
       if (railMenuEl?.dataset.anchorId === "new-project") closeRailMenu();
-      return;
+      return false;
     }
     if (!button) {
       button = document.createElement("button");
@@ -10347,31 +10419,50 @@
       newChatTopRow.prepend(button);
     }
     const label = repo.label || cwdLeaf(repo.cwd);
-    const choices = railRepos().filter(other => other.available && !sameCwd(other.cwd, repo.cwd));
+    const choices = canSwitchProject ? railRepos().filter(other => other.available && !sameCwd(other.cwd, repo.cwd)) : [];
+    const actionable = !!where || choices.length > 0;
+    const location = where ? (where.where === "worktree" ? l10n("New worktree") : l10n("Project folder")) : "";
     button.hidden = false;
     const locked = newChatControlsLocked();
-    button.disabled = locked || choices.length === 0;
+    button.disabled = locked || !actionable;
     button.title = locked ? l10n("Available once the conversation has finished opening") : label;
-    if (locked && railMenuEl?.dataset.anchorId === "new-project") closeRailMenu();
-    button.setAttribute("aria-label", choices.length ? l10n("Switch project from {0}", label) : label);
+    if (railMenuEl?.dataset.anchorId === "new-project") {
+      if (locked || !actionable || !!where !== railMenuEl.classList.contains("rail-menu-project-where")) closeRailMenu();
+      else if (where) {
+        for (const row of railMenuEl.querySelectorAll("[data-where]")) setRailMenuCheck(row, row.dataset.where === where.where);
+      }
+    }
+    button.setAttribute("aria-label", location ? [label, location].join(", ") : choices.length ? l10n("Switch project from {0}", label) : label);
     // The project's own mark and tint, as its rows in the rail and in this
     // button's menu draw it, not a generic folder (Pawel, 2026-12-17).
     button.innerHTML = `<span class="new-project-mark" aria-hidden="true">${repoMarkHTML(repo)}</span>` +
-      `<span class="model-chip-name"></span>${choices.length ? ICON.chevronDown : ""}`;
+      (location ? `<span class="project-entry-copy"><span class="model-chip-name"></span><span class="project-entry-location"> · ${escapeHtml(location)}</span></span>`
+        : `<span class="model-chip-name"></span>`) + (actionable ? pickerChevron() : "");
     const color = repoColorOf(repo);
     if (color) button.dataset.repoColor = color;
     else delete button.dataset.repoColor;
     button.querySelector(".model-chip-name").textContent = label;
     button.onclick = () => {
       if (button.disabled || button.hidden || newChatControlsLocked()) return;
-      openRailMenu(button, choices.map(other => ({
+      const projects = (where ? [repo, ...choices] : choices).map(other => ({
         repo: other,
         label: other.label || cwdLeaf(other.cwd),
         icon: repoMarkHTML(other),
+        ...(where ? { checked: sameCwd(other.cwd, repo.cwd) } : {}),
         // A worktree first prompt is still on its way in this project.
-        onSelect: () => { if (!button.hidden && !newChatControlsLocked()) startRailSessionInProject(other, false, true); },
-      })), "new-project");
+        onSelect: () => { if (!sameCwd(other.cwd, repo.cwd) && !button.hidden && !newChatControlsLocked()) startRailSessionInProject(other, false, true); },
+      }));
+      const items = where ? [
+        { heading: l10n("Where") },
+        ...[["project", l10n("Project folder"), ICON.folder], ["worktree", l10n("New worktree"), ICON.gitBranch]].map(([id, label, icon]) => ({
+          where: id, label, icon, checked: where.where === id,
+          onSelect: () => chooseWorktreeWhere(id, desktopWorktreeOptions(), true),
+        })),
+        null, { heading: l10n("Project") }, ...projects,
+      ] : projects;
+      openRailMenu(button, items, "new-project");
     };
+    return !!where;
   }
 
   function projectEntryContext() {
@@ -14145,7 +14236,7 @@
       worktreeRequest = undefined;
       input.readOnly = false;
     }
-    renderWhereChip();
+    renderNewProjectSwitcher();
     goalSessionId = undefined;
     renderSessionGoal(null);
     state.startupStatus = null;
@@ -24450,6 +24541,7 @@ ${fullText}`
 
   function submitMessage(text, dictated = false) {
     if (composerWaitingForConversation()) return;
+    projectWhereCarry = undefined;
     // A chip can have been pasted before switching provider. Refuse while the
     // composer still owns its text and attachments, before setting busy.
     if (refuseUnsupportedComposerImages()) return;
@@ -27308,7 +27400,7 @@ ${fullText}`
         applyThinkingVisibility();
         applyExpandCommandOutputs();
         syncChangesAvailability();
-        renderWhereChip();
+        renderNewProjectSwitcher();
         if (!gearPopover.hidden && state.gearView === "main") renderGearMain();
         if (!addPopover.hidden) renderAddPopover();
         refreshModelControls();
@@ -27788,6 +27880,14 @@ ${fullText}`
           newComposerHold.identity.ignoredSessionId = msg.sessionId;
         }
         const prev = state.sessionName;
+        if (projectWhereCarry) {
+          const carry = projectWhereCarry;
+          if (carry.sessionId && carry.sessionId !== msg.sessionId) projectWhereCarry = undefined;
+          else if (!carry.sessionId && msg.sessionId !== carry.from && msg.newChat === true && !msg.hasHistory
+            && railIdentitySatisfies(msg.sessionId) && sameCwd(msg.repoCwd || msg.cwd, carry.repoCwd)) {
+            carry.sessionId = msg.sessionId;
+          }
+        }
         const next = {
           sessionId: msg.sessionId,
           name: String(msg.name || "New session"),

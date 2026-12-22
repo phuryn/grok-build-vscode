@@ -5102,6 +5102,14 @@ textarea#input {
 #new-chat-top-row .model-chip-name { max-width: none; }
 /* The rail's grey for a project without a color of its own. */
 #new-project-btn .new-project-mark { display: inline-flex; flex: none; color: var(--vscode-descriptionForeground); }
+#new-project-btn:has(.project-entry-location) { white-space: nowrap; }
+#new-project-btn .project-entry-copy { display: flex; align-items: center; min-width: 0; overflow: hidden; }
+#new-project-btn:has(.project-entry-location) .model-chip-name { white-space: nowrap; }
+#new-project-btn .project-entry-location { flex: none; white-space: pre; }
+#new-project-btn:has(.project-entry-location) > svg { flex: none; }
+.rail-menu-project-where > .rail-menu-item { flex: none; min-height: 44px; padding-inline: 12px; }
+.rail-menu-project-where > .rail-menu-heading, .rail-menu-project-where > .rail-menu-sep { flex: none; }
+.rail-menu-project-where .rail-menu-project .popover-check { margin-inline-start: auto; }
 #where-btn > svg:first-child { color: var(--vscode-descriptionForeground); }
 #new-project-btn:disabled, #where-btn:disabled, #project-entry:disabled:not(.project-entry-static) { cursor: default; opacity: 0.5; }
 @media (hover: none), (pointer: coarse) {

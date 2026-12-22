@@ -1263,13 +1263,21 @@ try {
     canChoose: true, canContinue: false, where: "project", managed: false });
   const choices = page.locator("#new-chat-top-row > button:visible");
   await choices.last().waitFor();
-  assert.deepEqual(await choices.allTextContents(), ["Field Notes", "Project folder"]);
+  assert.deepEqual(await choices.allTextContents(), ["Field Notes · Project folder"]);
   for (const theme of ["light", "dark"]) {
     await page.evaluate(theme => {
       localStorage.setItem("grok-desktop-theme", theme);
       window.__grokRefreshDesktopTheme();
     }, theme);
     await shot(`new-chat-top-row-${theme}`);
+    await choices.click();
+    const menu = page.locator(".rail-menu-project-where");
+    await menu.waitFor();
+    assert.deepEqual(await menu.locator(".rail-menu-heading").allTextContents(), ["Where", "Project"]);
+    assert.deepEqual(await menu.locator('[aria-pressed="true"] .rail-menu-label').allTextContents(), ["Project folder", "Field Notes"]);
+    await shot(`new-chat-project-menu-${theme}`);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
   }
   // The preceding regression intentionally leaves a zoomed, 400px sidebar.
   // Capture the picker at ordinary desktop density after those original shots.
