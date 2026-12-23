@@ -304,6 +304,23 @@ describe("runGitPlan", () => {
 });
 
 describe("GitRunGate", () => {
+  it("releases a checkout whose project folder was renamed meanwhile", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "grok-git-gate-"));
+    try {
+      const pkg = path.join(root, "pkg");
+      fs.mkdirSync(path.join(root, ".git"));
+      fs.mkdirSync(pkg);
+      const gate = new GitRunGate();
+      expect(gate.tryAcquire(pkg)).toBe(true);
+      expect(gate.tryAcquire(root)).toBe(false);
+      fs.renameSync(pkg, path.join(root, "moved"));
+      gate.release(pkg);
+      expect(gate.tryAcquire(root)).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a second run on the same repository until the first releases", async () => {
     const gate = new GitRunGate();
     expect(gate.tryAcquire("/repo")).toBe(true);

@@ -716,6 +716,24 @@ describe("the panel", () => {
     h.panel.destroy();
   });
 
+  it("leaves the diff when the host is the first to notice the other branch", async () => {
+    const text = "The checked-out branch is now topic. Check it and try again.";
+    const h = harness({
+      snapshot: snap({ files: [file("src/a.ts", "M")] }),
+      run: async () => ({ ok: false, reason: text, snapshot: snap({ branch: "topic", isDefaultBranch: false, files: [file("src/a.ts", "M")] }) }),
+    });
+    await h.open();
+    h.q('.gfp-change-row[data-path="src/a.ts"]')!.click();
+    await settle();
+    h.q(".gfp-changes-discard")!.click();
+    await settle();
+    await settle();
+    expect(h.runs).toHaveLength(1);
+    expect(h.q(".gfp-changes-discard")).toBeNull();
+    expect(h.q(".gfp-changes-notice-text")?.textContent).toBe(text);
+    h.panel.destroy();
+  });
+
   it("keeps the next commit message typed while a slow push runs", async () => {
     let finish!: () => void;
     const pushing = new Promise<void>((resolve) => { finish = resolve; });

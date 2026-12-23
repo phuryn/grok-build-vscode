@@ -2786,7 +2786,9 @@
         }
       }
       paintChangesButton();
-      renderChanges();
+      const moved = result && !result.ok && result.snapshot && request.expectedBranch !== undefined
+        && result.snapshot.branch !== request.expectedBranch;
+      if (moved) showBranchNotice(); else renderChanges();
     }
 
     function leavePanelFor(run) {
@@ -3354,14 +3356,20 @@
     function branchMoved(branch) {
       const now = currentState.changes.snapshot;
       if (branch === undefined || !now || now.branch === branch) return false;
-      // The diff on screen belongs to the other branch, and the list shows the reason.
-      currentState.changes.diffPath = null;
-      currentState.changes.diffPatch = "";
       currentState.changes.notice = { tone: "warn", text: now.branch === null
         ? l10n("HEAD is now detached. Check out a branch and try again.")
         : l10n("The checked-out branch is now {0}. Check it and try again.", now.branch), detail: "" };
-      renderChanges();
+      showBranchNotice();
       return true;
+    }
+
+    /** The diff on screen was read on the other branch, and the notice sits at
+     *  the top of the list, above whatever could be pressed next. */
+    function showBranchNotice() {
+      currentState.changes.diffPath = null;
+      currentState.changes.diffPatch = "";
+      renderChanges();
+      changesEl.scrollTop = 0;
     }
 
     /**

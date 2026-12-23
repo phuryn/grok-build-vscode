@@ -462,16 +462,20 @@ function firstLine(text: string): string {
  */
 export class GitRunGate {
   private readonly busy = new Set<string>();
+  /** The key each folder was taken under: it can move or vanish meanwhile. */
+  private readonly taken = new Map<string, string>();
 
   tryAcquire(root: string): boolean {
     const key = this.key(root);
     if (this.busy.has(key)) return false;
     this.busy.add(key);
+    this.taken.set(root, key);
     return true;
   }
 
   release(root: string): void {
-    this.busy.delete(this.key(root));
+    this.busy.delete(this.taken.get(root) ?? this.key(root));
+    this.taken.delete(root);
   }
 
   isBusy(root: string): boolean {
