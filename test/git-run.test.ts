@@ -391,7 +391,7 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
     if (!plan.ok) throw new Error(plan.reason);
     await git(root, "checkout", "-b", "other");
     expect(await runGitPlan(root, plan)).toMatchObject({
-      ok: false, failedStep: 0, stderr: "The checked-out branch is now other. Refresh Changes and try again.",
+      ok: false, failedStep: 0, stderr: "The checked-out branch is now other. Check it and try again.",
     });
     expect(await git(root, "status", "--porcelain")).toMatch(/^ M README\.md\r?\n$/);
   });

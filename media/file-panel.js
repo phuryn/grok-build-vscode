@@ -2765,9 +2765,9 @@
         state.changes.diffPatch = "";
       } else {
         let reason = (result && result.reason) || "That git command failed.";
-        const branchChanged = /^The checked-out branch is now (.+)\. Refresh Changes and try again\.$/.exec(reason);
-        if (branchChanged) reason = l10n("The checked-out branch is now {0}. Refresh Changes and try again.", branchChanged[1]);
-        else if (reason === "HEAD is now detached. Refresh Changes and try again.") reason = l10n("HEAD is now detached. Refresh Changes and try again.");
+        const branchChanged = /^The checked-out branch is now (.+)\. Check it and try again\.$/.exec(reason);
+        if (branchChanged) reason = l10n("The checked-out branch is now {0}. Check it and try again.", branchChanged[1]);
+        else if (reason === "HEAD is now detached. Check out a branch and try again.") reason = l10n("HEAD is now detached. Check out a branch and try again.");
         else if (reason === "Could not read the current branch.") reason = l10n("Could not read the current branch.");
         state.changes.notice = {
           tone: "warn",

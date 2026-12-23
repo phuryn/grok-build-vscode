@@ -419,7 +419,7 @@ describe("planGitOp — commit", () => {
   it.each([{ op: "commit", message: "x" }, { op: "commit", message: "x", push: true }, { op: "push" }] as const)(
     "refuses $op when the displayed branch has changed", request => {
       expect(planGitOp({ ...request, expectedBranch: "feature/old" } as Parameters<typeof planGitOp>[0],
-        { ...clean, ahead: 1 })).toEqual({ ok: false, reason: "The checked-out branch is now feature/x. Refresh Changes and try again." });
+        { ...clean, ahead: 1 })).toEqual({ ok: false, reason: "The checked-out branch is now feature/x. Check it and try again." });
     });
 
   it("stages everything and commits", () => {

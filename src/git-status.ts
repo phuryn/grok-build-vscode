@@ -565,8 +565,8 @@ export function planGitOp(request: GitOpRequest, snapshot: GitStatusSnapshot): G
 
 export function gitBranchChangedReason(branch: string | null): string {
   return branch === null
-    ? "HEAD is now detached. Refresh Changes and try again."
-    : `The checked-out branch is now ${branch}. Refresh Changes and try again.`;
+    ? "HEAD is now detached. Check out a branch and try again."
+    : `The checked-out branch is now ${branch}. Check it and try again.`;
 }
 
 function planCommit(request: GitOpRequest, snapshot: GitStatusSnapshot): GitOpPlan | GitOpRefusal {
