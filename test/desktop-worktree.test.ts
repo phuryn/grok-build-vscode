@@ -259,8 +259,8 @@ describe("phone worktree journeys", () => {
 });
 
 describe("desktop managed worktree routing", () => {
-  it.each([["local", false], ["remote", false], ["remote", true]] as const)(
-    "finishes a %s first send after opening another chat (cloud: %s)", async (origin, cloud) => {
+  it.each([["local", false, true], ["remote", false, true], ["remote", true, true], ["local", false, false], ["remote", false, false]] as const)(
+    "finishes a %s first send after opening another chat (cloud: %s, accepted: %s)", async (origin, cloud, accepted) => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud ? "1" : "0");
     const { sidebar, source, project, cwd, worktree, messages } = await desktop();
     const phone = origin === "remote" ? linkPhone(sidebar, source, project) : undefined;
@@ -289,9 +289,11 @@ describe("desktop managed worktree routing", () => {
     sidebar.focusRemoteSession = vi.fn();
     let checkoutStarted!: () => void;
     let finishCheckout!: (value: typeof worktree) => void;
+    let refuseCheckout!: (error: Error) => void;
     const creating = new Promise<void>(resolve => { checkoutStarted = resolve; });
-    sidebar.managedWorktrees.create.mockImplementation(() => new Promise(resolve => {
+    sidebar.managedWorktrees.create.mockImplementation(() => new Promise((resolve, reject) => {
       finishCheckout = resolve;
+      refuseCheckout = reject;
       checkoutStarted();
     }));
 
@@ -307,9 +309,15 @@ describe("desktop managed worktree routing", () => {
       host.parkFocused.call(sidebar);
       sidebar.focused = other;
     }
-    finishCheckout(worktree);
+    if (accepted) finishCheckout(worktree);
+    else refuseCheckout(new Error("Checkout failed"));
     await sending;
 
+    if (!accepted) {
+      expect(sidebar.handleSend).not.toHaveBeenCalled();
+      expect(phone ? phone.frames : messages).toContainEqual({ type: "desktopWorktreeState", sessionId: "source", state: "failed", text: "Checkout failed" });
+      return;
+    }
     expect(sidebar.handleSend).toHaveBeenCalledOnce();
     expect(sidebar.handleSend).toHaveBeenCalledWith("Keep this prompt", false,
       expect.objectContaining({ cwd, activeSessionId: "isolated" }), origin,
@@ -320,7 +328,7 @@ describe("desktop managed worktree routing", () => {
       expect(phone.clients.active("phone")).toBe(other);
       expect(phone.clients.cwd("phone")).toBe(other.cwd);
       expect(phone.frames).toEqual([]);
-    } else expect(messages).toContainEqual({ type: "desktopWorktreeState", sessionId: "source", state: "done", sent: true });
+    } else expect(messages).not.toContainEqual({ type: "desktopWorktreeState", sessionId: "source", state: "done", sent: true });
     expect(sidebar.writeDesktopMainDraft).not.toHaveBeenCalled();
     expect(sidebar.pool).toContainEqual(expect.objectContaining({ cwd, activeSessionId: "isolated" }));
     expect(sidebar.focusRemoteSession).not.toHaveBeenCalled();

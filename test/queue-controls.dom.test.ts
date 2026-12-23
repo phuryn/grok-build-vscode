@@ -422,7 +422,7 @@ it.each(["with text", "alone", "after completion"])("restores a removed photo %s
     return messages[0];
   };
   post({ type: "session", provider: "codex", sessionId: h.sessionId, models: [] });
-  post({ type: "sessionName", sessionId: h.sessionId, name: "Current", cwd: "/demo" });
+  post({ type: "sessionName", sessionId: h.sessionId, name: "Current", cwd: "/demo", hasHistory: true });
   sidebar.refreshImplicitChip = () => sidebar.postChips(session);
   sidebar.readImageChip = vi.fn(async () => ({ index: 1, mimeType: "image/png", data: "AQID" }));
   const photo = makeImageChip("/demo/example.png", 1, "image/png");

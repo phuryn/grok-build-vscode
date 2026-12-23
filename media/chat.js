@@ -790,6 +790,7 @@
     agyInstall: { phase: "idle", receivedBytes: 0, totalBytes: 0, reason: "" },
     availableModels: [],
     currentModeId: "agent",
+    confirmedModeId: "agent",
     // Null until a host sends `modeChanged.modes`. Absent means the old rule:
     // Muse's button hidden, Codex without Plan.
     offeredModes: null,
@@ -4888,22 +4889,15 @@
       ]);
       return;
     }
-    const worktreePrefix = "worktree:" + encodeURIComponent(msg.sessionId) + ":";
-    const pendingKey = msg.state === "done" || msg.state === "failed"
-      ? [...composerDrafts.keys()].find(id => id.startsWith(worktreePrefix)) : undefined;
-    if (pendingKey) {
-      const parked = composerDrafts.get(pendingKey);
-      const key = pendingKey.slice(worktreePrefix.length);
-      composerDrafts.delete(pendingKey);
-      if (!msg.sent) {
-        const current = composerNewDraftKey === key;
-        const text = [current ? input.value : composerDrafts.get(key)?.text, parked.text].filter(Boolean).join("\n\n");
-        if (current) { input.value = text; renderInputHighlight(); }
-        else if (text) composerDrafts.set(key, { text, chips: [] });
-        if (parked.chips.length) composerDrafts.set(msg.sessionId, { text: "", chips: parked.chips });
+    if (msg.state === "done" || msg.state === "failed") {
+      settleParkedWorktreeDraft(msg.sessionId, msg.sent);
+      if (worktreeRequest?.sessionId === msg.sessionId) {
+        if (msg.sent) {
+          composerDrafts.delete(msg.sessionId);
+          if (composerSessionId === msg.sessionId) clearSentComposer();
+        }
+        finishWorktreeRequest();
       }
-      saveComposerDrafts();
-      if (msg.sessionId !== state.activeSessionId) return;
     }
     if (msg.sessionId !== state.activeSessionId && msg.sessionId !== worktreeRequest?.sessionId && msg.sessionId !== worktreeRecovery) return;
     if (msg.state === "options") {
@@ -4938,15 +4932,6 @@
         }
       });
     } else if (msg.state === "done" || msg.state === "failed") {
-      if (worktreeRequest?.sessionId === msg.sessionId) {
-        if (msg.sent) {
-          input.value = "";
-          setComposerRestoredChips([]);
-          if (composerSessionId) composerDrafts.delete(composerSessionId);
-          renderInputHighlight();
-        }
-        finishWorktreeRequest();
-      }
       if (msg.state === "failed" && worktreeRecovery === msg.sessionId) {
         for (const button of (worktreeNotice || $("worktree-progress"))?.querySelectorAll("button") || []) button.disabled = false;
       } else {
@@ -5008,8 +4993,13 @@
   }
 
   function recoverWorktreeRelayError(msg) {
-    if (msg.from !== "relay" || !msg.submissionId || msg.submissionId !== worktreeRequest?.submissionId) return false;
-    returnWorktreeDraft();
+    if (msg.from !== "relay" || !msg.submissionId) return false;
+    if (msg.submissionId === worktreeRequest?.submissionId) returnWorktreeDraft();
+    else {
+      const parked = [...composerDrafts].find(([, draft]) => draft.worktreeDraftKey && draft.submissionId === msg.submissionId);
+      if (!parked) return false;
+      settleParkedWorktreeDraft(parked[0], false);
+    }
     addError(`AFK Pilot: desktopWorktree failed — ${msg.text}`, msg.code);
     return true;
   }
@@ -6497,11 +6487,10 @@
   // The linked page owns offline choices. Reuse the picker preview for the
   // held selection, including after a reconnect snapshot and before replay.
   if (IS_REMOTE) window.__grokPreviewHeldPicker = (message) => {
-    const previousMode = state.currentModeId;
     if (message.type === "setMode") {
       state.currentModeId = message.modeId;
       updateModeControls();
-      return previousMode;
+      return state.confirmedModeId;
     }
     if (message.type === "setModel") {
       const model = state.availableModels.find(m => m.modelId === message.modelId &&
@@ -6523,6 +6512,9 @@
     }
     syncModelChip();
     refreshPickerState();
+    if (message.type === "setModel" && currentModel()?.modelId === message.modelId && modelOffersEffort(currentModel())) {
+      return effortLevelsForModel();
+    }
   };
 
   function renderEffortPage(parent) {
@@ -9241,7 +9233,8 @@
     // A New chat's composer has no conversation yet, and text typed while one
     // opens is bound when it arrives: neither can be matched after a rebuild.
     if (composerSessionId && !composerExpectedSessionId && !pendingComposerDrafts.has(composerSessionId)) {
-      const key = composerNewDraftKey || composerSessionId;
+      const key = worktreeRequest?.sessionId === composerSessionId || composerDrafts.get(composerSessionId)?.worktreeDraftKey
+        ? composerSessionId : composerNewDraftKey || composerSessionId;
       all.delete(key);
       if (input.value) all.set(key, input.value);
     }
@@ -9263,8 +9256,32 @@
   }
 
   function beginComposerLoad() {
-    if (!editorChat && !composerLoadDraft) composerLoadDraft = { text: input.value, chips: composerRestoredChips, edited: false,
-      worktreePending: worktreeRequest?.sessionId };
+    if (!editorChat && !composerLoadDraft) composerLoadDraft = { text: input.value, chips: composerRestoredChips, edited: false };
+  }
+
+  function parkWorktreeDraft() {
+    if (!composerNewDraftKey || worktreeRequest?.sessionId !== composerSessionId) return;
+    // A first send in flight owns its words until the request settles.
+    composerDrafts.set(composerSessionId, { text: input.value, chips: composerRestoredChips,
+      worktreeDraftKey: composerNewDraftKey, submissionId: worktreeRequest.submissionId });
+    composerDrafts.delete(composerNewDraftKey);
+    finishWorktreeRequest();
+  }
+
+  function settleParkedWorktreeDraft(sessionId, sent) {
+    const parked = composerDrafts.get(sessionId);
+    if (!parked?.worktreeDraftKey) return;
+    composerDrafts.delete(sessionId);
+    const key = parked.worktreeDraftKey;
+    if (!sent) {
+      const current = composerNewDraftKey === key;
+      const previous = current ? input.value : composerDrafts.get(key)?.text;
+      const text = previous === parked.text ? previous : [previous, parked.text].filter(Boolean).join("\n\n");
+      if (current) { input.value = text; renderInputHighlight(); }
+      else if (text) composerDrafts.set(key, { text, chips: [] });
+      if (parked.chips.length) composerDrafts.set(sessionId, { text: "", chips: parked.chips });
+    } else if (composerSessionId === sessionId && input.value === parked.text) clearSentComposer();
+    saveComposerDrafts();
   }
 
   function setComposerRestoredChips(chips) {
@@ -9301,6 +9318,7 @@
 
   function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false, keepOpenDraft = false) {
     if (composerSessionId === sessionId) return;
+    parkWorktreeDraft();
     for (const settle of imageWaits.values()) settle();
     document.querySelectorAll(".attachment-warning").forEach(row => row.remove());
     dismissQueueUndo();
@@ -9353,39 +9371,32 @@
       && !composerLoadDraft.text && !composerLoadDraft.chips.length;
     if (composerSessionId !== null) {
       const previous = keepTyped ? composerLoadDraft : { text: input.value, chips: composerRestoredChips };
-      const worktreeDraftKey = IS_DESKTOP_CLIENT && !editorChat && composerNewDraftKey &&
-        (worktreeRequest?.sessionId === composerSessionId || composerLoadDraft?.worktreePending === composerSessionId) ? composerNewDraftKey : null;
-      if (worktreeDraftKey) {
-        // The worktree request owns these words until its terminal result.
-        // Another New must not recover a prompt still being sent.
-        composerDrafts.set("worktree:" + encodeURIComponent(composerSessionId) + ":" + worktreeDraftKey, previous);
-        composerDrafts.delete(composerSessionId);
-        composerDrafts.delete(composerNewDraftKey);
-      } else {
-        if (composerNewDraftKey) {
-          if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [] });
-          else composerDrafts.delete(composerNewDraftKey);
-        }
+      const pending = composerDrafts.get(composerSessionId);
+      if (composerNewDraftKey && (!pending?.worktreeDraftKey || pending.text !== previous.text)) {
+        if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [] });
+        else composerDrafts.delete(composerNewDraftKey);
+      }
+      if (!pending?.worktreeDraftKey) {
         if (!carryDraft && ((!composerNewDraftKey && previous.text) || previous.chips.length)) composerDrafts.set(composerSessionId, {
           text: composerNewDraftKey ? "" : previous.text, chips: previous.chips,
         });
         else composerDrafts.delete(composerSessionId);
       }
     }
+    const savedDraft = composerDrafts.get(sessionId);
+    const draft = savedDraft?.worktreeDraftKey ? undefined : savedDraft;
     if (keepTyped || carryDraft) {
-      const draft = composerDrafts.get(sessionId);
       if (draft?.text && (keepOpenDraft ? input.value !== draft.text : !input.value.includes(draft.text))) {
         input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
       }
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
     } else if (composerSessionId !== null || pendingComposerDrafts.has(sessionId)) {
-      const draft = composerDrafts.get(sessionId);
       input.value = draft?.text || "";
       setComposerRestoredChips(draft?.chips || []);
     } else {
       // The first conversation a freshly built panel binds: put back what was
       // being typed in it before the rebuild, beside anything already restored.
-      const saved = composerDrafts.get(sessionId)?.text;
+      const saved = draft?.text;
       if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
     }
     composerNewDraftKey = null;
@@ -9397,7 +9408,7 @@
 
   function adoptNewComposerDraft(name) {
     if (editorChat || !name?.sessionId || composerSessionId !== name.sessionId) return;
-    restoreProjectComposerDraft(name.newChat && name.cwd ? "new:" + cwdKey(name.cwd) : null);
+    restoreProjectComposerDraft(name.newChat ? (name.draftKey ? "new:edit:" + name.draftKey : name.cwd ? "new:" + cwdKey(name.cwd) : null) : null);
   }
 
   function restoreProjectComposerDraft(key) {
@@ -9407,7 +9418,7 @@
     if (key) {
       const saved = composerDrafts.get(key)?.text;
       composerDrafts.delete(key);
-      composerDrafts.delete(composerSessionId);
+      if (!composerDrafts.get(composerSessionId)?.worktreeDraftKey) composerDrafts.delete(composerSessionId);
       if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
     }
     renderInputHighlight();
@@ -9538,15 +9549,12 @@
         // as confirmation of a conversation the host had not created yet.
         knownIds: railKnownSessionIds(),
       };
-    state.railExpectedIdentity.previousComposerId = composerSessionId;
-    state.railExpectedIdentity.repoCwd = fields.repoCwd;
     if (fields.kind === "new" && (IS_REMOTE || IS_DESKTOP_CLIENT)) {
       newComposerHold = { identity: state.railExpectedIdentity, candidateId: null, targeted: false };
     } else releaseNewComposerHold();
     if (fields.kind === "new") {
       const draftId = newRemoteTabToken();
       state.railTransition.draftId = draftId;
-      state.railExpectedIdentity.draftId = draftId;
       // Only a host that answers once the chat is bound may hold Send for it.
       state.railTransition.expectsDraftReply = state.hostCaps?.composerDraftSession === true
         && state.hostCaps?.composerDraftSessionBound === true;
@@ -9728,24 +9736,13 @@
   window.__grokLegacyRailNew = beginLegacyRailNew;
 
   window.__grokConversationOpenRefused = (message) => {
-    const t = state.railTransition || pendingNewOpen || state.railExpectedIdentity;
+    const t = state.railTransition || pendingNewOpen;
     if (!t) return;
     const matches = t.kind === "resume"
       ? message.type === "resumeSession" && message.id === t.sessionId
-      : (t.draftId && message.draftId === t.draftId) || (message.type === "selectRepo" && message.newSession !== true &&
+      : message.draftId === t.draftId || (message.type === "selectRepo" && message.newSession !== true &&
         state.railExpectedIdentity?.waitingForLegacyNew && sameCwd(message.cwd, t.repoCwd));
-    if (matches) {
-      // Only a definitive refusal of this exact request cancels its identity
-      // expectation. If an earlier open is still pending, wait for an identity.
-      state.railExpectedIdentity = null;
-      if (!t.clearReceived && t.previousComposerId === state.activeSessionId &&
-          state.sessionName?.sessionId === state.activeSessionId) {
-        state.railIdentityUnknown = false;
-      }
-      abortRailTransition(true);
-      updateSendButton();
-      renderRail();
-    }
+    if (matches) abortRailTransition(true);
   };
 
   function releaseNewComposerHold() {
@@ -14495,6 +14492,7 @@
     }
     document.body.classList.remove("remote-worktree-files");
     worktreeOptions = undefined;
+    parkWorktreeDraft();
     if (worktreeRequest) {
       worktreeRequest = undefined;
       input.readOnly = false;
@@ -15243,12 +15241,12 @@
   }
 
   if (IS_REMOTE) window.__grokWaitingNewChat = () => {
-    if (!transcriptHasNoTurns(true)) return false;
-    const named = state.sessionName;
-    if (state.hostCaps?.composerDraftSessionBound) {
-      return named?.sessionId === state.activeSessionId ? named.newChat === true : null;
-    }
-    return !(named?.sessionId === state.activeSessionId && named.hasHistory);
+    const named = state.sessionName?.sessionId === state.activeSessionId ? state.sessionName : null;
+    const row = state.sessions.find(entry => entry.id === state.activeSessionId);
+    if (named?.hasHistory || row?.numMessages > 0 || !transcriptHasNoTurns(true)) return false;
+    if (!named) return null;
+    if (named.newChat !== undefined) return named.newChat === true;
+    return row?.numMessages === undefined ? null : row.numMessages === 0;
   };
 
   function museOnboardingPanel(mode, info) {
@@ -24902,7 +24900,8 @@ ${fullText}`
 
   function sendComposerText(text, visibleChips, requestedChips) {
     // A linked chat with history cannot be replaced in place by a picker.
-    const sessionId = IS_REMOTE && (state.sessionName?.hasHistory || !transcriptHasNoTurns(true)) ? state.activeSessionId : undefined;
+    const firstPrompt = IS_REMOTE && !state.sessionName?.hasHistory && transcriptHasNoTurns(true);
+    const sessionId = IS_REMOTE && !firstPrompt ? state.activeSessionId : undefined;
     agentErrorHandBack = null;
     state.busy = true;
     renderNewProjectSwitcher();
@@ -24939,6 +24938,7 @@ ${fullText}`
     if (state.hostCaps?.imageReceipts) requestedChips ??= explicitVisibleChips(visibleChips);
     vscode.postMessage({ type: "send", text,
       ...(sessionId ? { sessionId } : {}),
+      ...(firstPrompt ? { firstPrompt: true } : {}),
       ...(state.hostCaps?.imageReceipts && requestedChips?.length ? { requireChips: true } : {}),
       ...(requestedChips ? { chips: requestedChips } : {}),
       ...(submissionId ? { submissionId } : {}) });
@@ -25766,7 +25766,7 @@ ${fullText}`
       // what was typed during the load is kept under that conversation.
       readDrafts() {
         const all = new Map();
-        for (const [id, draft] of composerDrafts) if (draft?.text && !id.startsWith("new:") && !id.startsWith("worktree:")) all.set(id, draft.text);
+        for (const [id, draft] of composerDrafts) if (draft?.text && !id.startsWith("new:") && !draft.worktreeDraftKey) all.set(id, draft.text);
         if (composerSessionId) {
           if (input.value) all.set(composerSessionId, input.value);
           else all.delete(composerSessionId);
@@ -28234,7 +28234,8 @@ ${fullText}`
         setSessionContinuedIn(msg.continuedIn, next.cwd);
         if (msg.hasHistory || msg.newChat !== true) projectWherePick = undefined;
         next.hasHistory = msg.hasHistory === true;
-        next.newChat = msg.newChat === true;
+        next.newChat = msg.newChat;
+        next.draftKey = msg.draftKey;
         adoptNewComposerDraft(next);
         // Same conversation coming back: do not rebuild the header. Different
         // at all: paint immediately. A held resync that turns out to be a
@@ -28281,6 +28282,7 @@ ${fullText}`
         break;
       }
       case "modeChanged": {
+        state.confirmedModeId = msg.modeId;
         const offered = Array.isArray(msg.modes)
           ? msg.modes.filter((id) => Object.hasOwn(MODE_META, id) || Object.hasOwn(MUSE_MODE_META, id))
           : null;
@@ -29548,10 +29550,9 @@ ${fullText}`
         addSessionContextBanner();
         break;
       case "clearMessages":
-        if (state.railTransition || pendingNewOpen) {
+        if ((state.railTransition || pendingNewOpen)?.fromProjectSheet) {
           (state.railTransition || pendingNewOpen).clearReceived = true;
         }
-        if (state.railExpectedIdentity) state.railExpectedIdentity.clearReceived = true;
         if (!projectSheetSwitch) closeProjectSheet();
         state.deepseekImageModelId = null;
         state.deepseekAgentMessaging = false;
@@ -29677,7 +29678,6 @@ ${fullText}`
           }
         }
         // An unscoped error can still be the current open's only refusal.
-        if (msg.resumeFailed?.id) window.__grokConversationOpenRefused({ type: "resumeSession", id: msg.resumeFailed.id });
         abortRailTransition(true);
         endContinuationCarry();
         if (!msg.submissionId && state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {
@@ -31471,7 +31471,7 @@ ${fullText}`
   window.addEventListener("blur", disengageComposerField);
 
   function composerAttachmentTarget() {
-    if (state.railIdentityUnknown || state.railTransition || pendingNewOpen || composerExpectedSessionId ||
+    if (state.railTransition || pendingNewOpen || composerExpectedSessionId || composerSessionId !== state.activeSessionId ||
         pendingComposerDrafts.has(composerSessionId) ||
         (editorChat && editorChatBinding === undefined)) return false;
     return composerSessionId;

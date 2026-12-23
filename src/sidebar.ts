@@ -5006,7 +5006,7 @@ export class GrokSidebar {
 
   private async newEditorSession(existing: EditorChatTab | undefined, cwd: string, spawn?: NewChatSpawn): Promise<string | undefined> {
     const session = this.newLocalSession();
-    session.prefilledDraft = !!spawn?.draft;
+    if (spawn?.draft !== undefined) session.draftKey = randomUUID();
     this.setSessionCwd(session, spawn?.cwd ?? cwd, this.workspaceRoot());
     if (spawn?.worktree) session.worktree = spawn.worktree;
     session.provider = spawn?.provider ?? this.defaultProviderForProject(this.sessionCwd(session));
@@ -5672,7 +5672,7 @@ export class GrokSidebar {
       // history (a dead client on a session WITH history must keep that history).
       const wasEmpty = !session.hasHistory;
       const discardId = session.activeSessionId;
-      const keepPlan = wasEmpty && session.provider === "grok" && session.planActive;
+      const keepPlan = wasEmpty && session.planActive;
       await this.rememberProviderEffort(session.provider, newLevel, session.client?.currentModelId);
       if (wasEmpty && usesAdapterHistory(session.provider)) {
         await this.discardAdapterEmptySession(session.provider, discardId, this.sessionCwd(session), session.client);
@@ -16349,7 +16349,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const requester = origin === "remote" && clientId
       ? this.captureRemoteRequester(clientId)
       : undefined;
-    if (msg.type === "send" && requester && msg.sessionId && msg.sessionId !== session.activeSessionId) {
+    if (msg.type === "send" && requester && ((msg.sessionId && msg.sessionId !== session.activeSessionId) ||
+        (msg.firstPrompt && this.sessionHasConversation(session)))) {
       this.sendRemoteRequester(requester, { type: "error", text: "This conversation changed or is still starting. Check it before sending again.",
         submissionId: msg.submissionId, deliveryRefused: true });
       return;
@@ -17213,7 +17214,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "pasteImage":
-        if (msg.sessionId && msg.sessionId !== session.activeSessionId) break;
+        if (msg.sessionId && msg.sessionId !== session.activeSessionId) {
+          const warning: HostMsg = { type: "chips", chips: session.chips, failedPreviewId: msg.previewId,
+            attachmentWarning: "Image not attached. Try selecting it again." };
+          if (requester) this.sendRemoteRequester(requester, warning);
+          else replyLocal(warning);
+          break;
+        }
         await trackAttachment(() => this.addPastedImage(
           msg.data,
           msg.mimeType,
@@ -20387,7 +20394,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  waits for its first prompt, so it is not a new chat. */
   private sessionIsNewChat(session: Session): boolean {
     const id = session.activeSessionId;
-    if (!id || this.sessionHasConversation(session) || session.agentTitle || session.prefilledDraft) return false;
+    if (!id || this.sessionHasConversation(session) || session.agentTitle) return false;
     const override = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id];
     return !override?.customName?.trim() && !override?.agyForkHandoff;
   }
@@ -20411,6 +20418,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...this.sessionContinuationLinks(id),
       ...(this.sessionHasConversation(session) ? { hasHistory: true } : {}),
       ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
+      ...(session.draftKey ? { draftKey: session.draftKey } : {}),
       ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
       ...(owner && !pathsEqual(owner, cwd) ? { repoCwd: owner } : {}),
     };
@@ -24620,11 +24628,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return clientId && this.remoteClients.active(clientId) === session ? clientId : undefined;
     };
     const post = (state: DesktopWorktreeMessage) => {
-      if (!requester && !tab && msg.action === "send" && session !== this.focused &&
-          (state.state === "done" || state.state === "failed")) this.postLocal(state);
-      else if (!requester) this.emitLocalTransient(session, state);
-      else {
-        const clientId = remoteOwner();
+      // Only an unsent first prompt needs its requesting composer back after
+      // navigation. An accepted background send has consumed the prompt.
+      const returnDraft = msg.action === "send" && (state.state === "failed" || (state.state === "done" && !state.sent));
+      if (!requester) {
+        if (returnDraft && !tab && session !== this.focused) this.postLocal(state);
+        else this.emitLocalTransient(session, state);
+      } else {
+        const clientId = returnDraft ? this.resolveRemoteRequester(requester) : remoteOwner();
         if (clientId) this.sendRemoteClient(clientId, state);
       }
     };
@@ -26486,7 +26497,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private sessionIsReusableEmpty(session: Session): boolean {
     return !!session.activeSessionId
       && !this.sessionHasConversation(session)
-      && !session.prefilledDraft
+      && !session.draftKey
       && !this.pendingPromptHandoff(session)
       && !this.desktopWorktreeCreates?.has(session)
       && !session.worktree
@@ -27950,7 +27961,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (this.focused.activeSessionId === unused.id) opened = this.focused;
     } else {
       this.focused = this.newLocalSession();
-      this.focused.prefilledDraft = !!spawn?.draft;
+      if (spawn?.draft !== undefined) this.focused.draftKey = randomUUID();
       this.setSessionCwd(this.focused, targetCwd, this.workspaceRoot());
       if (spawn?.worktree) this.focused.worktree = spawn.worktree;
       this.focused.provider = spawn?.provider ?? this.defaultProviderForProject(targetCwd);
@@ -28063,7 +28074,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
     const session = new Session();
-    session.prefilledDraft = !!spawn?.draft;
+    if (spawn?.draft !== undefined) session.draftKey = randomUUID();
     this.setSessionCwd(session, cwd, this.workspaceRoot());
     if (spawn?.worktree) session.worktree = spawn.worktree;
     session.provider = spawn?.provider ?? this.defaultProviderForProject(cwd);
@@ -29967,6 +29978,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ...this.sessionContinuationLinks(session.activeSessionId),
         ...(this.sessionHasConversation(session) ? { hasHistory: true } : {}),
         ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
+        ...(session.draftKey ? { draftKey: session.draftKey } : {}),
         ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
       });
       const options = this.remoteWorktreeOptions(clientId, session);

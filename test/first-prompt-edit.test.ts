@@ -172,7 +172,7 @@ function spawnHost(parent: Session) {
   return { host, emitted };
 }
 
-it("keeps the edited first prompt apart from a parked ordinary New", async () => {
+it.each(["replace", "new-chat", "empty-edit"])("keeps the edited first prompt apart from a parked ordinary New (%s)", async (journey) => {
   const parent = session("codex");
   offered(parent);
   const { host } = spawnHost(parent);
@@ -196,9 +196,19 @@ it("keeps the edited first prompt apart from a parked ordinary New", async () =>
     host.postSessionName(target, "New session");
     return target.client;
   });
-  await host.onMessage({ type: "forkAtReply", sessionId: parent.activeSessionId, messageId: FIRST_PROMPT_EDIT, draft: "Edited first prompt" }, "local");
+  const edited = journey === "empty-edit" ? "" : "Edited first prompt";
+  await host.onMessage({ type: "forkAtReply", sessionId: parent.activeSessionId, messageId: FIRST_PROMPT_EDIT, draft: edited }, "local");
   await host.sessionMetaWrites;
-  expect(input.value).toBe("Edited first prompt");
+  expect(input.value).toBe(edited);
+  if (journey !== "replace") {
+    expect(host.sessionIsNewChat(host.focused)).toBe(true);
+  } else {
+    input.value = "Rewritten edit";
+    host.focused.activeSessionId = "other-agent";
+    host.focused.provider = "claude";
+    host.postSessionName(host.focused, "New session");
+    expect(input.value).toBe("Rewritten edit");
+  }
   frame({ type: "sessionName", sessionId: "ordinary-again", cwd: parent.cwd, name: "New session", newChat: true });
   expect(input.value).toBe("Parked first prompt");
 });

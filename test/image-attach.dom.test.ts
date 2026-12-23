@@ -208,7 +208,7 @@ describe("composer paste handler", () => {
     expect(doc.querySelector(".msg.error")?.textContent).toContain("Try pasting it again");
   });
 
-  it.each(["new", "resume", "host resume"])("reopens paste after a definitive refused %s", async action => {
+  it.each(["new", "resume", "host resume", "worktree window"])("reopens paste after a definitive refused %s", async action => {
     const h = bootWebview({ remote: true, beforeScripts: win => {
       win.document.body.insertAdjacentHTML("afterbegin", '<aside id="projects-rail"><button id="rail-toggle"></button><input id="rail-search"><div id="rail-scroll"></div></aside>');
     } });
@@ -220,7 +220,8 @@ describe("composer paste handler", () => {
     click(h.window, action === "new" ? h.doc.getElementById("new-btn")! : h.doc.querySelector('[data-session-id="other"]')!);
     const request = h.posted.findLast(m => m.type === (action === "new" ? "newSession" : "resumeSession"));
     expect(request).toBeTruthy();
-    if (action === "host resume") dispatch(h.window, { type: "error", resumeFailed: { id: "other" }, text: "Could not restore that conversation." });
+    if (action === "worktree window") dispatch(h.window, { type: "sessionOpening", sessionId: "other", failed: true });
+    else if (action === "host resume") dispatch(h.window, { type: "error", resumeFailed: { id: "other" }, text: "Could not restore that conversation." });
     else (h.window as any).__grokConversationOpenRefused(request);
     expect((h.window as any).grokComposerAttachmentTarget()).toBe("old");
     h.doc.getElementById("input")!.dispatchEvent(pasteEvent(h.window, [{ kind: "file", type: "image/png", file: pngFile(h.window) }]));

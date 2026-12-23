@@ -114,6 +114,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "send":
       if (!isString(raw.text)) return null;
       if (!opt(raw.sessionId, isString)) return null;
+      if (!opt(raw.firstPrompt, isBoolean)) return null;
       if (!opt(raw.bare, isBoolean)) return null;
       if (!opt(raw.queuedSendId, isString)) return null;
       if (!opt(raw.submissionId, isString)) return null;

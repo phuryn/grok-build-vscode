@@ -349,6 +349,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
     case "send": {
       if (typeof value.text !== "string") return null;
       if (value.sessionId !== undefined && typeof value.sessionId !== "string") return null;
+      if (value.firstPrompt !== undefined && typeof value.firstPrompt !== "boolean") return null;
       if (value.bare !== undefined && typeof value.bare !== "boolean") return null;
       if (
         value.queuedSendId !== undefined &&
@@ -372,6 +373,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         ...(value.queuedSendId !== undefined ? { queuedSendId: value.queuedSendId } : {}),
         ...(value.submissionId !== undefined ? { submissionId: value.submissionId } : {}),
         ...(value.sessionId !== undefined ? { sessionId: value.sessionId } : {}),
+        ...(value.firstPrompt !== undefined ? { firstPrompt: value.firstPrompt } : {}),
         ...(chips?.type === "queueSend" ? { chips: chips.chips } : {}),
         ...(value.requireChips === true ? { requireChips: true } : {}),
       };
@@ -544,6 +546,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         ? { type: "pasteText", text: value.text, pasteId: value.pasteId } : null;
     case "pasteImage":
       if (typeof value.mimeType !== "string" || typeof value.data !== "string") return null;
+      if (value.sessionId !== undefined && typeof value.sessionId !== "string") return null;
       if (
         value.previewId !== undefined &&
         (typeof value.previewId !== "string" || !REMOTE_TAB_TOKEN_RE.test(value.previewId))
@@ -552,6 +555,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         type: "pasteImage",
         mimeType: value.mimeType,
         data: value.data,
+        ...(value.sessionId !== undefined ? { sessionId: value.sessionId } : {}),
         ...(value.previewId !== undefined ? { previewId: value.previewId } : {}),
       };
     case "queueSubmit": {

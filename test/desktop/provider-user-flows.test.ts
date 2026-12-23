@@ -102,6 +102,7 @@ async function launchFlowApp(options: {
   omitConnections?: boolean;
   authEvidence?: boolean;
   rejectSteering?: boolean;
+  advertiseFork?: boolean;
   history?: { id: string; title: string }[];
   initialState?: Record<string, unknown>;
 } = {}): Promise<FlowApp> {
@@ -147,6 +148,7 @@ async function launchFlowApp(options: {
       GROK_TEST_CODEX_ACP_ADAPTER_PATH: codexCli,
       FAKE_CODEX_SPAWN_SINK: codexSink,
       FAKE_CODEX_STEERING: options.rejectSteering ? "reject-method" : "true",
+      FAKE_CODEX_ADVERTISE_FORK: options.advertiseFork ? "1" : "0",
       FAKE_SESSION_ID_FROM_PID: "1",
       FAKE_WORKSPACE_ROOT: workspace,
     },
@@ -802,9 +804,10 @@ it("keeps the first prompt when the desktop picker replaces an empty agent sessi
   const flow = await launchFlowApp({
     config: { "grok.cliPath": grokCli, "grok.codexCliPath": codexCli },
     connections: { grok: true, codex: true },
+    advertiseFork: true,
     // Both agents are already connected, as in the reported journey. Seed
     // the same catalog the fake Codex adapter publishes after normalization.
-    initialState: { "grok.providerModelCache": { codex: {
+    initialState: { "grok.chatSetup": "done", "grok.appPurpose": "coding", "grok.providerModelCache": { codex: {
       models: [{ modelId: "gpt-5.6-sol", name: "GPT 5.6 Sol", reasoningEfforts: ["low", "high"] },
         { modelId: "gpt-5.6-terra", name: "GPT 5.6 Terra" }],
       currentModelId: "gpt-5.6-sol", seenAt: Date.now(),
@@ -835,6 +838,40 @@ it("keeps the first prompt when the desktop picker replaces an empty agent sessi
     expect(await page.locator("#input").inputValue()).toBe("Draft before choosing Codex");
     if (process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR) await page.screenshot({
       path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "desktop-agent-replacement.png"),
+    });
+    await sendCodexAndAnswer(page, "Source first prompt");
+    const firstId = await eventually(page,
+      () => page.locator("#projects-rail .rail-session.active").getAttribute("data-session-id"),
+      value => !!value && !value.startsWith("pending-new:"), "source conversation identity");
+    await newSession(page);
+    await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+    await page.locator("#input").fill("Ordinary New draft");
+    await page.locator(`#projects-rail .rail-session[data-session-id="${firstId}"]`).click();
+    const first = page.locator(".msg.user").first();
+    await first.waitFor();
+    await first.hover();
+    await first.getByRole("button", { name: "Edit in a new chat", exact: true }).click();
+    await page.getByRole("button", { name: "Open new chat", exact: true }).click();
+    await eventually(page, () => page.locator("#input").inputValue(), value => value === "Source first prompt", "edited first prompt");
+    await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+    await page.locator("#new-project-btn:not([hidden])").waitFor();
+    await page.locator("#input").fill("Rewritten first prompt for Grok");
+    const historyDir = path.join(flow.grokHome, "sessions", encodeURIComponent(flow.workspace));
+    const sessionIds = () => fs.readdirSync(historyDir);
+    const beforeSwitch = sessionIds();
+    await chooseModel(page, /Fake/i);
+    await eventually(page, sessionIds, ids => ids.some(id => !beforeSwitch.includes(id)), "edited chat's new Grok session");
+    await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+    await eventually(page, () => currentModelLabel(page), value => /Fake/i.test(value), "edited chat's replacement Grok model");
+    expect(await page.locator("#input").inputValue()).toBe("Rewritten first prompt for Grok");
+    if (process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR) await page.screenshot({
+      path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "a-fix2-edited-agent-replacement.png"),
+    });
+    await newSession(page);
+    await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+    await eventually(page, () => page.locator("#input").inputValue(), value => value === "Ordinary New draft", "ordinary New draft after edit");
+    if (process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR) await page.screenshot({
+      path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "a-fix2-ordinary-new-after-edit.png"),
     });
   } finally {
     await flow.cleanup();
