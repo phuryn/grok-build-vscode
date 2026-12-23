@@ -56,16 +56,17 @@
     muse: { label: "Muse Code", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: false },
     agy: { label: "Antigravity", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
     deepseek: { label: "DeepSeek", deleteHistory: false, compact: false, clientMcp: false, fork: false, agentMessaging: true },
+    vibe: { label: "Mistral Vibe", deleteHistory: true, compact: true, clientMcp: false, fork: false, agentMessaging: true },
   };
   function providerSupports(provider, action, advertised) {
-    if (action === "clientMcp" && (provider === "agy" || provider === "muse" || provider === "deepseek")) return advertised?.clientMcp === true;
+    if (action === "clientMcp" && (provider === "agy" || provider === "muse" || provider === "deepseek" || provider === "vibe")) return advertised?.clientMcp === true;
     if (action === "agentMessaging" && provider === "muse") return advertised?.museAgentMessaging === true;
     if (action === "agentMessaging" && provider === "deepseek") return advertised?.deepseekAgentMessaging === true;
     return Object.hasOwn(PROVIDER_ACTIONS, provider || "grok")
       && PROVIDER_ACTIONS[provider || "grok"][action] === true;
   }
-  function clearHistoryConfirmation(cwd) {
-    const names = Object.values(PROVIDER_ACTIONS).filter(p => p.deleteHistory).map(p => p.label);
+  function clearHistoryConfirmation(cwd, vibeAdvertised = false) {
+    const names = Object.entries(PROVIDER_ACTIONS).filter(([id, p]) => p.deleteHistory && (id !== "vibe" || vibeAdvertised)).map(([, p]) => p.label);
     return l10n("Deletes {0} conversations for:\n{1}\n\nOpen conversations are kept. This cannot be undone.", names.join(", "), cwd);
   }
   // Both the standalone VS Code Settings webview and the chat mount this
@@ -2458,9 +2459,10 @@
     claude: "Claude Code",
     agy: "Antigravity",
     deepseek: "DeepSeek",
+    vibe: "Mistral Vibe",
     muse: "Muse Code",
   };
-  const WELCOME_TIP_PROVIDER_ORDER = ["grok", "codex", "claude", "agy", "deepseek", "muse"];
+  const WELCOME_TIP_PROVIDER_ORDER = ["grok", "codex", "claude", "agy", "deepseek", "muse", "vibe"];
 
   function unconnectedProviderNames(list) {
     if (!Array.isArray(list) || !list.length) return [];

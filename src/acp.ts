@@ -81,6 +81,7 @@ import {
   type AcpTimeouts,
 } from "./acp-timeout";
 import type { AcpMcpServer } from "./mcp-connectors";
+import { VIBE_DEFAULT_MODEL } from "./vibe-backend";
 import { DEEPSEEK_IMAGE_REFUSAL } from "./deepseek-backend";
 import { AGENT_MCP_SERVER_NAME } from "./agent-tools";
 import {
@@ -359,7 +360,7 @@ export function acpClientCapabilities(
     _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } };
   if (provider === "claude") return { ...ACP_DELEGATED_FS_CAPABILITIES,
     _meta: { "subagent-transcript": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } };
-  if (provider === "agy" || provider === "deepseek") return ACP_SERVER_EXECUTED_CAPABILITIES;
+  if (provider === "agy" || provider === "deepseek" || provider === "vibe") return ACP_SERVER_EXECUTED_CAPABILITIES;
   if (provider !== "grok") return ACP_DELEGATED_FS_CAPABILITIES;
   if (!versionVerified) return ACP_DELEGATED_FS_CAPABILITIES;
   const parsed = parseGrokVersion(grokVersion ?? "");
@@ -833,7 +834,9 @@ export class AcpClient extends EventEmitter {
     // may not offer it, and the switch then carries the default's level
     // instead (#243). A model the CLI no longer lists may be refused, so the
     // default keeps the level as before.
-    const wantedModel = modelId;
+    const wantedModel = this.provider === "vibe"
+      ? [modelId, VIBE_DEFAULT_MODEL].find(id => this.availableModels.some(model => model.modelId === id))
+      : modelId;
     const switching = !!wantedModel && wantedModel !== this.currentModelId;
     const switchCarries = switching && this.availableModels.some((m) => m.modelId === wantedModel);
     if (requestedEffort && this.provider === "grok" && !switchCarries && this.currentModelSupportsEffort()) {
@@ -850,6 +853,7 @@ export class AcpClient extends EventEmitter {
     this.readCodexMode(res);
     this.readNativeApprovalMode(res);
     this.emit("session", res);
+    if (this.backend.sessionOwnedConfig && this.lastContextWindow !== undefined) this.emit("contextUsage", this.lastContextUsed, this.lastContextWindow);
 
     if (wantedModel && switching) {
       try {
@@ -931,8 +935,9 @@ export class AcpClient extends EventEmitter {
     this.readCodexMode(res);
     this.readNativeApprovalMode(res);
     this.emit("session", { sessionId, ...(res ?? {}) });
+    if (this.backend.sessionOwnedConfig && this.lastContextWindow !== undefined) this.emit("contextUsage", this.lastContextUsed, this.lastContextWindow);
     this.emit("sessionLoaded", { sessionId });
-    if (modelId && modelId !== this.currentModelId) {
+    if (!this.backend.sessionOwnedConfig && modelId && modelId !== this.currentModelId) {
       try {
         await this.setModel(modelId);
       } catch (err) {
@@ -985,7 +990,7 @@ export class AcpClient extends EventEmitter {
     const offered = (level: string | undefined): level is string =>
       !!level && Array.isArray(target?.reasoningEfforts) && target!.reasoningEfforts.includes(level);
     const before = this.currentReasoningEffort;
-    const restore = offered(preferredEffort) && target?.supportsReasoningEffort === true ? preferredEffort : undefined;
+    const restore = !this.backend.sessionOwnedConfig && offered(preferredEffort) && target?.supportsReasoningEffort === true ? preferredEffort : undefined;
     const level = restore ?? (offered(before) ? before : undefined);
     const call = this.backend.setModel(this.sessionId, modelId, level);
     const res = await this.request(call.method, call.params);
@@ -1023,7 +1028,7 @@ export class AcpClient extends EventEmitter {
         }
       }
       this.resetContextSelection();
-      if (this.autoCompact && this.provider !== "grok") this.lastContextWindow = undefined;
+      if (this.autoCompact && this.provider !== "grok" && !this.backend.sessionOwnedConfig) this.lastContextWindow = undefined;
       this.emit("modelChanged", this.currentModelId);
       await this.refreshContextSelection();
     }
@@ -1236,7 +1241,7 @@ export class AcpClient extends EventEmitter {
 
   async listSessions(cwd = this.opts.cwd, platform: NodeJS.Platform = process.platform): Promise<BackendSessionListResult> {
     const result = await this.backend.listSessions((method, params) => this.request(method, params), cwd, platform);
-    if (this.provider === "grok" || !this.sessionId || result.sessions.some((entry) => entry.sessionId === this.sessionId)) {
+    if (this.provider === "grok" || this.provider === "vibe" || !this.sessionId || result.sessions.some((entry) => entry.sessionId === this.sessionId)) {
       return result;
     }
     return {
@@ -1425,9 +1430,11 @@ export class AcpClient extends EventEmitter {
     }
   }
 
-  supportsTurnFork(): boolean {
+  supportsWholeSessionFork(): boolean {
     return !!this.backend.emptyForkParams || (this.forkAdvertised && !!this.backend.fork);
   }
+
+  supportsTurnFork(): boolean { return !this.backend.wholeSessionForkOnly && this.supportsWholeSessionFork(); }
 
   /** Copy the conversation into a new session ID. Grok's route is whole-session only. */
   async forkSession(cwd: string, messageId?: string): Promise<{ newSessionId: string } | "unsupported"> {
@@ -1452,7 +1459,7 @@ export class AcpClient extends EventEmitter {
       }
     }
     if (this.provider !== "grok") {
-      if (!this.supportsTurnFork()) return "unsupported";
+      if (!this.supportsWholeSessionFork() || (messageId !== undefined && this.backend.wholeSessionForkOnly)) return "unsupported";
       const call = this.backend.fork!(this.sessionId, cwd, messageId);
       try {
         const r = await this.request(call.method, call.params);
@@ -2065,6 +2072,7 @@ export class AcpClient extends EventEmitter {
     const updateGeneration = meta?.generation ?? u?._meta?.generation;
     if (this.provider === "grok" && typeof updateGeneration === "number" && updateGeneration !== this.contextGeneration) return;
     const foreignSessionId = isForeignSessionUpdate(sessionId, delegationSession) ? sessionId : undefined;
+    if (this.backend.wholeSessionForkOnly && foreignSessionId) return;
     const normalized = this.backend.normalizeUpdate(u, meta, foreignSessionId);
     const liveBackground = !normalized.childSessionId && this.ownsBackgroundUpdate(sessionId)
       && !meta?.isReplay && !u?._meta?.isReplay;
@@ -2297,7 +2305,7 @@ export class AcpClient extends EventEmitter {
       return;
     }
     if (r.event === "configOptionUpdate") {
-      if (this.provider === "deepseek") {
+      if (this.provider === "deepseek" || this.backend.sessionOwnedConfig) {
         const models = this.backend.normalizeSessionResponse({ configOptions: r.configOptions })?.models?.availableModels;
         if (Array.isArray(models)) this.availableModels = models.map((model: any) => ({
           modelId: model.modelId, name: model.name,
@@ -2322,7 +2330,7 @@ export class AcpClient extends EventEmitter {
         this.currentModeId = state.modeId;
         this.emit("modeChanged", state.modeId);
       }
-      if (this.provider === "deepseek") this.emit("modelChanged", this.currentModelId);
+      if (this.provider === "deepseek" || this.backend.sessionOwnedConfig) this.emit("modelChanged", this.currentModelId);
       return;
     }
     if (r.event === "commandsUpdate") {

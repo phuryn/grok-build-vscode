@@ -4,7 +4,7 @@ import type { ModeId } from "./mode-prefs";
 
 export const ACP_PROVIDERS = ["grok", "codex", "claude"] as const;
 // The legacy wire vocabulary above stays frozen for older receivers.
-export const INTERNAL_PROVIDERS = [...ACP_PROVIDERS, "muse", "agy", "deepseek"] as const;
+export const INTERNAL_PROVIDERS = [...ACP_PROVIDERS, "muse", "agy", "deepseek", "vibe"] as const;
 export type LegacyAcpProvider = (typeof ACP_PROVIDERS)[number];
 export type AcpProvider = (typeof INTERNAL_PROVIDERS)[number];
 
@@ -20,6 +20,7 @@ const PROVIDER_ACTIONS: Record<AcpProvider, {
   adapterHistory: boolean;
   modeSwitching: boolean;
   approvalModeSwitching: boolean;
+  stopAndSend?: true;
   autoAccept: boolean;
   perCallContext: boolean;
   clientMcp: boolean;
@@ -31,7 +32,8 @@ const PROVIDER_ACTIONS: Record<AcpProvider, {
   claude: { deleteHistory: true, compact: true, adapterHistory: true, modeSwitching: true, approvalModeSwitching: false, autoAccept: true, perCallContext: true, clientMcp: true, fork: true },
   muse: { deleteHistory: false, compact: true, adapterHistory: true, modeSwitching: false, approvalModeSwitching: true, autoAccept: true, perCallContext: false, clientMcp: true, fork: true },
   agy: { deleteHistory: false, compact: false, adapterHistory: true, modeSwitching: false, approvalModeSwitching: true, autoAccept: true, perCallContext: false, clientMcp: true, fork: true },
-  deepseek: { deleteHistory: false, compact: false, adapterHistory: true, modeSwitching: false, approvalModeSwitching: false, autoAccept: true, perCallContext: false, clientMcp: true, fork: true },
+  vibe: { stopAndSend: true, deleteHistory: true, compact: true, adapterHistory: true, modeSwitching: false, approvalModeSwitching: true, autoAccept: true, perCallContext: false, clientMcp: true, fork: true },
+  deepseek: { stopAndSend: true, deleteHistory: false, compact: false, adapterHistory: true, modeSwitching: false, approvalModeSwitching: false, autoAccept: true, perCallContext: false, clientMcp: true, fork: true },
 };
 
 /**
@@ -72,6 +74,10 @@ export function supportsModeSwitching(provider: AcpProvider): boolean {
 
 export function supportsAutoAccept(provider: AcpProvider): boolean {
   return actionsFor(provider).autoAccept;
+}
+
+export function supportsStopAndSend(provider: AcpProvider): boolean {
+  return actionsFor(provider).stopAndSend === true;
 }
 
 export function supportsFork(provider: AcpProvider): boolean {
@@ -242,6 +248,8 @@ export interface AcpBackend<Provider extends string = AcpProvider> {
   readonly backgroundCommands?: boolean;
   rewritePrompt?(text: string, commands: readonly SlashCommand[]): string;
   readonly nativeApprovalModes?: boolean;
+  readonly wholeSessionForkOnly?: boolean;
+  readonly sessionOwnedConfig?: boolean;
   readonly pickerModes?: readonly ModeId[];
   readonly nativeCompactCommand?: boolean;
   /** A new prompt can take over the response that closes the same turn. */

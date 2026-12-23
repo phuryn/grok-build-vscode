@@ -319,6 +319,7 @@ const CREDENTIAL_FILES: Partial<Record<AcpProvider, string>> = {
 export function subscriptionCredentialContext(provider: AcpProvider, env: NodeJS.ProcessEnv): string {
   if (provider === "muse") return "muse:cli-owned";
   if (provider === "deepseek") return "deepseek:server-owned";
+  if (provider === "vibe") return "vibe:server-owned";
   // Its backend binds the meter to the effective Google sign-in.
   if (provider === "agy") return "agy:server-owned";
   const home = env.HOME || env.USERPROFILE || homedir();

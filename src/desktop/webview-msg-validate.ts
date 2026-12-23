@@ -109,7 +109,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isNumber(raw.fontScale) || !isBoolean(raw.readRepliesAloud) || !isBoolean(raw.usesTouch)) {
         return null;
       }
-      if (!opt(raw.summarizeRepliesAloud, isBoolean)) return null;
+      if (!opt(raw.summarizeRepliesAloud, isBoolean) || (raw.vibeAware !== undefined && raw.vibeAware !== true)) return null;
       break;
     case "send":
       if (!isString(raw.text)) return null;

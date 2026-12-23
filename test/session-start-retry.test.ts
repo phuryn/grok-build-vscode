@@ -827,6 +827,8 @@ describe("startSession bounded spawn retry", () => {
     const sidebar = makeSidebar(process.cwd());
     startControl.catalogs = switchCatalogs;
     sidebar.providerConnectionState = { grok: true, muse: true, codex: true, claude: true };
+    const locate = sidebar.locateProvider;
+    sidebar.locateProvider = (id: string) => id === "vibe" ? undefined : locate(id);
     sidebar.focused.provider = provider;
     sidebar.connectedProviders = () => Object.keys(switchCatalogs);
     sidebar.usableProviders = sidebar.connectedProviders;

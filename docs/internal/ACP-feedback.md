@@ -897,3 +897,7 @@ Existing Windows On request histories are durably changed to Prompt unmatched
 before approvals or turns; cloud histories still receive a pre-attach refusal.
 See [Muse modes](../../research/muse-modes.md#windows-rule-muse-serve-cannot-enforce-its-sandbox)
 for the full measurement and removal condition.
+
+## Mistral Vibe
+
+Vibe 3.2.9 sends permission requests with only `toolCall.toolCallId`. The client correlates the preceding `tool_call` to display the operation and its diff. See [Vibe ACP](../../research/vibe-acp.md).

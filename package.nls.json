@@ -96,5 +96,6 @@
   "configuration.grok.autoCompactEnabled.description": "Compact at a token limit. Applies to conversations you start or reopen after changing it. This setting does not apply to Antigravity.",
   "configuration.grok.autoCompactAt.description": "Tokens of context. Applies to conversations you start or reopen after changing it.",
   "configuration.grok.deskAlerts.description": "Show alerts when a turn finishes, fails, or needs your input while you’re away from the conversation.",
-  "configuration.grok.voiceGoogleApiKey.markdownDescription": "Gemini API key for Google dictation. Empty uses the saved Antigravity Gemini API key, then `GEMINI_API_KEY` or `GOOGLE_API_KEY` from the workspace `.env` or host environment. On Google's free tier, Google may use your audio to improve its products."
+  "configuration.grok.voiceGoogleApiKey.markdownDescription": "Gemini API key for Google dictation. Empty uses the saved Antigravity Gemini API key, then `GEMINI_API_KEY` or `GOOGLE_API_KEY` from the workspace `.env` or host environment. On Google's free tier, Google may use your audio to improve its products.",
+  "configuration.grok.vibeCliPath.description": "Path to the Mistral Vibe ACP executable (experimental). Leave empty to discover it on PATH or in the uv tool bin directory."
 }

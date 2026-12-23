@@ -13,6 +13,7 @@ const OFFERED_MODES = {
   muse: ["yolo", "agent", "onRequest"],
   agy: ["agent", "yolo"],
   deepseek: ["agent", "yolo"],
+  vibe: ["agent", "acceptEdits", "yolo"],
 };
 
 describe("sessionUiSnapshot", () => {
@@ -20,7 +21,7 @@ describe("sessionUiSnapshot", () => {
     const session = new Session();
     session.provider = provider;
     session.activeSessionId = "current";
-    const supported = provider !== "deepseek";
+    const supported = provider !== "deepseek" && provider !== "vibe";
     const ownsQueue = provider === "muse" || provider === "agy";
     const acceptsContent = supported && provider !== "agy";
     session.client = {

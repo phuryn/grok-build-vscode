@@ -1,0 +1,110 @@
+// ACP frames from Vibe 3.2.9, with fixture-local session state and workspace paths.
+const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline');
+const frames = require('./vibe-acp-3.2.9.json');
+const root = process.argv[2];
+const file = path.join(root, 'vibe-fixture-sessions.json');
+const requests = path.join(root, 'vibe-fixture-requests.jsonl');
+let sessions = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+let running;
+let permission;
+let nextId = 0;
+const write = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
+const reply = (id, result) => write({ id, result });
+const error = (id, code, message) => write({ id, error: { code, message, data: null } });
+const update = (sessionId, update) => write({ method: 'session/update', params: { sessionId, update } });
+const save = () => fs.writeFileSync(file, JSON.stringify(sessions));
+function instantiate(value, cwd) { return JSON.parse(JSON.stringify(value).replaceAll('<cwd>', cwd.replaceAll('\\', '\\\\'))); }
+function makeSession(cwd) {
+  const sessionId = `vibe-${Object.keys(sessions).length + 1}-${++nextId}`;
+  sessions[sessionId] = { sessionId, cwd, configOptions: structuredClone(frames.configOptions), title: 'Untitled', updatedAt: '2026-12-23T22:36:06.774000+00:00', history: [] };
+  if (process.env.FAKE_VIBE_NO_FLASH === '1') sessions[sessionId].configOptions.find(o => o.id === 'model').options = sessions[sessionId].configOptions.find(o => o.id === 'model').options.filter(o => o.value !== 'mistral-5-0-flash');
+  save();
+  return sessions[sessionId];
+}
+function info(session) { return { sessionId: session.sessionId, configOptions: session.configOptions }; }
+function sendCommands(sessionId) { update(sessionId, frames.commands); }
+function finish(reason = 'end_turn') {
+  if (!running) return;
+  const { id, sessionId } = running;
+  running = undefined; permission = undefined;
+  reply(id, { ...frames.promptResult, stopReason: reason });
+  save();
+}
+function grant() {
+  const { sessionId, call } = permission;
+  permission = undefined;
+  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'completed' });
+  update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+  update(sessionId, frames.usage);
+  sessions[sessionId].history = instantiate(frames.replay, sessions[sessionId].cwd);
+  finish();
+}
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const msg = JSON.parse(line);
+  const { id, method, params = {} } = msg;
+  // Every recorded field is test-owned, including connector values.
+  fs.appendFileSync(requests, JSON.stringify(msg) + '\n');
+  if (!method && permission && id === permission.id) {
+    if (msg.result?.outcome?.optionId === 'allow_once') grant(); else finish();
+    return;
+  }
+  const session = sessions[params.sessionId];
+  switch (method) {
+    case 'initialize': return reply(id, frames.initialize);
+    case 'session/new': {
+      if (process.env.FAKE_VIBE_SIGNED_OUT === '1') return error(id, -32000, 'Sign in to Mistral to continue.');
+      const created = makeSession(params.cwd);
+      reply(id, info(created)); sendCommands(created.sessionId); return;
+    }
+    case 'session/set_config_option': {
+      const option = session.configOptions.find(o => o.id === params.configId);
+      const selected = option?.options.find(o => o.value === params.value);
+      if (!selected) return error(id, -32602, 'Invalid configuration option');
+      option.currentValue = params.value;
+      if (option.id === 'model') {
+        const thinking = session.configOptions.find(o => o.id === 'thinking');
+        thinking.options = selected._meta.thinking_levels.map(value => ({ value, name: value }));
+        if (!thinking.options.some(o => o.value === thinking.currentValue)) thinking.currentValue = thinking.options[0].value;
+      }
+      save();
+      update(session.sessionId, { sessionUpdate: 'config_option_update', configOptions: session.configOptions });
+      return reply(id, { configOptions: session.configOptions });
+    }
+    case 'session/prompt': {
+      if (running) return error(id, -31010, 'A prompt is already running in this session. Wait for it to finish or cancel it, then send your message again.');
+      running = { id, sessionId: params.sessionId };
+      const text = params.prompt[0]?.text;
+      if (text === 'hold') return;
+      if (text === 'edit' || text === 'command') {
+        const call = instantiate(frames[text], session.cwd);
+        permission = { id: 0, sessionId: session.sessionId, call };
+        update(session.sessionId, call);
+        write({ id: 0, method: 'session/request_permission', params: { sessionId: session.sessionId, ...frames[`${text}Permission`] } });
+        return;
+      }
+      session.title = 'calc.py addition bug';
+      update(session.sessionId, { sessionUpdate: 'session_info_update', title: session.title, updatedAt: session.updatedAt });
+      update(session.sessionId, text === '/compact' ? { ...frames.usage, used: 100 } : frames.usage);
+      update(session.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: text === '/compact' ? 'Compacted.' : '42' } });
+      session.history = instantiate(frames.replay, session.cwd);
+      finish(); return;
+    }
+    case 'session/cancel': return finish('cancelled');
+    case 'session/list': return reply(id, { sessions: Object.values(sessions).filter(s => s.cwd === params.cwd).map(({ sessionId, cwd, title, updatedAt }) => ({ sessionId, cwd, title, updatedAt })) });
+    case 'session/load': {
+      if (!session || session.cwd !== params.cwd) return error(id, -32602, 'Session not found');
+      for (const event of session.history) update(session.sessionId, event);
+      reply(id, { configOptions: session.configOptions }); sendCommands(session.sessionId); return;
+    }
+    case 'session/fork': {
+      const copy = makeSession(params.cwd);
+      copy.configOptions = structuredClone(session.configOptions);
+      copy.history = structuredClone(session.history);
+      save(); return reply(id, info(copy));
+    }
+    case 'session/delete': delete sessions[params.sessionId]; save(); return reply(id, {});
+    default: if (id !== undefined) error(id, -32601, 'Method not found');
+  }
+});

@@ -275,6 +275,7 @@ describe("multi-provider review regressions", () => {
       providerContinuation: true,
       // keepsCliSignIn: a desk host's account button disconnects (#203).
       providers: [
+        { id: "vibe", connected: false, keepsCliSignIn: true, clientMcp: true, unavailableReason: "vibe-acp not found" },
         { id: "deepseek", connected: false, keepsCliSignIn: true, remoteSetup: true, clientMcp: true, keySource: undefined },
         { id: "muse", connected: false, keepsCliSignIn: true, clientMcp: true },
         { id: "agy", connected: false, keepsCliSignIn: true, clientMcp: true, remoteSetup: true, googleSignIn: true, agyCli: { installed: false } },

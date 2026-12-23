@@ -19,6 +19,7 @@
   // Provider advertisements keep this client compatible with older hosts.
   let agyAdvertised = false;
   let deepseekAdvertised = false;
+  let vibeAdvertised = false;
   function namesProvider(value, id) {
     if (!value || typeof value !== "object") return false;
     return Object.entries(value).some(([key, child]) =>
@@ -29,6 +30,7 @@
       if (namesProvider(message, "muse") && !museAvailable) return false;
       if ((namesProvider(message, "deepseek") || ["installDeepSeek", "cancelDeepSeekInstall", "deepseekConnect", "setDeepSeekHarness"].includes(message.type)) && !deepseekAdvertised) return false;
       if (namesProvider(message, "agy") && !agyAdvertised) return false;
+      if (namesProvider(message, "vibe") && !vibeAdvertised) return false;
       if ((message.type === "configureGoogleVoice" || (message.type === "setVoiceBackend" && message.value === "google"))
         && typeof state.voiceBackendState?.hasGoogle !== "boolean") return false;
       if (message.type === "setVoiceBackend" && message.value === "muse"
@@ -61,7 +63,7 @@
   }
   function offeredProviders() {
     return Object.keys(globalThis.GrokWebviewHelpers.PROVIDER_ACTIONS)
-      .filter(id => (id !== "muse" || museAvailable) && (id !== "agy" || agyAdvertised) && (id !== "deepseek" || deepseekAdvertised));
+      .filter(id => (id !== "muse" || museAvailable) && (id !== "agy" || agyAdvertised) && (id !== "deepseek" || deepseekAdvertised) && (id !== "vibe" || vibeAdvertised));
   }
   const hostWait = window.GrokHostWait.get();
   const pendingPreferences = new Map();
@@ -712,6 +714,7 @@
     muse: l10n("Ask {0}…", "Muse"),
     agy: l10n("Ask {0}…", "Antigravity"),
     deepseek: l10n("Ask {0}…", "DeepSeek"),
+    vibe: l10n("Ask {0}…", "Mistral Vibe"),
   };
   const COMPOSER_PLACEHOLDER_UNNAMED = l10n("Ask the agent…");
   const EFFORT_LABELS = {
@@ -1688,7 +1691,7 @@
   function offeredModeIds() {
     if (state.activeProvider === "deepseek" && !deepseekAdvertised) return [];
     if (Array.isArray(state.offeredModes)) return state.offeredModes;
-    if (state.activeProvider === "muse" || state.activeProvider === "deepseek") return [];
+    if (state.activeProvider === "muse" || state.activeProvider === "deepseek" || state.activeProvider === "vibe") return [];
     return state.activeProvider === "codex" ? ["agent", "yolo"] : ["agent", "plan", "yolo"];
   }
 
@@ -1700,6 +1703,8 @@
   }
 
   function modeMeta(id) {
+    if (state.activeProvider === "vibe" && id === "agent") return MODE_META.askApproval;
+    if (state.activeProvider === "vibe" && id === "yolo") return { icon: ICON.zap, label: l10n("Auto approve") };
     if (id === "yolo" && BYPASS_PROVIDERS.has(state.activeProvider)) return BYPASS_MODE_META;
     const dictionary = offersMuseModes() ? MUSE_MODE_META : MODE_META;
     return Object.hasOwn(dictionary, id) ? dictionary[id] : { icon: ICON.bot, label: l10n("Unknown mode") };
@@ -1709,6 +1714,8 @@
     if (id === "autoReview" && state.autoReviewUnsandboxed) return l10n("Muse reviews eligible actions and asks about the rest.");
     if (offersMuseModes() && Object.hasOwn(MUSE_MODE_META, id)) return MUSE_MODE_META[id].description;
     const name = providerDisplayName(state.activeProvider);
+    if (state.activeProvider === "vibe" && id === "agent") return l10n("Requires approval for tool executions");
+    if (state.activeProvider === "vibe" && id === "yolo") return l10n("Auto-approves all tool executions");
     if (id === "acceptEdits") return l10n("{0} edits files without asking; other actions follow its approval rules", name);
     if (state.activeProvider === "muse") {
       if (state.hostCaps && state.hostCaps.museNativeModes) {
@@ -4723,7 +4730,7 @@
 
   /** Destinations under "Continue in a new chat". */
   function continueChatDestinations() {
-    const legacyFork = globalThis.GrokWebviewHelpers.providerSupports(state.activeProvider, "fork");
+    const legacyFork = globalThis.GrokWebviewHelpers.providerSupports(state.activeProvider, "fork") || state.wholeForkSessionId === state.activeSessionId && !!state.activeSessionId;
     const fork = legacyFork || turnForkAvailable();
     const dests = fork ? [
       {
@@ -5343,11 +5350,12 @@
       ? state.availableModels
       : [{ modelId: state.currentModelId || "grok-build", name: state.currentModelId || "grok-build", defaultImplied: true }];
     const hasConversation = visibleUserBubbleCount() > 0 || !!state.sessionName?.hasHistory;
-    const canContinue = hasConversation && state.providerContinuation;
+    const canContinue = hasConversation && state.providerContinuation && state.activeProvider !== "vibe";
+    if (hasConversation && state.activeProvider !== "vibe") models = models.filter(model => model.provider !== "vibe");
     if (hasConversation && !canContinue) {
       models = models.filter((model) => !model.provider || model.provider === state.activeProvider);
     }
-    const grouped = state.providersKnown && (!hasConversation || canContinue) && showProviderGlyphs();
+    const grouped = state.providersKnown && (!hasConversation || canContinue) && (showProviderGlyphs() || models.some(m => m.provider === "vibe"));
     // A signed-out agent has no knowable model list, and the placeholder shown
     // in its place ("Codex default") reads as something you can select — so its
     // rows are replaced by the one action that can actually help.
@@ -5355,6 +5363,7 @@
     models = models.filter((model) => ((model.provider || state.activeProvider) !== "muse" || museAvailable)
       && ((model.provider || state.activeProvider) !== "deepseek" || deepseekAdvertised)
       && ((model.provider || state.activeProvider) !== "agy" || agyAdvertised)
+      && ((model.provider || state.activeProvider) !== "vibe" || vibeAdvertised)
       && !signInProviders.includes(model.provider || state.activeProvider));
     if (grouped) {
       models = offeredProviders().flatMap((provider) => models.filter((model) =>
@@ -5563,7 +5572,7 @@
     for (const m of models) {
       const provider = m.provider || state.activeProvider;
       if (grouped && provider !== group) {
-        addHeading(providerDisplayName(provider), "model-provider-heading");
+        addHeading(provider === "vibe" ? l10n("Mistral Vibe (experimental)") : providerDisplayName(provider), "model-provider-heading");
         group = provider;
       }
       renderModelRow(m);
@@ -6228,7 +6237,7 @@
    *  offer reads as Grok, as it always has. */
   function shownProvider(id) {
     return id === "codex" || id === "claude" || id === "muse" && museAvailable
-      || id === "agy" && agyAdvertised || id === "deepseek" && deepseekAdvertised ? id : "grok";
+      || id === "agy" && agyAdvertised || id === "deepseek" && deepseekAdvertised || id === "vibe" && vibeAdvertised ? id : "grok";
   }
 
   function currentModel() {
@@ -6460,7 +6469,7 @@
       // advertised modes as well; there will be no host reply to restore them.
       const original = provider === modelBaseline.provider;
       state.offeredModes = original ? modelBaseline.modes : null;
-      state.currentModeId = original ? modelBaseline.modeId : "agent";
+      state.currentModeId = original ? modelBaseline.modeId : provider === "vibe" ? "acceptEdits" : "agent";
       state.activeProvider = provider;
       state.activeProviderNamed = true;
       // Nothing can take a mode until the new provider's session exists, so
@@ -6775,6 +6784,7 @@
     // four with it and the other three render the same either way.
     muse: "M6.897 4c1.915 0 3.516.932 5.43 3.376l.282-.373c.19-.246.383-.484.58-.71l.313-.35C14.588 4.788 15.792 4 17.225 4c1.273 0 2.469.557 3.491 1.516l.218.213c1.73 1.765 2.917 4.71 3.053 8.026l.011.392.002.25c0 1.501-.28 2.759-.818 3.7l-.14.23-.108.153c-.301.42-.664.758-1.086 1.009l-.265.142-.087.04a3.493 3.493 0 01-.302.118 4.117 4.117 0 01-1.33.208c-.524 0-.996-.067-1.438-.215-.614-.204-1.163-.56-1.726-1.116l-.227-.235c-.753-.812-1.534-1.976-2.493-3.586l-1.43-2.41-.544-.895-1.766 3.13-.343.592C7.597 19.156 6.227 20 4.356 20c-1.21 0-2.205-.42-2.936-1.182l-.168-.184c-.484-.573-.837-1.311-1.043-2.189l-.067-.32a8.69 8.69 0 01-.136-1.288L0 14.468c.002-.745.06-1.49.174-2.23l.1-.573c.298-1.53.828-2.958 1.536-4.157l.209-.34c1.177-1.83 2.789-3.053 4.615-3.16L6.897 4zm-.033 2.615l-.201.01c-.83.083-1.606.673-2.252 1.577l-.138.199-.01.018c-.67 1.017-1.185 2.378-1.456 3.845l-.004.022a12.591 12.591 0 00-.207 2.254l.002.188c.004.18.017.36.04.54l.043.291c.092.503.257.908.486 1.208l.117.137c.303.323.698.492 1.17.492 1.1 0 1.796-.676 3.696-3.641l2.175-3.4.454-.701-.139-.198C9.11 7.3 8.084 6.616 6.864 6.616zm10.196-.552l-.176.007c-.635.048-1.223.359-1.82.933l-.196.198c-.439.462-.887 1.064-1.367 1.807l.266.398c.18.274.362.56.55.858l.293.475 1.396 2.335.695 1.114c.583.926 1.03 1.6 1.408 2.082l.213.262c.282.326.529.54.777.673l.102.05c.227.1.457.138.718.138.176.002.35-.023.518-.073.338-.104.61-.32.813-.637l.095-.163.077-.162c.194-.459.29-1.06.29-1.785l-.006-.449c-.08-2.871-.938-5.372-2.2-6.798l-.176-.189c-.67-.683-1.444-1.074-2.27-1.074z",
     // Google Antigravity's mark, from the same Lobe set (1.95.1).
+    vibe: "M2 5H6V9H10V13H14V9H18V5H22V19H18V13H14V17H10V13H6V19H2Z",
     deepseek: "M23.44099 4.82299C23.19514 4.70016 23.0892 4.9343 22.94554 5.05334C22.89634 5.09179 22.85486 5.14171 22.8131 5.18765C22.45406 5.57952 22.0343 5.83666 21.48586 5.80594C20.6843 5.76 19.99968 6.01709 19.39478 6.6431C19.2661 5.87131 18.83885 5.41056 18.18845 5.11478C17.84813 4.96123 17.50406 4.80749 17.2657 4.47351C17.09928 4.23539 17.05406 3.97055 16.97088 3.70922C16.91789 3.55195 16.86494 3.3907 16.68725 3.36375C16.49438 3.33305 16.41869 3.49805 16.34299 3.63633C16.04064 4.20094 15.92318 4.82299 15.9347 5.45275C15.96115 6.86976 16.54733 7.99877 17.71195 8.80123C17.84438 8.89334 17.87837 8.98546 17.83666 9.12C17.75741 9.39634 17.66275 9.66514 17.57952 9.94171C17.52658 10.11845 17.44733 10.15666 17.26195 10.08C16.62283 9.80741 16.07088 9.40406 15.58291 8.91634C14.75486 8.09861 14.00602 7.19602 13.07203 6.4896C12.85267 6.32438 12.63326 6.17088 12.40642 6.02486C11.45366 5.08032 12.53131 4.30453 12.78096 4.21242C13.04179 4.11633 12.87163 3.7861 12.02837 3.79008C11.18506 3.79383 10.41374 4.08188 9.43056 4.46578C9.2869 4.52344 9.13546 4.56563 8.98056 4.60031C8.08805 4.42734 7.16155 4.3889 6.19358 4.50047C4.37086 4.70766 2.91492 5.58701 1.84476 7.08869C0.55898 8.89334 0.25641 10.9439 0.62719 13.08283C1.01649 15.33701 2.14359 17.2031 3.87539 18.66235C5.67163 20.17546 7.74024 20.91658 10.09968 20.77454C11.53291 20.68992 13.12877 20.49422 14.92877 18.93893C15.38251 19.16928 15.85901 19.26139 16.64928 19.33056C17.25821 19.38821 17.84438 19.29984 18.29813 19.20374C19.00901 19.05024 18.95976 18.37829 18.70267 18.25546C16.61904 17.26454 17.07658 17.66789 16.6608 17.34139C17.71944 16.06267 19.3153 14.73398 19.9392 10.42944C19.98845 10.08773 19.94674 9.87259 19.9392 9.59602C19.93546 9.42701 19.97318 9.36187 20.16235 9.34267C20.6843 9.28123 21.19099 9.13522 21.65602 8.87414C23.00602 8.12155 23.55072 6.88502 23.67912 5.40283C23.69813 5.17618 23.67538 4.94203 23.44099 4.82299ZM11.67658 18.1631C9.65741 16.54267 8.67797 16.00901 8.27318 16.03195C7.89514 16.05514 7.9631 16.49674 8.04634 16.78454C8.13326 17.06885 8.24698 17.26478 8.40562 17.51414C8.5153 17.67936 8.59099 17.92522 8.29594 18.10944C7.64554 18.52032 6.51494 17.97115 6.46195 17.94422C5.14594 17.15318 4.04555 16.10885 3.27047 14.68032C2.52164 13.30546 2.08688 11.83099 2.01492 10.2565C1.99594 9.87634 2.10563 9.74203 2.47617 9.67291C2.96414 9.5808 3.46711 9.56155 3.95484 9.63446C6.0157 9.94171 7.77048 10.88251 9.24139 12.37243C10.08096 13.22107 10.7161 14.23478 11.37048 15.2257C12.0661 16.27781 12.81494 17.28 13.76789 18.10171C14.10446 18.38976 14.37283 18.60869 14.62992 18.76992C13.85486 18.85829 12.56155 18.87749 11.67658 18.1631ZM12.64478 11.80805C12.64478 11.63904 12.77717 11.50454 12.94358 11.50454C12.98131 11.50454 13.0153 11.51227 13.04554 11.52374C13.08725 11.5392 13.12502 11.56219 13.15522 11.5969C13.20821 11.65056 13.23845 11.72741 13.23845 11.80805C13.23845 11.97701 13.10602 12.11131 12.9396 12.11131C12.77318 12.11131 12.64478 11.97701 12.64478 11.80805ZM15.65107 13.38235C15.45821 13.46299 15.2653 13.53211 15.07992 13.53984C14.79259 13.55506 14.47877 13.43626 14.30861 13.29024C14.04398 13.06358 13.85486 12.93701 13.77538 12.54139C13.74139 12.37243 13.7604 12.11131 13.79064 11.96155C13.85861 11.63904 13.78291 11.43163 13.55976 11.24342C13.37837 11.08992 13.14773 11.04773 12.89438 11.04773C12.79968 11.04773 12.71275 11.0053 12.64853 10.97088C12.54259 10.91717 12.45562 10.78267 12.53885 10.61765C12.5653 10.56374 12.69398 10.43318 12.72422 10.41024C13.06829 10.21056 13.4653 10.2757 13.83211 10.42546C14.17243 10.56773 14.42952 10.82885 14.80032 11.19749C15.17837 11.64283 15.24634 11.76562 15.46195 12.09984C15.63211 12.36096 15.78725 12.62976 15.89299 12.93701C15.95741 13.12901 15.87422 13.2865 15.65107 13.38235Z",
     agy: "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z",
   };
@@ -6787,7 +6797,7 @@
    * learns Codex steering. Neither an absent field nor a version proves support.
    */
   function steerableProvider() {
-    if (state.activeProvider === "deepseek") return false;
+    if (state.activeProvider === "deepseek" || state.activeProvider === "vibe") return false;
     if (IS_REMOTE && state.hostCaps?.remoteSteering !== true) return false;
     return state.steerSupported && state.steeringProvider === state.activeProvider;
   }
@@ -6814,6 +6824,7 @@
     if (provider === "claude") return "Claude";
     if (provider === "muse") return "Muse Code";
     if (provider === "deepseek") return "DeepSeek";
+    if (provider === "vibe") return "Mistral Vibe";
     if (provider === "agy") return "Antigravity";
     return "Grok";
   }
@@ -6827,7 +6838,7 @@
   }
 
   function providerLogoId(provider) {
-    if (provider === "codex" || provider === "claude" || provider === "muse" || provider === "agy" || provider === "deepseek" && deepseekAdvertised) return provider;
+    if (provider === "codex" || provider === "claude" || provider === "muse" || provider === "agy" || provider === "deepseek" && deepseekAdvertised || provider === "vibe" && vibeAdvertised) return provider;
     return "grok";
   }
 
@@ -7308,7 +7319,7 @@
       const repoPath = repo?.cwd || historyCwd;
       uiConfirm({
         title: l10n("Clear history for “{0}”?", repoLabel),
-        body: globalThis.GrokWebviewHelpers.clearHistoryConfirmation(repoPath),
+        body: globalThis.GrokWebviewHelpers.clearHistoryConfirmation(repoPath, vibeAdvertised),
         confirmLabel: l10n("Delete All"),
         danger: true,
       }).then((ok) => {
@@ -12099,7 +12110,7 @@
           const repoLabel = repo.label || cwdLeaf(repo.cwd);
           uiConfirm({
             title: l10n("Clear history for “{0}”?", repoLabel),
-            body: globalThis.GrokWebviewHelpers.clearHistoryConfirmation(repo.cwd),
+            body: globalThis.GrokWebviewHelpers.clearHistoryConfirmation(repo.cwd, vibeAdvertised),
             confirmLabel: l10n("Delete All"),
             danger: true,
           }).then((ok) => {
@@ -12924,7 +12935,7 @@
   function welcomeTipFacts() {
     const host = state.welcomeTips || {};
     const helpers = globalThis.GrokWebviewHelpers;
-    const order = (helpers && helpers.WELCOME_TIP_PROVIDER_ORDER) || ["grok", "codex", "claude", "agy", "deepseek", "muse"];
+    const order = (helpers && helpers.WELCOME_TIP_PROVIDER_ORDER) || ["grok", "codex", "claude", "agy", "deepseek", "muse", "vibe"];
     const byId = new Map((state.providers || []).filter((p) => p && p.id).map((p) => [p.id, p]));
     const supported = new Set(offeredProviders());
     const connectedProviders = state.providersKnown
@@ -12932,8 +12943,8 @@
       : [];
     const unconnectedProviders = state.providersKnown
       ? order.filter((id) => {
-          if (!supported.has(id) || byId.get(id)?.connected === true) return false;
-          if (IS_REMOTE && (id === "agy" || id === "deepseek") && !providerRemoteSetup(id)) return false;
+          if (!supported.has(id) || id === "vibe" || byId.get(id)?.connected === true) return false;
+          if (IS_REMOTE && (id === "agy" || id === "deepseek" || id === "vibe") && !providerRemoteSetup(id)) return false;
           return true;
         })
       : [];
@@ -14633,6 +14644,7 @@
     state.steerAcceptsContent = false;
     state.steeringProvider = null;
     state.turnForkSessionId = null;
+    state.wholeForkSessionId = null;
     document.body.classList.remove("turn-fork-supported");
     state.interjectionCount = 0;
     state.historyEventCount = 0;
@@ -14815,7 +14827,7 @@
     // The products' own names, everywhere this panel speaks. Not "Grok": that
     // is the model, the extension is Grok Build, and a heading that disagrees
     // with the button beneath it reads as two different things to connect.
-    const NAMES = { grok: "Grok Build", codex: "Codex", claude: "Claude Code", muse: "Muse Code", agy: "Antigravity", deepseek: "DeepSeek" };
+    const NAMES = { grok: "Grok Build", codex: "Codex", claude: "Claude Code", muse: "Muse Code", agy: "Antigravity", deepseek: "DeepSeek", vibe: "Mistral Vibe" };
     const name = NAMES[provider] || "an agent";
     const googlePaste = provider === "agy" && (state.providers || []).some(p => p.id === "agy" && p.googleSignInPaste === true);
     const status = (text) => { if (ver) setWelcomeStatus(text, false); };
@@ -14999,7 +15011,7 @@
     const cloudHost = !!(state.hostCaps && state.hostCaps.remoteAgentSignOut);
     const buttons = offer
       .map((id) => {
-        const label = cloudHost && id === "grok" ? `Connect ${NAMES[id]} (recommended)` : l10n("Connect {0}", NAMES[id]);
+        const label = id === "vibe" ? l10n("Mistral Vibe (experimental)") : cloudHost && id === "grok" ? `Connect ${NAMES[id]} (recommended)` : l10n("Connect {0}", NAMES[id]);
         // The mark the reader already knows from the model picker and the
         // provider rows. currentColor, so it takes the button's foreground.
         return `<button class="onb-action" type="button" data-act="connectRemote" data-provider="${id}">`
@@ -15153,7 +15165,7 @@
    * wherever the click came from — the card, Settings, or another tab.
    */
   function syncConnectWizard(provider, device, mode, info) {
-    if (!provider) return;
+    if (!provider || provider === "vibe") return;
     if (!IS_REMOTE && connectWizard && connectWizard.provider === provider) {
       connectWizard.checking = false;
       connectWizard.launched = !!(info && info.launched);
@@ -15463,6 +15475,7 @@
   /** A host that did not name Muse or Antigravity gets no card for it. */
   function onboardingAdvertised(mode, info) {
     if ((info.provider === "muse" || mode === "muse-login" || mode === "missing-muse") && !museAdvertised) return false;
+    if ((info.provider === "vibe" || mode === "vibe-login" || mode === "missing-vibe") && !vibeAdvertised) return false;
     if ((info.provider === "deepseek" || mode === "deepseek-login" || mode === "missing-deepseek") && !deepseekAdvertised) return false;
     return agyAdvertised || !(info.provider === "agy" || mode === "agy-login" || mode === "missing-agy");
   }
@@ -15496,6 +15509,11 @@
     const onb = $("welcome-onboarding");
     const ver = $("welcome-version");
     if (!onb) return;
+    if (mode === "missing-vibe" || mode === "vibe-login") {
+      const missing = mode === "missing-vibe";
+      onb.innerHTML = `<div class="onb"><p class="onb-heading">${escapeHtml(l10n(missing ? "Mistral Vibe not found" : "Sign in to Mistral Vibe"))}</p><p class="onb-desc">${escapeHtml(l10n(missing ? "Install vibe-acp on the computer running this workspace." : "Run vibe-acp --setup in a terminal on the computer running this workspace."))}</p><button class="onb-action onb-secondary" data-act="recheckProvider" data-provider="vibe">${escapeHtml(l10n("Re-check"))}</button></div>`;
+      return;
+    }
     if (paintDeepSeekCard(mode, info, onb) || paintAgyCard(mode, info, onb, ver)) return;
     if ((IS_REMOTE || info.device && (info.provider === "muse" && museAvailable || info.provider === "agy")) && (mode === "connect-agent" || mode === "codex-login" || mode === "claude-login" || mode === "auth-required" || mode === "muse-login" && museAvailable || mode === "agy-login")) {
       // The card is an ENTRY POINT, not a second renderer: a live flow belongs
@@ -15556,7 +15574,7 @@
       const done = l10n(id === "codex"
         ? "You can start working with OpenAI!"
         : id === "claude" ? "You can start clauding!" : id === "muse" ? "Muse Code is connected."
-        : id === "agy" ? "Antigravity is connected." : id === "deepseek" ? "DeepSeek is connected." : "You can start grokking!");
+        : id === "agy" ? "Antigravity is connected." : id === "deepseek" ? "DeepSeek is connected." : id === "vibe" ? "Mistral Vibe is connected." : "You can start grokking!");
       if (ver) setWelcomeStatus("Connected", false);
       onb.innerHTML =
         `<div class="onb onb-connected">` +
@@ -15593,6 +15611,7 @@
             `</button>` : "") +
             // DeepSeek's tile on a remote needs the host's remoteSetup: an older
             // host drops a remote's DeepSeek connect without any reply.
+            (vibeAdvertised && !IS_REMOTE ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="vibe"><span class="onb-agent-mark">${providerLogoMarkup("vibe")}</span><span><strong>Mistral Vibe</strong><small>${escapeHtml(l10n("Experimental"))}</small></span></button>` : "") +
             (deepseekAdvertised && providerSetupAvailable("deepseek") ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="deepseek"><span class="onb-agent-mark">${providerLogoMarkup("deepseek")}</span><span><strong>DeepSeek</strong><small>${escapeHtml(l10n("Official {0}", "dsh"))}</small></span></button>` : "") +
             (agyAdvertised ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="agy">` +
               `<span class="onb-agent-mark">${providerLogoMarkup("agy")}</span><span><strong>Antigravity</strong><small>Google Antigravity</small></span>` +
@@ -19141,6 +19160,7 @@ ${fullText}`
     body.textContent = canSignIn
       ? "The account is still linked — its sign-in expired, so replies are refused until you renew it."
       : name + " can only be signed in on the computer running this workspace. Sign in there, then refresh this view.";
+    if (provider === "vibe") body.textContent = l10n("Run vibe-acp --setup in a terminal on the computer running this workspace.");
     el.append(title, body);
     if (!canSignIn) return;
     if (signingIn) {
@@ -19155,7 +19175,7 @@ ${fullText}`
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "provider-signin-btn";
-    btn.textContent = "Sign in";
+    btn.textContent = provider === "vibe" ? l10n("Re-check") : "Sign in";
     btn.onclick = () => { vscode.postMessage({ type: "runGrokLogin", provider }); };
     el.appendChild(btn);
   }
@@ -21313,6 +21333,7 @@ ${fullText}`
       readRepliesAloud: state.remoteTts,
       summarizeRepliesAloud: state.remoteSummarizeRepliesAloud,
       usesTouch: remoteUsesTouchComposer(),
+      ...(vibeAdvertised ? { vibeAware: true } : {}),
     });
   }
 
@@ -21688,7 +21709,7 @@ ${fullText}`
   }
 
   function activityVerb() {
-    if (state.activeProvider === "codex" || state.activeProvider === "deepseek") return THINKING_ACTIVITY_VERB;
+    if (state.activeProvider === "codex" || state.activeProvider === "deepseek" || state.activeProvider === "vibe") return THINKING_ACTIVITY_VERB;
     if (state.activeProvider === "claude") return CLAUDE_ACTIVITY_VERB;
     if (state.activeProvider === "muse" || state.activeProvider === "agy") return l10n("Working");
     return GROK_ACTIVITY_VERB;
@@ -22940,7 +22961,7 @@ ${fullText}`
 
     // dsh permission requests can carry the diff themselves, without a preceding
     // tool update. Use the same extraction and preview as the tool row.
-    if (state.activeProvider === "deepseek") applyToolDiffs(call);
+    if (state.activeProvider === "deepseek" || state.activeProvider === "vibe") applyToolDiffs(call);
     const diff = state.pendingDiffByToolCallId.get(call.toolCallId);
     if (diff) {
       const subtitle = document.createElement("div");
@@ -24384,7 +24405,7 @@ ${fullText}`
     // DeepSeek's harness can take more than 20 seconds to boot.
     const slowAfter = startup.provider === "deepseek" ? 45 : 20;
     const slow = seconds >= slowAfter && startup.stage !== "updating";
-    const provider = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek" }[startup.provider] || "Grok";
+    const provider = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek", vibe: "Mistral Vibe" }[startup.provider] || "Grok";
     const count = Number.isInteger(startup.messageCount) && startup.messageCount >= 0 ? startup.messageCount + " " : "";
     const label = { updating: "Updating the " + provider + " CLI", starting: "Starting " + provider,
       opening: "Opening the conversation", loading: "Loading " + count + "messages" }[startup.stage];
@@ -24487,7 +24508,7 @@ ${fullText}`
       sendBtn.disabled = true;
     } else if (state.startupStatus) {
       sendBtn.innerHTML = ICON.spinner;
-      const name = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek" }[state.startupStatus.provider] || "Grok";
+      const name = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek", vibe: "Mistral Vibe" }[state.startupStatus.provider] || "Grok";
       sendBtn.title = name + (state.startupStatus.stage === "updating" ? " is updating" : " is still starting");
       initializing = true;
       sendBtn.disabled = true;
@@ -26067,13 +26088,11 @@ ${fullText}`
       ? !!queueId && state.sendQueue.every(item => item.id && !item.legacy)
       : !state.hostCaps?.queueSubmit && !state.sendQueue.some(item => item.admitted));
     const showSteer = !paused && !rejected && canSteerQueue && state.steerSupported && steerableProvider();
-    const showStopAndSend = !paused && !rejected && !pending && state.activeProvider === "deepseek"
-      && state.queueStopAndSend && !!queueId && (!IS_REMOTE || queueSubmitAvailable())
+    const showStopAndSend = !paused && !rejected && !pending && state.queueStopAndSend && !!queueId && (!IS_REMOTE || queueSubmitAvailable())
       && state.sendQueue.every(item => item.id && !item.legacy);
     // While a Stop and send is pending, keep one row per message, so the row
     // that says Stopping or Sending is the message that was chosen.
-    const perRow = showStopAndSend || (!!pending && !rejected && state.activeProvider === "deepseek"
-      && state.queueStopAndSend && !!queueId && state.sendQueue.every(item => item.id && !item.legacy));
+    const perRow = showStopAndSend || (!!pending && !rejected && state.queueStopAndSend && !!queueId && state.sendQueue.every(item => item.id && !item.legacy));
     // Replayed snapshots can arrive between touch down and up. Keep the actual
     // controls (and their pointer capture) when the displayed queue is identical.
     const renderKey = JSON.stringify([text, chips, rejected, paused, queueId, contributionIds,
@@ -27477,6 +27496,8 @@ ${fullText}`
         state.providerContinuation = msg.providerContinuation === true;
         museAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "muse");
         museAvailable = museAdvertised && msg.providers.some(p => p && p.id === "muse" && !p.unavailableReason);
+        vibeAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "vibe");
+        if (vibeAdvertised) reportRemotePreferences();
         deepseekAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "deepseek");
         agyAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "agy");
         if (!deepseekAdvertised) {
@@ -27585,7 +27606,7 @@ ${fullText}`
         state.routines = Array.isArray(msg.entries) ? msg.entries : [];
         state.routineProjects = Array.isArray(msg.projects) ? msg.projects : [];
         state.routineModels = (Array.isArray(msg.models) ? msg.models : [])
-          .filter(m => (m.provider !== "muse" || museAvailable) && (m.provider !== "agy" || agyAdvertised) && (m.provider !== "deepseek" || deepseekAdvertised));
+          .filter(m => (m.provider !== "muse" || museAvailable) && (m.provider !== "agy" || agyAdvertised) && (m.provider !== "deepseek" || deepseekAdvertised) && (m.provider !== "vibe" || vibeAdvertised));
         state.routineError = msg.error || "";
         state.routineErrorId = msg.errorId || "";
         refreshSettingsOverlay();
@@ -28197,7 +28218,7 @@ ${fullText}`
         // whichever provider a later optimistic model pick happens to select.
         state.availableModels = (msg.models || [])
           .map(m => ({ ...m, provider: m.provider || state.activeProvider }))
-          .filter(m => (m.provider !== "muse" || museAvailable) && (m.provider !== "agy" || agyAdvertised) && (m.provider !== "deepseek" || deepseekAdvertised));
+          .filter(m => (m.provider !== "muse" || museAvailable) && (m.provider !== "agy" || agyAdvertised) && (m.provider !== "deepseek" || deepseekAdvertised) && (m.provider !== "vibe" || vibeAdvertised));
         if (currentModel()?.reasoningEffort) state.effort = currentModel().reasoningEffort;
         refreshModelControls();
         renderProviderSignInCard();
@@ -28284,6 +28305,7 @@ ${fullText}`
         confirmComposerSession(msg.sessionId);
         state.activeSessionId = msg.sessionId;
         state.turnForkSessionId = msg.turnForkSupported === true ? msg.sessionId : null;
+        state.wholeForkSessionId = msg.wholeForkSupported === true ? msg.sessionId : null;
         document.body.classList.toggle("turn-fork-supported", turnForkAvailable());
         // May complete a resume (id match) or bind a new-session resolved id.
         noteRailTransitionSessionName(msg);
@@ -29392,6 +29414,7 @@ ${fullText}`
         finishTurn();
         revealTurnFooter();
         state.turnForkSessionId = null;
+    state.wholeForkSessionId = null;
         document.body.classList.remove("turn-fork-supported");
         if (state.modelCatalogPending) setModelCatalogPending(false);
         stopProcessingCue();
@@ -31025,7 +31048,7 @@ ${fullText}`
       e.preventDefault();
       e.stopPropagation();
       const act = onbAction.dataset.act;
-      const connecting = !IS_REMOTE && act === "connectProvider"
+      const connecting = !IS_REMOTE && act === "connectProvider" && onbAction.dataset.provider !== "vibe"
         && !(state.providers || []).some(p => p.id === onbAction.dataset.provider && p.connected);
       if (connecting) {
         state.onboardingChecking = onbAction.dataset.provider;
@@ -31073,7 +31096,7 @@ ${fullText}`
       else if (act === "runLogin") vscode.postMessage({ type: "runGrokLogin" });
       else if (act === "recheck") vscode.postMessage({ type: "recheckConnection", provider: onbAction.dataset.provider });
       else if (act === "connectProvider") vscode.postMessage({ type: "runGrokLogin", provider: onbAction.dataset.provider });
-      else if (act === "recheckProvider") vscode.postMessage({ type: "recheckConnection", provider: onbAction.dataset.provider });
+      else if (act === "recheckProvider") vscode.postMessage({ type: onbAction.dataset.provider === "vibe" && IS_REMOTE ? "runGrokLogin" : "recheckConnection", provider: onbAction.dataset.provider });
       else if (act === "retryProvider") vscode.postMessage({ type: "retryProviderSession", provider: onbAction.dataset.provider });
       // Same message the desk sends. The host, not the client, decides that a
       // remote request means the headless flow — so there is one capability

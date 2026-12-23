@@ -53,7 +53,7 @@ import { AgentPeerMessaging } from "./agent-peer-messaging";
 import { AgentSessionDirectory, type AgentSessionCandidate } from "./agent-session-directory";
 import { isAgentMessageId, supportsAgentMessagingMcp } from "./agent-tools";
 import type { AcpProvider, BackendSessionListEntry } from "./acp-backend";
-import { usesAdapterHistory, isInternalProvider, INTERNAL_PROVIDERS, supportsSessionDeletion, supportsHistoryDeletion, supportsModeSwitching, supportsAutoAccept, supportsClientMcpServers, usesPerCallContextOccupancy, supportsFork, usesTextFork } from "./acp-backend";
+import { usesAdapterHistory, isInternalProvider, INTERNAL_PROVIDERS, supportsSessionDeletion, supportsHistoryDeletion, supportsModeSwitching, supportsAutoAccept, supportsClientMcpServers, usesPerCallContextOccupancy, supportsFork, usesTextFork, supportsStopAndSend } from "./acp-backend";
 import { CODEX_ACP_ADAPTER_VERSION, CodexBackend, isCodexCredentialError } from "./codex-backend";
 import { locateCodexCli, resolveCodexHome } from "./codex-cli-locator";
 import { foldersWithRecentSends } from "./project-init";
@@ -173,6 +173,7 @@ import { OPENAI_STT_MODEL } from "./openai-voice";
 import { MuseVoiceTimeoutError } from "./muse-voice";
 import { summarizeForSpeech } from "./speech-summary";
 import type { PromptResultMeta, PromptUsage, SessionInfoContext } from "./acp-dispatch";
+import { VibeBackend, locateVibeCli } from "./vibe-backend";
 import { DeepSeekBackend, DEEPSEEK_COLD_REOPEN, DEEPSEEK_IMAGE_REFUSAL, type DeepSeekHarness } from "./deepseek-backend";
 import { readDeepSeekHistory } from "./deepseek-history";
 import { DEEPSEEK_API_KEY_SECRET, deepseekKey, validDeepSeekKey, isDeepSeekCredentialError, deepseekPromptErrorText } from "./deepseek-auth";
@@ -1077,6 +1078,10 @@ export class GrokSidebar {
   private agyInstallAbort?: AbortController;
   private deepseekInstallAbort?: AbortController;
   private deepseekKeySource?: "environment" | "saved";
+  private vibeSessionCache = new Map<string, SessionListEntry[]>();
+  private vibeModelProbe?: Promise<boolean>;
+  private vibeLocated = false;
+  private vibeAwareClients = new Set<string>();
   private deepseekSessionCache = new Map<string, SessionListEntry[]>();
   private deepseekModelProbe?: Promise<void>;
   private providerConnectionState: ProviderConnections = {};
@@ -2281,6 +2286,7 @@ export class GrokSidebar {
       return this.museCliPath;
     }
     if (provider === "agy") return this.installedAgyCli();
+    if (provider === "vibe") return locateVibeCli(this.host.getConfiguration("grok").get<string>("vibeCliPath", ""));
     if (provider === "deepseek") return locateDeepSeek({
       configuredPath: this.host.getConfiguration("grok").get<string>("deepseekPath", ""), storageRoot: this.context.globalStorageUri.fsPath,
     });
@@ -2319,6 +2325,7 @@ export class GrokSidebar {
       muse: !!this.locateProvider("muse"),
       agy: !!this.locateProvider("agy"),
       deepseek: !!this.locateProvider("deepseek"),
+      vibe: !!this.locateProvider("vibe"),
     };
   }
 
@@ -2337,7 +2344,7 @@ export class GrokSidebar {
     provider?: AcpProvider;
   } {
     return {
-      state: this.usableProviders().length ? missingProviderState(provider) : "connect-agent",
+      state: provider === "vibe" || this.usableProviders().length ? missingProviderState(provider) : "connect-agent",
       provider,
     };
   }
@@ -2349,6 +2356,7 @@ export class GrokSidebar {
     if (provider === "codex") return { cache: this.codexSessionCache };
     if (provider === "muse") return { cache: this.museSessionCache ??= new Map() };
     if (provider === "agy") return { cache: this.agySessionCache ??= new Map() };
+    if (provider === "vibe") return { cache: this.vibeSessionCache ??= new Map() };
     if (provider === "deepseek") return { cache: this.deepseekSessionCache ??= new Map() };
     if (provider === "claude") return { cache: this.claudeSessionCache };
     return undefined;
@@ -2385,7 +2393,7 @@ export class GrokSidebar {
     }));
   }
 
-  private createProviderBackend(provider: AcpProvider, harness?: DeepSeekHarness): CodexBackend | ClaudeBackend | MuseBackend | AgyBackend | DeepSeekBackend | undefined {
+  private createProviderBackend(provider: AcpProvider, harness?: DeepSeekHarness): CodexBackend | ClaudeBackend | MuseBackend | AgyBackend | DeepSeekBackend | VibeBackend | undefined {
     if (provider === "codex") return new CodexBackend();
     if (provider === "claude") return new ClaudeBackend();
     if (provider === "muse") return new MuseBackend({
@@ -2393,6 +2401,7 @@ export class GrokSidebar {
       trustWorkspaces: this.museSettings().trustWorkspaces,
     }, museSandboxUnavailable(isCloudEnvironment()));
     if (provider === "agy") return new AgyBackend();
+    if (provider === "vibe") return new VibeBackend();
     if (provider === "deepseek") return new DeepSeekBackend({ storageRoot: this.context.globalStorageUri.fsPath, harness });
     return undefined;
   }
@@ -2429,8 +2438,8 @@ export class GrokSidebar {
    * something available the session's own provider is the specific gap to
    * close, so show that.
    */
-  private onboardingForSession(session: Session): "connect-agent" | "auth-required" | "codex-login" | "claude-login" | "muse-login" | "agy-login" | "deepseek-login" {
-    if (session.hasHistory) return providerLoginState(session.provider);
+  private onboardingForSession(session: Session): "connect-agent" | "auth-required" | "codex-login" | "claude-login" | "muse-login" | "agy-login" | "deepseek-login" | "vibe-login" {
+    if (session.provider === "vibe" || session.hasHistory) return providerLoginState(session.provider);
     return this.usableProviders().length ? providerLoginState(session.provider) : "connect-agent";
   }
 
@@ -2529,6 +2538,31 @@ export class GrokSidebar {
     rearm(this.focused);
     for (const session of this.pool) rearm(session);
     for (const session of this.remoteClients.detachedActiveValues()) rearm(session);
+  }
+
+  private warmVibeModels(background = false): Promise<boolean> {
+    if (this.vibeModelProbe) return this.vibeModelProbe;
+    const cliPath = this.locateProvider("vibe");
+    const cwd = this.workspaceRoot() || this.projectHomeDir();
+    if (!cliPath || !cwd || !this.hasProviderConsent("vibe")) return Promise.resolve(false);
+    const signal = this.providerRunSignal("vibe");
+    const probe = (async () => {
+      const client = new AcpClient({ signal, cliPath, cwd, backend: new VibeBackend(), log: () => {} });
+      try {
+        await client.start();
+        const { sessionId } = await client.newSession();
+        await client.deleteSession(sessionId);
+        if (signal.aborted || this.locateProvider("vibe") !== cliPath) return false;
+        await this.cacheProviderModels("vibe", client.availableModels, client.currentModelId, background);
+        this.setProviderNeedsLogin("vibe", false);
+        return true;
+      } catch (error) {
+        if (!signal.aborted && client.isCredentialError(error)) this.setProviderNeedsLogin("vibe", true);
+        return false;
+      } finally { await client.dispose(); }
+    })().finally(() => { if (this.vibeModelProbe === probe) this.vibeModelProbe = undefined; });
+    this.vibeModelProbe = probe;
+    return probe;
   }
 
   private async invalidateDeepSeekModels(): Promise<void> {
@@ -2670,6 +2704,7 @@ export class GrokSidebar {
   private async reprobeProviderCredentials(provider: AcpProvider, requireProof = false, background = false): Promise<boolean> {
     if (!this.hasProviderConsent(provider)) return false;
     const signal = this.providerRunSignal(provider);
+    if (provider === "vibe") return this.warmVibeModels(background);
     if (provider === "deepseek") {
       await this.warmConnectedDeepSeekModels();
       return !!(await this.deepseekCredential()).key;
@@ -3629,6 +3664,7 @@ export class GrokSidebar {
     const connected: ProviderConnections = { ...this.providerConnections() };
     for (const provider of this.providerConnectChecks ?? []) connected[provider] = false;
     const located = this.locatedProviders();
+    this.vibeLocated = located.vibe === true;
     const versions = this.providerCliVersions ?? {};
     const needsLogin = this.providerNeedsLogin ?? {};
     const grokConnected = connected.grok === true && located.grok === true;
@@ -3649,6 +3685,8 @@ export class GrokSidebar {
       type: "providerState",
       providerContinuation: true,
       providers: [
+        { id: "vibe", connected: connected.vibe === true && located.vibe === true, keepsCliSignIn: true, clientMcp: true,
+          ...(needsLogin.vibe ? { needsLogin: true } : {}), ...(located.vibe ? {} : { unavailableReason: "vibe-acp not found" }) },
         { id: "deepseek", connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true, clientMcp: true,
           keySource: this.deepseekKeySource, ...(needsLogin.deepseek ? { needsLogin: true } : {}), ...(located.deepseek ? { cliVersion: DEEPSEEK_VERSION } : {}) },
         { id: "muse", connected: museConnected, ...button, clientMcp: true,
@@ -3793,7 +3831,7 @@ export class GrokSidebar {
           // The others' credential probe reads their list on the way.
           if (provider === "muse" || provider === "agy") await this.rereadProviderModels(provider);
         }
-        if (provider !== "grok" && provider !== "agy" && provider !== "deepseek") await this.reprobeProviderVersion(provider);
+        if (provider !== "grok" && provider !== "agy" && provider !== "deepseek" && provider !== "vibe") await this.reprobeProviderVersion(provider);
       }));
       await agyVersion;
     } finally {
@@ -3814,11 +3852,12 @@ export class GrokSidebar {
     const saved = this.state.get<ProjectProviderDefaults>(PROJECT_PROVIDER_DEFAULTS_KEY, {})[
       projectProviderKey(cwd)
     ];
-    if (saved && usable.includes(saved.provider)) return saved.provider;
+    if (saved && (usable.includes(saved.provider) || saved.provider === "vibe" && this.hasProviderConsent("vibe"))) return saved.provider;
     return usable[0] ?? "grok";
   }
 
   private providerDefaultForProject(cwd: string, provider: AcpProvider): string | undefined {
+    if (provider === "vibe") return undefined;
     const saved = this.state.get<ProjectProviderDefaults>(PROJECT_PROVIDER_DEFAULTS_KEY, {})[
       projectProviderKey(cwd)
     ];
@@ -3832,12 +3871,13 @@ export class GrokSidebar {
     const current = this.state.get<ProjectProviderDefaults>(PROJECT_PROVIDER_DEFAULTS_KEY, {});
     await this.state.update(PROJECT_PROVIDER_DEFAULTS_KEY, {
       ...current,
-      [projectProviderKey(cwd)]: { provider, ...(modelId ? { modelId } : {}) },
+      [projectProviderKey(cwd)]: { provider, ...(modelId && provider !== "vibe" ? { modelId } : {}) },
     } satisfies ProjectProviderDefaults);
   }
 
   /** The level this model was last used at, else the provider's last level. */
   private defaultEffortForProvider(provider: AcpProvider, modelId?: string): string {
+    if (provider === "vibe") return "";
     return this.rememberedEffortForModel(provider, modelId) ?? rememberedEffort(
       this.state.get<EffortPrefs>(EFFORT_PREFS_KEY),
       provider,
@@ -3846,6 +3886,7 @@ export class GrokSidebar {
   }
 
   private rememberedEffortForModel(provider: AcpProvider, modelId: string | undefined): string | undefined {
+    if (provider === "vibe") return undefined;
     return rememberedModelEffort(this.state.get<ModelEffortPrefs>(MODEL_EFFORT_PREFS_KEY), provider, modelId);
   }
 
@@ -3862,6 +3903,7 @@ export class GrokSidebar {
   }
 
   private async rememberModelEffort(provider: AcpProvider, modelId: string, level: string): Promise<void> {
+    if (provider === "vibe") return;
     await this.state.update(
       MODEL_EFFORT_PREFS_KEY,
       withModelEffort(this.state.get<ModelEffortPrefs>(MODEL_EFFORT_PREFS_KEY), provider, modelId, level),
@@ -3869,6 +3911,7 @@ export class GrokSidebar {
   }
 
   private async rememberProviderEffort(provider: AcpProvider, level: string, modelId?: string): Promise<void> {
+    if (provider === "vibe") return;
     if (modelId) await this.rememberModelEffort(provider, modelId, level);
     if (provider === "grok") {
       await this.rememberGrokConfig("defaultEffort", level);
@@ -4004,7 +4047,7 @@ export class GrokSidebar {
       // Usable, not connected: a provider that cannot answer contributes no
       // rows to the picker, so its heading and its stale cached models go with
       // it (owner, 2026-08-17: "Not connected => Not visible").
-      [...new Set([session.provider, ...this.usableProviders()])],
+      [...new Set([session.provider, ...this.usableProviders(), ...(this.vibeLocated && !this.hasProviderConsent("vibe") ? ["vibe" as const] : [])])],
       this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {}),
       { provider: session.provider, models: ownModels, currentModelId },
     ), windows, session.provider);
@@ -4097,6 +4140,13 @@ export class GrokSidebar {
       if (e.affectsConfiguration("grok.codexCliPath")) {
         this.codexCliPath = undefined;
         this.postProviderState();
+      }
+      if (e.affectsConfiguration("grok.vibeCliPath")) {
+        this.vibeSessionCache?.clear();
+        this.adapterHistoryStamps?.delete("vibe");
+        void this.disposeAdapterHistoryClient("vibe");
+        this.postProviderState();
+        for (const session of this.sessionsForModelRefresh()) this.postSessionModels(session);
       }
       if (e.affectsConfiguration("grok.deepseekPath")) {
         this.deepseekInstallAbort?.abort();
@@ -5254,7 +5304,9 @@ export class GrokSidebar {
       session.client.currentModelId,
       true,
     );
-    const items = models.map((m) => ({
+    const choices = this.sessionHasConversation(session)
+      ? models.filter(m => m.provider === session.provider || m.provider !== "vibe" && session.provider !== "vibe") : models;
+    const items = choices.map((m) => ({
       label: `${providerDisplayName(m.provider)} · ${m.name ?? m.modelId}`,
       description: m.provider === session.provider && m.modelId === session.client?.currentModelId ? "$(check) current" : "",
       detail: m.description,
@@ -5295,6 +5347,10 @@ export class GrokSidebar {
     const id = session.activeSessionId;
     const pendingFork = this.pendingPromptHandoff(session);
     if (provider !== session.provider && (this.sessionHasConversation(session) || pendingFork || session.client?.continuation)) {
+      if (provider === "vibe" || session.provider === "vibe") {
+        this.reportRequester(requester, "info", "Start a new chat to change agents.");
+        return;
+      }
       await this.continueWithProvider(session, provider, modelId, requester);
       return;
     }
@@ -5305,6 +5361,7 @@ export class GrokSidebar {
     // restart or discard a deferred choice while its prompt is still running.
     if (turnIsInFlight(session) && (session.provider === "grok" || session.nextEffort)) return;
     if (provider !== session.provider) {
+      if (provider === "vibe" && this.locateProvider(provider) && !this.hasProviderConsent(provider)) await this.setProviderConnected(provider, true);
       if (!this.connectedProviders().includes(provider)) {
         this.reportRequester(requester, "warning", `${providerDisplayName(provider)} is not connected.`);
         return;
@@ -5321,7 +5378,8 @@ export class GrokSidebar {
       await this.detachClient(session)?.dispose();
       session.provider = provider;
       await this.rememberProjectProvider(this.sessionCwd(session), provider, modelId || undefined);
-      await this.startSession(undefined, session);
+      if (provider === "vibe") await this.startSession(undefined, session, "replace", undefined, { modelId: modelId || undefined, pinProvider: true });
+      else await this.startSession(undefined, session);
       if (oldProvider === "grok") this.discardRestartedEmptySession(discardId, session);
       return;
     }
@@ -5666,6 +5724,7 @@ export class GrokSidebar {
       await this.startSession(session.activeSessionId, session);
       return;
     }
+    if (provider === "vibe") return;
     if (!session.hasHistory || !session.client) {
       // As with a model switch on an empty session: restart without the summarize-vs-restart
       // prompt and discard the abandoned empty session — but only when it truly had no
@@ -5790,10 +5849,12 @@ See design doc for the full state machine diagram.`;
   }
 
   private defaultModeForProvider(provider: string): string {
+    if (provider === "vibe") return "acceptEdits";
     return resolvedDefaultMode(provider, this.rememberedModeForProvider(provider), this.defaultModeCohort);
   }
 
   private newSessionMode(provider: string): string {
+    if (provider === "vibe") return "acceptEdits";
     if (provider === "muse") return this.museApprovalSettings().mode;
     if (provider === "agy") return this.agyStartMode(this.agyOfferedModes(this.agyMethod()));
     const mode = this.defaultModeForProvider(provider);
@@ -6829,7 +6890,7 @@ Only continue if you trust this code.`,
     // would remove a choice that works and offer one that resolves to a single
     // allow. Plan gating re-reads `toolCall.kind` and still applies.
     const manualApproval = session.provider === "codex" && client.currentModeId === "askApproval";
-    const execute = session.provider !== "muse"
+    const execute = usesClientAutoAccept(session.provider)
       && String(req.toolCall?.kind ?? "").toLowerCase() === "execute";
     const command = (req.toolCall?.rawInput as { command?: unknown } | undefined)?.command;
     const programs = execute && !manualApproval && typeof command === "string"
@@ -6837,7 +6898,7 @@ Only continue if you trust this code.`,
     const allowOnce = req.options.find((o) => o.kind === "allow_once");
     // Every segment must be covered: an npm grant cannot smuggle in `&& rm`.
     // is_background deliberately does not matter; it runs the same program.
-    if (session.provider !== "muse" && !planActive && allowOnce && programs?.every((program) => session.allowedCommandPrograms.has(program))) {
+    if (execute && !planActive && allowOnce && programs?.every((program) => session.allowedCommandPrograms.has(program))) {
       if (client.respondPermission(req.id, allowOnce.optionId)) {
         // The COMMAND, not `toolCall.title` -- grok's title for an execute card
         // is often just "Shell", and what ran is the one thing this line exists
@@ -7203,7 +7264,7 @@ Only continue if you trust this code.`,
   private canResumeQueuedSends(session: Session): boolean {
     const id = session.activeSessionId;
     if (session.stopAndSend || !session.queuedSendPaused || !session.queuedSends.length || !id || session.deleted || session.priming
-        || !(session.provider === "deepseek" || session.queuedSends.some(item => item.submissionId))
+        || !(supportsStopAndSend(session.provider) || session.queuedSends.some(item => item.submissionId))
         || session.queuedSends.some(item => item.submissionId && session.queueDestinations.get(item)?.sessionId !== id)
         || this.continuationMeta(id)?.continuedIn) return false;
     const cwd = this.sessionCwd(session);
@@ -7333,7 +7394,7 @@ Only continue if you trust this code.`,
     const entries = resolveQueuedSteer(session.queuedSends, revision, [contributionId]);
     const client = session.client;
     const turn = session.turnToken;
-    if (session.provider !== "deepseek" || !entries || !client || !turn || turn.stopRequested ||
+    if (!supportsStopAndSend(session.provider) || !entries || !client || !turn || turn.stopRequested ||
         session.stopAndSend || session.queuedSendPaused || session.queuedSendCommit ||
         !sessionReadyForPrompt(session) || !this.pool.has(session)) {
       warn("Can't stop and send right now. Check your queued messages.");
@@ -7352,7 +7413,7 @@ Only continue if you trust this code.`,
     this.pauseQueuedSends(session);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let confirmed = false;
-    let reason = "Couldn't stop DeepSeek. Your message is still queued.";
+    let reason = `Couldn't stop ${providerDisplayName(session.provider)}. Your message is still queued.`;
     try {
       if (!current() || (target && !this.sameQueueDestination(session, target)) ||
           !cwdIsAuthorized(this.sessionCwd(session), this.authorizedSessionCwds(), pathsEqual) ||
@@ -7369,7 +7430,7 @@ Only continue if you trust this code.`,
         new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), CANCEL_SETTLE_GRACE_MS); }),
       ]);
       if (!stopped) return;
-      reason = "DeepSeek stopped. Your message is still queued.";
+      reason = `${providerDisplayName(session.provider)} stopped. Your message is still queued.`;
       if (operation.aborted || !current() || turnIsInFlight(session)) return;
       reason = "Couldn't confirm the new message. Check the conversation before sending again.";
       operation.phase = "sending";
@@ -8117,7 +8178,8 @@ Only continue if you trust this code.`,
       return;
     }
     const turnFork = textFork || session.client?.supportsTurnFork?.() === true;
-    if (!supportsFork(provider) || (!turnFork && (point || provider !== "grok"))) {
+    const wholeFork = !point && session.client?.supportsWholeSessionFork?.() === true;
+    if (!supportsFork(provider) || (!turnFork && !wholeFork && (point || provider !== "grok"))) {
       this.reportRequester(
         requester,
         "info",
@@ -8132,7 +8194,7 @@ Only continue if you trust this code.`,
     if (provider === "deepseek" && !this.deepseekHasTranscript(session)) {
       return void this.reportRequester(requester, "info", "Earlier messages are unavailable in this view. Send a message before continuing in a new chat.");
     }
-    if (turnFork && (sessionHasWorkInFlight(session) || session.replaying
+    if ((turnFork || wholeFork) && (sessionHasWorkInFlight(session) || session.replaying
       || session.suppressContent || session.pendingPermissions.size > 0)) {
       return void this.reportRequester(requester, "warning", "Wait for the current turn to finish before continuing in a new chat.");
     }
@@ -8154,7 +8216,7 @@ Only continue if you trust this code.`,
     // forkDisplayName keeps a single "(Fork)" prefix when forking a fork.
     const parentName = this.sessionDisplayName(session);
     const forkName = forkDisplayName(parentName);
-    if (turnFork) session.forkInFlight = true;
+    if (turnFork || wholeFork) session.forkInFlight = true;
     let codexForkId: string | undefined;
     let releasedSource = false;
     try {
@@ -8227,7 +8289,7 @@ Only continue if you trust this code.`,
               contextWindow: parent.contextWindow,
               contextPendingCompact: point ? undefined : parent.contextPendingCompact,
             } : {}),
-            ...(turnFork ? { provider, providerCwd: cwd } : {}),
+            ...(turnFork || wholeFork ? { provider, providerCwd: cwd } : {}),
             ...(agy ? { agyProgram, agyForkHandoff: agyHandoff } : turnFork ? { forkReplyIds: keptReplyIds } : {}),
             ...(provider === "codex" ? { codexAskApproval: parent.codexAskApproval } : {}),
             ...(provider === "muse" && session.musePosture ? { musePosture: session.musePosture } : {}),
@@ -8240,10 +8302,10 @@ Only continue if you trust this code.`,
 
       // The fork is on disk but has no live process; openSession loads it into a
       // fresh pool member and focuses it, exactly like clicking a history row.
-      if (turnFork && (session.client !== client || session.activeSessionId !== parentId)) return;
+      if ((turnFork || wholeFork) && (session.client !== client || session.activeSessionId !== parentId)) return;
       if (requester) {
         const currentClientId = this.resolveRemoteRequester(requester);
-        if (!currentClientId || (turnFork && this.remoteClients.active(currentClientId) !== session)) return;
+        if (!currentClientId || ((turnFork || wholeFork) && this.remoteClients.active(currentClientId) !== session)) return;
         releasedSource = codexForkId !== undefined;
         await this.releaseForkSource(session, client, parentId);
         await this.openRemoteSession(currentClientId, r.newSessionId, cwd);
@@ -8253,7 +8315,7 @@ Only continue if you trust this code.`,
         await this.releaseForkSource(session, client, parentId);
         if (this.editorChatFor(session) === tab) await this.openEditorConversation(r.newSessionId, cwd, tab);
       } else {
-        if (turnFork && this.focused !== session) return;
+        if ((turnFork || wholeFork) && this.focused !== session) return;
         releasedSource = codexForkId !== undefined;
         await this.releaseForkSource(session, client, parentId);
         await this.openSession(r.newSessionId, cwd);
@@ -8274,7 +8336,7 @@ Only continue if you trust this code.`,
         this.reportRequester(requester, "error", `Fork failed: ${e?.message ?? e}`);
       }
     } finally {
-      if (turnFork) {
+      if (turnFork || wholeFork) {
         session.forkInFlight = false;
         if (codexForkId) {
           try {
@@ -12746,6 +12808,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (opts.report) opts.report(text);
       else void this.host.showErrorMessage(text);
     };
+    if (provider === "vibe") {
+      await this.disconnectProvider(provider, opts.report, opts.fromRemote || isCloudEnvironment());
+      return;
+    }
     if (provider === "deepseek") {
       if (opts.fromRemote && !isCloudEnvironment()) return;
       try {
@@ -12928,7 +12994,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * binary.
    */
   async signOutAgentCli(): Promise<void> {
-    const offered: AcpProvider[] = ["grok", ...this.connectedProviders().filter((id) => id !== "grok")];
+    const offered: AcpProvider[] = ["grok", ...this.connectedProviders().filter((id) => id !== "grok" && id !== "vibe")];
     let provider: AcpProvider = "grok";
     if (offered.length > 1) {
       const pick = await this.host.showQuickPick(
@@ -13452,6 +13518,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private probeProviderVersion(provider: AcpProvider): Promise<string> {
     if (!this.hasProviderConsent(provider)) return Promise.resolve("");
+    if (provider === "vibe") return Promise.resolve(this.providerCliVersions?.vibe ?? "");
     if (provider === "deepseek") return Promise.resolve(DEEPSEEK_VERSION);
     if (provider === "agy") return Promise.resolve(this.agyCliVersion?.version ?? "");
     if (provider === "codex") return this.probeCodexVersion();
@@ -14557,7 +14624,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // into it. Treating that as empty handed a Grok rail click to Codex, then
     // blamed Codex for the spawn that followed.
     const missingConnectedAgy = target.provider === "agy" && this.hasProviderConsent("agy") && !this.installedAgyCli();
-    if (!resumeId && !opts.pinProvider && !opts.deepseekHarness && !this.sessionHasConversation(target) && !missingConnectedAgy && !this.usableProviders().includes(target.provider)) {
+    if (!resumeId && target.provider !== "vibe" && !opts.pinProvider && !opts.deepseekHarness && !this.sessionHasConversation(target) && !missingConnectedAgy && !this.usableProviders().includes(target.provider)) {
       const fallback = this.defaultProviderForProject(this.sessionCwd(target));
       if (fallback !== target.provider && this.usableProviders().includes(fallback)) {
         this.host.appendLine(
@@ -15104,7 +15171,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       });
       postSessionGoal();
       if (compactAt !== undefined && client.autoCompactThreshold?.() !== undefined) this.emit(session, { type: "contextUsage" });
-      if (session.provider === "deepseek") this.emit(session, sessionModeMessage(session, this.displayMode(session)));
+      if (session.provider === "deepseek" || session.provider === "vibe") this.emit(session, sessionModeMessage(session, this.displayMode(session)));
       if (session.provider === "grok") {
         const metaEnabled = parseFeedbackEnabledMeta(res);
         if (metaEnabled !== undefined) session.feedbackMetaEnabled = metaEnabled;
@@ -15149,7 +15216,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, { type: "modelChanged", modelId: id, effort: client.currentReasoningEffort ?? "",
         ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}) });
       if (compactAt !== undefined && client.autoCompactThreshold?.() !== undefined) this.emit(session, { type: "contextUsage" });
-      if (session.provider === "deepseek") this.emit(session, sessionModeMessage(session, this.displayMode(session)));
+      if (session.provider === "deepseek" || session.provider === "vibe") this.emit(session, sessionModeMessage(session, this.displayMode(session)));
       // Antigravity's meter shows the quota of the model in use; another model may draw on the other one.
       if (session.provider === "agy") this.publishSubscriptionUsage(session);
     });
@@ -15522,7 +15589,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (id) {
           const current = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
           void this.state.update(SESSION_META_KEY, { ...current, [id]: { ...current[id],
-            ...(typeof count === "number" ? { contextUsed: count } : {}),
+            ...(typeof count === "number" ? { contextUsed: count, ...(session.provider === "vibe" ? { contextPendingCompact: undefined } : {}) } : {}),
             ...(typeof window === "number" ? { contextWindow: window } : {}) } });
         }
         this.emit(session, { type: "contextUsage", ...(typeof count === "number" ? { used: count } : {}), window });
@@ -15972,6 +16039,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       if (gen !== session.gen) { client.dispose(); session.client = undefined; return undefined; }
       if (agyMethod === "google" && agyHistory) this.agyGoogleAuthenticated[agyHistory] = true;
+      if (session.provider === "vibe") this.setProviderNeedsLogin("vibe", false);
       if (agyMethod) {
         this.setProviderNeedsLogin("agy", false);
         void this.refreshAgySaved();
@@ -16119,7 +16187,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (client.isCredentialError(err) || isCredentialError(err)) {
           this.setProviderNeedsLogin(session.provider, true);
         }
-        this.emit(session, { type: "onboarding", state: this.onboardingForSession(session) });
+        this.emit(session, { type: "onboarding", state: this.onboardingForSession(session), provider: session.provider });
       } else if (stdioRegression) {
         // The signature of the Windows stdio regression (issue #22): a startup request
         // hangs because the agent won't read stdin until EOF. It spanned 0.2.61–0.2.70
@@ -16332,6 +16400,23 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const remoteBound = origin === "remote" && clientId
       ? this.remoteClients.active(clientId)
       : undefined;
+    if (origin === "remote" && clientId && !this.vibeAwareClients?.has(clientId)) {
+      // Older pages can display a Vibe model or history row under Grok's name.
+      // A clear-history confirmation on those pages also omits Vibe entirely.
+      const rowId = msg.type === "deleteSession" || msg.type === "renameSession" || msg.type === "toggleSessionPin" ? msg.id : undefined;
+      const vibeRow = !!rowId && (this.liveSessionById(rowId)?.provider === "vibe"
+        || this.continuationMeta(rowId)?.provider === "vibe"
+        || [...(this.vibeSessionCache?.values() ?? [])].some(entries => entries.some(entry => entry.id === rowId)));
+      const vibeModel = (msg.type === "setModel" || msg.type === "toggleModelPin")
+        && this.providerForRequestedModel(msg.modelId, "grok") === "vibe";
+      if ((remoteBound?.provider === "vibe" && remoteRequiresBoundSession(msg.type))
+          || ("provider" in msg && msg.provider === "vibe") || vibeRow || vibeModel
+          || (msg.type === "clearAllSessions" && this.hasProviderConsent("vibe"))) {
+        this.sendRemoteClient(clientId, { type: "error", text: "Refresh this page to use Mistral Vibe.",
+          ...(msg.type === "send" || msg.type === "queueSubmit" ? { submissionId: msg.submissionId, deliveryRefused: true } : {}) });
+        return;
+      }
+    }
     if (msg.type === "toggleModelPin") {
       await this.updateModelPin(msg, origin === "remote" ? remoteBound : tab?.session ?? this.focused);
       return;
@@ -16504,6 +16589,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             msg.fontScale >= 80 &&
             msg.fontScale <= 160
           ) {
+            if (msg.vibeAware === true) (this.vibeAwareClients ??= new Set()).add(clientId);
+            else this.vibeAwareClients?.delete(clientId);
             this.remoteClients.setMetadata(clientId, {
               fontScale: msg.fontScale,
               readRepliesAloud: msg.readRepliesAloud,
@@ -17037,7 +17124,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const queueId = msg.type === "clearQueuedContribution" ? msg.queueRevision : msg.queueId;
         let selected: QueuedSendEntry[] | undefined = s.queuedSends;
         if (msg.type === "clearQueuedContribution") {
-          if (s.provider !== "deepseek" || (origin === "remote" && (!clientId || !this.uplink?.hasQueueSubmit(clientId)))) break;
+          if (!supportsStopAndSend(s.provider) || (origin === "remote" && (!clientId || !this.uplink?.hasQueueSubmit(clientId)))) break;
           selected = resolveQueuedSteer(s.queuedSends, msg.queueRevision, [msg.contributionId]);
         }
         // A targeted Edit needs a conversation to receive the draft.
@@ -17330,6 +17417,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             await previous;
             await this.waitForSessionStart(session);
           }
+          if (msg.provider !== undefined && !isInternalProvider(msg.provider)) return;
           const provider = isInternalProvider(msg.provider)
             ? msg.provider
             : this.providerForRequestedModel(msg.modelId, session.provider);
@@ -17342,8 +17430,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           const { activeSessionId: before, client } = session;
           if (typeof effort === "string") await this.rememberProviderEffort(provider, effort, msg.modelId || undefined);
           await this.switchModel(msg.modelId, session, requester, provider);
-          if (!continuing && typeof effort === "string" && session.activeSessionId === before
-            && session.client === client && session.provider === provider && client?.currentModelId === msg.modelId) {
+          if (!continuing && typeof effort === "string" && session.provider === provider && session.client?.currentModelId === msg.modelId
+            && (provider === "vibe" || session.activeSessionId === before && session.client === client)) {
             await this.applyEffort(effort, session, origin, clientId, requester);
           }
         })(), tab ? session : undefined);
@@ -17767,7 +17855,29 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "runGrokLogin": {
+        if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : "grok";
+        if (provider === "vibe") {
+          if (!this.locateProvider(provider)) {
+            this.postProviderSetup({ type: "onboarding", state: "missing-vibe", provider }, requester);
+            break;
+          }
+          await this.setProviderConnected(provider, true);
+          const own = session.provider === provider;
+          const hasConversation = this.sessionHasConversation(session);
+          const retry = own && this.providerNeedsLogin?.vibe && !sessionHasWorkInFlight(session);
+          if (retry || !session.client && (!hasConversation || own)) {
+            const resumeId = own && hasConversation ? session.activeSessionId : undefined;
+            session.provider = provider;
+            await this.rememberProjectProvider(this.sessionCwd(session), provider);
+            await this.startSession(resumeId, session, "replace", undefined, { pinProvider: true });
+          } else {
+            const connected = await this.warmVibeModels();
+            if (connected) await this.adoptSessionsForConnectedProvider(provider, session);
+            this.postProviderSetup({ type: "onboarding", state: connected ? "provider-connected" : "vibe-login", provider }, requester);
+          }
+          break;
+        }
         if (provider === "deepseek") {
           await this.deepseekCredential(); this.postProviderState();
           this.postProviderSetup({ type: "onboarding", state: this.locateProvider(provider) ? "deepseek-login" : "missing-deepseek", provider, platform: process.platform }, requester);
@@ -18020,6 +18130,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "submitDeviceLoginCode": {
+        if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : "grok";
         const running = this.deviceLogins.get(provider);
         if (!running) break;
@@ -18038,6 +18149,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "cancelDeviceLogin": {
+        if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : "grok";
         this.providerLoginAttempts?.get(provider)?.abort();
         this.providerLoginAttempts?.delete(provider);
@@ -18058,7 +18170,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "recheckConnection": {
+        if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : session.provider;
+        if (provider === "vibe" && this.locateProvider(provider)) {
+          await this.setProviderConnected(provider, true);
+          this.setProviderNeedsLogin(provider, false);
+          if (session.provider === provider && !session.client) await this.startSession(this.sessionHasConversation(session) ? session.activeSessionId : undefined, session, "replace", undefined, { pinProvider: true });
+          else if (await this.warmVibeModels()) await this.adoptSessionsForConnectedProvider(provider, session);
+          break;
+        }
         const cliPath = this.locateProvider(provider);
         if (provider === "muse") this.postMuseVoiceAvailability();
         if (!cliPath) {
@@ -18121,6 +18241,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "logout":
+        if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         // `fromRemote` is not a permission — the gate above already decided
         // that, and it only lets this through on a cloud environment. It says
         // there is NOBODY AT THE MACHINE to answer a modal.
@@ -18998,7 +19119,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private reservedMcpIdentityFor(session: Session): ReservedMcpIdentity {
     const cwd = this.sessionCwd(session);
     const parts: ReservedMcpIdentity[] = [];
-    if (session.provider === "muse" || session.provider === "agy" || session.provider === "deepseek") return { names: [], urls: [] };
+    if (session.provider !== "grok" && session.provider !== "codex" && session.provider !== "claude") return { names: [], urls: [] };
     for (const filePath of mcpConfigPaths({
       cwd,
       provider: session.provider,
@@ -19105,7 +19226,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           { name: "MCP_REMOTE_CONFIG_DIR", value: mcpAuthRoot(process.env, os.homedir()) },
         );
         let nodeOptions = "";
-        if (session.provider === "agy" || session.provider === "muse" || session.provider === "deepseek") {
+        if (session.provider === "agy" || session.provider === "muse" || session.provider === "deepseek" || session.provider === "vibe") {
           // Antigravity keeps session MCP env in conversation data. Give the
           // adapter only a path and let the proxy read the key at spawn.
           const header = server.env.find(({ name }) => name === MCP_REMOTE_AUTH_HEADER_ENV);
@@ -19677,6 +19798,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (adapterProviders.includes("codex")) take(this.codexSessionCache);
     if (adapterProviders.includes("muse")) take(this.museSessionCache);
     if (adapterProviders.includes("deepseek")) take(this.deepseekSessionCache);
+    if (adapterProviders.includes("vibe")) take(this.vibeSessionCache);
     if (adapterProviders.includes("agy")) take(this.agySessionCache);
     if (adapterProviders.includes("claude")) take(this.claudeSessionCache);
     // The adapters list everything, so the horizon (HISTORY_HORIZON_MS) is
@@ -20425,6 +20547,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
       ...(session.draftKey ? { draftKey: session.draftKey } : {}),
       ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
+      ...(session.provider === "vibe" && session.client?.supportsWholeSessionFork?.() ? { wholeForkSupported: true } : {}),
       ...(owner && !pathsEqual(owner, cwd) ? { repoCwd: owner } : {}),
     };
     if (session === this.focused) {
@@ -21594,6 +21717,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       muse: pickSttBackend({ ...state, provider: "muse" }) ?? null,
       agy: pickSttBackend({ ...state, provider: "agy" }) ?? null,
       deepseek: pickSttBackend({ ...state, provider: "deepseek" }) ?? null,
+      vibe: pickSttBackend({ ...state, provider: "vibe" }) ?? null,
     } };
   }
 
@@ -23917,7 +24041,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // and only whoever holds it may end this one.
     this.cancelPendingStarPrompt(session);
     const turn = beginTurn(session);
-    if (session.provider === "deepseek" && session.queuedSends.length) {
+    if (supportsStopAndSend(session.provider) && session.queuedSends.length) {
       // A delayed Stop and send from an earlier turn cannot cancel this turn.
       session.queuedSends = session.queuedSends.slice();
       this.emitQueuedSends(session);
@@ -23941,7 +24065,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (slashCommand === "compact") {
         session.sawCompactFailed = false;
         session.sawCompactNotification = false;
-        if (usesAdapterHistory(session.provider) && session.provider !== "muse") {
+        if (usesAdapterHistory(session.provider) && session.provider !== "muse" && session.provider !== "vibe") {
           session.adapterCompactThisTurn = true;
           this.rememberAdapterContext(session, { compacted: true });
         }
@@ -24106,6 +24230,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     promptBlocks: Parameters<AcpClient["prompt"]>[0],
     pastedText = "",
   ): Promise<boolean> {
+    if (session.provider === "vibe") {
+      if (session.client?.isCredentialError(err)) {
+        this.setProviderNeedsLogin("vibe", true);
+        this.emit(session, { type: "onboarding", state: "vibe-login", provider: "vibe" });
+      }
+      return false;
+    }
     if (session.provider === "deepseek") {
       if (isDeepSeekCredentialError(err)) this.setProviderNeedsLogin("deepseek", true);
       return false;
@@ -26865,6 +26996,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   /** The sole remote-client release path: abandon its session before deleting ownership. */
   private releaseRemoteClient(clientId: string): void {
+    this.vibeAwareClients?.delete(clientId);
     this.forgetPostedVoiceConfigured(`remote:${clientId}`);
     const current = this.remoteClients.active(clientId);
     const preserveLogicalTab = (
@@ -27566,7 +27698,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (!id) return;
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const cur = overrides[id] ?? {};
-    const occupancy = this.adapterTurnOccupancy(session, meta);
+    const occupancy = session.provider === "vibe" ? cur.contextUsed : this.adapterTurnOccupancy(session, meta);
     const compacted = usesPerCallContextOccupancy(session.provider) && session.adapterCompactThisTurn;
     const usageLog = capUsageLog([
       ...(cur.usageLog ?? []),
@@ -29985,6 +30117,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
         ...(session.draftKey ? { draftKey: session.draftKey } : {}),
         ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
+      ...(session.provider === "vibe" && session.client?.supportsWholeSessionFork?.() ? { wholeForkSupported: true } : {}),
       });
       const options = this.remoteWorktreeOptions(clientId, session);
       if (options) snap.push(options);

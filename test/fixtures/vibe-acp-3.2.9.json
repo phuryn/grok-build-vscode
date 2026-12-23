@@ -1,0 +1,678 @@
+{
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "mcpCapabilities": {
+        "http": true,
+        "sse": false
+      },
+      "sessionCapabilities": {
+        "list": {},
+        "delete": {},
+        "fork": {},
+        "resume": {},
+        "close": {}
+      },
+      "auth": {
+        "logout": {}
+      }
+    },
+    "authMethods": [
+      {
+        "id": "browser-auth",
+        "name": "Sign in through Mistral AI Studio",
+        "description": "Sign into Mistral Vibe through your Mistral AI Studio account."
+      },
+      {
+        "id": "browser-auth-delegated",
+        "name": "Sign in through Mistral AI Studio",
+        "description": "Sign into Mistral Vibe through your Mistral AI Studio account."
+      }
+    ],
+    "agentInfo": {
+      "name": "@mistralai/mistral-vibe",
+      "title": "Mistral Vibe",
+      "version": "3.2.9"
+    }
+  },
+  "configOptions": [
+    {
+      "currentValue": "accept-edits",
+      "options": [
+        {
+          "value": "ask",
+          "name": "Ask",
+          "description": "Requires approval for tool executions"
+        },
+        {
+          "value": "accept-edits",
+          "name": "Accept Edits",
+          "description": "Auto-approves file edits only"
+        },
+        {
+          "value": "auto-approve",
+          "name": "Auto Approve",
+          "description": "Auto-approves all tool executions"
+        }
+      ],
+      "id": "mode",
+      "name": "Session Mode",
+      "category": "mode",
+      "type": "select"
+    },
+    {
+      "currentValue": "mistral-large-4-0",
+      "options": [
+        {
+          "value": "mistral-large-4-0",
+          "name": "Mistral Large 4",
+          "description": "mistral-large-4-0",
+          "_meta": {
+            "thinking_levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        {
+          "value": "mistral-5-0-flash",
+          "name": "Mistral 5 Flash (Preview)",
+          "description": "mistral-5-0-flash",
+          "_meta": {
+            "thinking_levels": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        {
+          "value": "mistral-5-0-nano",
+          "name": "Mistral 5 Nano (Preview)",
+          "description": "mistral-5-0-nano",
+          "_meta": {
+            "thinking_levels": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        {
+          "value": "mistral-medium-latest",
+          "name": "Mistral Medium 3.5",
+          "description": "mistral-medium-latest",
+          "_meta": {
+            "thinking_levels": [
+              "off",
+              "high"
+            ]
+          }
+        },
+        {
+          "value": "zai-glm-5-3",
+          "name": "GLM 5.3 (Mistral Hosted)",
+          "description": "zai-glm-5-3",
+          "_meta": {
+            "thinking_levels": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        {
+          "value": "zai-glm-5-3-flash",
+          "name": "GLM 5.3 Flash (Mistral Hosted)",
+          "description": "zai-glm-5-3-flash",
+          "_meta": {
+            "thinking_levels": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        {
+          "value": "deepseek-v4-1-flash-1017",
+          "name": "DeepSeek V4.1 Flash (Mistral Hosted)",
+          "description": "deepseek-v4-1-flash-1017",
+          "_meta": {
+            "thinking_levels": [
+              "off",
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        }
+      ],
+      "id": "model",
+      "name": "Model",
+      "category": "model",
+      "type": "select"
+    },
+    {
+      "currentValue": "high",
+      "options": [
+        {
+          "value": "low",
+          "name": "Low"
+        },
+        {
+          "value": "medium",
+          "name": "Medium"
+        },
+        {
+          "value": "high",
+          "name": "High"
+        }
+      ],
+      "id": "thinking",
+      "name": "Thinking",
+      "category": "thought_level",
+      "type": "select"
+    }
+  ],
+  "commands": {
+    "availableCommands": [
+      {
+        "name": "compact",
+        "description": "Compact conversation history by summarizing. Optionally pass instructions to guide the summary",
+        "input": {
+          "hint": "Optional instructions to guide the compaction summary"
+        }
+      },
+      {
+        "name": "data-retention",
+        "description": "Show data retention information"
+      },
+      {
+        "name": "help",
+        "description": "Show available commands and keyboard shortcuts"
+      },
+      {
+        "name": "leanstall",
+        "description": "Install the Lean 4 agent (leanstral)"
+      },
+      {
+        "name": "log",
+        "description": "Show path to current session log directory"
+      },
+      {
+        "name": "mcp",
+        "description": "Show MCP OAuth status, login guidance, or log out an OAuth MCP server",
+        "input": {
+          "hint": "status | login <alias> | logout <alias>"
+        }
+      },
+      {
+        "name": "proxy-setup",
+        "description": "Configure proxy and SSL certificate settings",
+        "input": {
+          "hint": "KEY value to set, KEY to unset, or empty for help"
+        }
+      },
+      {
+        "name": "reload",
+        "description": "Reload configuration, agent instructions, and skills from disk"
+      },
+      {
+        "name": "retry",
+        "description": "Retry a failed or interrupted response; optionally pass additional instructions",
+        "input": {
+          "hint": "Optional additional instructions for the retry"
+        }
+      },
+      {
+        "name": "teleport",
+        "description": "Teleport session to Vibe Code Web"
+      },
+      {
+        "name": "unleanstall",
+        "description": "Uninstall the Lean 4 agent"
+      },
+      {
+        "name": "usage",
+        "description": "Show Vibe plan usage and when it resets"
+      },
+      {
+        "name": "vibe:skill-creator",
+        "description": "Load this skill before creating, updating, or deleting a Vibe skill, or whenever you plan to add or modify SKILL.md files under a skills directory. It explains Vibe's SKILL.md frontmatter, discovery order, support files, and the permission flow.",
+        "input": {
+          "hint": "instructions for the skill"
+        }
+      }
+    ],
+    "sessionUpdate": "available_commands_update"
+  },
+  "edit": {
+    "toolCallId": "effect-473c6e27-9fed-5611-81a4-7a5d8038fd2a",
+    "title": "Writing note.txt",
+    "kind": "edit",
+    "status": "in_progress",
+    "content": [
+      {
+        "path": "<cwd>\\note.txt",
+        "newText": "hi",
+        "type": "diff"
+      }
+    ],
+    "locations": [
+      {
+        "path": "<cwd>\\note.txt"
+      }
+    ],
+    "rawInput": {
+      "filePath": "<cwd>\\note.txt",
+      "content": "hi"
+    },
+    "_meta": {
+      "tool_name": "write_file",
+      "effect_kind": "file_write"
+    },
+    "sessionUpdate": "tool_call"
+  },
+  "editPermission": {
+    "toolCall": {
+      "toolCallId": "effect-473c6e27-9fed-5611-81a4-7a5d8038fd2a"
+    },
+    "options": [
+      {
+        "optionId": "allow_once",
+        "name": "Allow once",
+        "kind": "allow_once"
+      },
+      {
+        "optionId": "allow_always",
+        "name": "Allow for remainder of this session (edits inside this workspace)",
+        "kind": "allow_always"
+      },
+      {
+        "optionId": "reject_once",
+        "name": "Deny",
+        "kind": "reject_once"
+      }
+    ]
+  },
+  "command": {
+    "toolCallId": "effect-36963cc9-86b0-508a-89b1-732114ef8f28",
+    "title": "bash: python test_calc.py",
+    "kind": "execute",
+    "status": "in_progress",
+    "rawInput": {
+      "command": "python test_calc.py"
+    },
+    "_meta": {
+      "tool_name": "bash",
+      "effect_kind": "shell"
+    },
+    "sessionUpdate": "tool_call"
+  },
+  "commandPermission": {
+    "toolCall": {
+      "toolCallId": "effect-36963cc9-86b0-508a-89b1-732114ef8f28"
+    },
+    "options": [
+      {
+        "optionId": "allow_once",
+        "name": "Allow once",
+        "kind": "allow_once"
+      },
+      {
+        "optionId": "allow_always",
+        "name": "Allow for remainder of this session (commands starting with \"python test_calc.py\")",
+        "kind": "allow_always",
+        "_meta": {
+          "required_permissions": [
+            {
+              "scope": "command_pattern",
+              "invocation_pattern": "python test_calc.py",
+              "session_pattern": "python test_calc.py *",
+              "label": "python test_calc.py *"
+            }
+          ]
+        }
+      },
+      {
+        "optionId": "allow_always_permanent",
+        "name": "Always allow (commands starting with \"python test_calc.py\")",
+        "kind": "allow_always",
+        "_meta": {
+          "required_permissions": [
+            {
+              "scope": "command_pattern",
+              "invocation_pattern": "python test_calc.py",
+              "session_pattern": "python test_calc.py *",
+              "label": "python test_calc.py *"
+            }
+          ]
+        }
+      },
+      {
+        "optionId": "reject_once",
+        "name": "Deny",
+        "kind": "reject_once"
+      }
+    ]
+  },
+  "usage": {
+    "used": 10874,
+    "size": 400000,
+    "_meta": {
+      "steps": 2,
+      "promptTokens": 10843,
+      "completionTokens": 31,
+      "cachedTokens": 2048,
+      "totalTokens": 10874,
+      "tokensPerSecond": 0.0,
+      "lastTurnDuration": 0.0,
+      "lastTurnTotalTokens": 10874
+    },
+    "sessionUpdate": "usage_update"
+  },
+  "promptResult": {
+    "stopReason": "end_turn",
+    "usage": {
+      "totalTokens": 10874,
+      "inputTokens": 10843,
+      "outputTokens": 31,
+      "cachedReadTokens": 2048
+    }
+  },
+  "replay": [
+    {
+      "title": "calc.py addition bug",
+      "updatedAt": "2026-12-23T22:36:06.774000+00:00",
+      "sessionUpdate": "session_info_update"
+    },
+    {
+      "content": {
+        "text": "Without using any tools, reply with only the number: 19 + 23",
+        "type": "text"
+      },
+      "messageId": "c96de69c-2809-45ad-85f7-f82a76cec918",
+      "sessionUpdate": "user_message_chunk"
+    },
+    {
+      "content": {
+        "text": "I need respond only number, no tools. Should compute 19+23=42. Respond exactly 42. Ensure no extra.",
+        "type": "text"
+      },
+      "messageId": "reasoning-3e84ece6-61c8-5d26-b017-58f5e59a97b1-0",
+      "sessionUpdate": "agent_thought_chunk"
+    },
+    {
+      "content": {
+        "text": "42",
+        "type": "text"
+      },
+      "messageId": "assistant-3e84ece6-61c8-5d26-b017-58f5e59a97b1",
+      "sessionUpdate": "agent_message_chunk"
+    },
+    {
+      "content": {
+        "text": "test_calc.py fails. Fix the bug in calc.py, then run: python test_calc.py. Keep your answer to one sentence.",
+        "type": "text"
+      },
+      "messageId": "2cce1364-49b0-4fe2-89fe-96e8167c3483",
+      "sessionUpdate": "user_message_chunk"
+    },
+    {
+      "content": {
+        "text": "I need act on repo. Should inspect files. User explicit fix bug calc.py run python test_calc.py one sentence response. Must follow read before act, AGENTS. Should state intent before nontrivial change/command, but user says keep answer one sentence likely response only? I can commentary concise intent perhaps counts? Should use tools. I have file tools read_file, bash. Should determine cwd absolute <cwd> Git Bash <cwd>. Should list files and AGENTS. I should say \"I\u2019ll inspect the calculator and its test, fix the defect, then run the requested test.\" one sentence perhaps response one sentence too. Then tools. Should not use skill likely none. Perhaps todo? Multi-step 3 steps distinct? Instructions say for multi-step work write todo as soon steps known. This is simple bug fix perhaps 3 steps but could use todo? I can avoid overhead? It says multi-step work, write todo list as soon as steps known. This task inspect/fix/run arguably multi-step. Should use todo perhaps. But user wants one sentence response, tool outputs not answer? Fine. Should read AGENTS all path. Use bash find? read_file directory listing. I need not edit same turn first read; tool turns count? I can read then next assistant turn edit. I'll do commentary sentence + parallel read directory and perhaps AGENTS locations. Should know files. Use bash `pwd; find ..?` but read before act. Could use read_file path `<cwd>` directory listing and perhaps `/c/dev...`? read_file expects path likely Windows absolute okay. Use bash for `find <cwd> -name AGENTS.md -print` plus ls? Better read_file directory. Also read calc.py and test_calc.py directly named, and AGENTS if exists. I can parallel read_file calc/test and bash find AGENTS? Must read relevant tests entry point. User names files. Should read end to end. Use multi_tool parallel for read_file calc, test, bash find AGENTS and listing perhaps independent. But instruction \"Never edit a file you have not read in this session. Do not edit a file in same turn you first read it \u2014 read, then act on next turn.\" I'll read now.",
+        "type": "text"
+      },
+      "messageId": "reasoning-b53dc2e7-e40e-570f-ba46-9c498575e6b1-0",
+      "sessionUpdate": "agent_thought_chunk"
+    },
+    {
+      "content": {
+        "text": "I\u2019ll inspect `calc.py` and `test_calc.py`, fix the defect, and run the requested test.",
+        "type": "text"
+      },
+      "messageId": "assistant-b53dc2e7-e40e-570f-ba46-9c498575e6b1",
+      "sessionUpdate": "agent_message_chunk"
+    },
+    {
+      "toolCallId": "effect-c070e09a-f32b-565b-a492-3512b9216328",
+      "title": "Reading calc.py",
+      "kind": "read",
+      "status": "completed",
+      "content": [
+        {
+          "content": {
+            "text": "Read 2 lines from calc.py",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "locations": [
+        {
+          "path": "<cwd>\\calc.py",
+          "_meta": {
+            "type": "file"
+          }
+        }
+      ],
+      "rawInput": {
+        "filePath": "<cwd>\\calc.py",
+        "offset": null,
+        "limit": 2000
+      },
+      "rawOutput": {
+        "filePath": "<cwd>\\calc.py",
+        "content": "def add(a, b):\n    return a - b\n",
+        "numLines": 2,
+        "startLine": 1,
+        "requestedOffset": null,
+        "requestedLimit": 2000,
+        "totalLines": null,
+        "wasTruncated": false
+      },
+      "_meta": {
+        "tool_name": "read_file",
+        "effect_kind": "file_read"
+      },
+      "sessionUpdate": "tool_call"
+    },
+    {
+      "toolCallId": "effect-f7a82ffd-05c7-5ba6-88c6-1820bfa19e9d",
+      "title": "Reading test_calc.py",
+      "kind": "read",
+      "status": "completed",
+      "content": [
+        {
+          "content": {
+            "text": "Read 4 lines from test_calc.py",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "locations": [
+        {
+          "path": "<cwd>\\test_calc.py",
+          "_meta": {
+            "type": "file"
+          }
+        }
+      ],
+      "rawInput": {
+        "filePath": "<cwd>\\test_calc.py",
+        "offset": null,
+        "limit": 2000
+      },
+      "rawOutput": {
+        "filePath": "<cwd>\\test_calc.py",
+        "content": "from calc import add\n\nassert add(2, 3) == 5\nprint(\"ok\")\n",
+        "numLines": 4,
+        "startLine": 1,
+        "requestedOffset": null,
+        "requestedLimit": 2000,
+        "totalLines": null,
+        "wasTruncated": false
+      },
+      "_meta": {
+        "tool_name": "read_file",
+        "effect_kind": "file_read"
+      },
+      "sessionUpdate": "tool_call"
+    },
+    {
+      "toolCallId": "effect-dbf30f44-80fe-51a8-bce6-b4b659e31c7d",
+      "title": "bash: find <cwd> -name AGENTS.md -print",
+      "kind": "execute",
+      "status": "completed",
+      "rawInput": {
+        "command": "find <cwd> -name AGENTS.md -print"
+      },
+      "rawOutput": {
+        "stdout": "",
+        "stderr": "",
+        "output": "",
+        "truncated": false
+      },
+      "_meta": {
+        "tool_name": "bash",
+        "effect_kind": "shell"
+      },
+      "sessionUpdate": "tool_call"
+    },
+    {
+      "content": {
+        "text": "Now edit next turn. Perhaps todo not necessary simple. I have read. Bug add returns a-b should a+b. Edit exact. Then run test. Must not edit same turn first read; now new assistant turn after tool result okay. Use edit.",
+        "type": "text"
+      },
+      "messageId": "reasoning-b69e7408-9913-5ea4-8573-06eb01bf3140-0",
+      "sessionUpdate": "agent_thought_chunk"
+    },
+    {
+      "toolCallId": "effect-ad023a6f-d92a-59f9-b234-e730f4494037",
+      "title": "Editing calc.py",
+      "kind": "edit",
+      "status": "completed",
+      "content": [
+        {
+          "path": "<cwd>\\calc.py",
+          "oldText": "def add(a, b):\n    return a - b\n",
+          "newText": "def add(a, b):\n    return a + b\n",
+          "type": "diff"
+        },
+        {
+          "content": {
+            "text": "Edited calc.py",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "locations": [
+        {
+          "path": "<cwd>\\calc.py"
+        }
+      ],
+      "rawInput": {
+        "filePath": "<cwd>\\calc.py",
+        "oldString": "def add(a, b):\n    return a - b\n",
+        "newString": "def add(a, b):\n    return a + b\n",
+        "replaceAll": false
+      },
+      "rawOutput": {
+        "file": "<cwd>\\calc.py",
+        "oldString": null,
+        "newString": null,
+        "occurrences": [
+          {
+            "startLine": 1,
+            "newStartLine": 1,
+            "oldText": "def add(a, b):\n    return a - b\n",
+            "newText": "def add(a, b):\n    return a + b\n"
+          }
+        ],
+        "previousContent": "def add(a, b):\n    return a - b\n"
+      },
+      "_meta": {
+        "tool_name": "edit",
+        "effect_kind": "file_edit"
+      },
+      "sessionUpdate": "tool_call"
+    },
+    {
+      "content": {
+        "text": "Now run python test_calc.py exactly. Use bash command with absolute path? User says run python test_calc.py. Each bash fresh cwd likely current /c/dev... perhaps need `cd` not setup command instruction says use absolute paths every command; don't issue cd as setup command, it has no effect on what follows (actually within same command does but instruction). I can run `python <cwd>/test_calc.py` but import calc may fail because sys.path script dir includes ws yes works. User explicitly then run `python test_calc.py`; can use bash `python test_calc.py` with cwd? bash tool no cwd parameter. Current likely ws as absolute path context. Could command `python <cwd>/test_calc.py` satisfies run test but not exact command. Better `python test_calc.py` likely default cwd ws. Should verify. Use bash command `python test_calc.py`, timeout.",
+        "type": "text"
+      },
+      "messageId": "reasoning-a30c45e4-7f17-52f1-9046-8c060a54551a-0",
+      "sessionUpdate": "agent_thought_chunk"
+    },
+    {
+      "toolCallId": "effect-36963cc9-86b0-508a-89b1-732114ef8f28",
+      "title": "bash: python test_calc.py",
+      "kind": "execute",
+      "status": "completed",
+      "content": [
+        {
+          "content": {
+            "text": "ok\r\n",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "rawInput": {
+        "command": "python test_calc.py"
+      },
+      "rawOutput": {
+        "stdout": "ok\r\n",
+        "stderr": "",
+        "output": "",
+        "truncated": false
+      },
+      "_meta": {
+        "tool_name": "bash",
+        "effect_kind": "shell"
+      },
+      "sessionUpdate": "tool_call"
+    },
+    {
+      "content": {
+        "text": "Respond one sentence. \"Fixed `add()` in `calc.py` to return `a + b`; `python test_calc.py` now passes with `ok`.\" One sentence. Ensure no extra.",
+        "type": "text"
+      },
+      "messageId": "reasoning-f50719d8-9455-5220-a814-1ee373c6693c-0",
+      "sessionUpdate": "agent_thought_chunk"
+    },
+    {
+      "content": {
+        "text": "Fixed `add()` in `calc.py` to return `a + b`; `python test_calc.py` now passes with `ok`.",
+        "type": "text"
+      },
+      "messageId": "assistant-f50719d8-9455-5220-a814-1ee373c6693c",
+      "sessionUpdate": "agent_message_chunk"
+    },
+    {
+      "used": 12152,
+      "size": 400000,
+      "_meta": {
+        "steps": 0,
+        "promptTokens": 57341,
+        "completionTokens": 1018,
+        "cachedTokens": 47616,
+        "totalTokens": 58359,
+        "tokensPerSecond": 0.0,
+        "lastTurnDuration": 0.0,
+        "lastTurnTotalTokens": 0
+      },
+      "sessionUpdate": "usage_update"
+    }
+  ]
+}

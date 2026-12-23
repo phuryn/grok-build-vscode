@@ -32,6 +32,7 @@ describe("pickSttBackend", () => {
       muse: [undefined, "xai", "openai", "xai", "google", "xai", "openai", "xai"],
       agy: [undefined, "xai", "openai", "xai", "google", "google", "google", "google"],
       deepseek: [undefined, "xai", "openai", "xai", "google", "xai", "openai", "xai"],
+      vibe: [undefined, "xai", "openai", "xai", "google", "xai", "openai", "xai"],
     };
     for (const provider of INTERNAL_PROVIDERS) {
       for (let mask = 0; mask < 8; mask++) {

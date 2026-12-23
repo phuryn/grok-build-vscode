@@ -1,6 +1,6 @@
 # Signing agents in
 
-The host drives six agents. Grok, Codex, Claude Code and Muse sign you in
+The host drives seven agents. Mistral Vibe uses an installed `vibe-acp` and its own terminal sign-in (`vibe-acp --setup`) on the workspace computer. Grok, Codex, Claude Code and Muse sign you in
 through their own CLIs and store their own credentials. Antigravity also offers
 Google sign-in; Antigravity and DeepSeek can use API keys saved in the host's
 secret storage. Each agent talks to its own vendor.

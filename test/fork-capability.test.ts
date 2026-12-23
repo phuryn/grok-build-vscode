@@ -48,8 +48,8 @@ function startedSession(provider: Session["provider"]) {
   return session;
 }
 
-it("implements conversation forks on all six providers", () => {
-  expect(INTERNAL_PROVIDERS.filter((provider) => supportsFork(provider))).toEqual(["grok", "codex", "claude", "muse", "agy", "deepseek"]);
+it("implements conversation forks on all seven providers", () => {
+  expect(INTERNAL_PROVIDERS.filter((provider) => supportsFork(provider))).toEqual(["grok", "codex", "claude", "muse", "agy", "deepseek", "vibe"]);
 });
 
 it.each(["codex", "claude", "muse"] as const)(

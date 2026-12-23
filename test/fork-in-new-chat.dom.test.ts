@@ -133,3 +133,21 @@ it("restores only text in the fork's composer", () => {
   expect(h.doc.querySelector("#chips")?.textContent).toBe("");
   expect(h.posted.some(m => m.type === "send")).toBe(false);
 });
+
+
+it("offers Vibe's advertised whole fork without reply-level controls", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "providerState", providers: [{ id: "vibe", connected: true }] });
+  dispatch(h.window, { type: "session", sessionId: "source", provider: "vibe", models: [], currentModelId: "model" });
+  dispatch(h.window, { type: "sessionName", sessionId: "source", name: "Source", cwd: "/repo", wholeForkSupported: true });
+  dispatch(h.window, { type: "userMessage", text: "First prompt" });
+  dispatch(h.window, { type: "agentStart" });
+  dispatch(h.window, { type: "messageChunk", text: "Reply", messageId: "reply" });
+  dispatch(h.window, { type: "agentEnd" });
+  expect((h.doc.getElementById("input") as HTMLTextAreaElement).placeholder).toContain("Mistral Vibe");
+  expect(h.doc.querySelector(".msg-rewind-btn:not([hidden])")).toBeNull();
+  expect(forkButtons(h, "agent")).toHaveLength(0);
+  expect(forkButtons(h, "user")).toHaveLength(0);
+  click(h.window, openContinue(h)!);
+  expect(h.posted).toContainEqual({ type: "forkSession", sessionId: "source" });
+});

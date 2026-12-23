@@ -386,6 +386,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         value.fontScale > 160 ||
         typeof value.readRepliesAloud !== "boolean" ||
         (value.summarizeRepliesAloud !== undefined && typeof value.summarizeRepliesAloud !== "boolean") ||
+        (value.vibeAware !== undefined && value.vibeAware !== true) ||
         typeof value.usesTouch !== "boolean"
       ) return null;
       return {
@@ -396,6 +397,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
           ? { summarizeRepliesAloud: value.summarizeRepliesAloud }
           : {}),
         usesTouch: value.usesTouch,
+        ...(value.vibeAware === true ? { vibeAware: true } : {}),
       };
     case "summarizeSpeech":
       return Number.isSafeInteger(value.requestId) && typeof value.text === "string"

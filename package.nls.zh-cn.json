@@ -96,5 +96,6 @@
   "configuration.grok.autoCompactEnabled.description": "达到 token 上限时压缩对话。更改后对你新开始或重新打开的对话生效。此设置不适用于 Antigravity。",
   "configuration.grok.autoCompactAt.description": "上下文 token 数。更改后对你新开始或重新打开的对话生效。",
   "configuration.grok.deskAlerts.description": "你离开对话期间，回合完成、失败或需要你输入时显示提醒。",
-  "configuration.grok.voiceGoogleApiKey.markdownDescription": "Google 听写使用的 Gemini API 密钥。留空则先使用已保存的 Antigravity Gemini API 密钥，再使用工作区 `.env` 或主机环境中的 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY`。在 Google 的免费层级上，Google 可能会使用你的音频来改进其产品。"
+  "configuration.grok.voiceGoogleApiKey.markdownDescription": "Google 听写使用的 Gemini API 密钥。留空则先使用已保存的 Antigravity Gemini API 密钥，再使用工作区 `.env` 或主机环境中的 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY`。在 Google 的免费层级上，Google 可能会使用你的音频来改进其产品。",
+  "configuration.grok.vibeCliPath.description": "Mistral Vibe ACP 可执行文件的路径（实验性）。留空则在 PATH 或 uv 工具目录中查找。"
 }

@@ -51,12 +51,14 @@ export const HIDDEN_SLASH_COMMANDS: ReadonlySet<string> = new Set(["always-appro
  * Agents whose adapter answers a hidden command in the chat, so it stays.
  * Claude's adapter runs `/context` locally and sends its table back as reply text.
  */
+const VIBE_HIDDEN = new Set(["data-retention", "help", "leanstall", "unleanstall", "log", "proxy-setup", "teleport"]);
+
 const SHOWN_FOR: Readonly<Record<string, ReadonlySet<string>>> = { claude: new Set(["context"]) };
 
 /** Drop hidden commands from an advertised `available_commands_update` list. */
 export function filterAdvertisedCommands<T extends { name: string }>(commands: T[], provider?: string): T[] {
   const shown = (provider && SHOWN_FOR[provider]) || undefined;
-  return commands.filter((c) => !HIDDEN_SLASH_COMMANDS.has(c.name) || shown?.has(c.name) === true);
+  return commands.filter(c => (provider !== "vibe" || !VIBE_HIDDEN.has(c.name)) && (!HIDDEN_SLASH_COMMANDS.has(c.name) || shown?.has(c.name) === true));
 }
 
 /**

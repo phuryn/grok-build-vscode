@@ -28,6 +28,7 @@
     "grok",
     "grok-build",
     "deepseek",
+    "mistral-vibe",
     "xai",
     "xai-grok",
     "acp",
@@ -329,6 +330,11 @@
           "type": "string",
           "default": "",
           "description": "%configuration.grok.codexCliPath.description%"
+        },
+        "grok.vibeCliPath": {
+          "type": "string",
+          "default": "",
+          "description": "%configuration.grok.vibeCliPath.description%"
         },
         "grok.museCliPath": {
           "type": "string",

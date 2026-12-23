@@ -47,7 +47,7 @@ export function pickSttBackend(opts: {
     return available[opts.preference] ? opts.preference : undefined;
   }
   const preferred: Record<AcpProvider, SttBackend> = {
-    grok: "xai", claude: "xai", deepseek: "xai", codex: "openai", agy: "google", muse: "muse",
+    grok: "xai", claude: "xai", deepseek: "xai", vibe: "xai", codex: "openai", agy: "google", muse: "muse",
   };
   return ([preferred[opts.provider], "xai", "openai", "google", "muse"] as const).find(backend => available[backend]);
 }

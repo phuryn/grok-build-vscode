@@ -4,6 +4,7 @@ import { INTERNAL_PROVIDERS, type AcpBackend, type AcpProvider } from "../src/ac
 import { AgyBackend } from "../src/agy-backend";
 import { ClaudeBackend } from "../src/claude-backend";
 import { CodexBackend } from "../src/codex-backend";
+import { VibeBackend } from "../src/vibe-backend";
 import { DeepSeekBackend } from "../src/deepseek-backend";
 import { grokBackend } from "../src/grok-backend";
 import { MuseBackend } from "../src/muse-backend";
@@ -19,8 +20,9 @@ const backends: Record<AcpProvider, () => AcpBackend> = {
   grok: () => grokBackend, codex: () => new CodexBackend(), claude: () => new ClaudeBackend(),
   muse: () => new MuseBackend(), agy: () => new AgyBackend(),
   deepseek: () => new DeepSeekBackend({ storageRoot: process.cwd() }),
+  vibe: () => new VibeBackend(),
 };
-const names = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek" };
+const names = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek", vibe: "Mistral Vibe" };
 
 function conversation(provider: AcpProvider, count: number) {
   const session = new Session();
@@ -123,7 +125,7 @@ it.each([false, true])("uses a replayed correction in its own composer (remote=%
   expect(view.posted.filter(frame => ["send", "steerSend", "queueSubmit"].includes(frame.type))).toEqual([]);
 });
 
-function checkQueue(view: Harness, provider: AcpProvider, supported = provider !== "deepseek", busy = true) {
+function checkQueue(view: Harness, provider: AcpProvider, supported = provider !== "deepseek" && provider !== "vibe", busy = true) {
   const { doc } = view;
   expect((doc.getElementById("input") as HTMLTextAreaElement).placeholder).toBe("Ask " + names[provider] + "…");
   expect(doc.body.classList.contains("turn-busy")).toBe(busy);
@@ -142,7 +144,7 @@ function enter(view: Harness, expected: "steerSend" | "queueSend" | "send") {
 }
 
 describe.each(INTERNAL_PROVIDERS)("%s steering replay", provider => {
-  const supported = provider !== "deepseek";
+  const supported = provider !== "deepseek" && provider !== "vibe";
   const ownsQueue = provider === "muse" || provider === "agy";
 
   it.each([0, 9, 10, 11, 30])("reconnects a fresh remote during a turn after %i prompts", count => {

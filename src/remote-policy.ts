@@ -173,6 +173,8 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // transport
   ready: "control",
   // view (read-only+)
+  // The linked renderer also reports Vibe awareness here. The host checks it
+  // before admitting actions on Vibe conversations.
   remotePreferences: "view",
   listSessions: "view",
   // Same read as listSessions, aimed at a repo the client is not currently in

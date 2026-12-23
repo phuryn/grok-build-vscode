@@ -64,7 +64,7 @@ describe("provider registration across surfaces", () => {
       }
       expect(providerSupports(id, "clientMcp", advertised.find((p: any) => p.id === id))).toBe(supportsClientMcpServers(id));
       expect(providerSupports(id, "agentMessaging", { museAgentMessaging: true, deepseekAgentMessaging: true })).toBe(supportsAgentMessagingMcp(id));
-      if (id === "agy" || id === "muse" || id === "deepseek") expect(providerSupports(id, "clientMcp")).toBe(false);
+      if (id === "agy" || id === "muse" || id === "deepseek" || id === "vibe") expect(providerSupports(id, "clientMcp")).toBe(false);
       if (id === "muse" || id === "deepseek") expect(providerSupports(id, "agentMessaging")).toBe(false);
       expect(providerSupports(id, "deleteHistory")).toBe(supportsHistoryDeletion(id));
       expect(!!host.createProviderBackend(id)).toBe(usesAdapterHistory(id));
@@ -137,7 +137,8 @@ describe("provider registration across surfaces", () => {
   });
 
   it("names only deletable providers in the shared confirmation", () => {
-    const copy = clearHistoryConfirmation("/repo");
+    const copy = clearHistoryConfirmation("/repo", true);
+    expect(clearHistoryConfirmation("/repo")).not.toContain("Mistral Vibe");
     for (const provider of INTERNAL_PROVIDERS) {
       expect(copy.includes(providerDisplayName(provider))).toBe(supportsHistoryDeletion(provider));
     }

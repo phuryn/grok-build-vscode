@@ -117,7 +117,7 @@ export function resolvedAgyDefaultMode(own: ModeId | undefined, google: boolean,
 }
 
 export function usesClientAutoAccept(provider: string): boolean {
-  return provider !== "muse";
+  return provider !== "muse" && provider !== "vibe";
 }
 
 /**
@@ -159,6 +159,7 @@ export function startsInYolo(defaultMode: string | undefined, isResume: boolean)
 /** Modes this session's picker offers. */
 export function sessionModes(provider: string, sandboxUnavailable = false): ModeId[] {
   // Deny unmatched stalls Muse's end-of-turn reminder agent; see research/muse-modes.md.
+  if (provider === "vibe") return ["agent", "acceptEdits", "yolo"];
   if (provider === "muse") return museDefaultModes(sandboxUnavailable, false);
   if (hasNativeAutoMode(provider)) return ["agent", "auto", "plan", "yolo"];
   if (provider === "codex") return ["agent", "askApproval", "plan", "yolo"];

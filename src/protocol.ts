@@ -775,7 +775,7 @@ export type HostMsg =
   // `newChat`: a conversation not started yet (no turns, no name of its own,
   // no inherited conversation context). Only such a chat offers to start in another
   // project; an Antigravity fork is empty too but named and carries its context.
-  | { type: "sessionName"; sessionId: string; name: string; cwd: string; repoCwd?: string; turnForkSupported?: boolean;
+  | { type: "sessionName"; sessionId: string; name: string; cwd: string; repoCwd?: string; turnForkSupported?: boolean; wholeForkSupported?: true;
       hasHistory?: true; newChat?: true; draftKey?: string; continuedFrom?: { id: string; title: string };
       continuedIn?: { id: string; title: string; latestId?: string } }
   | { type: "sessionGoal"; sessionId: string; goal: SessionGoal | null }
@@ -1048,7 +1048,7 @@ export type HostMsg =
   // itself and a terminal is the better affordance, so nothing changes there.
   | {
       type: "onboarding";
-      state: "connect-agent" | "missing-cli" | "auth-required" | "missing-codex" | "codex-login" | "missing-claude" | "claude-login" | "missing-muse" | "muse-login" | "missing-agy" | "agy-login" | "missing-deepseek" | "deepseek-login" | "provider-connected" | "no-project";
+      state: "connect-agent" | "missing-cli" | "auth-required" | "missing-codex" | "codex-login" | "missing-claude" | "claude-login" | "missing-muse" | "muse-login" | "missing-agy" | "agy-login" | "missing-deepseek" | "deepseek-login" | "missing-vibe" | "vibe-login" | "provider-connected" | "no-project";
       platform?: string;
       reason?: string;
       provider?: AcpProvider;
@@ -1305,7 +1305,7 @@ export type WebviewMsg =
   | { type: "cloudHostUpdate" }
   | { type: "ready"; tabToken?: string; projectImport?: true }
   // Browser-owned remote preferences reported for session_start telemetry.
-  | { type: "remotePreferences"; fontScale: number; readRepliesAloud: boolean; summarizeRepliesAloud?: boolean; usesTouch: boolean }
+  | { type: "remotePreferences"; vibeAware?: true; fontScale: number; readRepliesAloud: boolean; summarizeRepliesAloud?: boolean; usesTouch: boolean }
   | { type: "send"; text: string; chips?: FileChip[]; requireChips?: true; bare?: boolean; queuedSendId?: string; submissionId?: string; sessionId?: string; firstPrompt?: boolean }
   // `cwd` names the project to start in, for a client that can SEE which project
   // it is asking for — the VS Code rail's per-project "+". Optional and additive:

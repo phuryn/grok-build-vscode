@@ -243,12 +243,13 @@ it.each(INTERNAL_PROVIDERS)("offers row deletion only when implemented for %s", 
   window.happyDOM.abort();
 });
 
-it("scopes the rail clear-history confirmation to supported providers", () => {
+it.each([false, true])("scopes the rail clear-history confirmation to supported providers (Vibe advertised=%s)", vibe => {
   const { window, doc } = bootRail();
+  if (vibe) railApi(window).onMessage({ type: "providerState", providers: [{ id: "vibe", connected: true }] });
   loadCatalog(railApi(window));
   (doc.querySelector('.rail-action-btn[title="Project actions"]') as HTMLElement).click();
   ([...doc.querySelectorAll(".rail-menu-item")].find(el => el.textContent?.trim() === "Clear all history") as HTMLElement).click();
-  expect(doc.body.textContent).toContain("Deletes Grok, Codex, Claude conversations for:");
+  expect(doc.body.textContent).toContain(vibe ? "Deletes Grok, Codex, Claude, Mistral Vibe conversations for:" : "Deletes Grok, Codex, Claude conversations for:");
   expect(doc.body.textContent).not.toContain("Every conversation in this project is deleted");
   window.happyDOM.abort();
 });

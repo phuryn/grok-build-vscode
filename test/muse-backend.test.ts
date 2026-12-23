@@ -74,11 +74,12 @@ describe("Muse backend boundary", () => {
 
 
 it("keeps legacy wire ids frozen while internal capabilities distinguish Muse", () => {
-  for (const provider of INTERNAL_PROVIDERS) expect(supportsApprovalModeSwitching(provider)).toBe(provider === "muse" || provider === "agy");
+  for (const provider of INTERNAL_PROVIDERS) expect(supportsApprovalModeSwitching(provider)).toBe(provider === "muse" || provider === "agy" || provider === "vibe");
   expect(ACP_PROVIDERS).toEqual(["grok", "codex", "claude"]);
-  expect(INTERNAL_PROVIDERS).toEqual(["grok", "codex", "claude", "muse", "agy", "deepseek"]);
+  expect(INTERNAL_PROVIDERS).toEqual(["grok", "codex", "claude", "muse", "agy", "deepseek", "vibe"]);
   expect(isAcpProvider("muse")).toBe(false);
   expect(isAcpProvider("agy")).toBe(false);
+  expect(isAcpProvider("vibe")).toBe(false);
   expect(isInternalProvider("muse")).toBe(true);
   expect(supportsSessionDeletion("muse")).toBe(false);
   expect(supportsModeSwitching("muse")).toBe(false);

@@ -6,6 +6,7 @@ import type { FileChip } from "./chips";
 import { ForkPoints } from "./fork-points";
 import { permissionOptionsForPlan } from "./plan-gate";
 import type { AcpProvider } from "./acp-backend";
+import { supportsStopAndSend } from "./acp-backend";
 import { deepseekShellUnsandboxed } from "./deepseek-backend";
 import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT, MUSE_ON_REQUEST_UNAVAILABLE,
   museDefaultModes, museSandboxUnavailable, sessionModes } from "./mode-prefs";
@@ -927,9 +928,9 @@ export function sessionUiSnapshot(
 }
 
 export function sessionQueueSnapshot(session: Session, includeIds = false): Extract<HostMsg, { type: "queuedSends" }> {
-  const deepseek = session.provider === "deepseek";
-  const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused, includeIds || deepseek);
-  if (deepseek) {
+  const stopAndSend = supportsStopAndSend(session.provider);
+  const snapshot = queuedSendsMessage(session.queuedSends, session.queuedSendPaused, includeIds || stopAndSend);
+  if (stopAndSend) {
     snapshot.stopAndSend = true;
     if (session.stopAndSend) {
       snapshot.stopAndSendPending = session.stopAndSend.phase;
