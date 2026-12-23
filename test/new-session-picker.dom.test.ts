@@ -74,6 +74,14 @@ function whereOptions(h: Harness, id = "fresh", canChoose = true, where = "proje
   dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: id, canChoose, where, remoteOptions: true });
 }
 
+const sheetRows = (h: Harness) => [...h.doc.querySelectorAll<HTMLButtonElement>(".project-sheet .project-choice-row")];
+const sheetValues = (h: Harness) => sheetRows(h).map(row => row.querySelector(".picker-value")?.textContent);
+const sheetDepth = (h: Harness) => (h.window as any).afkpilotLayers.depth;
+const pickProject = (h: Harness, label: string) => {
+  click(h.window, sheetRows(h)[0]);
+  click(h.window, sheetRows(h).find(row => row.querySelector(".project-choice-label")?.textContent === label)!);
+};
+
 describe("Composer Project menu", () => {
   it.each(["desktop", "browser"] as const)("offers both choices in one mouse menu on %s", surface => {
     const h = boot({ surface, caps: { newSessionInProject: true } });
@@ -137,7 +145,7 @@ describe("Composer Project menu", () => {
     }
     expect(entry().textContent).toBe("Beta · New worktree");
     const pick = (label: string) => {
-      click(h.window, entry());
+      if (surface !== "phone") click(h.window, entry());
       if (surface === "phone") click(h.window, h.doc.querySelector(".project-sheet .project-choice-row")!);
       const filter = h.doc.querySelector<HTMLInputElement>(".rail-project-filter")!;
       filter.focus();
@@ -147,7 +155,12 @@ describe("Composer Project menu", () => {
     };
     pick("Alpha");
     const request = controls(h).at(-1)!;
-    expect(h.doc.querySelector(".rail-menu-project-picker, .project-sheet")).toBeNull();
+    expect(h.doc.querySelector(".rail-menu-project-picker")).toBeNull();
+    if (surface === "phone") {
+      expect(sheetValues(h)[0]).toBe("Alpha");
+      expect(sheetDepth(h)).toBe(1);
+      expect(sheetRows(h).every(row => row.getAttribute("aria-disabled") === "true")).toBe(true);
+    }
     // New starts the session (name, options, idle) before binding the draft;
     // its final catalog can arrive later. The host applies the request to its
     // project preference before starting the session.
@@ -163,6 +176,15 @@ describe("Composer Project menu", () => {
     dispatch(h.window, { type: "composerDraftSession", sessionId: "alpha-new", draftId: request.draftId });
     if (surface === "desktop") expect((entry() as HTMLButtonElement).hidden).toBe(true);
     else expect(entry().textContent).toBe(offered ? "Alpha \u00b7 New worktree" : "Alpha");
+    if (surface === "phone") {
+      dispatch(h.window, { type: "sessions", activeId: "alpha-new", entries: [{ id: "alpha-new", cwd: alpha.cwd }] });
+      expect(sheetValues(h)).toEqual(offered ? ["Alpha", "New worktree"] : ["Alpha"]);
+      expect(sheetRows(h).every(row => row.getAttribute("aria-disabled") !== "true")).toBe(true);
+      expect(sheetDepth(h)).toBe(1);
+      expect(h.doc.activeElement).toBe(sheetRows(h)[0]);
+      (h.window as any).afkpilotLayers.dismissTop();
+      expect(sheetDepth(h)).toBe(0);
+    }
     dispatch(h.window, { type: "voiceSubmit", text: "Run the task" });
     expect(h.posted).toContainEqual(expect.objectContaining(offered
       ? { type: "desktopWorktree", action: "send", sessionId: "alpha-new", text: "Run the task" }
@@ -329,8 +351,117 @@ describe("New session in the rail", () => {
     click(h.window, [...h.doc.querySelectorAll(".project-sheet .project-choice-row")].find(el => el.textContent === "New worktree")!);
     expect(h.posted.filter(message => message.type === "desktopWorktree")).toEqual([{ type: "desktopWorktree", action: "where", sessionId: "fresh", where: "worktree" }]);
     expect(entry.textContent).toContain("New worktree");
+    expect(sheetValues(h)).toEqual(["Beta", "New worktree"]);
+    expect(h.doc.activeElement).toBe(sheetRows(h)[1]);
+    expect(api.depth).toBe(1);
+    api.dismissTop();
     expect(api.depth).toBe(0);
     h.window.happyDOM.abort();
+  });
+  it("keeps the same sheet and Back layer through a project pick, draft binding and catalog", () => {
+    const h = boot({ caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
+    freshProject(h);
+    whereOptions(h);
+    const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    input.value = "Carry this draft";
+    input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    click(h.window, h.doc.getElementById("project-entry")!);
+    const sheet = h.doc.querySelector(".project-sheet");
+    pickProject(h, "Beta");
+    expect(sheetValues(h)).toEqual(["Beta", "Project folder"]);
+    expect(h.doc.activeElement).toBe(sheetRows(h)[0]);
+    expect(controls(h)).toEqual([]);
+    pickProject(h, "Alpha");
+    const request = controls(h).at(-1)!;
+    const pending = () => {
+      expect(h.doc.querySelector(".project-sheet")).toBe(sheet);
+      expect(sheetDepth(h)).toBe(1);
+      expect(sheetValues(h)[0]).toBe("Alpha");
+      expect(sheetRows(h).every(row => row.getAttribute("aria-disabled") === "true")).toBe(true);
+      expect(h.doc.activeElement).toBe(sheetRows(h)[0]);
+      sheetRows(h)[0].click();
+      expect(controls(h)).toHaveLength(1);
+    };
+    pending();
+    h.catalog(alpha.cwd);
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "setBusy", value: true, locked: true });
+    dispatch(h.window, { type: "session", sessionId: "alpha-new", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "alpha-new", cwd: alpha.cwd, newChat: true });
+    whereOptions(h, "alpha-new", true, "worktree");
+    dispatch(h.window, { type: "setBusy", value: false });
+    pending();
+    dispatch(h.window, { type: "composerDraftSession", sessionId: "alpha-new", draftId: request.draftId });
+    expect(sheetDepth(h)).toBe(1);
+    expect(sheetValues(h)).toEqual(["Alpha", "New worktree"]);
+    expect(sheetRows(h).every(row => row.getAttribute("aria-disabled") !== "true")).toBe(true);
+    dispatch(h.window, { type: "sessions", activeId: "alpha-new", entries: [{ id: "alpha-new", cwd: alpha.cwd }] });
+    expect(sheetDepth(h)).toBe(1);
+    expect(input.value).toBe("Carry this draft");
+    expect(h.doc.activeElement).toBe(sheetRows(h)[0]);
+    click(h.window, sheetRows(h)[1]);
+    expect(sheetRows(h)[1].textContent).toBe("New worktree✓");
+    click(h.window, sheetRows(h)[0]);
+    expect(sheetValues(h)).toEqual(["Alpha", "Project folder"]);
+    expect(h.doc.activeElement).toBe(sheetRows(h)[1]);
+    expect(sheetDepth(h)).toBe(1);
+    (h.window as any).afkpilotLayers.dismissTop();
+    expect(sheetDepth(h)).toBe(0);
+  });
+
+  it.each(["bridge refusal", "host error"])("restores the actual project and usable rows after %s", failure => {
+    const h = boot({ caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
+    freshProject(h);
+    whereOptions(h);
+    click(h.window, h.doc.getElementById("project-entry")!);
+    const sheet = h.doc.querySelector(".project-sheet");
+    pickProject(h, "Alpha");
+    expect(sheetValues(h)[0]).toBe("Alpha");
+    if (failure === "bridge refusal") (h.window as any).__grokConversationOpenRefused(controls(h).at(-1));
+    else dispatch(h.window, { type: "error", text: "Project is unavailable" });
+    expect(h.doc.querySelector(".project-sheet")).toBe(sheet);
+    expect(sheetDepth(h)).toBe(1);
+    expect(sheetValues(h)).toEqual(["Beta", "Project folder"]);
+    expect(sheetRows(h).every(row => row.getAttribute("aria-disabled") !== "true")).toBe(true);
+    pickProject(h, "Alpha");
+    expect(controls(h)).toHaveLength(2);
+  });
+
+  it.each(["clear", "other chat", "first prompt"])("closes the sheet on an unrelated %s", change => {
+    const h = boot({ caps: { newSessionInProject: true } });
+    freshProject(h);
+    whereOptions(h);
+    click(h.window, h.doc.getElementById("project-entry")!);
+    if (change === "clear") dispatch(h.window, { type: "clearMessages" });
+    else if (change === "other chat") freshProject(h, "another", alpha.cwd);
+    else dispatch(h.window, { type: "userMessage", text: "A first prompt" });
+    expect(h.doc.querySelector(".project-sheet")).toBeNull();
+    expect(sheetDepth(h)).toBe(0);
+  });
+  it("does not keep a pending sheet over a different conversation", () => {
+    const h = boot({ caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
+    freshProject(h);
+    whereOptions(h);
+    click(h.window, h.doc.getElementById("project-entry")!);
+    pickProject(h, "Alpha");
+    dispatch(h.window, { type: "clearMessages" });
+    freshProject(h, "unrelated", beta.cwd);
+    expect(h.doc.querySelector(".project-sheet")).toBeNull();
+    expect(sheetDepth(h)).toBe(0);
+  });
+  it("can dismiss the pending sheet with Back and reopen after a refusal", () => {
+    const h = boot({ caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true } });
+    freshProject(h);
+    whereOptions(h);
+    const entry = h.doc.getElementById("project-entry")!;
+    click(h.window, entry);
+    pickProject(h, "Alpha");
+    (h.window as any).afkpilotLayers.dismissTop();
+    expect(sheetDepth(h)).toBe(0);
+    (h.window as any).__grokConversationOpenRefused(controls(h).at(-1));
+    expect(sheetDepth(h)).toBe(0);
+    click(h.window, entry);
+    expect(sheetValues(h)).toEqual(["Beta", "Project folder"]);
   });
   it("keeps a plain project entry on an older host and adds only an advertised Where choice", () => {
     const h = boot({ surface: "phone", caps: {} });

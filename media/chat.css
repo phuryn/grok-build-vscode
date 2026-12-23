@@ -1198,6 +1198,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-touch-page .repo-icon-cell svg { width: var(--rail-control-glyph); height: var(--rail-control-glyph); }
 
 .combined-project #new-project-btn, .combined-project #where-btn { display: none; }
+#new-chat-top-row.combined-project { padding-bottom: 8px; }
 #new-chat-top-row #project-entry {
   min-height: 44px; max-width: 100%; gap: 8px; padding: 0 12px 0 0;
   font-size: 16px; font-weight: 400; background: transparent; border-color: transparent; border-radius: 22px;
@@ -1233,6 +1234,8 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 /* The model sheet's groups clip; this one is the list that scrolls. */
 .project-sheet .picker-group.project-choice-list { flex: 0 1 auto; overflow-y: auto; }
 .project-sheet .rail-menu-enter { display: none; }
+.project-sheet .project-choice-row[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.project-sheet .project-choice-row[aria-disabled="true"]:hover { background: var(--picker-row-background); }
 .project-choice-row:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 .session-rename-controls { display: flex; gap: 6px; flex: none; }
 #session-head:has(.session-rename-controls) > :is(#donut, #session-head-actions, #files-browse-btn) { display: none !important; }
