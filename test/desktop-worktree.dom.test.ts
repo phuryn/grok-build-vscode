@@ -280,9 +280,10 @@ it.each(["The frame was refused.", "Device offline."])("keeps the first worktree
   expect(h.doc.querySelector(".msg.error:last-child")?.textContent).toContain("AFK Pilot: desktopWorktree failed — " + reason);
 });
 
-it.each([[true, false], [false, false], [true, true], [false, true]])("spends only an accepted background worktree send (sent=%s, revisit=%s)", (sent, revisit) => {
-  const h = bootWebview({ beforeScripts: win => {
-    (win as any).grokDesktopShell = true;
+it.each([[true, false, false, false], [false, false, false, false], [true, true, false, false], [false, true, false, false],
+  [true, false, true, false], [false, false, true, false], [false, false, true, true]])("spends only an accepted background worktree send (sent=%s, revisit=%s, remote=%s, relay refusal=%s)", (sent, revisit, remote, relayRefusal) => {
+  const h = bootWebview({ remote, beforeScripts: win => {
+    (win as any).grokDesktopShell = !remote;
     win.document.body.insertAdjacentHTML("afterbegin", '<aside id="projects-rail"><button id="rail-toggle"></button><input id="rail-search"><div id="rail-scroll"></div></aside>');
   } });
   const frame = (msg: object) => dispatch(h.window, msg);
@@ -292,11 +293,12 @@ it.each([[true, false], [false, false], [true, true], [false, true]])("spends on
   frame({ type: "session", sessionId: "chat", provider: "grok", models: [] });
   frame({ type: "sessionName", sessionId: "chat", cwd: "/project", name: "New session", newChat: true });
   frame({ type: "setBusy", value: false });
-  frame({ ...options, where: "worktree" });
+  frame({ ...options, where: "worktree", remoteOptions: remote });
   const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
   input.value = "First worktree message";
   click(h.window, h.doc.getElementById("send-btn")!);
   expect(h.posted).toContainEqual(expect.objectContaining({ type: "desktopWorktree", action: "send", sessionId: "chat", text: input.value }));
+  const submissionId = h.posted.find(msg => msg.type === "desktopWorktree" && msg.action === "send")?.submissionId;
   frame({ type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
   click(h.window, h.doc.querySelector('[data-session-id="other"]')!);
   frame({ type: "clearMessages" });
@@ -306,7 +308,27 @@ it.each([[true, false], [false, false], [true, true], [false, true]])("spends on
     expect(input.value).toBe("");
     frame({ type: "sessionName", sessionId: "other", cwd: "/project", name: "Other", hasHistory: true });
   }
-  frame({ type: "desktopWorktreeState", sessionId: "chat", state: "done", ...(sent ? { sent: true } : {}) });
+  if (relayRefusal) frame({ type: "error", from: "relay", submissionId, text: "Device offline." });
+  else if (!sent) frame({ type: "desktopWorktreeState", sessionId: "chat", state: "done" });
   frame({ type: "sessionName", sessionId: "next-new", cwd: "/project", name: "New session", newChat: true });
   expect(input.value).toBe(sent ? "" : "First worktree message");
+});
+
+it("unlocks the desktop composer when a replaced agent's worktree request ends", () => {
+  const h = openDesktop();
+  const frame = (msg: object) => dispatch(h.window, msg);
+  frame({ type: "sessionName", sessionId: "chat", cwd: "/project", name: "New session", newChat: true });
+  frame({ type: "setBusy", value: false });
+  frame({ ...options, where: "worktree" });
+  const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+  input.value = "First worktree message";
+  click(h.window, h.doc.getElementById("send-btn")!);
+  expect(input.readOnly).toBe(true);
+  frame({ type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
+  frame({ type: "session", sessionId: "replacement", provider: "claude", models: [] });
+  frame({ type: "sessionName", sessionId: "replacement", cwd: "/project", name: "New session", newChat: true });
+  frame({ type: "desktopWorktreeState", sessionId: "chat", state: "done" });
+  expect(input.readOnly).toBe(false);
+  expect(input.value).toBe("First worktree message");
+  expect((h.doc.getElementById("send-btn") as HTMLButtonElement).disabled).toBe(false);
 });

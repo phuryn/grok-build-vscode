@@ -124,7 +124,8 @@ rl.on("line", async (line) => {
   const { id, method, params = {} } = msg;
   if (method === "initialize") {
     appendSpawnProbe();
-    return ok(id, { protocolVersion: 1, serverInfo: { name: "fake-codex-acp", version: "1.1.14" }, _meta: {
+    return ok(id, { protocolVersion: 1, serverInfo: { name: "fake-codex-acp", version: "1.1.14" },
+      ...(process.env.FAKE_CODEX_ADVERTISE_FORK === "1" ? { agentCapabilities: { sessionCapabilities: { fork: {} } } } : {}), _meta: {
       codexPath: process.env.CODEX_PATH,
       ...(process.env.FAKE_CODEX_STEERING === "absent" ? {} : { steering: { supported: process.env.FAKE_CODEX_STEERING !== "false" } }),
     } });

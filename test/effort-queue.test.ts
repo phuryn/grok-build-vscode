@@ -76,15 +76,17 @@ it("does not run a remote prompt that still names the previously displayed conve
   expect(h.remote).toContainEqual(expect.objectContaining({ type: "error", submissionId, deliveryRefused: true }));
 });
 
-it("keeps Plan on an empty Grok chat when effort Reset restarts it before Send", async () => {
-  const h = effortHost(backends.find(b => b.provider === "grok")!, false);
+it.each(["grok", "codex", "claude", "agy"])("keeps Plan on an empty %s chat when effort Reset restarts it before Send", async provider => {
+  const h = effortHost(backends.find(b => b.provider === provider)!, false);
   const { session, client, sidebar } = h;
   session.hasHistory = false;
   session.planModeAvailable = true;
   sidebar.modelsForSession = () => client.availableModels;
+  if (provider === "agy") Object.defineProperty(client, "pickerModes", { value: ["agent", "plan"] });
   vi.spyOn(client, "setMode").mockImplementation(async mode => {
     client.currentModeId = mode;
     client.planActive = mode === "plan";
+    if (provider === "codex") sidebar.setPlanActive(session, client.planActive);
   });
   await h.receive({ type: "setMode", modeId: "plan" });
   expect(session.planActive).toBe(true);
@@ -95,15 +97,37 @@ it("keeps Plan on an empty Grok chat when effort Reset restarts it before Send",
     client.currentReasoningEffort = "";
     return client;
   });
-  await h.receive({ type: "setEffort", level: "" });
   let planAtPrompt: boolean[] | undefined;
   vi.mocked(client.prompt).mockImplementation(async () => {
     planAtPrompt = [session.planActive, client.planActive];
     return {};
   });
-  await h.receive({ type: "send", text: "Plan first" });
+  await Promise.all([h.receive({ type: "setEffort", level: "" }), h.receive({ type: "send", text: "Plan first" })]);
   expect(client.prompt).toHaveBeenCalledOnce();
   expect(planAtPrompt).toEqual([true, true]);
+});
+
+it.each([false, true])("runs a remote first prompt only in an empty chat (history=%s)", async hasHistory => {
+  const h = effortHost(backends.find(b => b.provider === "grok")!, false);
+  const submissionId = "a".repeat(48);
+  h.session.hasHistory = hasHistory;
+  h.sidebar.modelsForSession = () => h.client.availableModels;
+  await h.receive({ type: "send", text: "belongs to New", firstPrompt: true, submissionId });
+  if (hasHistory) {
+    expect(h.client.prompt).not.toHaveBeenCalled();
+    expect(h.remote).toContainEqual(expect.objectContaining({ type: "error", submissionId, deliveryRefused: true }));
+  } else expect(h.client.prompt).toHaveBeenCalledOnce();
+});
+
+it.each(["local", "remote"] as const)("settles a %s image receipt when its session no longer matches", async origin => {
+  const h = effortHost(backends.find(b => b.provider === "grok")!, false);
+  const previewId = "a".repeat(48);
+  const stage = vi.spyOn(h.sidebar, "addPastedImage").mockResolvedValue(undefined);
+  const message = { type: "pasteImage", sessionId: "previous", mimeType: "image/png", data: "iVBORw==", previewId };
+  if (origin === "remote") await h.receive(message);
+  else await h.sidebar.onMessage(message, "local");
+  expect(stage).not.toHaveBeenCalled();
+  expect(origin === "remote" ? h.remote : h.local).toContainEqual(expect.objectContaining({ type: "chips", failedPreviewId: previewId, attachmentWarning: expect.any(String) }));
 });
 
 for (const backend of backends) {

@@ -430,6 +430,38 @@ it("names the displayed chat on a linked send after the open watchdog", async ()
   } finally { await h.window.happyDOM.close(); }
 });
 
+it("marks a linked first prompt even after the open watchdog", async () => {
+  const h = bootChat({ watchdogMs: 5, remote: true });
+  try {
+    h.identify("a", alpha.cwd, "grok", false);
+    h.typeDraft("Draft for New");
+    h.openB();
+    await vi.waitFor(() => expect(h.doc.querySelector(".rail-session.active")?.getAttribute("data-session-id")).toBe("a"));
+    h.enter();
+    expect(h.requests()).toEqual([expect.objectContaining({ type: "send", text: "Draft for New", firstPrompt: true })]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("rejects catalog history before the active name and transcript arrive on an older host", () => {
+  const h = bootChat({ remote: true, bound: false });
+  h.identify("a", alpha.cwd, "grok", false);
+  h.list("b", [conversation("b", alpha.cwd)]);
+  expect((h.window as any).__grokWaitingNewChat()).toBe(false);
+});
+
+it("recognizes an empty chat on a draft-binding host without the New marker", () => {
+  const h = bootChat({ remote: true });
+  h.list("empty", [{ ...conversation("empty", alpha.cwd), numMessages: 0 }]);
+  h.frame({ type: "sessionName", sessionId: "empty", name: "New session", cwd: alpha.cwd });
+  expect((h.window as any).__grokWaitingNewChat()).toBe(true);
+});
+
+it("waits for the active identity before declaring a catalogued empty chat New", () => {
+  const h = bootChat({ remote: true, bound: false });
+  h.list("empty", [{ ...conversation("empty", alpha.cwd), numMessages: 0 }]);
+  expect((h.window as any).__grokWaitingNewChat()).toBeNull();
+});
+
 it.each([true, false])("sends the first DeepSeek prompt with the draft reply before the name: %s", async replyFirst => {
   const h = bootChat();
   try {

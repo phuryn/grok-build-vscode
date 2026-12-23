@@ -773,10 +773,10 @@ export type HostMsg =
   // another project's name, it presents one project's conversation as another's.
   // Optional and additive: a client that never sees it keeps its old fallback.
   // `newChat`: a conversation not started yet (no turns, no name of its own,
-  // nothing handed over to it). Only such a chat offers to start in another
+  // no inherited conversation context). Only such a chat offers to start in another
   // project; an Antigravity fork is empty too but named and carries its context.
   | { type: "sessionName"; sessionId: string; name: string; cwd: string; repoCwd?: string; turnForkSupported?: boolean;
-      hasHistory?: true; newChat?: true; continuedFrom?: { id: string; title: string };
+      hasHistory?: true; newChat?: true; draftKey?: string; continuedFrom?: { id: string; title: string };
       continuedIn?: { id: string; title: string; latestId?: string } }
   | { type: "sessionGoal"; sessionId: string; goal: SessionGoal | null }
   | { type: "composerDraftSession"; draftId: string; sessionId: string }
@@ -1306,7 +1306,7 @@ export type WebviewMsg =
   | { type: "ready"; tabToken?: string; projectImport?: true }
   // Browser-owned remote preferences reported for session_start telemetry.
   | { type: "remotePreferences"; fontScale: number; readRepliesAloud: boolean; summarizeRepliesAloud?: boolean; usesTouch: boolean }
-  | { type: "send"; text: string; chips?: FileChip[]; requireChips?: true; bare?: boolean; queuedSendId?: string; submissionId?: string; sessionId?: string }
+  | { type: "send"; text: string; chips?: FileChip[]; requireChips?: true; bare?: boolean; queuedSendId?: string; submissionId?: string; sessionId?: string; firstPrompt?: boolean }
   // `cwd` names the project to start in, for a client that can SEE which project
   // it is asking for — the VS Code rail's per-project "+". Optional and additive:
   // omitted, the host starts in its own scope exactly as before. The host

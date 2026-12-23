@@ -239,8 +239,8 @@ export class Session {
 
   /** This session has conversational history (vs. a fresh, empty one). */
   hasHistory = false;
-  /** A chat created with an edited prompt of its own. */
-  prefilledDraft = false;
+  /** Stable composer identity for a chat spawned with a prompt of its own. */
+  draftKey?: string;
   chatSetupSkipReported = false;
 
   /** True for the session-start window (spawn → newSession/load). Model/effort
