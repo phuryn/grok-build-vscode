@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.0.0 — 2026-12-23
+
+**A new AFK Pilot on your phone.** The message box, model picker, rail, menus, History and Files are redesigned for touch. VS Code and the desktop app keep their layout, with one model picker, a simpler conversation list and a calmer message box.
+
+### On a phone or a narrow touch screen
+
+- **The message box is one line until you use it.** Tap it for the model picker and the full toolbar. It closes again after you send, or when you tap outside while it is empty.
+- **Context usage is a ring in the header**, with the percentage inside. Tap it for the breakdown and **Compact**.
+- **Menus open where you tap.** History, project colors and icons open as full pages, and Back closes the page or menu first instead of leaving the conversation.
+- **One Project entry in a new chat** opens a sheet with the project and, with worktrees on, **Where**.
+- **Files, Changes and an open file are pages of their own**, with named tabs, larger rows and one button to close.
+- **Larger touch targets** in the header, the rail, menus and the message box.
+
+### Changed
+
+- **One model picker everywhere.** It lists your pinned models and the current one, then **Effort**, **Mode** and **More models**. The separate mode button is gone. Plan mode and the approve-everything mode keep a label above the message box that opens Mode.
+- **Recent is one list.** Pinned chats come first, then the rest, newest first, without day headings. Each row starts with its agent's icon and status.
+- **The latest reply and your last prompt keep their actions visible.** On earlier messages they appear when you hover, tap or use Tab.
+- **One button for project and Where** in a new chat in the desktop app and in a browser with a mouse. A **Where** you picked stays when you switch project. VS Code and split panes keep a separate **Where** button.
+- **Pin and Unpin are in a chat's ⋯ menu.** The hover button covered part of the title.
+- **The usage popup opens at its ring.**
+
+### Fixed
+
+- **Discard restores only the file you chose.** Discarding `a[1].txt` also restored `a1.txt`.
+- **Discard, Push and Clear all history act on the project they name**, also when the project or branch changes while the question is open.
+- **A file attached in another chat no longer shows in a new one.** After switching project on a phone or browser it stayed visible, but the first message went without it.
+
 ## 4.18.0 — 2026-12-21
 
 ### Added
