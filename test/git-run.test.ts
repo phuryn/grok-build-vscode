@@ -428,6 +428,7 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
       expect(read.snapshot.projectPrefix).toBe("pkg");
       expect(await readGitStatus(loose)).toEqual(read);
       expect((await readGitStatus(stray)).ok).toBe(false);
+      expect((await readGitStatus(path.join(outer, "gone"))).ok).toBe(false);
       const inNested = await readGitStatus(deep);
       if (!inNested.ok) throw new Error(inNested.reason);
       expect(inNested.snapshot.files.map((file) => file.path)).toEqual(["pkg/b.txt"]);

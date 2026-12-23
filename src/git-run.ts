@@ -70,8 +70,10 @@ function gitCheckout(project: string): { root: string; prefix: string } {
     const prefix = place(root, real);
     const same = spelled && realpathSync.native(spelled) === root && place(spelled, project) === prefix;
     return { root: same ? spelled : root, prefix };
-  } catch { /* unreadable: git reports it */ }
-  return { root: spelled ?? project, prefix: spelled ? place(spelled, project) : "" };
+  } catch {
+    // Gone or unreadable: git says so there, instead of working in a parent.
+    return { root: project, prefix: "" };
+  }
 }
 
 /** Reads: long enough for a cold disk, short enough not to look wedged. */

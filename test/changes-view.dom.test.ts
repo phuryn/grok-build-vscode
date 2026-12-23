@@ -711,6 +711,8 @@ describe("the panel", () => {
     await settle();
     await settle();
     expect(h.runs).toEqual([]);
+    expect(h.q(".gfp-changes-discard")).toBeNull();
+    expect(h.q(".gfp-changes-notice-text")?.textContent).toBe("The checked-out branch is now topic. Check it and try again.");
     h.panel.destroy();
   });
 
