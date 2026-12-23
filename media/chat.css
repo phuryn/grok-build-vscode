@@ -2785,11 +2785,11 @@ body.show-turn-duration .msg:is(.user, .agent) > .msg-actions:has(.msg-duration)
   opacity: 1;
   pointer-events: auto;
 }
-@media (hover: hover) {
-  body:not(.message-touch-input) .msg:is(.user, .agent):hover > .msg-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
+/* By the input in use, not `(hover: hover)`: a tablet with a mouse and a PC
+   without one report no hover, and a mouse there must still reach these. */
+body:not(.message-touch-input) .msg:is(.user, .agent):hover > .msg-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 .msg-actions.steer-uncertain-actions { flex-wrap: wrap; opacity: 1; }
 .steer-uncertain-note { flex-basis: 100%; text-align: end; }

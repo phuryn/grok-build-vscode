@@ -425,7 +425,8 @@ describe("message actions disclose on demand", () => {
 
   it("raises them to full opacity on hover and keyboard focus", () => {
     expect(css).toMatch(/\.msg:is\(\.user, \.agent\) > \.msg-actions:focus-within,[^{}]*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
-    expect(css).toMatch(/@media \(hover: hover\) \{\s*body:not\(\.message-touch-input\) \.msg:is\(\.user, \.agent\):hover > \.msg-actions \{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
+    // Outside any hover query: a mouse reveals them on a device that reports no hover too.
+    expect(css).toMatch(/\*\/\s*body:not\(\.message-touch-input\) \.msg:is\(\.user, \.agent\):hover > \.msg-actions \{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
   });
 
   it("keeps revealed touch rows at full strength with the muted colour token", () => {
