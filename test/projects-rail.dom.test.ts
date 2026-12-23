@@ -1832,6 +1832,55 @@ describe("projects rail", () => {
       expect(alphaAfter.querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBe("blue");
     });
 
+    // Two rare settings behind one menu: opening it again for the second is what
+    // makes people give up on them.
+    it.each([false, true])("leads back to the project's menu after a color or icon, with a mouse too (remote: %s)", (remote) => {
+      const h = bootWebview({ remote, beforeScripts: withRail });
+      const entries = withColors().map((r) => ({ ...r, icon: "" }));
+      dispatch(h.window, { type: "repos", entries, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
+      const alpha = () => h.doc.querySelectorAll(".rail-repo")[repoNames(h.doc).indexOf("alpha")];
+      const menu = () => h.doc.querySelector(".rail-menu") as HTMLElement;
+      const value = (label: string) => menuItem(menu(), label)?.querySelector(".rail-menu-value")?.textContent;
+      const sent = () => h.posted.filter((p) => p.type === "setRepoColor" || p.type === "setRepoIcon");
+      openMenu(h.window, alpha().querySelector(".rail-repo-head") as HTMLElement);
+
+      click(h.window, menuItem(menu(), "Set color")!);
+      click(h.window, h.doc.querySelector('.rail-color-picker [data-repo-color="blue"]') as HTMLElement);
+      expect(h.doc.querySelector(".rail-color-picker")).toBe(null);
+      expect(value("Set color")).toBe("Blue");
+      expect(alpha().querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBe("blue");
+
+      click(h.window, menuItem(menu(), "Set icon")!);
+      click(h.window, h.doc.querySelector('.repo-icon-cell[data-icon="cloud"]') as HTMLElement);
+      expect(h.doc.querySelector(".repo-icon-picker")).toBe(null);
+      expect(value("Set icon")).toBe("Cloud");
+      const both = [
+        { type: "setRepoColor", cwd: "/work/alpha", color: "blue" },
+        { type: "setRepoIcon", cwd: "/work/alpha", icon: "cloud" },
+      ];
+      expect(sent()).toEqual(both);
+
+      // The current choice writes nothing and leads back as well.
+      click(h.window, menuItem(menu(), "Set icon")!);
+      click(h.window, h.doc.querySelector('.repo-icon-cell[data-icon="cloud"]') as HTMLElement);
+      click(h.window, menuItem(menu(), "Set color")!);
+      click(h.window, h.doc.querySelector('.rail-color-picker [data-repo-color="blue"]') as HTMLElement);
+      expect(value("Set color")).toBe("Blue");
+      expect(sent()).toEqual(both);
+
+      // Escape in a picker is still the way out, and the dots still close their menu.
+      click(h.window, menuItem(menu(), "Set color")!);
+      h.doc.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as any);
+      expect(menu()).toBe(null);
+      const dots = alpha().querySelector(".rail-menu-btn") as HTMLElement;
+      click(h.window, dots);
+      click(h.window, menuItem(menu(), "Set color")!);
+      click(h.window, h.doc.querySelector('.rail-color-picker [data-repo-color="teal"]') as HTMLElement);
+      expect(menu()).not.toBe(null);
+      click(h.window, alpha().querySelector(".rail-menu-btn") as HTMLElement);
+      expect(menu()).toBe(null);
+    });
+
     it("keeps a confirming color frame and yields to a contradicting one", () => {
       const h = bootWebview({ remote: true, beforeScripts: withRail });
       dispatch(h.window, {

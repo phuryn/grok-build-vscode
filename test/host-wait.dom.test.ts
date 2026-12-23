@@ -439,11 +439,12 @@ describe("one page-local waiting strip", () => {
     const entries = [{ cwd: "/repo", label: "Project", available: true, pinned: false, updatedAt: Date.now(), archived: false, color: "" }];
     const repos = (rows = entries) => dispatch(h.window, { type: "repos", entries: rows, selectedCwd: "/repo", activeCwd: "/repo" });
     repos();
+    // A pick leads back to the menu, so only the first choice opens it.
     const menu = (label: string) => {
-      click(h.window, h.doc.querySelector(".rail-repo-head .rail-menu-btn")!);
       const item = [...h.doc.querySelectorAll(".rail-menu-item")].find((el) => el.textContent?.includes(label));
       expect(item).toBeTruthy(); click(h.window, item!);
     };
+    click(h.window, h.doc.querySelector(".rail-repo-head .rail-menu-btn")!);
     menu("Set color"); click(h.window, h.doc.querySelector('.rail-color-swatch[data-repo-color="blue"]')!);
     menu("Set color"); click(h.window, h.doc.querySelector('.rail-color-swatch[data-repo-color="teal"]')!);
     expect(h.doc.querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBeNull();

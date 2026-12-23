@@ -389,6 +389,53 @@ describe("a rail rebuild under an open popover", () => {
     ).not.toBe(null);
   });
 
+  it("leads back to the project's menu after a color or icon, over a rail that already shows it", async () => {
+    const { window, doc, posted } = bootRail();
+    const api = railApi(window);
+    api.onMessage({ type: "repos", entries: marked, cwd: "/work/alpha" });
+    const menu = () => doc.querySelector(".rail-menu") as HTMLElement;
+    const value = (label: string) => menuItem(menu(), label)?.querySelector(".rail-menu-value")?.textContent;
+    const swatch = (id: string) => doc.querySelector(`.rail-color-picker [data-repo-color="${id}"]`) as HTMLElement;
+    const sent = () => posted.filter((p) => p.type === "setRepoColor" || p.type === "setRepoIcon");
+    openProjectMenu(doc, window, "alpha");
+
+    menuItem(menu(), "Set color")!.click();
+    // A frame held back by the open picker must not wait for the menu as well.
+    api.onMessage({ type: "repos", entries: [{ ...marked[0], label: "renamed" }], cwd: "/work/alpha" });
+    swatch("blue").click();
+    expect(doc.querySelector(".rail-color-picker")).toBe(null);
+    expect(value("Set color")).toBe("Blue");
+    expect(repoLabels(doc)).toEqual(["renamed"]);
+    expect(doc.querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBe("blue");
+
+    menuItem(menu(), "Set icon")!.click();
+    (doc.querySelector('.repo-icon-cell[data-icon="cloud"]') as HTMLElement).click();
+    expect(doc.querySelector(".repo-icon-picker")).toBe(null);
+    expect(value("Set icon")).toBe("Cloud");
+    const both = [
+      { type: "setRepoColor", cwd: "/work/alpha", color: "blue" },
+      { type: "setRepoIcon", cwd: "/work/alpha", icon: "cloud" },
+    ];
+    expect(sent()).toEqual(both);
+
+    // The current choice writes nothing and leads back as well.
+    menuItem(menu(), "Set color")!.click();
+    swatch("blue").click();
+    expect(value("Set color")).toBe("Blue");
+    menuItem(menu(), "Set icon")!.click();
+    (doc.querySelector('.repo-icon-cell[data-icon="cloud"]') as HTMLElement).click();
+    expect(value("Set icon")).toBe("Cloud");
+    expect(sent()).toEqual(both);
+
+    // Escape in a picker is still the way out.
+    menuItem(menu(), "Set color")!.click();
+    doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as any);
+    await tick();
+    expect(menu()).toBe(null);
+    expect(doc.querySelector(".rail-color-picker")).toBe(null);
+    window.happyDOM.abort();
+  });
+
   it("holds the icon picker up, then lands the frame it deferred", async () => {
     // A rename is the observable here because it is unconditional: a project
     // row is always drawn, where a session row needs its project expanded and
@@ -1069,8 +1116,13 @@ describe("VS Code projects rail renderer", () => {
       expect(alphaTwisty?.getAttribute("data-repo-color")).toBe("blue");
     });
 
-    it("keeps a confirming color frame and yields to a contradicting one", () => {
+    it("keeps a confirming color frame and yields to a contradicting one", async () => {
       const { window, doc } = h;
+      // The pick leads back to the menu, and an open menu holds the next frame.
+      const closeMenu = () => {
+        doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as any);
+        return new Promise((resolve) => setTimeout(resolve, 0));
+      };
       const api = railApi(window);
       loadCatalog(api, "/work/alpha", withColors());
       const menu = openProjectMenu(doc, window, "alpha");
@@ -1085,6 +1137,7 @@ describe("VS Code projects rail renderer", () => {
       expect(twisty()?.getAttribute("data-repo-color")).toBe("coral");
 
       loadCatalog(api, "/work/alpha", withColors().map((r) => r.cwd === "/work/alpha" ? { ...r, color: "coral" } : r));
+      await closeMenu();
       expect(twisty()?.getAttribute("data-repo-color")).toBe("coral");
 
       const menu2 = openProjectMenu(doc, window, "alpha");
@@ -1095,6 +1148,7 @@ describe("VS Code projects rail renderer", () => {
       expect(twisty()?.getAttribute("data-repo-color")).toBe("blue");
 
       loadCatalog(api, "/work/alpha", withColors());
+      await closeMenu();
       expect(twisty()?.getAttribute("data-repo-color")).toBe(null);
     });
   });

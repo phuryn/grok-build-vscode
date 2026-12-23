@@ -765,6 +765,25 @@
     placePopover(menu, anchor, at);
   }
 
+  /** A color or icon pick leads back to the project's menu, where it was, with the
+   *  new value in it: setting both shouldn't mean opening the menu twice. The rail
+   *  is rebuilt first, so the menu belongs to the live row and the folder already
+   *  shows the pick behind it. */
+  function returnToProjectMenu(cwd, at, apply) {
+    closeColorPicker();
+    closeIconPicker();
+    apply();
+    if (renderDeferred) {
+      renderDeferred = false;
+      render();
+    }
+    const row = [...document.querySelectorAll("#rail-scroll .rail-repo")].find((el) => el.dataset.cwd === cwd);
+    row?.querySelector("[data-project-menu]")?.click();
+    // The pointer has not been on this menu yet, so moving it cannot mean leaving.
+    pointerEnteredPopup = false;
+    if (menuEl && at) placePopover(menuEl, menuAnchorEl, { x: at.left, y: at.top - 2 });
+  }
+
   // Match the desktop rail's second menu route without hijacking touch long-press.
   function wireRowContextMenu(row, getAnchor, getItems) {
     if (!row || !window.matchMedia || !window.matchMedia("(hover: hover)").matches) return;
@@ -803,13 +822,14 @@
       btn.title = sw.label;
       btn.onclick = (e) => {
         e.stopPropagation();
-        closeColorPicker();
-        // Skip a no-op write: re-picking the current colour should not churn the catalog.
-        if (sw.id === current) return;
-        vscode.postMessage({ type: "setRepoColor", cwd: repo.cwd, color: sw.id });
-        // Paint now. The next `repos` frame that names this cwd is the
-        // authority — confirm, contradict, or a silent host's expiry.
-        paintPendingRepoColor(repo.cwd, sw.id);
+        returnToProjectMenu(repo.cwd, at, () => {
+          // Skip a no-op write: re-picking the current colour should not churn the catalog.
+          if (sw.id === current) return;
+          vscode.postMessage({ type: "setRepoColor", cwd: repo.cwd, color: sw.id });
+          // Paint now. The next `repos` frame that names this cwd is the
+          // authority — confirm, contradict, or a silent host's expiry.
+          paintPendingRepoColor(repo.cwd, sw.id);
+        });
       };
       picker.appendChild(btn);
     }
@@ -831,15 +851,18 @@
     if (!anchor || !repo) return;
     const builder = typeof globalThis !== "undefined" ? globalThis.GrokRepoIconPicker : null;
     if (!builder) return;
+    const current = repoIconOf(repo);
     const picker = builder.create({
-      currentIcon: repoIconOf(repo),
+      currentIcon: current,
       onClose() { closeIconPicker(); },
       onPick(id) {
-        closeIconPicker();
-        vscode.postMessage({ type: "setRepoIcon", cwd: repo.cwd, icon: id });
-        // Paint now. The next `repos` frame that names this cwd is the
-        // authority — confirm, contradict, or a silent host's expiry.
-        paintPendingRepoIcon(repo.cwd, id);
+        returnToProjectMenu(repo.cwd, at, () => {
+          if (id === current) return;
+          vscode.postMessage({ type: "setRepoIcon", cwd: repo.cwd, icon: id });
+          // Paint now. The next `repos` frame that names this cwd is the
+          // authority — confirm, contradict, or a silent host's expiry.
+          paintPendingRepoIcon(repo.cwd, id);
+        });
       },
     });
     if (!picker) return;
@@ -1612,6 +1635,7 @@
     const menuBtn = document.createElement("button");
     menuBtn.type = "button";
     menuBtn.className = "rail-action-btn";
+    menuBtn.dataset.projectMenu = "1";
     menuBtn.innerHTML = ICON.ellipsis;
     menuBtn.title = l10n("Project actions");
     menuBtn.setAttribute("aria-label", menuBtn.title);

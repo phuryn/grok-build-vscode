@@ -7896,12 +7896,14 @@
     reportLayerDepth();
   }
 
-  /** A page opened from a row's menu leads back to that menu, with the new value
-   *  in it, so the next choice doesn't start from the row again. */
+  /** A page or a picker opened from a row's menu leads back to that menu, with the
+   *  new value in it, so the next choice doesn't start from the row again. */
   function returnToRowMenu(anchor, apply) {
     const key = anchor.dataset.railMenuKey;
     replaceLayer(() => {
       closeTouchPage();
+      closeRailColorPicker();
+      closeRailIconPicker();
       apply?.();
       liveRailAnchor(anchor, key)?.click();
     });
@@ -8072,7 +8074,7 @@
       btn.tabIndex = sw.id === current ? 0 : -1;
       btn.onclick = (e) => {
         e.stopPropagation();
-        const apply = () => {
+        returnToRowMenu(anchor, () => {
           // Skip a no-op write: re-picking the current colour should not churn
           // the catalog (and a remote round-trip for nothing).
           if (sw.id === current) return;
@@ -8081,10 +8083,7 @@
           // Paint now. The next `repos` frame that names this cwd is the
           // authority — confirm, contradict, or a silent host's expiry.
           paintPendingRepoColor(repo.cwd, sw.id);
-        };
-        if (page) { returnToRowMenu(anchor, apply); return; }
-        closeRailColorPicker();
-        apply();
+        });
       };
       picker.appendChild(btn);
       if (page) {
@@ -8137,11 +8136,13 @@
     const builder = typeof globalThis !== "undefined" ? globalThis.GrokRepoIconPicker : null;
     if (!builder) return;
     const page = touchRailLayout();
+    const current = repoLook(repo, "icon");
     const picker = builder.create({
-      currentIcon: repoLook(repo, "icon"),
+      currentIcon: current,
       onClose() { if (page) returnToRowMenu(anchor); else closeRailIconPicker(); },
       onPick(id) {
-        const apply = () => {
+        returnToRowMenu(anchor, () => {
+          if (id === current) return;
           // On a remote postPreference owns the send: it holds the setter through
           // a dropped socket and reports the outcome, and the `repos` frame it
           // watches for carries `icon`, so it settles with no extra wiring. Off
@@ -8152,10 +8153,7 @@
           // Paint now. The next `repos` frame that names this cwd is the
           // authority — confirm, contradict, or a silent host's expiry.
           paintPendingRepoIcon(repo.cwd, id);
-        };
-        if (page) { returnToRowMenu(anchor, apply); return; }
-        closeRailIconPicker();
-        apply();
+        });
       },
     });
     if (!picker) return;

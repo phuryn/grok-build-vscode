@@ -32,8 +32,9 @@
    *
    * @param {object} opts
    * @param {string} opts.currentIcon  the project's stored id, "" for default
-   * @param {(id: string) => void} opts.onPick   called with the chosen id ("" = default)
-   * @param {() => void} [opts.onClose]  Escape, or a click on the current choice
+   * @param {(id: string) => void} opts.onPick   called with the chosen id ("" = default),
+   *   the current one included: the caller writes nothing for it
+   * @param {() => void} [opts.onClose]  Escape
    * @returns {{ el: HTMLElement, focus: () => void } | null}
    */
   function create(opts) {
@@ -126,9 +127,6 @@
       btn.innerHTML = marks.svg(id) || marks.svg(marks.DEFAULT_ID);
       btn.onclick = (e) => {
         e.stopPropagation();
-        // Re-picking what is already set should not churn the catalog, or cost
-        // a remote round trip, so it closes and writes nothing.
-        if (id === current) { onClose(); return; }
         onPick(id);
       };
       grid.appendChild(btn);

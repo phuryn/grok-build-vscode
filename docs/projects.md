@@ -150,7 +150,7 @@ The `⋯` on a project row offers **Set color** and **Set icon**. The colour tin
 the project's mark; the icon is the mark itself — ninety-five to choose from,
 grouped by what projects tend to be (Shapes, Build, Work, Talk, People, Play),
 with a search over their names and the plain folder at the top to go back to
-none.
+none. After a pick you are back in the menu, so you can set both in one go.
 
 Both belong to the project rather than to the machine you set them on, so a
 project looks the same in VS Code, in the desktop app, on a Cloud machine and on
