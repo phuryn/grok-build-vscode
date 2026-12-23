@@ -296,7 +296,7 @@ The **microphone button** dictates speech through [xAI](https://docs.x.ai/develo
 
 Auto prefers the installed Muse CLI for Muse Code, OpenAI for Codex, Google for Antigravity, and xAI for other agents. The fallback order is xAI, OpenAI, Google, then Muse. Muse uses your Muse sign-in. xAI accepts a Grok sign-in or an xAI key, OpenAI needs an OpenAI API key, and Google needs a Gemini API key. Local recording requires [`ffmpeg`](https://ffmpeg.org). A stalled one-shot xAI or OpenAI transcription request ends after 60 seconds. For setup and devices, see [Voice setup](docs/voice-setup.md).
 
-![Voice control with live transcription in the composer](docs/screenshots/voice_mode.png)
+<img src="docs/screenshots/voice_mode.webp" width="600" alt="Live dictation in the message box, with the words “Grok send” highlighted at the end">
 
 </details>
 
@@ -314,7 +314,7 @@ When Grok proposes an edit, hit **open diff →** to review the whole file in VS
 
 For Grok, Codex and Claude, a card for a **command** offers a third answer: **Yes, and allow `npm` this session**, naming the program it would allow — grant `npm` once and `npm test`, `npm run build` and `npm ci` stop asking for the rest of the conversation. The grant is deliberately narrow: it lasts the conversation and is gone when it ends, a chained command is judged one segment at a time (so `npm test && rm -rf build` does not ride in on an `npm` grant), a command we cannot take apart with confidence still asks, and nothing is auto-approved at all while you are in Plan mode. Every command allowed this way still appears in the transcript as an answered card. For Grok grants that outlive the conversation, its own `[permission]` rules in `.grok/config.toml` take glob patterns.
 
-![Permission card with a native VS Code diff preview before approval](docs/screenshots/permission_diff.png)
+![A proposed edit in VS Code’s native diff editor beside the approval card in the chat](docs/screenshots/permission_diff.webp)
 
 </details>
 
@@ -364,7 +364,7 @@ The green/red dot is an **unread badge** — it survives a VS Code restart and c
 
 **Desk alerts** tell you when a turn finishes, fails or waits for you while you are not looking at it: a toast in VS Code when its window is in the background or no open chat shows that conversation, or a system notification on Windows and macOS when the standalone app's window is in the background. Click one to open that conversation.
 
-![Session history dropdown with status dots](docs/screenshots/session_history.png)
+<img src="docs/screenshots/session_history.webp" width="600" alt="The history list open over a chat: conversations with their agent’s mark, a blue dot on a working one and a green dot on an unread one">
 
 </details>
 
@@ -388,7 +388,7 @@ The conversation's ⋯ menu → *Continue in a new chat* opens a new session nam
 
 On **Claude Code**, **Codex**, **Muse Code**, **Antigravity** and **DeepSeek** you can also branch from a point. The latest reply and last prompt keep their action rows visible. For earlier messages, hover, tap on a touch screen, or use Tab to reveal the actions. Choose the branch icon beside Copy to continue from a reply in a new chat, or the pencil on a prompt to edit it in a new chat with its text in the message box. The new chat receives the turns before that prompt. Confirm either action before the new chat opens. On the first prompt, the pencil opens a fresh chat on the same agent and model, with the prompt in the message box. Reply actions work once the running turn has finished. Grok keeps its own **Rewind** and **Edit**. On Muse Code these need a Muse Code CLI that offers forking. Antigravity and DeepSeek carry the turns before the selected point as text with your first message, up to 64,000 characters, and a notice says so. Your prompts and the agent's replies come first. The shell commands fill the room that is left, newest first, with their exit code or how they ended and the last 2,000 characters of their output. Commands a subagent ran and other tool output stay behind. Images are represented by placeholders. DeepSeek keeps the selected harness and model. On a phone or browser, the controls are available when the connected host offers them.
 
-![Fork conversation in the gear menu](docs/screenshots/fork.png)
+<img src="docs/screenshots/fork.webp" width="600" alt="The conversation’s ⋯ menu open on Continue in a new chat">
 
 </details>
 
@@ -436,7 +436,7 @@ When Claude Code, Grok, Codex or Muse leaves a shell command running, its conver
 
 The active editor rides along automatically; add more by **typing `@` in the composer** (a workspace file picker opens — arrow keys + Enter, fuzzy-matched), dragging from the Explorer, right-click → **Add to Grok chat** (one file or a whole selection), **Alt+G**, or the **+** button. Whole-file chips send as path references in a context envelope, so content stays current and history stays small. **Shift-drag from outside the editor** embeds the file inline instead; dragging out of VS Code's own Explorer needs Shift held mid-drag (press it after the drag starts — Shift+click there selects a range) just to reach the panel at all, so those always attach as chips.
 
-![Composer with an image, a file, and a selection chip attached](docs/screenshots/file_chips.png)
+<img src="docs/screenshots/file_chips.webp" width="600" alt="The message box with an image, a file and a selected range attached, and the active editor’s chip below">
 
 </details>
 
@@ -445,7 +445,7 @@ The active editor rides along automatically; add more by **typing `@` in the com
 
 **Ctrl+V a screenshot**, drag-drop an image, or attach one with the **+** picker (png/jpg/gif/webp, up to 20 MiB) — it's sent as vision input, so you can ask *"what's wrong with this UI?"* about a dialog you just captured. Disk imports keep their file path so Grok can also act on the real file, and chips restore when you reopen the session. Pasting more than 32 KiB of text, such as a long log, adds a **Pasted text.txt** attachment instead of filling the message box.
 
-![Several pasted images attached in the composer as removable chips](docs/screenshots/paste_attach_images.png)
+<img src="docs/screenshots/paste_attach_images.webp" width="600" alt="Three pasted images attached in the message box, each with a thumbnail and a remove button">
 
 </details>
 
