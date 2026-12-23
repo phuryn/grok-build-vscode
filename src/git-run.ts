@@ -61,18 +61,19 @@ export function gitChangesRoot(project: string): string {
 function gitCheckout(project: string): { root: string; prefix: string } {
   const within = (root: string, folder: string) => relative(root, folder).split(sep).join("/");
   const root = gitRootForPath(project, { existsSync });
-  if (!root || root === resolve(project)) return { root: project, prefix: "" };
-  // A directory link can lead out of the checkout its own path runs through.
-  // Git follows the link, so ask where the folder really is.
+  if (root === resolve(project)) return { root: project, prefix: "" };
+  // The project can be a directory link: into a checkout from outside one, or
+  // out of the checkout its own path runs through. Git follows the link, so
+  // ask where the folder really is.
   try {
     const real = realpathSync.native(project);
-    const inside = relative(realpathSync.native(root), real);
+    const inside = root ? relative(realpathSync.native(root), real) : "..";
     if (isAbsolute(inside) || inside === ".." || inside.startsWith(".." + sep)) {
-      const target = gitRootForPath(real, { existsSync }) ?? real;
-      return { root: target, prefix: within(target, real) };
+      const target = gitRootForPath(real, { existsSync });
+      if (target) return { root: target, prefix: within(target, real) };
     }
   } catch { /* unreadable: git reports it */ }
-  return { root, prefix: within(root, project) };
+  return root ? { root, prefix: within(root, project) } : { root: project, prefix: "" };
 }
 
 /** Reads: long enough for a cold disk, short enough not to look wedged. */

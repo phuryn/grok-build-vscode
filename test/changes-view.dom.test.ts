@@ -819,7 +819,7 @@ describe("the panel", () => {
     h.q(".gfp-changes-discard")!.click();
     await settle();
     await settle();
-    expect(h.runs).toEqual([{ op: "revertFile", path: "src/a.ts" }]);
+    expect(h.runs).toEqual([{ op: "revertFile", path: "src/a.ts", expectedBranch: "main" }]);
   });
 
   it("discards nothing when the project changes while the question is open", async () => {

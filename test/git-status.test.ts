@@ -568,6 +568,12 @@ describe("planGitOp — revertFile", () => {
     expect(plan.title).toBe("Discard changes to src/a.ts");
   });
 
+  it("refuses to restore a file whose diff was read on another branch", () => {
+    expect(planGitOp({ op: "revertFile", path: "src/a.ts", expectedBranch: "topic" }, snapshot))
+      .toEqual({ ok: false, reason: "The checked-out branch is now main. Check it and try again." });
+    expect(planOrThrow(planGitOp({ op: "revertFile", path: "src/a.ts", expectedBranch: "main" }, snapshot)).expectedBranch).toBe("main");
+  });
+
   it("refuses a rename rather than half-undoing it", () => {
     // `git checkout HEAD -- <new path>` cannot bring the old name back, and
     // running it anyway threw away every edit made after the rename while

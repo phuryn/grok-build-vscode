@@ -432,7 +432,7 @@ export type GitOpName = "commit" | "push" | "newBranch" | "revertFile";
 
 export interface GitOpRequest {
   op: GitOpName;
-  /** Branch displayed when the person chose Commit or Push; null is detached HEAD. */
+  /** Branch displayed when the person chose Commit, Push or Discard; null is detached HEAD. */
   expectedBranch?: string | null;
   /** commit — required, non-empty after trimming. */
   message?: string;
@@ -545,7 +545,7 @@ export function canRevertFile(snapshot: GitStatusSnapshot, path: string): boolea
  * commit a conflicted tree, cannot revert a file that is not changed.
  */
 export function planGitOp(request: GitOpRequest, snapshot: GitStatusSnapshot): GitOpPlan | GitOpRefusal {
-  if ((request.op === "commit" || request.op === "push") && request.expectedBranch !== undefined
+  if (request.op !== "newBranch" && request.expectedBranch !== undefined
       && request.expectedBranch !== snapshot.branch) {
     return { ok: false, reason: gitBranchChangedReason(snapshot.branch) };
   }
@@ -684,6 +684,7 @@ function planRevertFile(request: GitOpRequest, snapshot: GitStatusSnapshot): Git
   return {
     ok: true,
     op: "revertFile",
+    ...(request.expectedBranch !== undefined ? { expectedBranch: request.expectedBranch } : {}),
     steps: [step],
     display: renderSteps([step]),
     title: `Discard changes to ${path}`,

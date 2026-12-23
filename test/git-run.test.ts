@@ -404,6 +404,9 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
     await git(inner, "commit", "-m", "pkg");
     const alias = path.join(outer, "alias");
     fs.symlinkSync(path.join(inner, "pkg"), alias, "junction");
+    // The same from a folder with no checkout above it.
+    const loose = path.join(tmpRoot, "link-loose");
+    fs.symlinkSync(path.join(inner, "pkg"), loose, "junction");
     try {
       fs.writeFileSync(path.join(inner, "pkg", "a.txt"), "two\n");
       fs.writeFileSync(path.join(outer, "README.md"), "another repository\n");
@@ -411,6 +414,7 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
       if (!read.ok) throw new Error(read.reason);
       expect(read.snapshot.files.map((file) => file.path)).toEqual(["pkg/a.txt"]);
       expect(read.snapshot.projectPrefix).toBe("pkg");
+      expect(await readGitStatus(loose)).toEqual(read);
       const plan = planGitOp({ op: "commit", message: "linked" }, read.snapshot);
       if (!plan.ok) throw new Error(plan.reason);
       expect((await runGitPlan(alias, plan)).ok).toBe(true);
@@ -418,6 +422,7 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
       expect(await git(outer, "log", "-1", "--format=%s")).toBe("initial\n");
     } finally {
       fs.unlinkSync(alias);
+      fs.unlinkSync(loose);
     }
   });
   it("uses repository paths from a project subfolder, including a linked worktree", async () => {

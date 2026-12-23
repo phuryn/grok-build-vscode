@@ -219,6 +219,24 @@ describe("compact composer disclosure", () => {
     expect(ring.parentElement).toBe(h.node("#session-head"));
   });
 
+  it("gives the context details and the model picker one browser history step each", () => {
+    const h = setup();
+    const layers = (h.window as any).afkpilotLayers;
+    const steps: number[] = [];
+    h.window.addEventListener("afkpilot-layers", () => { steps.push(layers.historyDepth); });
+    h.post("contextUsage", { used: 62000, window: 100000 });
+    h.tap("#session-head #donut");
+    expect(layers.historyDepth).toBe(1);
+    expect(layers.dismissTop()).toBe(true);
+    expect(h.node("#context-popover").hidden).toBe(true);
+    h.tap("#gear-btn");
+    expect(layers.historyDepth).toBe(1);
+    expect(layers.dismissTop()).toBe(true);
+    expect(h.node("#gear-popover").hidden).toBe(true);
+    expect(layers.dismissTop()).toBe(false);
+    expect(steps).toEqual([1, 0, 1, 0]);
+  });
+
   it("preserves the provider's risky mode label and its direct menu", () => {
     const h = setup();
     const mode = h.node(".compact-mode-warning");

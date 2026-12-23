@@ -2702,6 +2702,7 @@
       finishOperation(operation, result, () => openChangeDiff(path));
       if (result && result.ok) {
         state.changes.diffPatch = result.patch || "";
+        state.changes.diffBranch = state.changes.snapshot?.branch;
         state.changes.diffTruncated = !!result.truncated;
       } else {
         state.changes.diffError = (result && result.reason) || "Could not read the diff.";
@@ -3472,7 +3473,7 @@
           // The project can change while the question is open, and another project
           // can hold a file with the same path.
           if (answer !== "discard" || currentScope?.id !== scopeId || currentState?.changes !== state) return;
-          await runChangesOp({ op: "revertFile", path: path });
+          await runChangesOp({ op: "revertFile", path: path, expectedBranch: state.diffBranch });
         });
         foot.appendChild(discard);
       }

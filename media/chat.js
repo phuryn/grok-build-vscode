@@ -2807,15 +2807,13 @@
       pickerSheet.close();
       gearHome.insertBefore(gearPopover, gearNext);
       pickerSheet.remove();
-      reportLayerDepth();
       gearBtn.focus({ preventScroll: true });
     }
-    const addOpen = !addPopover.hidden;
     addPopover.hidden = true;
-    if (addOpen) reportLayerDepth();
     historyPopover.hidden = true;
     repoPopover.hidden = true;
     contextPopover.hidden = true;
+    reportLayerDepth();
     if (compactComposer) donutEl.setAttribute("aria-expanded", "false");
     wherePopover.hidden = true;
     whereBtn.setAttribute("aria-expanded", "false");
@@ -3203,6 +3201,7 @@
     positionPopover(contextPopover, donutEl);
     contextPopover.hidden = false;
     if (compactComposer) donutEl.setAttribute("aria-expanded", "true");
+    reportLayerDepth();
   }
 
   function positionPopover(popover, btn) {
@@ -4174,6 +4173,13 @@
     return openFilePanelLayers()[0] || null;
   }
 
+  // The model sheet, the + menu and, on a phone, the context details. Opening
+  // one closes the others, so together they are one layer. With a mouse the
+  // picker and the context details go at the next click and don't take Back.
+  function composerMenuOpen() {
+    return pickerSheet.open || !addPopover.hidden || (compactComposer && !contextPopover.hidden);
+  }
+
   // Page-local capability: the shell decides what to do with these layers.
   // Read the surfaces themselves; only notification deduplication is cached.
   // The shell counts every open surface, even those beneath a modal.
@@ -4195,7 +4201,7 @@
       // once -- the project files panel, with Settings then raising the config
       // editor over it -- and each needs its own entry, or one Back closes
       // both and the person loses a panel they never dismissed.
-      return Number(pickerSheet.open) + Number(!addPopover.hidden) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
+      return Number(composerMenuOpen()) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
         + Number(!!railMenuEl?.classList.contains("rail-menu-project-where"))
         + Number(!!document.getElementById("settings-overlay"))
         + openFilePanelLayers().length + Number(!!openImageLayer())
@@ -4217,7 +4223,7 @@
         return true;
       }
       if (document.body.dataset.modalAbove) return false;
-      if (!addPopover.hidden) { closePopovers(); return true; }
+      if (composerMenuOpen()) { closePopovers(); return true; }
       if (touchMenuBackdrop) { closeRailMenuOnly(); return true; }
       if (railMenuEl?.classList.contains("rail-menu-project-where")) {
         const anchor = railMenuAnchorEl;
@@ -4232,7 +4238,6 @@
       // those -- so whenever it is up, it went up last. Its own full-screen
       // backdrop then hides the controls that would open anything else, so
       // nothing can arrive over it either.
-      if (pickerSheet.open) { closePopovers(); return true; }
       if (openImageLayer()) { closeImagePreview(); return true; }
       const settings = document.getElementById("settings-overlay");
       const files = openFilesLayer();
@@ -5663,11 +5668,11 @@
       document.body.appendChild(pickerSheet);
       pickerSheet.showModal();
       gearPopover.querySelector(".picker-page-back")?.focus({ preventScroll: true });
-      reportLayerDepth();
     } else {
       positionGearPopover(fromBtn || activeGearButton());
       if (page !== "main") gearPopover.querySelector(".picker-page-back")?.focus({ preventScroll: true });
     }
+    reportLayerDepth();
   }
 
   // Welcome "about" link → Settings → About. VS Code opens the editor tab;
