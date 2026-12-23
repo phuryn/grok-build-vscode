@@ -386,7 +386,6 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         value.fontScale > 160 ||
         typeof value.readRepliesAloud !== "boolean" ||
         (value.summarizeRepliesAloud !== undefined && typeof value.summarizeRepliesAloud !== "boolean") ||
-        (value.vibeAware !== undefined && value.vibeAware !== true) ||
         typeof value.usesTouch !== "boolean"
       ) return null;
       return {
@@ -397,7 +396,6 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
           ? { summarizeRepliesAloud: value.summarizeRepliesAloud }
           : {}),
         usesTouch: value.usesTouch,
-        ...(value.vibeAware === true ? { vibeAware: true } : {}),
       };
     case "summarizeSpeech":
       return Number.isSafeInteger(value.requestId) && typeof value.text === "string"
@@ -423,7 +421,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         ...(value.draftId !== undefined ? { draftId: value.draftId } : {}),
         ...(isWorktreeWhere(value.where) ? { where: value.where } : {}) };
     case "clearAllSessions":
-      return isRemoteCwd(value.cwd) ? msg as WebviewMsg : null;
+      return isRemoteCwd(value.cwd) && (value.vibe === undefined || value.vibe === true) ? msg as WebviewMsg : null;
     case "editLastMessage":
     case "rewindSession":
       return (value.keepFiles === undefined || typeof value.keepFiles === "boolean") &&

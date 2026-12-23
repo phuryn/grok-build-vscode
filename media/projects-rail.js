@@ -1736,7 +1736,7 @@
             confirmLabel: l10n("Clear all"),
             danger: true,
           });
-          if (ok) vscode.postMessage({ type: "clearAllSessions", cwd: repo.cwd });
+          if (ok) vscode.postMessage({ type: "clearAllSessions", cwd: repo.cwd, ...(state.vibeAdvertised ? { vibe: true } : {}) });
         },
       });
       return items;

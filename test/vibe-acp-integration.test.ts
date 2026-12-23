@@ -4,7 +4,9 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { AcpClient, type AcpClientOptions, type PermissionRequest } from "../src/acp";
 import { VibeBackend, VIBE_DEFAULT_MODEL, locateVibeCli } from "../src/vibe-backend";
-import { grokBackend } from "../src/grok-backend";
+import { GrokSidebar } from "../src/sidebar";
+import { Session } from "../src/session";
+import { projectProviderKey } from "../src/provider-ui";
 import { queueDeliveryHost } from "./remote-queue-fixture";
 import { supportsStopAndSend } from "../src/acp-backend";
 import { queueContributionId, queueSnapshotId } from "../src/queued-send";
@@ -22,6 +24,7 @@ function open(options: Partial<AcpClientOptions> = {}) {
 }
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-acp-test-")); });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(clients.splice(0).map(c => c.dispose()));
   fs.rmSync(root, { force: true, recursive: true });
 });
@@ -123,53 +126,41 @@ it("locates an executable in configured, PATH and uv bin order without a shell",
   expect(new VibeBackend().spawn({ cliPath: "C:/with space/vibe-acp.exe", cwd: root, env: {} })).toEqual({ command: "C:/with space/vibe-acp.exe", args: [], env: {}, shell: false });
 });
 
-it("rejects session actions from an older linked page, and permits queueing from a Vibe-aware page", async () => {
+it("queues a message for a running turn from a linked page", async () => {
   const h = queueDeliveryHost(new VibeBackend());
-  h.sidebar.sendRemoteClient = vi.fn();
-  await h.submit("legacy", "do not send");
-  expect(h.sidebar.sendRemoteClient).toHaveBeenCalledWith("viewer", expect.objectContaining({ type: "error", deliveryRefused: true }));
-  expect(h.session.queuedSends).toHaveLength(0);
-  await h.receive({ type: "setMode", modeId: "yolo" });
-  await h.receive({ type: "setModel", provider: "grok", modelId: "grok-build" });
-  expect(h.request).not.toHaveBeenCalled();
-  expect(h.sidebar.startSession).not.toHaveBeenCalled();
-  await h.receive({ type: "remotePreferences", fontScale: 100, readRepliesAloud: false, usesTouch: true, vibeAware: true });
   await h.submit("new", "wait for the turn");
   expect(h.session.queuedSends).toHaveLength(1);
   expect(supportsStopAndSend(h.session.provider)).toBe(true);
   expect(h.sidebar.queueSnapshot(h.session)).toMatchObject({ stopAndSend: true });
 });
 
-it("keeps Vibe model and history actions safe when an older page is on another agent", async () => {
-  const h = queueDeliveryHost(grokBackend, false);
-  h.session.hasHistory = false;
-  h.values["grok.providerModelCache"] = { vibe: { models: [{ modelId: VIBE_DEFAULT_MODEL }] } };
-  h.sidebar.providerConnectionState = { grok: true, vibe: true };
-  h.sidebar.vibeSessionCache = new Map([[root, [{ id: "cold-vibe", provider: "vibe", cwd: root }]]]);
-  const operations = ["switchModel", "updateModelPin", "renameSession", "deleteSession", "toggleSessionPin", "clearAllSessions"];
-  for (const operation of operations) h.sidebar[operation] = vi.fn();
-  h.sidebar.sendRemoteClient = vi.fn();
-  const messages = [
-    { type: "setModel", provider: "vibe", modelId: VIBE_DEFAULT_MODEL },
-    { type: "setModel", provider: "grok", modelId: VIBE_DEFAULT_MODEL },
-    { type: "toggleModelPin", provider: "grok", modelId: VIBE_DEFAULT_MODEL, pinned: true },
-    { type: "renameSession", id: "cold-vibe", name: "renamed" },
-    { type: "deleteSession", id: "cold-vibe" },
-    { type: "toggleSessionPin", id: "cold-vibe", pinned: true, cwd: root },
-    { type: "clearAllSessions", cwd: root },
-  ];
-  for (const message of messages) await h.receive(message);
-  expect(h.sidebar.sendRemoteClient).toHaveBeenCalledTimes(messages.length);
-  for (const operation of operations) expect(h.sidebar[operation]).not.toHaveBeenCalled();
-  await h.receive({ type: "setModel", provider: "grok", modelId: "grok-build" });
-  expect(h.sidebar.switchModel).toHaveBeenCalledTimes(1);
-  await h.receive({ type: "remotePreferences", fontScale: 100, readRepliesAloud: false, usesTouch: true, vibeAware: true });
-  await h.receive(messages[0]);
-  await h.receive(messages[3]);
-  await h.receive(messages[6]);
-  expect(h.sidebar.switchModel).toHaveBeenCalledTimes(2);
-  expect(h.sidebar.renameSession).toHaveBeenCalledOnce();
-  expect(h.sidebar.clearAllSessions).toHaveBeenCalledOnce();
+it.each([{ named: false }, { named: true }])("Clear history deletes Vibe chats only when the confirmation named Vibe (named=$named)", async ({ named }) => {
+  vi.stubEnv("GROK_HOME", path.join(root, "grok-home"));
+  const client = open(); await client.start();
+  const { sessionId } = await client.newSession();
+  const host: any = Object.create(GrokSidebar.prototype);
+  const parked = new Session(); parked.provider = "vibe"; parked.cwd = root; parked.activeSessionId = sessionId;
+  host.pool = new Set([parked]); host.focused = new Session();
+  host.remoteRepoScope = () => root; host.captureRemoteRequester = () => ({ clientId: "phone" });
+  host.remoteClients = { cwd: () => root, active: () => undefined };
+  host.state = { get: (_: string, fallback: unknown) => fallback, update: vi.fn(async () => {}) };
+  host.host = { appendLine: vi.fn(), showErrorMessage: vi.fn() };
+  host.localRepoCatalogEntries = () => [{ cwd: root }];
+  host.sessionCwdsForRepo = () => [root]; host.sessionCwd = () => root;
+  host.sessionHasLiveOwner = () => false; host.reservedSessionIds = () => []; host.editorSessions = () => [];
+  host.connectedProviders = () => ["vibe"]; host.hasProviderConsent = () => true;
+  host.locateProvider = () => "vibe-acp"; host.providerRunSignal = () => undefined;
+  host.createProviderBackend = () => {
+    const backend = new VibeBackend(); const spawn = backend.spawn.bind(backend);
+    backend.spawn = o => ({ ...spawn(o), command: process.execPath, args: [path.join(__dirname, "fixtures/fake-vibe-acp.cjs"), root] });
+    return backend;
+  };
+  host.vibeSessionCache = new Map([[projectProviderKey(root), [{ id: sessionId, provider: "vibe", cwd: root, displayName: "Chat" }]]]);
+  for (const cache of ["codexSessionCache", "claudeSessionCache", "sessionCache"]) host[cache] = new Map();
+  for (const method of ["reportRequester", "disposeSession", "refreshAdapterHistory", "postSessionsList", "sendLocalRepoSessionsPreview", "refreshRemoteRepoPreview", "removeUploadsForSessions", "removePlanReviews", "sendRemoteClient"]) host[method] = vi.fn();
+  await host.clearAllSessions(root, "remote", "phone", named);
+  expect(received().filter(r => r.method === "session/delete").map(r => r.params.sessionId)).toEqual(named ? [sessionId] : []);
+  expect(host.disposeSession.mock.calls.length > 0).toBe(named);
 });
 
 
@@ -177,7 +168,6 @@ it.each(["local", "remote"] as const)("stops and sends one chosen queued contrib
   const client = open(); await client.start(); await client.newSession();
   const h = queueDeliveryHost(new VibeBackend(), false);
   h.session.client = client; h.session.activeSessionId = client.sessionId;
-  await h.receive({ type: "remotePreferences", fontScale: 100, readRepliesAloud: false, usesTouch: true, vibeAware: true });
   const first = h.sidebar.handleSend("hold", false, h.session, "local");
   await vi.waitFor(() => expect(received().filter(r => r.method === "session/prompt")).toHaveLength(1));
   await h.sidebar.onMessage({ type: "queueSend", text: "first", chips: [] }, "local");

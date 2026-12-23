@@ -39,7 +39,7 @@ it("an old host never offers Vibe to the current linked page", () => {
   const h = open(true, false);
   pickerPage(h.window, h.doc, "more");
   expect(h.doc.body.textContent).not.toContain("Mistral 5 Flash");
-  expect(h.posted.some(m => m.provider === "vibe" || m.vibeAware)).toBe(false);
+  expect(h.posted.some(m => m.provider === "vibe")).toBe(false);
 });
 it("gives terminal setup instructions only with Vibe advertisement", () => {
   const h = open();
@@ -56,4 +56,15 @@ it.each([false, true])("names the slow starter on desk and linked devices (remot
   expect(h.doc.querySelector(".startup-stage")?.textContent).toBe("Opening the conversation");
   dispatch(h.window, { type: "startupStatus", provider: "vibe", stage: null, elapsedMs: 10500 });
   expect((h.doc.getElementById("startup-strip") as HTMLElement).hidden).toBe(true);
+});
+it.each([false, true])("Clear history names Vibe and says so only when the host offers it (advertised=%s)", async advertised => {
+  const h = open(true, advertised);
+  dispatch(h.window, { type: "repos", entries: [{ cwd: "/work", label: "work", available: true, pinned: false, updatedAt: 0 }], selectedCwd: "/work", activeCwd: "/work" });
+  click(h.window, h.doc.getElementById("history-btn") as HTMLElement);
+  dispatch(h.window, { type: "sessions", entries: [{ id: "a", displayName: "One", provider: "grok", cwd: "/work", updatedAt: "2026-12-24T00:00:00Z" }], activeId: null });
+  click(h.window, h.doc.querySelector(".history-clear-all") as HTMLElement);
+  expect(h.doc.querySelector(".confirm-body")?.textContent?.includes("Mistral Vibe")).toBe(advertised);
+  click(h.window, h.doc.querySelector(".confirm-overlay .confirm-danger") as HTMLElement);
+  await Promise.resolve();
+  expect(h.posted.filter(m => m.type === "clearAllSessions")).toEqual([{ type: "clearAllSessions", cwd: "/work", ...(advertised ? { vibe: true } : {}) }]);
 });

@@ -1081,7 +1081,6 @@ export class GrokSidebar {
   private vibeSessionCache = new Map<string, SessionListEntry[]>();
   private vibeModelProbe?: Promise<boolean>;
   private vibeLocated = false;
-  private vibeAwareClients = new Set<string>();
   private deepseekSessionCache = new Map<string, SessionListEntry[]>();
   private deepseekModelProbe?: Promise<void>;
   private providerConnectionState: ProviderConnections = {};
@@ -16400,23 +16399,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const remoteBound = origin === "remote" && clientId
       ? this.remoteClients.active(clientId)
       : undefined;
-    if (origin === "remote" && clientId && !this.vibeAwareClients?.has(clientId)) {
-      // Older pages can display a Vibe model or history row under Grok's name.
-      // A clear-history confirmation on those pages also omits Vibe entirely.
-      const rowId = msg.type === "deleteSession" || msg.type === "renameSession" || msg.type === "toggleSessionPin" ? msg.id : undefined;
-      const vibeRow = !!rowId && (this.liveSessionById(rowId)?.provider === "vibe"
-        || this.continuationMeta(rowId)?.provider === "vibe"
-        || [...(this.vibeSessionCache?.values() ?? [])].some(entries => entries.some(entry => entry.id === rowId)));
-      const vibeModel = (msg.type === "setModel" || msg.type === "toggleModelPin")
-        && this.providerForRequestedModel(msg.modelId, "grok") === "vibe";
-      if ((remoteBound?.provider === "vibe" && remoteRequiresBoundSession(msg.type))
-          || ("provider" in msg && msg.provider === "vibe") || vibeRow || vibeModel
-          || (msg.type === "clearAllSessions" && this.hasProviderConsent("vibe"))) {
-        this.sendRemoteClient(clientId, { type: "error", text: "Refresh this page to use Mistral Vibe.",
-          ...(msg.type === "send" || msg.type === "queueSubmit" ? { submissionId: msg.submissionId, deliveryRefused: true } : {}) });
-        return;
-      }
-    }
     if (msg.type === "toggleModelPin") {
       await this.updateModelPin(msg, origin === "remote" ? remoteBound : tab?.session ?? this.focused);
       return;
@@ -16589,8 +16571,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             msg.fontScale >= 80 &&
             msg.fontScale <= 160
           ) {
-            if (msg.vibeAware === true) (this.vibeAwareClients ??= new Set()).add(clientId);
-            else this.vibeAwareClients?.delete(clientId);
             this.remoteClients.setMetadata(clientId, {
               fontScale: msg.fontScale,
               readRepliesAloud: msg.readRepliesAloud,
@@ -18364,7 +18344,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         else await this.deleteSession(msg.id, msg.name, origin, clientId, msg.cwd);
         break;
       case "clearAllSessions":
-        await this.clearAllSessions(msg.cwd, origin, clientId);
+        await this.clearAllSessions(msg.cwd, origin, clientId, msg.vibe === true);
         break;
       case "pickFile":
         await trackAttachment(() => this.pickFileFromComputer(attachmentOwner, tab));
@@ -21321,7 +21301,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     requestedCwd: string,
     origin: MsgOrigin,
     clientId?: string,
+    namesVibe = false,
   ): Promise<void> {
+    // A page from before Vibe asks about the agents it knows. Vibe's chats stay.
+    const clears = (provider: AcpProvider) => provider !== "vibe" || namesVibe;
     // Any project in the host's own catalog, not just the selected one — the rail
     // offers this per project, and the catalog is the boundary (see
     // remoteRepoScope). A path the host has never discovered still gets nothing.
@@ -21352,7 +21335,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const repoCwdKeys = new Set(repoCwds.map(normalizeFsPath));
     const exiting: Promise<void>[] = [];
     for (const s of [...this.pool]) {
-      if (!supportsHistoryDeletion(s.provider)) continue;
+      if (!supportsHistoryDeletion(s.provider) || !clears(s.provider)) continue;
       if (this.sessionHasLiveOwner(s)) continue;
       if (!repoCwdKeys.has(normalizeFsPath(this.sessionCwd(s)))) continue;
       exiting.push(this.disposeSession(s));
@@ -21393,7 +21376,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         `${providerDisplayName(provider)} history deletion is not supported, so its conversations were not cleared.`,
       );
     }
-    for (const provider of this.connectedProviders().filter(supportsSessionDeletion)) {
+    for (const provider of this.connectedProviders().filter(p => supportsSessionDeletion(p) && clears(p))) {
       try {
         await this.refreshAdapterHistory(provider, cwd);
         adapterHistoryChecked.add(provider);
@@ -26996,7 +26979,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   /** The sole remote-client release path: abandon its session before deleting ownership. */
   private releaseRemoteClient(clientId: string): void {
-    this.vibeAwareClients?.delete(clientId);
     this.forgetPostedVoiceConfigured(`remote:${clientId}`);
     const current = this.remoteClients.active(clientId);
     const preserveLogicalTab = (

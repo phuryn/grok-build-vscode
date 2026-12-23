@@ -7323,7 +7323,7 @@
         confirmLabel: l10n("Delete All"),
         danger: true,
       }).then((ok) => {
-        if (ok) vscode.postMessage({ type: "clearAllSessions", cwd: repoPath });
+        if (ok) vscode.postMessage({ type: "clearAllSessions", cwd: repoPath, ...(vibeAdvertised ? { vibe: true } : {}) });
       });
     };
     footer.appendChild(clearBtn);
@@ -12116,7 +12116,7 @@
           }).then((ok) => {
             // `clearAllSessions` is repo-addressed, so this works on a project
             // the host does not currently have selected — no switch needed.
-            if (ok) vscode.postMessage({ type: "clearAllSessions", cwd: repo.cwd });
+            if (ok) vscode.postMessage({ type: "clearAllSessions", cwd: repo.cwd, ...(vibeAdvertised ? { vibe: true } : {}) });
           });
         },
       };
@@ -21333,7 +21333,6 @@ ${fullText}`
       readRepliesAloud: state.remoteTts,
       summarizeRepliesAloud: state.remoteSummarizeRepliesAloud,
       usesTouch: remoteUsesTouchComposer(),
-      ...(vibeAdvertised ? { vibeAware: true } : {}),
     });
   }
 
@@ -27497,7 +27496,6 @@ ${fullText}`
         museAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "muse");
         museAvailable = museAdvertised && msg.providers.some(p => p && p.id === "muse" && !p.unavailableReason);
         vibeAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "vibe");
-        if (vibeAdvertised) reportRemotePreferences();
         deepseekAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "deepseek");
         agyAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "agy");
         if (!deepseekAdvertised) {
@@ -29414,7 +29412,7 @@ ${fullText}`
         finishTurn();
         revealTurnFooter();
         state.turnForkSessionId = null;
-    state.wholeForkSessionId = null;
+        state.wholeForkSessionId = null;
         document.body.classList.remove("turn-fork-supported");
         if (state.modelCatalogPending) setModelCatalogPending(false);
         stopProcessingCue();

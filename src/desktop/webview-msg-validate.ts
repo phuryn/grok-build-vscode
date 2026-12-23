@@ -109,7 +109,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isNumber(raw.fontScale) || !isBoolean(raw.readRepliesAloud) || !isBoolean(raw.usesTouch)) {
         return null;
       }
-      if (!opt(raw.summarizeRepliesAloud, isBoolean) || (raw.vibeAware !== undefined && raw.vibeAware !== true)) return null;
+      if (!opt(raw.summarizeRepliesAloud, isBoolean)) return null;
       break;
     case "send":
       if (!isString(raw.text)) return null;
@@ -482,7 +482,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!opt(raw.name, isString) || !opt(raw.cwd, isString)) return null;
       break;
     case "clearAllSessions":
-      if (!isString(raw.cwd)) return null;
+      if (!isString(raw.cwd) || (raw.vibe !== undefined && raw.vibe !== true)) return null;
       break;
     case "mentionQuery":
       if (!isString(raw.query)) return null;

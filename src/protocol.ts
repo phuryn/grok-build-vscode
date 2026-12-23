@@ -1305,7 +1305,7 @@ export type WebviewMsg =
   | { type: "cloudHostUpdate" }
   | { type: "ready"; tabToken?: string; projectImport?: true }
   // Browser-owned remote preferences reported for session_start telemetry.
-  | { type: "remotePreferences"; vibeAware?: true; fontScale: number; readRepliesAloud: boolean; summarizeRepliesAloud?: boolean; usesTouch: boolean }
+  | { type: "remotePreferences"; fontScale: number; readRepliesAloud: boolean; summarizeRepliesAloud?: boolean; usesTouch: boolean }
   | { type: "send"; text: string; chips?: FileChip[]; requireChips?: true; bare?: boolean; queuedSendId?: string; submissionId?: string; sessionId?: string; firstPrompt?: boolean }
   // `cwd` names the project to start in, for a client that can SEE which project
   // it is asking for — the VS Code rail's per-project "+". Optional and additive:
@@ -1636,7 +1636,8 @@ export type WebviewMsg =
   // the client's selected repo, exactly as before.
   | { type: "renameSession"; id: string; name: string; cwd?: string }
   | { type: "deleteSession"; id: string; name?: string; cwd?: string }
-  | { type: "clearAllSessions"; cwd: string }
+  // `vibe` says the confirmation named Mistral Vibe; without it Vibe's chats are kept.
+  | { type: "clearAllSessions"; cwd: string; vibe?: true }
   | { type: "pickFile" }
   // The composer's `@` file popover: the current token after `@`, posted on
   // every keystroke; answered by `mentionResults`.
