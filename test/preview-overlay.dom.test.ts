@@ -85,10 +85,20 @@ describe("preview overlay — View all", () => {
     expect(h.doc.getElementById("preview-overlay")).not.toBeNull();
     expect(h.doc.body.dataset.modalAbove).toBeUndefined();
     (h.window as any).__grokFilePanelOpenSettings();
-    expect((h.window as any).afkpilotLayers.depth).toBe(1);
+    const layers = (h.window as any).afkpilotLayers;
+    expect(layers.depth).toBe(2);
     h.doc.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(h.doc.getElementById("settings-overlay")).toBeNull();
     expect(h.doc.body.dataset.modalAbove).toBeUndefined();
+    // Browser Back closes one at a time, Settings first.
+    if (!h.doc.getElementById("preview-overlay")) click(h.window, viewAllButtons(h.doc)[0]);
+    (h.window as any).__grokFilePanelOpenSettings();
+    expect(layers.dismissTop()).toBe(true);
+    expect(h.doc.getElementById("settings-overlay")).toBeNull();
+    expect(h.doc.getElementById("preview-overlay")).not.toBeNull();
+    expect(layers.dismissTop()).toBe(true);
+    expect(h.doc.getElementById("preview-overlay")).toBeNull();
+    expect(layers.depth).toBe(0);
   });
 
   it("posts openText when the host does not advertise previewInApp", () => {

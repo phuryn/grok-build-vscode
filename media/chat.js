@@ -4234,7 +4234,6 @@
       // nothing can arrive over it either.
       if (pickerSheet.open) { closePopovers(); return true; }
       if (openImageLayer()) { closeImagePreview(); return true; }
-      if (document.getElementById("preview-overlay")) { closePreviewOverlay(); return true; }
       const settings = document.getElementById("settings-overlay");
       const files = openFilesLayer();
       // Settings covers the files toggle, so it normally opens last. But an
@@ -4250,6 +4249,8 @@
         files.setOpen(false);
         return true;
       }
+      // Everything else opens over the preview, Settings and Files included.
+      if (document.getElementById("preview-overlay")) { closePreviewOverlay(); return true; }
       return false;
     },
     // The shell closes toolbar popovers when opening its own Projects drawer.
