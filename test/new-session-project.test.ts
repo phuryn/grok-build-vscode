@@ -113,3 +113,23 @@ it.each([
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+it("tells a remote page that a fresh chat holds none of the last one's files before it can send", async () => {
+  // The page kept showing them, and the first prompt went without them.
+  const remoteClients = new RemoteClientState("/beta");
+  remoteClients.ready("view");
+  const left = new Session();
+  left.chips = [{ id: "file", path: "/alpha/notes.txt", relPath: "notes.txt" }] as any;
+  remoteClients.setActive("view", left);
+  const frames: any[] = [];
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    focused: new Session(), remoteClients, workspaceRoot: () => "/beta", clearSettledCliUpdates: () => {}, parkRemoteSession: () => {},
+    dropRemoteVoice: () => {}, findUnusedEmptySession: () => undefined, defaultProviderForProject: () => "grok",
+    emit: (_session: Session, msg: unknown) => frames.push(msg), sendRemoteClient: (_id: string, msg: unknown) => frames.push(msg),
+    startSession: async (_id: unknown, session: Session) => { session.activeSessionId = "fresh"; }, persistWorktreeBinding: async () => {},
+    sweepEmptySessions: () => {}, sessionCwd: () => "/beta", postRepoCatalog: () => {}, sendRemoteSessionList: () => {}, setSessionCwd: () => {},
+  });
+  await sidebar.newRemoteSession("view", true, (id: string) => frames.push({ type: "composerDraftSession", sessionId: id }));
+  expect(frames).toEqual([{ type: "clearMessages" }, { type: "chips", chips: [] }, { type: "composerDraftSession", sessionId: "fresh" }]);
+  expect(left.chips).toHaveLength(1);
+});

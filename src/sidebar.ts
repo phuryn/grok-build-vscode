@@ -28023,6 +28023,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.provider = spawn?.provider ?? this.defaultProviderForProject(cwd);
     this.remoteClients.setActive(clientId, session);
     this.emit(session, { type: "clearMessages" });
+    // Files attached in the chat being left stay with it. Unsaid, the page kept
+    // showing them here and the first prompt went without them.
+    this.sendRemoteClient(clientId, { type: "chips", chips: session.chips });
     await this.startSession(undefined, session, "replace", undefined, {
       agyRemoteClientId: clientId, ...(spawn?.modelId || spawn?.continuation ? { modelId: spawn.modelId } : {}),
       ...(spawn?.continuation ? { continuation: spawn.continuation } : {}),
