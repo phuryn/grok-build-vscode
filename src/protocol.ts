@@ -920,7 +920,7 @@ export type HostMsg =
     }
   | { type: "gitFileDiffResult"; requestId?: string; cwd: string; path: string; ok: false; reason: string }
   /** Host-owned turn identity, emitted immediately after agentStart. No ref on the wire. */
-  | { type: "turnDiffBaseline"; turnId: string; cwd: string }
+  | { type: "turnDiffBaseline"; turnId: string; cwd: string; repoRoot?: string }
   | { type: "turnFileDiffResult"; requestId: string; turnId: string; cwd: string; path: string; ok: true; patch: string; truncated: boolean }
   | { type: "turnFileDiffResult"; requestId: string; turnId: string; cwd: string; path: string; ok: false; reason: string }
   /**
@@ -1719,6 +1719,7 @@ export type WebviewMsg =
       requestId?: string;
       cwd: string;
       op: "commit" | "push" | "newBranch" | "revertFile";
+      expectedBranch?: string | null;
       message?: string;
       push?: boolean;
       paths?: string[];

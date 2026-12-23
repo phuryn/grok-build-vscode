@@ -416,6 +416,12 @@ describe("planGitOp — commit", () => {
     ],
   });
 
+  it.each([{ op: "commit", message: "x" }, { op: "commit", message: "x", push: true }, { op: "push" }] as const)(
+    "refuses $op when the displayed branch has changed", request => {
+      expect(planGitOp({ ...request, expectedBranch: "feature/old" } as Parameters<typeof planGitOp>[0],
+        { ...clean, ahead: 1 })).toEqual({ ok: false, reason: "The checked-out branch is now feature/x. Refresh Changes and try again." });
+    });
+
   it("stages everything and commits", () => {
     const plan = planOrThrow(planGitOp({ op: "commit", message: "Fix the thing" }, clean));
     expect(plan.steps.map((step) => step.args)).toEqual([
@@ -431,8 +437,8 @@ describe("planGitOp — commit", () => {
     const plan = planOrThrow(
       planGitOp({ op: "commit", message: "Drop b", paths: ["src/b.ts"] }, clean),
     );
-    expect(plan.steps[0].args).toEqual(["add", "-A", "--", "src/b.ts"]);
-    expect(plan.steps[1].args).toEqual(["commit", "-m", "Drop b", "--", "src/b.ts"]);
+    expect(plan.steps[0].args).toEqual(["--literal-pathspecs", "add", "-A", "--", "src/b.ts"]);
+    expect(plan.steps[1].args).toEqual(["--literal-pathspecs", "commit", "-m", "Drop b", "--", "src/b.ts"]);
     expect(plan.title).toBe("Commit 1 file");
   });
 

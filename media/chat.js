@@ -2802,7 +2802,9 @@
       reportLayerDepth();
       gearBtn.focus({ preventScroll: true });
     }
+    const addOpen = !addPopover.hidden;
     addPopover.hidden = true;
+    if (addOpen) reportLayerDepth();
     historyPopover.hidden = true;
     repoPopover.hidden = true;
     contextPopover.hidden = true;
@@ -3342,27 +3344,19 @@
     return el;
   }
 
-  // Dialogs can overlap (including a wizard arriving from the host), and close
-  // in either order. Only marker presence is a contract; its name is diagnostic.
-  // Per-element ownership makes repeated close paths harmless without keeping
-  // a registry of dialogs or their closers.
-  let modalAboveCount = 0;
-  // The open questions' Cancel answers, topmost last. Browser Back gives that
-  // answer, so a question counts as a layer: Back must not leave the page with
-  // the unsaved edit it asks about.
-  const questionCancels = [];
-  function markModalAbove(dialog, name) {
-    if (dialog._modalAbove) return;
-    dialog._modalAbove = true;
-    modalAboveCount += 1;
+  // Dialogs can overlap and close in either order. Register their ordinary
+  // cancel action here; a dialog without one keeps Back from dismissing it.
+  const modalsAbove = new Map();
+  function markModalAbove(dialog, name, cancel) {
+    if (modalsAbove.has(dialog)) return;
+    modalsAbove.set(dialog, { name, cancel });
     document.body.dataset.modalAbove = name;
     reportLayerDepth();
   }
   function unmarkModalAbove(dialog) {
-    if (!dialog || !dialog._modalAbove) return;
-    dialog._modalAbove = false;
-    modalAboveCount -= 1;
-    if (!modalAboveCount) delete document.body.dataset.modalAbove;
+    if (!modalsAbove.delete(dialog)) return;
+    if (!modalsAbove.size) delete document.body.dataset.modalAbove;
+    else document.body.dataset.modalAbove = [...modalsAbove.values()].at(-1).name;
     reportLayerDepth();
   }
 
@@ -3413,7 +3407,6 @@
         settled = true;
         document.removeEventListener("keydown", onKey, true);
         overlay.remove();
-        questionCancels.splice(questionCancels.indexOf(cancel), 1);
         unmarkModalAbove(overlay);
         resolve(v === undefined ? undefined : checkbox && v === "confirm" ? { checked: checkbox.checked } : opts.booleanResult ? v === "confirm" : v);
       };
@@ -3443,8 +3436,7 @@
       panel.appendChild(actions);
       overlay.appendChild(panel);
       document.body.appendChild(overlay);
-      questionCancels.push(cancel);
-      markModalAbove(overlay, "confirm");
+      markModalAbove(overlay, "confirm", cancel);
       focusButton.focus();
     });
   }
@@ -4174,32 +4166,37 @@
 
   // Page-local capability: the shell decides what to do with these layers.
   // Read the surfaces themselves; only notification deduplication is cached.
-  // A dialog above owns this gesture; Back with one up behaves as it always
-  // did: it can leave the page. Dialogs do not register Back closers here.
+  // The shell counts every open surface, even those beneath a modal.
   window.afkpilotLayers = {
     // WHY `depth` is 0, which the count alone cannot say. The shell has to be
     // able to tell "nothing is open" from "a dialog owns this gesture": with a
     // full-screen Add-project form up it was closing the drawer BEHIND the
     // form, so the press looked like it had done nothing at all.
     get modalAbove() { return !!document.body.dataset.modalAbove; },
-    get questionOpen() { return questionCancels.length > 0; },
+    get questionOpen() { return [...modalsAbove.values()].some(modal => modal.name === "confirm"); },
     get projectImportOpen() { return IS_REMOTE && !!(projectImportDialog || projectImportRequest); },
     get depth() {
-      const importing = this.projectImportOpen;
-      if (document.body.dataset.modalAbove && !importing
-          && (!questionCancels.length || modalAboveCount > questionCancels.length)) return 0;
+      if (this.modalAbove && !this.projectImportOpen
+          && (!this.questionOpen || [...modalsAbove.values()].some(modal => modal.name !== "confirm"))) return 0;
+      return this.historyDepth;
+    },
+    get historyDepth() {
       // Each open overlay COUNTS, rather than "is one open": two can be up at
       // once -- the project files panel, with Settings then raising the config
       // editor over it -- and each needs its own entry, or one Back closes
       // both and the person loses a panel they never dismissed.
-      return Number(pickerSheet.open) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
+      return Number(pickerSheet.open) + Number(!addPopover.hidden) + Number(!!touchMenuBackdrop) + Number(!!touchPage) + Number(!!projectSheet)
         + Number(!!railMenuEl?.classList.contains("rail-menu-project-where"))
         + Number(!!document.getElementById("settings-overlay"))
-        + openFilePanelLayers().length + Number(!!openImageLayer()) + Number(importing) + questionCancels.length;
+        + openFilePanelLayers().length + Number(!!openImageLayer())
+        + Number(IS_REMOTE && !!projectImportRequest && !projectImportDialog) + modalsAbove.size;
     },
     dismissTop() {
-      if (questionCancels.length) { questionCancels.at(-1)(); return true; }
-      if (IS_REMOTE && projectImportDialog) { cancelProjectImport(); return true; }
+      const modal = [...modalsAbove.values()].at(-1);
+      if (modal) {
+        if (!modal.cancel) return false;
+        return modal.cancel() !== false;
+      }
       if (IS_REMOTE && projectImportRequest) {
         const { offerId, trigger } = projectImportRequest;
         projectImportRequest = null;
@@ -4209,6 +4206,7 @@
         return true;
       }
       if (document.body.dataset.modalAbove) return false;
+      if (!addPopover.hidden) { closePopovers(); return true; }
       if (touchMenuBackdrop) { closeRailMenuOnly(); return true; }
       if (railMenuEl?.classList.contains("rail-menu-project-where")) {
         const anchor = railMenuAnchorEl;
@@ -4242,18 +4240,14 @@
       }
       return false;
     },
-    // Not a layer, and deliberately not part of `depth`/`dismissTop`: a toolbar
-    // popover does not own Back. The shell needs it because a phone opens the
-    // projects drawer OVER the conversation, and a model/mode/context popover
-    // left hanging there belongs to the screen underneath — the drawer is the
-    // page's own layer, so only the page knows it opened.
+    // The shell closes toolbar popovers when opening its own Projects drawer.
     closePopovers() { closePopovers(); },
     replaceLayer(action) { replaceLayer(action); },
   };
-  let lastLayerDepth = window.afkpilotLayers.depth;
+  let lastLayerDepth = window.afkpilotLayers.historyDepth;
   function reportLayerDepth() {
     if (replacingLayer) return;
-    const depth = window.afkpilotLayers.depth;
+    const depth = window.afkpilotLayers.historyDepth;
     if (depth === lastLayerDepth) return;
     lastLayerDepth = depth;
     window.dispatchEvent(new CustomEvent("afkpilot-layers"));
@@ -4460,7 +4454,7 @@
       panel.appendChild(actions);
       overlay.appendChild(panel);
       document.body.appendChild(overlay);
-      markModalAbove(overlay, "prompt");
+      markModalAbove(overlay, "prompt", () => done(null));
       field.focus();
       field.select();
     });
@@ -4552,7 +4546,7 @@
     panel.append(closeBtn, title, body, actions);
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
-    markModalAbove(overlay, "remote-explainer");
+    markModalAbove(overlay, "remote-explainer", done);
     moreBtn.focus();
   }
 
@@ -4636,7 +4630,7 @@
 
     section(l10n("Settings"));
     item(`<span class="gear-lead">${ICON.gear}<span>${escapeHtml(l10n("Settings"))}</span></span>`, () => {
-      openSettingsCategory(undefined, target === addPopover ? addBtn : appSettingsButton());
+      replaceLayer(() => openSettingsCategory(undefined, target === addPopover ? addBtn : appSettingsButton()));
     });
     // Older hosts have no provider account frame; retain their existing action.
     if (target === gearPopover && !IS_REMOTE && !state.providersKnown) {
@@ -6654,6 +6648,7 @@
     renderAddPopover();
     positionPopover(addPopover, addBtn);
     addPopover.hidden = false;
+    reportLayerDepth();
   }
 
   function renderAddPopover() {
@@ -8934,7 +8929,7 @@
 
   function starPromptSlotReady() {
     return !state.busy && !state.replaying && !settingsSurface && !state.appUpdate
-      && !modalAboveCount && !document.querySelector(".welcome-cli-update")
+      && !modalsAbove.size && !document.querySelector(".welcome-cli-update")
       && !messagesEl.querySelector(".card:is(.permission, .question, .plan):not(.resolved, .plan-history)")
       && !input.value && !composerHasSendIntent("", state.chips);
   }
@@ -11076,7 +11071,7 @@
       githubState: state.githubState || undefined,
       repos: state.githubRepos,
     });
-    markModalAbove(scrim, "add-project");
+    markModalAbove(scrim, "add-project", closeAddProjectForm);
     api.focus();
   }
 
@@ -13321,7 +13316,7 @@
     document.body.appendChild(dialog);
     projectImportDialog = dialog;
     dialog.showModal();
-    markModalAbove(dialog, "project-import");
+    markModalAbove(dialog, "project-import", cancelProjectImport);
     $("project-import-title").focus();
   }
 
@@ -14887,7 +14882,15 @@
     if (!state.deviceLoginByProvider[provider]) connectWizard.lastDevice = { status: "starting" };
     renderConnectWizard();
     // Settings underneath must yield both its Escape handler and its Tab trap.
-    markModalAbove(overlay, "connect-wizard");
+    markModalAbove(overlay, "connect-wizard", () => {
+      const cancel = overlay.querySelector('[data-act="cancelDeviceLogin"]');
+      if (cancel) cancel.click();
+      else {
+        const device = state.deviceLoginByProvider[provider] || connectWizard?.lastDevice;
+        if (overlay.querySelector(".onb-install-progress") || device?.status === "verifying") return false;
+        closeConnectWizard();
+      }
+    });
     const focusTarget = body.querySelector(".onb-action") || closeBtn;
     try { focusTarget.focus(); } catch { /* focus is a courtesy, never a failure */ }
   }
@@ -16109,7 +16112,7 @@
       // are grok-diff: text documents, so VS Code's native image diff never
       // applies. A truncated diff still has hunks, so the case this exists for
       // keeps its button.
-      if (!IS_REMOTE && hunks.length) {
+      if (!IS_REMOTE && hunks.length && turnFileInProject(path, baseline)) {
         const preview = document.createElement("button");
         preview.className = "preview-link";
         preview.textContent = "open diff →";
@@ -16148,6 +16151,37 @@
       if (sl.startsWith(cl + "/")) s = s.slice(cwd.length + 1);
     }
     return s || "Unknown file";
+  }
+
+  function turnRepositoryPath(p, baseline) {
+    if (!baseline?.repoRoot) return turnEditDisplayPath(p, baseline?.cwd);
+    const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(baseline.repoRoot);
+    const slashes = value => windows ? String(value).replace(/\\/g, "/") : String(value);
+    const raw = slashes(p || "");
+    const cwd = slashes(baseline.cwd).replace(/\/+$/, "");
+    const repo = slashes(baseline.repoRoot).replace(/\/+$/, "");
+    const absolute = raw.startsWith("/") || /^[A-Za-z]:\//.test(raw);
+    const parts = (absolute ? raw : cwd + "/" + raw).split("/");
+    const normalized = [];
+    for (const part of parts) {
+      if (part === ".") continue;
+      if (part === ".." && normalized.length > 1) normalized.pop();
+      else normalized.push(part);
+    }
+    const full = normalized.join("/");
+    const fold = value => windows ? value.toLowerCase() : value;
+    if (fold(full) === fold(repo)) return "";
+    return fold(full).startsWith(fold(repo) + "/") ? full.slice(repo.length + 1) : full;
+  }
+
+  function turnFileInProject(path, baseline) {
+    if (!baseline.repoRoot) return true;
+    const projectPath = turnRepositoryPath(baseline.cwd, baseline);
+    if (!projectPath) return true;
+    const prefix = projectPath + "/";
+    return /^[A-Za-z]:[\\/]|^\\\\/.test(baseline.repoRoot)
+      ? path.toLowerCase().startsWith(prefix.toLowerCase())
+      : path.startsWith(prefix);
   }
 
   function recordTurnEdit(turn, toolCallId, path, added, removed, openDiff, oldText, newText) {
@@ -16208,10 +16242,10 @@
    *  LEFT so the folders nearest the file survive. Only when the filename alone
    *  cannot fit does it ellipsize; see chat.css for the ladder.
    *  `title` keeps the original path reachable. */
-  function turnDiffFilePathEl(rawPath) {
+  function turnDiffFilePathEl(rawPath, repositoryRelative = false) {
     const el = document.createElement("span");
     el.className = "turn-diff-file-path";
-    const shown = turnEditDisplayPath(rawPath);
+    const shown = repositoryRelative ? rawPath : turnEditDisplayPath(rawPath);
     if (rawPath) el.title = rawPath;
     const cut = shown.lastIndexOf("/");
     if (cut < 0) {
@@ -16332,7 +16366,7 @@
       // `revealId` is wired below in both cases for a third one: a baseline
       // exists and the host's git capture failed.
       const clickable = !!el._turnDiffBaseline || (!hostKeepsTurnBaselines() && !isDel && !!revealId);
-      const diffPath = turnEditDisplayPath(f.path, el._turnDiffBaseline && el._turnDiffBaseline.cwd);
+      const diffPath = turnRepositoryPath(f.path, el._turnDiffBaseline);
       const row = document.createElement(clickable ? "button" : "div");
       row.className = "turn-diff-file"
         + (clickable ? " has-diff" : "")
@@ -16356,7 +16390,7 @@
       letter.textContent = status;
       letter.title = isDel ? "Deleted" : f.action === "created" ? "Added" : "Modified";
       row.appendChild(letter);
-      row.appendChild(turnDiffFilePathEl(f.path));
+      row.appendChild(turnDiffFilePathEl(el._turnDiffBaseline?.repoRoot ? diffPath : f.path, !!el._turnDiffBaseline?.repoRoot));
       if (!isDel) row.appendChild(makeDiffStat(f.added, f.removed));
       list.appendChild(row);
     }
@@ -19184,7 +19218,8 @@ ${fullText}`
     button.type = "button";
     button.title = l10n("Copy message");
     button.setAttribute("aria-label", l10n("Copy message"));
-    button.innerHTML = `<span class="msg-action-glyph">${ICON.copy}</span>`;
+    button.innerHTML = `<span class="msg-action-glyph msg-copy-source">${ICON.copy}</span>`
+      + `<span class="msg-action-glyph msg-copy-check">${ICON.check}</span>`;
     return button;
   }
 
@@ -28349,7 +28384,7 @@ ${fullText}`
         break;
       }
       case "turnDiffBaseline":
-        state.turn.baseline = { turnId: msg.turnId, cwd: msg.cwd };
+        state.turn.baseline = { turnId: msg.turnId, cwd: msg.cwd, repoRoot: msg.repoRoot };
         break;
       case "turnFileDiffResult":
         handleTurnFileDiffResult(msg);
@@ -30461,6 +30496,7 @@ ${fullText}`
           type: "gitRun",
           cwd,
           op: request.op,
+          expectedBranch: request.expectedBranch,
           message: request.message,
           push: request.push,
           paths: request.paths,
@@ -30683,6 +30719,13 @@ ${fullText}`
   contextPopover.addEventListener("click", (e) => e.stopPropagation());
   repoPopover.addEventListener("click", (e) => e.stopPropagation());
   addPopover.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || addPopover.hidden || document.body.dataset.modalAbove) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closePopovers();
+    addBtn.focus();
+  }, true);
   historyPopover.addEventListener("click", (e) => e.stopPropagation());
   document.addEventListener("click", (e) => {
     // Math / mermaid export actions (Copy source, Download as PNG/SVG, Open as PNG).
@@ -30857,16 +30900,17 @@ ${fullText}`
       e.stopPropagation();
       const msgEl = msgCopyBtn.closest(".msg, .delegation-result");
       const text = (msgEl && msgEl._copyText) || "";
+      if (!text.trim()) {
+        msgCopyBtn.classList.remove("copied");
+        msgCopyBtn.title = l10n("Message text is unavailable.");
+        msgCopyBtn.setAttribute("aria-label", msgCopyBtn.title);
+        return;
+      }
+      if (!navigator.clipboard?.writeText) return;
       navigator.clipboard.writeText(text).then(() => {
-        const glyph = msgCopyBtn.querySelector(".msg-action-glyph");
-        const prevGlyph = glyph ? glyph.innerHTML : "";
-        if (glyph) glyph.innerHTML = ICON.check;
         msgCopyBtn.classList.add("copied");
-        setTimeout(() => {
-          if (glyph) glyph.innerHTML = prevGlyph;
-          msgCopyBtn.classList.remove("copied");
-        }, 1500);
-      });
+        setTimeout(() => msgCopyBtn.classList.remove("copied"), 1500);
+      }).catch(() => {});
       return;
     }
     const msgRewindBtn = e.target.closest(".msg-rewind-btn");

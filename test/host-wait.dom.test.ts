@@ -304,6 +304,26 @@ describe("one page-local waiting strip", () => {
     expect(latest(h, "writeProviderConfig").text).toBe("edited = true");
   });
 
+  it("a failed save cannot be retried after discarding its tab", async () => {
+    const h = boot(upLink()); const read = await config(h); await configReply(h, read);
+    click(h.window, h.doc.querySelector(".gfp-edit")!);
+    const editor = h.doc.querySelector(".gfp-editor") as HTMLTextAreaElement;
+    editor.value = "discard this"; editor.dispatchEvent(new h.window.Event("input", { bubbles: true }) as never);
+    click(h.window, button(h, "Save", h.doc.getElementById("provider-config-panel")!));
+    const write = latest(h, "writeProviderConfig");
+    dispatch(h.window, { type: "providerConfigWriteResult", provider: "codex", relPath: ".codex/config.toml",
+      requestId: write.requestId, ok: false, reason: "permission denied" });
+    await settle();
+    const retry = button(h, "Try again", strip(h));
+    click(h.window, h.doc.querySelector("#provider-config-panel .gfp-tab-close")!);
+    click(h.window, h.doc.querySelector(".confirm-danger")!);
+    await settle();
+    expect(h.doc.querySelector('#provider-config-panel .gfp-tab[data-rel=".codex/config.toml"]')).toBeNull();
+    expect(strip(h).hidden).toBe(true);
+    click(h.window, retry);
+    expect(requests(h, "writeProviderConfig")).toHaveLength(1);
+  });
+
   it("leaves a read alone when the socket is replaced -- asking twice costs nothing, saving twice does not", async () => {
     const h = boot(upLink(1)); const first = await config(h);
     link(h, sleepLink(1));

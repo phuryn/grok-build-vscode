@@ -25,12 +25,22 @@ import {
   consumeInjectedDeviceToken,
   resolveInjectedDeviceToken,
   resolveRelayUrl,
+  relayStorageKey,
   withInjectedSecret,
 } from "../src/remote-frames";
 
 const STAGING = "wss://staging-relay.example";
 
 describe("REMOTE_RELAY_URL", () => {
+  it("uses the existing production slot and distinct slots for other relays", () => {
+    expect(relayStorageKey(RELAY_DEVICE_TOKEN_SECRET, PRODUCTION_RELAY_URL)).toBe(RELAY_DEVICE_TOKEN_SECRET);
+    const staging = relayStorageKey(RELAY_DEVICE_TOKEN_SECRET, STAGING);
+    expect(staging).not.toBe(RELAY_DEVICE_TOKEN_SECRET);
+    expect(staging).not.toContain(STAGING);
+    expect(relayStorageKey(RELAY_DEVICE_TOKEN_SECRET, "ws://localhost:9000")).not.toBe(staging);
+    const get = withInjectedSecret(async () => undefined, staging, TOKEN);
+    return expect(get(staging)).resolves.toBe(TOKEN);
+  });
   it("is the production constant in committed source", () => {
     // install.ps1 rewrites the assignment for a local staging vsix. A leftover
     // swap must fail this suite, not wait for someone to extract a vsix.

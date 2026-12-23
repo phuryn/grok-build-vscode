@@ -970,6 +970,14 @@ Layer 1 runs with no network or real `grok` binary, using fake-CLI and captured-
 
 ### Changes panel and turn diff cards
 
+`test/git-run.test.ts` drives real Git from a subfolder in both a main checkout
+and a linked worktree. It checks literal paths, untracked and deleted files,
+renames, the turn baseline, Discard and partial and whole-repository commits.
+`test/git-status.test.ts` checks refusal of stale displayed branches for all
+three commit and push actions. The renderer tests check the branch on the
+request, a hidden editor's save shortcut, closing during a pending save and
+the waiting strip's retry after a discarded tab.
+
 `test/file-panel.dom.test.ts` checks the single tree refresh beside the filter, absent from the strip and hidden while viewing a file, alongside its existing cache, busy-state and scope-switch behavior. `test/changes-view.dom.test.ts` checks that refresh stays in the tree and never enters Changes, that a successful editor save re-reads git status once (a refusal does not), that exactly one labeled section shows (uncommitted files take priority over unpushed commits), and that Commit and the existing primary share a row without changing their host operations.
 
 The narrow touch file page tests cover the open-files count with one and forty files, the current-file check, draft retention through switching, return to tree and close/reopen, refusing a dirty file close, and reattaching a row's open menu after a refreshed listing while preserving its filter and scroll. The Changes tests drive the branch-name sheet's Cancel, invalid input, Create and layer dismissal. Mouse row actions stay visible in the row at rest, on keyboard focus and with their menu open.

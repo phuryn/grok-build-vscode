@@ -2827,6 +2827,8 @@ body:not(.message-touch-input) .msg:is(.user, .agent):hover > .msg-actions {
 }
 .msg-action-btn.copied { color: var(--vscode-charts-green, #4ec9b0); }
 .msg-action-glyph { display: inline-flex; align-items: center; }
+.msg-copy-btn:not(.copied) .msg-copy-check,
+.msg-copy-btn.copied .msg-copy-source { display: none; }
 .msg-thumbs { display: inline-flex; align-items: center; }
 .msg-thumb-btn[aria-pressed="true"].msg-thumb-up { color: var(--vscode-charts-green, #4ec9b0); }
 .msg-thumb-btn[aria-pressed="true"].msg-thumb-down { color: var(--vscode-errorForeground, #f14c4c); }

@@ -45,6 +45,18 @@ function conversation(remote = false, vscode = false) {
   return { ...h, emit, turn, tap, rows, revealed, copied, expectLatest };
 }
 
+it("does not copy or claim success when a message has no copyable source", async () => {
+  const h = conversation(true);
+  h.turn("First");
+  const reply = h.doc.querySelector("#messages .msg.agent") as HTMLElement & { _copyText?: string };
+  delete reply._copyText;
+  const copy = reply.querySelector(".msg-copy-btn")!;
+  h.tap(copy);
+  await Promise.resolve();
+  expect(h.copied).not.toHaveBeenCalled();
+  expect(copy.classList.contains("copied")).toBe(false);
+});
+
 describe.each(["desk", "linked", "vscode"])("message actions on %s", surface => {
   it("uses the last settled turn footer through streaming, truncation and replay", async () => {
     const h = conversation(surface === "linked", surface === "vscode");

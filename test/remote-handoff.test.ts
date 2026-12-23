@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { remoteHandoffUrl, remoteHandoffQr } from "../src/remote-handoff";
-import { parseRelayFrame } from "../src/remote-frames";
+import { parseRelayFrame, RELAY_DEVICE_TOKEN_SECRET, relayStorageKey } from "../src/remote-frames";
 import { INBOUND_DISPOSITION, OUTBOUND_DISPOSITION, OUTBOUND_PROJECT_AUTH, REMOTE_REQUIRES_BOUND_SESSION, transformHostMsgForRemote, allowFromRemote } from "../src/remote-policy";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { GrokSidebar } from "../src/sidebar";
@@ -39,6 +39,13 @@ describe("phone handoff URL and QR", () => {
 });
 
 describe("handoff wire boundaries", () => {
+  it("accepts the displayed branch on commit and push without changing legacy requests", () => {
+    for (const expectedBranch of ["feature/x", null, undefined]) {
+      const request = { type: "gitRun", cwd: "/repo", op: "commit", message: "x", expectedBranch };
+      expect(parseWebviewMsg(request)).toEqual(request);
+    }
+    expect(parseWebviewMsg({ type: "gitRun", cwd: "/repo", op: "push", expectedBranch: 1 })).toBeNull();
+  });
   it("accepts additive self frames and rejects malformed identity and counts", () => {
     expect(parseRelayFrame('{"t":"self","deviceId":"desk-123","token":"ignored"}')).toEqual({ t: "self", deviceId: "desk-123" });
     for (const deviceId of [undefined, null, 7, "", " ", "x".repeat(257)]) {
@@ -99,6 +106,28 @@ function hostHarness() {
 }
 
 describe("host handoff routing", () => {
+  it("a dev relay refusing a token cannot revoke the installed relay's link", async () => {
+    const h = hostHarness();
+    delete h.readDeviceToken;
+    const tokens = new Map([["grok.remoteControl.deviceToken", "production-test-token"]]);
+    h.context = { secrets: {
+      get: async (key: string) => tokens.get(key),
+      store: async (key: string, value: string) => tokens.set(key, value),
+      delete: async (key: string) => tokens.delete(key),
+    } };
+    h.host.showWarningMessage = vi.fn(async () => undefined);
+    h.clearRemoteRuntime = vi.fn();
+    await h.handleRemoteCredentialRevoked("production-test-token", h.uplink);
+    expect(tokens.get("grok.remoteControl.deviceToken")).toBe("production-test-token");
+    const devKey = relayStorageKey(RELAY_DEVICE_TOKEN_SECRET, h.relayUrl());
+    expect(await h.readDeviceToken()).toBeUndefined();
+    tokens.set(devKey, "dev-test-token");
+    expect(await h.readDeviceToken()).toBe("dev-test-token");
+    await h.handleRemoteCredentialRevoked("dev-test-token", h.uplink);
+    expect(tokens.has(devKey)).toBe(false);
+    h.relayUrl = () => "wss://afkpilot.com";
+    expect(await h.readDeviceToken()).toBe("production-test-token");
+  });
   it.each([false, true])("reports link completion only after approval (approved=%s)", async (approved) => {
     const h = hostHarness();
     h.context = { secrets: { store: vi.fn(async () => {}) } };
@@ -161,7 +190,7 @@ describe("host handoff routing", () => {
     await h.replyRemoteHandoff({ type: "remoteHandoff", source: "topbar", sessionId: "other", repoCwd: "/project", requestId: 2 });
     expect(h.postLocal.mock.calls.at(-1)[0]).toMatchObject({ url: undefined, qrSvg: undefined });
     h.rememberRemoteDeviceId("relinked");
-    expect(h.state.update).toHaveBeenLastCalledWith("grok.remote.deviceId", "relinked");
+    expect(h.state.update).toHaveBeenLastCalledWith(relayStorageKey("grok.remote.deviceId", h.relayUrl()), "relinked");
   });
   it("resolves a nonfocused worktree row without switching the desk conversation", async () => {
     const h = hostHarness();

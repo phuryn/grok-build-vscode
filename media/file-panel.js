@@ -217,7 +217,8 @@
 
   function applyDraft(tab, text) {
     tab.draftText = String(text);
-    tab.dirty = tab.draftText !== tab.baselineText;
+    tab.dirty = tab.draftText !== tab.baselineText
+      || (tab.saving && tab.sentText !== null && tab.draftText !== tab.sentText);
     return tab;
   }
 
@@ -2063,12 +2064,20 @@
      * Every folder above a changed file is marked too; a closed folder that
      * hides a change would otherwise look exactly like one that does not.
      */
+    function projectChangePath(snapshot, path) {
+      if (typeof path !== "string" || !path) return "";
+      const prefix = snapshot?.projectPrefix ? snapshot.projectPrefix + "/" : "";
+      const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(scopeCwd(currentScope));
+      const inside = windows ? path.toLowerCase().startsWith(prefix.toLowerCase()) : path.startsWith(prefix);
+      return inside ? path.slice(prefix.length) : "";
+    }
+
     function paintTreeDirty() {
       const snapshot = currentState && currentState.changes.snapshot;
       const files = snapshot && Array.isArray(snapshot.files) ? snapshot.files : [];
       const changed = new Set();
       for (const file of files) {
-        const path = file && typeof file.path === "string" ? file.path : "";
+        const path = projectChangePath(snapshot, file?.path);
         if (!path) continue;
         changed.add(path);
         let cut = path.lastIndexOf("/");
@@ -2386,10 +2395,12 @@
       const state = currentState;
       const tab = state.tabs.get(relPath);
       if (!tab) return false;
-      if (tab.dirty) {
+      if (tab.dirty || tab.saving) {
         const answer = await confirmChoice({
           title: "Discard changes?",
-          body: "Your edits have not been saved.",
+          body: tab.saving
+            ? l10n("A save is in progress. Closing will not cancel it. Unsaved edits will be discarded.")
+            : "Your edits have not been saved.",
           actions: [{ id: "discard", label: "Discard", danger: true }],
         });
         if (answer !== "discard") return false;
@@ -2743,6 +2754,7 @@
       // A push can fail after its commit succeeded. An advanced local history
       // with no remaining files proves the message was spent in that case too.
       if (request.op === "commit" && result && (result.ok || (request.push && result.snapshot
+        && result.snapshot.branch === request.expectedBranch
         && result.snapshot.ahead > ((before && before.ahead) || 0)
         && Array.isArray(result.snapshot.files) && !result.snapshot.files.length))) {
         state.changes.message = "";
@@ -2752,9 +2764,14 @@
         state.changes.diffPath = null;
         state.changes.diffPatch = "";
       } else {
+        let reason = (result && result.reason) || "That git command failed.";
+        const branchChanged = /^The checked-out branch is now (.+)\. Refresh Changes and try again\.$/.exec(reason);
+        if (branchChanged) reason = l10n("The checked-out branch is now {0}. Refresh Changes and try again.", branchChanged[1]);
+        else if (reason === "HEAD is now detached. Refresh Changes and try again.") reason = l10n("HEAD is now detached. Refresh Changes and try again.");
+        else if (reason === "Could not read the current branch.") reason = l10n("Could not read the current branch.");
         state.changes.notice = {
           tone: "warn",
-          text: (result && result.reason) || "That git command failed.",
+          text: reason,
           detail: (result && result.detail) || "",
         };
         if (state.changes.notice.text === "The remote has commits you do not have. Pull before pushing."
@@ -3150,7 +3167,7 @@
       runBtn.addEventListener("click", () => {
         if (!primary.op) return;
         if (primary.op === "commit") {
-          void runChangesOp({ op: "commit", message: state.message, push: !!primary.push });
+          void runChangesOp({ op: "commit", message: state.message, push: !!primary.push, expectedBranch: snapshot.branch });
           return;
         }
         void confirmedPush(snapshot);
@@ -3180,7 +3197,7 @@
         onlyBtn.textContent = commitOnly.label;
         onlyBtn.disabled = commitOnly.disabled || state.running || typeof state.branchDraft === "string";
         onlyBtn.addEventListener("click", () => {
-          void runChangesOp({ op: "commit", message: state.message, push: false });
+          void runChangesOp({ op: "commit", message: state.message, push: false, expectedBranch: snapshot.branch });
         });
         actionRow.classList.add("has-commit-only");
         actionRow.prepend(onlyBtn);
@@ -3344,11 +3361,11 @@
           body: "This is the default branch, so anyone working from it will see these commits.",
           actions: [{ id: "push", label: "Push" }],
         });
-        // The project or its branch can change while the question is open.
-        if (answer !== "push" || currentScope?.id !== scopeId
-            || currentState?.changes.snapshot?.branch !== snapshot.branch) return;
+        // The host checks the branch the person confirmed, even if polling
+        // has already replaced the snapshot while the question was open.
+        if (answer !== "push" || currentScope?.id !== scopeId) return;
       }
-      await runChangesOp({ op: "push" });
+      await runChangesOp({ op: "push", expectedBranch: snapshot.branch });
     }
 
     function renderChangeDiff(state) {
@@ -3412,9 +3429,21 @@
       // Revert lives HERE and nowhere else: after the person has seen exactly
       // what they would be throwing away. A discard button in the file list
       // would be one mis-tap from losing work with no undo.
+      const foot = doc.createElement("div");
+      foot.className = "gfp-changes-diff-foot";
+      // Older hosts did not tell the renderer how the repository relates to
+      // the project. Its file reads still use the project as their fence.
+      const projectPath = typeof state.snapshot?.projectPrefix === "string" && projectChangePath(state.snapshot, path);
+      if (projectPath && file && file.status !== "D" && file.status !== "U") {
+        const scopeId = currentScope?.id;
+        const open = doc.createElement("button");
+        open.type = "button";
+        open.className = "gfp-changes-secondary gfp-changes-open";
+        open.textContent = l10n("Open");
+        open.addEventListener("click", () => void openFile(projectPath, false, scopeId));
+        foot.appendChild(open);
+      }
       if (canDiscard(file) && typeof access.gitRun === "function") {
-        const foot = doc.createElement("div");
-        foot.className = "gfp-changes-diff-foot";
         const discard = doc.createElement("button");
         discard.type = "button";
         discard.className = "gfp-changes-discard";
@@ -3436,8 +3465,8 @@
           await runChangesOp({ op: "revertFile", path: path });
         });
         foot.appendChild(discard);
-        changesEl.appendChild(foot);
       }
+      if (foot.childNodes.length) changesEl.appendChild(foot);
     }
 
     function currentTab() {
@@ -3860,6 +3889,8 @@
         });
         if (answer !== "discard") return false;
       }
+      if (tab.operation) tab.operation.cancel();
+      tab.saveSeq += 1;
       if (tab.missing) {
         tab.dirty = false;
         return closeTab(tab.relPath);
@@ -3887,6 +3918,7 @@
     function isOnScreen(tab) {
       const state = scopes.get(tab.scopeId);
       return !!state
+        && !treeMode && !changesMode
         && currentState === state
         && state.activeRelPath === tab.relPath
         && state.tabs.get(tab.relPath) === tab;
@@ -3908,14 +3940,17 @@
     }
 
     async function saveTab(tab) {
-      if (!access.write || !savable(tab) || tab.saving || !tab.stamp || !tab.expectedAbsPath) return false;
+      if (scopes.get(tab.scopeId)?.tabs.get(tab.relPath) !== tab
+          || !access.write || !savable(tab) || tab.saving || !tab.stamp || !tab.expectedAbsPath) return false;
       const sentText = tab.draftText;
+      if (tab.operation) tab.operation.cancel();
       const operation = beginOperation("Saving " + pathLabel(tab.relPath), "Saved " + pathLabel(tab.relPath) + ".", "Couldn't save " + pathLabel(tab.relPath) + ".");
+      tab.operation = operation;
       const seq = ++tab.saveSeq;
       tab.saving = true;
       tab.sentText = sentText;
       tab.notice = "";
-      renderViewer();
+      repaintFor(tab);
       const result = await access.write(tab.scopeId, {
         relPath: tab.relPath,
         text: sentText,
@@ -3924,7 +3959,7 @@
       });
       if (destroyed || tab.saveSeq !== seq) return false;
       finishOperation(operation, result, () => {
-        if (open && currentScope && currentScope.id === tab.scopeId) void saveTab(tab);
+        if (open && currentScope && currentScope.id === tab.scopeId && tab.saveSeq === seq && tab.editing) void saveTab(tab);
       });
       if (result && result.ok) {
         applySaveSuccess(tab, sentText, result);
@@ -3936,6 +3971,7 @@
       }
       tab.saving = false;
       tab.sentText = null;
+      applyDraft(tab, tab.draftText);
       if (result && result.reason === "changed") {
         tab.conflict = true;
         tab.notice = "File changed on disk. Reload the host's version, or keep your edits and overwrite.";
@@ -4510,7 +4546,7 @@
     rootEl.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         const tab = currentTab();
-        if (tab && tab.editing) {
+        if (open && tab && tab.editing && isOnScreen(tab)) {
           event.preventDefault();
           void saveTab(tab);
         }

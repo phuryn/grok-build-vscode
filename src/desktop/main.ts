@@ -84,6 +84,8 @@ import {
   RELAY_DEVICE_TOKEN_SECRET,
   consumeInjectedDeviceToken,
   isCloudEnvironment,
+  relayStorageKey,
+  resolveRelayUrl,
   withInjectedSecret,
 } from "../remote-frames";
 import {
@@ -583,7 +585,11 @@ async function createApp(): Promise<void> {
     secrets: {
       get: withInjectedSecret(
         (key) => storedSecrets.get(key),
-        RELAY_DEVICE_TOKEN_SECRET,
+        relayStorageKey(RELAY_DEVICE_TOKEN_SECRET, resolveRelayUrl({
+          isProduction: app.isPackaged,
+          env: process.env,
+          cloudBuild: pkg.cloudBuild,
+        })),
         injectedToken,
       ),
       store: (key, value) => storedSecrets.store(key, value),

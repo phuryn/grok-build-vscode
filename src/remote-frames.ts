@@ -1,4 +1,5 @@
 import { isInternalProvider } from "./acp-backend";
+import { createHash } from "node:crypto";
 import { isAgentMessageId } from "./agent-tools";
 import { isModelPinId } from "./model-pins";
 import { isModeId, isMuseDefaultMode } from "./mode-prefs";
@@ -680,6 +681,12 @@ export const RELAY_DEVICE_TOKEN_ENV = "GROK_RELAY_DEVICE_TOKEN";
  * and the sidebar uplink must name the same slot.
  */
 export const RELAY_DEVICE_TOKEN_SECRET = "grok.remoteControl.deviceToken";
+
+/** Leave the installed link's keys intact; each other relay owns its own link. */
+export function relayStorageKey(key: string, relayUrl: string): string {
+  if (relayUrl === PRODUCTION_RELAY_URL) return key;
+  return key + ".relay." + createHash("sha256").update(relayUrl).digest("hex");
+}
 
 /**
  * The relay this build should actually use.

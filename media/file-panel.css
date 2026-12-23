@@ -1571,7 +1571,7 @@ body.vscode-light {
   font-size: 0.86em;
 }
 .gfp-diff-region { flex: 0 0 auto; }
-.gfp-changes-diff-foot { display: flex; }
+.gfp-changes-diff-foot { display: flex; gap: 6px; }
 .gfp-changes-discard {
   display: inline-flex;
   align-items: center;

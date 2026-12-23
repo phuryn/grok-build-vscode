@@ -584,13 +584,13 @@ describe("page-local settings layers", () => {
   it("does not count the host's Settings editor as a renderer layer", async () => {
     const h = bootWebview({ vscode: true });
     seedChat(h, { capabilities: { settingsEditor: true } });
-    const changed = vi.fn();
-    h.window.addEventListener("afkpilot-layers", changed);
+    const depths: number[] = [];
+    h.window.addEventListener("afkpilot-layers", () => depths.push((h.window as any).afkpilotLayers.depth));
     openSettings(h);
     expect(h.posted).toContainEqual({ type: "openSettingsSurface" });
     expect((h.window as any).afkpilotLayers.depth).toBe(0);
     expect((h.window as any).afkpilotLayers.dismissTop()).toBe(false);
-    expect(changed).not.toHaveBeenCalled();
+    expect(depths).toEqual([1, 0]); // The attachment menu opened and retired; Settings is host-owned.
     await h.window.happyDOM.abort();
   });
 });
@@ -605,16 +605,15 @@ describe("dialogs above renderer layers", () => {
     const layers = (h.window as any).afkpilotLayers;
     const depth = layers.depth;
     const changes: number[] = [];
-    h.window.addEventListener("afkpilot-layers", () => changes.push(layers.depth));
+    h.window.addEventListener("afkpilot-layers", () => changes.push(layers.historyDepth));
     return { ...h, layers, depth, changes };
   }
   type H = ReturnType<typeof bootLayers>;
   const blocked = (h: H) => {
     expect(h.doc.body.dataset.modalAbove).toBeTruthy();
     expect(h.layers.depth).toBe(0);
-    expect(h.layers.dismissTop()).toBe(false);
   };
-  const restored = (h: H, changes = [0, h.depth]) => {
+  const restored = (h: H, changes = [h.depth + 1, h.depth]) => {
     expect(h.doc.body.dataset.modalAbove).toBeUndefined();
     expect(h.layers.depth).toBe(h.depth);
     expect(h.changes).toEqual(changes);
@@ -633,10 +632,21 @@ describe("dialogs above renderer layers", () => {
   const closeAdd = (h: H) => click(h.window, h.doc.querySelector(".add-project-btn:not(.add-project-primary)")!);
   const closeWizard = (h: H) => click(h.window, h.doc.querySelector(".connect-wizard-panel > .confirm-actions button")!);
 
+  it("Back cancels sign-in and keeps the layers underneath", () => {
+    const h = bootLayers("both");
+    wizardFrame(h);
+    expect(h.doc.querySelector(".connect-wizard-overlay")).not.toBeNull();
+    expect(h.layers.dismissTop()).toBe(true);
+    expect(h.doc.querySelector(".connect-wizard-overlay")).toBeNull();
+    expect(h.layers.depth).toBe(h.depth);
+    expect(h.posted).toContainEqual({ type: "cancelDeviceLogin", provider: "codex" });
+  });
+
   it.each(["settings", "files", "both"])("reads the marker immediately with %s open", (kind) => {
     const h = bootLayers(kind);
     h.doc.body.dataset.modalAbove = "test-dialog";
     blocked(h);
+    expect(h.layers.dismissTop()).toBe(false);
     delete h.doc.body.dataset.modalAbove;
     expect(h.layers.depth).toBe(h.depth);
   });
@@ -681,7 +691,7 @@ describe("dialogs above renderer layers", () => {
     wizardFrame(h);
     wizardFrame(h); // Live repaints must not acquire another marker.
     blocked(h);
-    expect(h.changes).toEqual([0]);
+    expect(h.changes).toEqual([h.depth + 1]);
     if (exit === "Escape") keydown(h.window, { key: "Escape" });
     else if (exit === "Close") closeWizard(h);
     else if (exit === "backdrop") click(h.window, h.doc.querySelector(".connect-wizard-overlay")!);
@@ -750,10 +760,10 @@ describe("dialogs above renderer layers", () => {
       dispatch(h.window, { type: "projectSetup", done: true });
     } else closeWizard(h);
     blocked(h);
-    expect(h.changes).toEqual([0]);
+    expect(h.changes).toEqual([h.depth + 1, h.depth + 2, h.depth + 1]);
     if (outerFirst) closeWizard(h);
     else closeAdd(h);
-    restored(h);
+    restored(h, [h.depth + 1, h.depth + 2, h.depth + 1, h.depth]);
   });
 
   it("releases replaced forms and wizard instances without orphaning their markers", () => {
@@ -773,7 +783,7 @@ describe("dialogs above renderer layers", () => {
     closeAdd(h);
     expect(h.doc.body.dataset.modalAbove).toBeUndefined();
     expect(h.layers.depth).toBe(h.depth);
-    expect(h.changes).toEqual([0, h.depth, 0, h.depth]);
+    expect(h.changes).toEqual([h.depth + 1, h.depth, h.depth + 1, h.depth + 2, h.depth + 1, h.depth + 2, h.depth + 1, h.depth]);
   });
 
   it("keeps same-kind confirms independent and tolerates a repeated close", async () => {

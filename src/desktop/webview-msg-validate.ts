@@ -507,6 +507,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "gitRun":
       if (!isString(raw.cwd)) return null;
       if (!["commit", "push", "newBranch", "revertFile"].includes(raw.op as string)) return null;
+      if (raw.expectedBranch !== null && !opt(raw.expectedBranch, isString)) return null;
       if (!opt(raw.requestId, isString) || !opt(raw.message, isString)
         || !opt(raw.branch, isString) || !opt(raw.path, isString)
         || !opt(raw.push, isBoolean)) return null;

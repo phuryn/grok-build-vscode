@@ -405,12 +405,12 @@ import {
   resolveRemoteFileRoot,
   writeRemoteProjectFile,
 } from "./remote-files";
-import { GitRunGate, captureGitTurnBaseline, readGitFileDiff, readGitTurnFileBefore, readGitStatus, runGitPlan, type GitTurnBaseline } from "./git-run";
+import { GitRunGate, captureGitTurnBaseline, gitChangesRoot, readGitFileDiff, readGitTurnFileBefore, readGitStatus, runGitPlan, type GitTurnBaseline } from "./git-run";
 import { describeGitFailure, isKnownChangedPath, planGitOp } from "./git-status";
 import {
   isCloudEnvironment,
   type LinkPollBody, type LinkPollResponse, type LinkStartResponse,
-  CLOUD_ENVIRONMENT_ENV, buildLinkStartBody, deviceDisplayName, httpBaseFromRelayUrl, parseLinkPollProgress, parseRelayFrame, RELAY_DEVICE_TOKEN_SECRET, resolveRelayUrl } from "./remote-frames";
+  CLOUD_ENVIRONMENT_ENV, buildLinkStartBody, deviceDisplayName, httpBaseFromRelayUrl, parseLinkPollProgress, parseRelayFrame, RELAY_DEVICE_TOKEN_SECRET, relayStorageKey, resolveRelayUrl } from "./remote-frames";
 import { KeepAwake, shouldKeepAwake } from "./keep-awake";
 
 /**
@@ -18552,7 +18552,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           break;
         }
         const entry = status.snapshot.files.find((file) => file.path === msg.path);
-        const diff = await readGitFileDiff(rootResult.root, msg.path, { untracked: entry?.status === "?" });
+        const diff = await readGitFileDiff(rootResult.root, msg.path, { untracked: entry?.status === "?", origPath: entry?.status === "R" ? entry.origPath : undefined });
         if (!diff.ok) {
           reply({ type: "gitFileDiffResult", ...correlation, cwd: msg.cwd, path: msg.path, ok: false, reason: diff.reason });
           break;
@@ -18628,9 +18628,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             break;
           }
         }
+        const currentPath = path.join(gitChangesRoot(rootResult.root), msg.path);
+        const projectPath = path.relative(rootResult.root, currentPath);
+        if (path.isAbsolute(projectPath) || projectPath === ".." || projectPath.startsWith(".." + path.sep)) {
+          fail(this.l10n("This file is outside the open project."));
+          break;
+        }
         const before = await readGitTurnFileBefore(rootResult.root, msg.path, { sha: baseline.sha, untracked: baseline.untracked });
         if (!before.ok) { fail(before.reason); break; }
-        const currentPath = path.join(rootResult.root, msg.path);
         const after = tab && this.host.canSwitchWorkspaceFolder
           ? this.readTurnAfterSide(currentPath, session)
           : this.readTurnAfterSide(currentPath);
@@ -18684,6 +18689,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           const plan = planGitOp(
             {
               op,
+              expectedBranch: msg.expectedBranch === null || typeof msg.expectedBranch === "string" ? msg.expectedBranch : undefined,
               message: typeof msg.message === "string" ? msg.message : undefined,
               push: !!msg.push,
               paths: Array.isArray(msg.paths) ? msg.paths.filter((entry): entry is string => typeof entry === "string") : undefined,
@@ -18751,7 +18757,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (this.turnDiffBaselines.size > 100) {
       this.turnDiffBaselines.delete(this.turnDiffBaselines.keys().next().value!);
     }
-    this.emit(session, { type: "turnDiffBaseline", turnId, cwd: root });
+    const repoRoot = gitChangesRoot(root);
+    this.emit(session, { type: "turnDiffBaseline", turnId, cwd: root, ...(!pathsEqual(repoRoot, root) ? { repoRoot } : {}) });
     // Skip a busy repo rather than queue a snapshot of a later working tree.
     if (!this.gitRunGate.tryAcquire(root)) return;
     const gen = session.gen;
@@ -29334,7 +29341,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
-  private static readonly DEVICE_TOKEN_SECRET = RELAY_DEVICE_TOKEN_SECRET;
+  private deviceTokenSecret(): string {
+    return relayStorageKey(RELAY_DEVICE_TOKEN_SECRET, this.relayUrl());
+  }
 
   /**
    * The relay this build talks to — the production constant, unless a
@@ -29358,7 +29367,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (this.uplink) return;
     const token = await this.readDeviceToken();
     if (!token) return; // not linked yet — the link command starts the uplink itself
-    this.linkedDeviceId ??= this.state.get<string>(GrokSidebar.REMOTE_DEVICE_ID_KEY) || undefined;
+    this.linkedDeviceId ??= this.state.get<string>(relayStorageKey(GrokSidebar.REMOTE_DEVICE_ID_KEY, this.relayUrl())) || undefined;
     const uplink = new RemoteUplink({
       relayUrl: this.relayUrl(),
       token,
@@ -29422,7 +29431,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    */
   private async readDeviceToken(): Promise<string | undefined> {
     try {
-      return await this.context.secrets.get(GrokSidebar.DEVICE_TOKEN_SECRET);
+      return await this.context.secrets.get(this.deviceTokenSecret());
     } catch (e) {
       this.host.appendLine(
         `[remote] stored device token unreadable (treating as unlinked): ${(e as Error)?.message ?? e}`,
@@ -29444,7 +29453,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.clearRemoteRuntime();
     this.publishRemoteStatus(false);
     try {
-      await this.context.secrets.delete(GrokSidebar.DEVICE_TOKEN_SECRET);
+      await this.context.secrets.delete(this.deviceTokenSecret());
     } catch (e) {
       this.host.appendLine(`[remote] failed to clear revoked device token: ${(e as Error)?.message ?? e}`);
       const retry = "Retry unlink";
@@ -29573,7 +29582,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         (cancel) => this.pollLinkApproval(base, { code, pollSecret }, cancel, end),
       );
       if (!approved) return;
-      await this.context.secrets.store(GrokSidebar.DEVICE_TOKEN_SECRET, approved.token);
+      await this.context.secrets.store(this.deviceTokenSecret(), approved.token);
       this.uplink?.dispose();
       this.uplink = undefined;
       // An older relay omits it; the uplink's `self` frame then supplies it.
@@ -29672,7 +29681,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
     }
     try {
-      await this.context.secrets.delete(GrokSidebar.DEVICE_TOKEN_SECRET);
+      await this.context.secrets.delete(this.deviceTokenSecret());
     } catch (e) {
       this.host.appendLine(`[remote] failed to clear device token: ${(e as Error)?.message ?? e}`);
       void this.host.showErrorMessage(
@@ -29693,7 +29702,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private rememberRemoteDeviceId(deviceId: string | undefined): void {
     this.linkedDeviceId = deviceId;
-    void this.state.update(GrokSidebar.REMOTE_DEVICE_ID_KEY, deviceId);
+    void this.state.update(relayStorageKey(GrokSidebar.REMOTE_DEVICE_ID_KEY, this.relayUrl()), deviceId);
   }
 
   /** Undefined while this window's connection is being refused: another window may hold the link, and a code

@@ -23,7 +23,9 @@
  */
 import { execFile as nodeExecFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { gitRootForPath } from "./worktree";
 import {
   GIT_NUMSTAT_ARGS,
   GIT_REMOTE_ARGS,
@@ -31,6 +33,7 @@ import {
   GIT_TURN_BASELINE_ARGS,
   GIT_HEAD_ARGS,
   buildGitStatusSnapshot,
+  gitBranchChangedReason,
   gitDiffUntrackedArgs,
   gitTurnDiffArgs,
   gitUnpushedArgs,
@@ -48,6 +51,11 @@ export interface GitIo {
 }
 
 const REAL_IO: GitIo = { execFile: nodeExecFile };
+
+/** Git's porcelain paths are relative to the checkout, including worktrees. */
+export function gitChangesRoot(project: string): string {
+  return gitRootForPath(project, { existsSync }) ?? project;
+}
 
 /** Reads: long enough for a cold disk, short enough not to look wedged. */
 export const GIT_READ_TIMEOUT_MS = 20_000;
@@ -196,6 +204,8 @@ export async function readGitStatus(
   root: string,
   opts?: { io?: GitIo; env?: NodeJS.ProcessEnv },
 ): Promise<GitStatusRead> {
+  const project = root;
+  root = gitChangesRoot(root);
   const status = await runGit(root, GIT_STATUS_ARGS, opts);
   if (!status.ok) {
     if (status.spawnFailed) return { ok: false, reason: "Git is not installed on this machine.", kind: "no-git" };
@@ -218,15 +228,14 @@ export async function readGitStatus(
     runGit(root, GIT_REMOTE_ARGS, opts),
   ]);
 
-  return {
-    ok: true,
-    snapshot: buildGitStatusSnapshot({
-      status: parsed,
-      numstat: numstat && numstat.ok ? parseGitNumstatZ(numstat.stdout) : undefined,
-      unpushed: unpushed && unpushed.ok ? parseUnpushedLog(unpushed.stdout) : undefined,
-      hasRemote: !!(remotes && remotes.ok && remotes.stdout.trim()),
-    }),
-  };
+  const snapshot = buildGitStatusSnapshot({
+    status: parsed,
+    numstat: numstat && numstat.ok ? parseGitNumstatZ(numstat.stdout) : undefined,
+    unpushed: unpushed && unpushed.ok ? parseUnpushedLog(unpushed.stdout) : undefined,
+    hasRemote: !!(remotes && remotes.ok && remotes.stdout.trim()),
+  });
+  snapshot.projectPrefix = relative(root, project).split(sep).join("/");
+  return { ok: true, snapshot };
 }
 
 export type GitDiffRead =
@@ -243,6 +252,7 @@ export async function captureGitTurnBaseline(
   root: string,
   opts?: { io?: GitIo; env?: NodeJS.ProcessEnv },
 ): Promise<GitTurnBaseline | undefined> {
+  root = gitChangesRoot(root);
   const options = { ...opts, timeoutMs: GIT_BASELINE_TIMEOUT_MS };
   // Capture the immutable HEAD before stash, never resolve a moving ref at click.
   const head = await runGit(root, GIT_HEAD_ARGS, options);
@@ -299,8 +309,9 @@ export async function captureGitTurnBaseline(
 export async function readGitFileDiff(
   root: string,
   path: string,
-  opts?: { io?: GitIo; env?: NodeJS.ProcessEnv; untracked?: boolean; baseline?: string; baselineBlob?: string },
+  opts?: { io?: GitIo; env?: NodeJS.ProcessEnv; untracked?: boolean; baseline?: string; baselineBlob?: string; origPath?: string },
 ): Promise<GitDiffRead> {
+  root = gitChangesRoot(root);
   let args: string[];
   if (opts?.baselineBlob) {
     // hash-object takes literal filenames, not pathspecs; -- only terminates
@@ -315,6 +326,7 @@ export async function readGitFileDiff(
   } else {
     args = opts?.untracked ? gitDiffUntrackedArgs(path)
       : gitTurnDiffArgs(path, opts?.baseline || "HEAD");
+    if (!opts?.untracked && opts?.origPath) args.push(opts.origPath);
   }
   const result = await runGit(root, args, { ...opts, maxBytes: GIT_DIFF_MAX_BYTES + 1024 });
   const hasPatch = result.stdout.length > 0;
@@ -338,6 +350,7 @@ export async function readGitTurnFileBefore(
   baseline: GitTurnBaseline,
   opts?: { io?: GitIo; env?: NodeJS.ProcessEnv },
 ): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {
+  root = gitChangesRoot(root);
   const fail = (result: GitExecResult) => ({
     ok: false as const,
     reason: result.spawnFailed ? "Git is not installed on this machine."
@@ -383,10 +396,19 @@ export async function runGitPlan(
   plan: GitOpPlan,
   opts?: { io?: GitIo; env?: NodeJS.ProcessEnv },
 ): Promise<GitRunOutcome> {
+  root = gitChangesRoot(root);
   const chunks: string[] = [];
   const errors: string[] = [];
   for (let i = 0; i < plan.steps.length; i++) {
     const step = plan.steps[i];
+    if (plan.expectedBranch !== undefined) {
+      const current = await runGit(root, ["symbolic-ref", "--quiet", "HEAD"], opts);
+      const branch = current.ok ? current.stdout.trim().replace(/^refs\/heads\//, "") : null;
+      if ((!current.ok && current.code !== 1) || branch !== plan.expectedBranch) {
+        return { ok: false, failedStep: i, code: 1, stdout: chunks.join("\n"),
+          stderr: !current.ok && current.code !== 1 ? "Could not read the current branch." : gitBranchChangedReason(branch) };
+      }
+    }
     const result = await runGit(root, step.args, { ...opts, readOnly: false });
     if (result.stdout) chunks.push(result.stdout);
     if (result.stderr) errors.push(result.stderr);
@@ -438,6 +460,7 @@ export class GitRunGate {
   }
 
   private key(root: string): string {
+    root = gitChangesRoot(root);
     return process.platform === "win32" ? String(root || "").toLowerCase() : String(root || "");
   }
 }
