@@ -20,9 +20,9 @@ import { describe, expect, it } from "vitest";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RAW_PREFIX = "https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/";
 
-/** Markdown image targets, `![alt](target)`. */
+/** Image targets in both forms: `![alt](target)` and `<img src="target">`. */
 function imageTargets(markdown: string): string[] {
-  return [...markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1]);
+  return [...markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)|<img\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1] ?? m[2]);
 }
 
 /** Repo-relative path for a target, or null when it points somewhere else. */
