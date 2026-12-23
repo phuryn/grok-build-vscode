@@ -6173,11 +6173,7 @@ Only continue if you trust this code.`,
     // Backstop the picker for stale clients and direct/remote commands.
     if (!sessionPickerModes(session).includes(modeId) && modeId !== "plan") return;
     if (session.provider === "agy") {
-      const client = session.client;
-      await this.trackPickerChange((this.pickerFor(session) ?? Promise.resolve()).then(() =>
-        session.client === client ? this.setAgyCliMode(session, client, modeId, requester) : undefined),
-        this.editorChatFor(session) && session);
-      return;
+      return this.setAgyCliMode(session, session.client, modeId, requester);
     }
     if (session.client.pickerModes) {
       const client = session.client;
@@ -17065,9 +17061,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.pickModel(session);
         break;
       case "setMode": {
+        if (msg.sessionId && msg.sessionId !== session.activeSessionId) break;
         const reply = msg.modeId === "autoReview" && !tab ? this.composerDraftReply(msg.draftId, requester) : undefined;
+        const previous = this.pickerFor(session);
         session.queueModeChanges++;
-        try { await this.setMode(msg.modeId, session, requester, msg); }
+        try {
+          const change = (async () => {
+            if (previous) await previous;
+            if (session.priming || this.sessionStartTails?.has(session)) await this.waitForSessionStart(session);
+            await this.setMode(msg.modeId, session, requester, { sessionId: msg.sessionId && session.activeSessionId });
+          })();
+          // Auto-review is itself a session transition and checks that no
+          // picker is running before replacing the session.
+          if (msg.modeId === "autoReview") await change;
+          else await this.trackPickerChange(change, tab ? session : undefined);
+        }
         finally {
           session.queueModeChanges--;
           if (session.queuedSends.some(item => item.submissionId)) void this.maybeFlushQueuedSends(session);
@@ -17197,6 +17205,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "pasteImage":
+        if (msg.sessionId && msg.sessionId !== session.activeSessionId) break;
         await trackAttachment(() => this.addPastedImage(
           msg.data,
           msg.mimeType,
@@ -17276,15 +17285,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "setModel": {
-        const provider = isInternalProvider(msg.provider)
-          ? msg.provider
-          : this.providerForRequestedModel(msg.modelId, session.provider);
-        const continuing = provider !== session.provider && (this.sessionHasConversation(session) || this.pendingPromptHandoff(session));
-        if (!continuing && session.provider === "grok" && (session.priming || turnIsInFlight(session) || session.client?.contextWindowSelection?.changing)) break;
-        // A stale picker close carries the other model's level. It cannot
-        // replace a choice for the current model while switching is blocked.
-        if (!continuing && session.nextEffort && turnIsInFlight(session)) break;
-        const { effort } = msg;
+        if (msg.sessionId && msg.sessionId !== session.activeSessionId) break;
+        const previous = this.pickerFor(session);
         // One close, one message, and at most ONE restart. The level is
         // remembered BEFORE the switch, against the provider the switch aims
         // at, so a restart the switch triggers spawns at it; the live RPC
@@ -17304,6 +17306,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // Everything stays inside trackPickerChange: it must set `pickerChange`
         // before this handler yields, or a `send` posted behind it sees none.
         await this.trackPickerChange((async () => {
+          if (session.priming || this.sessionStartTails?.has(session)) {
+            await previous;
+            await this.waitForSessionStart(session);
+          }
+          const provider = isInternalProvider(msg.provider)
+            ? msg.provider
+            : this.providerForRequestedModel(msg.modelId, session.provider);
+          const continuing = provider !== session.provider && (this.sessionHasConversation(session) || this.pendingPromptHandoff(session));
+          if (!continuing && session.provider === "grok" && (session.priming || turnIsInFlight(session) || session.client?.contextWindowSelection?.changing)) return;
+          // A stale picker close carries the other model's level. Do not
+          // replace a choice for the current model while switching is blocked.
+          if (!continuing && session.nextEffort && turnIsInFlight(session)) return;
+          const { effort } = msg;
           const { activeSessionId: before, client } = session;
           if (typeof effort === "string") await this.rememberProviderEffort(provider, effort, msg.modelId || undefined);
           await this.switchModel(msg.modelId, session, requester, provider);
@@ -17411,8 +17426,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.codexInstallAbort?.abort(new Error("Installation cancelled."));
         break;
       case "setEffort": {
+        if (msg.sessionId && msg.sessionId !== session.activeSessionId) break;
         const replacing = (session.nextEffort || session.replacingEffort) && !msg.nextTurn && !turnIsInFlight(session);
-        const change = this.applyEffort(msg.level, session, origin, clientId, requester, msg.nextTurn);
+        const previous = this.pickerFor(session);
+        const change = (async () => {
+          if (session.priming || this.sessionStartTails?.has(session)) {
+            await previous;
+            await this.waitForSessionStart(session);
+          }
+          await this.applyEffort(msg.level, session, origin, clientId, requester, msg.nextTurn);
+        })();
         const tracked = this.trackPickerChange(change, tab ? session : undefined);
         if (replacing) {
           // A drain might already be past its initial picker wait. Share the
@@ -27908,6 +27931,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.focused = unused.session;
       this.pool.add(this.focused);
       this.emit(this.focused, { type: "clearMessages" });
+      this.postLocal({ type: "chips", chips: this.focused.chips });
       await this.startSession(unused.id, this.focused, "ensure");
     } else if (unused) {
       if (workspaceSwitchHeld) await this.openSession(unused.id, unused.cwd, true);
@@ -27923,6 +27947,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // the old transcript stayed onscreen under the fresh session. (The toolbar
       // path just clears twice, a no-op.)
       this.emit(this.focused, { type: "clearMessages" });
+      this.postLocal({ type: "chips", chips: this.focused.chips });
       const created = this.focused;
       opened = created;
       await this.startSession(undefined, created, "replace", undefined, spawn?.deepseekHarness
@@ -28010,6 +28035,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (unused?.session) {
       this.remoteClients.setActive(clientId, unused.session);
       this.emit(unused.session, { type: "clearMessages" });
+      this.sendRemoteClient(clientId, { type: "chips", chips: unused.session.chips });
       await this.startSession(unused.id, unused.session, "ensure");
       if (unused.session.activeSessionId === unused.id) onCreated?.(unused.id);
       await this.persistWorktreeBinding(unused.session);

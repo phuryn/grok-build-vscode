@@ -3,6 +3,131 @@ import { bootWebview, click, dispatch } from "./webview-harness";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 
+describe("a project's unsent first prompt", () => {
+  it.each(["new", "fork"])("keeps a named Antigravity fork's edit separate from New, starting with %s", first => {
+    const h = bootWebview({ vscode: true });
+    const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+      sessionCwd: () => "/repo", resolveLocalRepoTarget: () => undefined,
+      state: { get: () => ({ fork: { customName: "(Fork) Source", agyForkHandoff: "context" } }) },
+      turnForkSupported: () => false, supportsManagedWorktrees: () => false,
+      postLocal: (frame: object) => dispatch(h.window, frame),
+      postDesktopMainDraftScope: () => {}, emitEditorSession: () => {}, sendRemoteSession: () => {},
+    });
+    const open = (id: string) => {
+      const session = new Session();
+      session.activeSessionId = id;
+      session.provider = "agy";
+      sidebar.focused = session;
+      sidebar.postSessionName(session, id === "fork" ? "(Fork) Source" : "New session");
+    };
+    const edit = () => dispatch(h.window, { type: "restoreComposer", sessionId: "fork", text: "edited prompt", draft: true });
+    if (first === "new") {
+      open("new");
+      input.value = "unsent New";
+      open("fork");
+      expect(input.value).toBe("");
+      edit();
+    } else {
+      open("fork");
+      edit();
+      open("new");
+      expect(input.value).toBe("");
+      input.value = "unsent New";
+    }
+    open("new-again");
+    expect(input.value).toBe("unsent New");
+    open("fork");
+    expect(input.value).toBe("edited prompt");
+  });
+
+  it.each(["vscode", "desktop", "remote"])("survives empty-session replacement and leaving New on %s", surface => {
+    const { window, doc } = bootWebview({
+      vscode: surface === "vscode", remote: surface === "remote",
+      beforeScripts: win => { (win as any).grokDesktopShell = surface === "desktop"; },
+    });
+    const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const bind = (id: string, cwd: string, empty: boolean) => {
+      dispatch(window, { type: "clearMessages" });
+      dispatch(window, { type: "sessions", entries: [], activeId: id });
+      dispatch(window, { type: "sessionName", sessionId: id, name: empty ? "New session" : id, cwd,
+        ...(empty ? { newChat: true } : { hasHistory: true }) });
+      dispatch(window, { type: "setBusy", value: false });
+    };
+    bind("grok", "/repo", true);
+    input.value = "first prompt";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    bind("claude", "/repo", true);
+    expect(input.value).toBe("first prompt");
+    bind("history", "/repo", false);
+    expect(input.value).toBe("");
+    bind("other-new", "/other", true);
+    expect(input.value).toBe("");
+    bind("worktree-new", "/repo-worktree", true);
+    expect(input.value).toBe("");
+    bind("new-again", "/repo", true);
+    expect(input.value).toBe("first prompt");
+  });
+
+  it("recovers the first prompt after the host deletes an abandoned blank chat", () => {
+    const { window, doc, posted } = bootWebview({ remote: true });
+    const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+    dispatch(window, { type: "initialState", cwd: "/repo", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    dispatch(window, { type: "sessionName", sessionId: "blank", name: "New session", cwd: "/repo", newChat: true });
+    input.value = "unsent first prompt";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    dispatch(window, { type: "sessionName", sessionId: "history", name: "Existing", cwd: "/repo", hasHistory: true });
+    dispatch(window, { type: "sessionRemoved", id: "blank", cwd: "/repo" });
+    expect(input.value).toBe("");
+    click(window, doc.getElementById("new-btn")!);
+    const draftId = posted.findLast(message => message.type === "newSession")?.draftId;
+    expect(draftId).toBeTruthy();
+    dispatch(window, { type: "clearMessages" });
+    dispatch(window, { type: "sessionName", sessionId: "fresh", name: "New session", cwd: "/repo", newChat: true });
+    dispatch(window, { type: "composerDraftSession", draftId, sessionId: "fresh" });
+    expect(input.value).toBe("unsent first prompt");
+  });
+
+  it("keeps drafts for older hosts that only report a blank title by session id", () => {
+    const h = bootWebview({ vscode: true });
+    const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const open = (id: string) => {
+      dispatch(h.window, { type: "sessions", activeId: id, entries: [{ id, cwd: "/repo", displayName: "New session", updatedAt: 1, numMessages: 0 }] });
+      dispatch(h.window, { type: "sessionName", sessionId: id, name: "New session", cwd: "/repo" });
+    };
+    open("old-one");
+    input.value = "older host draft";
+    open("old-two");
+    expect(input.value).toBe("");
+    open("old-one");
+    expect(input.value).toBe("older host draft");
+  });
+
+  it("pressing New again retains a draft in its own pane only", () => {
+    const main = bootWebview({ remote: true });
+    const beside = bootWebview({ remote: true, beforeScripts: win => {
+      (win as any).grokBrowserChat = {};
+    } });
+    const mainInput = main.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const besideInput = beside.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const name = (h: typeof main, id: string) => dispatch(h.window, {
+      type: "sessionName", sessionId: id, cwd: "/repo", name: "New session", newChat: true,
+    });
+    dispatch(main.window, { type: "initialState", cwd: "/repo", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    name(main, "main");
+    name(beside, "beside");
+    mainInput.value = "Main draft";
+    besideInput.value = "Pane draft";
+    click(main.window, main.doc.getElementById("new-btn")!);
+    const draftId = main.posted.findLast(message => message.type === "newSession")?.draftId;
+    expect(draftId).toBeTruthy();
+    name(main, "main-again");
+    dispatch(main.window, { type: "composerDraftSession", draftId, sessionId: "main-again" });
+    expect(mainInput.value).toBe("Main draft");
+    expect(besideInput.value).toBe("Pane draft");
+  });
+});
+
 it("restores a browser pane draft only into its confirmed composer and leaves focus alone", () => {
   const split = {
     renderer: undefined as unknown as {
@@ -395,6 +520,22 @@ describe.each(["desktop", "vscode", "remote"])("composer session drafts (%s)", (
     expect(input.value).toBe("A draft");
   });
 
+  it("recovers a bound late New draft in the same folder after its original id disappears", () => {
+    const { window, input, focus, resume, newSession, bind } = setup();
+    dispatch(window, { type: "initialState", cwd: "/repo", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    const draftId = newSession();
+    input.value = "typed before binding";
+    resume("b");
+    focus("b");
+    expect(input.value).toBe("");
+    bind(draftId, "abandoned");
+    dispatch(window, { type: "sessionRemoved", id: "abandoned", cwd: "/repo" });
+    dispatch(window, { type: "sessionName", sessionId: "other-new", name: "New session", cwd: "/other", newChat: true });
+    expect(input.value).toBe("");
+    dispatch(window, { type: "sessionName", sessionId: "fresh", name: "New session", cwd: "/repo", newChat: true });
+    expect(input.value).toBe("typed before binding");
+  });
+
   it.each([false, true])("preserves both rapid New drafts with reversed replies: %s", reversed => {
     const { input, focus, newSession, bind } = setup();
     const first = newSession();
@@ -785,5 +926,40 @@ describe("unsent text across a rebuilt panel (#239)", () => {
     expect(after.input.value).toBe("my unsent words\n\na queued send");
     dispatch(after.window, { type: "restoreComposer", sessionId: "a", text: "a queued send", draft: true });
     expect(after.input.value).toBe("my unsent words\n\na queued send");
+  });
+
+  it("restores a first prompt after a rebuilt panel receives a different empty session id, and spends it on send", async () => {
+    const store: { state?: unknown } = {};
+    const bind = (h: ReturnType<typeof panel>, sessionId: string, cwd: string) => {
+      dispatch(h.window, { type: "sessionName", sessionId, cwd, name: "New session", newChat: true });
+    };
+    const before = panel(store);
+    bind(before, "one", "/repo");
+    await before.type("First prompt");
+    const after = panel(store);
+    bind(after, "other-folder", "/other");
+    expect(after.input.value).toBe("");
+    bind(after, "replacement", "/repo");
+    expect(after.input.value).toBe("First prompt");
+    click(after.window, after.doc.getElementById("send-btn")!);
+    expect(after.input.value).toBe("");
+    const reopened = panel(store);
+    bind(reopened, "later", "/repo");
+    expect(reopened.input.value).toBe("");
+  });
+
+  it("debounces writing a new-chat draft and writes an emptied composer immediately", async () => {
+    const store: { state?: unknown } = {};
+    const h = panel(store);
+    dispatch(h.window, { type: "sessionName", sessionId: "one", cwd: "/repo", name: "New session", newChat: true });
+    const persisted = () => (store.state as { composerDrafts?: Record<string, string> } | undefined)?.composerDrafts;
+    h.input.value = "first prompt";
+    h.input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    expect(persisted()).toBeUndefined();
+    await new Promise(resolve => setTimeout(resolve, 450));
+    expect(persisted()).toEqual({ "new:/repo": "first prompt" });
+    h.input.value = "";
+    h.input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    expect(persisted()).toBeUndefined();
   });
 });

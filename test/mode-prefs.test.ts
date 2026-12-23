@@ -391,6 +391,20 @@ describe("effort picker persistence", () => {
     expect(session.client!.setReasoningEffort).not.toHaveBeenCalled();
   });
 
+  it("drops a picker close from a different conversation before applying any preferences", async () => {
+    const { sidebar, session } = picker("codex");
+    session.activeSessionId = "current";
+    sidebar.switchModel = vi.fn();
+    sidebar.setMode = vi.fn();
+    await sidebar.onMessage({ type: "setModel", modelId: "new", provider: "codex", effort: "low", sessionId: "departed" }, "local");
+    await sidebar.onMessage({ type: "setEffort", level: "low", sessionId: "departed" }, "local");
+    await sidebar.onMessage({ type: "setMode", modeId: "yolo", sessionId: "departed" }, "local");
+    expect(sidebar.switchModel).not.toHaveBeenCalled();
+    expect(sidebar.setMode).not.toHaveBeenCalled();
+    expect(session.client!.setReasoningEffort).not.toHaveBeenCalled();
+    expect(sidebar.state.update).not.toHaveBeenCalled();
+  });
+
   it("holds a send until the picker's commit has landed", async () => {
     const { sidebar } = picker("codex");
     let land!: () => void;

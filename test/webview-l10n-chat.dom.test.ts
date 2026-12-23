@@ -197,7 +197,7 @@ describe("chat panel pseudo-locale", () => {
     const high = element(picker, `[aria-label="${pseudo("High")}"]`);
     click(window, high);
     click(window, element(doc, "#gear-btn"));
-    expect(posted).toContainEqual({ type: "setEffort", level: "high" });
+    expect(posted).toContainEqual({ type: "setEffort", level: "high", sessionId: active });
 
     dispatch(window, { type: "steerByDefault", value: false });
     dispatch(window, { type: "setBusy", value: true });
@@ -236,7 +236,7 @@ describe("chat panel pseudo-locale", () => {
     expect(menu.querySelector(".mode-item-disabled-note")?.textContent).toBe("The host disabled this mode.");
     expectLocalized(menu);
     click(h.window, items[modes.length - 1]);
-    expect(h.posted).toContainEqual({ type: "setMode", modeId: modes[modes.length - 1] });
+    expect(h.posted).toContainEqual({ type: "setMode", modeId: modes[modes.length - 1], sessionId: active });
 
     if (provider === "grok") {
       dispatch(h.window, { type: "modeChanged", modeId: "agent", modes });

@@ -22,6 +22,66 @@ function setup(surface: "desk" | "sheet" | "pane" | "wide") {
   return { ...h, models, post, node, tap, open, go };
 }
 
+it("commits the chosen model and explicitly selected baseline effort before an outside navigation click", () => {
+  const h = setup("wide");
+  h.post("sessionName", { sessionId: "s", cwd: "/repo", name: "A", hasHistory: true });
+  h.open();
+  h.tap('[data-model-key="claude:m0"] .model-picker-row');
+  h.go("effort");
+  h.tap('[data-effort="high"]');
+  const outside = h.doc.createElement("button");
+  outside.onclick = () => h.posted.push({ type: "resumeSession", id: "other" });
+  h.doc.body.appendChild(outside);
+  click(h.window, outside);
+  expect(h.posted.filter(m => ["setModel", "resumeSession"].includes(m.type))).toEqual([
+    { type: "setModel", modelId: "m0", provider: "claude", effort: "high", sessionId: "s" },
+    { type: "resumeSession", id: "other" },
+  ]);
+  h.window.close();
+});
+
+it.each([true, false])("a separate Projects webview cannot commit the old pick in its new chat (blur first: %s)", blurFirst => {
+  const h = setup("desk");
+  h.post("sessionName", { sessionId: "s", cwd: "/repo", name: "A", hasHistory: true });
+  h.open();
+  h.tap('[data-model-key="claude:m0"] .model-picker-row');
+  if (blurFirst) h.window.dispatchEvent(new h.window.Event("blur"));
+  h.post("sessionName", { sessionId: "next", cwd: "/repo", name: "B", hasHistory: true });
+  h.tap("#gear-btn");
+  expect(h.posted.filter(m => m.type === "setModel")).toEqual(blurFirst
+    ? [{ type: "setModel", modelId: "m0", provider: "claude", sessionId: "s" }]
+    : []);
+  h.window.close();
+});
+
+it.each(["effort reset", "agent default"])("keeps a first prompt through the empty session replacement caused by %s", choice => {
+  const h = setup("desk");
+  h.post("sessionName", { sessionId: "s", cwd: "/repo", name: "New session", newChat: true });
+  (h.node("#input") as HTMLTextAreaElement).value = "Still writing";
+  if (choice === "agent default") {
+    h.post("session", { sessionId: "s", provider: "claude", currentModelId: "m7",
+      models: [{ provider: "claude", modelId: "", name: "Agent default" }, ...h.models] });
+  } else {
+    h.post("session", { sessionId: "s", provider: "grok", currentModelId: "grok",
+      models: [{ provider: "grok", modelId: "grok", name: "Grok", reasoningEfforts: ["low", "high"] }] });
+    h.post("initialState", { effort: "high" });
+  }
+  h.open();
+  if (choice === "effort reset") {
+    h.go("effort");
+    h.tap(".effort-reset");
+  } else h.tap('[data-model-key="claude:"] .model-picker-row');
+  h.tap("#gear-btn");
+  expect(h.posted.filter(m => m.type === "setEffort" || m.type === "setModel")).toEqual(choice === "effort reset"
+    ? [{ type: "setEffort", level: "", sessionId: "s" }]
+    : [{ type: "setModel", modelId: "", provider: "claude", sessionId: "s" }]);
+  h.post("clearMessages");
+  h.post("session", { sessionId: "replacement", provider: choice === "effort reset" ? "grok" : "claude", models: [] });
+  h.post("sessionName", { sessionId: "replacement", cwd: "/repo", name: "New session", newChat: true });
+  expect((h.node("#input") as HTMLTextAreaElement).value).toBe("Still writing");
+  h.window.close();
+});
+
 describe.each(["desk", "sheet", "pane", "wide"] as const)("picker pages on %s", surface => {
   it("before any pin shows each agent's first model, the current one and its agent's next models up to five, without descriptions; then the pinned models and the current one", () => {
     const h = setup(surface);

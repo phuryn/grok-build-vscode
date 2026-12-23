@@ -103,6 +103,7 @@ async function launchFlowApp(options: {
   authEvidence?: boolean;
   rejectSteering?: boolean;
   history?: { id: string; title: string }[];
+  initialState?: Record<string, unknown>;
 } = {}): Promise<FlowApp> {
   if (!fs.existsSync(mainJs)) throw new Error(`Missing ${mainJs}; run npm run compile first`);
   if (!fs.existsSync(electronExe)) throw new Error(`Missing Electron binary at ${electronExe}`);
@@ -119,6 +120,7 @@ async function launchFlowApp(options: {
   if (!options.omitConnections) {
     fs.writeFileSync(path.join(userData, "globalState.json"), JSON.stringify({
       "grok.providerConnections.v2": options.connections ?? {},
+      ...options.initialState,
     }));
   }
   if (options.authEvidence) {
@@ -738,5 +740,103 @@ describe.each(["grok", "codex"] as const)("Desktop composer drafts (%s)", (provi
     await page.locator('#projects-rail .rail-session[data-session-id="' + secondId + '"]').click();
     await eventually(page, () => page.locator("#input").inputValue(),
       (value) => value === "Draft B", "second conversation draft");
+    await newSession(page);
+    await page.locator("#input").fill("Draft for a first prompt");
+    // The composer is editable during New; the Send control becomes ready
+    // only after the new conversation has actually bound.
+    await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+    await page.locator('#projects-rail .rail-session[data-session-id="' + firstId + '"]').click();
+    await eventually(page, () => page.locator("#input").inputValue(),
+      (value) => value === "Draft A", "existing draft after leaving New");
+    if (provider === "grok") {
+      // View > Reload restarts the preload too. The New draft is parked while
+      // the host's currently displayed chat is the first conversation.
+      await page.reload();
+      await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+      await eventually(page, () => page.locator("#input").inputValue(),
+        value => value === "Draft A", "existing draft after desktop Reload");
+    }
+    await newSession(page);
+    await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+    await eventually(page, () => page.locator("#input").inputValue(),
+      (value) => value === "Draft for a first prompt", "abandoned first draft");
+    if (provider === "grok") {
+      // Empty chats may be omitted from the rail. The fake CLI writes each
+      // new session to this isolated history directory on session/new.
+      const historyDir = path.join(flow.grokHome, "sessions", encodeURIComponent(flow.workspace));
+      const sessionIds = () => fs.readdirSync(historyDir);
+      const beforeReset = sessionIds();
+      await page.locator("#gear-btn").click();
+      await page.locator('[data-picker-page="effort"]').click();
+      await page.locator(".effort-reset").click();
+      await page.keyboard.press("Escape");
+      await eventually(page, sessionIds, ids => ids.some(id => !beforeReset.includes(id)), "replacement after effort reset");
+      await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+      expect(await page.locator("#input").inputValue()).toBe("Draft for a first prompt");
+      const pasteImage = async () => {
+        await page.locator("#input").evaluate(input => {
+          const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uQAAAAASUVORK5CYII="), char => char.charCodeAt(0));
+          const clipboardData = new DataTransfer();
+          clipboardData.items.add(new File([bytes], "pixel.png", { type: "image/png" }));
+          input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+        });
+        await page.locator("#attachments .attachment-preview").waitFor();
+      };
+      await page.locator("#input").fill("");
+      await pasteImage();
+      await newSession(page);
+      expect(await page.locator("#attachments .attachment-preview").count()).toBe(0);
+      await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+      await pasteImage();
+      if (process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR) await page.screenshot({
+        path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "desktop-new-image.png"),
+      });
+      await page.locator("#input").fill("SCENARIO_VISION_ECHO");
+      await page.locator("#send-btn").click();
+      await page.getByText("vision:1:image/png:true", { exact: true }).waitFor();
+    }
   });
 });
+
+it("keeps the first prompt when the desktop picker replaces an empty agent session", async () => {
+  const flow = await launchFlowApp({
+    config: { "grok.cliPath": grokCli, "grok.codexCliPath": codexCli },
+    connections: { grok: true, codex: true },
+    // Both agents are already connected, as in the reported journey. Seed
+    // the same catalog the fake Codex adapter publishes after normalization.
+    initialState: { "grok.providerModelCache": { codex: {
+      models: [{ modelId: "gpt-5.6-sol", name: "GPT 5.6 Sol", reasoningEfforts: ["low", "high"] },
+        { modelId: "gpt-5.6-terra", name: "GPT 5.6 Terra" }],
+      currentModelId: "gpt-5.6-sol", seenAt: Date.now(),
+    } } },
+  });
+  try {
+    const { page } = flow;
+    await waitComposerReady(page);
+    await page.locator("#gear-btn:not(.model-chip-loading)").waitFor();
+    await eventually(page, () => currentModelLabel(page), value => /Fake/i.test(value), "Grok model");
+    await newSession(page);
+    await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
+    await eventually(page, () => currentModelLabel(page), value => /Fake/i.test(value), "new Grok chat");
+    const newCodexSessions = () => codexEvents(flow.codexSink).filter(event => event.type === "session/new").length;
+    await page.locator("#input").fill("Draft before choosing Codex");
+    await page.locator("#gear-btn:not([disabled]):not(.model-chip-loading)").waitFor();
+    await openModelPicker(page);
+    const codexModel = page.locator('[data-model-key="codex:gpt-5.6-sol"] .model-picker-row');
+    expect(await page.locator("#gear-popover .model-picker-option").evaluateAll(rows => rows.map(row => (row as HTMLElement).dataset.modelKey)))
+      .toContain("codex:gpt-5.6-sol");
+    await codexModel.waitFor();
+    const before = newCodexSessions();
+    await codexModel.click();
+    await page.keyboard.press("Escape");
+    await eventually(page, newCodexSessions, value => value > before, "new Codex session");
+    await waitComposerReady(page);
+    await eventually(page, () => currentModelLabel(page), value => /GPT 5\.6 Sol/i.test(value), "Codex model");
+    expect(await page.locator("#input").inputValue()).toBe("Draft before choosing Codex");
+    if (process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR) await page.screenshot({
+      path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "desktop-agent-replacement.png"),
+    });
+  } finally {
+    await flow.cleanup();
+  }
+}, 90_000);

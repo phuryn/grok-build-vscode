@@ -1342,7 +1342,7 @@ export type WebviewMsg =
       sites?: { oldText: string; newText: string; oldLine?: number; newLine?: number }[];
     }
   | { type: "exportExpr"; action: string; kind: string; current?: string; svg?: string; png?: string; svgDark?: string; svgLight?: string }
-  | { type: "setEffort"; level: string; nextTurn?: { sessionId: string; provider: string; modelId: string } }
+  | { type: "setEffort"; level: string; sessionId?: string; nextTurn?: { sessionId: string; provider: string; modelId: string } }
   | { type: "addProjectFolder"; openSession?: boolean }
   | { type: "openProjectImport"; offerId: string }
   | { type: "addImportedProjects"; offerId: string; projectIds: string[] }
@@ -1537,7 +1537,7 @@ export type WebviewMsg =
   // before the switch beside it had written one. A host too old to read the
   // field applies the model and ignores the level — the picker then reconciles
   // to what the session runs at, and changing effort alone still works.
-  | { type: "setModel"; modelId: string; provider?: AcpProvider; effort?: string }
+  | { type: "setModel"; modelId: string; provider?: AcpProvider; effort?: string; sessionId?: string }
   | { type: "installCodex" }
   | { type: "cancelCodexInstall" }
   | { type: "installAgy" }
@@ -1726,7 +1726,7 @@ export type WebviewMsg =
       branch?: string;
       path?: string;
     }
-  | { type: "pasteImage"; mimeType: string; data: string; previewId?: string }
+  | { type: "pasteImage"; mimeType: string; data: string; previewId?: string; sessionId?: string }
   // Remote browser upload: an untrusted basename plus base64 bytes. The host
   // allowlists/sanitizes/stages it, then routes it through addDroppedFile.
   | { type: "uploadFile"; name: string; data: string }

@@ -11,7 +11,7 @@ import { desktopLaunch, parseTrace } from "../../scripts/smoke-page-driver.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(import.meta.url);
-const screenshots = path.join(root, ".screens", "desktop-split");
+const screenshots = process.env.DESKTOP_SPLIT_CAPTURE_DIR ?? path.join(root, ".screens", "desktop-split");
 const mainPrompt = "Summarize the release notes.";
 const panePrompt = "List the files to review.";
 const paneReply = `Reply to ${panePrompt}`;
