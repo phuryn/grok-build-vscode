@@ -162,6 +162,32 @@ describe("projects rail", () => {
       h.window.happyDOM.abort();
     });
 
+    it.each([false, true])("returns from a color or icon to the project's menu, with the pick in it (host link: %s)", linked => {
+      const h = setup();
+      // A linked tab holds the write until the host confirms it.
+      if (linked) (h.window as any).afkpilotHostLink = { phase: "up", reachable: true, restored: true, connection: 1, since: 1 };
+      const value = (label: string) => menuItem(h.doc.querySelector(".rail-menu-card")!, label)?.querySelector(".rail-menu-value")?.textContent;
+      openMenu(h.window, h.doc.querySelector('.rail-repo-head[title="/work/alpha"]')!);
+      h.pick("Set color");
+      click(h.window, h.doc.querySelector('.rail-touch-page [data-repo-color="purple"]')!);
+      expect(h.doc.querySelector(".rail-touch-page")).toBeNull();
+      expect(value("Set color")).toBe("Purple");
+      expect(h.api.depth).toBe(1);
+      expect(h.posted).toContainEqual({ type: "setRepoColor", cwd: "/work/alpha", color: "purple" });
+      h.pick("Set icon");
+      click(h.window, h.doc.querySelector(".rail-touch-page .picker-page-back")!);
+      expect(value("Set icon")).toBe("Cloud");
+      h.pick("Set icon");
+      const mark = [...h.doc.querySelectorAll<HTMLElement>(".rail-touch-page .repo-icon-cell")].find(el => !el.classList.contains("is-selected") && el.getAttribute("aria-selected") !== "true")!;
+      click(h.window, mark);
+      expect(h.doc.querySelector(".rail-touch-page")).toBeNull();
+      expect(value("Set icon")).not.toBe("Cloud");
+      expect(h.api.depth).toBe(1);
+      h.api.dismissTop();
+      expect(h.api.depth).toBe(0);
+      h.window.happyDOM.abort();
+    });
+
     it("disables live-transcript actions when the conversation changes underneath the card", () => {
       const h = setup();
       h.open();

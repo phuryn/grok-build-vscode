@@ -7867,7 +7867,7 @@
     return header;
   }
 
-  function openTouchPage(title, anchor, content, onClose) {
+  function openTouchPage(title, anchor, content, onClose, onBack = closeTouchPage) {
     closeTouchPage();
     const page = document.createElement("section");
     page.className = "rail-touch-page";
@@ -7875,7 +7875,7 @@
     page.setAttribute("aria-modal", "true");
     page.setAttribute("aria-label", title);
     page.addEventListener("click", event => event.stopPropagation());
-    page.append(touchPageHeader(title, closeTouchPage), content);
+    page.append(touchPageHeader(title, onBack), content);
     document.body.appendChild(page);
     touchPage = { page, anchor, onClose };
     anchor?.setAttribute("aria-expanded", "true");
@@ -7894,6 +7894,17 @@
     trigger?.setAttribute("aria-expanded", "false");
     trigger?.focus({ preventScroll: true });
     reportLayerDepth();
+  }
+
+  /** A page opened from a row's menu leads back to that menu, with the new value
+   *  in it, so the next choice doesn't start from the row again. */
+  function returnToRowMenu(anchor, apply) {
+    const key = anchor.dataset.railMenuKey;
+    replaceLayer(() => {
+      closeTouchPage();
+      apply?.();
+      liveRailAnchor(anchor, key)?.click();
+    });
   }
 
   /** Just the menu. Every dismissal wants the pickers gone with it -- except a
@@ -8051,15 +8062,19 @@
       btn.tabIndex = sw.id === current ? 0 : -1;
       btn.onclick = (e) => {
         e.stopPropagation();
-        if (page) closeTouchPage(); else closeRailColorPicker();
-        // Skip a no-op write: re-picking the current colour should not churn
-        // the catalog (and a remote round-trip for nothing).
-        if (sw.id === current && !pendingPreferences.has("color:" + repo.cwd)) return;
-        if (postPreference({ type: "setRepoColor", cwd: repo.cwd, color: sw.id })) return;
-        vscode.postMessage({ type: "setRepoColor", cwd: repo.cwd, color: sw.id });
-        // Paint now. The next `repos` frame that names this cwd is the
-        // authority — confirm, contradict, or a silent host's expiry.
-        paintPendingRepoColor(repo.cwd, sw.id);
+        const apply = () => {
+          // Skip a no-op write: re-picking the current colour should not churn
+          // the catalog (and a remote round-trip for nothing).
+          if (sw.id === current && !pendingPreferences.has("color:" + repo.cwd)) return;
+          if (postPreference({ type: "setRepoColor", cwd: repo.cwd, color: sw.id })) return;
+          vscode.postMessage({ type: "setRepoColor", cwd: repo.cwd, color: sw.id });
+          // Paint now. The next `repos` frame that names this cwd is the
+          // authority — confirm, contradict, or a silent host's expiry.
+          paintPendingRepoColor(repo.cwd, sw.id);
+        };
+        if (page) { returnToRowMenu(anchor, apply); return; }
+        closeRailColorPicker();
+        apply();
       };
       picker.appendChild(btn);
       if (page) {
@@ -8087,7 +8102,7 @@
       swatches[next].focus();
     });
     if (page) {
-      openTouchPage(l10n("Set color"), anchor, picker);
+      openTouchPage(l10n("Set color"), anchor, picker, undefined, () => returnToRowMenu(anchor));
       return;
     }
     document.body.appendChild(picker);
@@ -8116,22 +8131,26 @@
       currentIcon: repoIconOf(repo),
       onClose() { if (page) closeTouchPage(); else closeRailIconPicker(); },
       onPick(id) {
-        if (page) closeTouchPage(); else closeRailIconPicker();
-        // On a remote postPreference owns the send: it holds the setter through
-        // a dropped socket and reports the outcome, and the `repos` frame it
-        // watches for carries `icon`, so it settles with no extra wiring. Off
-        // remote it returns false and we post + paint, exactly as the colour
-        // beside it does.
-        if (postPreference({ type: "setRepoIcon", cwd: repo.cwd, icon: id })) return;
-        vscode.postMessage({ type: "setRepoIcon", cwd: repo.cwd, icon: id });
-        // Paint now. The next `repos` frame that names this cwd is the
-        // authority — confirm, contradict, or a silent host's expiry.
-        paintPendingRepoIcon(repo.cwd, id);
+        const apply = () => {
+          // On a remote postPreference owns the send: it holds the setter through
+          // a dropped socket and reports the outcome, and the `repos` frame it
+          // watches for carries `icon`, so it settles with no extra wiring. Off
+          // remote it returns false and we post + paint, exactly as the colour
+          // beside it does.
+          if (postPreference({ type: "setRepoIcon", cwd: repo.cwd, icon: id })) return;
+          vscode.postMessage({ type: "setRepoIcon", cwd: repo.cwd, icon: id });
+          // Paint now. The next `repos` frame that names this cwd is the
+          // authority — confirm, contradict, or a silent host's expiry.
+          paintPendingRepoIcon(repo.cwd, id);
+        };
+        if (page) { returnToRowMenu(anchor, apply); return; }
+        closeRailIconPicker();
+        apply();
       },
     });
     if (!picker) return;
     if (page) {
-      openTouchPage(l10n("Set icon"), anchor, picker.el);
+      openTouchPage(l10n("Set icon"), anchor, picker.el, undefined, () => returnToRowMenu(anchor));
       return;
     }
     document.body.appendChild(picker.el);
@@ -11809,6 +11828,11 @@
         }) || vscode.postMessage({ type: "setRepoArchived", cwd: repo.cwd, archived: !inArchive }),
       }] : []),
       ];
+      // A pick the host has not confirmed yet is what the person chose.
+      const chosen = (field, value) => {
+        const pending = pendingPreferences.get(field + ":" + repo.cwd);
+        return pending ? pending.message[field] : value;
+      };
       const appearance = [
       // Folder colour — host-persisted, capability-gated the same way as archive
       // (`color` present on catalog rows). Opens a swatch picker rather than a
@@ -11816,7 +11840,7 @@
       ...(railColorSupported() ? [{
         label: l10n("Set color"),
         icon: ICON.palette,
-        valueHTML: escapeHtml(REPO_COLOR_SWATCHES.find(sw => sw.id === repoColorOf(repo))?.label || l10n("None")),
+        valueHTML: escapeHtml(REPO_COLOR_SWATCHES.find(sw => sw.id === chosen("color", repoColorOf(repo)))?.label || l10n("None")),
         navigate: true,
         title: l10n("Tint this project's icon so it is easy to find"),
         onSelect: () => openRepoColorPicker(projectMenuBtn, repo),
@@ -11826,7 +11850,7 @@
       ...(railIconSupported() ? [{
         label: l10n("Set icon"),
         icon: ICON.shapes,
-        valueHTML: escapeHtml(globalThis.GrokWebviewHelpers.projectIconLabel(repoIconOf(repo))),
+        valueHTML: escapeHtml(globalThis.GrokWebviewHelpers.projectIconLabel(chosen("icon", repoIconOf(repo)))),
         navigate: true,
         title: l10n("Give this project its own icon instead of a folder"),
         onSelect: () => openRepoIconPicker(projectMenuBtn, repo),
