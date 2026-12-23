@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.2 — 2026-12-23
+
+### Added
+
+- **A tip about the phone app.** A computer linked for Remote control can show it in an empty chat. **Get it** opens afkpilot.com/mobile in your browser.
+
 ## 5.0.1 — 2026-12-23
 
 ### Changed
