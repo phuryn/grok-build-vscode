@@ -1346,11 +1346,11 @@ strips the worktree tooltip metadata and preserves the branch marker and
 authorized project identity. Older frames work without the optional project
 identity and pin eligibility fields. A pin without an eligibility field is
 lifted only if the host also sent its id in Recent.
-`recentRailGroups` keeps eligible pins first and groups the remaining chats
-by `updatedAt` at the viewer's local midnight in both rail renderers. Only
-nonempty date groups have headings. Recent row labels show elapsed minutes or
-hours under 24 hours and count local calendar days for older dates. Recent
-search keeps its result rows and order and omits the headings.
+`recentRailGroups` keeps eligible pins first, then one list by `updatedAt`,
+newest first, in both rail renderers. **Pinned** and **Recent sessions** have
+headings only when both groups have rows. Recent row labels show elapsed minutes or
+hours under 24 hours and count local calendar days for older dates. Search
+results use the same two groups.
 Which
 section a project sits in — Projects or Archived — is **derived in the client**, never a
 stored section: `setRepoArchived` records one timestamped choice per repo in

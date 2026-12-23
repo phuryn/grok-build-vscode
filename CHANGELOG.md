@@ -25,8 +25,8 @@
 ### Fixed
 
 - **Discard restores only the file you chose.** Discarding `a[1].txt` also restored `a1.txt`.
-- **Discard, Push and Clear all history act on the project they name**, also when the project or branch changes while the question is open.
-- **A file attached in another chat no longer shows in a new one.** After switching project on a phone or browser it stayed visible, but the first message went without it.
+- **Discard, Push and Clear all history never act on another project.** If you switch project while the question is open, Discard and Push stop, and Clear all history keeps to the project it named. Push also stops if the branch changed.
+- **A file attached in another chat no longer shows in a new one.** After you switched project on a phone or browser it stayed visible, but the first message went without it.
 
 ## 4.18.0 — 2026-12-21
 

@@ -27,7 +27,7 @@ The CLI advertises these over ACP, but the extension removes them from autocompl
 | Command | Why hidden | Use instead |
 |---|---|---|
 | `/context` | Renders only in the CLI's own terminal UI — over ACP it streams nothing back ([#39](https://github.com/phuryn/grok-build-vscode/issues/39)) | `/session-info`, or click the **context donut** for the exact count |
-| `/always-approve` | Silently flips a **global** `config.toml` setting that outlives the session ([#31](https://github.com/phuryn/grok-build-vscode/issues/31)) | The **Auto accept** mode in the bottom-toolbar picker (per-session, no config side effects) |
+| `/always-approve` | Silently flips a **global** `config.toml` setting that outlives the session ([#31](https://github.com/phuryn/grok-build-vscode/issues/31)) | **Auto accept** on the model picker's Mode page (no change to the CLI's config; remembered for your next chats) |
 
 ## Subscription only
 
@@ -44,6 +44,6 @@ Since v1.4.0 the extension **renders the result inline** — `/imagine` output s
 
 A few things look like slash commands but are surfaced through the extension UI, not the CLI:
 
-- **New session** — sidebar `+` button (`Grok: New Session` from the command palette)
-- **Plan mode** — Mode page of the composer's model picker; native CLI verdicts drive plan review, while the extension's safety gate blocks workspace writes and non-read-only commands until approval (see [src/plan-gate.ts](../src/plan-gate.ts)); Plan is unavailable when the CLI is below the required version or its version cannot be verified
+- **New session** — the pencil button in the conversation header (`AFK Pilot: New Session` from the command palette)
+- **Plan mode** — Mode page of the composer's model picker; native CLI verdicts drive plan review, while the extension's safety gate blocks workspace writes and non-read-only commands until approval (see [src/plan-gate.ts](../src/plan-gate.ts)); Plan is unavailable when the CLI is below the required version; when its version cannot be verified, picking Plan checks again
 - **Auto accept (YOLO)** — Model → Mode; toggles auto-approval on the client side
