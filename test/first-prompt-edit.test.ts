@@ -3,6 +3,7 @@ import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
 import { FIRST_PROMPT_EDIT } from "../src/fork-points";
+import { bootWebview, dispatch } from "./webview-harness";
 
 // A conversation's first prompt has no reply before it to branch from, so the
 // adapters that edit a later prompt in a new chat showed no Edit on the first.
@@ -170,6 +171,37 @@ function spawnHost(parent: Session) {
   });
   return { host, emitted };
 }
+
+it("keeps the edited first prompt apart from a parked ordinary New", async () => {
+  const parent = session("codex");
+  offered(parent);
+  const { host } = spawnHost(parent);
+  const h = bootWebview({ vscode: true });
+  const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+  const frame = (msg: object) => dispatch(h.window, msg);
+  frame({ type: "sessionName", sessionId: "ordinary", cwd: parent.cwd, name: "New session", newChat: true });
+  input.value = "Parked first prompt";
+  frame({ type: "sessionName", sessionId: parent.activeSessionId, cwd: parent.cwd, name: "Parent", hasHistory: true });
+  expect(input.value).toBe("");
+  host.resolveLocalRepoTarget = () => undefined;
+  host.postDesktopMainDraftScope = vi.fn();
+  host.emitEditorSession = vi.fn();
+  host.sendRemoteSession = vi.fn();
+  host.supportsManagedWorktrees = () => false;
+  host.postLocal = vi.fn(frame);
+  host.emit = vi.fn((_target: Session, msg: object) => frame(msg));
+  host.startSession.mockImplementation(async (_id: unknown, target: Session) => {
+    target.activeSessionId = "new-chat";
+    target.client = {} as any;
+    host.postSessionName(target, "New session");
+    return target.client;
+  });
+  await host.onMessage({ type: "forkAtReply", sessionId: parent.activeSessionId, messageId: FIRST_PROMPT_EDIT, draft: "Edited first prompt" }, "local");
+  await host.sessionMetaWrites;
+  expect(input.value).toBe("Edited first prompt");
+  frame({ type: "sessionName", sessionId: "ordinary-again", cwd: parent.cwd, name: "New session", newChat: true });
+  expect(input.value).toBe("Parked first prompt");
+});
 
 it.each(["local", "remote"] as const)("a %s spawn skips another agent's empty chat and starts on its own agent and model", async (origin) => {
   const parent = session("claude");

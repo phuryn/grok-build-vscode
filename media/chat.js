@@ -4883,6 +4883,23 @@
       ]);
       return;
     }
+    const worktreePrefix = "worktree:" + encodeURIComponent(msg.sessionId) + ":";
+    const pendingKey = msg.state === "done" || msg.state === "failed"
+      ? [...composerDrafts.keys()].find(id => id.startsWith(worktreePrefix)) : undefined;
+    if (pendingKey) {
+      const parked = composerDrafts.get(pendingKey);
+      const key = pendingKey.slice(worktreePrefix.length);
+      composerDrafts.delete(pendingKey);
+      if (!msg.sent) {
+        const current = composerNewDraftKey === key;
+        const text = [current ? input.value : composerDrafts.get(key)?.text, parked.text].filter(Boolean).join("\n\n");
+        if (current) { input.value = text; renderInputHighlight(); }
+        else if (text) composerDrafts.set(key, { text, chips: [] });
+        if (parked.chips.length) composerDrafts.set(msg.sessionId, { text: "", chips: parked.chips });
+      }
+      saveComposerDrafts();
+      if (msg.sessionId !== state.activeSessionId) return;
+    }
     if (msg.sessionId !== state.activeSessionId && msg.sessionId !== worktreeRequest?.sessionId && msg.sessionId !== worktreeRecovery) return;
     if (msg.state === "options") {
       const couldChoose = !!worktreeOptions?.canChoose;
@@ -6471,6 +6488,37 @@
     // The picker restores the exact focused row, including its catalog copy.
     renderModelPicker();
   }
+
+  // The linked page owns offline choices. Reuse the picker preview for the
+  // held selection, including after a reconnect snapshot and before replay.
+  if (IS_REMOTE) window.__grokPreviewHeldPicker = (message) => {
+    const previousMode = state.currentModeId;
+    if (message.type === "setMode") {
+      state.currentModeId = message.modeId;
+      updateModeControls();
+      return previousMode;
+    }
+    if (message.type === "setModel") {
+      const model = state.availableModels.find(m => m.modelId === message.modelId &&
+        (!message.provider || m.provider === message.provider));
+      if (model && (state.currentModelId !== model.modelId ||
+          (model.provider && state.activeProvider !== model.provider))) {
+        previewModel(model);
+        flushPicker(false);
+      }
+    }
+    const level = message.type === "setEffort" ? message.level : message.effort;
+    if (typeof level === "string") {
+      if (message.nextTurn) state.nextEffort = level;
+      else {
+        state.nextEffort = null;
+        state.effort = level;
+        if (!level && currentModel()) currentModel().reasoningEffort = undefined;
+      }
+    }
+    syncModelChip();
+    refreshPickerState();
+  };
 
   function renderEffortPage(parent) {
     const model = currentModel();
@@ -9210,7 +9258,8 @@
   }
 
   function beginComposerLoad() {
-    if (!editorChat && !composerLoadDraft) composerLoadDraft = { text: input.value, chips: composerRestoredChips, edited: false };
+    if (!editorChat && !composerLoadDraft) composerLoadDraft = { text: input.value, chips: composerRestoredChips, edited: false,
+      worktreePending: worktreeRequest?.sessionId };
   }
 
   function setComposerRestoredChips(chips) {
@@ -9299,14 +9348,24 @@
       && !composerLoadDraft.text && !composerLoadDraft.chips.length;
     if (composerSessionId !== null) {
       const previous = keepTyped ? composerLoadDraft : { text: input.value, chips: composerRestoredChips };
-      if (composerNewDraftKey) {
-        if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [] });
-        else composerDrafts.delete(composerNewDraftKey);
+      const worktreeDraftKey = IS_DESKTOP_CLIENT && !editorChat && composerNewDraftKey &&
+        (worktreeRequest?.sessionId === composerSessionId || composerLoadDraft?.worktreePending === composerSessionId) ? composerNewDraftKey : null;
+      if (worktreeDraftKey) {
+        // The worktree request owns these words until its terminal result.
+        // Another New must not recover a prompt still being sent.
+        composerDrafts.set("worktree:" + encodeURIComponent(composerSessionId) + ":" + worktreeDraftKey, previous);
+        composerDrafts.delete(composerSessionId);
+        composerDrafts.delete(composerNewDraftKey);
+      } else {
+        if (composerNewDraftKey) {
+          if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [] });
+          else composerDrafts.delete(composerNewDraftKey);
+        }
+        if (!carryDraft && ((!composerNewDraftKey && previous.text) || previous.chips.length)) composerDrafts.set(composerSessionId, {
+          text: composerNewDraftKey ? "" : previous.text, chips: previous.chips,
+        });
+        else composerDrafts.delete(composerSessionId);
       }
-      if (!carryDraft && ((!composerNewDraftKey && previous.text) || previous.chips.length)) composerDrafts.set(composerSessionId, {
-        text: composerNewDraftKey ? "" : previous.text, chips: previous.chips,
-      });
-      else composerDrafts.delete(composerSessionId);
     }
     if (keepTyped || carryDraft) {
       const draft = composerDrafts.get(sessionId);
@@ -9474,12 +9533,15 @@
         // as confirmation of a conversation the host had not created yet.
         knownIds: railKnownSessionIds(),
       };
+    state.railExpectedIdentity.previousComposerId = composerSessionId;
+    state.railExpectedIdentity.repoCwd = fields.repoCwd;
     if (fields.kind === "new" && (IS_REMOTE || IS_DESKTOP_CLIENT)) {
       newComposerHold = { identity: state.railExpectedIdentity, candidateId: null, targeted: false };
     } else releaseNewComposerHold();
     if (fields.kind === "new") {
       const draftId = newRemoteTabToken();
       state.railTransition.draftId = draftId;
+      state.railExpectedIdentity.draftId = draftId;
       // Only a host that answers once the chat is bound may hold Send for it.
       state.railTransition.expectsDraftReply = state.hostCaps?.composerDraftSession === true
         && state.hostCaps?.composerDraftSessionBound === true;
@@ -9661,13 +9723,24 @@
   window.__grokLegacyRailNew = beginLegacyRailNew;
 
   window.__grokConversationOpenRefused = (message) => {
-    const t = state.railTransition || pendingNewOpen;
+    const t = state.railTransition || pendingNewOpen || state.railExpectedIdentity;
     if (!t) return;
     const matches = t.kind === "resume"
       ? message.type === "resumeSession" && message.id === t.sessionId
-      : message.draftId === t.draftId || (message.type === "selectRepo" && message.newSession !== true &&
+      : (t.draftId && message.draftId === t.draftId) || (message.type === "selectRepo" && message.newSession !== true &&
         state.railExpectedIdentity?.waitingForLegacyNew && sameCwd(message.cwd, t.repoCwd));
-    if (matches) abortRailTransition(true);
+    if (matches) {
+      // Only a definitive refusal of this exact request cancels its identity
+      // expectation. If an earlier open is still pending, wait for an identity.
+      state.railExpectedIdentity = null;
+      if (!t.clearReceived && t.previousComposerId === state.activeSessionId &&
+          state.sessionName?.sessionId === state.activeSessionId) {
+        state.railIdentityUnknown = false;
+      }
+      abortRailTransition(true);
+      updateSendButton();
+      renderRail();
+    }
   };
 
   function releaseNewComposerHold() {
@@ -15163,6 +15236,15 @@
     const typed = input && typeof input.value === "string" ? input.value.trim() : "";
     return !typed;
   }
+
+  if (IS_REMOTE) window.__grokWaitingNewChat = () => {
+    if (!transcriptHasNoTurns(true)) return false;
+    const named = state.sessionName;
+    if (state.hostCaps?.composerDraftSessionBound) {
+      return named?.sessionId === state.activeSessionId ? named.newChat === true : null;
+    }
+    return !(named?.sessionId === state.activeSessionId && named.hasHistory);
+  };
 
   function museOnboardingPanel(mode, info) {
     const provider = (state.providers || []).find(p => p.id === "muse");
@@ -24814,6 +24896,8 @@ ${fullText}`
   }
 
   function sendComposerText(text, visibleChips, requestedChips) {
+    // A linked chat with history cannot be replaced in place by a picker.
+    const sessionId = IS_REMOTE && (state.sessionName?.hasHistory || !transcriptHasNoTurns(true)) ? state.activeSessionId : undefined;
     agentErrorHandBack = null;
     state.busy = true;
     renderNewProjectSwitcher();
@@ -24849,6 +24933,7 @@ ${fullText}`
     handedBackFrom = null;
     if (state.hostCaps?.imageReceipts) requestedChips ??= explicitVisibleChips(visibleChips);
     vscode.postMessage({ type: "send", text,
+      ...(sessionId ? { sessionId } : {}),
       ...(state.hostCaps?.imageReceipts && requestedChips?.length ? { requireChips: true } : {}),
       ...(requestedChips ? { chips: requestedChips } : {}),
       ...(submissionId ? { submissionId } : {}) });
@@ -25676,7 +25761,7 @@ ${fullText}`
       // what was typed during the load is kept under that conversation.
       readDrafts() {
         const all = new Map();
-        for (const [id, draft] of composerDrafts) if (draft?.text && !id.startsWith("new:")) all.set(id, draft.text);
+        for (const [id, draft] of composerDrafts) if (draft?.text && !id.startsWith("new:") && !id.startsWith("worktree:")) all.set(id, draft.text);
         if (composerSessionId) {
           if (input.value) all.set(composerSessionId, input.value);
           else all.delete(composerSessionId);
@@ -29458,9 +29543,10 @@ ${fullText}`
         addSessionContextBanner();
         break;
       case "clearMessages":
-        if ((state.railTransition || pendingNewOpen)?.fromProjectSheet) {
+        if (state.railTransition || pendingNewOpen) {
           (state.railTransition || pendingNewOpen).clearReceived = true;
         }
+        if (state.railExpectedIdentity) state.railExpectedIdentity.clearReceived = true;
         if (!projectSheetSwitch) closeProjectSheet();
         state.deepseekImageModelId = null;
         state.deepseekAgentMessaging = false;
@@ -29586,6 +29672,7 @@ ${fullText}`
           }
         }
         // An unscoped error can still be the current open's only refusal.
+        if (msg.resumeFailed?.id) window.__grokConversationOpenRefused({ type: "resumeSession", id: msg.resumeFailed.id });
         abortRailTransition(true);
         endContinuationCarry();
         if (!msg.submissionId && state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {

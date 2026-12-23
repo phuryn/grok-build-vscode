@@ -348,6 +348,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         );
     case "send": {
       if (typeof value.text !== "string") return null;
+      if (value.sessionId !== undefined && typeof value.sessionId !== "string") return null;
       if (value.bare !== undefined && typeof value.bare !== "boolean") return null;
       if (
         value.queuedSendId !== undefined &&
@@ -370,6 +371,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         ...(value.bare !== undefined ? { bare: value.bare } : {}),
         ...(value.queuedSendId !== undefined ? { queuedSendId: value.queuedSendId } : {}),
         ...(value.submissionId !== undefined ? { submissionId: value.submissionId } : {}),
+        ...(value.sessionId !== undefined ? { sessionId: value.sessionId } : {}),
         ...(chips?.type === "queueSend" ? { chips: chips.chips } : {}),
         ...(value.requireChips === true ? { requireChips: true } : {}),
       };

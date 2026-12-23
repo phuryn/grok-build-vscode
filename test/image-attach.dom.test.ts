@@ -208,6 +208,25 @@ describe("composer paste handler", () => {
     expect(doc.querySelector(".msg.error")?.textContent).toContain("Try pasting it again");
   });
 
+  it.each(["new", "resume", "host resume"])("reopens paste after a definitive refused %s", async action => {
+    const h = bootWebview({ remote: true, beforeScripts: win => {
+      win.document.body.insertAdjacentHTML("afterbegin", '<aside id="projects-rail"><button id="rail-toggle"></button><input id="rail-search"><div id="rail-scroll"></div></aside>');
+    } });
+    dispatch(h.window, { type: "initialState", cwd: "/repo", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    dispatch(h.window, { type: "repos", entries: [{ cwd: "/repo", label: "Repo", available: true }], selectedCwd: "/repo", activeCwd: "/repo" });
+    dispatch(h.window, { type: "sessions", activeId: "old", entries: ["old", "other"].map(id => ({ id, cwd: "/repo", displayName: id, numMessages: 2, updatedAt: 1 })) });
+    dispatch(h.window, { type: "sessionName", sessionId: "old", cwd: "/repo", name: "Old", hasHistory: true });
+    dispatch(h.window, { type: "setBusy", value: false });
+    click(h.window, action === "new" ? h.doc.getElementById("new-btn")! : h.doc.querySelector('[data-session-id="other"]')!);
+    const request = h.posted.findLast(m => m.type === (action === "new" ? "newSession" : "resumeSession"));
+    expect(request).toBeTruthy();
+    if (action === "host resume") dispatch(h.window, { type: "error", resumeFailed: { id: "other" }, text: "Could not restore that conversation." });
+    else (h.window as any).__grokConversationOpenRefused(request);
+    expect((h.window as any).grokComposerAttachmentTarget()).toBe("old");
+    h.doc.getElementById("input")!.dispatchEvent(pasteEvent(h.window, [{ kind: "file", type: "image/png", file: pngFile(h.window) }]));
+    await vi.waitFor(() => expect(h.posted.filter(m => m.type === "pasteImage")).toEqual([expect.objectContaining({ sessionId: "old" })]));
+  });
+
   it("refuses paste while an Auto-review replacement has only a pending draft id", async () => {
     const h = bootWebview({ vscode: true });
     dispatch(h.window, { type: "session", sessionId: "old", provider: "muse", models: [] });

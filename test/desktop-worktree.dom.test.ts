@@ -279,3 +279,34 @@ it.each(["The frame was refused.", "Device offline."])("keeps the first worktree
   expect(send.disabled).toBe(false);
   expect(h.doc.querySelector(".msg.error:last-child")?.textContent).toContain("AFK Pilot: desktopWorktree failed — " + reason);
 });
+
+it.each([[true, false], [false, false], [true, true], [false, true]])("spends only an accepted background worktree send (sent=%s, revisit=%s)", (sent, revisit) => {
+  const h = bootWebview({ beforeScripts: win => {
+    (win as any).grokDesktopShell = true;
+    win.document.body.insertAdjacentHTML("afterbegin", '<aside id="projects-rail"><button id="rail-toggle"></button><input id="rail-search"><div id="rail-scroll"></div></aside>');
+  } });
+  const frame = (msg: object) => dispatch(h.window, msg);
+  frame({ type: "appPurpose", value: "coding" });
+  frame({ type: "repos", entries: [{ cwd: "/project", available: true, label: "Project" }], selectedCwd: "/project", activeCwd: "/project" });
+  frame({ type: "sessions", activeId: "chat", entries: [{ id: "chat", cwd: "/project", displayName: "New session", updatedAt: 1, numMessages: 0 }, { id: "other", cwd: "/project", displayName: "Other", updatedAt: 1, numMessages: 2 }] });
+  frame({ type: "session", sessionId: "chat", provider: "grok", models: [] });
+  frame({ type: "sessionName", sessionId: "chat", cwd: "/project", name: "New session", newChat: true });
+  frame({ type: "setBusy", value: false });
+  frame({ ...options, where: "worktree" });
+  const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+  input.value = "First worktree message";
+  click(h.window, h.doc.getElementById("send-btn")!);
+  expect(h.posted).toContainEqual(expect.objectContaining({ type: "desktopWorktree", action: "send", sessionId: "chat", text: input.value }));
+  frame({ type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
+  click(h.window, h.doc.querySelector('[data-session-id="other"]')!);
+  frame({ type: "clearMessages" });
+  frame({ type: "sessionName", sessionId: "other", cwd: "/project", name: "Other", hasHistory: true });
+  if (revisit) {
+    frame({ type: "sessionName", sessionId: "chat", cwd: "/project", name: "New session", newChat: true });
+    expect(input.value).toBe("");
+    frame({ type: "sessionName", sessionId: "other", cwd: "/project", name: "Other", hasHistory: true });
+  }
+  frame({ type: "desktopWorktreeState", sessionId: "chat", state: "done", ...(sent ? { sent: true } : {}) });
+  frame({ type: "sessionName", sessionId: "next-new", cwd: "/project", name: "New session", newChat: true });
+  expect(input.value).toBe(sent ? "" : "First worktree message");
+});
