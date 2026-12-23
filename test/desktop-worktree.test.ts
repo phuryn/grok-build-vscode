@@ -262,8 +262,17 @@ describe("desktop managed worktree routing", () => {
   it.each([["local", false], ["remote", false], ["remote", true]] as const)(
     "finishes a %s first send after opening another chat (cloud: %s)", async (origin, cloud) => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud ? "1" : "0");
-    const { sidebar, source, project, cwd, worktree } = await desktop();
+    const { sidebar, source, project, cwd, worktree, messages } = await desktop();
     const phone = origin === "remote" ? linkPhone(sidebar, source, project) : undefined;
+    if (!phone) {
+      // Exercise the real scoped transient delivery, not the fixture's
+      // unconditional capture, while the requesting view moves elsewhere.
+      delete sidebar.emitLocalTransient;
+      sidebar.view = { webview: { postMessage: (message: HostMsg) => messages.push(message) } };
+      sidebar.emitEditorSession = vi.fn();
+      sidebar.mirrorToProjectsRail = vi.fn();
+      sidebar.localizeHistoryMessage = (message: HostMsg) => message;
+    }
     const other = new Session();
     other.cwd = path.join(path.dirname(project), "other-project");
     other.activeSessionId = "other";
@@ -311,7 +320,7 @@ describe("desktop managed worktree routing", () => {
       expect(phone.clients.active("phone")).toBe(other);
       expect(phone.clients.cwd("phone")).toBe(other.cwd);
       expect(phone.frames).toEqual([]);
-    }
+    } else expect(messages).toContainEqual({ type: "desktopWorktreeState", sessionId: "source", state: "done", sent: true });
     expect(sidebar.writeDesktopMainDraft).not.toHaveBeenCalled();
     expect(sidebar.pool).toContainEqual(expect.objectContaining({ cwd, activeSessionId: "isolated" }));
     expect(sidebar.focusRemoteSession).not.toHaveBeenCalled();

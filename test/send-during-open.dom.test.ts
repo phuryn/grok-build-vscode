@@ -419,6 +419,17 @@ it("unlocks the displayed composer at the watchdog and keeps the resume's draft 
   } finally { await h.window.happyDOM.close(); }
 });
 
+it("names the displayed chat on a linked send after the open watchdog", async () => {
+  const h = bootChat({ watchdogMs: 5, remote: true });
+  try {
+    h.typeDraft("Draft for A");
+    h.openB();
+    await vi.waitFor(() => expect(h.doc.querySelector(".rail-session.active")?.getAttribute("data-session-id")).toBe("a"));
+    h.enter();
+    expect(h.requests()).toEqual([expect.objectContaining({ type: "send", text: "Draft for A", sessionId: "a" })]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it.each([true, false])("sends the first DeepSeek prompt with the draft reply before the name: %s", async replyFirst => {
   const h = bootChat();
   try {

@@ -42,6 +42,70 @@ it.each([false, true])("applies a model, effort and mode received during a cold 
   expect(session.autoApprove).toBe(true);
 });
 
+it("keeps an ordinary remote mode pick after the held agent change replaces New's id", async () => {
+  const h = effortHost(backends.find(b => b.provider === "grok")!, false);
+  const replacement = effortHost(backends.find(b => b.provider === "claude")!, false).client;
+  const mode = vi.spyOn(replacement, "setMode").mockResolvedValue(undefined);
+  h.session.hasHistory = false;
+  h.sidebar.connectedProviders = () => ["grok", "claude"];
+  h.sidebar.rememberProjectProvider = vi.fn();
+  h.sidebar.discardRestartedEmptySession = vi.fn();
+  h.sidebar.pendingConfirms = new Map();
+  vi.spyOn(h.client, "dispose").mockResolvedValue(undefined);
+  h.sidebar.startSession.mockImplementation(async (_id: unknown, target: typeof h.session) => {
+    target.activeSessionId = "replacement";
+    replacement.sessionId = "replacement";
+    target.client = replacement;
+    return replacement;
+  });
+  // The actual remote ingress parser is part of receive(). Deliver the mode
+  // only after the agent replacement has already changed the source id.
+  await h.receive({ type: "setModel", provider: "claude", modelId: "probe-model", sessionId: h.sessionId });
+  expect(h.session.activeSessionId).toBe("replacement");
+  expect(h.session.provider).toBe("claude");
+  await h.receive({ type: "setMode", modeId: "yolo", sessionId: h.sessionId });
+  expect(mode).toHaveBeenCalledWith("yolo");
+  expect(h.session.autoApprove).toBe(true);
+});
+
+it("does not run a remote prompt that still names the previously displayed conversation", async () => {
+  const h = effortHost(backends.find(b => b.provider === "grok")!, false);
+  const submissionId = "a".repeat(48);
+  await h.receive({ type: "send", text: "belongs to A", sessionId: "previous", submissionId });
+  expect(h.client.prompt).not.toHaveBeenCalled();
+  expect(h.remote).toContainEqual(expect.objectContaining({ type: "error", submissionId, deliveryRefused: true }));
+});
+
+it("keeps Plan on an empty Grok chat when effort Reset restarts it before Send", async () => {
+  const h = effortHost(backends.find(b => b.provider === "grok")!, false);
+  const { session, client, sidebar } = h;
+  session.hasHistory = false;
+  session.planModeAvailable = true;
+  sidebar.modelsForSession = () => client.availableModels;
+  vi.spyOn(client, "setMode").mockImplementation(async mode => {
+    client.currentModeId = mode;
+    client.planActive = mode === "plan";
+  });
+  await h.receive({ type: "setMode", modeId: "plan" });
+  expect(session.planActive).toBe(true);
+  sidebar.startSession.mockImplementation(async () => {
+    session.planActive = false;
+    client.planActive = false;
+    client.currentModeId = "default";
+    client.currentReasoningEffort = "";
+    return client;
+  });
+  await h.receive({ type: "setEffort", level: "" });
+  let planAtPrompt: boolean[] | undefined;
+  vi.mocked(client.prompt).mockImplementation(async () => {
+    planAtPrompt = [session.planActive, client.planActive];
+    return {};
+  });
+  await h.receive({ type: "send", text: "Plan first" });
+  expect(client.prompt).toHaveBeenCalledOnce();
+  expect(planAtPrompt).toEqual([true, true]);
+});
+
 for (const backend of backends) {
   it.each([false, true])(backend.provider + " saves immediately and applies before the next prompt (busy=%s)", async busy => {
     const h = effortHost(backend, busy);
