@@ -16,9 +16,9 @@
 - **Commit, Push and Discard stop if another branch was checked out in the meantime**, and tell you which one.
 - **Back closes what is open.** On a phone or in a browser, it closes the + menu, a dialog or a preview, and on a phone the context details, instead of leaving the conversation.
 - **Copy works right after a reload and while your computer is away.** It no longer says copied when there was nothing to copy.
-- **A file goes to the chat you chose it for.** If you switch conversation while it is still being read, you are asked to choose it again.
+- **A file never lands in another chat.** If you switch conversation while it is still being read, it isn't attached, and you choose it again.
 - **Saving in Files.** Ctrl+S saves only the file you see, closing a file during a save asks first, and Try again no longer brings back text you discarded.
-- **A conversation's actions come back after New or another conversation could not open.** Find, Export and Continue stayed off until you reloaded.
+- **A conversation's actions come back after New or another conversation could not open.** Find, Export and Continue could stay off until you reloaded.
 
 ## 5.0.0 — 2026-12-23
 
