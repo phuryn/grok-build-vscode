@@ -559,11 +559,12 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!opt(raw.previewId, isString) || !opt(raw.sessionId, isString)) return null;
       break;
     case "uploadFile":
-      if (!isString(raw.name) || !isString(raw.data)) return null;
+      if (!isString(raw.name) || !isString(raw.data) || !opt(raw.sessionId, isString)) return null;
       break;
     case "pasteText":
-      return isPastedText(raw.text) && isPasteTextId(raw.pasteId)
-        ? { type: "pasteText", text: raw.text, pasteId: raw.pasteId } : null;
+      return isPastedText(raw.text) && isPasteTextId(raw.pasteId) && opt(raw.sessionId, isString)
+        ? { type: "pasteText", text: raw.text, pasteId: raw.pasteId,
+          ...(isString(raw.sessionId) ? { sessionId: raw.sessionId } : {}) } : null;
     case "voiceStop":
       if (!opt(raw.discard, isBoolean)) return null;
       break;

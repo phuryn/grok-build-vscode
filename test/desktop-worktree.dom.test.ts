@@ -300,6 +300,7 @@ it.each([[true, false, false, false], [false, false, false, false], [true, true,
   expect(h.posted).toContainEqual(expect.objectContaining({ type: "desktopWorktree", action: "send", sessionId: "chat", text: input.value }));
   const submissionId = h.posted.find(msg => msg.type === "desktopWorktree" && msg.action === "send")?.submissionId;
   frame({ type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
+  expect(h.doc.getElementById("worktree-progress")?.hidden).toBe(false);
   click(h.window, h.doc.querySelector('[data-session-id="other"]')!);
   frame({ type: "clearMessages" });
   frame({ type: "sessionName", sessionId: "other", cwd: "/project", name: "Other", hasHistory: true });
@@ -325,10 +326,13 @@ it("unlocks the desktop composer when a replaced agent's worktree request ends",
   click(h.window, h.doc.getElementById("send-btn")!);
   expect(input.readOnly).toBe(true);
   frame({ type: "desktopWorktreeState", sessionId: "chat", state: "copyingFiles" });
+  expect(h.doc.getElementById("worktree-progress")?.hidden).toBe(false);
   frame({ type: "session", sessionId: "replacement", provider: "claude", models: [] });
   frame({ type: "sessionName", sessionId: "replacement", cwd: "/project", name: "New session", newChat: true });
+  expect(h.doc.getElementById("worktree-progress")?.hidden).toBe(true);
   frame({ type: "desktopWorktreeState", sessionId: "chat", state: "done" });
   expect(input.readOnly).toBe(false);
   expect(input.value).toBe("First worktree message");
   expect((h.doc.getElementById("send-btn") as HTMLButtonElement).disabled).toBe(false);
+  expect(h.doc.getElementById("worktree-progress")?.hidden).toBe(true);
 });

@@ -16371,6 +16371,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (!tab) this.postLocal(message);
       else if (this.editorChatFor(session) === tab) this.emitEditorSession(session, message);
     };
+    if ((msg.type === "pasteImage" || msg.type === "pasteText" || msg.type === "uploadFile") &&
+        msg.sessionId && msg.sessionId !== session.activeSessionId) {
+      const warning: HostMsg = { type: "chips", chips: session.chips,
+        ...(msg.type === "pasteImage" ? { failedPreviewId: msg.previewId } : {}),
+        attachmentWarning: msg.type === "pasteImage" ? "Image not attached. Try selecting it again."
+          : msg.type === "pasteText" ? "Could not attach pasted text. Try pasting it again."
+          : this.l10n("Could not attach document. Try selecting it again.") };
+      const reply = (frame: HostMsg) => requester ? this.sendRemoteRequester(requester, frame) : replyLocal(frame);
+      reply(warning);
+      if (msg.type === "pasteText" && isPasteTextId(msg.pasteId)) reply({ type: "pasteTextSettled", pasteId: msg.pasteId });
+      return;
+    }
     const composer = tab ?? requester?.tabToken ?? clientId ?? session;
     const trackAttachment = async (stage: () => Promise<unknown>) => {
       const tasks = session.staging.get(composer) ?? [];
@@ -17214,13 +17226,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         break;
       case "pasteImage":
-        if (msg.sessionId && msg.sessionId !== session.activeSessionId) {
-          const warning: HostMsg = { type: "chips", chips: session.chips, failedPreviewId: msg.previewId,
-            attachmentWarning: "Image not attached. Try selecting it again." };
-          if (requester) this.sendRemoteRequester(requester, warning);
-          else replyLocal(warning);
-          break;
-        }
         await trackAttachment(() => this.addPastedImage(
           msg.data,
           msg.mimeType,

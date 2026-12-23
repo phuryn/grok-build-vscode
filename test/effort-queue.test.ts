@@ -130,6 +130,22 @@ it.each(["local", "remote"] as const)("settles a %s image receipt when its sessi
   expect(origin === "remote" ? h.remote : h.local).toContainEqual(expect.objectContaining({ type: "chips", failedPreviewId: previewId, attachmentWarning: expect.any(String) }));
 });
 
+it.each([["local", "pasteText"], ["local", "uploadFile"], ["remote", "pasteText"], ["remote", "uploadFile"]] as const)(
+  "refuses a %s %s receipt for a chat that was left", async (origin, type) => {
+    const h = effortHost(backends.find(b => b.provider === "grok")!, false);
+    const stage = vi.spyOn(h.sidebar, type === "pasteText" ? "addPastedText" : "addUploadedFile").mockResolvedValue(undefined);
+    const pasteId = "a".repeat(48);
+    const message = type === "pasteText"
+      ? { type, sessionId: "previous", text: "x".repeat(32769), pasteId }
+      : { type, sessionId: "previous", name: "notes.txt", data: "aGk=" };
+    if (origin === "remote") await h.receive(message);
+    else await h.sidebar.onMessage(message, "local");
+    expect(stage).not.toHaveBeenCalled();
+    const frames = origin === "remote" ? h.remote : h.local;
+    expect(frames).toContainEqual(expect.objectContaining({ type: "chips", attachmentWarning: expect.any(String) }));
+    if (type === "pasteText") expect(frames).toContainEqual({ type: "pasteTextSettled", pasteId });
+  });
+
 for (const backend of backends) {
   it.each([false, true])(backend.provider + " saves immediately and applies before the next prompt (busy=%s)", async busy => {
     const h = effortHost(backend, busy);

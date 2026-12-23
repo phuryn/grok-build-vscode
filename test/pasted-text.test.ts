@@ -123,14 +123,19 @@ describe("pasted text attachments", () => {
 });
 
 it("validates the paste and its bound session at the relay and desktop boundaries", () => {
-  const message = { type: "pasteText", text: "é".repeat(MAX_PASTED_TEXT_BYTES / 2), pasteId };
+  const message = { type: "pasteText", text: "é".repeat(MAX_PASTED_TEXT_BYTES / 2), pasteId, sessionId: "chat" };
   const relay = (msg: unknown) => parseRelayFrame(JSON.stringify({ t: "msg", clientId: "phone", msg }));
   expect(INBOUND_DISPOSITION.pasteText).toBe("propose");
   expect(remoteRequiresBoundSession("pasteText")).toBe(true);
   expect(relay({ ...message, path: "../outside.txt" })).toMatchObject({ msg: message });
   expect(parseWebviewMsg({ ...message, path: "../outside.txt" })).toEqual(message);
-  for (const invalid of [{ ...message, text: message.text + "a" }, { ...message, pasteId: "../outside.txt" }]) {
+  for (const invalid of [{ ...message, text: message.text + "a" }, { ...message, pasteId: "../outside.txt" }, { ...message, sessionId: 123 }]) {
     expect(relay(invalid)).toBeNull();
     expect(parseWebviewMsg(invalid)).toBeNull();
   }
+  const upload = { type: "uploadFile", name: "notes.txt", data: "aGk=", sessionId: "chat" };
+  expect(relay(upload)).toMatchObject({ msg: upload });
+  expect(parseWebviewMsg(upload)).toEqual(upload);
+  expect(relay({ ...upload, sessionId: 123 })).toBeNull();
+  expect(parseWebviewMsg({ ...upload, sessionId: 123 })).toBeNull();
 });

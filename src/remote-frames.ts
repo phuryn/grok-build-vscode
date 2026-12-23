@@ -540,10 +540,11 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       return msg as WebviewMsg;
     }
     case "uploadFile":
-      return isRemoteUploadName(value.name) ? msg as WebviewMsg : null;
+      return isRemoteUploadName(value.name) && (value.sessionId === undefined || typeof value.sessionId === "string") ? msg as WebviewMsg : null;
     case "pasteText":
-      return isPastedText(value.text) && isPasteTextId(value.pasteId)
-        ? { type: "pasteText", text: value.text, pasteId: value.pasteId } : null;
+      return isPastedText(value.text) && isPasteTextId(value.pasteId) && (value.sessionId === undefined || typeof value.sessionId === "string")
+        ? { type: "pasteText", text: value.text, pasteId: value.pasteId,
+          ...(typeof value.sessionId === "string" ? { sessionId: value.sessionId } : {}) } : null;
     case "pasteImage":
       if (typeof value.mimeType !== "string" || typeof value.data !== "string") return null;
       if (value.sessionId !== undefined && typeof value.sessionId !== "string") return null;

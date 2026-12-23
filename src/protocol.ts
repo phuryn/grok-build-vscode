@@ -1729,8 +1729,8 @@ export type WebviewMsg =
   | { type: "pasteImage"; mimeType: string; data: string; previewId?: string; sessionId?: string }
   // Remote browser upload: an untrusted basename plus base64 bytes. The host
   // allowlists/sanitizes/stages it, then routes it through addDroppedFile.
-  | { type: "uploadFile"; name: string; data: string }
-  | { type: "pasteText"; text: string; pasteId: string }
+  | { type: "uploadFile"; name: string; data: string; sessionId?: string }
+  | { type: "pasteText"; text: string; pasteId: string; sessionId?: string }
   | { type: "voiceStart" }
   /** Stop voice input. Manual Send/Queue sets discard so late transcription
    * cannot refill the composer that was just sent. */

@@ -346,6 +346,7 @@
       remoteDraftStorageKey = "grok.remote.composerDrafts:" + replacement + ":" + REMOTE_STORAGE_SUFFIX;
       composerDrafts.clear();
       composerNewDraftKey = null;
+      composerEditProjectKey = null;
       input.value = "";
       renderInputHighlight();
     }
@@ -4982,6 +4983,8 @@
 
   function finishWorktreeRequest() {
     worktreeRequest = undefined;
+    const progress = $("worktree-progress");
+    if (progress) setRunningWorkVisible(progress, false);
     input.readOnly = false;
     updateSendButton();
     renderNewProjectSwitcher();
@@ -9175,6 +9178,7 @@
   // An empty chat can be deleted or replaced by its host. Keep its text in
   // this view under the actual checkout folder until it has a conversation.
   let composerNewDraftKey = null;
+  let composerEditProjectKey = null;
   let composerExpectedSessionId = null;
   const pendingComposerDrafts = new Map();
   let composerRestoredChips = [];
@@ -9328,9 +9332,15 @@
     document.querySelectorAll(".attachment-warning").forEach(row => row.remove());
     dismissQueueUndo();
     if (IS_REMOTE) {
+      const nextName = state.sessionName?.sessionId === sessionId ? state.sessionName : null;
       for (const pending of remoteSendWaits()) {
         if (pending.composerId === composerSessionId && (!completingLoad || pending.sessionId)) {
-          recoverRemoteSend(pending, true);
+          if (completingLoad && pending.draftKey && (!nextName || newComposerDraftKey(nextName) === pending.draftKey)) {
+            // A catalog can precede sessionName. Keep the wait until the name
+            // establishes whether this is the same empty chat.
+            pending.composerId = sessionId;
+            if (nextName) pending.sessionId = sessionId;
+          } else recoverRemoteSend(pending, true);
         }
       }
       restoreRejectedRemoteText();
@@ -9378,7 +9388,8 @@
       const previous = keepTyped ? composerLoadDraft : { text: input.value, chips: composerRestoredChips };
       const pending = composerDrafts.get(composerSessionId);
       if (composerNewDraftKey && (!pending?.worktreeDraftKey || pending.text !== previous.text)) {
-        if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [] });
+        if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [],
+          ...(composerEditProjectKey ? { projectKey: composerEditProjectKey } : {}) });
         else composerDrafts.delete(composerNewDraftKey);
       }
       if (!pending?.worktreeDraftKey) {
@@ -9405,18 +9416,38 @@
       if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
     }
     composerNewDraftKey = null;
+    composerEditProjectKey = null;
     composerSessionId = sessionId;
     slashPopover.hidden = true;
     hideMention();
     renderInputHighlight();
   }
 
-  function adoptNewComposerDraft(name) {
-    if (editorChat || !name?.sessionId || composerSessionId !== name.sessionId) return;
-    restoreProjectComposerDraft(name.newChat ? (name.draftKey ? "new:edit:" + name.draftKey : name.cwd ? "new:" + cwdKey(name.cwd) : null) : null);
+  function newComposerDraftKey(name) {
+    return name.newChat ? (name.draftKey ? "new:edit:" + name.draftKey : name.cwd ? "new:" + cwdKey(name.cwd) : null) : null;
   }
 
-  function restoreProjectComposerDraft(key) {
+  function adoptNewComposerDraft(name) {
+    if (editorChat || !name?.sessionId || composerSessionId !== name.sessionId) return;
+    const key = newComposerDraftKey(name);
+    if (sendWait?.draftKey && sendWait.composerId === composerSessionId && sendWait.sessionId !== composerSessionId) {
+      if (sendWait.draftKey === key) sendWait.sessionId = composerSessionId;
+      else recoverRemoteSend(sendWait, true);
+    }
+    // An edit's private key survives replacement, but an abandoned empty
+    // edit cannot be reopened. Return its text to ordinary New on arrival.
+    for (const [id, draft] of composerDrafts) {
+      if (id === key || !draft.projectKey) continue;
+      const text = [composerDrafts.get(draft.projectKey)?.text, draft.text].filter(Boolean).join("\n\n");
+      composerDrafts.set(draft.projectKey, { text, chips: [] });
+      composerDrafts.delete(id);
+      saveComposerDrafts();
+    }
+    restoreProjectComposerDraft(key, name.newChat && name.draftKey && name.cwd ? "new:" + cwdKey(name.cwd) : null);
+  }
+
+  function restoreProjectComposerDraft(key, projectKey = composerDrafts.get(key)?.projectKey || null) {
+    composerEditProjectKey = projectKey;
     if (key === composerNewDraftKey) return;
     if (composerNewDraftKey) composerDrafts.delete(composerNewDraftKey);
     composerNewDraftKey = key;
@@ -24937,7 +24968,13 @@ ${fullText}`
     // reattach, a CLI respawn) resets the pending-submission state below, and
     // the echo must still be able to settle the strip it belongs to. Its text
     // too, for the same reason: a hand-back after such a reset names only that.
-    if (IS_REMOTE) trackRemoteSend(sendWait, "send", submissionId, text, visibleChips);
+    if (IS_REMOTE) {
+      trackRemoteSend(sendWait, "send", submissionId, text, visibleChips);
+      if (firstPrompt && composerNewDraftKey) {
+        sendWait.draftKey = composerNewDraftKey;
+        sendWait.projectKey = composerEditProjectKey;
+      }
+    }
     else sendWait.text = text;
     handedBackFrom = null;
     if (state.hostCaps?.imageReceipts) requestedChips ??= explicitVisibleChips(visibleChips);
@@ -25046,7 +25083,12 @@ ${fullText}`
     const followTab = (carryOnBind || !rememberedRemoteSession) && pending.composerId === composerSessionId;
     const sessionId = pending.composerId === composerSessionId ? undefined : pending.composerId;
     const restore = () => {
-      restoreRemoteSendText(pending.text, sessionId, pending.chips, followTab);
+      if (pending.draftKey && pending.draftKey !== composerNewDraftKey) {
+        restoreRemoteSendText(pending.text, pending.draftKey, []);
+        if (pending.projectKey && composerDrafts.has(pending.draftKey)) composerDrafts.get(pending.draftKey).projectKey = pending.projectKey;
+        restoreRemoteSendText("", pending.sessionId, pending.chips);
+        saveComposerDrafts();
+      } else restoreRemoteSendText(pending.text, sessionId, pending.chips, followTab);
       hostWait.showReturnedSend(uncertain
         ? "Delivery wasn’t confirmed. Check the conversation before sending again."
         : pending.text ? "Your unsent message is back in the input." : "Check your attachments before sending again.");
@@ -27122,6 +27164,7 @@ ${fullText}`
           composerDrafts.delete(composerSessionId);
           if (composerNewDraftKey) composerDrafts.delete(composerNewDraftKey);
           composerNewDraftKey = null;
+          composerEditProjectKey = null;
           composerDrafts.delete(msg.sessionId);
           composerSessionId = msg.sessionId;
           composerLoadDraft = null;
@@ -28215,6 +28258,9 @@ ${fullText}`
           // a worktree. Absent from an older host, which is why the label below
           // still has a fallback rather than depending on this.
           repoCwd: typeof msg.repoCwd === "string" ? msg.repoCwd : "",
+          hasHistory: msg.hasHistory === true,
+          newChat: msg.newChat,
+          draftKey: msg.draftKey,
         };
         const sameId = !!(prev && prev.sessionId === next.sessionId);
         const sameVisible = !!(sameId
@@ -28238,9 +28284,6 @@ ${fullText}`
         renderContinuationLinks(next.cwd, msg.continuedFrom, msg.continuedIn);
         setSessionContinuedIn(msg.continuedIn, next.cwd);
         if (msg.hasHistory || msg.newChat !== true) projectWherePick = undefined;
-        next.hasHistory = msg.hasHistory === true;
-        next.newChat = msg.newChat;
-        next.draftKey = msg.draftKey;
         adoptNewComposerDraft(next);
         // Same conversation coming back: do not rebuild the header. Different
         // at all: paint immediately. A held resync that turns out to be a
@@ -31530,7 +31573,7 @@ ${fullText}`
         addError("Could not attach pasted text. Try pasting it again.");
       }, 15_000));
       updateSendButton();
-      vscode.postMessage({ type: "pasteText", text: pastedText, pasteId });
+      vscode.postMessage({ type: "pasteText", text: pastedText, pasteId, ...(owner ? { sessionId: owner } : {}) });
     }
     // A mixed clipboard (copy from a web page / Word) carries text alongside
     // the image; preventDefault killed the text half, so re-insert it manually.
