@@ -336,7 +336,7 @@ export function registerFileTreeIpc(opts: FileTreeIpcOptions): void {
       return { ok: false as const, reason: "That file is no longer changed. Refresh and try again." };
     }
     const entry = status.snapshot.files.find((file) => file.path === relPath);
-    const diff = await readGitFileDiff(root, relPath, { untracked: entry?.status === "?" });
+    const diff = await readGitFileDiff(root, relPath, { untracked: entry?.status === "?", origPath: entry?.status === "R" ? entry.origPath : undefined });
     const current = rootFor(e, root);
     if (!current.ok) return current;
     if (!diff.ok) return { ok: false as const, reason: diff.reason };
@@ -361,6 +361,7 @@ export function registerFileTreeIpc(opts: FileTreeIpcOptions): void {
       push?: unknown;
       paths?: unknown;
       branch?: unknown;
+      expectedBranch?: unknown;
       path?: unknown;
     };
     const op = request.op;
@@ -378,6 +379,7 @@ export function registerFileTreeIpc(opts: FileTreeIpcOptions): void {
       const plan = planGitOp(
         {
           op,
+          expectedBranch: request.expectedBranch === null || typeof request.expectedBranch === "string" ? request.expectedBranch : undefined,
           message: typeof request.message === "string" ? request.message : undefined,
           push: !!request.push,
           paths: Array.isArray(request.paths)

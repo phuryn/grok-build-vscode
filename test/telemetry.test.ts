@@ -29,7 +29,7 @@ import { GrokSidebar } from "../src/sidebar";
 import { beginTurn, Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import { normalizeRepoPath } from "../src/sessions";
-import { CLOUD_ENVIRONMENT_ENV, parseLinkPollProgress, parseRemoteWebviewMsg } from "../src/remote-frames";
+import { CLOUD_ENVIRONMENT_ENV, parseLinkPollProgress, parseRemoteWebviewMsg, relayStorageKey, RELAY_DEVICE_TOKEN_SECRET } from "../src/remote-frames";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { allowFromRemote, remoteRequiresBoundSession } from "../src/remote-policy";
 import { INSTALL_MILESTONE_KEYS } from "../src/persisted-state";
@@ -1034,7 +1034,7 @@ describe("device-link telemetry at the host", () => {
       [expect.stringMatching(/\/api\/link\/poll$/), pollSecret ? { code, pollSecret } : { code }],
     ]);
     expect(sidebar.host.openExternal.mock.calls).toEqual([[expect.stringMatching(/\/link\?code=ABCDEFGH$/)]]);
-    expect(sidebar.context.secrets.store.mock.calls).toEqual([["grok.remoteControl.deviceToken", "device-key"]]);
+    expect(sidebar.context.secrets.store.mock.calls).toEqual([[relayStorageKey(RELAY_DEVICE_TOKEN_SECRET, sidebar.relayUrl()), "device-key"]]);
     expect(sidebar.rememberRemoteDeviceId).toHaveBeenCalledWith("device-id");
     expect(sidebar.publishRemoteStatus.mock.calls).toEqual([[true]]);
     expect(sidebar.host.appendLine).not.toHaveBeenCalled();

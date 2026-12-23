@@ -432,6 +432,24 @@ describe("copy-path helpers", () => {
 });
 
 describe("shared file-panel component", () => {
+  it.each(["one", "more edits"])("asks before closing during a save after changing the draft to %s", async (draft) => {
+    const pending = deferred<unknown>();
+    let question: { title: string; body?: string } | undefined;
+    const h = harness({ write: () => pending.promise, confirm: async (request) => { question = request; return "cancel"; } });
+    await settle();
+    await openAndEdit(h, "notes.md", "sent");
+    click(h.window, h.document.querySelector(".gfp-save"));
+    type(h.window, h.document, draft);
+    click(h.window, h.document.querySelector(".gfp-tab-close"));
+    await settle();
+    expect(question?.body).toContain("save is in progress");
+    expect(h.document.querySelector(".gfp-editor")).not.toBeNull();
+    pending.resolve({ ok: true, stamp: { mtimeMs: 2, size: 4 } });
+    await settle();
+    expect((h.document.querySelector(".gfp-editor") as HTMLTextAreaElement).value).toBe(draft);
+    expect(h.panel.hasDirty()).toBe(true);
+    h.panel.destroy();
+  });
   it("renders a nested tree and opens multiple tabs in click order", async () => {
     const h = harness();
     h.panel.setOpen(true);

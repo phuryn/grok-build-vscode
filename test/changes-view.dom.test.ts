@@ -461,6 +461,29 @@ describe("the panel", () => {
     h.panel.destroy();
   });
 
+  it("does not save the hidden editor when Ctrl+S is pressed in a Changes diff", async () => {
+    let writes = 0;
+    const h = harness({ snapshot: snap({ files: [file("a.ts", "M")] }),
+      write: async () => { writes++; return { ok: true, stamp: { mtimeMs: 2, size: 6 } }; } });
+    await h.open();
+    await h.panel.openPath("a.ts");
+    h.q(".gfp-edit")!.click();
+    const editor = h.q(".gfp-editor") as HTMLTextAreaElement;
+    editor.value = "edited";
+    editor.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    h.q(".gfp-changes-btn")!.click();
+    await settle();
+    h.q('.gfp-change-row[data-path="a.ts"]')!.click();
+    await settle();
+    h.q(".gfp-changes-back")!.dispatchEvent(new h.window.KeyboardEvent("keydown", {
+      key: "s", ctrlKey: true, bubbles: true,
+    }));
+    await settle();
+    expect(writes).toBe(0);
+    expect(h.q(".gfp-changes-diff-head")).not.toBeNull();
+    h.panel.destroy();
+  });
+
   it("re-reads what is on screen and leaves the commit message alone", async () => {
     // A connection ended and a new one is up. The list is stale and has to be
     // asked for again; the sentence somebody was part way through typing into
@@ -607,7 +630,28 @@ describe("the panel", () => {
     h.q(".gfp-changes-primary")!.click();
     await settle();
     await settle();
-    expect(h.runs).toEqual([{ op: "commit", message: "Fix the thing", push: true }]);
+    expect(h.runs).toEqual([{ op: "commit", message: "Fix the thing", push: true, expectedBranch: "main" }]);
+  });
+
+  it("opens a repository-relative change through the project fence", async () => {
+    const h = harness({ snapshot: snap({ projectPrefix: "pkg", files: [
+      file("pkg/a[1] space.ts", "M"), file("pkg/pkg/a[1] space.ts", "M"),
+      file("outside.ts", "M"), file("pkg/deleted.ts", "D"),
+    ] }) });
+    await h.open();
+    for (const path of ["outside.ts", "pkg/deleted.ts", "pkg/a[1] space.ts"]) {
+      h.q(`.gfp-change-row[data-path="${path}"]`)!.click();
+      await settle();
+      if (path === "pkg/a[1] space.ts") {
+        h.q(".gfp-changes-open")!.click();
+        await settle();
+        expect(h.q(".gfp-tab-active")?.dataset.rel).toBe("a[1] space.ts");
+      } else {
+        expect(h.q(".gfp-changes-open")).toBeNull();
+        h.q(".gfp-changes-back")!.click();
+      }
+    }
+    h.panel.destroy();
   });
 
   it("asks before pushing the branch everyone builds on, and only then", async () => {
@@ -616,7 +660,7 @@ describe("the panel", () => {
     onDefault.q(".gfp-changes-primary")!.click();
     await settle();
     await settle();
-    expect(onDefault.runs).toEqual([{ op: "push" }]);
+    expect(onDefault.runs).toEqual([{ op: "push", expectedBranch: "main" }]);
 
     // A feature branch is nobody else's problem; no dialog, same one press.
     const onFeature = harness({
@@ -626,7 +670,7 @@ describe("the panel", () => {
     onFeature.q(".gfp-changes-primary")!.click();
     await settle();
     await settle();
-    expect(onFeature.runs).toEqual([{ op: "push" }]);
+    expect(onFeature.runs).toEqual([{ op: "push", expectedBranch: "feature/x" }]);
   });
 
   it("names a new branch in the panel, not in a browser dialog", async () => {
@@ -1020,7 +1064,7 @@ describe("GitHub disconnected, GitHub remote", () => {
     await h.open();
     await typeCommit(h);
     await runPrimary(h);
-    expect(h.runs).toEqual([{ op: "commit", message: "Save the work", push: true }]);
+    expect(h.runs).toEqual([{ op: "commit", message: "Save the work", push: true, expectedBranch: "main" }]);
     expect(h.q(".gfp-changes-headline")?.textContent).toBe("1 commit saved here but not pushed");
     expect(h.q(".gfp-changes-primary")?.textContent).toBe("Push 1 commit");
     expect(h.q(".gfp-changes-notice-text")?.textContent).toBe(githubReason);
@@ -1053,7 +1097,7 @@ describe("GitHub disconnected, GitHub remote", () => {
     expect(h.q(".gfp-changes-hint")?.nextElementSibling).toBe(h.q(".gfp-changes-message"));
     only.click();
     await settle();
-    expect(h.runs).toEqual([{ op: "commit", message: "Save the work", push: false }]);
+    expect(h.runs).toEqual([{ op: "commit", message: "Save the work", push: false, expectedBranch: "main" }]);
     expect(h.q(".gfp-changes")?.textContent).not.toContain("GitHub");
     expect(openSettings).not.toHaveBeenCalled();
     h.panel.destroy();
@@ -1090,7 +1134,7 @@ describe("Project without GitHub", () => {
     expect(h.q(".gfp-changes")?.textContent).not.toMatch(/push/i);
     await typeCommit(h);
     await runPrimary(h);
-    expect(h.runs).toEqual([{ op: "commit", message: "Save the work", push: false }]);
+    expect(h.runs).toEqual([{ op: "commit", message: "Save the work", push: false, expectedBranch: "main" }]);
     h.panel.destroy();
   });
 
@@ -1140,7 +1184,7 @@ describe("Origin conflict", () => {
     await h.open();
     h.q(".gfp-changes-ask-pull")!.click();
     expect(askAgent).toHaveBeenNthCalledWith(2, pullMessage);
-    expect(h.runs).toEqual([{ op: "push" }]);
+    expect(h.runs).toEqual([{ op: "push", expectedBranch: "main" }]);
     expect(h.composer.value).toBe("Keep my draft");
     h.panel.destroy();
   });

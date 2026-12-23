@@ -382,6 +382,80 @@ afterAll(() => {
 });
 
 describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
+  it("refuses an already planned commit if the branch changes before the write", async () => {
+    const root = await makeRepo("branch-changed");
+    fs.writeFileSync(path.join(root, "README.md"), "edited");
+    const status = await readGitStatus(root);
+    if (!status.ok) throw new Error(status.reason);
+    const plan = planGitOp({ op: "commit", message: "x", expectedBranch: status.snapshot.branch }, status.snapshot);
+    if (!plan.ok) throw new Error(plan.reason);
+    await git(root, "checkout", "-b", "other");
+    expect(await runGitPlan(root, plan)).toMatchObject({
+      ok: false, failedStep: 0, stderr: "The checked-out branch is now other. Refresh Changes and try again.",
+    });
+    expect(await git(root, "status", "--porcelain")).toMatch(/^ M README\.md\r?\n$/);
+  });
+  it("uses repository paths from a project subfolder, including a linked worktree", async () => {
+    const root = await makeRepo("subfolder-project");
+    await git(root, "config", "core.autocrlf", "false");
+    const checkout = path.join(tmpRoot, "subfolder-worktree");
+    for (const name of ["pkg/a[1] space.txt", "pkg/pkg/a[1] space.txt", "pkg/pkg/a1 space.txt",
+      "pkg/deleted.txt", "pkg/old.txt", "outside.txt"]) {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), "before\n");
+    }
+    await git(root, "add", "-A");
+    await git(root, "commit", "-m", "fixture");
+    await git(root, "worktree", "add", "-b", "worktree-branch", checkout);
+    for (const repo of [root, checkout]) {
+      const project = path.join(repo, "pkg");
+      fs.writeFileSync(path.join(project, "a[1] space.txt"), "intended\n");
+      fs.writeFileSync(path.join(project, "pkg/a[1] space.txt"), "other\n");
+      fs.writeFileSync(path.join(project, "pkg/a1 space.txt"), "literal lookalike\n");
+      fs.writeFileSync(path.join(project, "new file.txt"), "old untracked\n");
+      fs.writeFileSync(path.join(repo, "outside.txt"), "outside changed\n");
+      const baseline = await captureGitTurnBaseline(project);
+      fs.writeFileSync(path.join(project, "new file.txt"), "new untracked\n");
+      fs.unlinkSync(path.join(project, "deleted.txt"));
+      await git(project, "mv", "old.txt", "renamed.txt");
+      const status = await readGitStatus(project);
+      if (!status.ok) throw new Error(status.reason);
+      expect(status.snapshot.projectPrefix).toBe("pkg");
+      const target = "pkg/a[1] space.txt";
+      expect(status.snapshot.files.find(file => file.path === target)).toMatchObject({ added: 1, deleted: 1 });
+      const diff = await readGitFileDiff(project, target);
+      expect(diff).toMatchObject({ ok: true, patch: expect.stringContaining("+intended") });
+      expect(await readGitFileDiff(project, "pkg/deleted.txt")).toMatchObject({ ok: true, patch: expect.stringContaining("-before") });
+      expect(await readGitFileDiff(project, "pkg/new file.txt", { untracked: true })).toMatchObject({ ok: true, patch: expect.stringContaining("+new untracked") });
+      expect(await readGitFileDiff(project, "pkg/renamed.txt", { origPath: "pkg/old.txt" }))
+        .toMatchObject({ ok: true, patch: expect.stringContaining("rename from pkg/old.txt") });
+      expect(baseline?.untracked?.has("pkg/new file.txt")).toBe(true);
+      expect(await readGitTurnFileBefore(project, target, baseline!)).toEqual({ ok: true, text: "intended\n" });
+      const discard = planGitOp({ op: "revertFile", path: target }, status.snapshot);
+      if (!discard.ok) throw new Error(discard.reason);
+      expect(await runGitPlan(project, discard)).toMatchObject({ ok: true });
+      expect(fs.readFileSync(path.join(repo, target), "utf8")).toBe("before\n");
+      expect(fs.readFileSync(path.join(project, "pkg/a[1] space.txt"), "utf8")).toBe("other\n");
+      const partial = planGitOp({ op: "commit", message: "rename", paths: ["pkg/renamed.txt"] }, status.snapshot);
+      if (!partial.ok) throw new Error(partial.reason);
+      expect(await runGitPlan(project, partial)).toMatchObject({ ok: true });
+      expect(await git(repo, "show", "--format=", "--name-only", "HEAD")).toContain("pkg/renamed.txt");
+      expect((await git(repo, "ls-tree", "-r", "--name-only", "HEAD")).split(/\r?\n/)).not.toContain("pkg/old.txt");
+      const afterRename = await readGitStatus(project);
+      if (!afterRename.ok) throw new Error(afterRename.reason);
+      const bracketCommit = planGitOp({ op: "commit", message: "literal", paths: ["pkg/pkg/a[1] space.txt"] }, afterRename.snapshot);
+      if (!bracketCommit.ok) throw new Error(bracketCommit.reason);
+      expect(await runGitPlan(project, bracketCommit)).toMatchObject({ ok: true });
+      expect((await git(repo, "show", "--format=", "--name-only", "HEAD")).trim()).toBe("pkg/pkg/a[1] space.txt");
+      const remaining = await readGitStatus(project);
+      if (!remaining.ok) throw new Error(remaining.reason);
+      expect(remaining.snapshot.files.map(file => file.path)).toContain("pkg/pkg/a1 space.txt");
+      const all = planGitOp({ op: "commit", message: "remaining" }, remaining.snapshot);
+      if (!all.ok) throw new Error(all.reason);
+      expect(await runGitPlan(project, all)).toMatchObject({ ok: true });
+      expect(await git(repo, "status", "--porcelain")).toBe("");
+    }
+  });
   it.each(["tracked", "untracked", "created"] as const)("reads the complete %s before-side without changing the index or refs", async kind => {
     const root = await makeRepo(`turn-editor-${kind}`);
     const name = kind === "tracked" ? "README.md" : "new.txt";

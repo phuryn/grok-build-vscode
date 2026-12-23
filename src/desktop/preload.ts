@@ -105,6 +105,7 @@ contextBridge.exposeInMainWorld("grokDesktopFileTree", {
   gitDiff: (relPath: string, root?: string) => ipcRenderer.invoke("desk-ft:git-diff", relPath, root),
   gitRun: (request: {
     op: "commit" | "push" | "newBranch" | "revertFile";
+    expectedBranch?: string | null;
     message?: string;
     push?: boolean;
     paths?: string[];

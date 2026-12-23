@@ -55,6 +55,8 @@ export interface GitUnpushedCommit {
 
 /** Everything the Changes view needs to answer "is it safe to walk away?". */
 export interface GitStatusSnapshot {
+  /** Repository-relative project folder; empty at the checkout root, absent on older hosts. */
+  projectPrefix?: string;
   branch: string | null;
   /** HEAD is not on a branch. `branch` is null and pushing is not offered. */
   detached: boolean;
@@ -430,6 +432,8 @@ export type GitOpName = "commit" | "push" | "newBranch" | "revertFile";
 
 export interface GitOpRequest {
   op: GitOpName;
+  /** Branch displayed when the person chose Commit or Push; null is detached HEAD. */
+  expectedBranch?: string | null;
   /** commit — required, non-empty after trimming. */
   message?: string;
   /** commit — also push once the commit succeeds. */
@@ -452,6 +456,7 @@ export interface GitStep {
 export interface GitOpPlan {
   ok: true;
   op: GitOpName;
+  expectedBranch?: string | null;
   steps: GitStep[];
   /** The exact commands, one per line, as shown before Run. */
   display: string;
@@ -540,11 +545,15 @@ export function canRevertFile(snapshot: GitStatusSnapshot, path: string): boolea
  * commit a conflicted tree, cannot revert a file that is not changed.
  */
 export function planGitOp(request: GitOpRequest, snapshot: GitStatusSnapshot): GitOpPlan | GitOpRefusal {
+  if ((request.op === "commit" || request.op === "push") && request.expectedBranch !== undefined
+      && request.expectedBranch !== snapshot.branch) {
+    return { ok: false, reason: gitBranchChangedReason(snapshot.branch) };
+  }
   switch (request.op) {
     case "commit":
       return planCommit(request, snapshot);
     case "push":
-      return planPush(snapshot);
+      return planPush(snapshot, request.expectedBranch);
     case "newBranch":
       return planNewBranch(request, snapshot);
     case "revertFile":
@@ -552,6 +561,12 @@ export function planGitOp(request: GitOpRequest, snapshot: GitStatusSnapshot): G
     default:
       return { ok: false, reason: "Unknown operation." };
   }
+}
+
+export function gitBranchChangedReason(branch: string | null): string {
+  return branch === null
+    ? "HEAD is now detached. Refresh Changes and try again."
+    : `The checked-out branch is now ${branch}. Refresh Changes and try again.`;
 }
 
 function planCommit(request: GitOpRequest, snapshot: GitStatusSnapshot): GitOpPlan | GitOpRefusal {
@@ -572,13 +587,17 @@ function planCommit(request: GitOpRequest, snapshot: GitStatusSnapshot): GitOpPl
       }
     }
   }
-  const paths = subset ? subset.slice().sort() : null;
+  const selected = subset ? [...new Set(subset)].sort() : null;
+  const paths = selected ? [...new Set(selected.flatMap(path => {
+    const file = snapshot.files.find(entry => entry.path === path)!;
+    return file.status === "R" && file.origPath ? [file.origPath, path] : [path];
+  }))].sort() : null;
   const steps: GitStep[] = [];
   // `-A` even with a pathspec, because it is what stages a DELETION. Without
   // it a removed file silently stays in the commit.
-  steps.push({ args: paths ? ["add", "-A", "--", ...paths] : ["add", "-A"], required: true });
+  steps.push({ args: selected ? ["--literal-pathspecs", "add", "-A", "--", ...selected] : ["add", "-A"], required: true });
   steps.push({
-    args: paths ? ["commit", "-m", message, "--", ...paths] : ["commit", "-m", message],
+    args: paths ? ["--literal-pathspecs", "commit", "-m", message, "--", ...paths] : ["commit", "-m", message],
     required: true,
   });
 
@@ -589,11 +608,12 @@ function planCommit(request: GitOpRequest, snapshot: GitStatusSnapshot): GitOpPl
     steps.push(push.step);
   }
 
-  const count = paths ? paths.length : snapshot.files.length;
+  const count = selected ? selected.length : snapshot.files.length;
   const noun = count === 1 ? "1 file" : `${count} files`;
   return {
     ok: true,
     op: "commit",
+    ...(request.expectedBranch !== undefined ? { expectedBranch: request.expectedBranch } : {}),
     steps,
     display: renderSteps(steps),
     title: wantsPush ? `Commit ${noun} and push` : `Commit ${noun}`,
@@ -611,7 +631,7 @@ function pushStep(snapshot: GitStatusSnapshot): { ok: true; step: GitStep } | Gi
   return { ok: true, step: { args: ["push", "-u", "origin", snapshot.branch], required: true } };
 }
 
-function planPush(snapshot: GitStatusSnapshot): GitOpPlan | GitOpRefusal {
+function planPush(snapshot: GitStatusSnapshot, expectedBranch?: string | null): GitOpPlan | GitOpRefusal {
   const push = pushStep(snapshot);
   if (!push.ok) return push;
   if (!snapshot.ahead) return { ok: false, reason: "Nothing to push." };
@@ -619,6 +639,7 @@ function planPush(snapshot: GitStatusSnapshot): GitOpPlan | GitOpRefusal {
   return {
     ok: true,
     op: "push",
+    ...(expectedBranch !== undefined ? { expectedBranch } : {}),
     steps: [push.step],
     display: renderSteps([push.step]),
     title: `Push ${noun}`,
@@ -688,7 +709,9 @@ function quoteForDisplay(arg: string): string {
 }
 
 function normalizePath(value: string): string {
-  return String(value || "").replace(/\\/g, "/");
+  // Git emits forward-slash separators even on Windows; a backslash in a
+  // POSIX filename is literal.
+  return String(value || "");
 }
 
 /* ------------------------------------------------------------------ *
@@ -704,6 +727,7 @@ function normalizePath(value: string): string {
  */
 export function describeGitFailure(op: GitOpName, stderr: string, failedCommand: string = op): string {
   const text = String(stderr || "");
+  if (text.startsWith("The checked-out branch is now ") || text.startsWith("HEAD is now detached.")) return text.trim();
   if (failedCommand === "push") {
     // Read only the diagnostic: a Settings connection is not evidence about
     // the SSH key or credential manager used by this remote.

@@ -741,6 +741,28 @@ describe("a turn whose diffs are gone says so", () => {
     expect(posted.at(-1)).toMatchObject({ type: "turnFileDiff", turnId: "t1", path: "src/a.ts" });
   });
 
+  it("asks for repository-relative turn paths and only offers the native diff inside the project", () => {
+    const { window, doc, posted } = bootWebview();
+    dispatch(window, { type: "initialState", cwd: "C:/repo/pkg", capabilities: { turnDiffBaselines: true } });
+    dispatch(window, { type: "agentStart" });
+    dispatch(window, { type: "turnDiffBaseline", turnId: "t1", cwd: "C:/repo/pkg", repoRoot: "C:/repo" });
+    for (const [id, file] of [["inside", "a[1] space.ts"], ["outside", "C:/repo/outside.ts"]]) {
+      dispatch(window, editCall(id, file));
+      dispatch(window, editUpdate(id, file, "before", "after"));
+    }
+    dispatch(window, { type: "agentEnd" });
+    for (const [path, inside] of [["pkg/a[1] space.ts", true], ["outside.ts", false]] as const) {
+      const row = [...doc.querySelectorAll(".turn-diff-file")].find(el => el.querySelector(".turn-diff-file-path")?.getAttribute("title") === path)!;
+      expect(row).toBeTruthy();
+      expect(row.querySelector(".turn-diff-file-path")?.getAttribute("title")).toBe(path);
+      click(window, row);
+      const request = posted.at(-1)!;
+      expect(request).toMatchObject({ type: "turnFileDiff", cwd: "C:/repo/pkg", path });
+      dispatch(window, { ...request, type: "turnFileDiffResult", ok: true, patch: "@@ -1 +1 @@\n-before\n+after\n", truncated: false });
+      expect(!!row.nextElementSibling?.querySelector(".preview-link")).toBe(inside);
+    }
+  });
+
   // THE REGRESSION THIS PAIRS WITH, and the first attempt shipped it.
   //
   // The card shipped in v4.4.0 and baselines only landed in 4.9.0, and a

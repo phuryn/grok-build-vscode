@@ -1119,6 +1119,13 @@ The full pedagogical write-up lives in
 
 ## Module map
 
+The Changes view uses the checkout root for Git status, diff, commit and
+Discard, including when a project's folder is within that checkout.
+`GitStatusSnapshot.projectPrefix` maps those paths back to the project's file
+tree and Open action. Commit and Push carry the displayed branch for host
+validation before execution. Turn diff baselines carry the checkout root when
+it differs from the project, and the native Open diff remains project-fenced.
+
 | File | Role |
 |---|---|
 | [src/extension.ts](../src/extension.ts) | Entry point — registers commands, keybindings, output channel |

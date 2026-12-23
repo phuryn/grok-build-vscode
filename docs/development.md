@@ -41,6 +41,10 @@ prints `GROK_LIFECYCLE_HOST_READY` on stdout once the relay admits the host
 `GROK_LIFECYCLE_HOST_SHUTDOWN` on stdin (SIGINT/SIGTERM remain a fallback).
 A production build never honours the injected token
 (`resolveInjectedDeviceToken`). Linux CI: `xvfb-run npm run e2e:lifecycle-host`.
+When a development run points at another relay, `relayStorageKey` scopes both
+the stored device token and device ID to that resolved URL. The production
+relay retains its existing keys. Link a development relay once through its
+own link flow.
 Details live in the header of `scripts/lifecycle-host.mjs`.
 
 Full test taxonomy: **[CLAUDE.md](../CLAUDE.md#test-taxonomy--three-layers)**.
