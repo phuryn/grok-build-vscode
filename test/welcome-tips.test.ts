@@ -251,6 +251,11 @@ describe("tip catalogue (media/webview-helpers.js)", () => {
     for (const tip of WELCOME_TIPS as { id: string; target: string | null }[]) {
       if (tip.target === null) continue;
       if (tip.target.indexOf("settings:") === 0) continue;
+      if (tip.target.indexOf("url:") === 0) {
+        // Fixed text on our own site, never an address that came from outside.
+        expect(new URL(tip.target.slice("url:".length)).origin, tip.id).toBe("https://afkpilot.com");
+        continue;
+      }
       expect(KNOWN.has(tip.target), `${tip.id} -> ${tip.target}`).toBe(true);
     }
   });
@@ -285,9 +290,10 @@ describe("eligibility", () => {
   it("keeps only the tips nothing can retire once everything is set up", () => {
     // Mentions, agent messaging, continue-with-agent, split view, Explorer-drag
     // and paste are workflow/gesture habits with no setting to flip; being
-    // shown for the day or dismissed are what retire them.
+    // shown for the day or dismissed are what retire them. The phone app has
+    // no setting either: the desk cannot know whether it is installed.
     expect(ids(SETTLED)).toEqual([
-      "agentMessaging", "continueWithAgent", "mentions", "splitView", "dragShift", "pasteScreenshot",
+      "agentMessaging", "continueWithAgent", "phoneApp", "mentions", "splitView", "dragShift", "pasteScreenshot",
     ]);
   });
 
@@ -446,6 +452,13 @@ describe("eligibility", () => {
     expect(ids({ ...FRESH, remoteLinked: true })).not.toContain("remote");
   });
 
+  it("offers the phone app only at a linked computer, never on the phone itself", () => {
+    expect(ids({ ...FRESH, remoteLinked: true })).toContain("phoneApp");
+    expect(ids({ ...FRESH, remoteLinked: false })).not.toContain("phoneApp");
+    expect(ids({ ...FRESH, remoteLinked: null })).not.toContain("phoneApp");
+    expect(ids({ ...FRESH, remoteLinked: true, isRemote: true })).not.toContain("phoneApp");
+  });
+
   it("honours retirement, from either an array or a record map", () => {
     expect(ids({ ...FRESH, dismissed: ["providers"] })).not.toContain("providers");
     expect(ids({ ...FRESH, dismissed: { providers: true } })).not.toContain("providers");
@@ -486,7 +499,7 @@ describe("eligibility", () => {
   it("can empty completely, which is what puts the screen back as it is today", () => {
     const done = {
       ...SETTLED,
-      dismissed: ["agentMessaging", "continueWithAgent", "mentions", "splitView", "dragShift", "pasteScreenshot"],
+      dismissed: ["agentMessaging", "continueWithAgent", "phoneApp", "mentions", "splitView", "dragShift", "pasteScreenshot"],
     };
     expect(ids(done)).toEqual([]);
   });

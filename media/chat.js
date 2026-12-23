@@ -13028,6 +13028,10 @@
       openSettingsCategory(target.slice("settings:".length));
       return;
     }
+    if (target.indexOf("url:") === 0) {
+      vscode.postMessage({ type: "openUrl", url: target.slice("url:".length) });
+      return;
+    }
     if (target === "worktree") {
       chooseWorktreeWhere("worktree");
       return;

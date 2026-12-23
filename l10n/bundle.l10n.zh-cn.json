@@ -19,6 +19,7 @@
   "AFK Pilot didn't start in the new window, so your message is back here. If VS Code showed Restricted Mode there, trust the worktrees folder once in AFK Pilot Settings, then send again.": "AFK Pilot 未能在新窗口中启动，消息已回到此处。如果 VS Code 在那里显示受限模式，请在 AFK Pilot 设置中信任一次工作树文件夹，然后重新发送。",
   "AFK Pilot didn't start in the new window. If VS Code showed Restricted Mode there, trust the worktrees folder once in AFK Pilot Settings, then try again.": "AFK Pilot 未能在新窗口中启动。如果 VS Code 在那里显示受限模式，请在 AFK Pilot 设置中信任一次工作树文件夹，然后重试。",
   "AFK Pilot extension": "AFK Pilot 扩展",
+  "AFK Pilot has a phone app. {Get it}": "AFK Pilot 有手机应用。{获取应用}",
   "AFK Pilot keeps this machine awake and lets you continue from a phone without storing prompts or code.": "AFK Pilot 使本机保持唤醒，让你可以在手机上继续，且不存储提示或代码。",
   "AFK Pilot works with more agents. {Connect another agent} and pick one per conversation.": "AFK Pilot 支持更多智能体。{连接其他智能体}，每个对话可任选其一。",
   "AFK Pilot works with more agents. {Connect {0} or {1}} and pick one per conversation.": "AFK Pilot 支持更多智能体。{连接 {0} 或 {1}}，每个对话可任选其一。",

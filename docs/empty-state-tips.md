@@ -19,6 +19,7 @@ one, never in the way, and gone entirely once there is nothing left to say.
 | Continue a chat with another agent | Two or more agents are connected |
 | Set up a routine | You have none |
 | Continue on your phone | This machine is not linked |
+| Get the phone app. Opens afkpilot.com/mobile in your browser | This machine is linked |
 | Read replies out loud | Read aloud is off |
 | Voice control | Voice is not set up |
 | Mention a file with `@` | Always |
@@ -57,7 +58,7 @@ today, the slot is simply empty and the screen is what it always was.
 ## On a phone
 
 The pool is smaller, because some advice cannot be taken from where you are
-standing. Turning on or starting a worktree, continuing on your phone and
+standing. Turning on or starting a worktree, continuing on your phone, getting the phone app and
 Explorer drags all need the computer running the extension, so those are never
 offered on a remote client — the same reason the move-view hint has never
 appeared there. Connecting an agent appears remotely only when the host supports

@@ -2542,6 +2542,14 @@
       eligible: (f) => f.remoteLinked === false,
     },
     {
+      id: "phoneApp",
+      copy: l10n("AFK Pilot has a phone app. {Get it}"),
+      target: "url:https://afkpilot.com/mobile?src=desk_tip",
+      requiresLocalSurface: true,
+      // The tip above covers a computer that is not linked yet.
+      eligible: (f) => f.remoteLinked === true,
+    },
+    {
       id: "readAloud",
       copy: l10n("AFK Pilot can read replies out loud — turn it on in {Voice settings}."),
       target: "settings:voice",

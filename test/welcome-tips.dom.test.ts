@@ -249,6 +249,17 @@ describe("empty-state advice", () => {
     });
   });
 
+  it("opens the phone app page from a linked computer and retires the tip", () => {
+    const h = bootWebview({ ready: false, vscode: true });
+    settle(h, { linked: true, dismissed: ["providers", "agentMessaging", "routines"] });
+    expect(tipId(h)).toBe("phoneApp");
+    expect(tipText(h)).toContain("AFK Pilot has a phone app. Get it");
+    click(h.window, action(h)!);
+    expect(h.posted).toContainEqual({ type: "openUrl", url: "https://afkpilot.com/mobile?src=desk_tip" });
+    expect(h.posted).toContainEqual({ type: "dismissWelcomeTip", id: "phoneApp" });
+    expect(tipId(h)).not.toBe("phoneApp");
+  });
+
   it("closes for TODAY, not for ever", () => {
     // The owner's rule, and the one the first version got wrong: X means "not
     // today". Tips already record themselves as shown when they render, so
@@ -284,7 +295,7 @@ describe("empty-state advice", () => {
     settle(h, {
       routineCount: 4,
       linked: true,
-      dismissed: ["providers", "agentMessaging", "readAloud", "voice", "mentions", "splitView", "dragShift", "pasteScreenshot"],
+      dismissed: ["providers", "agentMessaging", "phoneApp", "readAloud", "voice", "mentions", "splitView", "dragShift", "pasteScreenshot"],
     });
     expect(tipEl(h)).toBeNull();
   });
