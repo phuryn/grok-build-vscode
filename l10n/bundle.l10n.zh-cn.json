@@ -1,5 +1,4 @@
 {
-  "Could not attach document. Try selecting it again.": "无法附加文档。请重新选择。",
   "(empty plan)": "（空计划）",
   "(skipped)": "（已跳过）",
   "({0} failed)": "（{0} 项失败）",
@@ -246,6 +245,7 @@
   "Copying worktree files": "正在复制工作树文件",
   "Coral": "珊瑚色",
   "Cost": "费用",
+  "Could not attach document. Try selecting it again.": "无法附加文档。请重新选择。",
   "Could not complete the conversation action.": "无法完成此对话操作。",
   "Could not continue this chat on the selected provider.": "无法使用所选提供方继续此聊天。",
   "Could not keep the selected mode in the worktree.": "无法在工作树中保留所选模式。",
