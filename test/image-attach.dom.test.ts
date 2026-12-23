@@ -283,6 +283,7 @@ describe("large text paste", () => {
   it.each([{}, { vscode: true }, { remote: true }])("holds Send until the host attaches the paste and uses the existing remove action (%j)", surface => {
     const h = bootWebview(surface);
     enable(h);
+    dispatch(h.window, { type: "sessionName", sessionId: "chat", cwd: "/repo", name: "New session", newChat: true });
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
     const send = h.doc.getElementById("send-btn") as HTMLButtonElement;
     input.value = "Inspect this log";
@@ -293,6 +294,7 @@ describe("large text paste", () => {
     expect(input.value).toBe("Inspect this log");
     const request = h.posted.find(message => message.type === "pasteText")!;
     expect(request.text).toBe(text);
+    expect(request.sessionId).toBe("chat");
     expect(send.disabled).toBe(true);
     dispatch(h.window, { type: "chips", chips: [chip] });
     dispatch(h.window, { type: "pasteTextSettled", pasteId: request.pasteId });

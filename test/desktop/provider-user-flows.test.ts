@@ -865,13 +865,16 @@ it("keeps the first prompt when the desktop picker replaces an empty agent sessi
     await eventually(page, () => currentModelLabel(page), value => /Fake/i.test(value), "edited chat's replacement Grok model");
     expect(await page.locator("#input").inputValue()).toBe("Rewritten first prompt for Grok");
     if (process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR) await page.screenshot({
-      path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "a-fix2-edited-agent-replacement.png"),
+      path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "a-fix3-edited-agent-replacement.png"),
     });
+    await page.locator(`#projects-rail .rail-session[data-session-id="${firstId}"]`).click();
+    await page.locator(".msg.user").first().waitFor();
+    expect(await page.locator("#input").inputValue()).toBe("");
     await newSession(page);
     await page.locator("#send-btn:not([disabled]):not(.initializing)").waitFor();
-    await eventually(page, () => page.locator("#input").inputValue(), value => value === "Ordinary New draft", "ordinary New draft after edit");
+    await eventually(page, () => page.locator("#input").inputValue(), value => value === "Ordinary New draft\n\nRewritten first prompt for Grok", "ordinary New draft after edit");
     if (process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR) await page.screenshot({
-      path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "a-fix2-ordinary-new-after-edit.png"),
+      path: path.join(process.env.DESKTOP_PROVIDER_FLOW_CAPTURE_DIR, "a-fix3-ordinary-new-after-edit.png"),
     });
   } finally {
     await flow.cleanup();

@@ -210,7 +210,7 @@ it.each(["replace", "new-chat", "empty-edit"])("keeps the edited first prompt ap
     expect(input.value).toBe("Rewritten edit");
   }
   frame({ type: "sessionName", sessionId: "ordinary-again", cwd: parent.cwd, name: "New session", newChat: true });
-  expect(input.value).toBe("Parked first prompt");
+  expect(input.value).toBe(["Parked first prompt", journey === "replace" ? "Rewritten edit" : edited].filter(Boolean).join("\n\n"));
 });
 
 it.each(["local", "remote"] as const)("a %s spawn skips another agent's empty chat and starts on its own agent and model", async (origin) => {

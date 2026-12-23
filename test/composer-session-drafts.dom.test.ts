@@ -69,6 +69,32 @@ describe("a project's unsent first prompt", () => {
     expect(input.value).toBe("first prompt");
   });
 
+  it.each([false, true])("returns an abandoned edit to its project's New draft (catalog first: %s)", catalogFirst => {
+    const h = bootWebview({ remote: true });
+    const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const open = (id: string, cwd: string, newChat: boolean, draftKey?: string) => {
+      dispatch(h.window, { type: "clearMessages" });
+      if (catalogFirst) dispatch(h.window, { type: "sessions", activeId: id, entries: [] });
+      dispatch(h.window, { type: "sessionName", sessionId: id, cwd, name: id, newChat, hasHistory: !newChat, draftKey });
+    };
+    open("new", "/repo", true);
+    input.value = "Parked first prompt";
+    open("source", "/repo", false);
+    open("edit", "/repo", true, "unique-edit");
+    dispatch(h.window, { type: "restoreComposer", sessionId: "edit", text: "Original edit", draft: true });
+    expect(input.value).toBe("Original edit");
+    input.value = "Rewritten edit";
+    open("replacement", "/repo", true, "unique-edit");
+    expect(input.value).toBe("Rewritten edit");
+    open("source", "/repo", false);
+    expect(input.value).toBe("");
+    open("other", "/other", true);
+    expect(input.value).toBe("");
+    open("new-again", "/repo", true);
+    expect(input.value).toBe("Parked first prompt\n\nRewritten edit");
+    h.window.close();
+  });
+
   it("recovers the first prompt after the host deletes an abandoned blank chat", () => {
     const { window, doc, posted } = bootWebview({ remote: true });
     const input = doc.querySelector<HTMLTextAreaElement>("#input")!;

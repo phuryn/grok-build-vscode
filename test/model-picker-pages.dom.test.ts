@@ -82,6 +82,41 @@ it.each(["effort reset", "agent default"])("keeps a first prompt through the emp
   h.window.close();
 });
 
+it.each([
+  [false, "accepted"], [true, "accepted"], [false, "refused"], [true, "refused"],
+  [false, "other chat"], [true, "other chat"],
+] as const)("settles a first Send made while the agent picker is open (catalog first: %s, outcome: %s)", (catalogFirst, outcome) => {
+  const h = setup("wide");
+  h.post("sessionName", { sessionId: "s", cwd: "/repo", name: "New session", newChat: true });
+  const input = h.node("#input") as HTMLTextAreaElement;
+  input.value = "Send once";
+  input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+  h.open();
+  h.tap('[data-model-key="grok:grok"] .model-picker-row');
+  h.tap("#send-btn");
+  const sent = h.posted.filter(m => ["setModel", "send"].includes(m.type));
+  expect(sent.map(m => m.type)).toEqual(["setModel", "send"]);
+  expect(sent[1]).toMatchObject({ firstPrompt: true, text: "Send once" });
+  h.post("clearMessages");
+  h.post("session", { sessionId: "replacement", provider: "grok", models: [] });
+  if (catalogFirst) h.post("sessions", { entries: [], activeId: "replacement" });
+  h.post("sessionName", { sessionId: "replacement", cwd: "/repo", name: outcome === "other chat" ? "History" : "New session",
+    newChat: outcome !== "other chat", hasHistory: outcome === "other chat" });
+  expect(input.value).toBe("");
+  if (outcome === "other chat") {
+    h.post("sessionName", { sessionId: "next-new", cwd: "/repo", name: "New session", newChat: true });
+    expect(input.value).toBe("Send once");
+  } else if (outcome === "refused") {
+    h.post("restoreComposer", { text: "Send once", sessionId: "replacement" });
+    expect(input.value).toBe("Send once");
+  } else {
+    h.post("userMessage", { text: "Send once", submissionId: sent[1].submissionId });
+    h.post("agentEnd");
+    expect(input.value).toBe("");
+  }
+  h.window.close();
+});
+
 describe.each(["desk", "sheet", "pane", "wide"] as const)("picker pages on %s", surface => {
   it("before any pin shows each agent's first model, the current one and its agent's next models up to five, without descriptions; then the pinned models and the current one", () => {
     const h = setup(surface);
