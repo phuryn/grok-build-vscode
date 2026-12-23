@@ -1,5 +1,25 @@
 # Changelog
 
+## 5.0.1 — 2026-12-23
+
+### Changed
+
+- **Set a project's color and icon in one go.** After you pick one, you are back in the project's menu, in the desktop app, in a browser and in VS Code. A phone already worked this way.
+
+### Fixed
+
+- **Text you haven't sent stays put.** What you typed in a new chat is still there after you change the agent, open another conversation or reload the page.
+- **A model, effort or mode stays with the chat you picked it in.** With the picker still open, clicking another conversation moved the choice there.
+- **Choices you make while your computer is away count.** The phone or browser page shows the model, effort or mode you picked, and your waiting message runs with it.
+- **Plan mode stays on when you reset the effort** before the first message.
+- **Changes works when the project is a subfolder of its repository.** Diffs came up empty, and Discard failed or restored a file with the same name in another folder.
+- **Commit, Push and Discard stop if another branch was checked out in the meantime**, and tell you which one.
+- **Back closes what is open.** On a phone or in a browser, it closes the + menu, a dialog or a preview, and on a phone the context details, instead of leaving the conversation.
+- **Copy works right after a reload and while your computer is away.** It no longer says copied when there was nothing to copy.
+- **A file goes to the chat you chose it for.** If you switch conversation while it is still being read, you are asked to choose it again.
+- **Saving in Files.** Ctrl+S saves only the file you see, closing a file during a save asks first, and Try again no longer brings back text you discarded.
+- **A conversation's actions come back after New or another conversation could not open.** Find, Export and Continue stayed off until you reloaded.
+
 ## 5.0.0 — 2026-12-23
 
 **A new AFK Pilot on your phone.** The message box, model picker, rail, menus, History and Files are redesigned for touch. VS Code and the desktop app keep their layout, with one model picker, a simpler conversation list and a calmer message box.
