@@ -3718,6 +3718,7 @@
     if (existing._onKey) document.removeEventListener("keydown", existing._onKey, true);
     existing._closed = true;
     existing.remove();
+    reportLayerDepth();
   }
 
   function insertPreviewPanelButton(actions, saveBtn, relPath) {
@@ -3935,6 +3936,7 @@
       }
     };
     document.body.appendChild(overlay);
+    reportLayerDepth();
     closeBtn.focus();
   }
 
@@ -4197,6 +4199,7 @@
         + Number(!!railMenuEl?.classList.contains("rail-menu-project-where"))
         + Number(!!document.getElementById("settings-overlay"))
         + openFilePanelLayers().length + Number(!!openImageLayer())
+        + Number(!!document.getElementById("preview-overlay"))
         + Number(IS_REMOTE && !!projectImportRequest && !projectImportDialog) + modalsAbove.size;
     },
     dismissTop() {
@@ -4231,6 +4234,7 @@
       // nothing can arrive over it either.
       if (pickerSheet.open) { closePopovers(); return true; }
       if (openImageLayer()) { closeImagePreview(); return true; }
+      if (document.getElementById("preview-overlay")) { closePreviewOverlay(); return true; }
       const settings = document.getElementById("settings-overlay");
       const files = openFilesLayer();
       // Settings covers the files toggle, so it normally opens last. But an

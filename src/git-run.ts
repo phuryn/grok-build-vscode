@@ -23,8 +23,8 @@
  */
 import { execFile as nodeExecFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitRootForPath } from "./worktree";
 import {
   GIT_NUMSTAT_ARGS,
@@ -54,7 +54,25 @@ const REAL_IO: GitIo = { execFile: nodeExecFile };
 
 /** Git's porcelain paths are relative to the checkout, including worktrees. */
 export function gitChangesRoot(project: string): string {
-  return gitRootForPath(project, { existsSync }) ?? project;
+  return gitCheckout(project).root;
+}
+
+/** The checkout a project folder belongs to, and the folder's place in it. */
+function gitCheckout(project: string): { root: string; prefix: string } {
+  const within = (root: string, folder: string) => relative(root, folder).split(sep).join("/");
+  const root = gitRootForPath(project, { existsSync });
+  if (!root || root === resolve(project)) return { root: project, prefix: "" };
+  // A directory link can lead out of the checkout its own path runs through.
+  // Git follows the link, so ask where the folder really is.
+  try {
+    const real = realpathSync.native(project);
+    const inside = relative(realpathSync.native(root), real);
+    if (isAbsolute(inside) || inside === ".." || inside.startsWith(".." + sep)) {
+      const target = gitRootForPath(real, { existsSync }) ?? real;
+      return { root: target, prefix: within(target, real) };
+    }
+  } catch { /* unreadable: git reports it */ }
+  return { root, prefix: within(root, project) };
 }
 
 /** Reads: long enough for a cold disk, short enough not to look wedged. */
@@ -204,8 +222,8 @@ export async function readGitStatus(
   root: string,
   opts?: { io?: GitIo; env?: NodeJS.ProcessEnv },
 ): Promise<GitStatusRead> {
-  const project = root;
-  root = gitChangesRoot(root);
+  const checkout = gitCheckout(root);
+  root = checkout.root;
   const status = await runGit(root, GIT_STATUS_ARGS, opts);
   if (!status.ok) {
     if (status.spawnFailed) return { ok: false, reason: "Git is not installed on this machine.", kind: "no-git" };
@@ -234,7 +252,7 @@ export async function readGitStatus(
     unpushed: unpushed && unpushed.ok ? parseUnpushedLog(unpushed.stdout) : undefined,
     hasRemote: !!(remotes && remotes.ok && remotes.stdout.trim()),
   });
-  snapshot.projectPrefix = relative(root, project).split(sep).join("/");
+  snapshot.projectPrefix = checkout.prefix;
   return { ok: true, snapshot };
 }
 

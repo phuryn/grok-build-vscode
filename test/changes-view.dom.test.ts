@@ -673,6 +673,49 @@ describe("the panel", () => {
     expect(onFeature.runs).toEqual([{ op: "push", expectedBranch: "feature/x" }]);
   });
 
+  it("does not push another branch that was checked out while the question was open", async () => {
+    // An older host ignores the branch name on the request, so asking it would push the new one.
+    let current = snap({ ahead: 1 });
+    const h = harness({
+      status: async () => ({ ok: true, snapshot: current }),
+      confirm: async () => {
+        current = snap({ branch: "topic", isDefaultBranch: false, ahead: 2 });
+        h.panel.refreshChanges();
+        await settle();
+        return "push";
+      },
+    });
+    await h.open();
+    await runPrimary(h);
+    expect(h.runs).toEqual([]);
+    expect(h.q(".gfp-changes-notice-text")?.textContent).toBe("The checked-out branch is now topic. Check it and try again.");
+    h.panel.destroy();
+  });
+
+  it("keeps the next commit message typed while a slow push runs", async () => {
+    let finish!: () => void;
+    const pushing = new Promise<void>((resolve) => { finish = resolve; });
+    let current = snap({ files: [file("a.ts", "M")] });
+    const h = harness({
+      status: async () => ({ ok: true, snapshot: current }),
+      run: async () => {
+        await pushing;
+        current = snap({ files: [file("b.ts", "M")] });
+        return { ok: true, snapshot: current };
+      },
+    });
+    await h.open();
+    await typeCommit(h);
+    h.q(".gfp-changes-primary")!.click();
+    await settle();
+    await typeCommit(h, "The next one");
+    finish();
+    await settle();
+    await settle();
+    expect((h.q(".gfp-changes-message") as HTMLTextAreaElement).value).toBe("The next one");
+    h.panel.destroy();
+  });
+
   it("names a new branch in the panel, not in a browser dialog", async () => {
     // window.prompt() does not exist in Electron, so the desktop app would have
     // shown nothing at all and created no branch.

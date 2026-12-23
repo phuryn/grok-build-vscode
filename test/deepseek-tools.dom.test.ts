@@ -44,6 +44,12 @@ describe("dsh generic ACP tools", () => {
     expect(h.doc.querySelector(".preview-overlay")!.textContent).toContain("before");
     expect(h.doc.querySelector(".preview-overlay")!.textContent).toContain("after");
     expect(h.posted.some(m => m.type === "openDiff")).toBe(false);
+    // Browser Back closes it, and it takes its history entry with it.
+    const layers = (h.window as any).afkpilotLayers;
+    expect(layers.historyDepth).toBe(1);
+    expect(layers.dismissTop()).toBe(true);
+    expect(h.doc.querySelector(".preview-overlay")).toBeNull();
+    expect(layers.historyDepth).toBe(0);
   });
   it.each(["default", "minimal"])("renders pwsh as a command with its output (%s)", harness => {
     const h = bootWebview();

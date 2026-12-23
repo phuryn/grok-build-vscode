@@ -395,6 +395,31 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
     });
     expect(await git(root, "status", "--porcelain")).toMatch(/^ M README\.md\r?\n$/);
   });
+  it("follows a directory link out of the checkout its own path runs through", async () => {
+    const outer = await makeRepo("link-outer");
+    const inner = await makeRepo("link-target");
+    fs.mkdirSync(path.join(inner, "pkg"));
+    fs.writeFileSync(path.join(inner, "pkg", "a.txt"), "one\n");
+    await git(inner, "add", "-A");
+    await git(inner, "commit", "-m", "pkg");
+    const alias = path.join(outer, "alias");
+    fs.symlinkSync(path.join(inner, "pkg"), alias, "junction");
+    try {
+      fs.writeFileSync(path.join(inner, "pkg", "a.txt"), "two\n");
+      fs.writeFileSync(path.join(outer, "README.md"), "another repository\n");
+      const read = await readGitStatus(alias);
+      if (!read.ok) throw new Error(read.reason);
+      expect(read.snapshot.files.map((file) => file.path)).toEqual(["pkg/a.txt"]);
+      expect(read.snapshot.projectPrefix).toBe("pkg");
+      const plan = planGitOp({ op: "commit", message: "linked" }, read.snapshot);
+      if (!plan.ok) throw new Error(plan.reason);
+      expect((await runGitPlan(alias, plan)).ok).toBe(true);
+      expect(await git(inner, "log", "-1", "--format=%s")).toBe("linked\n");
+      expect(await git(outer, "log", "-1", "--format=%s")).toBe("initial\n");
+    } finally {
+      fs.unlinkSync(alias);
+    }
+  });
   it("uses repository paths from a project subfolder, including a linked worktree", async () => {
     const root = await makeRepo("subfolder-project");
     await git(root, "config", "core.autocrlf", "false");

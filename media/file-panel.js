@@ -2756,7 +2756,9 @@
       if (request.op === "commit" && result && (result.ok || (request.push && result.snapshot
         && result.snapshot.branch === request.expectedBranch
         && result.snapshot.ahead > ((before && before.ahead) || 0)
-        && Array.isArray(result.snapshot.files) && !result.snapshot.files.length))) {
+        && Array.isArray(result.snapshot.files) && !result.snapshot.files.length))
+        // The box stays open during a slow push: keep what was typed since.
+        && state.changes.message === request.message) {
         state.changes.message = "";
       }
       if (result && result.ok) {
@@ -3361,9 +3363,17 @@
           body: "This is the default branch, so anyone working from it will see these commits.",
           actions: [{ id: "push", label: "Push" }],
         });
-        // The host checks the branch the person confirmed, even if polling
-        // has already replaced the snapshot while the question was open.
         if (answer !== "push" || currentScope?.id !== scopeId) return;
+        // Polling can replace the snapshot while the question is open. An
+        // updated host refuses the old branch; an older one would push the new.
+        const now = currentState.changes.snapshot;
+        if (now && now.branch !== snapshot.branch) {
+          currentState.changes.notice = { tone: "warn", text: now.branch === null
+            ? l10n("HEAD is now detached. Check out a branch and try again.")
+            : l10n("The checked-out branch is now {0}. Check it and try again.", now.branch), detail: "" };
+          renderChanges();
+          return;
+        }
       }
       await runChangesOp({ op: "push", expectedBranch: snapshot.branch });
     }
