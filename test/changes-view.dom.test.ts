@@ -692,6 +692,28 @@ describe("the panel", () => {
     h.panel.destroy();
   });
 
+  it("does not discard a file after another branch was checked out while the question was open", async () => {
+    let current = snap({ files: [file("src/a.ts", "M")] });
+    const h = harness({
+      status: async () => ({ ok: true, snapshot: current }),
+      confirm: async () => {
+        current = snap({ branch: "topic", isDefaultBranch: false, files: [file("src/a.ts", "M")] });
+        h.panel.refreshChanges();
+        await settle();
+        await settle();
+        return "discard";
+      },
+    });
+    await h.open();
+    h.q('.gfp-change-row[data-path="src/a.ts"]')!.click();
+    await settle();
+    h.q(".gfp-changes-discard")!.click();
+    await settle();
+    await settle();
+    expect(h.runs).toEqual([]);
+    h.panel.destroy();
+  });
+
   it("keeps the next commit message typed while a slow push runs", async () => {
     let finish!: () => void;
     const pushing = new Promise<void>((resolve) => { finish = resolve; });

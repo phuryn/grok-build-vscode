@@ -9747,7 +9747,12 @@
       ? message.type === "resumeSession" && message.id === t.sessionId
       : message.draftId === t.draftId || (message.type === "selectRepo" && message.newSession !== true &&
         state.railExpectedIdentity?.waitingForLegacyNew && sameCwd(message.cwd, t.repoCwd));
-    if (matches) abortRailTransition(true);
+    if (matches) {
+      // The host never got this request, so the next conversation it names is
+      // where it is. Waiting for the one asked for kept the actions disabled.
+      state.railExpectedIdentity = null;
+      abortRailTransition(true);
+    }
   };
 
   function releaseNewComposerHold() {
@@ -29683,6 +29688,7 @@ ${fullText}`
           }
         }
         // An unscoped error can still be the current open's only refusal.
+        if (msg.resumeFailed?.id && msg.resumeFailed.id === state.railExpectedIdentity?.sessionId) state.railExpectedIdentity = null;
         abortRailTransition(true);
         endContinuationCarry();
         if (!msg.submissionId && state.queuedSubmissionPending && isRelaySendRejection(msg.text)) {

@@ -2708,6 +2708,35 @@ describe("rail transition (optimistic highlight)", () => {
     expect(activeName(doc, "alpha")).toBe("alpha one");
   });
 
+  it.each(["New", "History entry"])("gives the conversation's actions back after a refused %s", (opened) => {
+    const h = boot("/work/alpha");
+    const here = () => {
+      dispatch(h.window, { ...sessionsFrame([row("a1", "/work/alpha", "alpha one", 9), row("a2", "/work/alpha", "alpha two", 8)]), activeId: "a1" });
+      dispatch(h.window, { type: "sessionName", sessionId: "a1", name: "alpha one", cwd: "/work/alpha", hasHistory: true });
+    };
+    here();
+    const actions = () => {
+      click(h.window, h.doc.querySelector("#session-head-actions .rail-menu-btn")!);
+      const menu = h.doc.querySelector(".rail-menu")!;
+      const off = disabledItem(menu, "Export");
+      h.doc.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      return off ? "disabled" : "enabled";
+    };
+    expect(actions()).toBe("enabled");
+    if (opened === "New") {
+      click(h.window, h.doc.getElementById("new-btn")!);
+      const request = h.posted.findLast((message) => message.type === "newSession");
+      expect(request).toBeTruthy();
+      (h.window as any).__grokConversationOpenRefused(request);
+    } else {
+      const section = h.doc.querySelectorAll(".rail-repo")[repoNames(h.doc).indexOf("alpha")];
+      click(h.window, section.querySelectorAll(".rail-session")[1] as HTMLElement);
+      dispatch(h.window, { type: "error", text: "not found", resumeFailed: { id: "a2" } });
+    }
+    here();
+    expect(actions()).toBe("enabled");
+  });
+
   it.each(["Escape", "input Escape", "Enter", "Cancel", "Rename", "backdrop", "Back"])("releases the rename prompt's modal marker through %s", async (exit) => {
     const h = boot("/work/alpha");
     dispatch(h.window, { ...sessionsFrame([row("a1", "/work/alpha", "alpha one", 9)]), activeId: "a1" });

@@ -24,7 +24,7 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { gitRootForPath } from "./worktree";
 import {
   GIT_NUMSTAT_ARGS,
@@ -57,23 +57,21 @@ export function gitChangesRoot(project: string): string {
   return gitCheckout(project).root;
 }
 
-/** The checkout a project folder belongs to, and the folder's place in it. */
+/** The checkout a project folder belongs to, and the folder's place in it.
+ *  Git runs where the folder really is, so a directory link on the way there
+ *  decides nothing. The project's own spelling is kept when it says the same. */
 function gitCheckout(project: string): { root: string; prefix: string } {
-  const within = (root: string, folder: string) => relative(root, folder).split(sep).join("/");
-  const root = gitRootForPath(project, { existsSync });
-  if (root === resolve(project)) return { root: project, prefix: "" };
-  // The project can be a directory link: into a checkout from outside one, or
-  // out of the checkout its own path runs through. Git follows the link, so
-  // ask where the folder really is.
+  const place = (root: string, folder: string) => relative(root, folder).split(sep).join("/");
+  const spelled = gitRootForPath(project, { existsSync });
   try {
     const real = realpathSync.native(project);
-    const inside = root ? relative(realpathSync.native(root), real) : "..";
-    if (isAbsolute(inside) || inside === ".." || inside.startsWith(".." + sep)) {
-      const target = gitRootForPath(real, { existsSync });
-      if (target) return { root: target, prefix: within(target, real) };
-    }
+    const root = gitRootForPath(real, { existsSync });
+    if (!root) return { root: project, prefix: "" };
+    const prefix = place(root, real);
+    const same = spelled && realpathSync.native(spelled) === root && place(spelled, project) === prefix;
+    return { root: same ? spelled : root, prefix };
   } catch { /* unreadable: git reports it */ }
-  return root ? { root, prefix: within(root, project) } : { root: project, prefix: "" };
+  return { root: spelled ?? project, prefix: spelled ? place(spelled, project) : "" };
 }
 
 /** Reads: long enough for a cold disk, short enough not to look wedged. */

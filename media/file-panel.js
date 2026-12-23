@@ -3349,6 +3349,18 @@
       return row;
     }
 
+    /** Polling can show another branch while a question about this one is open.
+     *  An updated host refuses the old branch; an older one would act on the new. */
+    function branchMoved(branch) {
+      const now = currentState.changes.snapshot;
+      if (branch === undefined || !now || now.branch === branch) return false;
+      currentState.changes.notice = { tone: "warn", text: now.branch === null
+        ? l10n("HEAD is now detached. Check out a branch and try again.")
+        : l10n("The checked-out branch is now {0}. Check it and try again.", now.branch), detail: "" };
+      renderChanges();
+      return true;
+    }
+
     /**
      * Pushing the default branch is the one push worth interrupting.
      *
@@ -3364,17 +3376,7 @@
           body: "This is the default branch, so anyone working from it will see these commits.",
           actions: [{ id: "push", label: "Push" }],
         });
-        if (answer !== "push" || currentScope?.id !== scopeId) return;
-        // Polling can replace the snapshot while the question is open. An
-        // updated host refuses the old branch; an older one would push the new.
-        const now = currentState.changes.snapshot;
-        if (now && now.branch !== snapshot.branch) {
-          currentState.changes.notice = { tone: "warn", text: now.branch === null
-            ? l10n("HEAD is now detached. Check out a branch and try again.")
-            : l10n("The checked-out branch is now {0}. Check it and try again.", now.branch), detail: "" };
-          renderChanges();
-          return;
-        }
+        if (answer !== "push" || currentScope?.id !== scopeId || branchMoved(snapshot.branch)) return;
       }
       await runChangesOp({ op: "push", expectedBranch: snapshot.branch });
     }
@@ -3465,6 +3467,7 @@
         discard.disabled = !!state.running;
         discard.addEventListener("click", async () => {
           const scopeId = currentScope?.id;
+          const branch = state.diffBranch;
           const answer = await confirmChoice({
             title: "Discard changes to " + fileName(path) + "?",
             body: "This restores the file to the last commit. It cannot be undone.",
@@ -3472,8 +3475,8 @@
           });
           // The project can change while the question is open, and another project
           // can hold a file with the same path.
-          if (answer !== "discard" || currentScope?.id !== scopeId || currentState?.changes !== state) return;
-          await runChangesOp({ op: "revertFile", path: path, expectedBranch: state.diffBranch });
+          if (answer !== "discard" || currentScope?.id !== scopeId || currentState?.changes !== state || branchMoved(branch)) return;
+          await runChangesOp({ op: "revertFile", path: path, expectedBranch: branch });
         });
         foot.appendChild(discard);
       }

@@ -404,6 +404,18 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
     await git(inner, "commit", "-m", "pkg");
     const alias = path.join(outer, "alias");
     fs.symlinkSync(path.join(inner, "pkg"), alias, "junction");
+    // Out of the checkout into a plain folder: no repository, not the outer one.
+    const plain = path.join(tmpRoot, "link-plain");
+    fs.mkdirSync(plain);
+    const stray = path.join(outer, "stray");
+    fs.symlinkSync(plain, stray, "junction");
+    // Into a checkout nested in the one the path runs through.
+    const nested = path.join(outer, "nested");
+    await makeRepo("link-outer/nested");
+    fs.mkdirSync(path.join(nested, "pkg"));
+    fs.writeFileSync(path.join(nested, "pkg", "b.txt"), "new\n");
+    const deep = path.join(outer, "deep");
+    fs.symlinkSync(path.join(nested, "pkg"), deep, "junction");
     // The same from a folder with no checkout above it.
     const loose = path.join(tmpRoot, "link-loose");
     fs.symlinkSync(path.join(inner, "pkg"), loose, "junction");
@@ -415,14 +427,18 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
       expect(read.snapshot.files.map((file) => file.path)).toEqual(["pkg/a.txt"]);
       expect(read.snapshot.projectPrefix).toBe("pkg");
       expect(await readGitStatus(loose)).toEqual(read);
+      expect((await readGitStatus(stray)).ok).toBe(false);
+      const inNested = await readGitStatus(deep);
+      if (!inNested.ok) throw new Error(inNested.reason);
+      expect(inNested.snapshot.files.map((file) => file.path)).toEqual(["pkg/b.txt"]);
+      expect(inNested.snapshot.projectPrefix).toBe("pkg");
       const plan = planGitOp({ op: "commit", message: "linked" }, read.snapshot);
       if (!plan.ok) throw new Error(plan.reason);
       expect((await runGitPlan(alias, plan)).ok).toBe(true);
       expect(await git(inner, "log", "-1", "--format=%s")).toBe("linked\n");
       expect(await git(outer, "log", "-1", "--format=%s")).toBe("initial\n");
     } finally {
-      fs.unlinkSync(alias);
-      fs.unlinkSync(loose);
+      for (const link of [alias, loose, stray, deep]) fs.unlinkSync(link);
     }
   });
   it("uses repository paths from a project subfolder, including a linked worktree", async () => {
