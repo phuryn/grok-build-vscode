@@ -341,6 +341,14 @@
     const replacement = newRemoteTabToken();
     if (!replacement) return;
     remoteTabToken = replacement;
+    if (remoteDraftStorageKey) {
+      try { sessionStorage.removeItem(remoteDraftStorageKey); } catch (_) {}
+      remoteDraftStorageKey = "grok.remote.composerDrafts:" + replacement + ":" + REMOTE_STORAGE_SUFFIX;
+      composerDrafts.clear();
+      composerNewDraftKey = null;
+      input.value = "";
+      renderInputHighlight();
+    }
     saveRememberedRemoteSession(null);
     // Unsaved file edits go with the identity. They are in memory only now, so a
     // duplicated tab cannot inherit them in the first place — this is here so
@@ -5124,9 +5132,9 @@
       state.deepseekHarnessPending = true;
       // The replacement process still represents this untouched conversation.
       let draftId;
-      if (!editorChat) {
+      if (!editorChat && !composerNewDraftKey) {
         draftId = newRemoteTabToken();
-        pendingComposerDrafts.add(draftId);
+        pendingComposerDrafts.set(draftId, undefined);
         composerSessionId = draftId;
         composerLoadDraft = null;
         composerExpectedSessionId = null;
@@ -6395,7 +6403,7 @@
    *  the host applies the model first. A host too old to read that field
    *  applies the model and ignores the level -- the strip then reconciles to
    *  what the session actually runs at, and changing effort alone still works. */
-  function flushPicker() {
+  function flushPicker(commit = true) {
     const model = modelPending, wasModel = modelBaseline;
     const level = effortPending, wasLevel = effortBaseline;
     effortPending = null; effortBaseline = null;
@@ -6407,11 +6415,12 @@
       // Model rows keep the provider that supplied them. Older hosts without
       // providerState still receive their original model-id-only request.
       if (state.providersKnown && model.declared) message.provider = model.declared;
-      if (effortMoved) message.effort = level;
+      if (level !== null) message.effort = level;
     } else if (effortMoved) {
       message = { type: "setEffort", level };
     }
-    if (!message) return false;
+    if (!message || !commit) return false;
+    if (state.activeSessionId) message.sessionId = state.activeSessionId;
     vscode.postMessage(message);
     return true;
   }
@@ -6617,9 +6626,9 @@
         if (id === "autoReview") {
           if (!state.activeSessionId || state.busy || state.busyLocked || state.startingPhase || visibleUserBubbleCount() > 0) return;
           let draftId;
-          if (!editorChat) {
+          if (!editorChat && !composerNewDraftKey && (!IS_REMOTE || hostWait.available())) {
             draftId = newRemoteTabToken();
-            pendingComposerDrafts.add(draftId);
+            pendingComposerDrafts.set(draftId, undefined);
             composerSessionId = draftId;
             composerLoadDraft = null;
             composerExpectedSessionId = null;
@@ -6627,7 +6636,7 @@
           }
           vscode.postMessage({ type: "setMode", modeId: id, sessionId: state.activeSessionId, ...(draftId ? { draftId } : {}) });
         } else {
-          vscode.postMessage({ type: "setMode", modeId: id });
+          vscode.postMessage({ type: "setMode", modeId: id, ...(state.activeSessionId ? { sessionId: state.activeSessionId } : {}) });
         }
         if (id === "autoReview") closePopovers();
       };
@@ -9120,8 +9129,11 @@
   // Composer text belongs to a conversation, independently of transcript replay.
   const composerDrafts = new Map();
   let composerSessionId = null;
+  // An empty chat can be deleted or replaced by its host. Keep its text in
+  // this view under the actual checkout folder until it has a conversation.
+  let composerNewDraftKey = null;
   let composerExpectedSessionId = null;
-  const pendingComposerDrafts = new Set();
+  const pendingComposerDrafts = new Map();
   let composerRestoredChips = [];
   let composerLoadDraft = null;
   // The conversation the composer showed when the relay page handed a send back
@@ -9134,16 +9146,36 @@
   // and a frozen host cannot be told anything. So each conversation's unsent
   // text is kept in this view's own state, which VS Code's window holds, and the
   // rebuilt panel puts it back when it binds that conversation. Text only: the
-  // host restores attachments. Editor tabs park drafts with the host instead,
-  // and desktop and the phone keep this state in memory, where it lasts as long
-  // as the page.
+  // host restores attachments. Editor tabs park drafts with the host instead.
+  // Linked pages keep text in sessionStorage under their confirmed tab token.
   const SAVED_DRAFTS_KEY = "composerDrafts";
   const SAVED_DRAFTS_MAX = 10;
   let savedDraftsTimer = null;
-  if (!editorChat) {
-    const saved = uiState()[SAVED_DRAFTS_KEY];
+  let remoteDraftStorageKey = null;
+  const desktopDraftStorageKey = "grok.desktop.composerDrafts";
+  function loadSavedComposerDrafts(saved) {
     for (const [id, text] of Object.entries(saved && typeof saved === "object" ? saved : {})) {
       if (id && typeof text === "string" && text) composerDrafts.set(id, { text, chips: [] });
+    }
+  }
+  if (!editorChat) {
+    loadSavedComposerDrafts(uiState()[SAVED_DRAFTS_KEY]);
+    if (IS_DESKTOP_CLIENT) try {
+      loadSavedComposerDrafts(JSON.parse(sessionStorage.getItem(desktopDraftStorageKey) || "null"));
+    } catch (_) { /* storage unavailable */ }
+  }
+
+  function restoreRemoteComposerDrafts(token) {
+    if (!IS_REMOTE || !token) return;
+    remoteDraftStorageKey = "grok.remote.composerDrafts:" + token + ":" + REMOTE_STORAGE_SUFFIX;
+    try { loadSavedComposerDrafts(JSON.parse(sessionStorage.getItem(remoteDraftStorageKey) || "null")); }
+    catch (_) { /* storage unavailable */ }
+    const key = composerNewDraftKey || composerSessionId;
+    const saved = composerDrafts.get(key)?.text;
+    if (composerNewDraftKey) composerDrafts.delete(key);
+    if (saved && !input.value.includes(saved)) {
+      input.value = [saved, input.value].filter(Boolean).join("\n\n");
+      renderInputHighlight();
     }
   }
 
@@ -9163,12 +9195,25 @@
     // A New chat's composer has no conversation yet, and text typed while one
     // opens is bound when it arrives: neither can be matched after a rebuild.
     if (composerSessionId && !composerExpectedSessionId && !pendingComposerDrafts.has(composerSessionId)) {
-      all.delete(composerSessionId);
-      if (input.value) all.set(composerSessionId, input.value);
+      const key = composerNewDraftKey || composerSessionId;
+      all.delete(key);
+      if (input.value) all.set(key, input.value);
     }
     const entries = [...all].slice(-SAVED_DRAFTS_MAX);
     const next = entries.length ? Object.fromEntries(entries) : undefined;
-    if (JSON.stringify(next) !== JSON.stringify(uiState()[SAVED_DRAFTS_KEY])) setUiState({ [SAVED_DRAFTS_KEY]: next });
+    if (IS_REMOTE) {
+      if (!remoteDraftStorageKey) return;
+      try {
+        if (next) sessionStorage.setItem(remoteDraftStorageKey, JSON.stringify(next));
+        else sessionStorage.removeItem(remoteDraftStorageKey);
+      } catch (_) { /* storage unavailable */ }
+    } else {
+      if (JSON.stringify(next) !== JSON.stringify(uiState()[SAVED_DRAFTS_KEY])) setUiState({ [SAVED_DRAFTS_KEY]: next });
+      if (IS_DESKTOP_CLIENT) try {
+        if (next) sessionStorage.setItem(desktopDraftStorageKey, JSON.stringify(next));
+        else sessionStorage.removeItem(desktopDraftStorageKey);
+      } catch (_) { /* storage unavailable */ }
+    }
   }
 
   function beginComposerLoad() {
@@ -9234,7 +9279,7 @@
     // happened, whose draft would never bind.
     const carryHandBack = IS_REMOTE && (completingLoad || returningFromClick)
       && composerSessionId !== null && handedBackFrom === composerSessionId;
-    const carryDraft = carryHandBack || keepOpenDraft;
+    const carryDraft = (carryHandBack && !composerNewDraftKey) || keepOpenDraft;
     handedBackFrom = null;
     recalledPrompt = null;
     if (continuationCarry && sessionId && continuationCarry.from === composerSessionId) {
@@ -9261,8 +9306,12 @@
       && !composerLoadDraft.text && !composerLoadDraft.chips.length;
     if (composerSessionId !== null) {
       const previous = keepTyped ? composerLoadDraft : { text: input.value, chips: composerRestoredChips };
-      if (!carryDraft && (previous.text || previous.chips.length)) composerDrafts.set(composerSessionId, {
-        text: previous.text, chips: previous.chips,
+      if (composerNewDraftKey) {
+        if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [] });
+        else composerDrafts.delete(composerNewDraftKey);
+      }
+      if (!carryDraft && ((!composerNewDraftKey && previous.text) || previous.chips.length)) composerDrafts.set(composerSessionId, {
+        text: composerNewDraftKey ? "" : previous.text, chips: previous.chips,
       });
       else composerDrafts.delete(composerSessionId);
     }
@@ -9282,15 +9331,37 @@
       const saved = composerDrafts.get(sessionId)?.text;
       if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
     }
+    composerNewDraftKey = null;
     composerSessionId = sessionId;
     slashPopover.hidden = true;
     hideMention();
     renderInputHighlight();
   }
 
+  function adoptNewComposerDraft(name) {
+    if (editorChat || !name?.sessionId || composerSessionId !== name.sessionId) return;
+    restoreProjectComposerDraft(name.newChat && name.cwd ? "new:" + cwdKey(name.cwd) : null);
+  }
+
+  function restoreProjectComposerDraft(key) {
+    if (key === composerNewDraftKey) return;
+    if (composerNewDraftKey) composerDrafts.delete(composerNewDraftKey);
+    composerNewDraftKey = key;
+    if (key) {
+      const saved = composerDrafts.get(key)?.text;
+      composerDrafts.delete(key);
+      composerDrafts.delete(composerSessionId);
+      if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
+    }
+    renderInputHighlight();
+  }
+
   function confirmComposerSession(sessionId) {
     if (sessionId !== state.contextSelectionSessionId) dismissQueueUndo();
     if (!sessionId) return; // A loading host can temporarily have no active id.
+    // A project list in a separate webview can move the host before this view
+    // hears about it. A preview from the departed chat must never commit here.
+    if (state.activeSessionId && state.activeSessionId !== sessionId) flushPicker(false);
     const opening = state.railTransition || pendingNewOpen;
     if (sessionId !== state.activeSessionId && !opening?.carryDraft && (opening || !worktreeOptions)) projectWherePick = undefined;
     if (editorChat) {
@@ -9320,6 +9391,7 @@
   }
 
   function bindComposerDraft(draftId, sessionId) {
+    const projectKey = pendingComposerDrafts.get(draftId);
     if (!sessionId || !pendingComposerDrafts.delete(draftId)) return;
     const settlesNew = pendingNewOpen && pendingNewOpen.draftId === draftId;
     if (settlesNew) {
@@ -9330,15 +9402,23 @@
     if (composerSessionId === draftId) {
       composerSessionId = sessionId;
       composerLoadDraft = null;
+      adoptNewComposerDraft(state.sessionName);
     } else if (composerDrafts.has(draftId)) {
       const draft = composerDrafts.get(draftId);
       if (composerSessionId === sessionId) {
         if (!input.value.includes(draft.text)) input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
         setComposerRestoredChips([...draft.chips, ...composerRestoredChips]);
         renderInputHighlight();
+      } else if (projectKey && draft.text) {
+        const current = composerNewDraftKey === projectKey;
+        const text = [current ? input.value : composerDrafts.get(projectKey)?.text, draft.text].filter(Boolean).join("\n\n");
+        if (current) { input.value = text; renderInputHighlight(); }
+        else composerDrafts.set(projectKey, { text, chips: [] });
+        if (draft.chips.length) composerDrafts.set(sessionId, { text: "", chips: draft.chips });
       } else composerDrafts.set(sessionId, draft);
     }
     composerDrafts.delete(draftId);
+    if (projectKey) saveComposerDrafts();
     if (settlesNew) updateSendButton();
     syncFocusedRemoteHandoff();
   }
@@ -9357,6 +9437,7 @@
    */
   function startRailTransition(fields) {
     if (editorChat) return; // The host binding commits editor navigation.
+    flushPicker();
     if (!fields.fromProjectSheet) closeProjectSheet();
     endContinuationCarry(); // Navigating elsewhere: the text stays with the chat it was typed in.
     composerLoadDraft = null;
@@ -9367,7 +9448,8 @@
     const previousRemembered = rememberedRemoteSession ||
       (state.railTransition || pendingNewOpen)?.previousRemembered;
     pendingNewOpen = null;
-    state.railTransition = { token, previousRemembered, ...fields };
+    state.railTransition = { token, previousRemembered, previousComposerId: composerSessionId,
+      previousNewDraftKey: composerNewDraftKey, ...fields };
     if (fields.fromProjectSheet && projectSheet) {
       projectSheetSwitch = {
         transition: state.railTransition,
@@ -9412,9 +9494,16 @@
       // Attachments are held by the chat being left, so they stay parked with
       // it. Another project's chat would refuse them, or send without them.
       const text = fields.carryDraft ? input.value : "";
-      pendingComposerDrafts.add(draftId);
+      const transferredProjectDraft = fields.carryDraft && composerNewDraftKey;
+      // Only a bound New reply proves which chat opened. A worktree created
+      // by the project sheet does not have a known checkout folder yet.
+      pendingComposerDrafts.set(draftId, state.railTransition.expectsDraftReply && fields.repoCwd &&
+        !(fields.fromProjectSheet && projectWherePick === "worktree") ? "new:" + cwdKey(fields.repoCwd) : undefined);
       switchComposerDraft(draftId);
       if (text) {
+        // The composer project picker deliberately moves the in-progress
+        // prompt. Do not leave a second copy in its previous project.
+        if (transferredProjectDraft) composerDrafts.delete(transferredProjectDraft);
         input.value = text;
         renderInputHighlight();
       }
@@ -9525,6 +9614,9 @@
     composerExpectedSessionId = null;
     if (state.activeSessionId || keepOpenDraft) {
       switchComposerDraft(state.activeSessionId, false, true, keepOpenDraft);
+      if (composerSessionId === t.previousComposerId && t.previousNewDraftKey) {
+        restoreProjectComposerDraft(t.previousNewDraftKey);
+      }
       if (keepOpenDraft) saveComposerDrafts();
     }
     if (!rememberedRemoteSession && t.previousRemembered && t.previousRemembered.id === state.activeSessionId) {
@@ -25273,6 +25365,7 @@ ${fullText}`
   }
 
   window.addEventListener("pagehide", teardownBrowserMic);
+  window.addEventListener("pagehide", () => { if (!editorChat) writeSavedComposerDrafts(); });
   window.addEventListener("beforeunload", teardownBrowserMic);
 
   // Append a transcript to whatever's typed (batch mode — one-shot result).
@@ -25550,7 +25643,7 @@ ${fullText}`
       // what was typed during the load is kept under that conversation.
       readDrafts() {
         const all = new Map();
-        for (const [id, draft] of composerDrafts) if (draft?.text) all.set(id, draft.text);
+        for (const [id, draft] of composerDrafts) if (draft?.text && !id.startsWith("new:")) all.set(id, draft.text);
         if (composerSessionId) {
           if (input.value) all.set(composerSessionId, input.value);
           else all.delete(composerSessionId);
@@ -26899,6 +26992,8 @@ ${fullText}`
           // The departing draft is parked by the host. Clear any renderer copy
           // of either draft before the host restores the surviving composer's text.
           composerDrafts.delete(composerSessionId);
+          if (composerNewDraftKey) composerDrafts.delete(composerNewDraftKey);
+          composerNewDraftKey = null;
           composerDrafts.delete(msg.sessionId);
           composerSessionId = msg.sessionId;
           composerLoadDraft = null;
@@ -27096,6 +27191,9 @@ ${fullText}`
         // free to receive, so the strip can say what is happening without a
         // `git status` riding on every flap of a phone's radio.
         if (!msg.link) break;
+        if (IS_REMOTE && msg.link.reachable && msg.link.restored && !remoteDraftStorageKey) {
+          restoreRemoteComposerDrafts(remoteTabToken);
+        }
         if (!msg.link.reachable) {
           receiveBackgroundCommands([...backgroundCommands.values()].map(command => command.status === "running"
             ? { ...command, status: "unavailable", stopToken: undefined } : command));
@@ -28014,6 +28112,7 @@ ${fullText}`
         if (msg.hasHistory || msg.newChat !== true) projectWherePick = undefined;
         next.hasHistory = msg.hasHistory === true;
         next.newChat = msg.newChat === true;
+        adoptNewComposerDraft(next);
         // Same conversation coming back: do not rebuild the header. Different
         // at all: paint immediately. A held resync that turns out to be a
         // swap still lands the caret in the composer and pins like a fresh open.
@@ -31237,6 +31336,14 @@ ${fullText}`
   }, true);
   window.addEventListener("blur", disengageComposerField);
 
+  function composerAttachmentTarget() {
+    if (state.railIdentityUnknown || state.railTransition || pendingNewOpen || composerExpectedSessionId ||
+        pendingComposerDrafts.has(composerSessionId) ||
+        (editorChat && editorChatBinding === undefined)) return false;
+    return composerSessionId;
+  }
+  if (IS_REMOTE) window.grokComposerAttachmentTarget = composerAttachmentTarget;
+
   input.addEventListener("paste", (e) => {
     engageComposerField();
     const clipboard = e.clipboardData;
@@ -31266,6 +31373,17 @@ ${fullText}`
     }
     if (!pasteId && blobs.length === 0) return;
     e.preventDefault();
+    const owner = composerAttachmentTarget();
+    if (owner === false) {
+      // The visible composer is already for the destination, but the host
+      // may still be opening it or be bound to the conversation being left.
+      if (pastedText && !pasteId) {
+        input.setRangeText(pastedText, input.selectionStart, input.selectionEnd, "end");
+        renderInputHighlight();
+      }
+      addError(l10n("Wait for the conversation to finish opening. Try pasting it again."));
+      return;
+    }
     if (pasteId) {
       state.pendingPaste += 1;
       pendingTextPastes.set(pasteId, setTimeout(() => {
@@ -31290,9 +31408,9 @@ ${fullText}`
       addError(imageCompatibilityText());
       return;
     }
-    const owner = composerSessionId;
+    const binding = editorChatBinding;
     const connection = window.afkpilotHostLink?.connection;
-    const current = () => owner === composerSessionId && connection === window.afkpilotHostLink?.connection;
+    const current = () => owner === composerAttachmentTarget() && binding === editorChatBinding && connection === window.afkpilotHostLink?.connection;
     const read = async blob => {
       const name = blob.name || l10n("Clipboard image");
       const finish = beginImageRead();
@@ -31310,7 +31428,7 @@ ${fullText}`
         const previewId = newRemoteTabToken();
         rememberImagePreview(previewId, dataUrl);
         waitForImageChip(previewId, name);
-        vscode.postMessage({ type: "pasteImage", mimeType: m[1], data: m[2], previewId });
+        vscode.postMessage({ type: "pasteImage", mimeType: m[1], data: m[2], previewId, ...(owner ? { sessionId: owner } : {}) });
       } catch {
         if (current()) attachmentWarning(name, l10n("Try pasting it again."));
       } finally { finish(); }
@@ -31600,6 +31718,12 @@ ${fullText}`
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) closePopovers();
   });
+  // Commit before a rail row's own handler changes the host's session. A
+  // separate VS Code Projects webview also takes focus away from this one.
+  document.addEventListener("click", e => {
+    if (!gearPopover.hidden && !gearPopover.contains(e.target)) flushPicker();
+  }, true);
+  window.addEventListener("blur", () => flushPicker());
 
   // Focus the composer when the user reaches the panel. In VS Code, a view
   // built by Reload Window can be visible while the terminal has focus (#245).
@@ -31641,6 +31765,7 @@ ${fullText}`
   initMermaid();
   initMathJax();
   claimRemoteTabIdentity((finalToken) => {
+    if (!window.__grokTabClaimUnproven) restoreRemoteComposerDrafts(finalToken);
     resolveRemoteTabTokenReady(finalToken);
     vscode.postMessage({
       type: "ready",

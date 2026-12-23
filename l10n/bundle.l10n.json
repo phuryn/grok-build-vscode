@@ -1075,6 +1075,7 @@
   "Voice needs {0} connected": "Voice needs {0} connected",
   "Voicemail": "Voicemail",
   "Wait for the conversation to finish opening.": "Wait for the conversation to finish opening.",
+  "Wait for the conversation to finish opening. Try pasting it again.": "Wait for the conversation to finish opening. Try pasting it again.",
   "Wait for the current turn or session setup to finish before switching providers.": "Wait for the current turn or session setup to finish before switching providers.",
   "Wait for the other Git operation to finish.": "Wait for the other Git operation to finish.",
   "Wait for the other conversation in the project folder to finish.": "Wait for the other conversation in the project folder to finish.",

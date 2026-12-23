@@ -1075,6 +1075,7 @@
   "Voice needs {0} connected": "语音功能需要先连接 {0}",
   "Voicemail": "语音留言",
   "Wait for the conversation to finish opening.": "请等待会话打开。",
+  "Wait for the conversation to finish opening. Try pasting it again.": "请等待会话打开，然后重新粘贴。",
   "Wait for the current turn or session setup to finish before switching providers.": "请等当前轮次或会话设置完成后再切换提供方。",
   "Wait for the other Git operation to finish.": "请等待其他 Git 操作完成。",
   "Wait for the other conversation in the project folder to finish.": "请等待项目文件夹中的其他对话完成。",

@@ -4,7 +4,7 @@
 // session-restore rebuild of [Image #N] tags into chips via parseImageTags.
 import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { bootWebview, dispatch, click } from "./webview-harness";
+import { bootWebview, dispatch, click, pickerPage } from "./webview-harness";
 import { MAX_PASTED_TEXT_BYTES } from "../src/chips";
 import { buildPastedTextContext } from "../src/prompt-builder";
 import { parseAttachmentContext } from "../media/webview-helpers.js";
@@ -195,6 +195,32 @@ describe("composer paste handler", () => {
     });
     click(window, sendBtn);
     expect(posted.filter((m) => m.type === "send")).toHaveLength(1);
+  });
+
+  it("does not post an image pasted while the New composer still names no host session", async () => {
+    const { window, doc, posted } = bootWebview({ remote: true });
+    dispatch(window, { type: "initialState", cwd: "/repo", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    dispatch(window, { type: "sessionName", sessionId: "old", cwd: "/repo", name: "Old", hasHistory: true });
+    click(window, doc.getElementById("new-btn")!);
+    doc.getElementById("input")!.dispatchEvent(pasteEvent(window, [{ kind: "file", type: "image/png", file: pngFile(window) }]));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(posted.filter(m => m.type === "pasteImage")).toEqual([]);
+    expect(doc.querySelector(".msg.error")?.textContent).toContain("Try pasting it again");
+  });
+
+  it("refuses paste while an Auto-review replacement has only a pending draft id", async () => {
+    const h = bootWebview({ vscode: true });
+    dispatch(h.window, { type: "session", sessionId: "old", provider: "muse", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "old", cwd: "/repo", name: "Named blank" });
+    dispatch(h.window, { type: "modeChanged", modeId: "agent", modes: ["yolo", "agent", "autoReview"] });
+    dispatch(h.window, { type: "setBusy", value: false });
+    pickerPage(h.window, h.doc, "mode");
+    click(h.window, h.doc.querySelector('[data-mode="autoReview"]')!);
+    expect(h.posted.findLast(m => m.type === "setMode")?.draftId).toBeTruthy();
+    h.doc.getElementById("input")!.dispatchEvent(pasteEvent(h.window, [{ kind: "file", type: "image/png", file: pngFile(h.window) }]));
+    expect(h.doc.querySelector(".msg.error")?.textContent).toContain("Try pasting it again");
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(h.posted.filter(m => m.type === "pasteImage")).toEqual([]);
   });
 
   it("waits for both host receipts and identifies the failed file without dropping the other", async () => {

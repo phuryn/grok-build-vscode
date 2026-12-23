@@ -31,7 +31,7 @@ function bootChat({ capable = true, bound = capable, projectNew = capable, watch
   const repos = (cwd: string) => frame({ type: "repos", entries: [alpha, beta], selectedCwd: cwd, activeCwd: alpha.cwd });
   const list = (activeId: string, entries = [conversation("a", alpha.cwd), conversation("b", alpha.cwd)]) =>
     frame({ type: "sessions", activeId, entries, dots: {}, offset: 0 });
-  const identify = (sessionId: string, cwd: string, provider = "grok", hasHistory = false) => {
+  const identify = (sessionId: string, cwd: string, provider = "grok", hasHistory = sessionId === "a" || sessionId === "b") => {
     frame({ type: "session", sessionId, provider, models: [] });
     // Like the host: a chat with no turns of its own is a new chat.
     frame({ type: "sessionName", sessionId, cwd, name: sessionId.toUpperCase(), ...(hasHistory ? { hasHistory } : { newChat: true }) });

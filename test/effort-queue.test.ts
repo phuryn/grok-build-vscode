@@ -2,6 +2,46 @@ import { expect, it, vi } from "vitest";
 import { MODEL_EFFORT_PREFS_KEY, rememberedModelEffort } from "../src/mode-prefs";
 import { backends, effortHost } from "./effort-harness";
 
+it.each([false, true])("applies a model, effort and mode received during a cold start before the prompt behind them (combined=%s)", async combined => {
+  const h = effortHost(backends.find(b => b.provider === "grok")!, false);
+  const { sidebar, session, client, events } = h;
+  delete sidebar.waitForSessionStart;
+  const nextModel = "new-model";
+  client.availableModels.push({ ...client.availableModels[0], modelId: nextModel });
+  vi.spyOn(client, "setModel").mockImplementation(async modelId => {
+    events.push("model:" + modelId);
+    client.currentModelId = modelId;
+  });
+  vi.spyOn(client, "setReasoningEffort").mockImplementation(async level => {
+    events.push("effort:" + level);
+    client.currentReasoningEffort = level;
+    return true;
+  });
+  vi.spyOn(client, "setMode").mockImplementation(async mode => {
+    events.push("mode:" + mode);
+  });
+  session.priming = true;
+  session.client = undefined;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const start = sidebar.runExclusiveSessionStart(session, async () => {
+    await gate;
+    session.client = client;
+    session.priming = false;
+  });
+  const model = h.receive({ type: "setModel", modelId: nextModel, sessionId: h.sessionId, ...(combined ? { effort: "low" } : {}) });
+  const effort = combined ? Promise.resolve() : h.receive({ type: "setEffort", level: "low", sessionId: h.sessionId });
+  const mode = h.receive({ type: "setMode", modeId: "yolo", sessionId: h.sessionId });
+  const send = h.receive({ type: "send", text: "prompt after waking" });
+  expect(events).toEqual([]);
+  release();
+  await Promise.all([start, model, effort, mode, send]);
+  expect(events).toEqual(["model:new-model", "effort:low", "mode:default", "prompt"]);
+  expect(h.prompts).toEqual(["low"]);
+  expect(client.currentModelId).toBe(nextModel);
+  expect(session.autoApprove).toBe(true);
+});
+
 for (const backend of backends) {
   it.each([false, true])(backend.provider + " saves immediately and applies before the next prompt (busy=%s)", async busy => {
     const h = effortHost(backend, busy);

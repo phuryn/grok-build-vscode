@@ -4,9 +4,10 @@ import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { AsyncSerialQueue } from "../src/async-serial";
 import { normalizeFsPath } from "../src/worktree";
+import { defaultFs } from "../src/sessions";
 
 it("selects the requested project and starts New without opening its newest conversation", async () => {
   const sidebar = Object.create(GrokSidebar.prototype) as any;
@@ -61,6 +62,11 @@ it.each([
   { where: undefined, enabled: true, git: true, expected: "worktree", writes: 0, local: true },
 ])("applies $where before reusing an empty chat ($enabled, $git, local=$local)", async ({ where, enabled, git, expected, writes, local }) => {
   const cwd = mkdtempSync(join(tmpdir(), "project-where-"));
+  // The runner may put its temporary fixtures beneath a checkout. Only the
+  // fixture's own Git marker belongs to this project; ignore ambient ancestors.
+  const exists = defaultFs.existsSync.bind(defaultFs);
+  const isolated = vi.spyOn(defaultFs, "existsSync").mockImplementation(p =>
+    basename(p) === ".git" && normalizeFsPath(p) !== normalizeFsPath(join(cwd, ".git")) ? false : exists(p));
   try {
     if (git) mkdirSync(join(cwd, ".git"));
     const session = new Session();
@@ -110,26 +116,51 @@ it.each([
     expect(bound).toBeGreaterThan(options);
     expect(frames[options]).toMatchObject({ where: expected, canChoose: enabled && git });
   } finally {
+    isolated.mockRestore();
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-it("tells a remote page that a fresh chat holds none of the last one's files before it can send", async () => {
+it.each([false, true])("tells a remote page that New holds none of the last chat's files before it can send (reuse: %s)", async reused => {
   // The page kept showing them, and the first prompt went without them.
   const remoteClients = new RemoteClientState("/beta");
   remoteClients.ready("view");
   const left = new Session();
   left.chips = [{ id: "file", path: "/alpha/notes.txt", relPath: "notes.txt" }] as any;
+  const unused = new Session();
+  unused.activeSessionId = "unused";
   remoteClients.setActive("view", left);
   const frames: any[] = [];
   const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
     focused: new Session(), remoteClients, workspaceRoot: () => "/beta", clearSettledCliUpdates: () => {}, parkRemoteSession: () => {},
-    dropRemoteVoice: () => {}, findUnusedEmptySession: () => undefined, defaultProviderForProject: () => "grok",
+    dropRemoteVoice: () => {}, findUnusedEmptySession: () => reused ? { session: unused, id: "unused", cwd: "/beta" } : undefined,
+    defaultProviderForProject: () => "grok",
     emit: (_session: Session, msg: unknown) => frames.push(msg), sendRemoteClient: (_id: string, msg: unknown) => frames.push(msg),
-    startSession: async (_id: unknown, session: Session) => { session.activeSessionId = "fresh"; }, persistWorktreeBinding: async () => {},
+    startSession: async (_id: unknown, session: Session) => { session.activeSessionId = reused ? "unused" : "fresh"; }, persistWorktreeBinding: async () => {},
     sweepEmptySessions: () => {}, sessionCwd: () => "/beta", postRepoCatalog: () => {}, sendRemoteSessionList: () => {}, setSessionCwd: () => {},
   });
   await sidebar.newRemoteSession("view", true, (id: string) => frames.push({ type: "composerDraftSession", sessionId: id }));
-  expect(frames).toEqual([{ type: "clearMessages" }, { type: "chips", chips: [] }, { type: "composerDraftSession", sessionId: "fresh" }]);
+  expect(frames).toEqual([{ type: "clearMessages" }, { type: "chips", chips: [] }, { type: "composerDraftSession", sessionId: reused ? "unused" : "fresh" }]);
+  expect(left.chips).toHaveLength(1);
+});
+
+it.each([false, true])("clears the local composer's previous image before New binds (reuse: %s)", async reused => {
+  const left = new Session();
+  left.chips = [{ id: "image", path: "/alpha/image.png", relPath: "Image #1", imageIndex: 1 }] as any;
+  const unused = new Session();
+  unused.activeSessionId = "unused";
+  const frames: any[] = [];
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    focused: left, workspaceRoot: () => "/beta", clearSettledCliUpdates: () => {}, parkFocused: () => {},
+    pool: new Set([unused]), findUnusedEmptySession: () => reused ? { session: unused, id: "unused", cwd: "/beta" } : undefined,
+    defaultProviderForProject: () => "grok", historyCwdFor: () => "/beta",
+    newLocalSession: () => new Session(), emit: (_session: Session, msg: unknown) => frames.push(msg),
+    postLocal: (msg: unknown) => frames.push(msg),
+    startSession: async (_id: unknown, session: Session) => { session.activeSessionId = reused ? "unused" : "fresh"; },
+    persistWorktreeBinding: async () => {}, restoreClosedDesktopDraft: () => {},
+    sweepEmptySessions: () => {}, sessionCwd: () => "/beta", postRepoCatalog: () => {}, postSessionsList: () => {}, setSessionCwd: () => {},
+  });
+  await sidebar.newFocusedSession("local", undefined, (id: string) => frames.push({ type: "composerDraftSession", sessionId: id }));
+  expect(frames).toEqual([{ type: "clearMessages" }, { type: "chips", chips: [] }, { type: "composerDraftSession", sessionId: reused ? "unused" : "fresh" }]);
   expect(left.chips).toHaveLength(1);
 });

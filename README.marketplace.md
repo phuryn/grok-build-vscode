@@ -230,6 +230,8 @@ Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code
 
 Send waits while a conversation is reopening and, on supported hosts, until a new chat is ready. On a phone or browser, Queue and Steer wait for any conversation switch to finish. On a phone or browser, **New session** keeps the open conversation under a loading state until the host starts the new one. If the host refuses it or is offline, the conversation and your draft come back.
 
+An unsent first prompt stays with the new chat for its folder, including when you change agent or leave to read a conversation. Each chat pane has its own draft. Existing conversations keep their own unsent text. When the machine is asleep, a linked page holds your model, effort and mode choices and applies them before releasing a waiting message after reconnect. If the conversation changes, the waiting text returns to the composer.
+
 An Antigravity correction is pinned at handoff. Stop before handoff returns it with its attachments. Stop after handoff but before delivery is confirmed keeps the bubble with “Gemini may not have seen this correction.” **Use in composer** adds its text to your draft.
 
 </details>

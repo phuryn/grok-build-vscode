@@ -237,6 +237,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isModeId(raw.modeId)) {
         return null;
       }
+      if (!opt(raw.sessionId, isString)) return null;
       if (raw.modeId === "autoReview" && (!isString(raw.sessionId) || !raw.sessionId || !opt(raw.draftId, isString))) return null;
       break;
     case "setDefaultMuseMode":
@@ -280,6 +281,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "setEffort":
       if (!isString(raw.level)) return null;
+      if (!opt(raw.sessionId, isString)) return null;
       if (raw.nextTurn !== undefined) {
         const target = raw.nextTurn as Record<string, unknown>;
         if (!target || !isString(target.sessionId) || !isString(target.provider) || !isString(target.modelId)) return null;
@@ -409,6 +411,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "setModel":
       if (!isString(raw.modelId)) return null;
       if (!opt(raw.provider, isInternalProvider)) return null;
+      if (!opt(raw.sessionId, isString) || !opt(raw.effort, isString)) return null;
       break;
     case "listSessions":
       if (!opt(raw.offset, isNumber) || !opt(raw.limit, isNumber) || !opt(raw.query, isString)) {
@@ -550,7 +553,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     }
     case "pasteImage":
       if (!isString(raw.mimeType) || !isString(raw.data)) return null;
-      if (!opt(raw.previewId, isString)) return null;
+      if (!opt(raw.previewId, isString) || !opt(raw.sessionId, isString)) return null;
       break;
     case "uploadFile":
       if (!isString(raw.name) || !isString(raw.data)) return null;
