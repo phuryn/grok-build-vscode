@@ -174,6 +174,17 @@ describe("projects rail", () => {
       expect(value("Set color")).toBe("Purple");
       expect(h.api.depth).toBe(1);
       expect(h.posted).toContainEqual({ type: "setRepoColor", cwd: "/work/alpha", color: "purple" });
+      // The same open menu can take the pick back once the host has confirmed it.
+      dispatch(h.window, { type: "repos", entries: h.entries.map(repo => repo.cwd === "/work/alpha" ? { ...repo, color: "purple" } : repo), selectedCwd: repos[0].cwd, activeCwd: repos[0].cwd });
+      h.pick("Set color");
+      click(h.window, h.doc.querySelector('.rail-touch-page [data-repo-color="teal"]')!);
+      expect(value("Set color")).toBe("Teal");
+      expect(h.posted.filter(message => message.type === "setRepoColor").map(message => message.color)).toEqual(["purple", "teal"]);
+      // Tapping the current icon writes nothing and leads back too.
+      h.pick("Set icon");
+      click(h.window, h.doc.querySelector('.rail-touch-page .repo-icon-cell[data-icon="cloud"]')!);
+      expect(value("Set icon")).toBe("Cloud");
+      expect(h.posted.some(message => message.type === "setRepoIcon")).toBe(false);
       h.pick("Set icon");
       click(h.window, h.doc.querySelector(".rail-touch-page .picker-page-back")!);
       expect(value("Set icon")).toBe("Cloud");

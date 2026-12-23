@@ -8034,6 +8034,16 @@
     });
   }
 
+  /** A project's color or icon as the person last chose it. A menu left open keeps
+   *  the row it was built from, so read the live one, or a pick still waiting
+   *  for the host. */
+  function repoLook(repo, field) {
+    const pending = pendingPreferences.get(field + ":" + repo.cwd);
+    if (pending) return pending.message[field];
+    const live = state.repos.find(r => sameCwd(r.cwd, repo.cwd)) || repo;
+    return field === "color" ? repoColorOf(live) : repoIconOf(live);
+  }
+
   /** Small swatch grid for a project's folder colour. Host-persisted via
    *  setRepoColor; capability-gated by railColorSupported. */
   function openRepoColorPicker(anchor, repo) {
@@ -8041,7 +8051,7 @@
     anchor = liveRailAnchor(anchor);
     if (!anchor || !repo) return;
     railColorPickerAnchorEl = anchor;
-    const current = repoColorOf(repo);
+    const current = repoLook(repo, "color");
     const page = touchRailLayout();
     const picker = document.createElement("div");
     picker.className = "rail-color-picker";
@@ -8065,7 +8075,7 @@
         const apply = () => {
           // Skip a no-op write: re-picking the current colour should not churn
           // the catalog (and a remote round-trip for nothing).
-          if (sw.id === current && !pendingPreferences.has("color:" + repo.cwd)) return;
+          if (sw.id === current) return;
           if (postPreference({ type: "setRepoColor", cwd: repo.cwd, color: sw.id })) return;
           vscode.postMessage({ type: "setRepoColor", cwd: repo.cwd, color: sw.id });
           // Paint now. The next `repos` frame that names this cwd is the
@@ -8128,8 +8138,8 @@
     if (!builder) return;
     const page = touchRailLayout();
     const picker = builder.create({
-      currentIcon: repoIconOf(repo),
-      onClose() { if (page) closeTouchPage(); else closeRailIconPicker(); },
+      currentIcon: repoLook(repo, "icon"),
+      onClose() { if (page) returnToRowMenu(anchor); else closeRailIconPicker(); },
       onPick(id) {
         const apply = () => {
           // On a remote postPreference owns the send: it holds the setter through
@@ -11828,11 +11838,6 @@
         }) || vscode.postMessage({ type: "setRepoArchived", cwd: repo.cwd, archived: !inArchive }),
       }] : []),
       ];
-      // A pick the host has not confirmed yet is what the person chose.
-      const chosen = (field, value) => {
-        const pending = pendingPreferences.get(field + ":" + repo.cwd);
-        return pending ? pending.message[field] : value;
-      };
       const appearance = [
       // Folder colour — host-persisted, capability-gated the same way as archive
       // (`color` present on catalog rows). Opens a swatch picker rather than a
@@ -11840,7 +11845,7 @@
       ...(railColorSupported() ? [{
         label: l10n("Set color"),
         icon: ICON.palette,
-        valueHTML: escapeHtml(REPO_COLOR_SWATCHES.find(sw => sw.id === chosen("color", repoColorOf(repo)))?.label || l10n("None")),
+        valueHTML: escapeHtml(REPO_COLOR_SWATCHES.find(sw => sw.id === repoLook(repo, "color"))?.label || l10n("None")),
         navigate: true,
         title: l10n("Tint this project's icon so it is easy to find"),
         onSelect: () => openRepoColorPicker(projectMenuBtn, repo),
@@ -11850,7 +11855,7 @@
       ...(railIconSupported() ? [{
         label: l10n("Set icon"),
         icon: ICON.shapes,
-        valueHTML: escapeHtml(globalThis.GrokWebviewHelpers.projectIconLabel(chosen("icon", repoIconOf(repo)))),
+        valueHTML: escapeHtml(globalThis.GrokWebviewHelpers.projectIconLabel(repoLook(repo, "icon"))),
         navigate: true,
         title: l10n("Give this project its own icon instead of a folder"),
         onSelect: () => openRepoIconPicker(projectMenuBtn, repo),
