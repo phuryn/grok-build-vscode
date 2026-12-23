@@ -85,6 +85,7 @@ Two small files under `~/.grok/client-state/`, machine-wide:
 - `welcome-tips-shown.json` — which tip appeared on which day. Only today is
   kept; yesterday has no reader.
 
-Delete either to start over. Nothing about tips is sent anywhere: the relay
-never sees them, and a linked phone and the desk share one list because they are
-the same person.
+Delete either to start over. AFK Pilot doesn’t report which tips you saw. A linked
+phone and the desk share one list because they are the same person. One link says
+where it came from: **Get it** in the phone app tip opens
+`afkpilot.com/mobile?src=desk_tip`, so the site can count the visits that tip brings.
