@@ -176,7 +176,7 @@ it("only shows Vibe rewind after host advertisement and confirms the preview pat
   const request = h.posted.find(msg => msg.type === "rewindSession");
   expect(request).toMatchObject({ sessionId: "v", userBubbleIndex: 0, totalUserBubbles: 2 });
   post({ ...request, type: "vibeRewindPreview", edit: false, messageId: "user-id", paths: ["note.txt", "data.txt"] });
-  expect(h.doc.querySelector(".confirm-body")?.textContent).toBe("Vibe can undo changes to these files:\nnote.txt\ndata.txt");
+  expect(h.doc.querySelector(".confirm-body")?.textContent).toBe("This also removes one later turn.\nVibe can undo changes to these files:\nnote.txt\ndata.txt");
   click(h.window, [...h.doc.querySelectorAll(".confirm-overlay button")].find(el => el.textContent === "Keep files")!);
   await Promise.resolve();
   expect(h.posted).toContainEqual({ ...request, confirmed: true, vibeMessageId: "user-id", keepFiles: true });

@@ -1272,6 +1272,16 @@ describe("startSession bounded spawn retry", () => {
     expect(session.allowedCommandPrograms.size).toBe(0);
   });
 
+  it("sets the approval mode a replaced chat had before the new one accepts a prompt", async () => {
+    startControl.setModes = [];
+    const sidebar = makeSidebar("/repo");
+    sidebar.focused.provider = "vibe";
+    sidebar.connectedProviders = sidebar.usableProviders = () => ["vibe"];
+    sidebar.providerConnectionState = { vibe: true };
+    expect(await sidebar.startSession(undefined, sidebar.focused, "replace", undefined, { pinProvider: true, approvalMode: "agent" })).toBeDefined();
+    expect(startControl.setModes).toEqual(["vibe:agent"]);
+  });
+
   it("retries two transient spawn failures then comes up with no error", async () => {
     startControl.failuresRemaining = 2;
     const sidebar = makeSidebar("/repo");
