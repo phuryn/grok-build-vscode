@@ -5759,7 +5759,7 @@ export class GrokSidebar {
         if (meta.customName && dir && cwds.some(allowed => pathsEqual(allowed, dir))) names.push(meta.customName.trim());
       }
       const name = continuationName(title, names);
-      let prompt = !session.hasHistory ? unsent?.promptHandoff : undefined;
+      let prompt = !session.hasHistory ? unsent?.promptHandoff ?? this.pendingPromptHandoff(session) : undefined;
       if (!prompt) {
         let buffer = session.buffer;
         if (session.provider === "vibe") {
@@ -14206,6 +14206,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // AWAIT the exit: kill() only *signals*, and on Windows the OS releases the
       // grok.exe lock a beat after the process actually exits.
       await Promise.allSettled(stopped.map((session) => {
+        // The turn or plan a queued message waited for is gone, so the person sends it.
+        this.pauseQueuedSends(session);
         const client = this.detachClient(session);
         this.setStatus(session, "idle");
         this.emit(session, { type: "setBusy", value: true, locked: true });
@@ -14221,10 +14223,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, { type: "setBusy", value: false });
       // Background chats keep their ids and load on their next send or focus.
       if (session !== this.focused && !this.editorChatFor(session) && !this.remoteClients.isActiveValueVisible(session)) continue;
-      const id = session.activeSessionId;
-      const resumeId = this.sessionHasConversation(session) || session.userMessageCount ? id : undefined;
-      await this.startSession(resumeId, session, "ensure");
-      if (!resumeId) this.discardRestartedEmptySession(id, session);
+      // Grok saves a chat when it opens it, so an empty one comes back too, with its name and draft.
+      await this.startSession(session.activeSessionId, session, "ensure");
     }
   }
 
@@ -14521,7 +14521,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             // he watched it happen on an empty "New session"). Start a fresh
             // one instead; there is nothing to lose, and leaving the dead id in
             // place would only move the same failure onto his next message.
-            const resumeId = session.userMessageCount ? session.activeSessionId : undefined;
+            // One continued from another agent carries that conversation before its first message.
+            const resumeId = session.userMessageCount || this.sessionHasConversation(session) ? session.activeSessionId : undefined;
             const resumed = await this.startSession(resumeId, session, "ensure", undefined, { silent: true });
             if (!resumed) {
               status("failed", `${name} updated, but this conversation could not be reopened. Start a new conversation.`);
@@ -29207,7 +29208,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const held = this.editorSessions().find(s => s.activeSessionId === id) ?? this.remoteClients.clients()
       .map((clientId) => this.remoteClients.active(clientId))
       .find((s): s is Session => !!s && s.activeSessionId === id)
-      ?? [...this.pool].find(s => s.activeSessionId === id && s.queuedSends.length > 0);
+      // One whose agent stopped, such as after a CLI update.
+      ?? [...this.pool].find(s => s.activeSessionId === id);
     if (held) {
       // Keep the host-owned cwd on the held object. A forged resumeSession.cwd
       // must not re-home an existing process or widen desktopAuthRoots.

@@ -197,6 +197,14 @@ describe.each(["codex", "claude"] as const)("%s explicit CLI update", (provider)
     expect(host.providerCliUpdates[provider]).toMatchObject({ status: "succeeded" });
   });
 
+  it("reopens a chat continued from another agent before its first message", async () => {
+    const { host, local, store } = harness(provider);
+    local.userMessageCount = 0;
+    store["grok.sessionMeta"] = { "local-thread": { promptHandoff: "The earlier conversation" } };
+    await host.updateProviderCliOnDemand(provider);
+    expect(host.startSession.mock.calls[0]).toEqual(["local-thread", local, "ensure", undefined, { silent: true }]);
+  });
+
   it("forgets a finished update when the person starts a new conversation", async () => {
     // The row had no expiry and providerState carries it everywhere, so
     // "Update completed - Codex CLI v0.153.4" greeted the owner on the empty
@@ -449,7 +457,6 @@ describe("grok explicit CLI update", () => {
       detachClient: vi.fn(() => ({ dispose: host.dispose })),
       setStatus: vi.fn(), emit: vi.fn(), setStartupStage: vi.fn(),
       state: { get: (_key: string, fallback: unknown) => fallback },
-      discardRestartedEmptySession: vi.fn(),
       runGrokUpdate: vi.fn(async () => {}),
       startSession: vi.fn(async () => ({}) as unknown),
     });
@@ -489,8 +496,8 @@ describe("grok explicit CLI update", () => {
   });
 
   it("updates when the check says a newer one exists", async () => {
+    // An empty chat too: a new id would leave its name and draft behind.
     const host = grokHarness(newer);
-    host.focused.hasHistory = true;
     await host.updateGrokCliOnDemand();
     expect(host.runGrokUpdate).toHaveBeenCalledWith("/installed/grok", ["update"]);
     expect(host.startSession).toHaveBeenCalledWith("grok-thread", host.focused, "ensure");
@@ -519,14 +526,9 @@ describe("grok explicit CLI update", () => {
     expect(host.providerCliUpdate).toBeUndefined();
     expect(host.focused).toBe(codex);
     expect(host.startSession.mock.calls).toEqual([["grok-phone", linked, "ensure"]]);
+    // Its turn, or the plan it waited for, is gone: the person sends it.
     expect(grok.queuedSends).toHaveLength(1);
-  });
-
-  it("starts an empty chat again and keeps the name someone gave it", async () => {
-    const host = grokHarness(newer);
-    await host.updateGrokCliOnDemand();
-    expect(host.startSession).toHaveBeenCalledWith(undefined, host.focused, "ensure");
-    expect(host.discardRestartedEmptySession).toHaveBeenCalledWith("grok-thread", host.focused);
+    expect(grok.queuedSendPaused).toBe(true);
   });
 
   it("updates rather than trusting a check that could not answer", async () => {

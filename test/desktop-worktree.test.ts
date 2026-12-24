@@ -939,6 +939,18 @@ describe("VS Code managed worktree routing", () => {
       open)).toBe("started");
   });
 
+  it("reopens the chat it still holds after its agent stopped, never a second one", async () => {
+    const { sidebar, project } = await desktop();
+    const held = Object.assign(new Session(), { provider: "grok", activeSessionId: "history-id", cwd: project });
+    sidebar.pool.add(held);
+    sidebar.remoteClients = { clients: () => [] };
+    sidebar.startSession = vi.fn(async () => ({}));
+    await sidebar.openSessionReserved("history-id", project);
+    expect(sidebar.focused).toBe(held);
+    expect(sidebar.startSession).toHaveBeenCalledWith("history-id", held, "ensure", undefined);
+    expect([...sidebar.pool].filter((session: any) => session.activeSessionId === "history-id")).toEqual([held]);
+  });
+
   it("routes a history click to its checkout window and recovers a missing checkout in place", async () => {
     const { sidebar, source, project, cwd, worktree, messages, data } = await desktop();
     const open = vi.fn(async () => {

@@ -15328,7 +15328,8 @@
   };
   if (IS_REMOTE) {
     window.__grokWaitingSendProvider = () => state.activeProviderNamed ? state.activeProvider : undefined;
-    window.__grokShownMode = () => state.currentModeId;
+    // A pick came back to the agent the computer is on: show the mode held for it, else its real one.
+    window.__grokShowHeldMode = (modeId) => { state.currentModeId = modeId || state.confirmedModeId; updateModeControls(); };
     window.__grokWaitingSendAgentChanged = () => l10n("The agent changed. Your unsent message is back in the input.");
   }
 

@@ -251,6 +251,19 @@ describe("provider picker host continuation", () => {
     await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("moves an unsent Antigravity fork's conversation to the next agent", async () => {
+    source.provider = "agy";
+    source.hasHistory = false;
+    source.buffer = [];
+    meta["source-id"] = { provider: "agy", providerCwd: source.cwd, customName: "(Fork) Fix login", agyForkHandoff: "User: Fix the login" };
+    const start = host.startSession;
+    host.startSession = async (id: unknown, target: Session, ...rest: unknown[]) => { await start(id, target, ...rest); return target.client; };
+    host.focusSession = (target: Session) => { host.focused = target; };
+    await host.switchModel("sonnet", source, undefined, "claude");
+    expect(meta["target-id"].promptHandoff).toBe("User: Fix the login");
+    expect(meta["source-id"].continuedIn?.id).toBe("target-id");
+  });
+
   it("continues from Vibe using its ACP replay even when the displayed buffer is incomplete", async () => {
     source.provider = "vibe";
     const readVibeReplay = vi.fn(async () => [

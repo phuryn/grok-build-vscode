@@ -346,8 +346,8 @@ window may have updated already, and everything past that point stops and
 reopens that provider’s conversations. Otherwise it awaits every
 target-provider process exit, re-probes the CLI version (refreshing its model
 cache on change), and resumes visible local and remote conversations. Grok’s
-update also stops only its own sessions and restarts them in place, so queues,
-drafts and linked pages stay with them. It takes the same
+update also stops only its own sessions and restarts them in place under their
+ids, so drafts and linked pages stay with them and a queue waits, paused. It takes the same
 freshness guard through `grok update --check --json`, skipped only when the
 update policy names a specific target, since “is there a newer one” is a
 different question from “are you on the version we require”.
