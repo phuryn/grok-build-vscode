@@ -16175,10 +16175,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             this.postMode(session);
           }
         }
-        if (opts.approvalMode && opts.approvalMode !== client.currentModeId && gen === session.gen) await client.setMode(opts.approvalMode);
         if (nativeAutoStart && gen === session.gen) await this.startNativeAuto(session, client);
         if (rememberedYolo && session.provider === "codex" && gen === session.gen) await this.startCodexFullAccess(session, client);
         if (session.provider === "codex" && gen === session.gen) await this.restoreCodexApproval(session, client);
+        if (opts.approvalMode && opts.approvalMode !== client.currentModeId && gen === session.gen) await client.setMode(opts.approvalMode);
         clock.record("new", clock.elapsed(newAt));
         clock.record("load", 0);
         clock.record("replay(post)", 0);
