@@ -18152,13 +18152,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "recheckConnection": {
         if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : session.provider;
-        if (provider === "vibe" && this.locateProvider(provider)) {
-          await this.setProviderConnected(provider, true);
-          this.setProviderNeedsLogin(provider, false);
-          if (session.provider === provider && !session.client) await this.startSession(this.sessionHasConversation(session) ? session.activeSessionId : undefined, session, "replace", undefined, { pinProvider: true });
-          else if (await this.warmVibeModels()) await this.adoptSessionsForConnectedProvider(provider, session);
-          break;
-        }
         const cliPath = this.locateProvider(provider);
         if (provider === "muse") this.postMuseVoiceAvailability();
         if (!cliPath) {

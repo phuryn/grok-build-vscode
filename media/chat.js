@@ -15379,6 +15379,12 @@
       + `<button class="onb-action onb-secondary" type="button" data-act="recheckProvider" data-provider="agy">${escapeHtml(l10n("Re-check"))}</button></div>`;
   }
 
+  function paintVibeCard(mode, onb) {
+    if (mode !== "missing-vibe" && mode !== "vibe-login") return false;
+    const missing = mode === "missing-vibe";
+    onb.innerHTML = `<div class="onb"><p class="onb-heading">${escapeHtml(l10n(missing ? "Mistral Vibe not found" : "Sign in to Mistral Vibe"))}</p><p class="onb-desc">${escapeHtml(l10n(missing ? "Install vibe-acp on the computer running this workspace." : "Run vibe-acp --setup in a terminal on the computer running this workspace."))}</p><button class="onb-action onb-secondary" data-act="recheckProvider" data-provider="vibe">${escapeHtml(l10n("Re-check"))}</button></div>`;
+    return true;
+  }
   function paintDeepSeekCard(mode, info, onb) {
     if (mode !== "missing-deepseek" && mode !== "deepseek-login") return false;
     onb.innerHTML = deepseekPanel(mode, info); return true;
@@ -15509,12 +15515,7 @@
     const onb = $("welcome-onboarding");
     const ver = $("welcome-version");
     if (!onb) return;
-    if (mode === "missing-vibe" || mode === "vibe-login") {
-      const missing = mode === "missing-vibe";
-      onb.innerHTML = `<div class="onb"><p class="onb-heading">${escapeHtml(l10n(missing ? "Mistral Vibe not found" : "Sign in to Mistral Vibe"))}</p><p class="onb-desc">${escapeHtml(l10n(missing ? "Install vibe-acp on the computer running this workspace." : "Run vibe-acp --setup in a terminal on the computer running this workspace."))}</p><button class="onb-action onb-secondary" data-act="recheckProvider" data-provider="vibe">${escapeHtml(l10n("Re-check"))}</button></div>`;
-      return;
-    }
-    if (paintDeepSeekCard(mode, info, onb) || paintAgyCard(mode, info, onb, ver)) return;
+    if (paintVibeCard(mode, onb) || paintDeepSeekCard(mode, info, onb) || paintAgyCard(mode, info, onb, ver)) return;
     if ((IS_REMOTE || info.device && (info.provider === "muse" && museAvailable || info.provider === "agy")) && (mode === "connect-agent" || mode === "codex-login" || mode === "claude-login" || mode === "auth-required" || mode === "muse-login" && museAvailable || mode === "agy-login")) {
       // The card is an ENTRY POINT, not a second renderer: a live flow belongs
       // to the wizard, so the card keeps showing the offer underneath it.
@@ -31094,7 +31095,7 @@ ${fullText}`
       else if (act === "runLogin") vscode.postMessage({ type: "runGrokLogin" });
       else if (act === "recheck") vscode.postMessage({ type: "recheckConnection", provider: onbAction.dataset.provider });
       else if (act === "connectProvider") vscode.postMessage({ type: "runGrokLogin", provider: onbAction.dataset.provider });
-      else if (act === "recheckProvider") vscode.postMessage({ type: onbAction.dataset.provider === "vibe" && IS_REMOTE ? "runGrokLogin" : "recheckConnection", provider: onbAction.dataset.provider });
+      else if (act === "recheckProvider") vscode.postMessage({ type: onbAction.dataset.provider === "vibe" ? "runGrokLogin" : "recheckConnection", provider: onbAction.dataset.provider });
       else if (act === "retryProvider") vscode.postMessage({ type: "retryProviderSession", provider: onbAction.dataset.provider });
       // Same message the desk sends. The host, not the client, decides that a
       // remote request means the headless flow — so there is one capability
