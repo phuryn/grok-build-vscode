@@ -7310,7 +7310,9 @@ Only continue if you trust this code.`,
   private postQuestionRequest(session: Session, req: QuestionRequest): void {
     session.pendingQuestions.set(req.id, req.toolCallId);
     this.syncHumanWait(session);
-    this.emit(session, { type: "questionRequest", req });
+    // The adapter can reuse its request id after a restart. This key is minted
+    // once per request and travels with the buffered frame on every replay.
+    this.emit(session, { type: "questionRequest", req, questionKey: randomUUID() });
     this.setStatus(session, "needs-you");
     this.showDeskAlert(session, "question");
   }

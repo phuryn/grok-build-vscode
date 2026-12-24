@@ -1458,6 +1458,10 @@ tab token and `{repoCwd, id, cwd}` in device-scoped `sessionStorage`. Its `ready
 the fresh relay id before re-posting `selectRepo` + `resumeSession`; the host immediately
 replaces the relay's provisional pre-token snapshot with the inherited tab state.
 The browser holds foreign transcript frames and outbound sends until the host confirms the binding. The renderer applies the confirmed snapshot and restores its scroll position together. The snapshot includes the last provider usage reading. The host requests one on connect when supported and no reading is available. Model catalog updates for the same conversation preserve the reading. A failed standalone restore requests the host's current conversation and returns the held text to the composer. A split pane that cannot restore closes and keeps its draft. When another tab took the conversation, the tab or pane shows the moved card instead.
+
+A waiting first message is also tied to the selected agent. A held picker choice can be replayed into its original chat. After a switch to another agent, the linked page waits for the new `session` and the startup unlock, then sends once on the selected agent. A refusal or a different confirmed agent puts the prompt back in the composer. The page uses the existing folder and blank-chat match when the host omits the agent.
+
+Question cards keep unsent picks and Other text in the renderer's memory until the question settles. The host mints an optional `questionKey` for each live request and retains it in the replay buffer. This distinguishes repeated adapter request numbers, even within one conversation. Older hosts use the available turn and tool-call identities.
 Same-token handoff therefore works even when replacement `ready` precedes the old
 `client-left`. An explicit `resumeSession.claim` transfers an existing remote-owned conversation
 and can co-attach to the desk-visible session; a non-claim resume of another tab’s

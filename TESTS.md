@@ -909,7 +909,9 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   Electron window and asserts the app-resource image plus Copy/Show actions.
 - the subagent classifier renders a *Subagent: \<type\>* card when fed a delegation shape
 
-### `test/question-card.dom.test.ts` — `x.ai/ask_user_question` card (12 tests)
+### `test/question-card.dom.test.ts` — `x.ai/ask_user_question` card
+
+- Rebuilds the card after reconnect and checks that picks and Other text follow the same conversation and request. Covers reused request numbers, older hosts with a turn or tool-call identity, Submit and Skip, and questions resolved while the view was away.
 
 - Renders each question's options (single-question single-select resolves on one click; multi → pick-then-Submit; Skip → cancel), replies `{outcome:"accepted", answers, annotations}` (or cancelled), collapses to the question + a green `✓ <choice>`, and rebuilds a read-only "You answered" card from the resume replay
 - A free-text **Other** is added to every question the CLI didn't supply one for, is never duplicated when it did, and the typed text — not the label — is what reaches grok (#85)

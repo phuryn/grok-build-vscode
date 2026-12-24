@@ -69,7 +69,7 @@
   const hostWait = window.GrokHostWait.get();
   const pendingPreferences = new Map();
   let chatSetupOffer = null;
-  let chatSetupSessionId = null;
+  let renderedSessionId = null;
   let chatSetupCard = null;
   let chatSetupFinished = false;
   const chatSetupReported = new Map(); // session id → whether a send was held in this renderer
@@ -13795,8 +13795,8 @@
   function holdComposerForChatSetup() {
     if (chatSetupOffer?.required !== true || !chatSetupCard?.isConnected
       || chatSetupCard.querySelector('input[name="chat-setup-purpose"]:checked')) return false;
-    if (chatSetupOffer.reportActivity === true && !chatSetupReported.get(chatSetupSessionId)) {
-      chatSetupReported.set(chatSetupSessionId, true);
+    if (chatSetupOffer.reportActivity === true && !chatSetupReported.get(renderedSessionId)) {
+      chatSetupReported.set(renderedSessionId, true);
       postUsageSignal({ type: "chatSetupActivity", activity: "send_held" });
     }
     chatSetupCard.querySelector("#chat-setup-required")?.scrollIntoView?.({ block: "nearest" });
@@ -13805,10 +13805,10 @@
 
   function renderChatSetupCard() {
     const welcome = $("welcome");
-    if (chatSetupFinished || !chatSetupOffer || !welcome || welcome.hidden || !chatSetupSessionId
+    if (chatSetupFinished || !chatSetupOffer || !welcome || welcome.hidden || !renderedSessionId
       || state.busy || state.busyLocked || state.startingPhase || state.startupStatus || state.replaying
       || identityRestoring() || hasPendingClearNodes() || firstLiveTranscriptChild()
-      || (state.sessionName?.sessionId === chatSetupSessionId && state.sessionName.hasHistory)
+      || (state.sessionName?.sessionId === renderedSessionId && state.sessionName.hasHistory)
       || (state.onboardingMode && state.onboardingMode !== "provider-connected")
       || (IS_REMOTE && !hostWait.available())) {
       removeChatSetupCard();
@@ -13912,8 +13912,8 @@
     back.onclick = () => showDetailStep(false);
     welcome.insertBefore(card, $("welcome-e2e-notice"));
     chatSetupCard = card;
-    if (chatSetupOffer.reportActivity === true && !chatSetupReported.has(chatSetupSessionId)) {
-      chatSetupReported.set(chatSetupSessionId, false);
+    if (chatSetupOffer.reportActivity === true && !chatSetupReported.has(renderedSessionId)) {
+      chatSetupReported.set(renderedSessionId, false);
       postUsageSignal({ type: "chatSetupActivity", activity: "shown" });
     }
     return true;
@@ -14541,7 +14541,7 @@
   function resetForNewSession() {
     dismissQueueUndo();
     state.nextEffort = null;
-    chatSetupSessionId = null;
+    renderedSessionId = null;
     removeChatSetupCard();
     if (IS_REMOTE) restoreRejectedRemoteText();
     beginComposerLoad();
@@ -15324,6 +15324,10 @@
     if (named.newChat !== undefined) return named.newChat === true;
     return row?.numMessages === undefined ? null : row.numMessages === 0;
   };
+  if (IS_REMOTE) {
+    window.__grokWaitingSendProvider = () => state.activeProviderNamed ? state.activeProvider : undefined;
+    window.__grokWaitingSendAgentChanged = () => l10n("The agent changed. Your unsent message is back in the input.");
+  }
 
   function museOnboardingPanel(mode, info) {
     const provider = (state.providers || []).find(p => p.id === "muse");
@@ -23207,7 +23211,17 @@ ${fullText}`
     messagesEl.appendChild(card);
   }
 
-  function addQuestionCard(req) {
+  const questionDrafts = new Map();
+
+  function pruneReplayedQuestionDrafts() {
+    if (!renderedSessionId || !questionDrafts.size) return;
+    const open = new Set(liveTranscriptQueryAll(".card.question:not(.resolved)").map(card => card._questionDraftKey));
+    for (const [key, draft] of questionDrafts) {
+      if (draft.sessionId === renderedSessionId && !open.has(key)) questionDrafts.delete(key);
+    }
+  }
+
+  function addQuestionCard(req, questionKey) {
     clearWelcome();
     hideGrokking();
     commitAgentTurn();
@@ -23230,11 +23244,22 @@ ${fullText}`
 
     const title = buildQuestionHead(el, l10n("{0} is asking", agentName(true)));
 
-    // selections[i] = array of chosen labels for question i.
-    const selections = questions.map(() => []);
+    // Older hosts already name the turn in turnDiffBaseline. Some requests
+    // also name their tool call. A bare number can be reused after a restart.
+    const turnId = state.turn.baseline?.turnId;
+    const requestIdentity = questionKey ? [questionKey] : [turnId, req.toolCallId];
+    const draftKey = !state.historyHydrating && req.sessionId && requestIdentity.some(Boolean)
+      ? JSON.stringify([req.sessionId, req.id, ...requestIdentity]) : null;
+    const draft = questionDrafts.get(draftKey) ?? {
+      sessionId: req.sessionId,
+      selections: questions.map(() => []),
+      otherSelected: questions.map(() => false),
+      otherText: questions.map(() => ""),
+    };
+    const { selections, otherSelected, otherText } = draft;
+    if (draftKey) el._questionDraftKey = draftKey;
+    const rememberDraft = () => { if (draftKey) questionDrafts.set(draftKey, draft); };
     const oneClick = questions.length === 1 && !questions[0].multiSelect;
-    const otherSelected = questions.map(() => false);
-    const otherText = questions.map(() => "");
     const hasOther = questions.some((q) =>
       (q.options || []).some((opt) => isFreeTextOptionLabel(opt.label)));
     const effectiveSelections = () => selections.map((picked, qi) => {
@@ -23256,12 +23281,13 @@ ${fullText}`
     };
     // Collapse the card to its answered/skipped representation: drop the option
     // buttons + Submit + Skip, retitle, and append the chosen answer per block.
-    const collapse = () => {
+    const collapse = (keepDraft = true) => {
       if (el.classList.contains("resolved")) return;
+      questionDrafts.delete(draftKey);
       // Retain even a half-written or deselected Other draft. The CLI answer
       // map can trim selected text; recovery must keep what the user typed.
-      recoveryAnswers = selections.map((picked, qi) =>
-        [...picked, ...(otherText[qi] ? [otherText[qi]] : [])].join(", "));
+      recoveryAnswers = selections.map((picked, qi) => keepDraft
+        ? [...picked, ...(otherText[qi] ? [otherText[qi]] : [])].join(", ") : "");
       el.classList.add("resolved");
       title.textContent = l10n(skipped ? "Skipped" : "Submitted");
       const actions = el.querySelector(".card-actions");
@@ -23305,7 +23331,7 @@ ${fullText}`
       // Once stale, a duplicate/reordered acknowledgement cannot resurrect it.
       if (resolution === "stale" || resolution === outcome) return;
       resolution = outcome;
-      collapse();
+      collapse(!state.replaying && !state.historyHydrating);
       if (outcome === "stale" || !submitted && !skipped) {
         title.textContent = "Question is no longer open";
         offerRecovery();
@@ -23325,6 +23351,7 @@ ${fullText}`
       vscode.postMessage({ type: "questionAnswer", requestId: req.id, answers, annotations: {}, ...(vibeAnswers ? { vibeAnswers } : {}) });
     };
 
+    const sizeRestoredInputs = [];
     questions.forEach((q, qi) => {
       const block = document.createElement("div");
       block.className = "question-block";
@@ -23346,6 +23373,7 @@ ${fullText}`
         const isOther = isFreeTextOptionLabel(opt.label);
         const btn = document.createElement("button");
         btn.className = "question-option";
+        btn.classList.toggle("selected", isOther ? otherSelected[qi] : selections[qi].includes(opt.label));
         const lbl = document.createElement("span");
         lbl.className = "question-option-label";
         lbl.textContent = opt === addedOther ? l10n("Other") : opt.label || "";
@@ -23372,6 +23400,7 @@ ${fullText}`
               custom.hidden = !otherSelected[qi];
               if (otherSelected[qi]) custom.focus();
             }
+            rememberDraft();
             updateSubmit();
             return;
           }
@@ -23393,6 +23422,7 @@ ${fullText}`
             const custom = opts.querySelector(".question-other-input");
             if (custom) custom.hidden = true;
           }
+          rememberDraft();
           updateSubmit();
         };
         opts.appendChild(btn);
@@ -23407,7 +23437,8 @@ ${fullText}`
           custom.className = "question-other-input";
           custom.placeholder = l10n("Type your answer");
           custom.setAttribute("aria-label", l10n("{0} — Other answer", questionText(q)));
-          custom.hidden = true;
+          custom.hidden = !otherSelected[qi];
+          custom.value = otherText[qi];
           const autosize = () => {
             const cs = window.getComputedStyle(custom);
             const line = parseFloat(cs.lineHeight) || 20;
@@ -23424,6 +23455,7 @@ ${fullText}`
           };
           custom.oninput = () => {
             otherText[qi] = custom.value;
+            rememberDraft();
             autosize();
             updateSubmit();
           };
@@ -23445,6 +23477,7 @@ ${fullText}`
           // wait for it to be revealed — the click handler focuses it, and
           // focus is what this rides on.
           custom.onfocus = autosize;
+          if (!custom.hidden) sizeRestoredInputs.push(autosize);
         }
       }
       block.appendChild(opts);
@@ -23457,10 +23490,10 @@ ${fullText}`
       submitBtn = document.createElement("button");
       submitBtn.className = "primary";
       submitBtn.textContent = l10n("Submit");
-      submitBtn.disabled = true;
       submitBtn.onclick = submit;
       actions.appendChild(submitBtn);
       el.appendChild(actions);
+      updateSubmit();
     }
 
     skip = document.createElement("button");
@@ -23475,6 +23508,7 @@ ${fullText}`
     el.appendChild(skip);
 
     appendTranscriptChild(el);
+    for (const autosize of sizeRestoredInputs) autosize();
     forceScrollToBottom(); // a pending question must be visible (#16)
   }
 
@@ -28270,7 +28304,7 @@ ${fullText}`
         break;
       }
       case "initialized": {
-        chatSetupSessionId = null;
+        renderedSessionId = null;
         removeChatSetupCard();
         state.steeringProvider = msg.info.provider || "grok";
         state.steerSupported = msg.info.steeringSupported === true;
@@ -28310,7 +28344,7 @@ ${fullText}`
       }
       case "session": {
         if (newComposerHold) newComposerHold.candidateId = msg.sessionId;
-        chatSetupSessionId = msg.sessionId;
+        renderedSessionId = msg.sessionId;
         // The question was about the conversation that was on screen.
         if (projectPromptFor && projectPromptFor.sessionId && msg.sessionId !== projectPromptFor.sessionId) removeProjectPrompt();
         projectPromptView = msg.sessionId || "";
@@ -28895,6 +28929,7 @@ ${fullText}`
             const held = state.replayHeld;
             state.replayHeld = [];
             applyHistoryWindow(held);
+            pruneReplayedQuestionDrafts();
           }
           // Startup also sets busy, but only an unlocked turn can still stream.
           const running = state.busy && !state.busyLocked;
@@ -29304,13 +29339,13 @@ ${fullText}`
         const el = (historyPark
           ? [...historyPark.querySelectorAll(".card.question")]
           : liveTranscriptQueryAll(".card.question"))
-          .find((c) => c.dataset.questionReqId === String(msg.requestId));
+          .findLast((c) => c.dataset.questionReqId === String(msg.requestId));
         if (el) el._resolveQuestion(msg.outcome);
         break;
       }
       case "questionRequest":
         cancelPendingStarPrompt();
-        addQuestionCard(msg.req);
+        addQuestionCard(msg.req, msg.questionKey);
         if (!state.replaying) {
           const questions = (msg.req?.questions || [])
             .map((question) => questionText(question))
@@ -29553,7 +29588,7 @@ ${fullText}`
         for (const row of liveTranscriptQueryAll(".run-progress-row")) clearWaitElapsed(row);
         for (const settle of imageWaits.values()) settle(l10n("Check your attachments before sending."));
         document.querySelector(".steer-pending")?.remove();
-        chatSetupSessionId = null;
+        renderedSessionId = null;
         if (chatSetupCard) renderWelcomeTip();
         if (IS_REMOTE && !state.replaying) {
           for (const pending of remoteSendWaits()) recoverRemoteSend(pending, true);

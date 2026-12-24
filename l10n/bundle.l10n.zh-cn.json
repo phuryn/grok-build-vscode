@@ -960,6 +960,7 @@
   "The Antigravity CLI may ask you to sign in once.": "Antigravity CLI 可能会要求你登录一次。",
   "The GitHub CLI (gh) is not installed on this machine.": "本机未安装 GitHub CLI (gh)。",
   "The agent asked to leave plan mode, but did not include the plan text.": "agent 请求退出计划模式，但未附上计划内容。",
+  "The agent changed. Your unsent message is back in the input.": "智能体已更换。未发送的消息已放回输入框。",
   "The agent did not confirm the requested effort for this message.": "智能体未确认本条消息使用请求的推理强度。",
   "The agent edits files and runs commands in this project.": "智能体可在此项目中编辑文件和运行命令。",
   "The branch will be kept. Ignored files in this folder will be deleted. Git will refuse removal if there are uncommitted changes.": "分支会保留。此文件夹中被 Git 忽略的文件将被删除。如果有未提交的更改，Git 会拒绝删除工作树。",

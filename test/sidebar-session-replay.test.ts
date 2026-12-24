@@ -91,6 +91,48 @@ function checkReplay(frames: HostMsg[], beforeBusy: HostMsg["type"][], expectedB
 }
 
 describe("remote opening snapshot", () => {
+  it("can bind a returning blank tab to a different blank agent after client-left", () => {
+    const desk = new Session();
+    desk.activeSessionId = "desk-grok";
+    const { sidebar, clients } = replayHost(desk);
+    const phone = new Session();
+    phone.activeSessionId = "phone-codex";
+    phone.provider = "codex";
+    clients.identify("viewer", "phone-tab");
+    clients.setActive("viewer", phone);
+    sidebar.discardEmptySession = vi.fn();
+    sidebar.forgetPostedVoiceConfigured = vi.fn();
+    sidebar.remoteSessionFor = (GrokSidebar.prototype as any).remoteSessionFor;
+    sidebar.sessionCwdsForRepo = () => [process.cwd()];
+
+    // When the new socket wins the race, it takes over the same tab's binding.
+    clients.ready("replacement");
+    clients.identify("replacement", "phone-tab");
+    expect(sidebar.remoteSessionFor("replacement")).toBe(phone);
+
+    // When client-left wins, the untouched session is discarded and the same
+    // logical tab can continue the blank session already open on the desk.
+    sidebar.releaseRemoteClient("replacement");
+    expect(sidebar.discardEmptySession).toHaveBeenCalledWith(phone);
+    clients.ready("returning");
+    clients.identify("returning", "phone-tab");
+    expect(sidebar.remoteSessionFor("returning")).toBe(desk);
+  });
+
+  it("leaves a blank chat on Grok when the requested provider disconnected", async () => {
+    const session = new Session();
+    session.activeSessionId = "blank-grok";
+    session.client = { sessionId: "blank-grok" } as any;
+    const { sidebar } = replayHost(session);
+    sidebar.connectedProviders = () => ["grok"];
+    sidebar.pendingPromptHandoff = () => undefined;
+    sidebar.reportRequester = vi.fn();
+    await sidebar.switchModel("codex-model", session, undefined, "codex");
+    expect(sidebar.reportRequester).toHaveBeenCalledWith(undefined, "warning", "Codex is not connected.");
+    expect(session.provider).toBe("grok");
+    expect(session.activeSessionId).toBe("blank-grok");
+  });
+
   it("suggests the latest free chat or binds a fresh tab to its own chat", () => {
     const { sidebar, clients, session } = setup();
     const cwd = process.cwd();

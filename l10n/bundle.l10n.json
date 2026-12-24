@@ -960,6 +960,7 @@
   "The Antigravity CLI may ask you to sign in once.": "The Antigravity CLI may ask you to sign in once.",
   "The GitHub CLI (gh) is not installed on this machine.": "The GitHub CLI (gh) is not installed on this machine.",
   "The agent asked to leave plan mode, but did not include the plan text.": "The agent asked to leave plan mode, but did not include the plan text.",
+  "The agent changed. Your unsent message is back in the input.": "The agent changed. Your unsent message is back in the input.",
   "The agent did not confirm the requested effort for this message.": "The agent did not confirm the requested effort for this message.",
   "The agent edits files and runs commands in this project.": "The agent edits files and runs commands in this project.",
   "The branch will be kept. Ignored files in this folder will be deleted. Git will refuse removal if there are uncommitted changes.": "The branch will be kept. Ignored files in this folder will be deleted. Git will refuse removal if there are uncommitted changes.",

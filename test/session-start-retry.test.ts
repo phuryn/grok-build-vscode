@@ -1168,8 +1168,13 @@ describe("startSession bounded spawn retry", () => {
     const session = sidebar.focused;
     const first = await sidebar.startSession(undefined, session);
     first.emit("questionRequest", { id: 0, toolCallId: "reused", questions: [] });
+    const firstQuestion = sidebar.posted.findLast((m: HostMsg) => m.type === "questionRequest");
     const replacement = await sidebar.startSession(undefined, session);
     replacement.emit("questionRequest", { id: 0, toolCallId: "reused", questions: [] });
+    const replacementQuestion = sidebar.posted.findLast((m: HostMsg) => m.type === "questionRequest");
+    expect(firstQuestion?.questionKey).toEqual(expect.any(String));
+    expect(replacementQuestion?.questionKey).toEqual(expect.any(String));
+    expect(replacementQuestion?.questionKey).not.toBe(firstQuestion?.questionKey);
     sidebar.posted.length = 0;
     first.emit("toolCallUpdate", { toolCallId: "reused", status: "completed" });
     expect(session.pendingQuestions.get(0)).toBe("reused");

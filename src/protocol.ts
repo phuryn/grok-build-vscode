@@ -1002,7 +1002,7 @@ export type HostMsg =
   // ExitPlanRequest before posting, so the wire shape is wider than acp's type.
   | { type: "exitPlanRequest"; req: ExitPlanRequest & { planPath?: string; planName?: string } }
   | { type: "planResolved"; requestId: number | string; verdict: "approved" | "abandoned" | "rejected" }
-  | { type: "questionRequest"; req: QuestionRequest }
+  | { type: "questionRequest"; req: QuestionRequest; questionKey?: string }
   | { type: "planNotice"; text: string }
   | { type: "autoCompactNotice"; text: string }
   | { type: "planBlocked"; kind: string; target: string }

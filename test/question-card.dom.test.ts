@@ -10,7 +10,7 @@
 //   - multiple questions keep Submit disabled until every one is answered
 //   - "Skip" posts questionCancel
 import { describe, it, expect } from "vitest";
-import { bootWebview, dispatch, click } from "./webview-harness";
+import { bootWebview, dispatch, click, type Posted } from "./webview-harness";
 
 const SINGLE = {
   id: 3,
@@ -326,6 +326,89 @@ describe("question resolution and answer recovery on every chat surface", () => 
     expect(doc.querySelector(".card.question .card-title")!.textContent).toBe("Question is no longer open");
     expect(doc.querySelector(".card.question .question-option")).toBeNull();
   });
+});
+
+describe("question drafts across transcript replay", () => {
+  const text = "  My unfinished answer\nnext line";
+  const request = {
+    type: "questionRequest", questionKey: "request-one",
+    req: { ...SINGLE, sessionId: "chat", toolCallId: "call", questions: [{ ...SINGLE.questions[0], multiSelect: true }] },
+  };
+
+  function prepare(frame = request, ...beforeQuestion: Posted[]) {
+    const h = bootWebview({ remote: true });
+    const card = () => [...h.doc.querySelectorAll(".card.question")].at(-1)!;
+    const field = () => card().querySelector("textarea") as HTMLTextAreaElement;
+    const replay = (sessionId: string, ...frames: Posted[]) => {
+      dispatch(h.window, { type: "clearMessages" });
+      dispatch(h.window, { type: "session", sessionId, provider: "grok", models: [] });
+      dispatch(h.window, { type: "historyReplay", active: true });
+      for (const msg of frames) dispatch(h.window, msg);
+      dispatch(h.window, { type: "historyReplay", active: false });
+    };
+    replay(frame.req.sessionId, ...beforeQuestion, frame);
+    const options = card().querySelectorAll(".question-option");
+    click(h.window, options[0]);
+    click(h.window, options[2]);
+    field().value = text;
+    field().dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    const picks = () => [...card().querySelectorAll(".question-option.selected .question-option-label")].map(el => el.textContent);
+    return { ...h, card, field, replay, picks };
+  }
+
+  it("replays picks and exact text only for the same conversation and request", () => {
+    const h = prepare();
+    h.replay("another", { ...request, req: { ...request.req, sessionId: "another" } });
+    expect(h.picks()).toEqual([]);
+    expect(h.field().value).toBe("");
+    h.replay("chat", request);
+    expect(h.picks()).toEqual(["Option A", "Other"]);
+    expect(h.field().value).toBe(text);
+    expect(h.field().hidden).toBe(false);
+    expect((h.card().querySelector(".primary") as HTMLButtonElement).disabled).toBe(false);
+    h.replay("chat", { ...request, questionKey: "replacement-request" });
+    expect(h.picks()).toEqual([]);
+    expect(h.field().value).toBe("");
+  });
+
+  it("uses the previous host's tool-call identity when it is available", () => {
+    const legacy = { ...request, questionKey: "" };
+    const h = prepare(legacy);
+    h.replay("chat", legacy);
+    expect(h.field().value).toBe(text);
+    h.replay("chat", { ...legacy, req: { ...legacy.req, toolCallId: "different-call" } });
+    expect(h.field().value).toBe("");
+  });
+
+  it("uses the previous host's turn identity when a question has only a request number", () => {
+    const legacy = { ...request, questionKey: "", req: { ...request.req, toolCallId: "" } };
+    const turn = { type: "turnDiffBaseline", turnId: "first-turn", cwd: "/work" };
+    const h = prepare(legacy, turn);
+    h.replay("chat", turn, legacy);
+    expect(h.field().value).toBe(text);
+    h.replay("chat", { ...turn, turnId: "after-restart" }, legacy);
+    expect(h.field().value).toBe("");
+  });
+
+  it.each(["submit", "skip", "live resolution", "replayed resolution", "omitted from replay"])(
+    "clears the draft after %s", (action) => {
+      const h = prepare();
+      const resolved = { type: "questionResolved", requestId: request.req.id, outcome: "closed" };
+      if (action === "submit" || action === "skip") {
+        click(h.window, h.card().querySelector(action === "submit" ? ".primary" : ".question-skip")!);
+      } else if (action === "live resolution") {
+        dispatch(h.window, resolved);
+      } else if (action === "replayed resolution") {
+        h.replay("chat", request, resolved);
+        expect(h.card().textContent).not.toContain("unfinished answer");
+      } else {
+        h.replay("chat");
+      }
+      h.replay("chat", request);
+      expect(h.picks()).toEqual([]);
+      expect(h.field().value).toBe("");
+    },
+  );
 });
 
 describe("question card — resume restore (replayed tool_call)", () => {
