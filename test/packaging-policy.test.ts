@@ -68,8 +68,9 @@ describe("marketplace vs GitHub README", () => {
     // it names the two agents with no GUI of their own, and it is not VS Code only.
     // Renamed again 2026-10-15: the product is AFK Pilot, the GUI it was.
     // And 2026-10-16: more than a GUI, and the agents people search for by name.
-    // And 2026-11-22: all six agents by name, in the owner's order.
-    expect(marketplace).toMatch(/^# AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Codex, DeepSeek & more$/m);
+    // Keep every supported agent in the owner's order.
+    const extensionHeading = /^# AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Codex, DeepSeek, Mistral Vibe & more$/m;
+    expect(marketplace).toMatch(extensionHeading);
     // The non-affiliation line must be there; WHO it names moved when xAI
     // rebranded to SpaceXAI, so match the shape rather than the company. The
     // trademark attribution is asserted separately and deliberately still says
@@ -86,7 +87,7 @@ describe("marketplace vs GitHub README", () => {
     // Primacy, enforced mechanically: the extension must be established before
     // another product is named. "Later in the document" is the only
     // machine-checkable form of "not the headline".
-    const firstExtension = marketplace.search(/AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Codex, DeepSeek & more/);
+    const firstExtension = marketplace.search(extensionHeading);
     // The desktop app is named by its download link: since 2026-11-28 it shares
     // the AFK Pilot name with the extension.
     const firstDesktop = marketplace.search(/afkpilot\.com\/desktop/i);
