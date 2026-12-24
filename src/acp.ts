@@ -152,8 +152,8 @@ export interface AcpClientOptions {
    */
   mcpServers?: AcpMcpServer[] | ((onDispose: (dispose: () => void) => void) => AcpMcpServer[] | Promise<AcpMcpServer[]>);
   clientMcpServers?: AcpClientOptions["mcpServers"];
-  /** The person already trusted this project, and this folder is a worktree of it (Mistral Vibe). */
-  trustWorkspace?: boolean;
+  /** The same folder, and the repository, that this worktree was made from (Mistral Vibe's folder trust). */
+  worktreeOf?: { folder: string; repository: string };
 }
 
 export interface ModelInfo {
@@ -807,17 +807,13 @@ export class AcpClient extends EventEmitter {
     });
     try {
       raw = await open();
-      const offer = this.opts.trustWorkspace && this.provider === "vibe" ? vibeWorkspaceTrustOffer(raw) : undefined;
-      if (offer) {
+      const source = this.provider === "vibe" ? this.opts.worktreeOf : undefined;
+      const offer = source && vibeWorkspaceTrustOffer(raw);
+      if (offer && await this.copyVibeTrust(offer.trust === "trust_repo" ? source.repository : source.folder, raw.sessionId, offer.trust)) {
         // Vibe reads a project's files only in a chat opened after the decision.
         const untrusted = raw.sessionId;
-        try {
-          const reply = await this.request("_trust/decision", { sessionId: untrusted, cwd: this.opts.cwd, decision: offer.trust });
-          if (reply?.trust_status === "trusted") {
-            raw = await open();
-            void this.request("session/delete", { sessionId: untrusted }).catch(() => {});
-          }
-        } catch { /* The chat is open and asks in its card. */ }
+        raw = await open();
+        void this.request("session/delete", { sessionId: untrusted }).catch(() => {});
       }
     } finally {
       this.openingSession = false;
@@ -1030,6 +1026,14 @@ export class AcpClient extends EventEmitter {
     if (typeof result?.messageContent !== "string" || !Array.isArray(result?.restoredPaths) || !Array.isArray(result?.restoreErrors))
       throw new Error("Vibe did not return a restore result.");
     return result;
+  }
+
+  /** A worktree gets the trust its original folder has in Vibe, never more. On any doubt the chat asks. */
+  private async copyVibeTrust(original: string, sessionId: string, decision: VibeTrustDecision): Promise<boolean> {
+    try {
+      if ((await this.request("_trust/status", { sessionId, cwd: original }))?.trust_status !== "trusted") return false;
+      return (await this.request("_trust/decision", { sessionId, cwd: this.opts.cwd, decision }))?.trust_status === "trusted";
+    } catch { return false; }
   }
 
   async decideVibeTrust(decision: VibeTrustDecision): Promise<boolean> {

@@ -296,41 +296,56 @@ it.each(["trust_cwd", "decline"] as const)("sends the offered folder trust decis
   expect(client.vibeTrust).toBeUndefined();
 });
 
-it("opens a trusted project's worktree already trusted, and still asks when that can't be saved", async () => {
-  const client = open({ trustWorkspace: true, env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
-  const sessions = vi.fn(); client.on("session", sessions);
-  await client.start(); const { sessionId } = await client.newSession();
-  expect(client.vibeTrust).toBeUndefined();
-  expect(sessions).toHaveBeenCalledTimes(1);
-  const calls = received().filter(m => ["session/new", "_trust/decision", "session/delete"].includes(m.method));
-  await vi.waitFor(() => expect(received().some(m => m.method === "session/delete")).toBe(true));
-  const untrusted = received().find(m => m.method === "session/delete").params.sessionId;
-  expect(calls.map(m => m.method).slice(0, 3)).toEqual(["session/new", "_trust/decision", "session/new"]);
-  expect(untrusted).not.toBe(sessionId);
+it("gives a worktree the trust its original folder has, and asks for anything more", async () => {
+  const env = { ...process.env, FAKE_VIBE_TRUST: "1" };
+  const project = path.join(root, "project"), copy = path.join(root, "copy");
+  fs.mkdirSync(project); fs.mkdirSync(copy);
+  const worktree = (folder = project) => open({ cwd: copy, worktreeOf: { folder, repository: project }, env });
+  const calls = () => received().map(m => m.method).filter(m => ["session/new", "_trust/status", "_trust/decision", "session/delete"].includes(m));
 
-  const refused = open({ trustWorkspace: true, cwd: fs.mkdtempSync(path.join(root, "refused-")), env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
-  await refused.start();
-  const request = (refused as any).request.bind(refused);
-  (refused as any).request = (method: string, ...rest: any[]) => method === "_trust/decision" ? Promise.reject(new Error("no")) : request(method, ...rest);
-  await refused.newSession();
-  expect(refused.vibeTrust).toMatchObject({ files: ["AGENTS.md", ".vibe/config.toml"] });
+  const before = worktree(); await before.start(); await before.newSession();
+  expect(before.vibeTrust).toMatchObject({ trust: "trust_cwd" });
+  expect(calls()).toEqual(["session/new", "_trust/status"]);
+
+  const original = open({ cwd: project, env }); await original.start(); await original.newSession();
+  expect(await original.decideVibeTrust("trust_cwd")).toBe(true);
+  // Only the project folder is trusted, so a chat in another folder of the copy asks.
+  const elsewhere = worktree(path.join(project, "other")); await elsewhere.start(); await elsewhere.newSession();
+  expect(elsewhere.vibeTrust).toBeDefined();
+
+  const after = worktree(); const sessions = vi.fn(); after.on("session", sessions);
+  await after.start(); const { sessionId } = await after.newSession();
+  expect(after.vibeTrust).toBeUndefined();
+  expect(sessions).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(received().some(m => m.method === "session/delete")).toBe(true));
+  expect(received().find(m => m.method === "session/delete").params.sessionId).not.toBe(sessionId);
 });
 
-it("counts the project's trust answer in its worktrees, whichever was asked", async () => {
+it("fails the start when a trusted worktree can't be reopened, instead of running without its instructions", async () => {
+  const client = open({ worktreeOf: { folder: root, repository: root } });
+  await client.start();
+  let opened = 0;
+  (client as any).request = async (method: string) => {
+    if (method === "session/new" && ++opened === 2) throw new Error("no second chat");
+    return method.startsWith("_trust/") ? { trust_status: "trusted" }
+      : { sessionId: "first", _meta: { workspace_trust: { status: "untrusted", details: { detectedFiles: ["AGENTS.md"], availableDecisions: ["trust_cwd", "decline"] } } } };
+  };
+  await expect(client.newSession()).rejects.toThrow("no second chat");
+});
+
+it("keeps a declined folder declined in its worktrees", async () => {
   const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
   await client.start(); const { sessionId } = await client.newSession();
   const h = queueDeliveryHost(new VibeBackend(), false);
-  Object.assign(h.session, { client, activeSessionId: sessionId, hasHistory: true });
+  Object.assign(h.session, { client, activeSessionId: sessionId, hasHistory: true, cwd: root });
   h.session.worktree = { path: root, label: "copy", sourceGitRoot: "/work/app" };
-  h.sidebar.modelsForSession = () => [];
-  await h.sidebar.onMessage({ type: "vibeTrustDecision", sessionId, decision: "trust_cwd" }, "local");
-  const other = new Session(); other.provider = "vibe"; other.worktree = { path: "/elsewhere", label: "two", sourceGitRoot: "/work/app" };
-  expect(h.sidebar.vibeTrustAnswer(other)).toBe("trusted");
-  h.sidebar.sessionCwd = (session: Session) => session.cwd;
-  const project = new Session(); project.provider = "vibe"; project.cwd = "/work/app";
-  expect(h.sidebar.vibeTrustAnswer(project)).toBe("trusted");
-  const unrelated = new Session(); unrelated.provider = "vibe"; unrelated.cwd = "/work/other";
-  expect(h.sidebar.vibeTrustAnswer(unrelated)).toBeUndefined();
+  h.sidebar.modelsForSession = () => []; h.sidebar.sessionCwd = (session: Session) => session.cwd;
+  await h.sidebar.onMessage({ type: "vibeTrustDecision", sessionId, decision: "decline" }, "local");
+  const offered = { vibeTrust: { files: ["AGENTS.md"], trust: "trust_cwd" } };
+  const session = (cwd: string, worktree?: Session["worktree"]) => Object.assign(new Session(), { provider: "vibe", cwd, worktree });
+  expect(h.sidebar.vibeSessionFields(session("/two", { path: "/two", label: "two", sourceGitRoot: "/work/app" }), offered)).toEqual({ vibeRewind: true });
+  expect(h.sidebar.vibeSessionFields(session("/work/app"), offered)).toEqual({ vibeRewind: true });
+  expect(h.sidebar.vibeSessionFields(session("/work/other"), offered)).toMatchObject(offered);
 });
 
 it("lists Mistral 5 Flash first, which is the model the picker offers before any pin", async () => {

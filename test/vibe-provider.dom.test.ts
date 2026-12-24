@@ -8,8 +8,8 @@ import frames from "./fixtures/vibe-acp-3.2.9.json";
 const views: Harness[] = [];
 afterEach(() => views.splice(0).forEach(h => h.window.close()));
 const catalog = advertisedModels(new VibeBackend().normalizeSessionResponse({ configOptions: frames.configOptions }).models.availableModels, "vibe").map(m => ({ ...m, provider: "vibe" }));
-function open(remote = false, advertise = true) {
-  const h = bootWebview({ remote }); views.push(h);
+function open(remote = false, advertise = true, postMessage?: (message: any) => unknown) {
+  const h = bootWebview({ remote, postMessage }); views.push(h);
   dispatch(h.window, { type: "initialState", readRepliesAloud: false, capabilities: { queueSubmit: true, remoteSteering: true, remoteAgentSignIn: true, rewindKeepFiles: true } });
   dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }, ...(advertise ? [{ id: "vibe", connected: true, clientMcp: true, remoteSetup: true, vibeCli: { installed: true } }] : [])] });
   dispatch(h.window, { type: "session", sessionId: "v", provider: advertise ? "vibe" : "grok", currentModelId: advertise ? "mistral-large-4-0" : "grok", models: [{ provider: "grok", modelId: "grok", name: "Grok" }, ...catalog] });
@@ -103,6 +103,17 @@ it.each([false, true])("Clear history names Vibe and says so only when the host 
   click(h.window, h.doc.querySelector(".confirm-overlay .confirm-danger") as HTMLElement);
   await Promise.resolve();
   expect(h.posted.filter(m => m.type === "clearAllSessions")).toEqual([{ type: "clearAllSessions", cwd: "/work", ...(advertised ? { vibe: true } : {}) }]);
+});
+
+it("leaves the trust question open when the page can't reach the computer", () => {
+  const h = open(true, true, message => message.type === "vibeTrustDecision" ? false : undefined);
+  dispatch(h.window, { type: "session", sessionId: "v", provider: "vibe", models: catalog, currentModelId: catalog[0].modelId,
+    vibeTrust: { files: ["AGENTS.md"], trust: "trust_cwd" } });
+  for (const index of [0, 1]) {
+    click(h.window, h.doc.querySelectorAll(".vibe-trust-card button")[index]);
+    expect(h.doc.querySelector(".vibe-trust-card .card-title")?.textContent).toBe("Trust this folder?");
+    expect(h.doc.querySelectorAll(".vibe-trust-card button")).toHaveLength(2);
+  }
 });
 
 it.each([false, true])("shows the advertised trust files and keeps an empty-chat draft on replacement (remote=%s)", remote => {

@@ -40,7 +40,7 @@ const startControl = {
   explicitAuth: [] as string[],
   startEnvs: [] as Array<NodeJS.ProcessEnv | undefined>,
   setModes: [] as string[],
-  trustWorkspace: [] as unknown[],
+  worktreeOf: [] as unknown[],
   claudeAutoUnsupported: false,
   agyPrograms: [] as string[],
   agyCliNeedsLogin: false,
@@ -69,7 +69,7 @@ vi.mock("../src/acp", async (importOriginal) => {
     constructor(private opts: { log: (msg: string) => void; effort?: string; backend?: any; startupAuth?: unknown; env?: NodeJS.ProcessEnv; cliPath: string; cwd: string }) {
       super();
       startControl.startupAuths.push(opts.startupAuth);
-      startControl.trustWorkspace.push((opts as any).trustWorkspace);
+      startControl.worktreeOf.push((opts as any).worktreeOf);
       startControl.startEnvs.push(opts.env);
       this.provider = opts.backend?.provider ?? "grok";
       this.availableModels = startControl.catalogs[this.provider] ?? [];
@@ -1283,13 +1283,14 @@ describe("startSession bounded spawn retry", () => {
     expect(await sidebar.startSession(undefined, sidebar.focused, "replace", undefined, { pinProvider: true, approvalMode: "agent" })).toBeDefined();
     expect(startControl.setModes).toEqual(["vibe:agent"]);
 
-    // A worktree of a trusted project starts trusted. The project folder itself keeps Vibe's own answer.
-    startControl.trustWorkspace = [];
-    sidebar.vibeTrustAnswer = () => "trusted";
+    // A worktree chat names the folder it was made from, never a wider one.
+    startControl.worktreeOf = [];
     await sidebar.startSession(undefined, sidebar.focused, "replace", undefined, { pinProvider: true });
-    sidebar.focused.worktree = { path: "/repo-copy", label: "copy", sourceGitRoot: "/repo" };
+    sidebar.focused.worktree = { path: "/repo", label: "copy", sourceGitRoot: "/original" };
     await sidebar.startSession(undefined, sidebar.focused, "replace", undefined, { pinProvider: true });
-    expect(startControl.trustWorkspace).toEqual([false, true]);
+    expect(startControl.worktreeOf).toEqual([undefined, { repository: "/original", folder: path.join("/original") }]);
+    sidebar.focused.worktree = { path: "/elsewhere", label: "copy", sourceGitRoot: "/original" };
+    expect(sidebar.worktreeOf(sidebar.focused)).toBeUndefined();
   });
 
   it("retries two transient spawn failures then comes up with no error", async () => {

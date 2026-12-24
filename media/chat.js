@@ -23191,7 +23191,8 @@ ${fullText}`
       button.textContent = label;
       if (decision !== "decline") button.className = "primary";
       button.onclick = () => {
-        vscode.postMessage({ type: "vibeTrustDecision", sessionId, decision });
+        // A linked page refuses it while the computer is away: then the question stays open.
+        if (vscode.postMessage({ type: "vibeTrustDecision", sessionId, decision }) === false) return;
         // Answered on the tap: a cloud machine takes seconds to open the chat that
         // reads the files. The host's next session frame has the last word.
         if (decision === "decline") { card.remove(); return; }

@@ -4121,15 +4121,20 @@ export class GrokSidebar {
     if (session.provider !== "vibe") return {};
     const capabilities = { vibeRewind: true as const };
     if (!client.vibeTrust || this.host.workspaceIsTrusted?.() === false || session.fromRoutine) return capabilities;
-    return this.vibeTrustAnswer(session) === "declined" ? capabilities : { ...capabilities, vibeTrust: client.vibeTrust };
+    const declined = this.state.get<Record<string, boolean>>("grok.vibeDeclinedFolders", {});
+    return declined[this.vibeTrustKey(session)] ? capabilities : { ...capabilities, vibeTrust: client.vibeTrust };
   }
 
-  /** A worktree is the same project in another folder, so the project's answer counts there too. */
-  private vibeTrustKey(session: Session): string {
-    return projectProviderKey(session.worktree?.project ?? session.worktree?.sourceGitRoot ?? this.sessionCwd(session));
+  /** The folder a worktree chat stands for in its original checkout. */
+  private worktreeOf(session: Session): { folder: string; repository: string } | undefined {
+    if (!session.worktree) return undefined;
+    const { path: checkout, sourceGitRoot: repository } = session.worktree;
+    const inside = path.relative(checkout, this.sessionCwd(session));
+    return inside.startsWith("..") || path.isAbsolute(inside) ? undefined : { repository, folder: path.join(repository, inside) };
   }
-  private vibeTrustAnswer(session: Session): "trusted" | "declined" | undefined {
-    return this.state.get<Record<string, "trusted" | "declined">>("grok.vibeFolderTrust", {})[this.vibeTrustKey(session)];
+  /** Declining counts for the project's worktrees too, or each new one would ask again. */
+  private vibeTrustKey(session: Session): string {
+    return projectProviderKey(this.worktreeOf(session)?.folder ?? this.sessionCwd(session));
   }
 
   private sessionIdentityFrame(session: Session): HostMsg | undefined {
@@ -15198,8 +15203,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...(jsonKey ? { redactInbound: (text: string) => redact(text.split(jsonKey).join("[redacted]")) } : {}),
       timeouts: this.acpClientTimeouts(),
       clientMcpServers: supportsClientMcpServers(session.provider) ? onDispose => this.hostMcpServersFor(session, onDispose) : undefined,
-      trustWorkspace: session.provider === "vibe" && !!session.worktree && this.host.workspaceIsTrusted?.() !== false
-        && this.vibeTrustAnswer(session) === "trusted",
+      worktreeOf: session.provider === "vibe" && this.host.workspaceIsTrusted?.() !== false ? this.worktreeOf(session) : undefined,
       mcpServers: async (onDispose) => {
         // A failed load of an unsent continuation can fall back to session/new
         // on this same client. Its old tool process loses access before reuse.
@@ -23206,11 +23210,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (!client.vibeTrust) { show(); return; }
     try {
       if (!await client.decideVibeTrust(decision)) throw new Error("not saved");
-      await this.state.update("grok.vibeFolderTrust", { ...this.state.get<Record<string, string>>("grok.vibeFolderTrust", {}),
-        [this.vibeTrustKey(session)]: decision === "decline" ? "declined" : "trusted" });
+      if (decision === "decline") {
+        const declined = this.state.get<Record<string, boolean>>("grok.vibeDeclinedFolders", {});
+        await this.state.update("grok.vibeDeclinedFolders", { ...declined, [this.vibeTrustKey(session)]: true });
+      }
       if (session.client !== client) return;
       // A chat the person named is one they keep, with its name and what they typed.
-      const keep = this.sessionHasConversation(session) || !!this.continuationMeta(sessionId)?.customName || sessionHasWorkInFlight(session);
+      const keep = this.sessionHasConversation(session) || !!this.continuationMeta(sessionId)?.customName
+        || sessionHasWorkInFlight(session) || session.sendsInFlight > 0;
       if (decision !== "decline" && !keep) {
         const modelId = client.currentModelId;
         const cwd = this.sessionCwd(session);

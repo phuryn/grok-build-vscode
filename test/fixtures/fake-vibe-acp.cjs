@@ -106,6 +106,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }
     case '_account/read': return reply(id, { budget: { usagePercentage: 100, resetAt: '2027-01-07T00:00:00Z', paygEnabled: true },
       plan: { name: 'Vibe plan' }, organization: { name: 'PRIVATE ORG' }, workspace: { name: 'PRIVATE WORKSPACE' }, upgradeUrl: 'https://example.test/private' });
+    case '_trust/status': return reply(id, { trust_status: trust[params.cwd]?.startsWith('trust_') ? 'trusted' : 'untrusted', details: null });
     case '_trust/decision':
       if (!session || params.cwd !== session.cwd) return error(id, -32602, 'Invalid session');
       trust[session.cwd] = params.decision;
