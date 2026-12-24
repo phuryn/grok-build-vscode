@@ -18,7 +18,7 @@ import { museInstallCommand } from "./muse-install";
 import { AgyBackend, agyAcpCommand, agyProfile, agyProfileDir, agySessionsFor, locateAgyCli, removeAgyConversation, scanAgyCatalog, type AgyProfile } from "./agy-backend";
 import { FIRST_PROMPT_EDIT } from "./fork-points";
 import { buildAgyForkHandoff } from "./agy-fork";
-import { AGY_HANDOFF_MARKER } from "./agy-handoff";
+import { AGY_HANDOFF_MARKER, stripPromptHandoff } from "./agy-handoff";
 import { continuationName, continuationPrompt, isContinuationTranscript, latestContinuationId, readContinuationPreview, removeContinuationLinks, removeContinuationTranscript, removeWorktreeTranscript, saveWorktreeTranscript, writeContinuationTranscript, type ProviderContinuation } from "./provider-continuation";
 import { restoreAgySkillShortcuts } from "./agy-skills";
 import { installAgyCli, readAgyCliVersion, updateAgyCliOnUpgrade } from "./agy-cli-lifecycle";
@@ -1023,6 +1023,8 @@ type StartSessionOptions = {
   museMode?: MuseDefaultMode;
   agyRemoteClientId?: string; remoteStart?: boolean; continuation?: SessionContinuation;
   pinProvider?: boolean;
+  /** Set in the new session before it accepts a prompt. */
+  approvalMode?: ModeId;
   textFork?: NewChatSpawn["textFork"];
 };
 
@@ -3022,6 +3024,8 @@ export class GrokSidebar {
           this.postLocal(message);
           this.broadcastRemoteDevice(message);
         } else if (entry.clientId) this.sendRemoteClient(entry.clientId, message);
+        // `post` also reaches every linked page, and this link signs a computer in.
+        else if (provider === "vibe") this.postLocal(message);
         else this.post(message);
       },
     };
@@ -16171,6 +16175,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             this.postMode(session);
           }
         }
+        if (opts.approvalMode && opts.approvalMode !== client.currentModeId && gen === session.gen) await client.setMode(opts.approvalMode);
         if (nativeAutoStart && gen === session.gen) await this.startNativeAuto(session, client);
         if (rememberedYolo && session.provider === "codex" && gen === session.gen) await this.startCodexFullAccess(session, client);
         if (session.provider === "codex" && gen === session.gen) await this.restoreCodexApproval(session, client);
@@ -17518,7 +17523,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (msg.decision !== "decline" && !this.sessionHasConversation(session) && !sessionHasWorkInFlight(session)) {
             const modelId = client.currentModelId;
             const cwd = this.sessionCwd(session);
-            const replacement = await this.startSession(undefined, session, "replace", undefined, { modelId, pinProvider: true });
+            const replacement = await this.startSession(undefined, session, "replace", undefined,
+              { modelId, pinProvider: true, approvalMode: client.pickerModes?.find(mode => mode === client.currentModeId) });
             if (replacement && replacement.sessionId !== msg.sessionId) {
               if (await this.discardAdapterEmptySession("vibe", msg.sessionId, cwd, replacement))
                 this.postSessionRemoved(msg.sessionId, cwd);
@@ -23251,7 +23257,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         session.forkPoints.load(points);
         for (const point of points) session.forkPoints.observed.add(point);
         await this.truncateSessionCardsAfterRewind(id, index);
-        this.restoreComposerFor(session, requester, msg.text ?? result.messageContent,
+        // A continued chat's first prompt carried the earlier conversation, and Vibe just removed both.
+        const typed = stripPromptHandoff(result.messageContent);
+        if (index === 0 && typed !== result.messageContent) {
+          const promptHandoff = result.messageContent.slice(0, result.messageContent.length - typed.length).trimEnd();
+          await this.updateSessionMeta(current => ({ ...current, [id]: { ...current[id], promptHandoff } }));
+        }
+        this.restoreComposerFor(session, requester, msg.text ?? typed,
           bubble.type === "userMessage" ? bubble.chips : undefined, false, tab);
         if (result.restoreErrors.length) this.reportRequester(requester, "warning", this.l10n("Vibe could not restore every file."));
       } finally {

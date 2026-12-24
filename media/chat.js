@@ -16091,6 +16091,13 @@
     });
   }
 
+  function laterTurnsText(message) {
+    const later = message.totalUserBubbles - message.userBubbleIndex - 1;
+    return later <= 0 ? "" : later === 1
+      ? l10n("This also removes one later turn.")
+      : l10n("This also removes {0} later turns.", later);
+  }
+
   function requestMessageRewind(bubble, message) {
     if (state.railTransition || state.replaying || state.rewindNeedsReplay || identityRestoring()) return;
     if (state.activeProvider === "vibe" && state.vibeRewind && state.activeSessionId) {
@@ -16103,10 +16110,7 @@
     }
     if (state.busy) return;
     const edit = message.type === "editLastMessage";
-    const later = message.totalUserBubbles - message.userBubbleIndex - 1;
-    const scope = later <= 0 ? "" : later === 1
-      ? l10n("This also removes one later turn.")
-      : l10n("This also removes {0} later turns.", later);
+    const scope = laterTurnsText(message);
     const keepFiles = state.hostCaps?.rewindKeepFiles === true;
     const outcome = keepFiles
       ? l10n("The prompt returns to the composer. Grok can also undo the file changes it made after that point.")
@@ -27973,8 +27977,8 @@ ${fullText}`
           vibeMessageId: msg.messageId, keepFiles: true,
         }, {
           title: msg.edit ? l10n("Remove the reply and edit this message?") : l10n("Remove this message and everything after it?"),
-          body: hasFiles ? l10n("Vibe can undo changes to these files:") + "\n" + [...msg.paths.slice(0, 8),
-            ...(msg.paths.length > 8 ? [l10n("and {0} more", msg.paths.length - 8)] : [])].join("\n") : l10n("Files stay as they are."),
+          body: [laterTurnsText(msg), ...(hasFiles ? [l10n("Vibe can undo changes to these files:"), ...msg.paths.slice(0, 8),
+            ...(msg.paths.length > 8 ? [l10n("and {0} more", msg.paths.length - 8)] : [])] : [l10n("Files stay as they are.")])].filter(Boolean).join("\n"),
           confirmLabel: msg.edit ? l10n("Edit") : l10n("Rewind"),
           danger: true,
           ...(hasFiles ? { actions: [{ id: "undoFiles", label: l10n("Undo files"), danger: true }, { id: "keepFiles", label: l10n("Keep files") }] } : {}),

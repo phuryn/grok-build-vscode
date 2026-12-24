@@ -11,6 +11,7 @@ import { projectProviderKey } from "../src/provider-ui";
 import { queueDeliveryHost } from "./remote-queue-fixture";
 import { supportsStopAndSend } from "../src/acp-backend";
 import { queueContributionId, queueSnapshotId } from "../src/queued-send";
+import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER } from "../src/agy-handoff";
 
 let root: string;
 const clients: AcpClient[] = [];
@@ -175,6 +176,7 @@ it("locates an executable in configured, PATH and uv bin order without a shell",
   const env = { PATH: "C:\\bin", USERPROFILE: "C:\\user" };
   expect(locateVibeCli("C:\\custom\\vibe-acp.exe", env, "win32", "C:\\user", check)).toBe("C:\\custom\\vibe-acp.exe");
   expect(locateVibeCli("", env, "win32", "C:\\user", check)).toBe("C:\\bin\\vibe-acp.exe");
+  expect(path.isAbsolute(locateVibeCli("bin/vibe-acp", {}, process.platform, root, () => true)!)).toBe(true);
   expect(locateVibeCli("", { USERPROFILE: env.USERPROFILE }, "win32", "C:\\user", check)).toBe("C:\\user\\.local\\bin\\vibe-acp.exe");
   expect(new VibeBackend().spawn({ cliPath: "C:/with space/vibe-acp.exe", cwd: root, env: {} })).toEqual({ command: "C:/with space/vibe-acp.exe", args: [], env: {}, shell: false });
 });
@@ -291,6 +293,33 @@ it.each(["trust_cwd", "decline"] as const)("sends the offered folder trust decis
   expect(received().find(r => r.method === "_trust/decision").params).toEqual({ sessionId, cwd: root, decision });
   await client.newSession();
   expect(client.vibeTrust).toBeUndefined();
+});
+
+it("keeps the approval mode the person picked when trusting a folder replaces the empty chat", async () => {
+  const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
+  await client.start(); const { sessionId } = await client.newSession();
+  await client.setMode("agent");
+  const h = queueDeliveryHost(new VibeBackend(), false);
+  h.session.client = client; h.session.activeSessionId = sessionId; h.session.hasHistory = false;
+  h.sidebar.discardAdapterEmptySession = vi.fn(async () => false);
+  await h.sidebar.onMessage({ type: "vibeTrustDecision", sessionId, decision: "trust_cwd" }, "local");
+  expect(h.sidebar.startSession.mock.calls.at(-1).at(-1)).toMatchObject({ pinProvider: true, approvalMode: "agent" });
+});
+
+it("gives a continued chat its earlier conversation back when its first prompt is edited", async () => {
+  const client = open(); await client.start(); const { sessionId } = await client.newSession();
+  const handoff = `${AGY_HANDOFF_MARKER}\nUser: earlier\n${HANDOFF_FOOTER}`;
+  await client.prompt(`${handoff}\n\nfirst`);
+  const h = queueDeliveryHost(new VibeBackend(), false);
+  Object.assign(h.session, { client, activeSessionId: sessionId, userMessageCount: 1 });
+  h.session.buffer.push({ type: "userMessage", text: "first", vibeMessageId: client.lastVibePromptId } as any);
+  Object.assign(h.sidebar, { applyRewindToView: vi.fn(), truncateSessionCardsAfterRewind: vi.fn(), restoreComposerFor: vi.fn(),
+    sessionMetaWrites: Promise.resolve() });
+  await h.sidebar.handleVibeRewind({ type: "editLastMessage", sessionId, userBubbleIndex: 0, totalUserBubbles: 1, text: "first",
+    confirmed: true, keepFiles: true, vibeMessageId: client.lastVibePromptId }, h.session);
+  expect(h.sidebar.reportRequester).not.toHaveBeenCalled();
+  expect(h.values["grok.sessionMeta"][sessionId].promptHandoff).toBe(handoff);
+  expect(h.sidebar.restoreComposerFor.mock.calls[0][2]).toBe("first");
 });
 
 it("accepts a form with a typed answer and an exact list, and cancels skipped forms", async () => {

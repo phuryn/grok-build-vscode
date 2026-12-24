@@ -184,19 +184,20 @@ describe("Vibe account lifecycle", () => {
     s.host.openExternal = vi.fn(); s.remoteClients.tabToken = () => "same-tab";
     s.deviceLoginPreflightShown = new Set(); s.deviceLogins = new Map(); s.providerLoginAttempts = new Map();
     s.beginDeviceLoginWork = vi.fn(); s.endDeviceLoginWork = vi.fn();
-    s.post = vi.fn(); s.sendRemoteClient = vi.fn(); s.broadcastRemoteDevice = vi.fn(); s.switchRepo = vi.fn();
+    s.sendRemoteClient = vi.fn(); s.broadcastRemoteDevice = vi.fn(); s.sendRemoteSession = vi.fn(); s.switchRepo = vi.fn();
     const started = { attemptId: "a", expiresAt: new Date(Date.now() + 60_000).toISOString(), signInUrl: "https://example.test/link", flow: flow ?? "browser",
       ...(flow ? { userCode: "CODE", verificationUri: "https://example.test/device", verificationUriComplete: "https://example.test/device?user_code=CODE" } : {}) };
     const client = { start: vi.fn(), authStatus: vi.fn(async () => ({ authenticated: false, signOutAvailable: false })), dispose: vi.fn(async () => {}),
       authenticate: vi.fn((_: string, __: number, meta: any) => meta.action === "start" ? Promise.resolve({ _meta: { "browser-auth-delegated": started } }) : new Promise(() => {})) };
     s.vibeAuthClient = vi.fn(() => client);
     await s.startDeviceLogin("vibe", "/installed", clientId, { remote: !!clientId });
-    const shown = clientId ? s.sendRemoteClient : s.post;
+    const shown = clientId ? s.sendRemoteClient : s.postLocal;
     await vi.waitFor(() => expect(shown.mock.calls.at(-1).at(-1)).toMatchObject({ device: { status: "waiting" } }));
     expect(s.vibeAuthClient.mock.calls[0][2]).toBe(flow);
     expect(shown.mock.calls.at(-1).at(-1).device).toMatchObject(flow ? { url: started.verificationUriComplete, code: "CODE" } : { url: started.signInUrl });
-    expect(clientId ? s.post : s.sendRemoteClient).not.toHaveBeenCalled();
+    expect(clientId ? s.postLocal : s.sendRemoteClient).not.toHaveBeenCalled();
     expect(s.broadcastRemoteDevice).not.toHaveBeenCalled();
+    expect(s.sendRemoteSession).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(s.host.openExternal).toHaveBeenCalledTimes(clientId ? 0 : 1));
     await s.onMessage({ type: "selectRepo", cwd: "/other" }, clientId ? "remote" : "local", clientId).catch(() => {});
     expect(client.dispose).not.toHaveBeenCalled();

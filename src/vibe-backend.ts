@@ -60,9 +60,10 @@ export function locateVibeCli(configuredPath = "", env = process.env, platform =
   home = homedir(), check = isCliFile): string | undefined {
   const paths = platform === "win32" ? path.win32 : path.posix;
   const executable = platform === "win32" ? "vibe-acp.exe" : "vibe-acp";
-  if (configuredPath.trim()) return check(configuredPath.trim(), platform) ? configuredPath.trim() : undefined;
+  // Absolute, because a chat starts the program from its own project folder.
+  if (configuredPath.trim()) return check(configuredPath.trim(), platform) ? paths.resolve(configuredPath.trim()) : undefined;
   const onPath = findCliOnPath(executable, env, platform, candidate => check(candidate, platform));
-  if (onPath) return onPath;
+  if (onPath) return paths.resolve(onPath);
   return [env.UV_TOOL_BIN_DIR, env.XDG_BIN_HOME, env.XDG_DATA_HOME && paths.join(env.XDG_DATA_HOME, "..", "bin"),
     paths.join(env.USERPROFILE || env.HOME || home, ".local", "bin")]
     .filter((dir): dir is string => !!dir).map(dir => paths.join(dir, executable))
