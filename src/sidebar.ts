@@ -1731,14 +1731,16 @@ export class GrokSidebar {
     const saved = this.queuesSavedForUpdate ??= new WeakMap();
     await Promise.all([...new Set([...this.pool, this.focused])].map(async (session) => {
       const id = session?.activeSessionId;
-      const items = session?.queuedSends ?? [];
-      if (!id || session.deleted || !items.length) return;
-      // Being delivered, or already on the conversation from the update.
-      if (quitting && (session.queuedSendCommit || session.queuedSendDispatch || saved.get(session) === items)) return;
+      const queue = session?.queuedSends ?? [];
+      // Already on the conversation from the update.
+      if (!id || session.deleted || (quitting && saved.get(session) === queue)) return;
+      const delivering = !quitting ? [] : session.queuedSendCommit?.items ?? (session.queuedSendDispatch ? queue : []);
+      const items = queue.filter((item) => !delivering.includes(item));
+      if (!items.length) return;
       const chips = allQueuedChips(items);
       if (quitting) session.queuedSends = [];
       await this.rememberQueuedDraft(id, queuedSendsText(items), chips.length ? chips : undefined, true);
-      if (!quitting) saved.set(session, items);
+      if (!quitting) saved.set(session, queue);
     }));
     await this.sessionMetaWrites;
   }
@@ -5601,7 +5603,7 @@ export class GrokSidebar {
   private sessionHasConversation(session: Session): boolean {
     if (session.hasHistory) return true;
     const meta = this.continuationMeta(session.activeSessionId);
-    return !!(meta?.continuationFile || meta?.promptHandoff);
+    return !!(meta?.continuationFile || meta?.promptHandoff || meta?.agyForkHandoff);
   }
 
   /** An empty chat the person named is theirs: it is never cleaned up or reused. Some agents
@@ -14179,14 +14181,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
     }
     const updateArgs = policy.target ? ["update", "--version", policy.target] : ["update"];
-    // The update tears down the whole pool (the binary is locked while any session
-    // holds it open), so a session that's mid-turn or waiting on you would be
-    // interrupted. Warn first if any are — now that several can run at once, this
-    // is no longer a non-event. (The silent startup auto-update skips this: it runs
-    // before anything is in flight.)
-    const busy = [...this.pool].filter(
-      (s) => s.status === "working" || s.status === "needs-you",
-    ).length;
+    // The updater can't replace a program in use (a hard lock on Windows), so
+    // every Grok chat stops, one that is mid-turn included. Warn first.
+    const sessions = this.providerSessions("grok");
+    const busy = sessions.filter((s) => s.status === "working" || s.status === "needs-you").length;
     if (busy > 0) {
       const choice = await this.host.showWarningMessage(
         `Updating the Grok Build CLI will stop ${busy} session${busy === 1 ? "" : "s"} currently in progress. Continue?`,
@@ -14195,52 +14193,38 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       );
       if (choice !== "Update Anyway") return;
     }
-    const previousFocus = this.focused;
-    // Every open chat closes below, whichever agent runs it.
-    await this.parkQueuedSendsForRestart(true);
-    let resumeId = previousFocus.activeSessionId;
-    const resumeCwd = previousFocus.cwd;
-    const resumeWorktree = previousFocus.worktree;
-    const unboundEditors: Session[] = [];
-    for (const session of this.editorSessions()) {
-      const tab = this.editorChatFor(session);
-      const id = session.activeSessionId ?? tab?.targetId;
-      if (tab && this.keepUnrecordedEditor(tab, id)) {
-        unboundEditors.push(session);
-        if (session === previousFocus) resumeId = undefined;
-        continue;
-      }
-      if (tab) this.closeEditorChat(tab);
-      await this.parkEditorDraft(session, id);
-    }
-    // Free the binary: every pooled session's process holds it open (a hard lock
-    // on Windows), so tear the whole pool down before the update replaces the
-    // executable, then resume the focused session on the fresh binary. Other
-    // backgrounded sessions go cold — re-focusing one reloads it from disk.
-    // AWAIT the teardown: kill() only *signals*, and on Windows the OS releases
-    // the grok.exe lock a beat after the process actually exits — running the
-    // update before that loses the rename with "cannot rename locked executable".
-    this.focused = this.newLocalSession();
-    this.focused.provider = previousFocus.provider;
-    this.focused.deepseekHarness = previousFocus.deepseekHarness;
-    this.focused.cwd = resumeCwd;
-    this.focused.worktree = resumeWorktree;
-    this.post({ type: "clearMessages" });
-    this.post({ type: "cliUpdating" });
-    await this.disposePool();
-    for (const session of unboundEditors) {
-      const tab = this.editorChatFor(session);
-      if (tab) {
-        this.resetUnrecordedEditor(tab);
+    if (this.providerCliUpdate) return;
+    // As for Codex and Claude: the same chats restart in place, so linked pages,
+    // queues and drafts stay with them, and other agents' chats go on. A send
+    // meanwhile waits for the update instead of starting the old program.
+    let release!: () => void;
+    this.providerCliUpdate = { provider: "grok", done: new Promise<void>((resolve) => { release = resolve; }) };
+    let stopped: Session[] = [];
+    try {
+      await Promise.all(sessions.map((s) => this.waitForSessionStart(s)));
+      stopped = this.providerSessions("grok");
+      // AWAIT the exit: kill() only *signals*, and on Windows the OS releases the
+      // grok.exe lock a beat after the process actually exits.
+      await Promise.allSettled(stopped.map((session) => {
+        const client = this.detachClient(session);
+        this.setStatus(session, "idle");
         this.emit(session, { type: "setBusy", value: true, locked: true });
         this.setStartupStage(session, "updating");
-      }
+        return client?.dispose();
+      }));
+      await this.runGrokUpdate(cliPath, updateArgs);
+    } finally {
+      this.providerCliUpdate = undefined;
+      release();
     }
-    await this.runGrokUpdate(cliPath, updateArgs);
-    // Respawn on the (possibly) updated binary, resuming the same session.
-    await this.startSession(resumeId);
-    for (const session of unboundEditors) {
-      if (this.editorChatFor(session)) await this.startSession(session.activeSessionId, session);
+    for (const session of stopped) {
+      this.emit(session, { type: "setBusy", value: false });
+      // Background chats keep their ids and load on their next send or focus.
+      if (session !== this.focused && !this.editorChatFor(session) && !this.remoteClients.isActiveValueVisible(session)) continue;
+      const id = session.activeSessionId;
+      const resumeId = this.sessionHasConversation(session) || session.userMessageCount ? id : undefined;
+      await this.startSession(resumeId, session, "ensure");
+      if (!resumeId) this.discardRestartedEmptySession(id, session);
     }
   }
 

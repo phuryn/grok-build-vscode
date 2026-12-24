@@ -62,6 +62,18 @@ describe("remote queue delivery", () => {
     expect(reopened.prompts).toEqual([]);
   });
 
+  it("saves what waits behind a message that is being delivered", async () => {
+    const h = queueDeliveryHost();
+    await h.submit("first", "Sent now");
+    await h.submit("second", "Still waiting");
+    const [sending, waiting] = h.session.queuedSends;
+    h.session.queuedSendCommit = { text: sending.text, items: [sending] };
+    h.session.queuedSendPaused = true;
+    h.sidebar.rememberQueuedDraft = vi.fn(async () => {});
+    await h.sidebar.parkQueuedSendsForRestart(true);
+    expect(h.sidebar.rememberQueuedDraft.mock.calls).toEqual([[h.sessionId, waiting.text, undefined, true]]);
+  });
+
   it("lets the app quit when saving the stopped queue never finishes", async () => {
     vi.useFakeTimers();
     try {

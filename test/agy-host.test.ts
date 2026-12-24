@@ -997,12 +997,12 @@ describe("Text forks through the host and an ACP subprocess", () => {
     const reopened = makeHost(sidebar.memento);
     await reopened.startSession(id);
     expect(reopened.memento[metaKey][id].agyForkHandoff).toBe(handoff);
-    // Empty, but named and carrying the earlier conversation: not a new chat.
+    // No message yet, but it carries the earlier conversation: not a new chat, and no new worktree.
     reopened.postSessionName(reopened.focused);
     const forkName = reopened.postLocal.mock.calls.at(-1)[0];
     expect(forkName).toMatchObject({ type: "sessionName", sessionId: id, name: "(Fork) Named original" });
-    expect(forkName.hasHistory).toBeUndefined();
-    expect(forkName.newChat).toBe(false);
+    expect(forkName.hasHistory).toBe(true);
+    expect(forkName.newChat).toBeUndefined();
     await reopened.handleSend("Question after fork", false, reopened.focused, "local");
     await reopened.handleSend("Second send", false, reopened.focused, "local");
     expect(promptRequests(id).map(row => row.params.prompt)).toEqual([

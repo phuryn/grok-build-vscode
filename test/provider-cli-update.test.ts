@@ -442,8 +442,14 @@ describe("grok explicit CLI update", () => {
       host: { appendLine: vi.fn(), showWarningMessage: vi.fn(), showInformationMessage: vi.fn() },
       post: vi.fn(),
       settingsEditor: { webview: { postMessage: vi.fn() } },
-      newLocalSession: vi.fn(() => new Session()),
-      disposePool: vi.fn(async () => {}),
+      editorChats: new Set(),
+      remoteClients: { clients: () => [], active: () => undefined, isActiveValueVisible: () => false },
+      waitForSessionStart: vi.fn(async () => {}),
+      dispose: vi.fn(async () => {}),
+      detachClient: vi.fn(() => ({ dispose: host.dispose })),
+      setStatus: vi.fn(), emit: vi.fn(), setStartupStage: vi.fn(),
+      state: { get: (_key: string, fallback: unknown) => fallback },
+      discardRestartedEmptySession: vi.fn(),
       runGrokUpdate: vi.fn(async () => {}),
       startSession: vi.fn(async () => ({}) as unknown),
     });
@@ -459,16 +465,18 @@ describe("grok explicit CLI update", () => {
     stderr: "",
   });
 
-  it("says so instead of tearing the pool down when grok is already current", async () => {
+  const newer = () => ({
+    stdout: JSON.stringify({ currentVersion: "1.4.2", latestVersion: "1.5.0", updateAvailable: true }),
+    stderr: "",
+  });
+
+  it("says so instead of stopping any chat when grok is already current", async () => {
     const host = grokHarness(current);
     await host.updateGrokCliOnDemand();
-    // The expensive half never ran: no teardown, no update, no resume, and the
-    // conversation the person was reading is still the focused one.
-    expect(host.disposePool).not.toHaveBeenCalled();
+    // The expensive half never ran: no stop, no update, no resume.
+    expect(host.detachClient).not.toHaveBeenCalled();
     expect(host.runGrokUpdate).not.toHaveBeenCalled();
     expect(host.startSession).not.toHaveBeenCalled();
-    expect(host.newLocalSession).not.toHaveBeenCalled();
-    expect(host.post).not.toHaveBeenCalledWith({ type: "cliUpdating" });
     expect(host.focused.activeSessionId).toBe("grok-thread");
     expect(host.host.showInformationMessage).toHaveBeenCalledWith(
       "Grok Build CLI is already on v1.4.2.",
@@ -481,48 +489,44 @@ describe("grok explicit CLI update", () => {
   });
 
   it("updates when the check says a newer one exists", async () => {
-    const host = grokHarness(() => ({
-      stdout: JSON.stringify({ currentVersion: "1.4.2", latestVersion: "1.5.0", updateAvailable: true }),
-      stderr: "",
-    }));
+    const host = grokHarness(newer);
+    host.focused.hasHistory = true;
     await host.updateGrokCliOnDemand();
     expect(host.runGrokUpdate).toHaveBeenCalledWith("/installed/grok", ["update"]);
-    expect(host.startSession).toHaveBeenCalledWith("grok-thread");
+    expect(host.startSession).toHaveBeenCalledWith("grok-thread", host.focused, "ensure");
   });
 
-  it("reopens another agent's chat on that agent, with every queued message kept", async () => {
-    const host = grokHarness(() => ({ stdout: JSON.stringify({ updateAvailable: true }), stderr: "" }));
-    host.focused.provider = "codex";
-    host.focused.activeSessionId = "codex-thread";
-    host.focused.queuedSends = [{ text: "After this", chips: [] }];
-    host.focused.queuedSendPaused = true;
-    const background = Object.assign(new Session(), { provider: "claude", activeSessionId: "claude-thread",
-      queuedSends: [{ text: "Then that", chips: [] }] });
-    host.pool.add(background);
-    host.rememberQueuedDraft = vi.fn(async () => {});
-    host.disposePool.mockImplementation(async () => {
-      expect(host.rememberQueuedDraft.mock.calls).toEqual([
-        ["codex-thread", "After this", undefined, true], ["claude-thread", "Then that", undefined, true]]);
-    });
-    await host.updateGrokCliOnDemand();
-    expect(host.disposePool).toHaveBeenCalledOnce();
-    expect(host.focused.provider).toBe("codex");
-    expect(host.startSession).toHaveBeenCalledWith("codex-thread");
-  });
-
-  it("closes a tab sharing the replaced session before the Grok update", async () => {
-    const host = grokHarness(() => ({ stdout: JSON.stringify({ updateAvailable: true }), stderr: "" }));
-    const dispose = vi.fn();
-    host.focused.hasHistory = true;
-    host.editorChats = new Set([{ session: host.focused, panel: { dispose } }]);
-    host.editorDrafts = new Map([[host.focused, { text: "Draft in the tab", chips: [] }]]);
-    host.rememberQueuedDraft = vi.fn();
+  it("restarts only Grok's chats, in place, and leaves other agents' chats running", async () => {
+    const host = grokHarness(newer);
+    const grok = host.focused as Session;
+    grok.hasHistory = true;
+    grok.queuedSends = [{ text: "After this", chips: [] }];
+    const background = Object.assign(new Session(), { provider: "grok", activeSessionId: "grok-background", hasHistory: true });
+    const linked = Object.assign(new Session(), { provider: "grok", activeSessionId: "grok-phone", hasHistory: true });
+    const codex = Object.assign(new Session(), { provider: "codex", activeSessionId: "codex-thread", client: {}, status: "working" });
+    host.pool = new Set([grok, background, linked, codex]);
+    host.remoteClients.isActiveValueVisible = (session: Session) => session === linked;
     host.runGrokUpdate.mockImplementation(async () => {
-      expect(dispose).toHaveBeenCalledOnce();
-      expect(host.rememberQueuedDraft).toHaveBeenCalledWith("grok-thread", "Draft in the tab", undefined, true);
+      expect(host.dispose).toHaveBeenCalledTimes(3);
+      // A send meanwhile waits for this instead of starting the old program.
+      expect(host.providerCliUpdate.provider).toBe("grok");
+      // The person opens another chat during a slow update.
+      host.focused = codex;
     });
     await host.updateGrokCliOnDemand();
-    expect(host.startSession).toHaveBeenCalledWith("grok-thread");
+    expect(host.host.showWarningMessage).not.toHaveBeenCalled();
+    expect(host.detachClient).not.toHaveBeenCalledWith(codex);
+    expect(host.providerCliUpdate).toBeUndefined();
+    expect(host.focused).toBe(codex);
+    expect(host.startSession.mock.calls).toEqual([["grok-phone", linked, "ensure"]]);
+    expect(grok.queuedSends).toHaveLength(1);
+  });
+
+  it("starts an empty chat again and keeps the name someone gave it", async () => {
+    const host = grokHarness(newer);
+    await host.updateGrokCliOnDemand();
+    expect(host.startSession).toHaveBeenCalledWith(undefined, host.focused, "ensure");
+    expect(host.discardRestartedEmptySession).toHaveBeenCalledWith("grok-thread", host.focused);
   });
 
   it("updates rather than trusting a check that could not answer", async () => {

@@ -15328,6 +15328,7 @@
   };
   if (IS_REMOTE) {
     window.__grokWaitingSendProvider = () => state.activeProviderNamed ? state.activeProvider : undefined;
+    window.__grokShownMode = () => state.currentModeId;
     window.__grokWaitingSendAgentChanged = () => l10n("The agent changed. Your unsent message is back in the input.");
   }
 
