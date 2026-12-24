@@ -152,6 +152,8 @@ export interface AcpClientOptions {
    */
   mcpServers?: AcpMcpServer[] | ((onDispose: (dispose: () => void) => void) => AcpMcpServer[] | Promise<AcpMcpServer[]>);
   clientMcpServers?: AcpClientOptions["mcpServers"];
+  /** The person already trusted this project, and this folder is a worktree of it (Mistral Vibe). */
+  trustWorkspace?: boolean;
 }
 
 export interface ModelInfo {
@@ -798,12 +800,25 @@ export class AcpClient extends EventEmitter {
     this.currentGoal = undefined;
     this.openingSession = true;
     let raw: any;
+    const open = () => this.requestSessionWithMcp("session/new", {
+      cwd: this.opts.cwd,
+      ...this.backend.sessionParams?.(this.opts.cwd),
+      ...this.handoffSessionParams(),
+    });
     try {
-      raw = await this.requestSessionWithMcp("session/new", {
-        cwd: this.opts.cwd,
-        ...this.backend.sessionParams?.(this.opts.cwd),
-        ...this.handoffSessionParams(),
-      });
+      raw = await open();
+      const offer = this.opts.trustWorkspace && this.provider === "vibe" ? vibeWorkspaceTrustOffer(raw) : undefined;
+      if (offer) {
+        // Vibe reads a project's files only in a chat opened after the decision.
+        const untrusted = raw.sessionId;
+        try {
+          const reply = await this.request("_trust/decision", { sessionId: untrusted, cwd: this.opts.cwd, decision: offer.trust });
+          if (reply?.trust_status === "trusted") {
+            raw = await open();
+            void this.request("session/delete", { sessionId: untrusted }).catch(() => {});
+          }
+        } catch { /* The chat is open and asks in its card. */ }
+      }
     } finally {
       this.openingSession = false;
     }
@@ -1018,7 +1033,7 @@ export class AcpClient extends EventEmitter {
   }
 
   async decideVibeTrust(decision: VibeTrustDecision): Promise<boolean> {
-    if (this.provider !== "vibe" || !this.sessionId || !this.vibeTrust || this.prompting ||
+    if (this.provider !== "vibe" || !this.sessionId || !this.vibeTrust ||
         decision !== "decline" && decision !== this.vibeTrust.trust) return false;
     const reply = await this.request("_trust/decision", { sessionId: this.sessionId, cwd: this.opts.cwd, decision });
     if (decision !== "decline" && reply?.trust_status !== "trusted") return false;

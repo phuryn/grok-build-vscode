@@ -123,6 +123,16 @@ it.each([false, true])("shows the advertised trust files and keeps an empty-chat
   input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
   click(h.window, card.querySelector("button")!);
   expect(h.posted).toContainEqual({ type: "vibeTrustDecision", sessionId: "v", decision: "trust_cwd" });
+  // Answered at once, and open again if the host still offers it.
+  expect(card.classList.contains("resolved")).toBe(true);
+  expect(card.querySelector(".card-title")?.textContent).toBe("Folder trusted");
+  expect(card.textContent).toContain("Vibe reads AGENTS.md, .vibe/config.toml in new chats.");
+  expect(card.querySelector("button")).toBeNull();
+  post(identity);
+  expect(h.doc.querySelectorAll(".vibe-trust-card:not(.resolved) button")).toHaveLength(2);
+  click(h.window, h.doc.querySelectorAll(".vibe-trust-card button")[1]);
+  expect(h.posted).toContainEqual({ type: "vibeTrustDecision", sessionId: "v", decision: "decline" });
+  expect(h.doc.querySelector(".vibe-trust-card")).toBeNull();
   post({ ...identity, sessionId: "v2", vibeTrust: undefined });
   post({ type: "sessionName", sessionId: "v2", name: "New session", cwd: "/work", newChat: true });
   expect(h.doc.querySelector(".vibe-trust-card")).toBeNull();

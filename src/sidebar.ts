@@ -4121,8 +4121,15 @@ export class GrokSidebar {
     if (session.provider !== "vibe") return {};
     const capabilities = { vibeRewind: true as const };
     if (!client.vibeTrust || this.host.workspaceIsTrusted?.() === false || session.fromRoutine) return capabilities;
-    const declined = this.state.get<Record<string, boolean>>("grok.vibeDeclinedFolders", {});
-    return declined[projectProviderKey(this.sessionCwd(session))] ? capabilities : { ...capabilities, vibeTrust: client.vibeTrust };
+    return this.vibeTrustAnswer(session) === "declined" ? capabilities : { ...capabilities, vibeTrust: client.vibeTrust };
+  }
+
+  /** A worktree is the same project in another folder, so the project's answer counts there too. */
+  private vibeTrustKey(session: Session): string {
+    return projectProviderKey(session.worktree?.project ?? session.worktree?.sourceGitRoot ?? this.sessionCwd(session));
+  }
+  private vibeTrustAnswer(session: Session): "trusted" | "declined" | undefined {
+    return this.state.get<Record<string, "trusted" | "declined">>("grok.vibeFolderTrust", {})[this.vibeTrustKey(session)];
   }
 
   private sessionIdentityFrame(session: Session): HostMsg | undefined {
@@ -15191,6 +15198,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...(jsonKey ? { redactInbound: (text: string) => redact(text.split(jsonKey).join("[redacted]")) } : {}),
       timeouts: this.acpClientTimeouts(),
       clientMcpServers: supportsClientMcpServers(session.provider) ? onDispose => this.hostMcpServersFor(session, onDispose) : undefined,
+      trustWorkspace: session.provider === "vibe" && !!session.worktree && this.host.workspaceIsTrusted?.() !== false
+        && this.vibeTrustAnswer(session) === "trusted",
       mcpServers: async (onDispose) => {
         // A failed load of an unsent continuation can fall back to session/new
         // on this same client. Its old tool process loses access before reuse.
@@ -23188,16 +23197,21 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private async decideVibeTrust(sessionId: string, decision: VibeTrustDecision, session: Session, requester?: RemoteRequester): Promise<void> {
     await this.waitForSessionStart(session);
     const client = session.client;
-    if (!client || client.sessionId !== sessionId || sessionHasWorkInFlight(session)) return;
+    if (!client || client.sessionId !== sessionId) return;
+    // The page closed its card on the tap; this frame says what still stands.
+    const show = () => {
+      const identity = session.client === client ? this.sessionIdentityFrame(session) : undefined;
+      if (identity) this.emit(session, identity);
+    };
+    if (!client.vibeTrust) { show(); return; }
     try {
-      if (!await client.decideVibeTrust(decision) || session.client !== client) return;
-      if (decision === "decline") {
-        const declined = this.state.get<Record<string, boolean>>("grok.vibeDeclinedFolders", {});
-        await this.state.update("grok.vibeDeclinedFolders", { ...declined, [projectProviderKey(this.sessionCwd(session))]: true });
-      }
+      if (!await client.decideVibeTrust(decision)) throw new Error("not saved");
+      await this.state.update("grok.vibeFolderTrust", { ...this.state.get<Record<string, string>>("grok.vibeFolderTrust", {}),
+        [this.vibeTrustKey(session)]: decision === "decline" ? "declined" : "trusted" });
+      if (session.client !== client) return;
       // A chat the person named is one they keep, with its name and what they typed.
-      const keep = this.sessionHasConversation(session) || !!this.continuationMeta(sessionId)?.customName;
-      if (decision !== "decline" && !keep && !sessionHasWorkInFlight(session)) {
+      const keep = this.sessionHasConversation(session) || !!this.continuationMeta(sessionId)?.customName || sessionHasWorkInFlight(session);
+      if (decision !== "decline" && !keep) {
         const modelId = client.currentModelId;
         const cwd = this.sessionCwd(session);
         const replacement = await this.startSession(undefined, session, "replace", undefined,
@@ -23207,11 +23221,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             this.postSessionRemoved(sessionId, cwd);
         }
       } else {
-        const identity = this.sessionIdentityFrame(session);
-        if (identity) this.emit(session, identity);
+        show();
         if (decision !== "decline") this.reportRequester(requester, "info", this.l10n("Vibe will read project instructions in your next chat."));
       }
     } catch {
+      show();
       this.reportRequester(requester, "warning", this.l10n("Could not save Vibe's folder trust decision. Try again."));
     }
   }

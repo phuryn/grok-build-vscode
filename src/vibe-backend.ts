@@ -104,7 +104,9 @@ export class VibeBackend implements AcpBackend<"vibe"> {
       return id ? [id] : [];
     });
     if (!model) return response;
-    const availableModels = options(model).filter(entry => typeof entry.value === "string").map(entry => {
+    // The picker takes an agent's first model as its default. Vibe lists its own first.
+    const rank = (entry: any) => entry.value === VIBE_DEFAULT_MODEL ? 0 : 1;
+    const availableModels = options(model).filter(entry => typeof entry.value === "string").sort((a, b) => rank(a) - rank(b)).map(entry => {
       const current = entry.value === model.currentValue;
       const levels: unknown[] = current && thinking ? options(thinking).map(level => level.value)
         : Array.isArray(entry._meta?.thinking_levels) ? entry._meta.thinking_levels : [];

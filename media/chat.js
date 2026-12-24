@@ -23176,7 +23176,7 @@ ${fullText}`
     clearWelcome();
     const card = document.createElement("div");
     card.className = "card question vibe-trust-card";
-    buildQuestionHead(card, l10n("Trust this folder?"));
+    const title = buildQuestionHead(card, l10n("Trust this folder?"));
     const body = document.createElement("div");
     body.className = "question-block";
     const repository = offer.trust === "trust_repo";
@@ -23190,7 +23190,16 @@ ${fullText}`
       const button = document.createElement("button");
       button.textContent = label;
       if (decision !== "decline") button.className = "primary";
-      button.onclick = () => vscode.postMessage({ type: "vibeTrustDecision", sessionId, decision });
+      button.onclick = () => {
+        vscode.postMessage({ type: "vibeTrustDecision", sessionId, decision });
+        // Answered on the tap: a cloud machine takes seconds to open the chat that
+        // reads the files. The host's next session frame has the last word.
+        if (decision === "decline") { card.remove(); return; }
+        card.classList.add("resolved");
+        title.textContent = repository ? l10n("Repository trusted") : l10n("Folder trusted");
+        body.textContent = l10n("Vibe reads {0} in new chats.", files.join(", "));
+        actions.remove();
+      };
       actions.appendChild(button);
     }
     card.appendChild(actions);

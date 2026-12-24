@@ -296,6 +296,49 @@ it.each(["trust_cwd", "decline"] as const)("sends the offered folder trust decis
   expect(client.vibeTrust).toBeUndefined();
 });
 
+it("opens a trusted project's worktree already trusted, and still asks when that can't be saved", async () => {
+  const client = open({ trustWorkspace: true, env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
+  const sessions = vi.fn(); client.on("session", sessions);
+  await client.start(); const { sessionId } = await client.newSession();
+  expect(client.vibeTrust).toBeUndefined();
+  expect(sessions).toHaveBeenCalledTimes(1);
+  const calls = received().filter(m => ["session/new", "_trust/decision", "session/delete"].includes(m.method));
+  await vi.waitFor(() => expect(received().some(m => m.method === "session/delete")).toBe(true));
+  const untrusted = received().find(m => m.method === "session/delete").params.sessionId;
+  expect(calls.map(m => m.method).slice(0, 3)).toEqual(["session/new", "_trust/decision", "session/new"]);
+  expect(untrusted).not.toBe(sessionId);
+
+  const refused = open({ trustWorkspace: true, cwd: fs.mkdtempSync(path.join(root, "refused-")), env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
+  await refused.start();
+  const request = (refused as any).request.bind(refused);
+  (refused as any).request = (method: string, ...rest: any[]) => method === "_trust/decision" ? Promise.reject(new Error("no")) : request(method, ...rest);
+  await refused.newSession();
+  expect(refused.vibeTrust).toMatchObject({ files: ["AGENTS.md", ".vibe/config.toml"] });
+});
+
+it("counts the project's trust answer in its worktrees, whichever was asked", async () => {
+  const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
+  await client.start(); const { sessionId } = await client.newSession();
+  const h = queueDeliveryHost(new VibeBackend(), false);
+  Object.assign(h.session, { client, activeSessionId: sessionId, hasHistory: true });
+  h.session.worktree = { path: root, label: "copy", sourceGitRoot: "/work/app" };
+  h.sidebar.modelsForSession = () => [];
+  await h.sidebar.onMessage({ type: "vibeTrustDecision", sessionId, decision: "trust_cwd" }, "local");
+  const other = new Session(); other.provider = "vibe"; other.worktree = { path: "/elsewhere", label: "two", sourceGitRoot: "/work/app" };
+  expect(h.sidebar.vibeTrustAnswer(other)).toBe("trusted");
+  h.sidebar.sessionCwd = (session: Session) => session.cwd;
+  const project = new Session(); project.provider = "vibe"; project.cwd = "/work/app";
+  expect(h.sidebar.vibeTrustAnswer(project)).toBe("trusted");
+  const unrelated = new Session(); unrelated.provider = "vibe"; unrelated.cwd = "/work/other";
+  expect(h.sidebar.vibeTrustAnswer(unrelated)).toBeUndefined();
+});
+
+it("lists Mistral 5 Flash first, which is the model the picker offers before any pin", async () => {
+  const client = open(); await client.start(); await client.newSession();
+  expect(client.availableModels[0].modelId).toBe(VIBE_DEFAULT_MODEL);
+  expect(client.availableModels.length).toBeGreaterThan(3);
+});
+
 it("keeps the approval mode the person picked when trusting a folder replaces the empty chat", async () => {
   const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
   await client.start(); const { sessionId } = await client.newSession();

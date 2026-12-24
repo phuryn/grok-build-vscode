@@ -6202,7 +6202,7 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   font-family: var(--vscode-font-family);
 }
 /* Keep submitted and recovered answers readable and copyable. */
-.card.question.resolved { opacity: 1; }
+.card.question.resolved { opacity: 1; border-left-color: var(--vscode-editorWidget-border); }
 .card .question-answer {
   font-size: 13px;
   font-weight: 600;
