@@ -333,6 +333,19 @@ it("fails the start when a trusted worktree can't be reopened, instead of runnin
   await expect(client.newSession()).rejects.toThrow("no second chat");
 });
 
+it.each([{ when: "before", kept: true }, { when: "after", kept: false }])("a message sent $when Trust decides whether the empty chat is replaced", async ({ when, kept }) => {
+  const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
+  await client.start(); const { sessionId } = await client.newSession();
+  const h = queueDeliveryHost(new VibeBackend(), false);
+  Object.assign(h.session, { client, activeSessionId: sessionId, hasHistory: false });
+  h.sidebar.modelsForSession = () => []; h.sidebar.discardAdapterEmptySession = vi.fn(async () => false);
+  if (when === "before") h.session.sendsInFlight++;
+  const trusted = h.sidebar.onMessage({ type: "vibeTrustDecision", sessionId, decision: "trust_cwd" }, "local");
+  if (when === "after") h.session.sendsInFlight++;
+  await trusted;
+  expect(h.sidebar.startSession).toHaveBeenCalledTimes(kept ? 0 : 1);
+});
+
 it("keeps a declined folder declined in its worktrees", async () => {
   const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
   await client.start(); const { sessionId } = await client.newSession();

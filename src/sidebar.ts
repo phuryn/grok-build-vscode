@@ -17526,9 +17526,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           || !["trust_cwd", "trust_repo", "decline"].includes(msg.decision)) break;
         // One pick at a time: the replacement starts with the mode picked last, and a message waits for both.
         const previous = this.pickerFor(session);
+        // A message sent before the tap belongs to this chat. One sent after it waits for the replacement.
+        const sending = session.sendsInFlight > 0;
         await this.trackPickerChange((async () => {
           if (previous) await previous;
-          await this.decideVibeTrust(msg.sessionId, msg.decision, session, requester);
+          await this.decideVibeTrust(msg.sessionId, msg.decision, session, sending, requester);
         })(), tab ? session : undefined);
         break;
       }
@@ -23198,7 +23200,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     );
   }
 
-  private async decideVibeTrust(sessionId: string, decision: VibeTrustDecision, session: Session, requester?: RemoteRequester): Promise<void> {
+  private async decideVibeTrust(sessionId: string, decision: VibeTrustDecision, session: Session, sending: boolean, requester?: RemoteRequester): Promise<void> {
     await this.waitForSessionStart(session);
     const client = session.client;
     if (!client || client.sessionId !== sessionId) return;
@@ -23217,7 +23219,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (session.client !== client) return;
       // A chat the person named is one they keep, with its name and what they typed.
       const keep = this.sessionHasConversation(session) || !!this.continuationMeta(sessionId)?.customName
-        || sessionHasWorkInFlight(session) || session.sendsInFlight > 0;
+        || sessionHasWorkInFlight(session) || sending;
       if (decision !== "decline" && !keep) {
         const modelId = client.currentModelId;
         const cwd = this.sessionCwd(session);
