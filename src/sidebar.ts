@@ -14403,6 +14403,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       const closing = affected().map((session) => {
         stopped.push(session);
+        // The turn or permission a queued message waited for is gone, so the person sends it.
+        this.pauseQueuedSends(session);
         const client = this.detachClient(session);
         this.setStatus(session, "idle");
         this.emit(session, { type: "setBusy", value: true, locked: true });
@@ -29232,6 +29234,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       this.focused = held;
       this.pool.add(this.focused);
+      // It may still hold the file or selection that was open when it was left.
+      this.refreshImplicitChip(true);
       await this.followSessionWorkspace(this.focused);
       await this.startSession(id, this.focused, "ensure", clock);
       this.markRead(this.focused);

@@ -796,6 +796,7 @@
     availableModels: [],
     currentModeId: "agent",
     confirmedModeId: "agent",
+    confirmedModes: undefined,
     // Null until a host sends `modeChanged.modes`. Absent means the old rule:
     // Muse's button hidden, Codex without Plan.
     offeredModes: null,
@@ -15329,7 +15330,18 @@
   if (IS_REMOTE) {
     window.__grokWaitingSendProvider = () => state.activeProviderNamed ? state.activeProvider : undefined;
     // A pick came back to the agent the computer is on: show the mode held for it, else its real one.
-    window.__grokShowHeldMode = (modeId) => { state.currentModeId = modeId || state.confirmedModeId; updateModeControls(); };
+    window.__grokShowHeldMode = (modeId) => {
+      state.currentModeId = modeId || state.confirmedModeId;
+      if (state.confirmedModes) {
+        state.offeredModes = state.confirmedModes.offered;
+        state.disabledModes = state.confirmedModes.disabled;
+        state.autoReviewUnsandboxed = state.confirmedModes.unsandboxed;
+      }
+      updateModeControls();
+    };
+    // Undefined until the computer has named a mode to this page.
+    window.__grokShownMode = () => state.confirmedModes && state.currentModeId;
+    window.__grokConfirmedMode = () => state.confirmedModes && state.confirmedModeId;
     window.__grokWaitingSendAgentChanged = () => l10n("The agent changed. Your unsent message is back in the input.");
   }
 
@@ -28550,6 +28562,7 @@ ${fullText}`
           ? msg.modes.filter((id) => Object.hasOwn(MODE_META, id) || Object.hasOwn(MUSE_MODE_META, id))
           : null;
         const disabled = msg.disabledModes && typeof msg.disabledModes === "object" ? msg.disabledModes : {};
+        state.confirmedModes = { offered, disabled, unsandboxed: msg.autoReviewUnsandboxed === true };
         if (modelBaseline) {
           // A live mode reply still belongs to the confirmed provider while a
           // different provider is merely previewed in the picker.

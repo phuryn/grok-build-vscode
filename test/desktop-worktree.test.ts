@@ -941,12 +941,18 @@ describe("VS Code managed worktree routing", () => {
 
   it("reopens the chat it still holds after its agent stopped, never a second one", async () => {
     const { sidebar, project } = await desktop();
-    const held = Object.assign(new Session(), { provider: "grok", activeSessionId: "history-id", cwd: project });
+    const held = Object.assign(new Session(), { provider: "grok", activeSessionId: "history-id", cwd: project,
+      chips: [makeImplicitChip(path.join(project, "left-open.ts"), "left-open.ts")] });
     sidebar.pool.add(held);
     sidebar.remoteClients = { clients: () => [] };
+    sidebar.host = { ...sidebar.host, getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) };
+    sidebar.activeEditorForContext = () => undefined;
+    sidebar.postChips = vi.fn();
     sidebar.startSession = vi.fn(async () => ({}));
     await sidebar.openSessionReserved("history-id", project);
     expect(sidebar.focused).toBe(held);
+    // Not the file that was open when it was left.
+    expect(held.chips).toEqual([]);
     expect(sidebar.startSession).toHaveBeenCalledWith("history-id", held, "ensure", undefined);
     expect([...sidebar.pool].filter((session: any) => session.activeSessionId === "history-id")).toEqual([held]);
   });

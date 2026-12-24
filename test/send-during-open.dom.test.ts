@@ -459,6 +459,24 @@ it("recognizes an empty chat on a draft-binding host without the New marker", ()
   expect((h.window as any).__grokWaitingNewChat()).toBe(false);
 });
 
+it("shows the first agent's own modes again when an offline pick comes back to it", () => {
+  const h = bootChat({ remote: true });
+  const w = h.window as any;
+  expect(w.__grokShownMode()).toBeUndefined();
+  h.frame({ type: "providerState", providers: [{ id: "muse", connected: true }, { id: "codex", connected: true }] });
+  h.frame({ type: "session", sessionId: "a", provider: "muse", currentModelId: "muse-model", models: [
+    { modelId: "muse-model", name: "Muse", provider: "muse" }, { modelId: "codex-model", name: "Codex", provider: "codex" }] });
+  h.frame({ type: "modeChanged", modeId: "agent", modes: ["yolo", "agent", "onRequest"] });
+  w.__grokPreviewHeldPicker({ type: "setMode", modeId: "yolo" });
+  w.__grokPreviewHeldPicker({ type: "setModel", provider: "codex", modelId: "codex-model" });
+  w.__grokPreviewHeldPicker({ type: "setModel", provider: "muse", modelId: "muse-model" });
+  w.__grokShowHeldMode("yolo");
+  expect([w.__grokShownMode(), w.__grokConfirmedMode()]).toEqual(["yolo", "agent"]);
+  expect(h.doc.querySelector(".compact-mode-warning")?.textContent).toContain("Allow all");
+  w.__grokShowHeldMode();
+  expect(w.__grokShownMode()).toBe("agent");
+});
+
 it("waits for the active identity before declaring a catalogued empty chat New", () => {
   const h = bootChat({ remote: true, bound: false });
   h.list("empty", [{ ...conversation("empty", alpha.cwd), numMessages: 0 }]);

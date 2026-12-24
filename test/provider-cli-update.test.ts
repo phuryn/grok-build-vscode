@@ -197,6 +197,14 @@ describe.each(["codex", "claude"] as const)("%s explicit CLI update", (provider)
     expect(host.providerCliUpdates[provider]).toMatchObject({ status: "succeeded" });
   });
 
+  it("holds a queued message whose turn or permission the update ended", async () => {
+    const { host, local } = harness(provider);
+    local.queuedSends = [{ text: "Remove the originals", chips: [] }] as any;
+    await host.updateProviderCliOnDemand(provider);
+    expect(local.queuedSendPaused).toBe(true);
+    expect(local.queuedSends).toHaveLength(1);
+  });
+
   it("reopens a chat continued from another agent before its first message", async () => {
     const { host, local, store } = harness(provider);
     local.userMessageCount = 0;
