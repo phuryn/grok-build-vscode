@@ -1722,33 +1722,27 @@ export class GrokSidebar {
     });
   }
 
-  /** Quit parks stopped queues. Update now can also restart mid-turn, so it
-   *  parks pending follow-ups too. Both restore as editable drafts. */
-  private async parkQueuedSendsForRestart(pausedOnly = false): Promise<void> {
-    const writes = [...new Set([...this.pool, this.focused])].map(async (session) => {
+  /** A queue lives only in this process. Park it on its conversation as a
+   *  draft, as a sign-out does, so the composer gets it back after a restart.
+   *  Quitting takes the queue, so it cannot also be sent. Update now keeps it:
+   *  a failed save throws and the restart does not happen, and a restart that
+   *  fails later must leave the queue able to run. */
+  private async parkQueuedSendsForRestart(quitting = false): Promise<void> {
+    const saved = this.queuesSavedForUpdate ??= new WeakMap();
+    await Promise.all([...new Set([...this.pool, this.focused])].map(async (session) => {
       const id = session?.activeSessionId;
       const items = session?.queuedSends ?? [];
-      if (!id || session.deleted || !items.length || (pausedOnly && !session.queuedSendPaused)) return;
+      if (!id || session.deleted || !items.length) return;
+      // Being delivered, or already on the conversation from the update.
+      if (quitting && (session.queuedSendCommit || session.queuedSendDispatch || saved.get(session) === items)) return;
       const chips = allQueuedChips(items);
-      session.queuedSends = [];
-      session.queuedSendCommit = undefined;
-      session.queuedSendDispatch = undefined;
-      try {
-        await this.rememberQueuedDraft(id, queuedSendsText(items), chips.length ? chips : undefined, true);
-        session.queuedSendPaused = false;
-        session.queuedSendRequiresRelay = false;
-      } catch (error) {
-        session.queuedSends = [...items, ...session.queuedSends];
-        session.queuedSendPaused = true;
-        throw error;
-      } finally {
-        if (!this.shutdown) this.emitQueuedSends(session);
-      }
-    });
-    await Promise.all(writes);
-    // A cloud update may already have claimed the queue while quit starts.
+      if (quitting) session.queuedSends = [];
+      await this.rememberQueuedDraft(id, queuedSendsText(items), chips.length ? chips : undefined, true);
+      if (!quitting) saved.set(session, items);
+    }));
     await this.sessionMetaWrites;
   }
+  private queuesSavedForUpdate?: WeakMap<Session, Session["queuedSends"]>;
 
   private trackCloudAgentActivity(session: Session, client: AcpClient, gen: number): void {
     if (!this.cloudHostUpdate) return;
@@ -4806,7 +4800,7 @@ export class GrokSidebar {
         !this.saveDesktopPaneDraft(webview, promoted)) return false;
 
     const saved = this.context.workspaceState?.get<DesktopMainDraft>(DESKTOP_MAIN_DRAFT);
-    const confirmed = saved && saved.sessionId === (this.sessionHasSavedIdentity(leaving) ? leaving.activeSessionId : undefined)
+    const confirmed = saved && saved.sessionId === (this.sessionHasConversation(leaving) ? leaving.activeSessionId : undefined)
       && pathsEqual(saved.cwd, this.sessionCwd(leaving)) ? saved : undefined;
     const closingDraft = snapshot.text === null ? confirmed : this.desktopDraftFromSnapshot(leaving, snapshot);
     if (closingDraft) this.parkClosedDesktopDraft(leaving, closingDraft);
@@ -4975,7 +4969,7 @@ export class GrokSidebar {
 
   private writeDesktopMainDraft(session: Session, draft: EditorChatDraft | undefined): void {
     this.writeEditorWorkspaceState(DESKTOP_MAIN_DRAFT, draft && {
-      ...draft, cwd: this.sessionCwd(session), sessionId: this.sessionHasSavedIdentity(session) ? session.activeSessionId : undefined,
+      ...draft, cwd: this.sessionCwd(session), sessionId: this.sessionHasConversation(session) ? session.activeSessionId : undefined,
     });
   }
 
@@ -4988,7 +4982,7 @@ export class GrokSidebar {
       if (saved && !session.activeSessionId && (saved.sessionId || this.conversationToReopen())) return;
       this.desktopMainDraftPending = false;
       if (saved && pathsEqual(saved.cwd, this.sessionCwd(session))
-          && saved.sessionId === (this.sessionHasSavedIdentity(session) ? session.activeSessionId : undefined)) {
+          && saved.sessionId === (this.sessionHasConversation(session) ? session.activeSessionId : undefined)) {
         this.restoreComposerFor(session, undefined, saved.text, saved.chips, true);
       }
     }
@@ -5514,7 +5508,7 @@ export class GrokSidebar {
     }
     // Ignore switches fired during session startup. The webview disables the
     // control while busy; this is the backstop for a click already in flight.
-    if (!client || session.priming) return;
+    if (session.priming || (!client && provider === session.provider)) return;
     // The command palette can bypass the picker's Grok lock. Never start a
     // restart or discard a deferred choice while its prompt is still running.
     if (turnIsInFlight(session) && (session.provider === "grok" || session.nextEffort)) return;
@@ -5525,7 +5519,8 @@ export class GrokSidebar {
       }
       const oldProvider = session.provider;
       const discardId = session.activeSessionId;
-      if (supportsSessionDeletion(oldProvider) && discardId) {
+      // Without a running agent there is nothing to ask. Ignoring the switch sent the next message to the old one.
+      if (client && supportsSessionDeletion(oldProvider) && discardId) {
         try { await client.deleteSession(discardId); }
         catch (error) { this.host.appendLine(`[${oldProvider}] could not discard empty session ${discardId}: ${(error as Error).message}`); }
       }
@@ -5540,7 +5535,7 @@ export class GrokSidebar {
       if (oldProvider === "grok") this.discardRestartedEmptySession(discardId, session);
       return;
     }
-    if (modelId === client.currentModelId) return;
+    if (!client || modelId === client.currentModelId) return;
     if (!modelId) {
       if (this.sessionHasConversation(session) || pendingFork) return;
       const discardId = session.activeSessionId;
@@ -5609,7 +5604,8 @@ export class GrokSidebar {
     return !!(meta?.continuationFile || meta?.promptHandoff);
   }
 
-  /** A named empty chat owns a draft under its id and can be reopened. */
+  /** An empty chat the person named is theirs: it is never cleaned up or reused. Some agents
+   *  record nothing before the first message, so its draft still follows the empty-chat rules. */
   private sessionHasSavedIdentity(session: Session): boolean {
     return this.sessionHasConversation(session) || !!this.continuationMeta(session.activeSessionId)?.customName?.trim();
   }
@@ -12008,7 +12004,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const snapshot: EditorChatState = {
       cwd: this.sessionCwd(session),
       provider: session.provider,
-      sessionId: tab.targetId ?? (this.sessionHasSavedIdentity(session) ? session.activeSessionId ?? previous?.sessionId : undefined),
+      sessionId: tab.targetId ?? (this.sessionHasConversation(session) ? session.activeSessionId ?? previous?.sessionId : undefined),
       draft,
       ...(this.host.canSwitchWorkspaceFolder ? { title: tab.panel.title } : {}),
     };
@@ -12022,7 +12018,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.editorDrafts.delete(session);
     const id = session.activeSessionId ?? tab.targetId;
     if (!id) return;
-    this.parkEditorDraftForId(id, draft, !!tab.targetId || this.sessionHasSavedIdentity(session));
+    this.parkEditorDraftForId(id, draft, !!tab.targetId || this.sessionHasConversation(session));
   }
 
   private parkEditorDraftForId(id: string, draft: EditorChatDraft, durable: boolean): void {
@@ -12031,7 +12027,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private parkClosedDesktopDraft(session: Session, draft: EditorChatDraft, targetId?: string): void {
-    const id = targetId ?? (this.sessionHasSavedIdentity(session) ? session.activeSessionId : undefined);
+    const id = targetId ?? (this.sessionHasConversation(session) ? session.activeSessionId : undefined);
     if (id) {
       this.parkEditorDraftForId(id, draft, true);
       return;
@@ -12043,7 +12039,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private restoreClosedDesktopDraft(session: Session, tab?: EditorChatTab): void {
-    if (!this.host?.canSwitchWorkspaceFolder || !session.activeSessionId || this.sessionHasSavedIdentity(session)) return;
+    if (!this.host?.canSwitchWorkspaceFolder || !session.activeSessionId || this.sessionHasConversation(session)) return;
     const drafts = this.context.workspaceState?.get<DesktopMainDraft[]>(DESKTOP_CLOSED_NEW_DRAFTS) ?? [];
     const index = drafts.findIndex(draft => pathsEqual(draft.cwd, this.sessionCwd(session)));
     if (index < 0) return;
@@ -12079,7 +12075,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private keepUnrecordedEditor(tab: EditorChatTab, id?: string): boolean {
     if (!id) return true;
     const { session } = tab;
-    if (tab.targetId || this.sessionHasSavedIdentity(session) || session.userMessageCount) return false;
+    if (tab.targetId || this.sessionHasConversation(session) || session.userMessageCount) return false;
     // Some providers mint an id before they write any history. A draft parked
     // against that id would have no conversation to reopen.
     return !!this.editorDrafts?.has(session) || session.queuedSends.length > 0;
@@ -12114,8 +12110,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private restorePersistedDraft(session: Session, recipient?: RemoteRequester | EditorChatTab | "local"): void {
     const id = session.activeSessionId;
     if (!id) return;
-    if ((!recipient || recipient === "local") && session === this.focused && this.view && !this.editorChatFor(session)
-        && (!this.context?.workspaceState || (this.chatReadyForHandoff && this.view.visible))) {
+    // Nobody sits at a cloud machine's own window, and restoring there used up the saved copy.
+    const view = isCloudEnvironment() ? undefined : this.view;
+    if ((!recipient || recipient === "local") && session === this.focused && view && !this.editorChatFor(session)
+        && (!this.context?.workspaceState || (this.chatReadyForHandoff && view.visible))) {
       const draft = this.takeParkedEditorDraftForId(id);
       if (draft) {
         this.restoreComposerFor(session, undefined, draft.text, draft.chips, true);
@@ -12125,7 +12123,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (this.pendingForkDrafts?.has(id)) return null;
       const editor = this.editorChatFor(session);
       const hasComposer =
-        (session === this.focused && this.view !== undefined) ||
+        (session === this.focused && view !== undefined) ||
         editor?.ready ||
         this.remoteClients.isActiveValueVisible(session);
       if (!hasComposer || session.needsProvider || session.activeSessionId !== id) return null;
@@ -12137,13 +12135,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (remote) {
         const clientId = this.resolveRemoteRequester(remote);
         if (!clientId || this.remoteClients.active(clientId) !== session) return null;
-      } else if (recipient === "local" && (session !== this.focused || !this.view)) return null;
+      } else if (recipient === "local" && (session !== this.focused || !view)) return null;
       const draft = meta.queuedDraft ?? "";
-      const editorRecipient = tab ?? (!recipient && (session !== this.focused || !this.view) ? editor : undefined);
+      const editorRecipient = tab ?? (!recipient && (session !== this.focused || !view) ? editor : undefined);
       if (recipient || editorRecipient || meta.queuedDraftChips) {
         const clientId = this.remoteClients.clientsForActiveValue(session)[0];
         const requester = recipient === "local" || editorRecipient ? undefined : remote ??
-          (session === this.focused && this.view ? undefined : clientId ? { clientId } : undefined);
+          (session === this.focused && view ? undefined : clientId ? { clientId } : undefined);
         this.restoreComposerFor(session, requester, draft, meta.queuedDraftChips, true, editorRecipient);
       } else this.emit(session, { type: "restoreComposer", text: draft, sessionId: id, draft: true });
       const { queuedDraft: _restored, queuedDraftChips: _chips, ...rest } = meta;
@@ -14198,6 +14196,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (choice !== "Update Anyway") return;
     }
     const previousFocus = this.focused;
+    // Every open chat closes below, whichever agent runs it.
+    await this.parkQueuedSendsForRestart(true);
     let resumeId = previousFocus.activeSessionId;
     const resumeCwd = previousFocus.cwd;
     const resumeWorktree = previousFocus.worktree;
@@ -14221,6 +14221,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // the grok.exe lock a beat after the process actually exits — running the
     // update before that loses the rename with "cannot rename locked executable".
     this.focused = this.newLocalSession();
+    this.focused.provider = previousFocus.provider;
+    this.focused.deepseekHarness = previousFocus.deepseekHarness;
     this.focused.cwd = resumeCwd;
     this.focused.worktree = resumeWorktree;
     this.post({ type: "clearMessages" });
@@ -20720,6 +20722,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   /** Not started yet: no turns, no name of its own, nothing handed over. An
    *  Antigravity fork has no turns either, but it is named and its context
    *  waits for its first prompt, so it is not a new chat. */
+  private newChatFlag(session: Session): { newChat?: boolean } {
+    if (this.sessionIsNewChat(session)) return { newChat: true };
+    return this.sessionHasConversation(session) ? {} : { newChat: false };
+  }
   private sessionIsNewChat(session: Session): boolean {
     const id = session.activeSessionId;
     if (!id || this.sessionHasSavedIdentity(session) || session.agentTitle) return false;
@@ -20745,7 +20751,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       cwd,
       ...this.sessionContinuationLinks(id),
       ...(this.sessionHasConversation(session) ? { hasHistory: true } : {}),
-      ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
+      ...this.newChatFlag(session),
       ...(session.draftKey ? { draftKey: session.draftKey } : {}),
       ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
       ...(session.provider === "vibe" && session.client?.supportsWholeSessionFork?.() ? { wholeForkSupported: true } : {}),
@@ -25027,7 +25033,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const rel = chip.originRelPath && projectPath(path.resolve(project, chip.originRelPath));
         const originRelPath = rel ? this.conversationRelPath(path.join(this.sessionCwd(target), rel), target) : undefined;
         if (chip.originRelPath && originRelPath) mentions.set(chip.originRelPath, originRelPath);
-        mapped.push(chip.originRelPath ? { ...chip, originRelPath } : chip);
+        mapped.push(chip.originRelPath ? { ...chip, originRelPath: originRelPath ?? path.resolve(project, chip.originRelPath) } : chip);
         continue;
       }
       const rel = projectPath(chip.path) ?? relativePathWithin(repository, chip.path);
@@ -25047,20 +25053,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Selected lines are read from the file the person selected them in, edits included.
       mapped.push({ ...chip, path: chip.selectionStart ? chip.path : file, relPath: rel });
     }
-    // A picker can insert a path containing spaces. Match those known paths
-    // before single-token mentions, and resolve free-typed tokens only if
-    // they name a file in the source project.
-    const picked = [...mentions.keys()].filter(name => /\s/.test(name))
-      .sort((a, b) => b.length - a.length)
-      .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const names = [...picked.map(name => `${name}(?=\\s|$)`), "[^\\s@]+"].join("|");
-    const pattern = new RegExp(`(^|\\s)@(${names})`, "g");
+    // Picked paths first and whole: they can contain spaces or another "@". Anything else typed
+    // after "@" counts only when it names a file of the project, so "@media" stays CSS.
+    const picked = [...mentions.keys()].sort((a, b) => b.length - a.length)
+      .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|\\s|[,.;:!?)](?:$|\\s))");
+    const pattern = new RegExp(`(^|\\s)@(${[...picked, "[^\\s@]+"].join("|")})`, "g");
+    const isFile = (file: string) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
     const rewritten = text.replace(pattern, (mention, boundary: string, name: string) => {
       const attached = mentions.get(name);
       if (attached !== undefined) return `${boundary}@${attached}`;
       const file = path.resolve(project, name);
       const rel = projectPath(file);
-      if (!rel || !this.conversationRelPath(file, source)) return mention;
+      if (!rel || !this.conversationRelPath(file, source) || !isFile(file)) return mention;
       return `${boundary}@${this.conversationRelPath(path.join(this.sessionCwd(target), rel), target) ? rel : file}`;
     });
     return { text: rewritten, chips: mapped };
@@ -25253,6 +25257,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       await Promise.allSettled([...this.pendingAttach, ...(this.editorPendingAttach?.get(session) ?? [])]);
       if (!canStart()) return;
       const chips = sending ? this.composerChipsForSend(session, requested) : [];
+      // Now, not after Git has prepared the checkout: the person may select something else meanwhile.
+      const ambient = session.chips.filter(chip => isImplicitChip(chip) && !chip.hidden);
       if (requested && chips.length !== requested.length) {
         throw new Error(this.l10n("Check your attachments before sending."));
       }
@@ -25273,8 +25279,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       target.provider = provider;
       target.deepseekHarness = deepseekHarness;
       target.worktree = { path: created.cwd, label: "", sourceGitRoot: created.sourceRepo, managedId: created.id, project };
-      const prompt = msg.action === "send" ? this.worktreeFirstPrompt(msg.text,
-        [...chips, ...session.chips.filter(chip => isImplicitChip(chip) && !chip.hidden)], session, target) : undefined;
+      const prompt = msg.action === "send" ? this.worktreeFirstPrompt(msg.text, [...chips, ...ambient], session, target) : undefined;
       if (prompt) target.chips = prompt.chips;
       let continuation: ProviderContinuation | undefined;
       if (continuing) {
@@ -25889,7 +25894,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * history. Runs on every history-list refresh (postSessionsListNow), which
    * every send, open, new session and delete already goes through.
    *
-   * A conversation with history or a user-given name is remembered. A live untitled one
+   * A conversation with history is remembered. A live empty one (New session)
    * clears the entry, so someone who started a new conversation is still in a
    * new one after the reload. Anything else, such as the panel's own startup
    * state before an agent runs, or the gap while an open is still loading,
@@ -25899,7 +25904,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const root = this.workspaceRoot();
     if (!root) return;
     const session = this.focused;
-    const hasConversation = this.sessionHasSavedIdentity(session);
+    const hasConversation = this.sessionHasConversation(session);
     const id = hasConversation && !session.deleted ? session.activeSessionId : undefined;
     if (!id && !commitBlank && (hasConversation || !session.client)) return;
     const key = normalizeRepoPath(root);
@@ -30502,7 +30507,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         provider: session.provider,
         ...this.sessionContinuationLinks(session.activeSessionId),
         ...(this.sessionHasConversation(session) ? { hasHistory: true } : {}),
-        ...(this.sessionIsNewChat(session) ? { newChat: true } : {}),
+        ...this.newChatFlag(session),
         ...(session.draftKey ? { draftKey: session.draftKey } : {}),
         ...(this.turnForkSupported(session) ? { turnForkSupported: true } : {}),
       ...(session.provider === "vibe" && session.client?.supportsWholeSessionFork?.() ? { wholeForkSupported: true } : {}),

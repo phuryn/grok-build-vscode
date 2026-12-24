@@ -448,10 +448,12 @@ describe("VS Code conversation editor", () => {
     if (alreadyOpen) expect(panels[0].reveal).toHaveBeenCalledOnce();
   });
 
-  it("keeps the same bound draft through a new provider id and a webview reload", async () => {
+  it.each([true, false])("keeps the same bound draft through a new provider id and a webview reload (agent still running: %s)", async (running) => {
     const { controller, first, beside, panels, binding } = setup();
     await beside("one");
     first.hasHistory = false;
+    // The agent can exit while a blank chat sits open. The switch must still happen.
+    if (!running) first.client = undefined;
     const panel = panels[0];
     panel.receive({ type: "ready" });
     panel.receive({ type: "editorChatDraft", binding: binding(panel), text: "Draft before first send" });

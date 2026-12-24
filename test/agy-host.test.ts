@@ -1002,7 +1002,7 @@ describe("Text forks through the host and an ACP subprocess", () => {
     const forkName = reopened.postLocal.mock.calls.at(-1)[0];
     expect(forkName).toMatchObject({ type: "sessionName", sessionId: id, name: "(Fork) Named original" });
     expect(forkName.hasHistory).toBeUndefined();
-    expect(forkName.newChat).toBeUndefined();
+    expect(forkName.newChat).toBe(false);
     await reopened.handleSend("Question after fork", false, reopened.focused, "local");
     await reopened.handleSend("Second send", false, reopened.focused, "local");
     expect(promptRequests(id).map(row => row.params.prompt)).toEqual([

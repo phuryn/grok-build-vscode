@@ -270,6 +270,11 @@ describe("desktop managed worktree routing", () => {
     await fs.writeFile(config, "first line\ncommitted selection\nthird line\n");
     await fs.writeFile(path.join(app, "editor.ts"), "editor content");
     await fs.writeFile(path.join(app, "other.ts"), "mention only");
+    await fs.writeFile(path.join(app, "later.ts"), "selected after Send");
+    await fs.mkdir(path.join(app, "@modal"));
+    await fs.writeFile(path.join(app, "@modal", "page.tsx"), "picked page");
+    await fs.mkdir(path.join(app, "media"));
+    await fs.writeFile(path.join(app, "media", "print.css"), "");
     const git = (...args: string[]) => execFileSync("git", ["-C", project, "-c", "user.name=Worktree Test",
       "-c", "user.email=worktree-test@example.test", "-c", "commit.gpgsign=false", ...args]);
     git("init", "-qb", "main");
@@ -287,6 +292,13 @@ describe("desktop managed worktree routing", () => {
     await sidebar.addDroppedFile(config, false);
     await sidebar.addDroppedFile(config, true);
     await sidebar.addDroppedFile(draft, false);
+    await sidebar.addDroppedFile(path.join(app, "@modal", "page.tsx"), false);
+    const create = sidebar.managedWorktrees.create.bind(sidebar.managedWorktrees);
+    sidebar.managedWorktrees.create = async (...args: unknown[]) => {
+      const made = await create(...args);
+      source.chips = [makeImplicitChip(path.join(app, "later.ts"), "later.ts")];
+      return made;
+    };
     source.chips.push(makeImplicitChip(path.join(app, "editor.ts"), "editor.ts"));
 
     const send = effortHost(undefined, false);
@@ -305,7 +317,7 @@ describe("desktop managed worktree routing", () => {
     sidebar.handleSend = send.sidebar.handleSend.bind(send.sidebar);
     await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "where", sessionId: "source", where: "worktree" }, "local");
     await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source",
-      text: "Check @config.ts and @other.ts against @draft.md" }, "local");
+      text: "Check @config.ts and @other.ts against @draft.md and @@modal/page.tsx, then add @media print" }, "local");
 
     expect(sidebar.focused.worktree.sourceGitRoot).toBe(project);
     expect(await fs.readFile(path.join(sidebar.focused.cwd, "app", "config.ts"), "utf8")).toContain("committed selection");
@@ -316,10 +328,14 @@ describe("desktop managed worktree routing", () => {
     expect.soft(prompt).toContain("`app/config.ts` (lines 1-4)");
     // The lines as the person saw them, and the original of a file the checkout doesn't have.
     expect.soft(prompt).toMatch(/\r?\nuncommitted selection\r?\n/);
-    expect.soft(prompt).toContain(`- ${source.chips.find(chip => chip.path.endsWith("draft.md"))?.path ?? draft}`);
+    expect.soft(prompt.toLowerCase().replaceAll("\\", "/")).toContain(`- ${draft.toLowerCase().replaceAll("\\", "/")}`);
     expect.soft(prompt).toContain("app/editor.ts");
     expect.soft(prompt).toMatch(/Check @app\/config\.ts and @app\/other\.ts against @\S.*draft\.md/);
     expect.soft(prompt).not.toContain("@app/draft.md");
+    // A picked path keeps its own "@", and "@media" is no file.
+    expect.soft(prompt).toContain("and @app/@modal/page.tsx, then add @media print");
+    // The open file is the one from the moment of Send.
+    expect.soft(prompt).not.toContain("later.ts");
   });
 
   it.each([["local", false, true], ["remote", false, true], ["remote", true, true], ["local", false, false], ["remote", false, false]] as const)(

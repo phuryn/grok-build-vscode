@@ -15322,6 +15322,8 @@
     if (named?.hasHistory || row?.numMessages > 0 || !transcriptHasNoTurns(true)) return false;
     if (!named) return null;
     if (named.newChat !== undefined) return named.newChat === true;
+    // Older computers don't say. A chat someone named is theirs, not the blank one.
+    if (row?.customName) return false;
     return row?.numMessages === undefined ? null : row.numMessages === 0;
   };
   if (IS_REMOTE) {

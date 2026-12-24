@@ -454,6 +454,9 @@ it("recognizes an empty chat on a draft-binding host without the New marker", ()
   h.list("empty", [{ ...conversation("empty", alpha.cwd), numMessages: 0 }]);
   h.frame({ type: "sessionName", sessionId: "empty", name: "New session", cwd: alpha.cwd });
   expect((h.window as any).__grokWaitingNewChat()).toBe(true);
+  // Named by someone, so a waiting first message must not land in it.
+  h.list("empty", [{ ...conversation("empty", alpha.cwd), numMessages: 0, customName: "Tax return" }]);
+  expect((h.window as any).__grokWaitingNewChat()).toBe(false);
 });
 
 it("waits for the active identity before declaring a catalogued empty chat New", () => {

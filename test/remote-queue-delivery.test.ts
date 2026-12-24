@@ -1,23 +1,29 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeExplicitChip, makeImageChip } from "../src/chips";
 import { queueSnapshotId } from "../src/queued-send";
-import { parseRemoteWebviewMsg } from "../src/remote-frames";
+import { CLOUD_ENVIRONMENT_ENV, parseRemoteWebviewMsg } from "../src/remote-frames";
 import { Session } from "../src/session";
 import { deliveryId, queueDeliveryHost, type QueueHost } from "./remote-queue-fixture";
 import { DeepSeekBackend } from "../src/deepseek-backend";
 import { tmpdir } from "node:os";
 
+afterEach(() => { vi.unstubAllEnvs(); });
+
 describe("remote queue delivery", () => {
-  it.each(["local", "remote"] as const)("restores a stopped queue once in the %s composer after host shutdown", async (surface) => {
+  it.each([["local", "stopped"], ["remote", "stopped"], ["local", "waiting"], ["cloud", "waiting"]] as const)(
+    "restores to the %s composer a queue that was %s when the host shut down", async (surface, state) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, surface === "cloud" ? "1" : "");
     const h = queueDeliveryHost();
     const attachment = makeExplicitChip("/fixture/config.ts", "config.ts", 2, 4);
     h.session.chips = [attachment];
     h.sidebar.armCancelRecovery = vi.fn();
     await h.submit("first", "Check my settings", [attachment.id]);
     await h.submit("second", "Keep the old defaults");
-    await h.receive({ type: "cancel" });
-    h.finish();
-    expect(h.session.queuedSendPaused).toBe(true);
+    if (state === "stopped") {
+      await h.receive({ type: "cancel" });
+      h.finish();
+      expect(h.session.queuedSendPaused).toBe(true);
+    } else expect(h.session.queuedSends).toHaveLength(2);
     Object.assign(h.sidebar, {
       sessionMetaWrites: Promise.resolve(), providerRuns: new Map(), turnOrderTimers: new Set(),
       deviceLogins: new Map(), adapterHistoryClients: new Map(), pendingConfirms: new Map(),
@@ -39,6 +45,11 @@ describe("remote queue delivery", () => {
     reopened.sidebar.editorChats.clear();
     const recipient = surface === "local" ? "local" : { clientId: "viewer" };
     const frames = surface === "local" ? reopened.local : reopened.remote;
+    if (surface === "cloud") {
+      // The machine's own window opens first, and nobody can see it.
+      reopened.sidebar.restorePersistedDraft(reopened.session, "local");
+      reopened.sidebar.restorePersistedDraft(reopened.session);
+    }
     reopened.sidebar.restorePersistedDraft(reopened.session, recipient);
     reopened.sidebar.restorePersistedDraft(reopened.session, recipient);
     await reopened.sidebar.sessionMetaWrites;

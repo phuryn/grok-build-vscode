@@ -490,6 +490,26 @@ describe("grok explicit CLI update", () => {
     expect(host.startSession).toHaveBeenCalledWith("grok-thread");
   });
 
+  it("reopens another agent's chat on that agent, with every queued message kept", async () => {
+    const host = grokHarness(() => ({ stdout: JSON.stringify({ updateAvailable: true }), stderr: "" }));
+    host.focused.provider = "codex";
+    host.focused.activeSessionId = "codex-thread";
+    host.focused.queuedSends = [{ text: "After this", chips: [] }];
+    host.focused.queuedSendPaused = true;
+    const background = Object.assign(new Session(), { provider: "claude", activeSessionId: "claude-thread",
+      queuedSends: [{ text: "Then that", chips: [] }] });
+    host.pool.add(background);
+    host.rememberQueuedDraft = vi.fn(async () => {});
+    host.disposePool.mockImplementation(async () => {
+      expect(host.rememberQueuedDraft.mock.calls).toEqual([
+        ["codex-thread", "After this", undefined, true], ["claude-thread", "Then that", undefined, true]]);
+    });
+    await host.updateGrokCliOnDemand();
+    expect(host.disposePool).toHaveBeenCalledOnce();
+    expect(host.focused.provider).toBe("codex");
+    expect(host.startSession).toHaveBeenCalledWith("codex-thread");
+  });
+
   it("closes a tab sharing the replaced session before the Grok update", async () => {
     const host = grokHarness(() => ({ stdout: JSON.stringify({ updateAvailable: true }), stderr: "" }));
     const dispose = vi.fn();
