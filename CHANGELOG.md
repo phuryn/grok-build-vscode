@@ -8,12 +8,17 @@
 
 - **Install and sign in from Settings → Providers**, on the computer, from a phone or on a cloud machine. AFK Pilot downloads Mistral's own program from its releases and checks it before the first run. The computer opens Mistral's page; a phone or a cloud machine shows a link and a short code. If you already have `vibe-acp`, it uses yours.
 - **Approvals with the diff.** Ask for approval, Accept edits or Auto approve, and a thinking level per model.
-- **Trust this folder?** Vibe ignores a project's `AGENTS.md` and settings until you trust the folder. The chat asks when it finds them.
+- **Trust this folder?** Vibe ignores a project's `AGENTS.md` and settings until you trust the folder. The chat asks when it finds them, once per project: its worktrees follow the same answer.
 - **Questions and helpers.** Answer Vibe's questions in the chat, and see each helper it starts and what it was asked to do.
 - **Go back.** Edit or rewind a prompt in the same chat, branch from a reply, or fork the chat. Before you rewind, it lists the file changes Vibe can still undo, and you choose.
 - **Move a chat to or from Mistral Vibe** with the model picker, like the other agents.
 - **Plan use in the context popup**, with a note when further use is billed.
 - A message you send while Vibe works waits its turn, or use **Stop and send**. Vibe has no Plan mode.
+
+### Fixed
+
+- **An answered question no longer looks open.** Its card loses the colored edge once you answer, for every agent.
+- **Muse Code keeps steering, skills, Compact and Fork on a slow computer.** Checking what the installed version supports could run out of time, and the chat went without them.
 
 ## 5.0.2 — 2026-12-23
 
