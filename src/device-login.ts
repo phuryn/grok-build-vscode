@@ -296,7 +296,7 @@ export function deviceLoginFailureText(
   displayName: string,
   output = "",
 ): string {
-  if (failure === "expired") return "This sign-in expired after five minutes. Start again.";
+  if (failure === "expired") return provider === "vibe" ? "This sign-in expired. Start again." : "This sign-in expired after five minutes. Start again.";
   // Antigravity signs in through Google's page.
   if (provider === "agy" && failure === "failed") {
     // `agy acp --login` when Google refuses the pasted code (1.5.17:

@@ -176,6 +176,7 @@ export interface TarHeader {
   size: number;
   type: string;
   mode: number;
+  linkName?: string;
 }
 
 export function tarRegularFileMode(
@@ -214,16 +215,21 @@ export function parseTarHeader(block: Buffer): TarHeader | undefined {
   const prefix = tarString(block, 345, 155);
   const fullName = prefix ? `${prefix}/${name}` : name;
   if (!fullName) throw new Error("Tar entry has no name.");
+  const type = tarString(block, 156, 1) || "0";
   return {
     name: fullName,
     size: tarOctal(block, 124, 12),
-    type: tarString(block, 156, 1) || "0",
+    type,
     mode: tarOctal(block, 100, 8) & 0o777,
+    ...(type === "2" ? { linkName: tarString(block, 157, 100) } : {}),
   };
 }
 
 /** The extraction target for an archive entry, refusing anything that escapes `root`. */
 export function safeTarDestination(root: string, entryName: string): string {
+  if (entryName.includes("\0") || /^(?:[a-z]:|\\\\)/i.test(entryName) || (process.platform === "win32" && entryName.includes(":"))) {
+    throw new Error(`Unsafe tar entry path: ${entryName}`);
+  }
   const normalized = path.posix.normalize(entryName.replace(/\\/g, "/")).replace(/^\.\//, "");
   if (!normalized || normalized === "." || normalized.startsWith("/") || normalized === ".." || normalized.startsWith("../")) {
     throw new Error(`Unsafe tar entry path: ${entryName}`);
@@ -253,12 +259,16 @@ export async function extractTarFile(
   destinationRoot: string,
   platform: NodeJS.Platform = process.platform,
   signal?: AbortSignal,
+  preserveSymlinks = false,
 ): Promise<string[]> {
   await fs.promises.mkdir(destinationRoot, { recursive: true });
   const handle = await fs.promises.open(tarPath, "r");
   const extracted: string[] = [];
   let position = 0;
   let longName: string | undefined;
+  let longLink: string | undefined;
+  let pax: Record<string, string> = {};
+  const links: { target: string; linkName: string }[] = [];
   try {
     const stat = await handle.stat();
     while (position + 512 <= stat.size) {
@@ -269,12 +279,27 @@ export async function extractTarFile(
       const payloadPosition = position;
       const paddedSize = Math.ceil(header.size / 512) * 512;
       if (payloadPosition + paddedSize > stat.size) throw new Error("Truncated tar entry.");
-      if (header.type === "L") {
+      if (preserveSymlinks && (header.type === "x" || header.type === "g")) {
+        if (header.size > 1024 * 1024) throw new Error("Tar metadata is too large.");
+        const data = await readExactly(handle, header.size, payloadPosition);
+        for (let offset = 0; offset < data.length;) {
+          const space = data.indexOf(32, offset);
+          const length = Number(data.toString("ascii", offset, space));
+          if (space < offset || !Number.isSafeInteger(length) || length <= space - offset + 1 || offset + length > data.length) throw new Error("Invalid tar metadata.");
+          const record = data.toString("utf8", space + 1, offset + length - 1);
+          const equals = record.indexOf("=");
+          if (header.type === "x" && equals > 0) pax[record.slice(0, equals)] = record.slice(equals + 1);
+          offset += length;
+        }
+      } else if (header.type === "L" || preserveSymlinks && header.type === "K") {
         if (header.size > 1024 * 1024) throw new Error("Tar long name is too large.");
-        longName = (await readExactly(handle, header.size, payloadPosition)).toString("utf8").replace(/\0.*$/s, "");
+        const value = (await readExactly(handle, header.size, payloadPosition)).toString("utf8").replace(/\0.*$/s, "");
+        if (header.type === "L") longName = value;
+        else longLink = value;
       } else if (header.type === "0" || header.type === "\0") {
-        const target = safeTarDestination(destinationRoot, longName || header.name);
+        const target = safeTarDestination(destinationRoot, pax.path || longName || header.name);
         longName = undefined;
+        pax = {};
         await fs.promises.mkdir(path.dirname(target), { recursive: true });
         const extractedMode = tarRegularFileMode(header.mode, platform);
         const mode = extractedMode === undefined ? {} : { mode: extractedMode };
@@ -286,16 +311,42 @@ export async function extractTarFile(
         );
         extracted.push(target);
       } else if (header.type === "5") {
-        const directoryName = longName || header.name;
+        const directoryName = pax.path || longName || header.name;
         longName = undefined;
+        pax = {};
         if (!/^\.\/?$/.test(directoryName)) {
           const target = safeTarDestination(destinationRoot, directoryName);
           await fs.promises.mkdir(target, { recursive: true });
         }
+      } else if (preserveSymlinks && header.type === "2") {
+        const target = safeTarDestination(destinationRoot, pax.path || longName || header.name);
+        const linkName = pax.linkpath ?? longLink ?? header.linkName ?? "";
+        if (!linkName || path.isAbsolute(linkName) || path.win32.isAbsolute(linkName)) throw new Error("Unsafe tar symlink.");
+        const relative = path.relative(destinationRoot, path.resolve(path.dirname(target), linkName));
+        if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) throw new Error("Unsafe tar symlink.");
+        links.push({ target, linkName });
+        longName = undefined;
+        longLink = undefined;
+        pax = {};
       } else {
+        if (preserveSymlinks && header.type !== "x" && header.type !== "g") throw new Error(`Unsupported tar entry type: ${header.type}`);
         longName = undefined;
       }
       position = payloadPosition + paddedSize;
+    }
+    // Install links only after writing every ordinary entry, so extraction
+    // cannot follow archive-controlled directory symlinks.
+    for (const { target } of links) await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    for (const { target, linkName } of links) {
+      signal?.throwIfAborted();
+      await fs.promises.symlink(linkName, target);
+    }
+    if (links.length) {
+      const root = await fs.promises.realpath(destinationRoot);
+      for (const { target } of links) {
+        const relative = path.relative(root, await fs.promises.realpath(target));
+        if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) throw new Error("Unsafe tar symlink target.");
+      }
     }
   } finally {
     await handle.close();

@@ -10,6 +10,13 @@ let sessions = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) :
 let running;
 let permission;
 let nextId = 0;
+let delegated = false;
+let attempt;
+const authFile = path.join(root, 'vibe-fixture-auth.json');
+let signedIn = fs.existsSync(authFile) ? JSON.parse(fs.readFileSync(authFile, 'utf8')) : process.env.FAKE_VIBE_SIGNED_OUT !== '1';
+const apiKey = !!process.env.FAKE_VIBE_API_KEY;
+const status = () => ({ authenticated: signedIn || apiKey, authState: apiKey ? 'process_env' : signedIn ? 'os_keyring' : 'signed_out',
+  signOutAvailable: signedIn && !apiKey, customDomain: null, customDomainLocked: false, configError: null });
 const write = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
 const reply = (id, result) => write({ id, result });
 const error = (id, code, message) => write({ id, error: { code, message, data: null } });
@@ -52,9 +59,29 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   }
   const session = sessions[params.sessionId];
   switch (method) {
-    case 'initialize': return reply(id, frames.initialize);
+    case 'initialize': {
+      delegated = params.clientCapabilities?._meta?.['browser-auth-delegated'] === true;
+      return reply(id, { ...frames.initialize, authMethods: frames.initialize.authMethods.filter(m => m.id !== 'browser-auth-delegated' || delegated) });
+    }
+    case '_auth/status': return reply(id, status());
+    case 'authenticate': {
+      if (!delegated || params.methodId !== 'browser-auth-delegated') return error(id, -32602, 'Unsupported method');
+      if (params._meta?.action === 'start') {
+        attempt = 'fixture-attempt';
+        const flow = process.env.VIBE_CLI_OIDC_FLOW === 'device' ? 'device' : 'browser';
+        return reply(id, { _meta: { 'browser-auth-delegated': { attemptId: attempt, flow, expiresAt: new Date(Date.now() + 600000).toISOString(), signInUrl: 'https://example.test/sign-in', ...(flow === 'device' ? { userCode: 'TEST-CODE', verificationUri: 'https://example.test/device', verificationUriComplete: 'https://example.test/device?user_code=TEST-CODE' } : {}) } } });
+      }
+      if (params._meta?.action !== 'complete' || !attempt || params._meta.attemptId !== attempt) return error(id, -32602, 'Invalid attempt');
+      if (process.env.FAKE_VIBE_HOLD_AUTH === '1') return;
+      signedIn = true; fs.writeFileSync(authFile, JSON.stringify(true)); attempt = undefined;
+      return reply(id, { _meta: { 'browser-auth-delegated': { attemptId: 'fixture-attempt', status: 'completed' } } });
+    }
+    case 'logout': {
+      if (apiKey) return error(id, -32602, 'Environment key');
+      signedIn = false; fs.writeFileSync(authFile, JSON.stringify(false)); return reply(id, {});
+    }
     case 'session/new': {
-      if (process.env.FAKE_VIBE_SIGNED_OUT === '1') return error(id, -32000, 'Sign in to Mistral to continue.');
+      if (!signedIn && !apiKey) return error(id, -32000, 'Sign in to Mistral to continue.');
       const created = makeSession(params.cwd);
       reply(id, info(created)); sendCommands(created.sessionId); return;
     }

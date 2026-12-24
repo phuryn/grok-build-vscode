@@ -198,6 +198,8 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "cancelCodexInstall":
     case "installDeepSeek":
     case "cancelDeepSeekInstall":
+    case "installVibe":
+    case "cancelVibeInstall":
     case "installAgy":
     case "cancelAgyInstall":
     case "checkGrokUpdate":
@@ -651,7 +653,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (raw.key !== undefined && (typeof raw.key !== "string" || !raw.key || raw.key.length > 512 || /\s|[\x00-\x1f\x7f]/.test(raw.key))) return null;
       break;
     case "disconnectProvider":
-      if (raw.provider !== "agy" && raw.provider !== "deepseek") return null;
+      if (raw.provider !== "agy" && raw.provider !== "deepseek" && raw.provider !== "vibe") return null;
       break;
     case "agySignIn":
       if (raw.method !== "google" && raw.method !== "api-key") return null;

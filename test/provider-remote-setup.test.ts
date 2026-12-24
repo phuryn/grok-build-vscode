@@ -31,7 +31,7 @@ function host() {
 }
 
 describe("remote provider setup", () => {
-  it.each(["installAgy", "cancelAgyInstall", "agySignIn", "installDeepSeek", "cancelDeepSeekInstall", "deepseekConnect", "disconnectProvider"] as const)("admits %s only at full tier, without a conversation", type => {
+  it.each(["installAgy", "cancelAgyInstall", "agySignIn", "installDeepSeek", "cancelDeepSeekInstall", "installVibe", "cancelVibeInstall", "deepseekConnect", "disconnectProvider"] as const)("admits %s only at full tier, without a conversation", type => {
     expect(INBOUND_DISPOSITION[type]).toBe("full");
     expect(REMOTE_REQUIRES_BOUND_SESSION[type]).toBe(false);
     for (const isCloud of [false, true]) {
@@ -39,6 +39,10 @@ describe("remote provider setup", () => {
       expect(allowFromRemote(type, "propose", { isCloud })).toBe(false);
       expect(allowFromRemote(type, "read-only", { isCloud })).toBe(false);
     }
+  });
+
+  it.each(["installVibe", "cancelVibeInstall"] as const)("validates the Vibe-specific %s message", type => {
+    expect(parseWebviewMsg({ type })).toEqual({ type });
   });
 
   it.each(["agy", "deepseek"] as const)("routes %s install progress and completion to the requester", async provider => {
@@ -80,7 +84,7 @@ describe("remote provider setup", () => {
     expect(s.sendRemoteRequester.mock.calls.at(-1)[1]).toMatchObject({ state: provider === "agy" ? "missing-agy" : "missing-deepseek", reason: expect.stringContaining("cancelled") });
   });
 
-  it.each(["agy", "deepseek"] as const)("disconnects %s without a host dialog, even during a reply", async provider => {
+  it.each(["agy", "deepseek", "vibe"] as const)("disconnects %s without a host dialog, even during a reply", async provider => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "");
     const { s } = host(); s.focused.provider = provider; s.focused.status = "busy";
     s.finishProviderLogout = vi.fn();
@@ -91,7 +95,7 @@ describe("remote provider setup", () => {
     expect(parseWebviewMsg({ type: "disconnectProvider", provider: "unknown" })).toBeNull();
   });
 
-  it.each(["agy", "deepseek"] as const)("reveals chat before a VS Code Settings %s Connect reply", async provider => {
+  it.each(["agy", "deepseek", "vibe"] as const)("reveals chat before a VS Code Settings %s Connect reply", async provider => {
     const { s } = host(); s.onMessage = vi.fn();
     s.chatReadyForHandoff = true;
     await s.onSettingsPanelMessage({ type: "runGrokLogin", provider });
@@ -100,7 +104,7 @@ describe("remote provider setup", () => {
     expect(s.onMessage).toHaveBeenCalledWith({ type: "runGrokLogin", provider }, "local");
   });
 
-  it.each(["agy", "deepseek"] as const)("waits for cold chat's ready before answering Settings %s Connect", async provider => {
+  it.each(["agy", "deepseek", "vibe"] as const)("waits for cold chat's ready before answering Settings %s Connect", async provider => {
     const { s } = host(); s.onMessage = vi.fn();
     await s.onSettingsPanelMessage({ type: "runGrokLogin", provider });
     expect(s.onMessage).not.toHaveBeenCalled();
@@ -111,6 +115,93 @@ describe("remote provider setup", () => {
     expect(s.onMessage).toHaveBeenCalledOnce();
     expect(s.onMessage).toHaveBeenCalledWith({ type: "runGrokLogin", provider }, "local");
     expect(s.pendingProviderSetup).toBeUndefined();
+  });
+});
+
+describe("Vibe account lifecycle", () => {
+  it("starts remote authorization without granting consent before the credential is verified", async () => {
+    const { s } = host();
+    s.locateProvider = vi.fn(() => "/installed");
+    s.hasProviderConsent = vi.fn(() => false);
+    s.startDeviceLogin = vi.fn();
+    s.setProviderConnected = vi.fn();
+    await s.onMessage({ type: "runGrokLogin", provider: "vibe" }, "remote", "phone");
+    expect(s.setProviderConnected).not.toHaveBeenCalled();
+    expect(s.startDeviceLogin).toHaveBeenCalledWith("vibe", "/installed", "phone", { remote: true });
+  });
+
+  it.each([false, true])("grants consent only after a live Vibe verification (cancelled=%s)", async cancelled => {
+    const { s } = host();
+    const controller = new AbortController();
+    s.probeVibeAuth = vi.fn(async () => { if (cancelled) controller.abort(); return true; });
+    s.setProviderNeedsLogin = vi.fn();
+    s.setProviderConnected = vi.fn();
+    s.warmVibeModels = vi.fn();
+    s.updateVibeOnUpgrade = vi.fn();
+    s.deviceLoginSession = vi.fn(() => s.focused);
+    s.adoptSessionsForConnectedProvider = vi.fn();
+    const send = vi.fn();
+    await s.confirmDeviceLoginInner("vibe", send, "Mistral Vibe", () => ({}), controller.signal);
+    if (cancelled) {
+      expect(s.setProviderConnected).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    } else {
+      expect(s.setProviderConnected).toHaveBeenCalledWith("vibe", true);
+      expect(send).toHaveBeenCalledWith({ status: "done" });
+    }
+  });
+
+  it.each([false, true])("signs Vibe out from the desk command and a cloud machine's button (cloud=%s)", async cloud => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud ? "1" : "");
+    vi.stubEnv("MISTRAL_API_KEY", "");
+    const { s } = host();
+    s.locateProvider = vi.fn(() => "/installed");
+    s.providerRunSignal = () => new AbortController().signal;
+    s.finishProviderLogout = vi.fn();
+    let authenticated = true;
+    const client = { start: vi.fn(), authStatus: vi.fn(async () => ({ authenticated, signOutAvailable: authenticated })),
+      logout: vi.fn(async () => { authenticated = false; }), dispose: vi.fn() };
+    s.vibeAuthClient = vi.fn(() => client);
+    if (cloud) await s.onMessage({ type: "logout", provider: "vibe" }, "remote", "phone");
+    else {
+      s.disconnectProvider = vi.fn();
+      await s.onMessage({ type: "logout", provider: "vibe" }, "local");
+      expect(s.disconnectProvider).toHaveBeenCalledOnce();
+      expect(client.logout).not.toHaveBeenCalled();
+      await s.logout("vibe", { signOutCli: true });
+    }
+    expect(client.logout).toHaveBeenCalledOnce();
+    expect(client.authStatus).toHaveBeenCalledTimes(2);
+    expect(s.finishProviderLogout).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { where: "computer", clientId: undefined, flow: undefined }, { where: "phone", clientId: "phone", flow: "device" },
+  ])("shows a sign-in only where it was asked for, and a project switch leaves it running ($where)", async ({ clientId, flow }) => {
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "");
+    const { s } = host();
+    s.providerRunSignal = () => new AbortController().signal;
+    s.host.openExternal = vi.fn(); s.remoteClients.tabToken = () => "same-tab";
+    s.deviceLoginPreflightShown = new Set(); s.deviceLogins = new Map(); s.providerLoginAttempts = new Map();
+    s.beginDeviceLoginWork = vi.fn(); s.endDeviceLoginWork = vi.fn();
+    s.post = vi.fn(); s.sendRemoteClient = vi.fn(); s.broadcastRemoteDevice = vi.fn(); s.switchRepo = vi.fn();
+    const started = { attemptId: "a", expiresAt: new Date(Date.now() + 60_000).toISOString(), signInUrl: "https://example.test/link", flow: flow ?? "browser",
+      ...(flow ? { userCode: "CODE", verificationUri: "https://example.test/device", verificationUriComplete: "https://example.test/device?user_code=CODE" } : {}) };
+    const client = { start: vi.fn(), authStatus: vi.fn(async () => ({ authenticated: false, signOutAvailable: false })), dispose: vi.fn(async () => {}),
+      authenticate: vi.fn((_: string, __: number, meta: any) => meta.action === "start" ? Promise.resolve({ _meta: { "browser-auth-delegated": started } }) : new Promise(() => {})) };
+    s.vibeAuthClient = vi.fn(() => client);
+    await s.startDeviceLogin("vibe", "/installed", clientId, { remote: !!clientId });
+    const shown = clientId ? s.sendRemoteClient : s.post;
+    await vi.waitFor(() => expect(shown.mock.calls.at(-1).at(-1)).toMatchObject({ device: { status: "waiting" } }));
+    expect(s.vibeAuthClient.mock.calls[0][2]).toBe(flow);
+    expect(shown.mock.calls.at(-1).at(-1).device).toMatchObject(flow ? { url: started.verificationUriComplete, code: "CODE" } : { url: started.signInUrl });
+    expect(clientId ? s.post : s.sendRemoteClient).not.toHaveBeenCalled();
+    expect(s.broadcastRemoteDevice).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(s.host.openExternal).toHaveBeenCalledTimes(clientId ? 0 : 1));
+    await s.onMessage({ type: "selectRepo", cwd: "/other" }, clientId ? "remote" : "local", clientId).catch(() => {});
+    expect(client.dispose).not.toHaveBeenCalled();
+    expect(s.deviceLogins.has("vibe")).toBe(true);
+    s.deviceLogins.get("vibe").handle.cancel();
   });
 });
 

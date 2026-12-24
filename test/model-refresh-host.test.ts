@@ -44,6 +44,10 @@ vi.mock("../src/acp", async original => {
       ] } } });
     }
     async authenticate() { agent.calls.push(`${this.provider} authenticate`); }
+    async authStatus() {
+      agent.calls.push(`${this.provider} authStatus`);
+      return { authenticated: !agent.credentialError, signOutAvailable: !agent.credentialError };
+    }
     async newSession() {
       agent.calls.push(`${this.provider} newSession`);
       this.sessionId = agent.sessionId;
@@ -151,7 +155,14 @@ describe("the daily read of every agent's models", () => {
     await s.refreshStaleModelLists();
     expect(models(provider)[0].modelId).toBe(provider === "muse" ? "wonder" : "new");
     expect(agent.calls).not.toContain(`${provider} prompt`);
+    if (provider === "vibe") expect(agent.calls.indexOf("vibe authStatus")).toBeLessThan(agent.calls.indexOf("vibe newSession"));
     expect(agent.calls.at(-1)).toBe(`${provider} dispose`);
+  });
+
+  it("observes Vibe credentials without starting a session", async () => {
+    const { s } = makeHost(["vibe"], { vibe: stale() });
+    expect(await s.reprobeProviderCredentials("vibe")).toBe(true);
+    expect(agent.calls).toEqual(["vibe start", "vibe authStatus", "vibe dispose"]);
   });
 
   it("reads one agent at a time, and only the ones whose list is old", async () => {

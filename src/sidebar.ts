@@ -71,7 +71,7 @@ import {
   CODEX_MANAGED_VERSION, codexManagedRelease, installManagedCodex, isCodexManagedRelease,
   managedCodexBinaryVersion, newestManagedCodex, type CodexManagedRelease,
 } from "./codex-managed-installer";
-import { CODEX_MANAGED_UPGRADE_TIMEOUT_MS, claimManagedCodexUpgrade, updateManagedCodexOnUpgrade } from "./codex-managed-upgrade";
+import { CODEX_MANAGED_UPGRADE_TIMEOUT_MS, claimManagedCodexUpgrade, claimManagedUpgrade, updateManagedCodexOnUpgrade } from "./codex-managed-upgrade";
 import { CLI_NPM_PACKAGE, cliUpdatePlan, selfUpdateArgs } from "./cli-update-plan";
 import { warmCodexModelCache } from "./codex-model-cache";
 import { CLAUDE_ACP_ADAPTER_VERSION, CLAUDE_PINNED_CLI_VERSION, CLAUDE_USAGE_MIN_INTERVAL_MS, ClaudeBackend, isClaudeCredentialError } from "./claude-backend";
@@ -173,7 +173,9 @@ import { OPENAI_STT_MODEL } from "./openai-voice";
 import { MuseVoiceTimeoutError } from "./muse-voice";
 import { summarizeForSpeech } from "./speech-summary";
 import type { PromptResultMeta, PromptUsage, SessionInfoContext } from "./acp-dispatch";
-import { VibeBackend, locateVibeCli } from "./vibe-backend";
+import { VibeBackend, locateVibeCli, vibeEnvironment } from "./vibe-backend";
+import { installManagedVibe, newestManagedVibe, vibeManagedRelease, managedVibeVersion, vibeManagedRoot, resolveVibeManagedRelease } from "./vibe-managed-installer";
+import { runVibeSignIn, vibeAuthStatus } from "./vibe-auth";
 import { DeepSeekBackend, DEEPSEEK_COLD_REOPEN, DEEPSEEK_IMAGE_REFUSAL, type DeepSeekHarness } from "./deepseek-backend";
 import { readDeepSeekHistory } from "./deepseek-history";
 import { DEEPSEEK_API_KEY_SECRET, deepseekKey, validDeepSeekKey, isDeepSeekCredentialError, deepseekPromptErrorText } from "./deepseek-auth";
@@ -1080,7 +1082,10 @@ export class GrokSidebar {
   private deepseekKeySource?: "environment" | "saved";
   private vibeSessionCache = new Map<string, SessionListEntry[]>();
   private vibeModelProbe?: Promise<boolean>;
-  private vibeLocated = false;
+  private vibeInstallAbort?: AbortController;
+  private vibeInstall?: Omit<Extract<HostMsg, { type: "agyInstallProgress" }>, "type" | "provider">;
+  private vibeSignOutAvailable?: boolean;
+  private vibeUpgradeChecked = false;
   private deepseekSessionCache = new Map<string, SessionListEntry[]>();
   private deepseekModelProbe?: Promise<void>;
   private providerConnectionState: ProviderConnections = {};
@@ -1361,7 +1366,7 @@ export class GrokSidebar {
     "setRoutinePaused",
     "runRoutineNow",
     "setShowThinking",
-    "setExperimentalAntigravity", "setExperimentalDeepSeek", "installDeepSeek", "cancelDeepSeekInstall", "deepseekConnect", "disconnectProvider",
+    "setExperimentalAntigravity", "setExperimentalDeepSeek", "installDeepSeek", "cancelDeepSeekInstall", "installVibe", "cancelVibeInstall", "deepseekConnect", "disconnectProvider",
     "cancelAgyInstall",
     "setAppPurpose",
     "listManagedWorktrees",
@@ -2285,7 +2290,13 @@ export class GrokSidebar {
       return this.museCliPath;
     }
     if (provider === "agy") return this.installedAgyCli();
-    if (provider === "vibe") return locateVibeCli(this.host.getConfiguration("grok").get<string>("vibeCliPath", ""));
+    if (provider === "vibe") {
+      const configured = this.host.getConfiguration("grok").get<string>("vibeCliPath", "");
+      const storage = this.context?.globalStorageUri?.fsPath;
+      const binary = locateVibeCli(configured) ?? (!configured.trim() && storage ? newestManagedVibe(storage)?.binary : undefined);
+      if (binary && storage && managedVibeVersion(storage, binary) && this.hasProviderConsent("vibe")) void this.updateVibeOnUpgrade(binary);
+      return binary;
+    }
     if (provider === "deepseek") return locateDeepSeek({
       configuredPath: this.host.getConfiguration("grok").get<string>("deepseekPath", ""), storageRoot: this.context.globalStorageUri.fsPath,
     });
@@ -2539,6 +2550,33 @@ export class GrokSidebar {
     for (const session of this.remoteClients.detachedActiveValues()) rearm(session);
   }
 
+  private vibeAuthClient(cliPath: string, signal: AbortSignal, flow?: "device"): AcpClient {
+    const client = new AcpClient({ signal, cliPath, cwd: this.projectHomeDir(), backend: new VibeBackend(),
+      env: vibeEnvironment(process.env, flow), log: () => {}, initializeTimeoutMs: 25_000, refuseServerRequests: true });
+    client.on("initialized", (init) => {
+      if (!signal.aborted && typeof init?.agentInfo?.version === "string") {
+        this.providerCliVersions.vibe = init.agentInfo.version;
+      }
+    });
+    return client;
+  }
+
+  private async probeVibeAuth(signal = this.providerRunSignal("vibe"), connecting = false): Promise<boolean> {
+    const cliPath = this.locateProvider("vibe");
+    if (!cliPath || !connecting && !this.hasProviderConsent("vibe") || signal.aborted) return false;
+    const client = this.vibeAuthClient(cliPath, signal);
+    try {
+      await client.start();
+      const status = await vibeAuthStatus(client);
+      if (signal.aborted || this.locateProvider("vibe") !== cliPath) return false;
+      this.vibeSignOutAvailable = status.signOutAvailable;
+      this.setProviderNeedsLogin("vibe", !status.authenticated);
+      this.postProviderState();
+      return status.authenticated;
+    } catch { return false; }
+    finally { await client.dispose(); }
+  }
+
   private warmVibeModels(background = false): Promise<boolean> {
     if (this.vibeModelProbe) return this.vibeModelProbe;
     const cliPath = this.locateProvider("vibe");
@@ -2547,8 +2585,16 @@ export class GrokSidebar {
     const signal = this.providerRunSignal("vibe");
     const probe = (async () => {
       const client = new AcpClient({ signal, cliPath, cwd, backend: new VibeBackend(), log: () => {} });
+      client.on("initialized", init => {
+        if (!signal.aborted && typeof init?.agentInfo?.version === "string") this.providerCliVersions.vibe = init.agentInfo.version;
+      });
       try {
         await client.start();
+        const status = await vibeAuthStatus(client);
+        if (signal.aborted) return false;
+        this.vibeSignOutAvailable = status.signOutAvailable;
+        this.setProviderNeedsLogin("vibe", !status.authenticated);
+        if (!status.authenticated) return false;
         const { sessionId } = await client.newSession();
         await client.deleteSession(sessionId);
         if (signal.aborted || this.locateProvider("vibe") !== cliPath) return false;
@@ -2703,7 +2749,10 @@ export class GrokSidebar {
   private async reprobeProviderCredentials(provider: AcpProvider, requireProof = false, background = false): Promise<boolean> {
     if (!this.hasProviderConsent(provider)) return false;
     const signal = this.providerRunSignal(provider);
-    if (provider === "vibe") return this.warmVibeModels(background);
+    if (provider === "vibe") {
+      const ready = await this.probeVibeAuth(signal);
+      return ready;
+    }
     if (provider === "deepseek") {
       await this.warmConnectedDeepSeekModels();
       return !!(await this.deepseekCredential()).key;
@@ -2864,6 +2913,7 @@ export class GrokSidebar {
         if (provider === "muse") await this.readMuseModels();
         else if (provider === "agy") await this.readAgyModels();
         else if (provider === "deepseek") await this.warmConnectedDeepSeekModels(true);
+        else if (provider === "vibe") await this.warmVibeModels(true);
         else await this.reprobeProviderCredentials(provider, false, true);
       } catch (error) {
         this.host.appendLine(`[${provider}] could not re-read the model list${provider === "agy" ? "" : `: ${errorDetail(error)}`}`);
@@ -2933,10 +2983,10 @@ export class GrokSidebar {
     clientId?: string,
     opts: { remote: boolean; agyProfile?: AgyProfile } = { remote: true },
   ): Promise<void> {
-    if (!this.hasProviderConsent(provider)) return;
+    if (provider !== "vibe" && !this.hasProviderConsent(provider)) return;
     if (provider === "agy" && !isCloudEnvironment() && (opts.remote || clientId)) return;
     if (provider === "agy") await this.prepareAgyCli(cliPath);
-    if (!this.hasProviderConsent(provider)) return;
+    if (provider !== "vibe" && !this.hasProviderConsent(provider)) return;
     const displayName = providerDisplayName(provider);
     const isCloud = isCloudEnvironment();
     // The entry is created before the runner so `send` reads the CURRENT
@@ -2967,7 +3017,7 @@ export class GrokSidebar {
         }
         entry.last = device;
         const message = this.providerLoginMessage(provider, device);
-        if (provider === "agy" && isCloud) {
+        if ((provider === "agy" || provider === "vibe") && isCloud) {
           this.postLocal(message);
           this.broadcastRemoteDevice(message);
         } else if (entry.clientId) this.sendRemoteClient(entry.clientId, message);
@@ -2978,7 +3028,7 @@ export class GrokSidebar {
 
     const unavailable = deviceLoginUnavailable(provider, { isCloud });
     // Antigravity has no login command: it signs in over ACP (`runAgySignIn`).
-    const plan: DeviceLoginPlan | undefined = provider === "agy" ? { args: [] } : deviceLoginPlan(provider);
+    const plan: DeviceLoginPlan | undefined = provider === "agy" || provider === "vibe" ? { args: [] } : deviceLoginPlan(provider);
     // Before anything is spawned. A person who reads this fixes a setting in
     // fifteen seconds; a person who reads the failure afterwards has already
     // waited for it.
@@ -3070,7 +3120,7 @@ export class GrokSidebar {
     let handle: DeviceLoginHandle | undefined;
     const callbacks: DeviceLoginCallbacks = {
       onPrompt: (prompt) => {
-        if (signal.aborted || !this.hasProviderConsent(provider)) return;
+        if (signal.aborted || provider !== "vibe" && !this.hasProviderConsent(provider)) return;
         send({
           status: "waiting",
           url: prompt.url,
@@ -3079,12 +3129,12 @@ export class GrokSidebar {
         });
       },
       onInputRejected: (message) => {
-        if (signal.aborted || !this.hasProviderConsent(provider) || entry.last?.status !== "waiting") return;
+        if (signal.aborted || provider !== "vibe" && !this.hasProviderConsent(provider) || entry.last?.status !== "waiting") return;
         send({ ...entry.last, submitted: false, message });
       },
       onDone: (result) => {
         settled = true;
-        if (this.deviceLogins.get(provider)?.handle === handle) {
+        if (!(provider === "vibe" && result.ok) && this.deviceLogins.get(provider)?.handle === handle) {
           this.deviceLogins.delete(provider);
         }
         // The hold is NOT released here on success: confirmDeviceLogin is still
@@ -3093,7 +3143,7 @@ export class GrokSidebar {
         // Cancellation arrives here too (runDeviceLogin settles `cancelled`),
         // so this covers the cancel path without the handler knowing the token.
         if (!result.ok) this.endDeviceLoginWork(workId);
-        if (signal.aborted || !this.hasProviderConsent(provider)) {
+        if (signal.aborted || provider !== "vibe" && !this.hasProviderConsent(provider)) {
           this.endDeviceLoginWork(workId);
           return;
         }
@@ -3116,7 +3166,9 @@ export class GrokSidebar {
           // during a silent 30s probe was the owner's very first retest note.
           send({ status: "verifying" });
           void this.confirmDeviceLogin(provider, send, displayName, workId,
-            () => ({ clientId: entry.clientId, tabToken: entry.tabToken }), signal, opts.agyProfile);
+            () => ({ clientId: entry.clientId, tabToken: entry.tabToken }), signal, opts.agyProfile).finally(() => {
+              if (provider === "vibe" && this.deviceLogins.get(provider)?.handle === handle) this.deviceLogins.delete(provider);
+            });
           return;
         }
         this.host.appendLine(`[${provider}] device login failed (${result.failure}) after ${elapsed}s: ${result.output.slice(-2000)}`);
@@ -3126,7 +3178,12 @@ export class GrokSidebar {
         });
       },
     };
-    if (provider === "agy" && isCloud) {
+    if (provider === "vibe") {
+      // At the computer Vibe picks: a link, or a code over SSH and in containers.
+      const elsewhere = isCloud || opts.remote || !!clientId;
+      handle = runVibeSignIn(this.vibeAuthClient(cliPath, signal, elsewhere ? "device" : undefined), callbacks,
+        elsewhere ? undefined : url => this.host.openExternal(url));
+    } else if (provider === "agy" && isCloud) {
       // No browser here, and agy refuses ACP `authenticate` without one
       // (1.5.17). `agy acp --login` prints Google's link, then reads back the
       // code or the address of the page Google lands on, and exits.
@@ -3150,7 +3207,7 @@ export class GrokSidebar {
   private providerLoginMessage(provider: AcpProvider, device?: Extract<HostMsg, { type: "onboarding" }>["device"]): HostMsg {
     return { type: "onboarding", state: providerLoginState(provider), platform: process.platform,
       provider, ...(device ? { launched: true, device } : {}),
-      ...(provider === "agy" && isCloudEnvironment() ? { deviceWide: true } : {}) };
+      ...((provider === "agy" || provider === "vibe") && isCloudEnvironment() ? { deviceWide: true } : {}) };
   }
 
   /**
@@ -3230,9 +3287,9 @@ export class GrokSidebar {
     const delays = [0, 2_000, 5_000, 10_000, 20_000];
     for (const delay of delays) {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-      if (signal.aborted || !this.hasProviderConsent(provider)) return;
-      const ready = provider === "agy" || await this.deviceLoginCredentialReady(provider);
-      if (signal.aborted || !this.hasProviderConsent(provider)) return;
+      if (signal.aborted || provider !== "vibe" && !this.hasProviderConsent(provider)) return;
+      const ready = provider === "agy" || (provider === "vibe" ? await this.probeVibeAuth(signal, true) : await this.deviceLoginCredentialReady(provider));
+      if (signal.aborted || provider !== "vibe" && !this.hasProviderConsent(provider)) return;
       if (ready) {
         if (provider === "agy") {
           this.agyGoogleAuthenticated[agyProfile ?? "cli"] = true;
@@ -3255,6 +3312,11 @@ export class GrokSidebar {
         // and (since the flag is also what re-arms auth recovery) the next send
         // reuses the process built on the dead token. A refresh does not fix it.
         this.setProviderNeedsLogin(provider, false);
+        if (provider === "vibe") {
+          await this.setProviderConnected(provider, true);
+          if (signal.aborted) return;
+          void this.warmVibeModels();
+        }
         send({ status: "done" });
         // The same follow-through Settings' "Check again" runs. Promoting the
         // account is not the job — putting an agent on the screen that just
@@ -3614,6 +3676,63 @@ export class GrokSidebar {
     }
   }
 
+  private async installManagedVibeCli(requester?: RemoteRequester): Promise<void> {
+    if (this.vibeInstallAbort) return;
+    const provider = "vibe" as const;
+    const post = (state: "missing-vibe" | "vibe-login", reason?: string) =>
+      this.postProviderSetup({ type: "onboarding", state, provider, reason, platform: process.platform }, requester);
+    if (this.locateProvider(provider)) { post("vibe-login"); return; }
+    if (this.host.getConfiguration("grok").get<string>("vibeCliPath", "").trim()) {
+      post("missing-vibe", "Correct grok.vibeCliPath or clear it to use the managed install.");
+      return;
+    }
+    const controller = new AbortController();
+    this.vibeInstallAbort = controller;
+    let lastStep = "";
+    const progress = (phase: "downloading" | "verifying" | "installing" | "idle", value?: { receivedBytes: number; totalBytes?: number }, reason?: string) => {
+      const step = `${phase}:${value?.totalBytes ? Math.floor(value.receivedBytes / value.totalBytes * 100) : -1}`;
+      if (step === lastStep) return;
+      lastStep = step;
+      this.vibeInstall = { phase, ...value, reason };
+      this.postProviderState();
+    };
+    try {
+      progress("downloading");
+      const binary = await installManagedVibe({ storageRoot: this.context.globalStorageUri.fsPath,
+        signal: controller.signal, onProgress: progress });
+      this.providerCliVersions.vibe = managedVibeVersion(this.context.globalStorageUri.fsPath, binary);
+      progress("idle");
+      post("vibe-login");
+      void this.claimVibeUpgrade();
+    } catch (error) {
+      const reason = controller.signal.aborted ? "Installation cancelled." : `Mistral Vibe installation failed: ${errorDetail(error)}`;
+      progress("idle", undefined, reason);
+      post("missing-vibe", reason);
+    } finally {
+      if (this.vibeInstallAbort === controller) this.vibeInstallAbort = undefined;
+      this.postProviderState();
+    }
+  }
+
+  private async claimVibeUpgrade(): Promise<boolean> {
+    return claimManagedUpgrade(vibeManagedRoot(this.context.globalStorageUri.fsPath), this.context.extensionVersion).catch(() => false);
+  }
+
+  private async updateVibeOnUpgrade(binary: string): Promise<void> {
+    if (this.vibeUpgradeChecked || !this.hasProviderConsent("vibe")) return;
+    const storageRoot = this.context.globalStorageUri.fsPath;
+    const installed = managedVibeVersion(storageRoot, binary);
+    if (!installed || !this.context.extensionVersion) return;
+    this.vibeUpgradeChecked = true;
+    if (!await this.claimVibeUpgrade()) return;
+    const signal = AbortSignal.any([this.providerRunSignal("vibe"), AbortSignal.timeout(CODEX_MANAGED_UPGRADE_TIMEOUT_MS)]);
+    try {
+      const release = await resolveVibeManagedRelease({ signal });
+      if (!release || !versionIsOlder(installed, release.version)) return;
+      await installManagedVibe({ storageRoot, signal, release, keepBinaries: [binary] });
+    } catch { this.host.appendLine("[vibe] Managed update failed; continuing with the installed CLI."); }
+  }
+
   private async installManagedCodexCli(): Promise<void> {
     if (this.codexInstallAbort) return;
     const alreadyLocated = this.locateProvider("codex");
@@ -3663,7 +3782,6 @@ export class GrokSidebar {
     const connected: ProviderConnections = { ...this.providerConnections() };
     for (const provider of this.providerConnectChecks ?? []) connected[provider] = false;
     const located = this.locatedProviders();
-    this.vibeLocated = located.vibe === true;
     const versions = this.providerCliVersions ?? {};
     const needsLogin = this.providerNeedsLogin ?? {};
     const grokConnected = connected.grok === true && located.grok === true;
@@ -3684,8 +3802,12 @@ export class GrokSidebar {
       type: "providerState",
       providerContinuation: true,
       providers: [
-        { id: "vibe", connected: connected.vibe === true && located.vibe === true, keepsCliSignIn: true, clientMcp: true,
-          ...(needsLogin.vibe ? { needsLogin: true } : {}), ...(located.vibe ? {} : { unavailableReason: "vibe-acp not found" }) },
+        { id: "vibe", connected: connected.vibe === true && located.vibe === true && !needsLogin.vibe, ...button, clientMcp: true, remoteSetup: true,
+          vibeCli: { installed: !!located.vibe, size: vibeManagedRelease()?.size, progress: this.vibeInstall },
+          ...(located.vibe && versions.vibe ? { cliVersion: versions.vibe } : {}),
+          ...((this.vibeSignOutAvailable === false || process.env.MISTRAL_API_KEY) && connected.vibe && !needsLogin.vibe
+            ? { signOutAvailable: false, ...(process.env.MISTRAL_API_KEY ? { keySource: "environment" as const } : {}) } : {}),
+          ...(needsLogin.vibe ? { needsLogin: true } : {}) },
         { id: "deepseek", connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true, clientMcp: true,
           keySource: this.deepseekKeySource, ...(needsLogin.deepseek ? { needsLogin: true } : {}), ...(located.deepseek ? { cliVersion: DEEPSEEK_VERSION } : {}) },
         { id: "muse", connected: museConnected, ...button, clientMcp: true,
@@ -3828,7 +3950,7 @@ export class GrokSidebar {
         if (opts.credentials === true) {
           await this.reprobeProviderCredentials(provider).catch(() => false);
           // The others' credential probe reads their list on the way.
-          if (provider === "muse" || provider === "agy") await this.rereadProviderModels(provider);
+          if (provider === "muse" || provider === "agy" || provider === "vibe" && !this.providerNeedsLogin?.vibe) await this.rereadProviderModels(provider);
         }
         if (provider !== "grok" && provider !== "agy" && provider !== "deepseek" && provider !== "vibe") await this.reprobeProviderVersion(provider);
       }));
@@ -3851,7 +3973,7 @@ export class GrokSidebar {
     const saved = this.state.get<ProjectProviderDefaults>(PROJECT_PROVIDER_DEFAULTS_KEY, {})[
       projectProviderKey(cwd)
     ];
-    if (saved && (usable.includes(saved.provider) || saved.provider === "vibe" && this.hasProviderConsent("vibe"))) return saved.provider;
+    if (saved && usable.includes(saved.provider)) return saved.provider;
     return usable[0] ?? "grok";
   }
 
@@ -4046,7 +4168,7 @@ export class GrokSidebar {
       // Usable, not connected: a provider that cannot answer contributes no
       // rows to the picker, so its heading and its stale cached models go with
       // it (owner, 2026-08-17: "Not connected => Not visible").
-      [...new Set([session.provider, ...this.usableProviders(), ...(this.vibeLocated && !this.hasProviderConsent("vibe") ? ["vibe" as const] : [])])],
+      [...new Set([session.provider, ...this.usableProviders()])].filter(id => id !== "vibe" || this.usableProviders().includes(id)),
       this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {}),
       { provider: session.provider, models: ownModels, currentModelId },
     ), windows, session.provider);
@@ -5198,7 +5320,7 @@ export class GrokSidebar {
 
   private static readonly EDITOR_CHAT_PROVIDER_SETUP_TYPES = new Set<WebviewMsg["type"]>([
     "runGrokLogin", "runInstallCmd", "runMuseInstallCmd", "installCodex", "installAgy",
-    "installDeepSeek", "logout", "disconnectProvider", "agySignIn", "deepseekConnect",
+    "installDeepSeek", "installVibe", "logout", "disconnectProvider", "agySignIn", "deepseekConnect",
   ]);
 
   /** Push the `grok.terminalShell` preference (#46) into the shared shell
@@ -5360,8 +5482,7 @@ export class GrokSidebar {
     // restart or discard a deferred choice while its prompt is still running.
     if (turnIsInFlight(session) && (session.provider === "grok" || session.nextEffort)) return;
     if (provider !== session.provider) {
-      if (provider === "vibe" && this.locateProvider(provider) && !this.hasProviderConsent(provider)) await this.setProviderConnected(provider, true);
-      if (!this.connectedProviders().includes(provider)) {
+      if (!this.connectedProviders().includes(provider) || provider === "vibe" && !this.usableProviders().includes(provider)) {
         this.reportRequester(requester, "warning", `${providerDisplayName(provider)} is not connected.`);
         return;
       }
@@ -12808,7 +12929,20 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       else void this.host.showErrorMessage(text);
     };
     if (provider === "vibe") {
-      await this.disconnectProvider(provider, opts.report, opts.fromRemote || isCloudEnvironment());
+      const binary = this.locateProvider(provider);
+      if (!binary || this.vibeSignOutAvailable === false || process.env.MISTRAL_API_KEY) return;
+      this.providerLoginAttempts?.get(provider)?.abort();
+      this.deviceLogins?.get(provider)?.handle.cancel();
+      const client = this.vibeAuthClient(binary, this.providerRunSignal(provider));
+      try {
+        await client.start();
+        const status = await vibeAuthStatus(client);
+        if (status.authenticated && !status.signOutAvailable) return;
+        if (status.authenticated) await client.logout();
+        if ((await vibeAuthStatus(client)).authenticated) throw new Error("Still signed in");
+        await this.finishProviderLogout("vibe", opts.report);
+      } catch { fail("Mistral Vibe sign-out failed. Try again."); }
+      finally { await client.dispose(); }
       return;
     }
     if (provider === "deepseek") {
@@ -12993,7 +13127,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * binary.
    */
   async signOutAgentCli(): Promise<void> {
-    const offered: AcpProvider[] = ["grok", ...this.connectedProviders().filter((id) => id !== "grok" && id !== "vibe")];
+    const offered: AcpProvider[] = ["grok", ...this.connectedProviders().filter((id) => id !== "grok"
+      && (id !== "vibe" || this.vibeSignOutAvailable !== false && !process.env.MISTRAL_API_KEY))];
     let provider: AcpProvider = "grok";
     if (offered.length > 1) {
       const pick = await this.host.showQuickPick(
@@ -13428,6 +13563,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.agyInstallAbort = undefined;
     this.deepseekInstallAbort?.abort(new Error("Installation cancelled."));
     this.deepseekInstallAbort = undefined;
+    this.vibeInstallAbort?.abort(new Error("Installation cancelled."));
+    this.vibeInstallAbort = undefined;
     try { this.keepAwake.stop(); } catch { /* the pid watcher reaps it anyway */ }
     try { this.settingsEditor?.dispose(); } catch { /* tab already gone */ }
     this.settingsEditor = undefined;
@@ -13570,8 +13707,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       `[${provider}] CLI ${cached.cliVersion ?? "unknown"} -> ${version}; re-reading the model catalog`,
     );
     if (signal.aborted) return;
-    // These two have no credential probe that opens a session.
-    if (provider === "muse" || provider === "agy") await this.rereadProviderModels(provider);
+    // These providers do not read models during a credential probe.
+    if (provider === "muse" || provider === "agy" || provider === "vibe") await this.rereadProviderModels(provider);
     else await this.reprobeProviderCredentials(provider);
   }
 
@@ -15110,6 +15247,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.postProviderState();
       }
       if (session.provider === "agy") this.noteAgyVersion(init?.agentInfo?.version, cliPath);
+      if (session.provider === "vibe" && typeof init?.agentInfo?.version === "string") {
+        this.providerCliVersions.vibe = init.agentInfo.version;
+        this.postProviderState();
+      }
       const steering = sessionSteeringStateMessage(session);
       this.emit(session, {
         type: "initialized",
@@ -17495,6 +17636,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "installDeepSeek":
         await this.installManagedDeepSeekCli(requester);
         break;
+      case "installVibe":
+        await this.installManagedVibeCli(requester);
+        break;
+      case "cancelVibeInstall":
+        this.vibeInstallAbort?.abort(new Error("Installation cancelled."));
+        break;
       case "cancelDeepSeekInstall":
         this.deepseekInstallAbort?.abort(new Error("Installation cancelled."));
         break;
@@ -17838,24 +17985,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : "grok";
         if (provider === "vibe") {
-          if (!this.locateProvider(provider)) {
+          const binary = this.locateProvider(provider);
+          if (!binary) {
             this.postProviderSetup({ type: "onboarding", state: "missing-vibe", provider }, requester);
             break;
           }
-          await this.setProviderConnected(provider, true);
-          const own = session.provider === provider;
-          const hasConversation = this.sessionHasConversation(session);
-          const retry = own && this.providerNeedsLogin?.vibe && !sessionHasWorkInFlight(session);
-          if (retry || !session.client && (!hasConversation || own)) {
-            const resumeId = own && hasConversation ? session.activeSessionId : undefined;
-            session.provider = provider;
-            await this.rememberProjectProvider(this.sessionCwd(session), provider);
-            await this.startSession(resumeId, session, "replace", undefined, { pinProvider: true });
-          } else {
-            const connected = await this.warmVibeModels();
-            if (connected) await this.adoptSessionsForConnectedProvider(provider, session);
-            this.postProviderSetup({ type: "onboarding", state: connected ? "provider-connected" : "vibe-login", provider }, requester);
-          }
+          if (this.hasProviderConsent(provider)) this.setProviderNeedsLogin(provider, true);
+          await this.startDeviceLogin(provider, binary, clientId, { remote: origin === "remote" });
           break;
         }
         if (provider === "deepseek") {
@@ -18022,7 +18158,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "disconnectProvider":
-        if (msg.provider === "agy" || msg.provider === "deepseek") {
+        if (msg.provider === "vibe") {
+          await this.disconnectProvider("vibe", (text) => this.reportRequester(requester, "error", text), origin === "remote");
+        } else if (msg.provider === "agy" || msg.provider === "deepseek") {
           await this.logout(msg.provider, { fromRemote: origin === "remote", report: (text) => this.reportRequester(requester, "error", text) });
         }
         break;
@@ -18112,6 +18250,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "submitDeviceLoginCode": {
         if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : "grok";
+        if (provider === "vibe") break;
         const running = this.deviceLogins.get(provider);
         if (!running) break;
         const code = typeof msg.code === "string" ? msg.code.trim() : "";
@@ -18142,7 +18281,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // Back to the plain sign-in panel, with no code and no failure. The
         // person cancelled; telling them it failed would be a small lie.
         const message = this.providerLoginMessage(provider);
-        if (provider === "agy" && isCloudEnvironment()) {
+        if ((provider === "agy" || provider === "vibe") && isCloudEnvironment()) {
           this.postLocal(message);
           this.broadcastRemoteDevice(message);
         } else if (clientId) this.sendRemoteClient(clientId, message);
@@ -18169,7 +18308,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           break;
         }
         if (!this.hasProviderConsent(provider)) {
-          if (provider === "muse" || provider === "agy") {
+          if (provider === "muse" || provider === "agy" || provider === "vibe") {
             const message: HostMsg = { type: "onboarding", state: providerLoginState(provider), provider, platform: process.platform };
             if (clientId) this.sendRemoteClient(clientId, message);
             else if (tab) replyLocal(message);
@@ -29903,7 +30042,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private pendingRemoteHandoff?: Extract<HostMsg, { type: "showRemoteHandoff" }>;
   private chatReadyForHandoff = false;
-  private pendingProviderSetup?: "agy" | "deepseek";
+  private pendingProviderSetup?: "agy" | "deepseek" | "vibe";
 
   private async flushProviderSetup(): Promise<void> {
     if (!this.chatReadyForHandoff || !this.pendingProviderSetup) return;
@@ -30001,8 +30140,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     snap.push(initial);
     if (this.cloudHostUpdate) snap.push(this.cloudHostUpdate.snapshot);
     snap.push(this.providerStateMessage());
-    const agyLogin = this.deviceLogins?.get("agy")?.last;
-    if (isCloudEnvironment() && agyLogin) snap.push(this.providerLoginMessage("agy", agyLogin));
+    if (isCloudEnvironment()) for (const provider of ["agy", "vibe"] as const) {
+      const login = this.deviceLogins?.get(provider)?.last;
+      if (login) snap.push(this.providerLoginMessage(provider, login));
+    }
     if (this.remoteCanImportProjects(clientId)) {
       const offer = this.projectImport?.currentMessage();
       if (offer) snap.push(offer);
@@ -30221,7 +30362,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
     // Setup dialogs live in chat.js, not in this separate VS Code webview.
-    if (msg.type === "runGrokLogin" && (msg.provider === "agy" || msg.provider === "deepseek")) {
+    if (msg.type === "runGrokLogin" && (msg.provider === "agy" || msg.provider === "deepseek" || msg.provider === "vibe")) {
       this.pendingProviderSetup = msg.provider;
       await this.host.revealChatView();
       await this.flushProviderSetup();

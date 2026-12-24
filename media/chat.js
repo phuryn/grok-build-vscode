@@ -30,7 +30,8 @@
       if (namesProvider(message, "muse") && !museAvailable) return false;
       if ((namesProvider(message, "deepseek") || ["installDeepSeek", "cancelDeepSeekInstall", "deepseekConnect", "setDeepSeekHarness"].includes(message.type)) && !deepseekAdvertised) return false;
       if (namesProvider(message, "agy") && !agyAdvertised) return false;
-      if (namesProvider(message, "vibe") && !vibeAdvertised) return false;
+      if ((namesProvider(message, "vibe") || ["installVibe", "cancelVibeInstall"].includes(message.type)) && !vibeAdvertised) return false;
+      if ((["installVibe", "cancelVibeInstall"].includes(message.type) || namesProvider(message, "vibe") && ["runGrokLogin", "cancelDeviceLogin", "logout", "disconnectProvider"].includes(message.type)) && !state.providers.some(p => p.id === "vibe" && p.vibeCli && (!IS_REMOTE || p.remoteSetup))) return false;
       if ((message.type === "configureGoogleVoice" || (message.type === "setVoiceBackend" && message.value === "google"))
         && typeof state.voiceBackendState?.hasGoogle !== "boolean") return false;
       if (message.type === "setVoiceBackend" && message.value === "muse"
@@ -5363,7 +5364,7 @@
     models = models.filter((model) => ((model.provider || state.activeProvider) !== "muse" || museAvailable)
       && ((model.provider || state.activeProvider) !== "deepseek" || deepseekAdvertised)
       && ((model.provider || state.activeProvider) !== "agy" || agyAdvertised)
-      && ((model.provider || state.activeProvider) !== "vibe" || vibeAdvertised)
+      && ((model.provider || state.activeProvider) !== "vibe" || vibeAdvertised && state.providers.some(p => p.id === "vibe" && p.connected && !p.needsLogin))
       && !signInProviders.includes(model.provider || state.activeProvider));
     if (grouped) {
       models = offeredProviders().flatMap((provider) => models.filter((model) =>
@@ -12943,7 +12944,7 @@
       : [];
     const unconnectedProviders = state.providersKnown
       ? order.filter((id) => {
-          if (!supported.has(id) || id === "vibe" || byId.get(id)?.connected === true) return false;
+          if (!supported.has(id) || id === "vibe" && !byId.get(id)?.vibeCli || byId.get(id)?.connected === true) return false;
           if (IS_REMOTE && (id === "agy" || id === "deepseek" || id === "vibe") && !providerRemoteSetup(id)) return false;
           return true;
         })
@@ -14838,7 +14839,7 @@
     // silently — so offering Connect there would be a button that does nothing,
     // which is worse than the honest dead end it replaced. Capability, never a
     // version check.
-    if (!(state.hostCaps && state.hostCaps.remoteAgentSignIn)) {
+    if (IS_REMOTE && !(state.hostCaps && state.hostCaps.remoteAgentSignIn)) {
       status("Sign in at the desk");
       return `<div class="onb">` +
         `<p class="onb-heading">Sign in at the desk</p>` +
@@ -14923,7 +14924,7 @@
       status("Starting sign-in");
       return `<div class="onb">` +
         `<p class="onb-heading">${escapeHtml(l10n("Connecting {0}", name))}</p>` +
-        `<p class="onb-desc">${provider === "agy"
+        `<p class="onb-desc">${provider === "vibe" ? escapeHtml(l10n("Starting Mistral Vibe…")) : provider === "agy"
           ? (googlePaste
             ? "Starting Antigravity&hellip; the Google sign-in link will appear here."
             : escapeHtml(l10n("Starting Antigravity… Google's sign-in opens in your browser in a moment.")))
@@ -15004,14 +15005,14 @@
     const nothingConnected = !((state.providers || []).some((p) => p && p.connected));
     const cloudFresh = !!(state.hostCaps && state.hostCaps.remoteAgentSignOut) && nothingConnected;
     const offer = (provider && !cloudFresh ? [provider] : offeredProviders())
-      .filter(id => (id !== "muse" || museAvailable) && ((id !== "agy" && id !== "deepseek") || providerSetupAvailable(id)));
+      .filter(id => (id !== "muse" || museAvailable) && ((id !== "agy" && id !== "deepseek" && id !== "vibe") || providerSetupAvailable(id)) && (id !== "vibe" || state.providers.some(p => p.id === "vibe" && p.vibeCli)));
     // A cloud machine's three agents are not equal offers: Grok is the native
     // one. Ranking is the cloud-only part; every agent that has a headless
     // flow is offered, including Claude Code's paste-code sign-in.
     const cloudHost = !!(state.hostCaps && state.hostCaps.remoteAgentSignOut);
     const buttons = offer
       .map((id) => {
-        const label = id === "vibe" ? l10n("Mistral Vibe (experimental)") : cloudHost && id === "grok" ? `Connect ${NAMES[id]} (recommended)` : l10n("Connect {0}", NAMES[id]);
+        const label = id === "vibe" ? l10n("Connect {0}", l10n("Mistral Vibe (experimental)")) : cloudHost && id === "grok" ? `Connect ${NAMES[id]} (recommended)` : l10n("Connect {0}", NAMES[id]);
         // The mark the reader already knows from the model picker and the
         // provider rows. currentColor, so it takes the button's foreground.
         return `<button class="onb-action" type="button" data-act="connectRemote" data-provider="${id}">`
@@ -15122,6 +15123,10 @@
   function renderConnectWizard() {
     if (!connectWizard) return;
     const provider = connectWizard.provider;
+    if (provider === "vibe" && vibeAdvertised) {
+      connectWizard.body.innerHTML = vibePanel(state.deviceLoginByProvider.vibe || connectWizard.lastDevice, state.onboardingInfo);
+      return;
+    }
     if (provider === "deepseek" && deepseekAdvertised) {
       connectWizard.body.innerHTML = deepseekPanel(connectWizard.deepseekMode || "deepseek-login", state.onboardingInfo); return;
     }
@@ -15165,7 +15170,16 @@
    * wherever the click came from — the card, Settings, or another tab.
    */
   function syncConnectWizard(provider, device, mode, info) {
-    if (!provider || provider === "vibe") return;
+    if (!provider) return;
+    if (provider === "vibe") {
+      if (!vibeAdvertised || !providerSetupAvailable(provider)) return;
+      if (mode === "provider-connected" || device?.status === "done") { if (connectWizard?.provider === provider) closeConnectWizard(); return; }
+      if (device || mode === "missing-vibe" || mode === "vibe-login") {
+        openConnectWizard(provider);
+        if (connectWizard) { connectWizard.lastDevice = device; renderConnectWizard(); }
+      }
+      return;
+    }
     if (!IS_REMOTE && connectWizard && connectWizard.provider === provider) {
       connectWizard.checking = false;
       connectWizard.launched = !!(info && info.launched);
@@ -15271,6 +15285,7 @@
     "muse-login": true,
     "agy-login": true,
     "deepseek-login": true,
+    "vibe-login": true,
     "auth-required": true,
   };
 
@@ -15381,9 +15396,27 @@
 
   function paintVibeCard(mode, onb) {
     if (mode !== "missing-vibe" && mode !== "vibe-login") return false;
-    const missing = mode === "missing-vibe";
-    onb.innerHTML = `<div class="onb"><p class="onb-heading">${escapeHtml(l10n(missing ? "Mistral Vibe not found" : "Sign in to Mistral Vibe"))}</p><p class="onb-desc">${escapeHtml(l10n(missing ? "Install vibe-acp on the computer running this workspace." : "Run vibe-acp --setup in a terminal on the computer running this workspace."))}</p><button class="onb-action onb-secondary" data-act="recheckProvider" data-provider="vibe">${escapeHtml(l10n("Re-check"))}</button></div>`;
+    onb.innerHTML = vibePanel(state.deviceLoginByProvider.vibe, state.onboardingInfo);
     return true;
+  }
+  function vibePanel(device, info) {
+    const provider = state.providers.find(p => p.id === "vibe") || {};
+    const cli = provider.vibeCli;
+    if (!cli || !providerSetupAvailable("vibe")) return `<div class="onb"><p class="onb-desc">${escapeHtml(l10n("Connect Mistral Vibe on the computer running this workspace."))}</p></div>`;
+    if (cli.installed) {
+      if (device) return remoteConnectPanel("vibe-login", { provider: "vibe", device }, null);
+      if (provider.connected) return `<div class="onb"><p class="onb-heading">${escapeHtml(l10n("Mistral Vibe is connected."))}</p></div>`;
+      return `<div class="onb"><p class="onb-heading">${escapeHtml(l10n("Sign in to Mistral Vibe"))}</p><button class="onb-action" data-act="connectProvider" data-provider="vibe">${escapeHtml(l10n("Sign in"))}</button></div>`;
+    }
+    const progress = cli.progress;
+    const installing = progress && progress.phase !== "idle";
+    const percent = progress?.totalBytes ? Math.floor(100 * (progress.receivedBytes || 0) / progress.totalBytes) : null;
+    const label = progress?.phase === "downloading" ? l10n("Downloading Mistral Vibe") : progress?.phase === "verifying" ? l10n("Verifying download") : l10n("Installing Mistral Vibe");
+    const size = cli.size ? ` (${Math.round(cli.size / 1000000)} MB)` : "";
+    return `<div class="onb"><p class="onb-heading">${escapeHtml(l10n("Install Mistral Vibe"))}</p><p class="onb-desc">${escapeHtml(l10n("Experimental"))}</p>`
+      + (progress?.reason || info?.reason ? `<p class="onb-install-error" role="alert">${escapeHtml(progress?.reason || info.reason)}</p>` : "")
+      + (installing ? `<div class="onb-install-progress" role="status"><span>${escapeHtml(label)}${BLINK_DOTS}</span>${percent == null ? "" : `<progress max="100" value="${percent}">${percent}%</progress>`}<button class="onb-action onb-secondary" data-act="cancelVibeInstall">${escapeHtml(l10n("Cancel"))}</button></div>`
+        : `<button class="onb-action" data-act="installVibe">${escapeHtml(l10n("Install") + size)}</button>`) + `</div>`;
   }
   function paintDeepSeekCard(mode, info, onb) {
     if (mode !== "missing-deepseek" && mode !== "deepseek-login") return false;
@@ -15612,7 +15645,7 @@
             `</button>` : "") +
             // DeepSeek's tile on a remote needs the host's remoteSetup: an older
             // host drops a remote's DeepSeek connect without any reply.
-            (vibeAdvertised && !IS_REMOTE ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="vibe"><span class="onb-agent-mark">${providerLogoMarkup("vibe")}</span><span><strong>Mistral Vibe</strong><small>${escapeHtml(l10n("Experimental"))}</small></span></button>` : "") +
+            (vibeAdvertised && providerSetupAvailable("vibe") && state.providers.some(p => p.id === "vibe" && p.vibeCli) ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="vibe"><span class="onb-agent-mark">${providerLogoMarkup("vibe")}</span><span><strong>Mistral Vibe</strong><small>${escapeHtml(l10n("Experimental"))}</small></span></button>` : "") +
             (deepseekAdvertised && providerSetupAvailable("deepseek") ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="deepseek"><span class="onb-agent-mark">${providerLogoMarkup("deepseek")}</span><span><strong>DeepSeek</strong><small>${escapeHtml(l10n("Official {0}", "dsh"))}</small></span></button>` : "") +
             (agyAdvertised ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="agy">` +
               `<span class="onb-agent-mark">${providerLogoMarkup("agy")}</span><span><strong>Antigravity</strong><small>Google Antigravity</small></span>` +
@@ -19134,7 +19167,7 @@ ${fullText}`
     // drops `runGrokLogin` silently, and a button that does nothing is worse
     // than the honest dead end. Same rule the connect panel already follows.
     // Key setup has its own per-provider capability on newer hosts.
-    const canSignIn = !IS_REMOTE || (provider === "agy" || provider === "deepseek" ? providerRemoteSetup(provider) : !!(state.hostCaps && state.hostCaps.remoteAgentSignIn));
+    const canSignIn = !IS_REMOTE || (provider === "agy" || provider === "deepseek" || provider === "vibe" ? providerRemoteSetup(provider) : !!(state.hostCaps && state.hostCaps.remoteAgentSignIn));
     // A sign-in already running is not an offer to make one. The code entry
     // closes the moment the code is submitted, but verifying it takes a second
     // or two -- and the card underneath went straight back to "Sign in", which
@@ -19161,7 +19194,6 @@ ${fullText}`
     body.textContent = canSignIn
       ? "The account is still linked — its sign-in expired, so replies are refused until you renew it."
       : name + " can only be signed in on the computer running this workspace. Sign in there, then refresh this view.";
-    if (provider === "vibe") body.textContent = l10n("Run vibe-acp --setup in a terminal on the computer running this workspace.");
     el.append(title, body);
     if (!canSignIn) return;
     if (signingIn) {
@@ -19176,7 +19208,7 @@ ${fullText}`
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "provider-signin-btn";
-    btn.textContent = provider === "vibe" ? l10n("Re-check") : "Sign in";
+    btn.textContent = l10n("Sign in");
     btn.onclick = () => { vscode.postMessage({ type: "runGrokLogin", provider }); };
     el.appendChild(btn);
   }
@@ -27532,6 +27564,10 @@ ${fullText}`
         // sends no frame at all, and a locally-set flag would spin forever.
         // Absent means idle, which is also what every pre-refresh host means.
         state.providersChecking = msg.checking === true;
+        if (connectWizard?.provider === "vibe") renderConnectWizard();
+        if (state.onboardingMode === "missing-vibe" || state.onboardingMode === "vibe-login") {
+          paintVibeCard(state.onboardingMode, $("welcome-onboarding"));
+        }
         if (connectWizard?.agyOnboarding && state.providers.some(p => p.id === "agy" && p.agyCli?.installing)) renderConnectWizard();
         if (connectWizard && (!IS_REMOTE || providerRemoteSetup(connectWizard.provider)) && state.providers.some(p => p.id === connectWizard.provider && p.connected && p.needsLogin !== true)) {
           closeConnectWizard();
@@ -31067,6 +31103,8 @@ ${fullText}`
       }
       else if (act === "installCodex") vscode.postMessage({ type: "installCodex" });
       else if (act === "cancelCodexInstall") vscode.postMessage({ type: "cancelCodexInstall" });
+      else if (act === "installVibe" && providerSetupAvailable("vibe") && state.providers.some(p => p.id === "vibe" && p.vibeCli)) vscode.postMessage({ type: "installVibe" });
+      else if (act === "cancelVibeInstall" && providerSetupAvailable("vibe") && state.providers.some(p => p.id === "vibe" && p.vibeCli)) vscode.postMessage({ type: "cancelVibeInstall" });
       else if (act === "installDeepSeek" && providerSetupAvailable("deepseek") && deepseekAdvertised) vscode.postMessage({ type: "installDeepSeek" });
       else if (act === "cancelDeepSeekInstall" && providerSetupAvailable("deepseek") && deepseekAdvertised) vscode.postMessage({ type: "cancelDeepSeekInstall" });
       else if (act === "deepseekConnect" && providerSetupAvailable("deepseek") && deepseekAdvertised) {
@@ -31095,7 +31133,7 @@ ${fullText}`
       else if (act === "runLogin") vscode.postMessage({ type: "runGrokLogin" });
       else if (act === "recheck") vscode.postMessage({ type: "recheckConnection", provider: onbAction.dataset.provider });
       else if (act === "connectProvider") vscode.postMessage({ type: "runGrokLogin", provider: onbAction.dataset.provider });
-      else if (act === "recheckProvider") vscode.postMessage({ type: onbAction.dataset.provider === "vibe" ? "runGrokLogin" : "recheckConnection", provider: onbAction.dataset.provider });
+      else if (act === "recheckProvider") vscode.postMessage({ type: "recheckConnection", provider: onbAction.dataset.provider });
       else if (act === "retryProvider") vscode.postMessage({ type: "retryProviderSession", provider: onbAction.dataset.provider });
       // Same message the desk sends. The host, not the client, decides that a
       // remote request means the headless flow — so there is one capability

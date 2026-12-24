@@ -149,8 +149,7 @@ describe("a cloud environment still signs the CLI out (#203)", () => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
     const sidebar = makeSidebar(["codex"]);
     const { providers } = sidebar.providerStateMessage();
-    expect(providers.filter((p: { id: string }) => p.id !== "vibe").some((p: { keepsCliSignIn?: boolean }) => "keepsCliSignIn" in p)).toBe(false);
-    expect(providers.find((p: { id: string }) => p.id === "vibe").keepsCliSignIn).toBe(true);
+    expect(providers.some((p: { keepsCliSignIn?: boolean }) => "keepsCliSignIn" in p)).toBe(false);
   });
 });
 

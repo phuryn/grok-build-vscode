@@ -15,8 +15,11 @@ export const CODEX_MANAGED_UPGRADE_TIMEOUT_MS = 900_000;
 
 /** Shared by host windows. Claim before I/O so a failed attempt also counts. */
 export async function claimManagedCodexUpgrade(storageRoot: string, afkVersion: string): Promise<boolean> {
+  return claimManagedUpgrade(codexManagedRoot(storageRoot), afkVersion);
+}
+
+export async function claimManagedUpgrade(root: string, afkVersion: string): Promise<boolean> {
   if (!afkVersion) return false;
-  const root = codexManagedRoot(storageRoot);
   await fs.promises.mkdir(root, { recursive: true });
   try {
     await fs.promises.writeFile(path.join(root, `.afk-update-${encodeURIComponent(afkVersion)}`), "", { flag: "wx" });

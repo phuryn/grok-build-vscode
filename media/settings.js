@@ -1377,13 +1377,40 @@
     },
     {
       id: "providerVibe", category: "providers", logo: "vibe", provider: "vibe",
-      title: l10n("Mistral Vibe (experimental)"), vendor: "Mistral AI", description: "", kind: "status",
-      visible: (s, env) => !!env?.providersKnown && (s.providers || []).some(p => p.id === "vibe"),
-      describe: (s) => {
+      title: l10n("Mistral Vibe (experimental)"), vendor: "Mistral AI", description: "", kind: "action", keepOpen: true,
+      visible: (s, env) => !!env?.providersKnown && !!providerOf(s, "vibe").vibeCli && (!env.isRemote || providerOf(s, "vibe").remoteSetup === true),
+      describe: (s, env) => {
         const provider = providerOf(s, "vibe");
-        if (provider.unavailableReason) return l10n("Mistral Vibe not found");
-        if (provider.needsLogin) return l10n("Run vibe-acp --setup in a terminal on the computer running this workspace.");
-        return provider.connected ? l10n("Connected") : l10n("Choose Mistral Vibe in the model picker to use your existing installation.");
+        const cli = provider.vibeCli;
+        const progress = cli?.progress;
+        if (progress && progress.phase !== "idle") return l10n(progress.phase === "downloading" ? "Downloading Mistral Vibe" : progress.phase === "verifying" ? "Verifying download" : "Installing Mistral Vibe");
+        if (!cli?.installed) return progress?.reason || l10n("Not installed");
+        const flow = deviceLoginFlow(env, "vibe");
+        if (flow && ["starting", "waiting", "verifying"].includes(flow.status)) return l10n("Signing in…");
+        if (provider.connected) {
+          const connected = provider.cliVersion ? l10n("Connected · v{0}", provider.cliVersion) : l10n("Connected");
+          return provider.keySource === "environment" ? connected + " " + l10n("Uses the key from the {0} environment variable.", "MISTRAL_API_KEY") : connected;
+        }
+        return flow?.message || l10n("Sign in to Mistral Vibe");
+      },
+      local: (s, env) => {
+        const p = providerOf(s, "vibe");
+        return (env.isRemote || env.isDesktop) && !p.connected && p.vibeCli?.installed ? "connectWizard:vibe" : "";
+      },
+      actionLabel: (s) => {
+        const p = providerOf(s, "vibe");
+        const cli = p.vibeCli;
+        if (cli?.progress && cli.progress.phase !== "idle") return l10n("Cancel");
+        if (!cli?.installed) return l10n("Install") + (cli?.size ? ` (${Math.round(cli.size / 1000000)} MB)` : "");
+        if (!p.connected) return l10n("Sign in");
+        return l10n(p.signOutAvailable === false || p.keepsCliSignIn === true ? "Disconnect" : "Sign out");
+      },
+      message: (s, env) => {
+        const p = providerOf(s, "vibe"), cli = p.vibeCli;
+        if (cli?.progress && cli.progress.phase !== "idle") return { type: "cancelVibeInstall" };
+        if (!cli?.installed) return { type: "installVibe" };
+        if (!p.connected) return { type: "runGrokLogin", provider: "vibe" };
+        return { type: p.signOutAvailable === false || env.isRemote && p.keepsCliSignIn ? "disconnectProvider" : "logout", provider: "vibe" };
       },
     },
     {
@@ -3556,6 +3583,16 @@
       progress.className = "settings-install-progress";
       progress.setAttribute("aria-label", l10n("Installing the Antigravity CLI"));
       desc.appendChild(progress);
+    }
+    if (row.id === "providerVibe") {
+      const install = providerOf(snapshot, "vibe").vibeCli?.progress;
+      if (install && install.phase !== "idle") {
+        desc.setAttribute("role", "status");
+        const progress = document.createElement("progress");
+        progress.className = "settings-install-progress";
+        if (install.totalBytes) { progress.max = install.totalBytes; progress.value = install.receivedBytes || 0; }
+        desc.appendChild(progress);
+      }
     }
     title.appendChild(name);
     title.appendChild(desc);

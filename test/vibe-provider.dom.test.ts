@@ -9,8 +9,8 @@ afterEach(() => views.splice(0).forEach(h => h.window.close()));
 const catalog = advertisedModels(new VibeBackend().normalizeSessionResponse({ configOptions: frames.configOptions }).models.availableModels, "vibe").map(m => ({ ...m, provider: "vibe" }));
 function open(remote = false, advertise = true) {
   const h = bootWebview({ remote }); views.push(h);
-  dispatch(h.window, { type: "initialState", readRepliesAloud: false, capabilities: { queueSubmit: true, remoteSteering: true } });
-  dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }, ...(advertise ? [{ id: "vibe", connected: true, clientMcp: true }] : [])] });
+  dispatch(h.window, { type: "initialState", readRepliesAloud: false, capabilities: { queueSubmit: true, remoteSteering: true, remoteAgentSignIn: true } });
+  dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }, ...(advertise ? [{ id: "vibe", connected: true, clientMcp: true, remoteSetup: true, vibeCli: { installed: true } }] : [])] });
   dispatch(h.window, { type: "session", sessionId: "v", provider: advertise ? "vibe" : "grok", currentModelId: advertise ? "mistral-large-4-0" : "grok", models: [{ provider: "grok", modelId: "grok", name: "Grok" }, ...catalog] });
   dispatch(h.window, { type: "sessionName", sessionId: "v", name: "New session", cwd: "/work", wholeForkSupported: true });
   dispatch(h.window, { type: "modeChanged", modeId: "acceptEdits", modes: ["agent", "acceptEdits", "yolo"] });
@@ -41,10 +41,45 @@ it("an old host never offers Vibe to the current linked page", () => {
   expect(h.doc.body.textContent).not.toContain("Mistral 5 Flash");
   expect(h.posted.some(m => m.provider === "vibe")).toBe(false);
 });
-it("gives terminal setup instructions only with Vibe advertisement", () => {
-  const h = open();
-  dispatch(h.window, { type: "onboarding", state: "vibe-login", provider: "vibe" });
-  expect(h.doc.body.textContent).toContain("Run vibe-acp --setup in a terminal");
+it.each([false, true])("offers the delegated login card (remote=%s)", remote => {
+  const h = open(remote);
+  dispatch(h.window, { type: "providerState", providers: [{ id: "vibe", connected: false, remoteSetup: true, vibeCli: { installed: true } }] });
+  dispatch(h.window, { type: "onboarding", state: "vibe-login", provider: "vibe", device: { status: "waiting", url: "https://example.test/sign-in", ...(remote ? { code: "TEST-CODE" } : {}) } });
+  expect(h.doc.body.textContent).toContain("Finish signing in to Mistral Vibe");
+  expect(h.doc.body.textContent?.includes("TEST-CODE")).toBe(remote);
+  expect(h.doc.querySelector('[data-act="submitDeviceLoginCode"]')).toBeNull();
+});
+
+it.each(["vscode", "desktop", "remote"])("offers managed Install, Cancel, Sign in and connected actions in %s Settings", surface => {
+  const h = bootWebview({ remote: surface === "remote" });
+  views.push(h);
+  const api = (h.window as any).GrokSettings;
+  const container = h.doc.createElement("div");
+  h.doc.body.appendChild(container);
+  const posted: any[] = [];
+  const provider = { id: "vibe", connected: false, remoteSetup: true, keepsCliSignIn: true, vibeCli: { installed: false, size: 107669961 } };
+  const mounted = api.mount(container, { standalone: surface === "vscode", category: "providers",
+    snapshot: { providers: [provider] }, env: { providersKnown: true, isRemote: surface === "remote", isDesktop: surface === "desktop" },
+    post: (msg: any) => posted.push(msg) });
+  const button = () => container.querySelector('[data-id="providerVibe"] .settings-action')!;
+  expect(button().textContent).toBe("Install (108 MB)");
+  click(h.window, button());
+  expect(posted).toContainEqual({ type: "installVibe" });
+  mounted.update({ providers: [{ ...provider, vibeCli: { ...provider.vibeCli, progress: { phase: "downloading", receivedBytes: 25, totalBytes: 100 } } }] });
+  expect(button().textContent).toBe("Cancel");
+  expect(container.querySelector("progress")?.getAttribute("value")).toBe("25");
+  click(h.window, button());
+  expect(posted).toContainEqual({ type: "cancelVibeInstall" });
+  mounted.update({ providers: [{ ...provider, vibeCli: { installed: true } }] });
+  expect(button().textContent).toBe("Sign in");
+  click(h.window, button());
+  expect(posted).toContainEqual({ type: "runGrokLogin", provider: "vibe" });
+  mounted.update({ providers: [{ ...provider, vibeCli: { installed: true }, connected: true, cliVersion: "3.2.9" }] });
+  expect(button().textContent).toBe("Disconnect");
+  expect(container.querySelector('[data-id="providerVibe"]')?.textContent).toContain("3.2.9");
+  mounted.update({ providers: [{ ...provider, vibeCli: { installed: true }, connected: true, keySource: "environment", signOutAvailable: false }] });
+  expect(button().textContent).toBe("Disconnect");
+  expect(container.querySelector('[data-id="providerVibe"]')?.textContent).toContain("MISTRAL_API_KEY");
 });
 
 

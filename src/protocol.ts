@@ -623,6 +623,9 @@ export type HostMsg =
       googleSignIn?: boolean;
       /** Antigravity CLI availability, version and install progress. Absent on older hosts. */
       agyCli?: { installed: boolean; version?: string; installing?: boolean; reason?: string };
+      /** Vibe managed installation and ACP sign-in, advertised together. */
+      vibeCli?: { installed: boolean; size?: number; progress?: { phase: "downloading" | "verifying" | "installing" | "idle"; receivedBytes?: number; totalBytes?: number; reason?: string } };
+      signOutAvailable?: boolean;
       /** Resolved new-chat mode from this host's Antigravity catalog. */
       agyDefaultMode?: "agent" | "auto" | "acceptEdits" | "yolo";
       /** Cloud Antigravity: Google sign-in from a phone through paste-code login (`agy acp --login`). */
@@ -1552,9 +1555,11 @@ export type WebviewMsg =
   | { type: "setExperimentalDeepSeek"; value: boolean }
   | { type: "installDeepSeek" }
   | { type: "cancelDeepSeekInstall" }
+  | { type: "installVibe" }
+  | { type: "cancelVibeInstall" }
   | { type: "deepseekConnect"; key?: string }
   /** Remote account action: desk Disconnect, cloud Sign out. */
-  | { type: "disconnectProvider"; provider: "agy" | "deepseek" }
+  | { type: "disconnectProvider"; provider: "agy" | "deepseek" | "vibe" }
   | { type: "setDeepSeekHarness"; harness: "default" | "minimal"; sessionId: string; modelId?: string; generation: number; draftId?: string }
   | { type: "runInstallCmd" }
   | { type: "runMuseInstallCmd" }
@@ -1870,7 +1875,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   setSoundNotifications: true, setProcessingSound: true, setInputNeededSound: true, setDeskAlerts: true, setReadRepliesAloud: true, setSummarizeRepliesAloud: true, setVoiceSendPhrase: true, setVoiceKeyterms: true, setTelemetryEnabled: true, setThumbsFeedback: true, setDesktopTray: true, summarizeSpeech: true, requestImageFull: true, requestImageOriginal: true, composerFocus: true,
   dropFile: true, permissionAnswer: true, exitPlanAnswer: true, questionAnswer: true,
   runAgentMessage: true, dismissAgentMessage: true,
-  questionCancel: true, setModel: true, installCodex: true, cancelCodexInstall: true, installAgy: true, cancelAgyInstall: true, agySignIn: true, setExperimentalAntigravity: true, setExperimentalDeepSeek: true, installDeepSeek: true, cancelDeepSeekInstall: true, deepseekConnect: true, disconnectProvider: true, setDeepSeekHarness: true, runInstallCmd: true, runMuseInstallCmd: true, runGrokLogin: true,
+  questionCancel: true, setModel: true, installCodex: true, cancelCodexInstall: true, installAgy: true, cancelAgyInstall: true, agySignIn: true, setExperimentalAntigravity: true, setExperimentalDeepSeek: true, installDeepSeek: true, cancelDeepSeekInstall: true, installVibe: true, cancelVibeInstall: true, deepseekConnect: true, disconnectProvider: true, setDeepSeekHarness: true, runInstallCmd: true, runMuseInstallCmd: true, runGrokLogin: true,
   cancelDeviceLogin: true, submitDeviceLoginCode: true,
   logout: true, checkGrokUpdate: true, updateGrok: true, updateCodex: true, updateClaude: true, recheckConnection: true, refreshProviders: true, retryProviderSession: true,
   listSessions: true, listRepoSessions: true, searchRecentSessions: true, selectRepo: true, toggleRepoPin: true, toggleModelPin: true, toggleSessionPin: true,

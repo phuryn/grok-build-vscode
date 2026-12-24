@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { AcpClient, type AcpClientOptions, type PermissionRequest } from "../src/acp";
-import { VibeBackend, VIBE_DEFAULT_MODEL, locateVibeCli } from "../src/vibe-backend";
+import { VibeBackend, VIBE_DEFAULT_MODEL, locateVibeCli, vibeEnvironment } from "../src/vibe-backend";
+import { runVibeSignIn, vibeAuthStatus } from "../src/vibe-auth";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 import { projectProviderKey } from "../src/provider-ui";
@@ -29,12 +30,62 @@ afterEach(async () => {
   fs.rmSync(root, { force: true, recursive: true });
 });
 
+it.each(["browser", "device"] as const)("completes delegated %s sign-in on one process and revokes through ACP", async flow => {
+  vi.stubEnv("FAKE_VIBE_SIGNED_OUT", "1");
+  const client = open({ env: { ...process.env, VIBE_CLI_OIDC_FLOW: flow } });
+  const prompt = vi.fn();
+  const browser = vi.fn();
+  const result = await new Promise(resolve => runVibeSignIn(client, { onPrompt: prompt, onDone: resolve }, flow === "browser" ? browser : undefined));
+  expect(result).toEqual({ ok: true, output: "" });
+  expect(prompt).toHaveBeenCalledWith(flow === "device" ? { url: "https://example.test/device?user_code=TEST-CODE", code: "TEST-CODE" } : { url: "https://example.test/sign-in" });
+  expect(browser).toHaveBeenCalledTimes(flow === "browser" ? 1 : 0);
+  expect(received().filter(m => m.method === "authenticate").map(m => m.params)).toEqual([
+    { methodId: "browser-auth-delegated", _meta: { action: "start" } },
+    { methodId: "browser-auth-delegated", _meta: { action: "complete", attemptId: "fixture-attempt" } },
+  ]);
+  expect(received().some(m => m.method === "session/new" || m.method === "session/prompt")).toBe(false);
+  const after = open(); await after.start();
+  expect(await vibeAuthStatus(after)).toEqual({ authenticated: true, signOutAvailable: true });
+  await after.logout();
+  expect(await vibeAuthStatus(after)).toEqual({ authenticated: false, signOutAvailable: false });
+});
+
+it("cancels the device attempt, refuses paste-back and disposes the process", async () => {
+  vi.stubEnv("FAKE_VIBE_SIGNED_OUT", "1");
+  vi.stubEnv("FAKE_VIBE_HOLD_AUTH", "1");
+  const client = open({ env: { ...process.env, VIBE_CLI_OIDC_FLOW: "device" } });
+  let resolvePrompt!: () => void;
+  const prompt = new Promise<void>(resolve => { resolvePrompt = resolve; });
+  const done = vi.fn();
+  const handle = runVibeSignIn(client, { onPrompt: resolvePrompt, onDone: done });
+  await prompt;
+  expect(handle.submitCode("TEST-CODE")).toBe(false);
+  handle.cancel();
+  await client.dispose();
+  expect(done).toHaveBeenCalledTimes(1);
+  expect(done).toHaveBeenCalledWith({ ok: false, cancelled: true, output: "" });
+});
+
+it("reports environment key sign-in without offering logout", async () => {
+  vi.stubEnv("FAKE_VIBE_SIGNED_OUT", "1");
+  vi.stubEnv("FAKE_VIBE_API_KEY", "1");
+  const client = open(); await client.start();
+  expect(await vibeAuthStatus(client)).toEqual({ authenticated: true, signOutAvailable: false });
+});
+
+it("uses the same file token store for every cloud launch and leaves desk storage to Vibe", () => {
+  const cloud = { GROK_CLOUD_ENVIRONMENT: "1" };
+  expect(new VibeBackend().spawn({ cliPath: "vibe-acp", cwd: root, env: cloud }).env.VIBE_TOKEN_STORE).toBe("file");
+  expect(vibeEnvironment(cloud, "device")).toEqual({ ...cloud, VIBE_TOKEN_STORE: "file", VIBE_CLI_OIDC_FLOW: "device" });
+  expect(vibeEnvironment({})).toEqual({});
+});
+
 it("runs the actual ACP client, picks Flash, trusts the server's model-dependent thinking, and retains native modes", async () => {
   const client = open();
   const init = vi.fn(); client.on("initialized", init);
   await client.start(); await client.newSession();
   expect(init.mock.calls[0][0].agentCapabilities).toMatchObject({ promptCapabilities: { image: true, audio: false }, mcpCapabilities: { http: true, sse: false } });
-  expect(received()[0].params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false });
+  expect(received()[0].params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false, _meta: { "browser-auth-delegated": true } });
   expect(client.currentModelId).toBe(VIBE_DEFAULT_MODEL);
   expect(client.currentModeId).toBe("acceptEdits");
   expect(client.pickerModes).toEqual(["agent", "acceptEdits", "yolo"]);

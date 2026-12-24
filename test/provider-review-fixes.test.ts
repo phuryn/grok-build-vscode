@@ -7,6 +7,7 @@ import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
 import { sessionsDirFor, type SessionListEntry } from "../src/sessions";
+import { vibeManagedRelease } from "../src/vibe-managed-installer";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sidebar = fs.readFileSync(path.join(root, "src", "sidebar.ts"), "utf8").replace(/\r\n/g, "\n");
@@ -275,7 +276,8 @@ describe("multi-provider review regressions", () => {
       providerContinuation: true,
       // keepsCliSignIn: a desk host's account button disconnects (#203).
       providers: [
-        { id: "vibe", connected: false, keepsCliSignIn: true, clientMcp: true, unavailableReason: "vibe-acp not found" },
+        { id: "vibe", connected: false, keepsCliSignIn: true, clientMcp: true, remoteSetup: true,
+          vibeCli: { installed: false, size: vibeManagedRelease()?.size } },
         { id: "deepseek", connected: false, keepsCliSignIn: true, remoteSetup: true, clientMcp: true, keySource: undefined },
         { id: "muse", connected: false, keepsCliSignIn: true, clientMcp: true },
         { id: "agy", connected: false, keepsCliSignIn: true, clientMcp: true, remoteSetup: true, googleSignIn: true, agyCli: { installed: false } },

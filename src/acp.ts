@@ -82,6 +82,7 @@ import {
 } from "./acp-timeout";
 import type { AcpMcpServer } from "./mcp-connectors";
 import { VIBE_DEFAULT_MODEL } from "./vibe-backend";
+import { leaseManagedVibe } from "./vibe-managed-installer";
 import { DEEPSEEK_IMAGE_REFUSAL } from "./deepseek-backend";
 import { AGENT_MCP_SERVER_NAME } from "./agent-tools";
 import {
@@ -295,7 +296,7 @@ export type AcpClientCapabilities = {
   fs: { readTextFile?: boolean; writeTextFile: boolean };
   terminal: boolean;
   subagents?: Record<string, never>;
-  _meta?: { "subagent-transcript"?: true; jetbrains: { air: { version: number; capabilities: string[] } } };
+  _meta?: { "subagent-transcript"?: true; "browser-auth-delegated"?: true; jetbrains?: { air: { version: number; capabilities: string[] } } };
 };
 
 /**
@@ -360,7 +361,8 @@ export function acpClientCapabilities(
     _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } };
   if (provider === "claude") return { ...ACP_DELEGATED_FS_CAPABILITIES,
     _meta: { "subagent-transcript": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } };
-  if (provider === "agy" || provider === "deepseek" || provider === "vibe") return ACP_SERVER_EXECUTED_CAPABILITIES;
+  if (provider === "vibe") return { ...ACP_SERVER_EXECUTED_CAPABILITIES, _meta: { "browser-auth-delegated": true } };
+  if (provider === "agy" || provider === "deepseek") return ACP_SERVER_EXECUTED_CAPABILITIES;
   if (provider !== "grok") return ACP_DELEGATED_FS_CAPABILITIES;
   if (!versionVerified) return ACP_DELEGATED_FS_CAPABILITIES;
   const parsed = parseGrokVersion(grokVersion ?? "");
@@ -631,11 +633,18 @@ export class AcpClient extends EventEmitter {
     // Node 18+ refuses to spawn .cmd/.bat without `shell: true` on Windows
     // (CVE-2024-27980). Enable shell mode for those so installs that resolve to
     // a .cmd shim (e.g. some package managers, our test fake-CLI) still work.
-    this.proc = spawn(spawnSpec.command, args, {
-      cwd: this.opts.cwd,
-      env: spawnSpec.env,
-      shell: needsShell,
-    });
+    const releaseVibe = this.provider === "vibe" ? leaseManagedVibe(this.opts.cliPath) : () => {};
+    try {
+      this.proc = spawn(spawnSpec.command, args, {
+        cwd: this.opts.cwd,
+        env: spawnSpec.env,
+        shell: needsShell,
+      });
+    } catch (error) {
+      releaseVibe();
+      throw error;
+    }
+    this.proc.once("close", releaseVibe);
 
     this.rl = createInterface({ input: this.proc.stdout });
     this.rl.on("line", (line) => this.onLine(line));
@@ -1294,9 +1303,11 @@ export class AcpClient extends EventEmitter {
 
   /** ACP `authenticate`. Interactive methods wait on a person, so the caller
    *  sets the wait rather than the ordinary request cap. */
-  authenticate(methodId: string, timeoutMs: number): Promise<any> {
-    return this.request("authenticate", { methodId }, undefined, timeoutMs);
+  authenticate(methodId: string, timeoutMs: number, meta?: Record<string, unknown>): Promise<any> {
+    return this.request("authenticate", { methodId, ...(meta ? { _meta: meta } : {}) }, undefined, timeoutMs);
   }
+
+  authStatus(): Promise<any> { return this.request("_auth/status", {}); }
 
   /** ACP `logout`: the agent clears its own stored credentials. */
   async logout(): Promise<void> {
@@ -1788,8 +1799,10 @@ export class AcpClient extends EventEmitter {
    * callers can ignore the returned promise — the kill is still initiated now.
    */
   private readonly onAbort = () => { void this.dispose(); };
+  private vibeDisposal?: Promise<void>;
 
   dispose(timeoutMs = 3000): Promise<void> {
+    if (this.vibeDisposal) return this.vibeDisposal;
     this.liveCommandOutput.reset();
     this.finishHooks();
     this.opts.signal?.removeEventListener("abort", this.onAbort);
@@ -1802,12 +1815,14 @@ export class AcpClient extends EventEmitter {
       return Promise.resolve();
     }
     if (this.provider !== "grok") {
-      return new Promise<void>((resolve) => {
+      const disposal = new Promise<void>((resolve) => {
         let done = false;
+        let killDeadline: ReturnType<typeof setTimeout> | undefined;
         const finish = () => {
           if (done) return;
           done = true;
           clearTimeout(timer);
+          clearTimeout(killDeadline);
           this.disposeMcpFiles();
           resolve();
         };
@@ -1822,10 +1837,16 @@ export class AcpClient extends EventEmitter {
             try { proc.kill(); } catch { /* already gone */ }
           }
         };
-        const timer = setTimeout(() => { abruptKill(); finish(); }, timeoutMs);
-        proc.once("exit", finish);
+        const timer = setTimeout(() => {
+          abruptKill();
+          if (this.provider === "vibe") killDeadline = setTimeout(finish, 5000);
+          else finish();
+        }, timeoutMs);
+        proc.once(this.provider === "vibe" ? "close" : "exit", finish);
         try { proc.stdin.end(); } catch { abruptKill(); }
       });
+      if (this.provider === "vibe") this.vibeDisposal = disposal;
+      return disposal;
     }
     return new Promise<void>((resolve) => {
       let done = false;

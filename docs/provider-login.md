@@ -1,6 +1,7 @@
 # Signing agents in
 
-The host drives seven agents. Mistral Vibe uses an installed `vibe-acp` and its own terminal sign-in (`vibe-acp --setup`) on the workspace computer. Grok, Codex, Claude Code and Muse sign you in
+The host drives seven agents. Mistral Vibe signs in through its own ACP process,
+which AFK Pilot can install on the workspace computer. Grok, Codex, Claude Code and Muse sign you in
 through their own CLIs and store their own credentials. Antigravity also offers
 Google sign-in; Antigravity and DeepSeek can use API keys saved in the host's
 secret storage. Each agent talks to its own vendor.
@@ -57,7 +58,8 @@ behind a credential that would not be used.
 **Signing out stays `host-local`.** The asymmetry is intentional — connecting
 adds an option, disconnecting takes one away from every other surface at once.
 Cloud hosts permit sign-out from their only surface. Antigravity and DeepSeek
-also offer remote Disconnect on desk hosts; it keeps their saved credentials.
+also offer remote Disconnect on desk hosts, as does Mistral Vibe. Disconnect keeps
+the CLI signed in.
 
 Not every agent can do this, and the app tells you which:
 
@@ -69,6 +71,7 @@ Not every agent can do this, and the app tells you which:
 | Muse Code | yes | its CLI prints a URL and a device code |
 | Antigravity | yes, with host support | paste a Gemini API key; on a cloud host, Google sign-in through `agy acp --login`, pasting back the code Google's page shows; remote desks may reuse a stored sign-in |
 | DeepSeek | yes, with host support | paste a DeepSeek API key; a host environment key takes precedence |
+| Mistral Vibe (experimental) | yes, with host support | open Mistral's page and confirm the displayed code; Vibe finishes sign-in itself |
 
 Antigravity and DeepSeek advertise remote setup through `remoteSetup` on their
 `providerState` rows. Only then does the phone offer managed installation and
@@ -82,6 +85,18 @@ goes only to the CLI's stdin and is never logged, echoed or saved as a draft; a
 code Google refuses ends the run with a restart option.
 An older cloud host without the capability hides this route. Remote desks
 can still only adopt an existing Google sign-in, or use the key route.
+
+Mistral Vibe also advertises `remoteSetup` and `vibeCli`. In Settings, Providers,
+press Install if Vibe is missing, then Sign in. The desk opens Mistral's browser
+sign-in link. A linked device or cloud host offers a code and a link that can be
+opened on any device. Keep the card open while Vibe finishes authorization.
+Cancel ends the attempt; on a cloud machine every open tab shows the same code.
+Vibe keeps the saved sign-in. Cloud machines use its file token store because
+they have no keychain. With `MISTRAL_API_KEY` in the environment Vibe is signed
+in by that key: the row says so, and only Disconnect is offered. On a computer
+the button is Disconnect and Vibe stays signed in; **AFK Pilot: Log Out**
+in the command palette, and Sign out on a cloud machine, sign Vibe itself out,
+the terminal included.
 
 The app does not decide this from a version number. It runs the command and
 reports what came back, so a CLI that gains the flow starts working with no

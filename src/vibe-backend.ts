@@ -5,8 +5,14 @@ import { acpForkRequest, normalizeSessionInfoUpdate, type AcpBackend, type Backe
 import { normalizeWorkspaceFsPath } from "./host";
 import { normalizeAdapterPromptResult } from "./acp-dispatch";
 import type { ModeId } from "./mode-prefs";
+import { isCloudEnvironment } from "./remote-frames";
 
 export const VIBE_DEFAULT_MODEL = "mistral-5-0-flash";
+
+export function vibeEnvironment(env: NodeJS.ProcessEnv, flow?: "device"): NodeJS.ProcessEnv {
+  return { ...env, ...(isCloudEnvironment(env) ? { VIBE_TOKEN_STORE: "file" } : {}),
+    ...(flow ? { VIBE_CLI_OIDC_FLOW: flow } : {}) };
+}
 
 /** A standalone release runs in place beside its _internal directory. uv installs a launcher. */
 export function locateVibeCli(configuredPath = "", env = process.env, platform = process.platform,
@@ -45,7 +51,7 @@ export class VibeBackend implements AcpBackend<"vibe"> {
   private tools = new Map<string, any>();
   private canList = false;
 
-  spawn({ cliPath, env }: BackendSpawnOptions) { return { command: cliPath, args: [], env, shell: false }; }
+  spawn({ cliPath, env }: BackendSpawnOptions) { return { command: cliPath, args: [], env: vibeEnvironment(env), shell: false }; }
 
   normalizeSessionResponse(response: any): any {
     const model = configOption(response, "model");
