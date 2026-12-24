@@ -1280,7 +1280,8 @@ describe("startSession bounded spawn retry", () => {
     sidebar.focused.provider = "vibe";
     sidebar.connectedProviders = sidebar.usableProviders = () => ["vibe"];
     sidebar.providerConnectionState = { vibe: true };
-    expect(await sidebar.startSession(undefined, sidebar.focused, "replace", undefined, { pinProvider: true, approvalMode: "agent" })).toBeDefined();
+    expect(await sidebar.startSession(undefined, sidebar.focused, "replace", undefined, { pinProvider: true, approvalMode: "agent", effort: "max" })).toBeDefined();
+    expect(startControl.efforts.at(-1)).toBe("max");
     expect(startControl.setModes).toEqual(["vibe:agent"]);
 
     // A worktree chat names the folder it was made from, never a wider one.

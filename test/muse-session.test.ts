@@ -574,6 +574,17 @@ describe("Muse native steering, compaction, skills and forks", () => {
 
   // The official installer's target is %LOCALAPPDATA%\Programs\muse\muse.cmd, so
   // a user name with a space puts one in the shim path and in %TEMP% alike.
+  it.runIf(process.platform === "win32")("waits for a slow export instead of calling steering and Compact missing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "afk-muse-slow-"));
+    try {
+      const shim = join(root, "muse.cmd");
+      writeFileSync(shim, `@echo off\r\nping -n 8 127.0.0.1 >nul\r\n>"%~4\\msp.schema.json" echo {"methods":{"turn/steer":{}}}\r\n`);
+      expect([...await readMuseMethods(shim)]).toEqual(["turn/steer"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 20_000);
+
   it.runIf(process.platform === "win32")("reads the method list when the shim and the temp folder both contain a space", async () => {
     const root = mkdtempSync(join(tmpdir(), "afk muse "));
     try {

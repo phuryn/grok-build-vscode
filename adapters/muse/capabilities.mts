@@ -28,9 +28,12 @@ export async function readMuseMethods(executable: string, experimental = false):
     // holding two quoted paths, so a shim path and a temp folder that both
     // contain a space (a Windows user name with a space) broke the call.
     const { command, args } = museCliInvocation(executable, ["schema", "generate-json-schema", "--out", ".", ...(experimental ? ["--experimental"] : [])]);
-    await run(command, args, { cwd: dir, timeout: 5_000, windowsHide: true });
+    // Took 5 s on a fully loaded PC, and a miss turns off steering, skills, Compact
+    // and Fork for the chat. Stays below the 20 s the session's start allows.
+    await run(command, args, { cwd: dir, timeout: 12_000, windowsHide: true });
     return museSchemaMethods(JSON.parse(await readFile(join(dir, "msp.schema.json"), "utf8")));
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    // Windows can still hold the folder. That must not discard what was read.
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   }
 }

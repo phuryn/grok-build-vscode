@@ -1023,8 +1023,9 @@ type StartSessionOptions = {
   museMode?: MuseDefaultMode;
   agyRemoteClientId?: string; remoteStart?: boolean; continuation?: SessionContinuation;
   pinProvider?: boolean;
-  /** Set in the new session before it accepts a prompt. */
+  /** What the person had picked in the chat this one replaces. */
   approvalMode?: ModeId;
+  effort?: string;
   textFork?: NewChatSpawn["textFork"];
 };
 
@@ -15167,7 +15168,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       modelId = defaultModel || catalog?.currentModelId;
       modelWindow = resumedWindow ?? catalog?.models.find(model => model.modelId === modelId)?.totalContextTokens;
     }
-    const effortStr = this.defaultEffortForProvider(
+    const effortStr = opts.effort ?? this.defaultEffortForProvider(
       session.provider,
       defaultModel || this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[session.provider]?.currentModelId,
     );
@@ -23224,7 +23225,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const modelId = client.currentModelId;
         const cwd = this.sessionCwd(session);
         const replacement = await this.startSession(undefined, session, "replace", undefined,
-          { modelId, pinProvider: true, approvalMode: client.pickerModes?.find(mode => mode === client.currentModeId) });
+          { modelId, pinProvider: true, effort: client.currentReasoningEffort, approvalMode: client.pickerModes?.find(mode => mode === client.currentModeId) });
         if (replacement && replacement.sessionId !== sessionId) {
           if (await this.discardAdapterEmptySession("vibe", sessionId, cwd, replacement))
             this.postSessionRemoved(sessionId, cwd);

@@ -371,11 +371,12 @@ it("keeps the approval mode the person picked when trusting a folder replaces th
   const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
   await client.start(); const { sessionId } = await client.newSession();
   await client.setMode("agent");
+  await client.setReasoningEffort("max");
   const h = queueDeliveryHost(new VibeBackend(), false);
   h.session.client = client; h.session.activeSessionId = sessionId; h.session.hasHistory = false;
   h.sidebar.discardAdapterEmptySession = vi.fn(async () => false);
   await h.sidebar.onMessage({ type: "vibeTrustDecision", sessionId, decision: "trust_cwd" }, "local");
-  expect(h.sidebar.startSession.mock.calls.at(-1).at(-1)).toMatchObject({ pinProvider: true, approvalMode: "agent" });
+  expect(h.sidebar.startSession.mock.calls.at(-1).at(-1)).toMatchObject({ pinProvider: true, approvalMode: "agent", effort: "max" });
 });
 
 it("starts the replacement with a mode picked just after Trust, and keeps a chat the person named", async () => {
