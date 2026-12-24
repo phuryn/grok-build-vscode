@@ -574,6 +574,21 @@ describe("Muse native steering, compaction, skills and forks", () => {
 
   // The official installer's target is %LOCALAPPDATA%\Programs\muse\muse.cmd, so
   // a user name with a space puts one in the shim path and in %TEMP% alike.
+  it("gives Muse its full 20 seconds after a slow lookup", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = setup();
+      (h.session as any).probeMethods = () => new Promise(resolve => setTimeout(() => resolve(new Set(["turn/steer"])), 11_000));
+      const connected = await h.handshake.initialize();
+      h.handshake.initialize.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(connected), 15_000)));
+      const started = h.session.initialize();
+      await vi.advanceTimersByTimeAsync(26_500);
+      await started;
+      expect(h.fatal).not.toHaveBeenCalled();
+      expect(h.session.capabilities().steer).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.runIf(process.platform === "win32")("waits for a slow export instead of calling steering and Compact missing", async () => {
     const root = mkdtempSync(join(tmpdir(), "afk-muse-slow-"));
     try {

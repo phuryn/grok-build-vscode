@@ -281,17 +281,20 @@ export class MuseSession {
     void handshake.exited.then(exit => {
       if (!this.closing) this.fail(new Error(`Muse exited unexpectedly: ${JSON.stringify(exit)}`));
     }, error => this.fail(error));
+    // The lookup has its own limit. Counted in Muse's 20 s, a slow one on a machine that is
+    // just starting used up the time Muse itself needed.
+    const experimentalApi = await experimental;
     const timeout = setTimeout(() => this.fail(new Error("Muse initialize timed out")), 20_000);
     try {
       this.msp = await handshake.initialize({ clientInfo: { name: "grok_build_muse_adapter", version: "1" },
-        capabilities: { requestedCapabilities: ["sessionMcp"], experimentalApi: await experimental, userInputDialogs: false } });
+        capabilities: { requestedCapabilities: ["sessionMcp"], experimentalApi, userInputDialogs: false } });
       this.log(`Muse initialized: ${JSON.stringify(this.msp.initializeResult.serverInfo)}`);
       if (this.msp.fingerprintWarning) this.log(`Muse schema warning: ${JSON.stringify(this.msp.fingerprintWarning)}`);
       void this.msp.connection.closed.then(() => {
         if (!this.closing) this.fail(new Error("Muse transport closed"));
       });
       this.methods = await methods;
-      if (await experimental) {
+      if (experimentalApi) {
         try {
           const { profiles } = await this.connection().request("permissionProfile/list", {});
           this.autoReviewAvailable = Array.isArray(profiles) && profiles.some(
