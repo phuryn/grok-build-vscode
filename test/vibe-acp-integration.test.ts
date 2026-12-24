@@ -177,6 +177,7 @@ it("locates an executable in configured, PATH and uv bin order without a shell",
   expect(locateVibeCli("C:\\custom\\vibe-acp.exe", env, "win32", "C:\\user", check)).toBe("C:\\custom\\vibe-acp.exe");
   expect(locateVibeCli("", env, "win32", "C:\\user", check)).toBe("C:\\bin\\vibe-acp.exe");
   expect(path.isAbsolute(locateVibeCli("bin/vibe-acp", {}, process.platform, root, () => true)!)).toBe(true);
+  expect(path.isAbsolute(locateVibeCli("", { UV_TOOL_BIN_DIR: "tools" }, process.platform, root, file => file.startsWith("tools"))!)).toBe(true);
   expect(locateVibeCli("", { USERPROFILE: env.USERPROFILE }, "win32", "C:\\user", check)).toBe("C:\\user\\.local\\bin\\vibe-acp.exe");
   expect(new VibeBackend().spawn({ cliPath: "C:/with space/vibe-acp.exe", cwd: root, env: {} })).toEqual({ command: "C:/with space/vibe-acp.exe", args: [], env: {}, shell: false });
 });
@@ -306,12 +307,40 @@ it("keeps the approval mode the person picked when trusting a folder replaces th
   expect(h.sidebar.startSession.mock.calls.at(-1).at(-1)).toMatchObject({ pinProvider: true, approvalMode: "agent" });
 });
 
+it("starts the replacement with a mode picked just after Trust, and keeps a chat the person named", async () => {
+  const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
+  await client.start(); const { sessionId } = await client.newSession();
+  await client.setMode("yolo");
+  const h = queueDeliveryHost(new VibeBackend(), false);
+  h.session.client = client; h.session.activeSessionId = sessionId; h.session.hasHistory = false;
+  h.sidebar.discardAdapterEmptySession = vi.fn(async () => false);
+  const order: string[] = [];
+  h.sidebar.startSession = vi.fn(async (...args: any[]) => { order.push("start " + args.at(-1).approvalMode); return client; });
+  h.sidebar.setMode = vi.fn(async (mode: string) => { order.push("mode " + mode); });
+  await Promise.all([
+    h.sidebar.onMessage({ type: "vibeTrustDecision", sessionId, decision: "trust_cwd" }, "local"),
+    h.sidebar.onMessage({ type: "setMode", modeId: "agent", sessionId }, "local"),
+  ]);
+  expect(order).toEqual(["start yolo", "mode agent"]);
+
+  const named = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" }, cwd: fs.mkdtempSync(path.join(root, "named-")) });
+  await named.start(); const kept = await named.newSession();
+  h.session.client = named; h.session.activeSessionId = kept.sessionId;
+  h.values["grok.sessionMeta"] = { [kept.sessionId]: { customName: "Release notes" } };
+  h.sidebar.modelsForSession = () => [];
+  h.sidebar.startSession = vi.fn();
+  await h.sidebar.onMessage({ type: "vibeTrustDecision", sessionId: kept.sessionId, decision: "trust_cwd" }, "local");
+  expect(h.sidebar.startSession).not.toHaveBeenCalled();
+  expect(h.sidebar.reportRequester.mock.calls.at(-1)[2]).toBe("Vibe will read project instructions in your next chat.");
+});
+
 it("gives a continued chat its earlier conversation back when its first prompt is edited", async () => {
   const client = open(); await client.start(); const { sessionId } = await client.newSession();
   const handoff = `${AGY_HANDOFF_MARKER}\nUser: earlier\n${HANDOFF_FOOTER}`;
   await client.prompt(`${handoff}\n\nfirst`);
   const h = queueDeliveryHost(new VibeBackend(), false);
   Object.assign(h.session, { client, activeSessionId: sessionId, userMessageCount: 1 });
+  Object.defineProperty(client, "continuation", { value: true });
   h.session.buffer.push({ type: "userMessage", text: "first", vibeMessageId: client.lastVibePromptId } as any);
   Object.assign(h.sidebar, { applyRewindToView: vi.fn(), truncateSessionCardsAfterRewind: vi.fn(), restoreComposerFor: vi.fn(),
     sessionMetaWrites: Promise.resolve() });

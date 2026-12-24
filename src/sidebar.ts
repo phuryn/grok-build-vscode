@@ -173,7 +173,7 @@ import { OPENAI_STT_MODEL } from "./openai-voice";
 import { MuseVoiceTimeoutError } from "./muse-voice";
 import { summarizeForSpeech } from "./speech-summary";
 import type { PromptResultMeta, PromptUsage, SessionInfoContext } from "./acp-dispatch";
-import { VibeBackend, locateVibeCli, vibeContinuationTranscript, vibeEnvironment } from "./vibe-backend";
+import { VibeBackend, locateVibeCli, vibeContinuationTranscript, vibeEnvironment, type VibeTrustDecision } from "./vibe-backend";
 import { installManagedVibe, newestManagedVibe, vibeManagedRelease, managedVibeVersion, vibeManagedRoot, resolveVibeManagedRelease } from "./vibe-managed-installer";
 import { runVibeSignIn, vibeAuthStatus } from "./vibe-auth";
 import { DeepSeekBackend, DEEPSEEK_COLD_REOPEN, DEEPSEEK_IMAGE_REFUSAL, type DeepSeekHarness } from "./deepseek-backend";
@@ -17511,32 +17511,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (session.provider !== "vibe" || msg.sessionId !== session.activeSessionId
           || this.host.workspaceIsTrusted?.() === false
           || !["trust_cwd", "trust_repo", "decline"].includes(msg.decision)) break;
-        await this.waitForSessionStart(session);
-        const client = session.client;
-        if (!client || client.sessionId !== msg.sessionId || sessionHasWorkInFlight(session)) break;
-        try {
-          if (!await client.decideVibeTrust(msg.decision) || session.client !== client) break;
-          if (msg.decision === "decline") {
-            const declined = this.state.get<Record<string, boolean>>("grok.vibeDeclinedFolders", {});
-            await this.state.update("grok.vibeDeclinedFolders", { ...declined, [projectProviderKey(this.sessionCwd(session))]: true });
-          }
-          if (msg.decision !== "decline" && !this.sessionHasConversation(session) && !sessionHasWorkInFlight(session)) {
-            const modelId = client.currentModelId;
-            const cwd = this.sessionCwd(session);
-            const replacement = await this.startSession(undefined, session, "replace", undefined,
-              { modelId, pinProvider: true, approvalMode: client.pickerModes?.find(mode => mode === client.currentModeId) });
-            if (replacement && replacement.sessionId !== msg.sessionId) {
-              if (await this.discardAdapterEmptySession("vibe", msg.sessionId, cwd, replacement))
-                this.postSessionRemoved(msg.sessionId, cwd);
-            }
-          } else {
-            const identity = this.sessionIdentityFrame(session);
-            if (identity) this.emit(session, identity);
-            if (msg.decision !== "decline") this.reportRequester(requester, "info", this.l10n("Vibe will read project instructions in your next chat."));
-          }
-        } catch {
-          this.reportRequester(requester, "warning", this.l10n("Could not save Vibe's folder trust decision. Try again."));
-        }
+        // One pick at a time: the replacement starts with the mode picked last, and a message waits for both.
+        const previous = this.pickerFor(session);
+        await this.trackPickerChange((async () => {
+          if (previous) await previous;
+          await this.decideVibeTrust(msg.sessionId, msg.decision, session, requester);
+        })(), tab ? session : undefined);
         break;
       }
       case "questionAnswer":
@@ -23205,6 +23185,37 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     );
   }
 
+  private async decideVibeTrust(sessionId: string, decision: VibeTrustDecision, session: Session, requester?: RemoteRequester): Promise<void> {
+    await this.waitForSessionStart(session);
+    const client = session.client;
+    if (!client || client.sessionId !== sessionId || sessionHasWorkInFlight(session)) return;
+    try {
+      if (!await client.decideVibeTrust(decision) || session.client !== client) return;
+      if (decision === "decline") {
+        const declined = this.state.get<Record<string, boolean>>("grok.vibeDeclinedFolders", {});
+        await this.state.update("grok.vibeDeclinedFolders", { ...declined, [projectProviderKey(this.sessionCwd(session))]: true });
+      }
+      // A chat the person named is one they keep, with its name and what they typed.
+      const keep = this.sessionHasConversation(session) || !!this.continuationMeta(sessionId)?.customName;
+      if (decision !== "decline" && !keep && !sessionHasWorkInFlight(session)) {
+        const modelId = client.currentModelId;
+        const cwd = this.sessionCwd(session);
+        const replacement = await this.startSession(undefined, session, "replace", undefined,
+          { modelId, pinProvider: true, approvalMode: client.pickerModes?.find(mode => mode === client.currentModeId) });
+        if (replacement && replacement.sessionId !== sessionId) {
+          if (await this.discardAdapterEmptySession("vibe", sessionId, cwd, replacement))
+            this.postSessionRemoved(sessionId, cwd);
+        }
+      } else {
+        const identity = this.sessionIdentityFrame(session);
+        if (identity) this.emit(session, identity);
+        if (decision !== "decline") this.reportRequester(requester, "info", this.l10n("Vibe will read project instructions in your next chat."));
+      }
+    } catch {
+      this.reportRequester(requester, "warning", this.l10n("Could not save Vibe's folder trust decision. Try again."));
+    }
+  }
+
   private async handleVibeRewind(
     msg: Extract<WebviewMsg, { type: "rewindSession" | "editLastMessage" }>,
     session: Session, requester?: RemoteRequester, tab?: EditorChatTab,
@@ -23259,7 +23270,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.truncateSessionCardsAfterRewind(id, index);
         // A continued chat's first prompt carried the earlier conversation, and Vibe just removed both.
         const typed = stripPromptHandoff(result.messageContent);
-        if (index === 0 && typed !== result.messageContent) {
+        if (index === 0 && client.continuation && typed !== result.messageContent) {
           const promptHandoff = result.messageContent.slice(0, result.messageContent.length - typed.length).trimEnd();
           await this.updateSessionMeta(current => ({ ...current, [id]: { ...current[id], promptHandoff } }));
         }
