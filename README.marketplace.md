@@ -1,8 +1,8 @@
-# AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Codex, DeepSeek & more
+# AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Codex, DeepSeek, Mistral Vibe & more
 
-[![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](https://github.com/phuryn/grok-build-vscode/blob/main/LICENSE) ![Agents](https://img.shields.io/badge/Agents-Grok%20Build%20%C2%B7%20Muse%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20DeepSeek-000000) [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com) [![Cursor](https://badgen.net/badge/Cursor/Extension/007ACC)](https://cursor.com) [![The Product Compass](https://img.shields.io/badge/The%20Product%20Compass-productcompass.pm-FF6B35)](https://www.productcompass.pm)
+[![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](https://github.com/phuryn/grok-build-vscode/blob/main/LICENSE) ![Agents](https://img.shields.io/badge/Agents-Grok%20Build%20%C2%B7%20Muse%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20DeepSeek%20%C2%B7%20Mistral%20Vibe-000000) [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com) [![Cursor](https://badgen.net/badge/Cursor/Extension/007ACC)](https://cursor.com) [![The Product Compass](https://img.shields.io/badge/The%20Product%20Compass-productcompass.pm-FF6B35)](https://www.productcompass.pm)
 
-**Six coding agents in your editor's sidebar: Grok Build (Grok 4.7), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol) and DeepSeek (V4 Pro).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and steer any of them from your phone or any browser while away from your desk.
+**Seven coding agents in your editor's sidebar: Grok Build (Grok 4.7), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol), DeepSeek (V4 Pro), and Mistral Vibe (experimental).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and send to any of them from your phone or any browser while away from your desk.
 
 **Examples:**
 
@@ -53,29 +53,29 @@ In an empty chat with a connected agent, choose **Knowledge work**, **Coding**, 
 
 ## Why use this?
 
-### Six agents, one window
+### Seven agents, one window
 
-AFK Pilot runs each agent through its vendor's own program, signed in with your own account, so you keep that vendor's models, plan limits and history. On top of all six it puts the same chat: permission cards with diffs, steering, subagent and workflow cards, a context and usage meter, voice, the Changes view, and Remote Control from your phone. Pick the agent per conversation and run several at once.
+AFK Pilot runs each agent through its vendor's own program, signed in with your own account, so you keep that vendor's models, plan limits and history. All seven share the chat, permission cards with diffs, context meter, voice, Changes view and Remote Control. Steering, usage, subagent and workflow controls follow each agent's capabilities. Pick the agent per conversation and run several at once.
 
 #### How they compare in AFK Pilot
 
-| | Grok Build | Muse Code | Antigravity | Claude Code | Codex | DeepSeek |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| Remote Control: watch, approve, send from a phone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Connect and sign in from a phone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Installed for you from Settings | ✓ | ✓ | ✓ | your CLI | ✓ | ✓ |
-| Steer a running turn | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | Stop and send |
-| Plan mode | ✓ | `/plan` skill ¹ | ✓ | ✓ | ✓ | — |
-| Auto accept | ✓ | Allow all | Bypass permissions | Bypass permissions | ✓ | ✓ |
-| Compact at your token limit | ✓ | ✓ | own schedule | ✓ | ✓ | ✓ |
-| Compact on demand | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | — |
-| Edit a prompt, or branch from a reply | Rewind & Edit | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² |
-| Fork a conversation | ✓ | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² |
-| Subagent cards | ✓ | ✓ | ✓ | ✓ | ✓ | launch and turn settlement |
-| Workflow cards | ✓ | ✓ | — | ✓ | — | — |
-| Plan usage meter | ✓ | ✓ | ✓ Google sign-in | ✓ | ✓ | — |
-| Connectors | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | checked at chat start ⁴ |
-| Image & video generation | ✓ | — | — | — | — | — |
+| | Grok Build | Muse Code | Antigravity | Claude Code | Codex | DeepSeek | Mistral Vibe (experimental) |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Remote Control: watch, approve, send from a phone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Connect and sign in from a phone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Installed for you from Settings | ✓ | ✓ | ✓ | your CLI | ✓ | ✓ | ✓ |
+| Steer a running turn | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | Stop and send | Stop and send |
+| Plan mode | ✓ | `/plan` skill ¹ | ✓ | ✓ | ✓ | — | — |
+| Auto accept | ✓ | Allow all | Bypass permissions | Bypass permissions | ✓ | ✓ | Auto approve |
+| Compact at your token limit | ✓ | ✓ | own schedule | ✓ | ✓ | ✓ | own schedule |
+| Compact on demand | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | — | ✓ |
+| Edit a prompt, or branch from a reply | Rewind & Edit | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² | ✓ |
+| Fork a conversation | ✓ | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² | ✓ |
+| Subagent cards | ✓ | ✓ | ✓ | ✓ | ✓ | launch and turn settlement | launch and turn settlement |
+| Workflow cards | ✓ | ✓ | — | ✓ | — | — | — |
+| Plan usage meter | ✓ | ✓ | ✓ Google sign-in | ✓ | ✓ | — | ✓ |
+| Connectors | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | checked at chat start ⁴ | ✓ |
+| Image & video generation | ✓ | — | — | — | — | — | — |
 
 ¹ With a Muse Code CLI that offers it. ² The new chat gets the earlier turns as text, up to 64,000 characters, with shell commands and their results in the room the words leave.
 
@@ -83,7 +83,7 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 
 #### What you get only here
 
-- **A full GUI for agents that ship as terminal CLIs.** Grok Build, Muse Code and DeepSeek get the same chat, cards and history as the rest.
+- **A full GUI for agents that ship as terminal CLIs.** Grok Build, Muse Code, DeepSeek and Mistral Vibe get the same chat, cards and history as the rest.
 - **Your phone as a remote for every agent.** Follow a running turn, approve a permission, answer a question, steer, or connect an agent, from [afkpilot.com](https://afkpilot.com). The computer dials out, so there is no port to open, and it stays awake while a phone is linked.
 - **Steer without stopping.** Send a correction into a running turn when the agent supports steering and see when it takes the message. **Steer by default** is on wherever you haven't set it. Turn it off to queue mid-turn messages.
 - **Agents that message each other, across agents and machines.** Ask a Claude Code chat to tell your Codex chat something: an agent can list your live conversations in the same window, app or cloud machine, and on your other machines linked to the same account that are connected right now and run this version or later, and send one a message, which runs there as its next turn, after anything you queued there. The tool tells the sending agent to end its turn, and any reply comes back later as a new message. The receiving agent knows another agent wrote it, its own mode and permission prompts still apply, and after three in a row with nothing from you the next waits for **Run message**. Sending from Muse Code requires session MCP support and a trusted workspace.
@@ -185,6 +185,17 @@ How it works: [research/deepseek-acp.md](https://github.com/phuryn/grok-build-vs
 
 </details>
 
+<details>
+<summary><strong>Mistral Vibe (experimental)</strong>: Mistral 5 Flash and other models through Vibe</summary>
+
+- **Setup.** Connect in **Settings → Providers** on your computer, phone or browser. AFK Pilot installs Vibe and guides sign-in. An existing `vibe-acp` on PATH or in the uv tool bin directory takes precedence. Set `grok.vibeCliPath` for another executable.
+- **Folder trust.** When Vibe discovers project instruction or configuration files, the chat asks whether to trust the folder. Trust allows those files to steer the agent in a new session. Decline to continue without them.
+- **Model and mode.** New chats prefer Mistral 5 Flash when offered. Vibe chooses the initial approval mode and owns the conversation's model, thinking, and mode. It offers Ask for approval, Accept edits and Auto approve.
+- **Questions, helpers and history.** Answer questions in the chat. Helper cards show the launch and the parent turn's settlement. Reopen or fork a conversation, and edit or rewind in the same chat. File restoration requires the process that made the edits.
+- **Context and usage.** Vibe controls its own compaction schedule and supports manual Compact. The context popup shows reported plan usage and whether further use is billed after the included usage is exhausted. Vibe supports Stop and send.
+
+</details>
+
 ### Features & capabilities
 
 _Click any feature to expand._
@@ -192,7 +203,7 @@ _Click any feature to expand._
 <details>
 <summary><strong>Remote Control</strong> — watch and steer your sessions from a phone or any browser</summary>
 
-The **Remote control** phone button in the chat’s top bar is always available on the desk. Choose **Sign in and link this machine** to pair your phone at **[afkpilot.com](https://afkpilot.com)**; the built-in remote view mirrors this chat in the browser: follow a running turn, approve permissions, answer questions, and send or steer messages from your phone while away from your desk. **Connecting an agent** works from there too — the CLI's headless sign-in runs on the linked computer and the page shows you the link (and, for Grok, Codex and Muse, the short code) to confirm, from the onboarding card or from Settings → Providers. So does **connecting an app** under Settings → Connectors: its sign-in runs on the linked computer too, and the browser lands back on the page instead of a localhost address you would have to copy across. Claude Code, Codex, Antigravity and DeepSeek describe their phone sign-in under **Setup** above. The extension dials **out** to the service — no inbound port, no port forwarding — and **Unlink this device** in desktop Settings (with confirmation), or **AFK Pilot: Unlink this device** in the VS Code Command Palette, unlinks it again. The mobile view renders the retained chat window in full fidelity (diffs, images, equations, diagrams) with touch-sized controls; on reconnect, the remote snapshot keeps up to the last 10 user messages, plus the current cards for running or paused workflows and observed background subagents. The VS Code view keeps the complete buffer. Its own **+** picker attaches a photo or a document (`.md`/`.txt`/`.pdf`/`.csv`/`.xlsx`/`.docx`) straight from your phone. You can **dictate** there too, **rewind or edit a message** you already sent, **connect GitHub** — from Settings or while cloning — and pick a private repository from a list rather than typing its URL, give each browser tab its **own conversation and repository**, and pick up the very conversation VS Code has open, live in both. A conversation follows the tab you are using: asking for it from a second tab moves it there and tells the first, which can take it back with one tap.
+The **Remote control** phone button in the chat’s top bar is always available on the desk. Choose **Sign in and link this machine** to pair your phone at **[afkpilot.com](https://afkpilot.com)**; the built-in remote view mirrors this chat in the browser: follow a running turn, approve permissions, answer questions, and send or steer messages from your phone while away from your desk. **Connecting an agent** works from there too — the CLI's headless sign-in runs on the linked computer and the page shows you the link (and, for Grok, Codex, Muse and Mistral Vibe, the short code) to confirm, from the onboarding card or from Settings → Providers. So does **connecting an app** under Settings → Connectors: its sign-in runs on the linked computer too, and the browser lands back on the page instead of a localhost address you would have to copy across. Claude Code, Codex, Antigravity, DeepSeek and Mistral Vibe describe their phone sign-in under **Setup** above. The extension dials **out** to the service — no inbound port, no port forwarding — and **Unlink this device** in desktop Settings (with confirmation), or **AFK Pilot: Unlink this device** in the VS Code Command Palette, unlinks it again. The mobile view renders the retained chat window in full fidelity (diffs, images, equations, diagrams) with touch-sized controls; on reconnect, the remote snapshot keeps up to the last 10 user messages, plus the current cards for running or paused workflows and observed background subagents. The VS Code view keeps the complete buffer. Its own **+** picker attaches a photo or a document (`.md`/`.txt`/`.pdf`/`.csv`/`.xlsx`/`.docx`) straight from your phone. You can **dictate** there too, **rewind or edit a message** you already sent, **connect GitHub** — from Settings or while cloning — and pick a private repository from a list rather than typing its URL, give each browser tab its **own conversation and repository**, and pick up the very conversation VS Code has open, live in both. A conversation follows the tab you are using: asking for it from a second tab moves it there and tells the first, which can take it back with one tap.
 
 Each request to start a link or check for approval times out after 15 seconds.
 
@@ -213,7 +224,7 @@ With VS Code as the host, the first time you send in a conversation whose folder
 
 While a device is linked or a local agent turn is in flight, the extension also **keeps the machine awake** (`caffeinate` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux) so a turn you kicked off from your phone isn't cut short by idle sleep. The display still sleeps — only system sleep is blocked — and the lock is released when neither a linked device nor an active local turn needs it. Turn it off with `grok.remote.keepAwake`. A **closed laptop lid can still suspend** the machine; these wake locks do not change the operating system's lid-close policy.
 
-<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/remote.webp" width="380" alt="AFK Pilot on a phone, going through conversations on Grok Build, Claude Code, Muse Code, Codex, Antigravity and DeepSeek">
+<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/remote.webp" width="380" alt="AFK Pilot on a phone, going through conversations on Grok Build, Claude Code, Muse Code, Codex, Antigravity, DeepSeek and Mistral Vibe">
 
 </details>
 
@@ -224,7 +235,7 @@ Typing and sending a message mid-turn **never cancels** anything. By default it 
 
 Hit **Steer** on a queued message to redirect the agent now without losing the tool work in flight. The chat shows whether the message was taken or queued. If the agent is waiting for your answer, approval or plan review, the host explains why the message stays queued. A correction is pinned in the transcript as soon as the agent confirms it and stays there if you stop. Change **Steer by default** in **Settings → General** on the desk or from a linked browser that supports the setting. Older hosts show a read-only switch in the browser.
 
-Every agent but DeepSeek takes a mid-turn correction (Muse Code with a Muse Code CLI that offers it). DeepSeek always queues a typed follow-up. On a supporting host, **Stop and send** on a queued message stops the current turn and sends that message next, ahead of the other queued messages. If stopping or sending fails, the queue stays editable and waits for you to decide what to send. A steer carries your text and the files you attached to that message — images included, where that agent accepts them; where it doesn't, the whole message is queued rather than sent without its pixels, and the chat tells you so. What it leaves out is the ambient editor selection: the running turn already has the version it started with.
+Grok Build, Codex, Claude Code, Antigravity and supported Muse Code CLIs take a mid-turn correction. DeepSeek and Mistral Vibe always queue a typed follow-up. On a supporting host, **Stop and send** on a queued message stops the current turn and sends that message next, ahead of the other queued messages. If stopping or sending fails, the queue stays editable and waits for you to decide what to send. A steer carries your text and the files you attached to that message — images included, where that agent accepts them; where it doesn't, the whole message is queued rather than sent without its pixels, and the chat tells you so. What it leaves out is the ambient editor selection: the running turn already has the version it started with.
 
 <img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/queue_steer.webp" width="440" alt="A Grok turn with a subagent still running and a queued message offering Steer">
 
@@ -344,7 +355,7 @@ The green/red dot is an **unread badge** — it survives a VS Code restart and c
 
 The conversation's ⋯ menu → *Continue in a new chat* opens a new session named `(Fork) <the original's name>` with the earlier conversation as context. **Use this workspace** keeps the current checkout. On the desk, in Coding mode with Worktrees enabled, **Continue in a new worktree** opens the conversation in an isolated checkout and lets you choose whether to move the project folder's uncommitted changes with it. A conversation already in a worktree continues in that worktree with **Use this workspace**.
 
-On **Claude Code**, **Codex**, **Muse Code**, **Antigravity** and **DeepSeek** you can also branch from a point. The latest reply and last prompt keep their action rows visible. For earlier messages, hover, tap on a touch screen, or use Tab to reveal the actions. Choose the branch icon beside Copy to continue from a reply in a new chat, or the pencil on a prompt to edit it in a new chat with its text in the message box. The new chat receives the turns before that prompt. Confirm either action before the new chat opens. On the first prompt, the pencil opens a fresh chat on the same agent and model, with the prompt in the message box. Reply actions work once the running turn has finished. Grok keeps its own **Rewind** and **Edit**. On Muse Code these need a Muse Code CLI that offers forking. Antigravity and DeepSeek carry the turns before the selected point as text with your first message, up to 64,000 characters, and a notice says so. Your prompts and the agent's replies come first. The shell commands fill the room that is left, newest first, with their exit code or how they ended and the last 2,000 characters of their output. Commands a subagent ran and other tool output stay behind. Images are represented by placeholders. DeepSeek keeps the selected harness and model. On a phone or browser, the controls are available when the connected host offers them.
+On **Claude Code**, **Codex**, **Muse Code**, **Antigravity** and **DeepSeek** you can also branch from a point. The latest reply and last prompt keep their action rows visible. For earlier messages, hover, tap on a touch screen, or use Tab to reveal the actions. Choose the branch icon beside Copy to continue from a reply in a new chat, or the pencil on a prompt to edit it in a new chat with its text in the message box. The new chat receives the turns before that prompt. Confirm either action before the new chat opens. On the first prompt, the pencil opens a fresh chat on the same agent and model, with the prompt in the message box. Reply actions work once the running turn has finished. Grok keeps its own **Rewind** and **Edit**. Mistral Vibe branches from a reply and uses Rewind and Edit in the current conversation. On Muse Code these need a Muse Code CLI that offers forking. Antigravity and DeepSeek carry the turns before the selected point as text with your first message, up to 64,000 characters, and a notice says so. Your prompts and the agent's replies come first. The shell commands fill the room that is left, newest first, with their exit code or how they ended and the last 2,000 characters of their output. Commands a subagent ran and other tool output stay behind. Images are represented by placeholders. DeepSeek keeps the selected harness and model. On a phone or browser, the controls are available when the connected host offers them.
 
 <img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/fork.webp" width="600" alt="The conversation’s ⋯ menu open on Continue in a new chat">
 
@@ -353,7 +364,7 @@ On **Claude Code**, **Codex**, **Muse Code**, **Antigravity** and **DeepSeek** y
 <details>
 <summary><strong>Rewind</strong> — roll the conversation (and files) back to an earlier point</summary>
 
-Choose **Rewind** on an earlier prompt you sent to remove that message and everything after it. The confirmation says how many later turns will be removed. Choose **Keep files** to leave the files on disk intact, or **Undo files** to roll back Grok's file changes from that point (files it created may remain on disk). **Keep files** is focused by default. **Edit** on the latest prompt offers the same choices before removing its reply. Both buttons return the prompt's text to the composer. **AFK Pilot: Rewind Conversation** picks the point from a list and also undoes Grok's file changes, asking first when there are any. On an up-to-date host, both chat actions work from a phone or browser even when the replay window omits earlier turns. Older hosts offer the original file-undo confirmation and may refuse the action when they cannot match the displayed prompt to a restore point.
+Choose **Rewind** on an earlier prompt you sent to remove that message and everything after it. The confirmation says how many later turns will be removed. Choose **Keep files** to leave the files on disk intact, or **Undo files** to roll back Grok's file changes from that point (files it created may remain on disk). **Keep files** is focused by default. **Edit** on the latest prompt offers the same choices before removing its reply. Both buttons return the prompt's text to the composer. **AFK Pilot: Rewind Conversation** picks the point from a list and also undoes Grok's file changes, asking first when there are any. On an up-to-date host, both chat actions work from a phone or browser even when the replay window omits earlier turns. Older hosts offer the original file-undo confirmation and may refuse the action when they cannot match the displayed prompt to a restore point. Mistral Vibe lists files it can restore in the confirmation. After its process restarts, conversation rewind still works and files stay as they are.
 
 </details>
 
@@ -437,7 +448,7 @@ When the agent is idle, close the picker to apply your choice. Recent CLIs suppo
 
 The host talks **ACP** (JSON-RPC over stdio), not a Grok-specific protocol, with packaged adapters for **OpenAI Codex** and **Claude Code**. **Muse Code** speaks Meta's own protocol instead, and reaches the same UI through a small adapter this extension ships. Connect agents in **Settings → Providers**; each signs in with its own account. Providers also offers to **update the Grok, Codex and Claude CLIs in place** when yours is older than the version this app is built against, installed the way you installed it (npm, Homebrew, or the vendor's own installer) and never switching you to a different one, and the conversations you had open reopen when it finishes. **Antigravity** and **DeepSeek** also connect with API keys from a phone or browser.
 
-**Settings → Connectors** shows apps you connect here, grok.com connectors that follow your Grok account, and local Grok connectors declared in the workspace machine's config files. Connected apps are available in Grok, Codex, Claude, Antigravity, DeepSeek and Muse Code 1.4.25 or later with workspace trust on, its default. You can connect from the desk or from a linked phone, including when the workspace runs on a cloud machine. Project-file servers stay off this page. You can edit account connectors at [grok.com/connectors](https://grok.com/connectors).
+**Settings → Connectors** shows apps you connect here, grok.com connectors that follow your Grok account, and local Grok connectors declared in the workspace machine's config files. Connected apps are available in Grok, Codex, Claude, Antigravity, DeepSeek, Mistral Vibe and Muse Code 1.4.25 or later with workspace trust on, its default. You can connect from the desk or from a linked phone, including when the workspace runs on a cloud machine. Project-file servers stay off this page. You can edit account connectors at [grok.com/connectors](https://grok.com/connectors).
 
 Settings → Providers → **Provider config files** opens the file each CLI actually reads — `~/.grok/config.toml`, `~/.codex/config.toml`, `~/.claude/settings.json` — and edits it in place, from a phone as readily as at the desk. Those three are the whole list: the credentials that live beside them are not reachable from here. A CLI reads its config once at startup, so the panel offers to **restart the conversation you have open** after you save, and states the limit rather than hiding it — other sessions already running keep the settings they started with.
 
@@ -597,4 +608,4 @@ Licensed under the **Functional Source License, Version 1.1, MIT Future License 
 
 ## Trademarks
 
-Not affiliated with or endorsed by SpaceXAI (formerly xAI), Meta, Google, Anthropic, OpenAI or DeepSeek. *Grok*, *Grok Build* and *xAI* are trademarks of xAI; *Muse Code* of Meta; *Antigravity* and *Gemini* of Google; *Claude* and *Claude Code* of Anthropic; *Codex* of OpenAI; *DeepSeek* of DeepSeek. This project uses those names only to describe what it is compatible with.
+Not affiliated with or endorsed by SpaceXAI (formerly xAI), Meta, Google, Anthropic, OpenAI, DeepSeek or Mistral AI. *Grok*, *Grok Build* and *xAI* are trademarks of xAI; *Muse Code* of Meta; *Antigravity* and *Gemini* of Google; *Claude* and *Claude Code* of Anthropic; *Codex* of OpenAI; *DeepSeek* of DeepSeek. This project uses those names only to describe what it is compatible with.
