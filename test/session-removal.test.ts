@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AcpClient } from "../src/acp";
+import { INTERNAL_PROVIDERS, usesAdapterHistory } from "../src/acp-backend";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
@@ -23,7 +24,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
-function setup(origin: "local" | "remote", provider: "grok" | "codex" | "claude" = "grok") {
+function setup(origin: "local" | "remote", provider = INTERNAL_PROVIDERS[0]) {
   vi.mocked(AcpClient).mockClear();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "session-removal-"));
   roots.push(root);
@@ -52,7 +53,9 @@ function setup(origin: "local" | "remote", provider: "grok" | "codex" | "claude"
   sidebar.projectsRail = { webview: { postMessage: vi.fn() } };
   sidebar.uplink = { broadcastTo: vi.fn() };
   sidebar.authorizedSessionCwds = () => [cwd];
-  sidebar.state = { get: (_key: string, fallback: unknown) => fallback };
+  const state = new Map<string, unknown>();
+  sidebar.state = { get: (key: string, fallback: unknown) => state.get(key) ?? fallback,
+    update: async (key: string, value: unknown) => { state.set(key, value); } };
   sidebar.sessionCache = new Map();
   sidebar.host = { appendLine: vi.fn() };
   sidebar.sessionCwd = (s: Session) => s.cwd;
@@ -65,6 +68,30 @@ function setup(origin: "local" | "remote", provider: "grok" | "codex" | "claude"
 }
 
 describe.each(["local", "remote"] as const)("abandoning an empty %s session", (origin) => {
+  it.each(INTERNAL_PROVIDERS)("keeps a named empty %s chat when leaving it", (provider) => {
+    const { sidebar, session, dir, park, delivered } = setup(origin, provider);
+    sidebar.adapterHistory = vi.fn();
+    sidebar.postSessionName = vi.fn();
+    sidebar.refreshRemoteRepoPreview = vi.fn();
+    sidebar.editorSessions = () => [];
+    sidebar.discardAdapterEmptySession = vi.fn(async () => true);
+    if (origin === "remote") sidebar.remoteSessionTarget = () => ({ cwd });
+    sidebar.renameSession(id, "Release notes", origin, origin === "remote" ? "phone" : undefined);
+    const reusableWhileNamed = sidebar.sessionIsReusableEmpty(session);
+    sidebar.editorDrafts = new Map([[id, { text: "Mention the migration" }]]);
+
+    park();
+
+    expect(sidebar.disposeSession).not.toHaveBeenCalled();
+    expect(reusableWhileNamed).toBe(false);
+    if (usesAdapterHistory(provider)) expect(sidebar.discardAdapterEmptySession).not.toHaveBeenCalled();
+    expect(session.activeSessionId).toBe(id);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(sidebar.state.get("grok.sessionMeta")[id].customName).toBe("Release notes");
+    expect(sidebar.editorDrafts.get(id).text).toBe("Mention the migration");
+    expect(delivered()).toEqual([]);
+  });
+
   it("deletes the known directory and delivers removal to both local views and all tabs without rebuilding", () => {
     const { sidebar, session, dir, park, delivered } = setup(origin);
     park();

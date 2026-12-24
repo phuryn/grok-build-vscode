@@ -24,7 +24,7 @@ describe("worktree window handoff", () => {
     const otherCwd = await checkout();
     const handoff: WorktreeWindowHandoff = {
       kind: "start", project: otherCwd, provider: "deepseek", deepseekHarness: "minimal",
-      modelId: "model", mode: "plan", text: "First prompt", chips: [],
+      modelId: "model", mode: "plan", text: "Check @config.ts", promptText: "Check @app/config.ts", chips: [],
     };
     const open = vi.fn(async () => {
       expect(await hasWorktreeWindowHandoff(cwd)).toBe(true);

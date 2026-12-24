@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { makeImageChip } from "../src/chips";
+import { makeExplicitChip, makeImageChip } from "../src/chips";
 import { queueSnapshotId } from "../src/queued-send";
 import { parseRemoteWebviewMsg } from "../src/remote-frames";
 import { Session } from "../src/session";
@@ -8,6 +8,75 @@ import { DeepSeekBackend } from "../src/deepseek-backend";
 import { tmpdir } from "node:os";
 
 describe("remote queue delivery", () => {
+  it.each(["local", "remote"] as const)("restores a stopped queue once in the %s composer after host shutdown", async (surface) => {
+    const h = queueDeliveryHost();
+    const attachment = makeExplicitChip("/fixture/config.ts", "config.ts", 2, 4);
+    h.session.chips = [attachment];
+    h.sidebar.armCancelRecovery = vi.fn();
+    await h.submit("first", "Check my settings", [attachment.id]);
+    await h.submit("second", "Keep the old defaults");
+    await h.receive({ type: "cancel" });
+    h.finish();
+    expect(h.session.queuedSendPaused).toBe(true);
+    Object.assign(h.sidebar, {
+      sessionMetaWrites: Promise.resolve(), providerRuns: new Map(), turnOrderTimers: new Set(),
+      deviceLogins: new Map(), adapterHistoryClients: new Map(), pendingConfirms: new Map(),
+      keepAwake: { stop: vi.fn() }, terminalManager: { releaseOwnedBy: vi.fn(), disposeAll: vi.fn() },
+      disposeProjectsRailView: vi.fn(), stopVoiceInput: vi.fn(), refreshKeepAwake: vi.fn(),
+    });
+    h.sidebar.host.setContext = vi.fn();
+    h.sidebar.uplink.dispose = vi.fn();
+    const shutdown = h.sidebar.dispose();
+    expect(h.sidebar.dispose()).toBe(shutdown);
+    await shutdown;
+    expect(h.prompts).toEqual([]);
+    expect(h.session.queuedSends).toEqual([]);
+
+    const reopened = queueDeliveryHost(undefined, false);
+    delete reopened.sidebar.restorePersistedDraft;
+    reopened.sidebar.state = h.sidebar.state;
+    reopened.sidebar.sessionMetaWrites = Promise.resolve();
+    reopened.sidebar.editorChats.clear();
+    const recipient = surface === "local" ? "local" : { clientId: "viewer" };
+    const frames = surface === "local" ? reopened.local : reopened.remote;
+    reopened.sidebar.restorePersistedDraft(reopened.session, recipient);
+    reopened.sidebar.restorePersistedDraft(reopened.session, recipient);
+    await reopened.sidebar.sessionMetaWrites;
+    expect(frames.filter(frame => frame.type === "restoreComposer")).toEqual([
+      expect.objectContaining({ text: "Check my settings\n\nKeep the old defaults", draft: true,
+        chips: [expect.objectContaining({ id: attachment.id, selectionStart: 2, selectionEnd: 4 })] }),
+    ]);
+    expect(reopened.session.queuedSends).toEqual([]);
+    expect(h.values["grok.sessionMeta"][reopened.sessionId]).not.toHaveProperty("queuedDraft");
+    expect(reopened.prompts).toEqual([]);
+  });
+
+  it("lets the app quit when saving the stopped queue never finishes", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = queueDeliveryHost();
+      h.sidebar.armCancelRecovery = vi.fn();
+      await h.submit("first", "Never saved");
+      await h.receive({ type: "cancel" });
+      h.finish();
+      Object.assign(h.sidebar, {
+        sessionMetaWrites: Promise.resolve(), providerRuns: new Map(), turnOrderTimers: new Set(),
+        deviceLogins: new Map(), adapterHistoryClients: new Map(), pendingConfirms: new Map(),
+        keepAwake: { stop: vi.fn() }, terminalManager: { releaseOwnedBy: vi.fn(), disposeAll: vi.fn() },
+        disposeProjectsRailView: vi.fn(), stopVoiceInput: vi.fn(), refreshKeepAwake: vi.fn(),
+        rememberQueuedDraft: () => new Promise(() => {}),
+      });
+      h.sidebar.host.setContext = vi.fn();
+      h.sidebar.uplink.dispose = vi.fn();
+      const closed = vi.fn();
+      void h.sidebar.dispose().then(closed);
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(closed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(closed).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("removes, undoes and edits only the chosen DeepSeek contribution", async () => {
     const h = queueDeliveryHost(new DeepSeekBackend({ storageRoot: tmpdir() }));
     await h.submit("first", "first");

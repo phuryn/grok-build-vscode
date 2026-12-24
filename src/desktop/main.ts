@@ -1180,10 +1180,11 @@ if (gotSingleInstanceLock) {
   });
 
   app.on("window-all-closed", () => {
-    sidebar?.dispose();
     app.quit();
   });
 
+  let sidebarShutdown: Promise<void> | undefined;
+  let sidebarShutdownFinished = false;
   app.on("before-quit", (event) => {
     // Before anything else: the window's close handler reads this, and a quit
     // that arrives while it still says false cannot complete at all.
@@ -1204,9 +1205,18 @@ if (gotSingleInstanceLock) {
     destroyTray();
     try {
       preserveDesktopSplit?.();
-      sidebar?.dispose();
     } catch {
       /* best-effort */
     }
+    if (!sidebar || sidebarShutdownFinished) return;
+    // Finish parking drafts before Electron closes the renderers. In
+    // particular, a cancelled Files confirmation must leave the sidebar live.
+    event.preventDefault();
+    sidebarShutdown ??= Promise.resolve().then(() => sidebar?.dispose()).catch(error => {
+      log(`[shutdown] ${String(error)}`);
+    }).then(() => {
+      sidebarShutdownFinished = true;
+      app.quit();
+    });
   });
 }

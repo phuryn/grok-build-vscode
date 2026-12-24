@@ -145,7 +145,7 @@ describe("DeepSeek history", () => {
     expect(h.s.buildRecentSessions().entries).toEqual([]);
   });
 
-  it("omits unprompted harness sessions without deleting them, but keeps failed sends", async () => {
+  it("keeps named and prompted harness sessions in history and omits untitled empty sessions", async () => {
     const h = historyHost({
       abandoned: { provider: "deepseek", deepseekHarness: "default", activeAt: 123, customName: "Renamed but empty" },
       prompted: { provider: "deepseek", deepseekHarness: "minimal", deepseekPrompted: true, sentAt: 456, activeAt: 789 },
@@ -162,16 +162,17 @@ describe("DeepSeek history", () => {
     await s.listAdapterHistory("deepseek");
     const metadata = h.metadata();
     expect(list).toHaveBeenCalledTimes(2);
-    expect(cache.get(projectProviderKey("/workspace")).map((row: any) => row.id).sort()).toEqual(["failed", "prompted", "unknownTime", "unmarked"]);
-    expect(metadata.abandoned).toEqual({ provider: "deepseek", deepseekHarness: "default", activeAt: 123, customName: "Renamed but empty" });
+    expect(cache.get(projectProviderKey("/workspace")).map((row: any) => row.id).sort()).toEqual(["abandoned", "failed", "prompted", "unknownTime", "unmarked"]);
+    expect(metadata.abandoned).toMatchObject({ provider: "deepseek", deepseekHarness: "default", activeAt: 123, customName: "Renamed but empty" });
     expect(metadata.unknownTime.activeAt).toBeUndefined();
     expect(metadata.failed.activeAt).toBeUndefined();
     s.focused.lastActiveAt = Date.now(); // Reopening must not promote a live row either.
     expect(s.liveSessionEntry(s.focused, "prompted", "/workspace", metadata).updatedAt).toBe(789);
     expect(s.liveSessionEntry(s.focused, "unknownTime", "/workspace", metadata).updatedAt).toBe(0);
-    expect(s.deepseekSessionHasPrompt("abandoned", metadata)).toBe(false);
+    expect(s.deepseekSessionInHistory("abandoned", metadata)).toBe(true);
+    expect(s.deepseekSessionInHistory("autoNamedOnly", metadata)).toBe(false);
     s.focused.activeSessionId = "sending"; s.focused.userMessageCount = 1;
-    expect(s.deepseekSessionHasPrompt("sending", metadata)).toBe(true);
+    expect(s.deepseekSessionInHistory("sending", metadata)).toBe(true);
   });
 });
 

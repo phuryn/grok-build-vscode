@@ -7,7 +7,7 @@ import { INTERNAL_PROVIDERS } from "../src/acp-backend";
 import { GrokSidebar } from "../src/sidebar";
 import { ManagedWorktrees } from "../src/managed-worktrees";
 import { Session } from "../src/session";
-import { makeImageChip } from "../src/chips";
+import { makeImageChip, makeImplicitChip } from "../src/chips";
 import { pathsEqual } from "../src/worktree";
 import { saveWorktreeTranscript } from "../src/provider-continuation";
 import type { HostMsg, WebviewMsg } from "../src/protocol";
@@ -16,6 +16,7 @@ import { GitRunGate } from "../src/git-run";
 import { publishWorktreeWindowHandoff, takeWorktreeWindowHandoff } from "../src/worktree-window-handoff";
 import { transformHostMsgForRemote } from "../src/remote-policy";
 import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
+import { effortHost } from "./effort-harness";
 
 const scratch: string[] = [];
 afterEach(async () => {
@@ -259,6 +260,68 @@ describe("phone worktree journeys", () => {
 });
 
 describe("desktop managed worktree routing", () => {
+  it("sends subfolder attachments, editor context and mentions relative to the actual worktree", async () => {
+    const { sidebar, source, project, messages } = await desktop();
+    source.provider = "codex";
+    const app = path.join(project, "app");
+    const config = path.join(app, "config.ts");
+    await fs.mkdir(app);
+    await fs.writeFile(path.join(project, "config.ts"), "Wrong file");
+    await fs.writeFile(config, "first line\ncommitted selection\nthird line\n");
+    await fs.writeFile(path.join(app, "editor.ts"), "editor content");
+    await fs.writeFile(path.join(app, "other.ts"), "mention only");
+    const git = (...args: string[]) => execFileSync("git", ["-C", project, "-c", "user.name=Worktree Test",
+      "-c", "user.email=worktree-test@example.test", "-c", "commit.gpgsign=false", ...args]);
+    git("init", "-qb", "main");
+    git("add", ".");
+    git("commit", "-qm", "Fixture");
+    await fs.writeFile(config, "first line\nuncommitted selection\nthird line\n");
+    const draft = path.join(app, "draft.md");
+    await fs.writeFile(draft, "not committed yet");
+
+    source.cwd = app;
+    sidebar.workspaceRoot = () => app;
+    sidebar.openWorkspaceFolders = () => [app];
+    sidebar.managedWorktrees = new ManagedWorktrees(path.join(path.dirname(project), "managed"));
+    sidebar.postChips = vi.fn();
+    await sidebar.addDroppedFile(config, false);
+    await sidebar.addDroppedFile(config, true);
+    await sidebar.addDroppedFile(draft, false);
+    source.chips.push(makeImplicitChip(path.join(app, "editor.ts"), "editor.ts"));
+
+    const send = effortHost(undefined, false);
+    delete send.sidebar.sessionCwd;
+    send.sidebar.context = sidebar.context;
+    send.sidebar.providerConnectionState = { codex: true };
+    send.sidebar.host.getConfiguration = () => ({ get: (_key: string, fallback: unknown) => fallback });
+    send.sidebar.editorChats.clear();
+    send.sidebar.focused = source;
+    sidebar.startSession = vi.fn(async (_id, target: Session) => {
+      target.activeSessionId = send.sessionId;
+      target.client = send.client;
+      send.sidebar.pool.add(target);
+      return send.client;
+    });
+    sidebar.handleSend = send.sidebar.handleSend.bind(send.sidebar);
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "where", sessionId: "source", where: "worktree" }, "local");
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source",
+      text: "Check @config.ts and @other.ts against @draft.md" }, "local");
+
+    expect(sidebar.focused.worktree.sourceGitRoot).toBe(project);
+    expect(await fs.readFile(path.join(sidebar.focused.cwd, "app", "config.ts"), "utf8")).toContain("committed selection");
+    expect(messages.filter(frame => frame.type === "error")).toEqual([]);
+    expect(send.blocksReceived).toHaveLength(1);
+    const prompt = send.blocksReceived[0].text;
+    expect.soft(prompt).toContain("app/config.ts");
+    expect.soft(prompt).toContain("`app/config.ts` (lines 1-4)");
+    // The lines as the person saw them, and the original of a file the checkout doesn't have.
+    expect.soft(prompt).toMatch(/\r?\nuncommitted selection\r?\n/);
+    expect.soft(prompt).toContain(`- ${source.chips.find(chip => chip.path.endsWith("draft.md"))?.path ?? draft}`);
+    expect.soft(prompt).toContain("app/editor.ts");
+    expect.soft(prompt).toMatch(/Check @app\/config\.ts and @app\/other\.ts against @\S.*draft\.md/);
+    expect.soft(prompt).not.toContain("@app/draft.md");
+  });
+
   it.each([["local", false, true], ["remote", false, true], ["remote", true, true], ["local", false, false], ["remote", false, false]] as const)(
     "finishes a %s first send after opening another chat (cloud: %s, accepted: %s)", async (origin, cloud, accepted) => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, cloud ? "1" : "0");
@@ -321,7 +384,7 @@ describe("desktop managed worktree routing", () => {
     expect(sidebar.handleSend).toHaveBeenCalledOnce();
     expect(sidebar.handleSend).toHaveBeenCalledWith("Keep this prompt", false,
       expect.objectContaining({ cwd, activeSessionId: "isolated" }), origin,
-      undefined, undefined, undefined, [], expect.any(Function), false);
+      undefined, undefined, undefined, [], expect.any(Function), false, { text: "Keep this prompt", chips: [] });
     expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalled();
     expect(sidebar.focused).toBe(other);
     if (phone) {
@@ -394,7 +457,7 @@ describe("desktop managed worktree routing", () => {
     expect(sidebar.managedWorktrees.create).toHaveBeenCalledOnce();
     expect(sidebar.handleSend).toHaveBeenCalledWith("New task", false,
       expect.objectContaining({ cwd: sidebar.focused.cwd, activeSessionId: "isolated" }), "local",
-      undefined, undefined, undefined, [], expect.any(Function), false);
+      undefined, undefined, undefined, [], expect.any(Function), false, { text: "New task", chips: [] });
     expect(sidebar.focused.cwd).not.toBe(project);
   });
 

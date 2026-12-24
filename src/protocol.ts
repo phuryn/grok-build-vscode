@@ -780,7 +780,7 @@ export type HostMsg =
   // no inherited conversation context). Only such a chat offers to start in another
   // project; an Antigravity fork is empty too but named and carries its context.
   | { type: "sessionName"; sessionId: string; name: string; cwd: string; repoCwd?: string; turnForkSupported?: boolean; wholeForkSupported?: true;
-      hasHistory?: true; newChat?: true; draftKey?: string; continuedFrom?: { id: string; title: string };
+      hasHistory?: true; newChat?: true; draftKey?: string; provider?: AcpProvider; continuedFrom?: { id: string; title: string };
       continuedIn?: { id: string; title: string; latestId?: string } }
   | { type: "sessionGoal"; sessionId: string; goal: SessionGoal | null }
   | { type: "composerDraftSession"; draftId: string; sessionId: string }

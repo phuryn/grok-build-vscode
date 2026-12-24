@@ -13,7 +13,7 @@ type WindowSession = { project: string; provider: AcpProvider; modelId?: string;
 export type WorktreeWindowHandoff =
   | { kind: "resume"; id: string }
   | (WindowSession & (
-    | { kind: "start"; text: string; chips: FileChip[]; mode?: ModeId }
+    | { kind: "start"; text: string; promptText?: string; chips: FileChip[]; mode?: ModeId }
     | { kind: "continue"; continuation: ProviderContinuation }
   ));
 
@@ -69,6 +69,7 @@ function validHandoff(value: unknown): value is WorktreeWindowHandoff {
     || (handoff.deepseekHarness !== undefined && handoff.deepseekHarness !== "default" && handoff.deepseekHarness !== "minimal")) return false;
   return handoff.kind === "continue" ? validContinuation(handoff.continuation)
     : typeof handoff.text === "string" && Array.isArray(handoff.chips) && handoff.chips.every(validChip)
+      && (handoff.promptText === undefined || typeof handoff.promptText === "string")
       && (handoff.mode === undefined || isModeId(handoff.mode));
 }
 

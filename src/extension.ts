@@ -157,6 +157,8 @@ export interface GrokExtensionApi {
   __test?: ReturnType<GrokSidebar["installTestHooks"]>;
 }
 
+let activeSidebar: GrokSidebar | undefined;
+
 export function activate(context: vscode.ExtensionContext): GrokExtensionApi {
   context.subscriptions.push(configureWorkspaceGrokHome({
     read: () => vscode.workspace.getConfiguration("grok").get("homeDirectory"),
@@ -174,6 +176,7 @@ export function activate(context: vscode.ExtensionContext): GrokExtensionApi {
   const host = createVsCodeHost(output, context);
   const hostContext = createVsCodeHostContext(context);
   const sidebar = new GrokSidebar(hostContext, host);
+  activeSidebar = sidebar;
   // Test host only. Latch missing-CLI discovery before ensureViewPlacement can
   // reveal the view (ready → startSession). Production never takes this branch.
   const testHooks = context.extensionMode === vscode.ExtensionMode.Test
@@ -217,7 +220,6 @@ export function activate(context: vscode.ExtensionContext): GrokExtensionApi {
       },
     ),
     output,
-    { dispose: () => sidebar.dispose() },
     vscode.commands.registerCommand("grok.open", async () => {
       // Resolved per invocation rather than baked in: the view can be moved
       // between docks from the gear menu, and in a host that refuses the
@@ -314,6 +316,8 @@ export function activate(context: vscode.ExtensionContext): GrokExtensionApi {
   return testHooks ? { __test: testHooks } : {};
 }
 
-export function deactivate(): void {
-  // disposables handle cleanup
+export function deactivate(): Promise<void> | undefined {
+  const sidebar = activeSidebar;
+  activeSidebar = undefined;
+  return sidebar?.dispose();
 }

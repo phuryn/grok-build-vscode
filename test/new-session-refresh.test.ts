@@ -117,7 +117,7 @@ describe("turn end refreshes the project preview", () => {
   });
 
   it("clears its pending timers on dispose", () => {
-    const start = src.indexOf("dispose(): void {");
+    const start = src.indexOf("dispose(): Promise<void> {");
     const body = src.slice(start, src.indexOf("\n  }", start));
     expect(body).toContain("turnOrderTimers");
     expect(body).toContain("clearTimeout");
