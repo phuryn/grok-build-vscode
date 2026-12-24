@@ -17,11 +17,11 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 
-const header = `# AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Codex, DeepSeek, Mistral Vibe & more
+const header = `# AFK Pilot: Grok Build, Mistral Vibe, Muse Code, Antigravity, Claude Code, Codex, DeepSeek & more
 
-[![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](https://github.com/phuryn/grok-build-vscode/blob/main/LICENSE) ![Agents](https://img.shields.io/badge/Agents-Grok%20Build%20%C2%B7%20Muse%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20DeepSeek%20%C2%B7%20Mistral%20Vibe-000000) [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com) [![Cursor](https://badgen.net/badge/Cursor/Extension/007ACC)](https://cursor.com) [![The Product Compass](https://img.shields.io/badge/The%20Product%20Compass-productcompass.pm-FF6B35)](https://www.productcompass.pm)
+[![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](https://github.com/phuryn/grok-build-vscode/blob/main/LICENSE) ![Agents](https://img.shields.io/badge/Agents-Grok%20Build%20%C2%B7%20Mistral%20Vibe%20%C2%B7%20Muse%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20DeepSeek-000000) [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com) [![Cursor](https://badgen.net/badge/Cursor/Extension/007ACC)](https://cursor.com) [![The Product Compass](https://img.shields.io/badge/The%20Product%20Compass-productcompass.pm-FF6B35)](https://www.productcompass.pm)
 
-**Seven coding agents in your editor's sidebar: Grok Build (Grok 4.7), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol), DeepSeek (V4 Pro), and Mistral Vibe (experimental).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and send to any of them from your phone or any browser while away from your desk.
+**Seven coding agents in your editor's sidebar: Grok Build (Grok 4.7), Mistral Vibe (Mistral 5 Flash, experimental), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol), and DeepSeek (V4 Pro).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and send to any of them from your phone or any browser while away from your desk.
 
 **Examples:**
 

@@ -68,8 +68,8 @@ describe("marketplace vs GitHub README", () => {
     // it names the two agents with no GUI of their own, and it is not VS Code only.
     // Renamed again 2026-10-15: the product is AFK Pilot, the GUI it was.
     // And 2026-10-16: more than a GUI, and the agents people search for by name.
-    // Keep every supported agent in the owner's order.
-    const extensionHeading = /^# AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Codex, DeepSeek, Mistral Vibe & more$/m;
+    // Keep every supported agent in the owner's order; Mistral Vibe is second since 2026-12-24.
+    const extensionHeading = /^# AFK Pilot: Grok Build, Mistral Vibe, Muse Code, Antigravity, Claude Code, Codex, DeepSeek & more$/m;
     expect(marketplace).toMatch(extensionHeading);
     // The non-affiliation line must be there; WHO it names moved when xAI
     // rebranded to SpaceXAI, so match the shape rather than the company. The

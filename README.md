@@ -1,8 +1,8 @@
-# AFK Pilot: Grok Build, Muse Code, Antigravity, Claude Code, Codex, DeepSeek, Mistral Vibe & more
+# AFK Pilot: Grok Build, Mistral Vibe, Muse Code, Antigravity, Claude Code, Codex, DeepSeek & more
 
-[![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](LICENSE) ![Agents](https://img.shields.io/badge/Agents-Grok%20Build%20%C2%B7%20Muse%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20DeepSeek%20%C2%B7%20Mistral%20Vibe-000000) [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com) [![Cursor](https://badgen.net/badge/Cursor/Extension/007ACC)](https://cursor.com) [![The Product Compass](https://img.shields.io/badge/The%20Product%20Compass-productcompass.pm-FF6B35)](https://www.productcompass.pm)
+[![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](LICENSE) ![Agents](https://img.shields.io/badge/Agents-Grok%20Build%20%C2%B7%20Mistral%20Vibe%20%C2%B7%20Muse%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20DeepSeek-000000) [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com) [![Cursor](https://badgen.net/badge/Cursor/Extension/007ACC)](https://cursor.com) [![The Product Compass](https://img.shields.io/badge/The%20Product%20Compass-productcompass.pm-FF6B35)](https://www.productcompass.pm)
 
-**Seven coding agents in one window: Grok Build (Grok 4.7), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol), DeepSeek (V4 Pro), and Mistral Vibe (experimental).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and send to any of them from your phone or any browser.
+**Seven coding agents in one window: Grok Build (Grok 4.7), Mistral Vibe (Mistral 5 Flash, experimental), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol), and DeepSeek (V4 Pro).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and send to any of them from your phone or any browser.
 
 Two ways to use it:
 
@@ -103,22 +103,22 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 
 #### How they compare in AFK Pilot
 
-| | Grok Build | Muse Code | Antigravity | Claude Code | Codex | DeepSeek | Mistral Vibe (experimental) |
+| | Grok Build | Mistral Vibe (experimental) | Muse Code | Antigravity | Claude Code | Codex | DeepSeek |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Remote Control: watch, approve, send from a phone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Connect and sign in from a phone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Installed for you from Settings | ✓ | ✓ | ✓ | your CLI | ✓ | ✓ | ✓ |
-| Steer a running turn | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | Stop and send | Stop and send |
-| Plan mode | ✓ | `/plan` skill ¹ | ✓ | ✓ | ✓ | — | — |
-| Auto accept | ✓ | Allow all | Bypass permissions | Bypass permissions | ✓ | ✓ | Auto approve |
-| Compact at your token limit | ✓ | ✓ | own schedule | ✓ | ✓ | ✓ | own schedule |
-| Compact on demand | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | — | ✓ |
-| Edit a prompt, or branch from a reply | Rewind & Edit | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² | ✓ |
-| Fork a conversation | ✓ | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² | ✓ |
-| Subagent cards | ✓ | ✓ | ✓ | ✓ | ✓ | launch and turn settlement | launch and turn settlement |
-| Workflow cards | ✓ | ✓ | — | ✓ | — | — | — |
-| Plan usage meter | ✓ | ✓ | ✓ Google sign-in | ✓ | ✓ | — | ✓ |
-| Connectors | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | checked at chat start ⁴ | ✓ |
+| Installed for you from Settings | ✓ | ✓ | ✓ | ✓ | your CLI | ✓ | ✓ |
+| Steer a running turn | ✓ | Stop and send | ✓ ¹ | ✓ | ✓ | ✓ | Stop and send |
+| Plan mode | ✓ | — | `/plan` skill ¹ | ✓ | ✓ | ✓ | — |
+| Auto accept | ✓ | Auto approve | Allow all | Bypass permissions | Bypass permissions | ✓ | ✓ |
+| Compact at your token limit | ✓ | own schedule | ✓ | own schedule | ✓ | ✓ | ✓ |
+| Compact on demand | ✓ | ✓ | ✓ ¹ | ✓ | ✓ | ✓ | — |
+| Edit a prompt, or branch from a reply | Rewind & Edit | ✓ | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² |
+| Fork a conversation | ✓ | ✓ | ✓ ¹ | ✓ ² | ✓ | ✓ | ✓ ² |
+| Subagent cards | ✓ | launch and turn settlement | ✓ | ✓ | ✓ | ✓ | launch and turn settlement |
+| Workflow cards | ✓ | — | ✓ | — | ✓ | — | — |
+| Plan usage meter | ✓ | ✓ | ✓ | ✓ Google sign-in | ✓ | ✓ | — |
+| Connectors | ✓ | ✓ | trusted workspace ³ | ✓ | ✓ | ✓ | checked at chat start ⁴ |
 | Image & video generation | ✓ | — | — | — | — | — | — |
 
 ¹ With a Muse Code CLI that offers it. ² The new chat gets the earlier turns as text, up to 64,000 characters, with shell commands and their results in the room the words leave.
@@ -127,7 +127,7 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 
 #### What you get only here
 
-- **A full GUI for agents that ship as terminal CLIs.** Grok Build, Muse Code, DeepSeek and Mistral Vibe get the same chat, cards and history as the rest.
+- **A full GUI for agents that ship as terminal CLIs.** Grok Build, Mistral Vibe, Muse Code and DeepSeek get the same chat, cards and history as the rest.
 - **Your phone as a remote for every agent.** Follow a running turn, approve a permission, answer a question, steer, or connect an agent, from [afkpilot.com](https://afkpilot.com). The computer dials out, so there is no port to open, and it stays awake while a phone is linked.
 - **Steer without stopping.** Send a correction into a running turn when the agent supports steering and see when it takes the message. **Steer by default** is on wherever you haven't set it. Turn it off to queue mid-turn messages.
 - **Agents that message each other, across agents and machines.** Ask a Claude Code chat to tell your Codex chat something: an agent can list your live conversations in the same window, app or cloud machine, and on your other machines linked to the same account that are connected right now and run this version or later, and send one a message, which runs there as its next turn, after anything you queued there. The tool tells the sending agent to end its turn, and any reply comes back later as a new message. The receiving agent knows another agent wrote it, its own mode and permission prompts still apply, and after three in a row with nothing from you the next waits for **Run message**. Sending from Muse Code requires session MCP support and a trusted workspace.
@@ -149,6 +149,17 @@ _Click an agent to expand._
 - **Context window.** 256K or 500K for Grok 4.7, from the context popover or `/context-window 500k`. The usage meter reads your account.
 - **Connectors.** Apps you connect here, grok.com connectors that follow your account, and local ones from this machine's config files.
 - **Workflows.** Deep Research and named workflows show a card with **Pause**, **Resume** and **Stop**; Goal tasks keep a progress card.
+
+</details>
+
+<details>
+<summary><strong>Mistral Vibe (experimental)</strong>: Mistral 5 Flash and other models through Vibe</summary>
+
+- **Setup.** Connect in **Settings → Providers** on your computer, phone or browser. AFK Pilot installs Vibe and guides sign-in. An existing `vibe-acp` on PATH or in the uv tool bin directory takes precedence. Set `grok.vibeCliPath` for another executable.
+- **Folder trust.** When Vibe discovers project instruction or configuration files, the chat asks whether to trust the folder. Trust allows those files to steer the agent in a new session, and the project's worktrees follow the same answer. Decline to continue without them.
+- **Model and mode.** New chats prefer Mistral 5 Flash when offered. Vibe chooses the initial approval mode and owns the conversation's model, thinking, and mode. It offers Ask for approval, Accept edits and Auto approve.
+- **Questions, helpers and history.** Answer questions in the chat. Helper cards show the launch and the parent turn's settlement. Reopen or fork a conversation, and edit or rewind in the same chat. File restoration requires the process that made the edits.
+- **Context and usage.** Vibe controls its own compaction schedule and supports manual Compact. The context popup shows reported plan usage and whether further use is billed after the included usage is exhausted. Vibe supports Stop and send.
 
 </details>
 
@@ -226,17 +237,6 @@ How it works, and the choices behind it: [research/antigravity-acp.md](research/
 - **Not yet:** Mid-turn Steer, Plan, compacting on demand, and individual subagent results.
 
 How it works: [research/deepseek-acp.md](research/deepseek-acp.md).
-
-</details>
-
-<details>
-<summary><strong>Mistral Vibe (experimental)</strong>: Mistral 5 Flash and other models through Vibe</summary>
-
-- **Setup.** Connect in **Settings → Providers** on your computer, phone or browser. AFK Pilot installs Vibe and guides sign-in. An existing `vibe-acp` on PATH or in the uv tool bin directory takes precedence. Set `grok.vibeCliPath` for another executable.
-- **Folder trust.** When Vibe discovers project instruction or configuration files, the chat asks whether to trust the folder. Trust allows those files to steer the agent in a new session, and the project's worktrees follow the same answer. Decline to continue without them.
-- **Model and mode.** New chats prefer Mistral 5 Flash when offered. Vibe chooses the initial approval mode and owns the conversation's model, thinking, and mode. It offers Ask for approval, Accept edits and Auto approve.
-- **Questions, helpers and history.** Answer questions in the chat. Helper cards show the launch and the parent turn's settlement. Reopen or fork a conversation, and edit or rewind in the same chat. File restoration requires the process that made the edits.
-- **Context and usage.** Vibe controls its own compaction schedule and supports manual Compact. The context popup shows reported plan usage and whether further use is billed after the included usage is exhausted. Vibe supports Stop and send.
 
 </details>
 
