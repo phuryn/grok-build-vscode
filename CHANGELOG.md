@@ -1,5 +1,20 @@
 # Changelog
 
+## 5.1.1 — 2026-12-24
+
+### Fixed
+
+- **A first message sent while your phone reconnects goes to the agent you picked.** If that agent isn't available, the message comes back to the message box with the reason.
+- **Auto accept stays with the agent you gave it to.** Picked while the phone was offline, it could carry over to the next agent you chose. A first message you sent under another mode never runs in a chat that is in Auto accept.
+- **An access token you type in Settings stays there.** On a phone or in a browser, it could come back into the message box after a reconnect.
+- **Answers to an agent's question behave after a reconnect.** One you are still typing is kept, and one already sent no longer returns to the message box.
+- **Queued messages survive a restart.** Quit the app or reload VS Code, and they are back in the message box with their attachments.
+- **Updating the Grok CLI stops only Grok's chats**, and they continue where they were. After a Grok, Codex or Claude update, a queued message waits until you send it.
+- **A worktree chat names the right files** when your project is a folder inside its repository. A file you haven't committed yet reaches the agent too.
+- **An empty chat you named is kept** when you open another one.
+- **A new chat can switch agents** after its agent has stopped.
+- **Muse Code connects on a computer that is still starting up.**
+
 ## 5.1.0 — 2026-12-24
 
 **Mistral Vibe is the seventh agent (experimental).** Use Mistral 5 Flash and the other models in Vibe with the same chat, approvals and Remote control as the rest.
