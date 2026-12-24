@@ -274,6 +274,7 @@ describe("multi-provider review regressions", () => {
     expect(instance.providerStateMessage()).toEqual({
       type: "providerState",
       providerContinuation: true,
+      vibeContinuation: true,
       // keepsCliSignIn: a desk host's account button disconnects (#203).
       providers: [
         { id: "vibe", connected: false, keepsCliSignIn: true, clientMcp: true, remoteSetup: true,

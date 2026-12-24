@@ -498,6 +498,7 @@ export interface HostFileSystem {
  * its own.
  */
 export interface Host {
+  workspaceIsTrusted?(): boolean;
   // ── Notifications ──────────────────────────────────────────────────────
   /** Window presence on desktop platforms without native desk alerts. */
   isChatWindowAway?(): boolean;

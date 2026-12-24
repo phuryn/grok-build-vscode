@@ -1,13 +1,54 @@
 import { homedir } from "node:os";
 import * as path from "node:path";
 import { findCliOnPath, isCliFile } from "./cli-path";
-import { acpForkRequest, normalizeSessionInfoUpdate, type AcpBackend, type BackendConfigState, type BackendSpawnOptions, type BackendUpdate, type BackendSessionListEntry } from "./acp-backend";
+import { normalizeSessionInfoUpdate, type AcpBackend, type BackendConfigState, type BackendSpawnOptions, type BackendUpdate, type BackendSessionListEntry } from "./acp-backend";
 import { normalizeWorkspaceFsPath } from "./host";
 import { normalizeAdapterPromptResult } from "./acp-dispatch";
 import type { ModeId } from "./mode-prefs";
 import { isCloudEnvironment } from "./remote-frames";
+import type { QuestionItem } from "./acp";
+import type { HostMsg } from "./protocol";
+import { stripPromptHandoff } from "./agy-handoff";
 
 export const VIBE_DEFAULT_MODEL = "mistral-5-0-flash";
+
+export type VibeTrustDecision = "trust_cwd" | "trust_repo" | "decline";
+export interface VibeTrustOffer {
+  files: string[];
+  trust: Exclude<VibeTrustDecision, "decline">;
+}
+
+export function vibeWorkspaceTrustOffer(response: any): VibeTrustOffer | undefined {
+  const trust = response?._meta?.workspace_trust;
+  const details = trust?.details;
+  if (trust?.status !== "untrusted" || !Array.isArray(details?.availableDecisions) ||
+      !details.availableDecisions.includes("decline")) return undefined;
+  const local = Array.isArray(details.detectedFiles) ? details.detectedFiles : [];
+  const repo = Array.isArray(details.repoDetectedFiles) ? details.repoDetectedFiles : [];
+  const files = [...new Set<string>([...local, ...repo].filter(file => typeof file === "string" && file.length))];
+  const decision = repo.length && details.availableDecisions.includes("trust_repo") ? "trust_repo" : "trust_cwd";
+  return files.length && details.availableDecisions.includes(decision) ? { files, trust: decision } : undefined;
+}
+
+/** Convert the ACP replay to the same transcript frames used by other handoffs. */
+export function vibeContinuationTranscript(updates: readonly any[]): HostMsg[] {
+  const transcript: HostMsg[] = [];
+  let previousUserId: string | undefined;
+  for (const update of updates) {
+    const text = update.content?.text;
+    if (update.sessionUpdate === "user_message_chunk" && typeof text === "string") {
+      const startsMessage = update.messageId !== previousUserId;
+      previousUserId = update.messageId;
+      const visibleText = stripPromptHandoff(text);
+      if (visibleText) transcript.push({ type: "userMessageChunk", text: visibleText, ...(startsMessage ? { startsMessage: true } : {}) });
+    } else if (update.sessionUpdate === "agent_message_chunk" && typeof text === "string") {
+      transcript.push({ type: "messageChunk", text });
+    } else if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      transcript.push({ type: update.sessionUpdate === "tool_call" ? "toolCall" : "toolCallUpdate", call: update });
+    }
+  }
+  return transcript;
+}
 
 export function vibeEnvironment(env: NodeJS.ProcessEnv, flow?: "device"): NodeJS.ProcessEnv {
   return { ...env, ...(isCloudEnvironment(env) ? { VIBE_TOKEN_STORE: "file" } : {}),
@@ -45,7 +86,6 @@ export class VibeBackend implements AcpBackend<"vibe"> {
   readonly usesClientPlanGate = false;
   readonly nativeApprovalModes = true;
   readonly nativeCompactCommand = true;
-  readonly wholeSessionForkOnly = true;
   readonly sessionOwnedConfig = true;
   pickerModes: ModeId[] = [];
   private tools = new Map<string, any>();
@@ -102,8 +142,16 @@ export class VibeBackend implements AcpBackend<"vibe"> {
         const rawInput = update.rawInput;
         // The shared renderer uses file_path for file tools.
         const shaped = typeof rawInput?.filePath === "string" ? { ...update, rawInput: { ...rawInput, file_path: rawInput.filePath } } : update;
+        if (shaped._meta?.effect_kind === "subagent") {
+          shaped.rawInput = { ...shaped.rawInput, agent: shaped._meta.agent, task: shaped._meta.task };
+          shaped.child_session_id = shaped._meta.child_session_id;
+          if (typeof shaped.title === "string") shaped.title = shaped.title.replace(/^Starting\s+/i, "");
+        }
         const merged = { ...this.tools.get(id), ...shaped };
-        if (["completed", "failed", "cancelled"].includes(merged.status)) this.tools.delete(id);
+        // The helper's completed tool is its launch receipt. Retain the launch
+        // through the parent turn so a later permission can name the helper.
+        const launch = merged._meta?.effect_kind === "subagent" && merged.status === "completed";
+        if (!launch && ["completed", "failed", "cancelled"].includes(merged.status)) this.tools.delete(id);
         else this.tools.set(id, merged);
         return { update: shaped, meta };
       }
@@ -118,7 +166,36 @@ export class VibeBackend implements AcpBackend<"vibe"> {
     const tool = this.tools.get(call?.toolCallId);
     if (!tool && !call?.title) return { ...params, toolCall: { ...call, title: "Tool details unavailable", kind: "other" },
       options: (params.options ?? []).filter((option: any) => option.kind === "reject_once") };
-    return { ...params, toolCall: { ...tool, ...call } };
+    if (tool) return { ...params, toolCall: { ...tool, ...call } };
+    // Parent requests are references; child requests carry the full call.
+    // 3.2.9 can omit the child identity when it uses the effect's summary.
+    const helpers = [...this.tools.values()].filter(entry => entry._meta?.effect_kind === "subagent");
+    const childId = call?._meta?.child_session_id;
+    const helper = childId ? helpers.find(entry => entry._meta.child_session_id === childId)
+      : helpers.length === 1 ? helpers[0] : undefined;
+    const name = helper?.title?.trim() || helper?._meta.agent;
+    return { ...params, toolCall: { ...call, _meta: { ...call._meta, vibeHelperApproval: name || true } } };
+  }
+
+  elicitationQuestions(params: any): QuestionItem[] {
+    const properties = params?.requestedSchema?.properties;
+    if (params?.mode !== "form" || !properties || typeof properties !== "object") return [];
+    const rawQuestions = this.tools.get(params.toolCallId)?.rawInput?.questions;
+    const questions = Object.entries(properties).flatMap(([key, schema]: [string, any], index) => {
+      const multiSelect = schema?.type === "array";
+      const choices = multiSelect ? schema.items?.anyOf : schema?.oneOf;
+      if (!/^q\d+$/.test(key) || !Array.isArray(choices) || typeof schema.description !== "string") return [];
+      const descriptions = rawQuestions?.[index]?.options;
+      return [{
+        key, question: schema.description, header: typeof schema.title === "string" ? schema.title : undefined, multiSelect,
+        options: choices.filter(choice => typeof choice?.const === "string").map(choice => ({
+          label: choice.const,
+          description: Array.isArray(descriptions)
+            ? descriptions.find(option => option?.label === choice.const)?.description : undefined,
+        })),
+      }];
+    });
+    return questions.length === Object.keys(properties).length ? questions : [];
   }
 
   private config(sessionId: string, configId: string, value: string) {
@@ -145,7 +222,9 @@ export class VibeBackend implements AcpBackend<"vibe"> {
   }
   interject() { return null; }
   steerDelivered() { return false; }
-  fork(sessionId: string, cwd: string) { return acpForkRequest(sessionId, cwd); }
+  fork(sessionId: string, cwd: string, messageId?: string) {
+    return { method: "session/fork", params: { sessionId, cwd, mcpServers: [], ...(messageId ? { _meta: { messageId } } : {}) } };
+  }
   async listSessions(request: (method: string, params: any) => Promise<any>, cwd: string, platform: NodeJS.Platform) {
     const sessions: BackendSessionListEntry[] = [];
     if (!this.canList) return { sessions };

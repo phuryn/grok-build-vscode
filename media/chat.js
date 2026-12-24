@@ -3066,6 +3066,9 @@
         ? l10n(Date.parse(window.periodEnd) > Date.now() ? "Resets {0}" : "Reported reset {0}", formatDate(window.periodEnd))
         : l10n("Reset time not reported."),
       l10n("Observed {0}", formatDate(window.observedAt))], row);
+      if (state.activeProvider === "vibe" && window.paygEnabled === true && window.usedPercent >= 100) {
+        note(l10n("Pay-as-you-go is on. Further use is billed."), row);
+      }
       subscription.appendChild(row);
     }
     if (windows.length === 1 && state.activeProvider === "claude") note(l10n("Latest reported window; other limits may apply."));
@@ -5351,8 +5354,8 @@
       ? state.availableModels
       : [{ modelId: state.currentModelId || "grok-build", name: state.currentModelId || "grok-build", defaultImplied: true }];
     const hasConversation = visibleUserBubbleCount() > 0 || !!state.sessionName?.hasHistory;
-    const canContinue = hasConversation && state.providerContinuation && state.activeProvider !== "vibe";
-    if (hasConversation && state.activeProvider !== "vibe") models = models.filter(model => model.provider !== "vibe");
+    const canContinue = hasConversation && state.providerContinuation && (state.activeProvider !== "vibe" || state.vibeContinuation);
+    if (hasConversation && !state.vibeContinuation && state.activeProvider !== "vibe") models = models.filter(model => model.provider !== "vibe");
     if (hasConversation && !canContinue) {
       models = models.filter((model) => !model.provider || model.provider === state.activeProvider);
     }
@@ -6785,7 +6788,7 @@
     // four with it and the other three render the same either way.
     muse: "M6.897 4c1.915 0 3.516.932 5.43 3.376l.282-.373c.19-.246.383-.484.58-.71l.313-.35C14.588 4.788 15.792 4 17.225 4c1.273 0 2.469.557 3.491 1.516l.218.213c1.73 1.765 2.917 4.71 3.053 8.026l.011.392.002.25c0 1.501-.28 2.759-.818 3.7l-.14.23-.108.153c-.301.42-.664.758-1.086 1.009l-.265.142-.087.04a3.493 3.493 0 01-.302.118 4.117 4.117 0 01-1.33.208c-.524 0-.996-.067-1.438-.215-.614-.204-1.163-.56-1.726-1.116l-.227-.235c-.753-.812-1.534-1.976-2.493-3.586l-1.43-2.41-.544-.895-1.766 3.13-.343.592C7.597 19.156 6.227 20 4.356 20c-1.21 0-2.205-.42-2.936-1.182l-.168-.184c-.484-.573-.837-1.311-1.043-2.189l-.067-.32a8.69 8.69 0 01-.136-1.288L0 14.468c.002-.745.06-1.49.174-2.23l.1-.573c.298-1.53.828-2.958 1.536-4.157l.209-.34c1.177-1.83 2.789-3.053 4.615-3.16L6.897 4zm-.033 2.615l-.201.01c-.83.083-1.606.673-2.252 1.577l-.138.199-.01.018c-.67 1.017-1.185 2.378-1.456 3.845l-.004.022a12.591 12.591 0 00-.207 2.254l.002.188c.004.18.017.36.04.54l.043.291c.092.503.257.908.486 1.208l.117.137c.303.323.698.492 1.17.492 1.1 0 1.796-.676 3.696-3.641l2.175-3.4.454-.701-.139-.198C9.11 7.3 8.084 6.616 6.864 6.616zm10.196-.552l-.176.007c-.635.048-1.223.359-1.82.933l-.196.198c-.439.462-.887 1.064-1.367 1.807l.266.398c.18.274.362.56.55.858l.293.475 1.396 2.335.695 1.114c.583.926 1.03 1.6 1.408 2.082l.213.262c.282.326.529.54.777.673l.102.05c.227.1.457.138.718.138.176.002.35-.023.518-.073.338-.104.61-.32.813-.637l.095-.163.077-.162c.194-.459.29-1.06.29-1.785l-.006-.449c-.08-2.871-.938-5.372-2.2-6.798l-.176-.189c-.67-.683-1.444-1.074-2.27-1.074z",
     // Google Antigravity's mark, from the same Lobe set (1.95.1).
-    vibe: "M2 5H6V9H10V13H14V9H18V5H22V19H18V13H14V17H10V13H6V19H2Z",
+    vibe: "M3.428 3.4h3.429v3.428h3.429v3.429h-.002 3.431V6.828h3.427V3.4h3.43v13.714H24v3.429H13.714v-3.428h-3.428v-3.429h-3.43v3.428h3.43v3.429H0v-3.429h3.428V3.4zm10.286 13.715h3.428v-3.429h-3.427v3.429z",
     deepseek: "M23.44099 4.82299C23.19514 4.70016 23.0892 4.9343 22.94554 5.05334C22.89634 5.09179 22.85486 5.14171 22.8131 5.18765C22.45406 5.57952 22.0343 5.83666 21.48586 5.80594C20.6843 5.76 19.99968 6.01709 19.39478 6.6431C19.2661 5.87131 18.83885 5.41056 18.18845 5.11478C17.84813 4.96123 17.50406 4.80749 17.2657 4.47351C17.09928 4.23539 17.05406 3.97055 16.97088 3.70922C16.91789 3.55195 16.86494 3.3907 16.68725 3.36375C16.49438 3.33305 16.41869 3.49805 16.34299 3.63633C16.04064 4.20094 15.92318 4.82299 15.9347 5.45275C15.96115 6.86976 16.54733 7.99877 17.71195 8.80123C17.84438 8.89334 17.87837 8.98546 17.83666 9.12C17.75741 9.39634 17.66275 9.66514 17.57952 9.94171C17.52658 10.11845 17.44733 10.15666 17.26195 10.08C16.62283 9.80741 16.07088 9.40406 15.58291 8.91634C14.75486 8.09861 14.00602 7.19602 13.07203 6.4896C12.85267 6.32438 12.63326 6.17088 12.40642 6.02486C11.45366 5.08032 12.53131 4.30453 12.78096 4.21242C13.04179 4.11633 12.87163 3.7861 12.02837 3.79008C11.18506 3.79383 10.41374 4.08188 9.43056 4.46578C9.2869 4.52344 9.13546 4.56563 8.98056 4.60031C8.08805 4.42734 7.16155 4.3889 6.19358 4.50047C4.37086 4.70766 2.91492 5.58701 1.84476 7.08869C0.55898 8.89334 0.25641 10.9439 0.62719 13.08283C1.01649 15.33701 2.14359 17.2031 3.87539 18.66235C5.67163 20.17546 7.74024 20.91658 10.09968 20.77454C11.53291 20.68992 13.12877 20.49422 14.92877 18.93893C15.38251 19.16928 15.85901 19.26139 16.64928 19.33056C17.25821 19.38821 17.84438 19.29984 18.29813 19.20374C19.00901 19.05024 18.95976 18.37829 18.70267 18.25546C16.61904 17.26454 17.07658 17.66789 16.6608 17.34139C17.71944 16.06267 19.3153 14.73398 19.9392 10.42944C19.98845 10.08773 19.94674 9.87259 19.9392 9.59602C19.93546 9.42701 19.97318 9.36187 20.16235 9.34267C20.6843 9.28123 21.19099 9.13522 21.65602 8.87414C23.00602 8.12155 23.55072 6.88502 23.67912 5.40283C23.69813 5.17618 23.67538 4.94203 23.44099 4.82299ZM11.67658 18.1631C9.65741 16.54267 8.67797 16.00901 8.27318 16.03195C7.89514 16.05514 7.9631 16.49674 8.04634 16.78454C8.13326 17.06885 8.24698 17.26478 8.40562 17.51414C8.5153 17.67936 8.59099 17.92522 8.29594 18.10944C7.64554 18.52032 6.51494 17.97115 6.46195 17.94422C5.14594 17.15318 4.04555 16.10885 3.27047 14.68032C2.52164 13.30546 2.08688 11.83099 2.01492 10.2565C1.99594 9.87634 2.10563 9.74203 2.47617 9.67291C2.96414 9.5808 3.46711 9.56155 3.95484 9.63446C6.0157 9.94171 7.77048 10.88251 9.24139 12.37243C10.08096 13.22107 10.7161 14.23478 11.37048 15.2257C12.0661 16.27781 12.81494 17.28 13.76789 18.10171C14.10446 18.38976 14.37283 18.60869 14.62992 18.76992C13.85486 18.85829 12.56155 18.87749 11.67658 18.1631ZM12.64478 11.80805C12.64478 11.63904 12.77717 11.50454 12.94358 11.50454C12.98131 11.50454 13.0153 11.51227 13.04554 11.52374C13.08725 11.5392 13.12502 11.56219 13.15522 11.5969C13.20821 11.65056 13.23845 11.72741 13.23845 11.80805C13.23845 11.97701 13.10602 12.11131 12.9396 12.11131C12.77318 12.11131 12.64478 11.97701 12.64478 11.80805ZM15.65107 13.38235C15.45821 13.46299 15.2653 13.53211 15.07992 13.53984C14.79259 13.55506 14.47877 13.43626 14.30861 13.29024C14.04398 13.06358 13.85486 12.93701 13.77538 12.54139C13.74139 12.37243 13.7604 12.11131 13.79064 11.96155C13.85861 11.63904 13.78291 11.43163 13.55976 11.24342C13.37837 11.08992 13.14773 11.04773 12.89438 11.04773C12.79968 11.04773 12.71275 11.0053 12.64853 10.97088C12.54259 10.91717 12.45562 10.78267 12.53885 10.61765C12.5653 10.56374 12.69398 10.43318 12.72422 10.41024C13.06829 10.21056 13.4653 10.2757 13.83211 10.42546C14.17243 10.56773 14.42952 10.82885 14.80032 11.19749C15.17837 11.64283 15.24634 11.76562 15.46195 12.09984C15.63211 12.36096 15.78725 12.62976 15.89299 12.93701C15.95741 13.12901 15.87422 13.2865 15.65107 13.38235Z",
     agy: "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z",
   };
@@ -6811,6 +6814,7 @@
    * nobody is at the screen to read it. Same shape as steerableProvider().
    */
   function rewindCapableProvider() {
+    if (state.activeProvider === "vibe") return state.vibeRewind === true;
     if (state.activeProvider !== "grok") return false;
     // A host older than 4.1.0 classifies rewindSession / editLastMessage as
     // host-local and drops them without a reply, so the buttons would be dead
@@ -16089,6 +16093,10 @@
 
   function requestMessageRewind(bubble, message) {
     if (state.railTransition || state.replaying || state.rewindNeedsReplay || identityRestoring()) return;
+    if (state.activeProvider === "vibe" && state.vibeRewind && state.activeSessionId) {
+      vscode.postMessage({ ...message, sessionId: state.activeSessionId });
+      return;
+    }
     if (!state.hostCaps?.rewindConfirmation || !state.activeSessionId) {
       vscode.postMessage(message);
       return;
@@ -16193,7 +16201,7 @@
       // so every surface keeps one control per prompt.
       const edit = el.querySelector(".msg-edit-btn");
       if (edit) {
-        edit.hidden = !capable || !isLast;
+        edit.hidden = !capable || !isLast && state.activeProvider !== "vibe";
         edit.disabled = frozen;
       }
     });
@@ -19893,10 +19901,12 @@ ${fullText}`
       : toolUpdateText(call);
     // dsh completes the launch tool while the child is still working. That
     // receipt is neither a child result nor evidence of its running time.
+    const vibeReceipt = state.activeProvider === "vibe" && status === "completed"
+      && call._meta?.effect_kind === "subagent" && call._meta?.child_session_id;
     const deepseekReceipt = state.activeProvider === "deepseek" && status === "completed"
       && /^started subagent\s+([a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*)$/i.exec(String(output || "").trim());
-    if (deepseekReceipt) {
-      el.dataset.subagentId = deepseekReceipt[1];
+    if (deepseekReceipt || vibeReceipt) {
+      el.dataset.subagentId = vibeReceipt || deepseekReceipt[1];
       el._deepseekLaunchReceipt = true;
       el._deepseekReceiptTurn ??= state.turn;
       el._liveStartedAt = null;
@@ -19906,8 +19916,12 @@ ${fullText}`
       el.classList.add("subagent-background");
       const stream = el.querySelector(".subagent-stream");
       if (!stream.querySelector(".deepseek-subagent-started")) {
+        if (vibeReceipt && typeof call._meta.task === "string") {
+          workflowText(stream, "subagent-prose", [call._meta.agent, call._meta.task].filter(Boolean).join(" · "));
+        }
         workflowText(stream, "subagent-prose deepseek-subagent-started",
-          "Subagent started. DeepSeek receives any result and may include it in a reply.");
+          vibeReceipt ? l10n("Subagent started. Vibe receives any result and may include it in a reply.")
+            : "Subagent started. DeepSeek receives any result and may include it in a reply.");
       }
       refreshSubagentCard(el);
       return;
@@ -22991,6 +23005,12 @@ ${fullText}`
     appendCommandPreview(el, cardTitle, "card-title command-card-title",
       isCommandCard ? state.commandLanguage : undefined, PERMISSION_COMMAND_PREVIEW_LINES, undefined, isCommandCard, isCommandCard);
 
+    if (state.activeProvider === "vibe" && call._meta?.vibeHelperApproval) {
+      const helper = call._meta.vibeHelperApproval;
+      workflowText(el, "card-subtitle", typeof helper === "string" ? l10n("Requested by {0}", helper) : l10n("Requested by a helper"));
+      if (call.title && call.title !== cardTitle) workflowText(el, "card-subtitle", call.title);
+    }
+
     // dsh permission requests can carry the diff themselves, without a preceding
     // tool update. Use the same extraction and preview as the tool row.
     if (state.activeProvider === "deepseek" || state.activeProvider === "vibe") applyToolDiffs(call);
@@ -23145,6 +23165,34 @@ ${fullText}`
   // permission card), otherwise the user picks across questions and submits.
   // Submit settles immediately, including against an old host. A host
   // questionResolved refines that state; it cannot prove the CLI consumed it.
+  function renderVibeTrust(sessionId, offer) {
+    const files = offer?.files;
+    messagesEl.querySelector(".vibe-trust-card")?.remove();
+    if (!Array.isArray(files) || !files.length) return;
+    clearWelcome();
+    const card = document.createElement("div");
+    card.className = "card question vibe-trust-card";
+    buildQuestionHead(card, l10n("Trust this folder?"));
+    const body = document.createElement("div");
+    body.className = "question-block";
+    const repository = offer.trust === "trust_repo";
+    body.textContent = repository
+      ? l10n("Vibe found {0}. It ignores these files until you trust the repository. A trusted project can steer the agent.", files.join(", "))
+      : l10n("Vibe found {0}. It ignores these files until you trust the folder. A trusted project can steer the agent.", files.join(", "));
+    card.appendChild(body);
+    const actions = document.createElement("div");
+    actions.className = "card-actions";
+    for (const [decision, label] of [[offer.trust, repository ? l10n("Trust repository") : l10n("Trust folder")], ["decline", l10n("Continue without trusting")]]) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      if (decision !== "decline") button.className = "primary";
+      button.onclick = () => vscode.postMessage({ type: "vibeTrustDecision", sessionId, decision });
+      actions.appendChild(button);
+    }
+    card.appendChild(actions);
+    messagesEl.appendChild(card);
+  }
+
   function addQuestionCard(req) {
     clearWelcome();
     hideGrokking();
@@ -23257,15 +23305,25 @@ ${fullText}`
       if (!allAnswered || otherSelected.some((selected, qi) => selected && !otherText[qi].trim())) return;
       submitted = true;
       collapse();
-      vscode.postMessage({ type: "questionAnswer", requestId: req.id, answers, annotations: {} });
+      const picked = effectiveSelections();
+      const vibeAnswers = state.activeProvider === "vibe" && questions.every(q => typeof q.key === "string")
+        ? Object.fromEntries(questions.map((q, i) => [q.key, q.multiSelect ? picked[i] : picked[i][0]])) : undefined;
+      vscode.postMessage({ type: "questionAnswer", requestId: req.id, answers, annotations: {}, ...(vibeAnswers ? { vibeAnswers } : {}) });
     };
 
     questions.forEach((q, qi) => {
       const block = document.createElement("div");
       block.className = "question-block";
+      if (q.header) {
+        const heading = document.createElement("div");
+        heading.className = "question-option-desc";
+        heading.textContent = q.header;
+        block.appendChild(heading);
+      }
       const qText = document.createElement("div");
       qText.className = "question-text";
       qText.textContent = questionText(q);
+      if (q.key) qText.style.whiteSpace = "pre-wrap";
       block.appendChild(qText);
 
       const opts = document.createElement("div");
@@ -23439,7 +23497,7 @@ ${fullText}`
     return null;
   }
   function isQuestionTool(call) {
-    return isQuestionToolTitle(call && call.title) || questionsFromCall(call) != null;
+    return call?._meta?.effect_kind === "user_question" || isQuestionToolTitle(call && call.title) || questionsFromCall(call) != null;
   }
 
   // A question's display text (grok-build uses `question`, cursor uses `prompt`).
@@ -23491,34 +23549,48 @@ ${fullText}`
   // filled in by `fillRestoredAnswer` when it lands (on the tool_call snapshot or
   // a later update). Handles both the grok-build and cursor/composer schemas.
   // Returns the card element so the update path can fill its answer later.
-  function addRestoredQuestionCard(questions, answerText) {
+  function addRestoredQuestionCard(questions, answerText, call) {
     clearWelcome();
     const qs = Array.isArray(questions) ? questions : [];
     const el = document.createElement("div");
     el.className = "card question resolved";
     el._questions = qs;
-    buildQuestionHead(el, l10n("You answered"));
+    el._questionTitle = buildQuestionHead(el, l10n("You answered"));
     qs.forEach((q) => {
       const block = document.createElement("div");
       block.className = "question-block";
       const qText = document.createElement("div");
       qText.className = "question-text";
       qText.textContent = questionText(q);
+      if (call?._meta?.effect_kind === "user_question" && typeof q.context === "string" && q.context.trim()) {
+        qText.textContent += "\n\n" + q.context.trim();
+        qText.style.whiteSpace = "pre-wrap";
+      }
       block.appendChild(qText);
       el.appendChild(block);
     });
     appendTranscriptChild(el);
-    if (answerText) fillRestoredAnswer(el, answerText);
+    fillRestoredAnswer(el, answerText, call);
     scrollToBottom();
     return el;
   }
 
   // Append the chosen answer(s) to a restored card once the result text is known.
   // Idempotent — the answer often arrives both on the tool_call and in an update.
-  function fillRestoredAnswer(el, answerText) {
-    if (!el || el._answered || !answerText) return;
+  function fillRestoredAnswer(el, answerText, call) {
+    if (!el || el._answered) return;
     const qs = el._questions || [];
-    const labels = restoredLabelsByQuestion(qs, answerText);
+    const vibe = state.activeProvider === "vibe" && call?._meta?.effect_kind === "user_question";
+    const result = vibe ? call.rawOutput : undefined;
+    if (result?.cancelled === true) {
+      el._questionTitle.textContent = l10n("Skipped");
+      el._answered = true;
+      return;
+    }
+    if (vibe && !Array.isArray(result?.answers) || !vibe && !answerText) return;
+    const labels = vibe
+      ? qs.map(q => result.answers.find(answer => answer?.question === questionText(q))?.answer ?? "")
+      : restoredLabelsByQuestion(qs, answerText);
     const anyLabel = labels.some((l) => l);
     if (qs.length && anyLabel) {
       [...el.querySelectorAll(".question-block")].forEach((block, qi) => {
@@ -27526,6 +27598,7 @@ ${fullText}`
       }
       case "providerState":
         state.providerContinuation = msg.providerContinuation === true;
+        state.vibeContinuation = msg.vibeContinuation === true;
         museAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "muse");
         museAvailable = museAdvertised && msg.providers.some(p => p && p.id === "muse" && !p.unavailableReason);
         vibeAdvertised = Array.isArray(msg.providers) && msg.providers.some(p => p && p.id === "vibe");
@@ -27889,6 +27962,25 @@ ${fullText}`
       case "moveComposerCaret":
         moveComposerCaret(msg.direction);
         break;
+      case "vibeRewindPreview": {
+        if (state.activeProvider !== "vibe" || !state.vibeRewind || msg.sessionId !== state.activeSessionId) break;
+        const bubble = messagesEl.querySelector('.msg.user[data-user-bubble-index="' + Number(msg.userBubbleIndex) + '"]');
+        if (!bubble || visibleUserBubbleCount() !== msg.totalUserBubbles) break;
+        const hasFiles = Array.isArray(msg.paths) && msg.paths.length > 0;
+        confirmMessageAction(bubble, {
+          type: msg.edit ? "editLastMessage" : "rewindSession", sessionId: msg.sessionId, confirmed: true,
+          userBubbleIndex: msg.userBubbleIndex, totalUserBubbles: msg.totalUserBubbles, text: msg.text,
+          vibeMessageId: msg.messageId, keepFiles: true,
+        }, {
+          title: msg.edit ? l10n("Remove the reply and edit this message?") : l10n("Remove this message and everything after it?"),
+          body: hasFiles ? l10n("Vibe can undo changes to these files:") + "\n" + [...msg.paths.slice(0, 8),
+            ...(msg.paths.length > 8 ? [l10n("and {0} more", msg.paths.length - 8)] : [])].join("\n") : l10n("Files stay as they are."),
+          confirmLabel: msg.edit ? l10n("Edit") : l10n("Rewind"),
+          danger: true,
+          ...(hasFiles ? { actions: [{ id: "undoFiles", label: l10n("Undo files"), danger: true }, { id: "keepFiles", label: l10n("Keep files") }] } : {}),
+        });
+        break;
+      }
       case "uiConfirmRequest":
         // A host from before uiConfirmRequest became transient still buffers and
         // replays it, and reopening a DESTRUCTIVE modal unprompted after a
@@ -28228,6 +28320,9 @@ ${fullText}`
 
         state.currentModelId = msg.currentModelId;
         state.activeProvider = provider;
+        state.vibeRewind = msg.vibeRewind === true;
+        refreshUserRewindButtons();
+        renderVibeTrust(msg.sessionId, provider === "vibe" ? msg.vibeTrust : undefined);
         state.deepseekImageModelId = provider === "deepseek" && msg.imageAttachments === true ? msg.currentModelId : null;
         renderImageCompatibility();
         if (!addPopover.hidden) renderAddPopover();
@@ -28290,6 +28385,8 @@ ${fullText}`
           state.effort = "";
         }
         state.activeProvider = provider;
+        state.vibeRewind = false;
+        renderVibeTrust();
         state.deepseekImageModelId = null;
         renderImageCompatibility();
         if (!addPopover.hidden) renderAddPopover();
@@ -28885,7 +28982,7 @@ ${fullText}`
             // Resume: render the read-only card NOW from the tool_call (the
             // questions are always present); the answer rides on this snapshot or
             // arrives in a later update keyed by the same toolCallId.
-            const el = addRestoredQuestionCard(questionsFromCall(msg.call) || [], toolUpdateText(msg.call));
+            const el = addRestoredQuestionCard(questionsFromCall(msg.call) || [], toolUpdateText(msg.call), msg.call);
             if (msg.call.toolCallId) state.restoredCardsByToolCallId.set(msg.call.toolCallId, el);
           } else {
             // Live: the interactive card comes from `questionRequest`; just stash
@@ -28946,7 +29043,7 @@ ${fullText}`
         // Resume: fill the answer into the matching restored card when it lands.
         const restoredEl = state.restoredCardsByToolCallId.get(msg.call?.toolCallId);
         if (restoredEl) {
-          fillRestoredAnswer(restoredEl, toolUpdateText(msg.call));
+          fillRestoredAnswer(restoredEl, toolUpdateText(msg.call), msg.call);
           break;
         }
         // Live: the host resolves the interactive card. Drop the stash so the
@@ -29400,11 +29497,12 @@ ${fullText}`
         // A turn that ends with NO content (grok's [Plan cancelled] ack can be
         // empty) would otherwise orphan the dots forever — content-based
         // clearing never fires.
-        if (msg.deepseekSubagentsSettled === true && state.activeProvider === "deepseek") {
+        if (msg.deepseekSubagentsSettled === true && state.activeProvider === "deepseek" || msg.vibeSubagentsSettled === true && state.activeProvider === "vibe") {
           for (const card of state.subagentCards.values()) {
             if (card._deepseekReceiptTurn !== state.turn || card.classList.contains("subagent-done")) continue;
             const explanation = card.querySelector(".deepseek-subagent-started");
-            if (explanation) explanation.textContent = "DeepSeek finished this turn. See its reply for any result.";
+            if (explanation) explanation.textContent = state.activeProvider === "vibe"
+              ? l10n("Vibe finished this turn. See its reply for any result.") : "DeepSeek finished this turn. See its reply for any result.";
             finishSubagentCard(card, {});
           }
         }

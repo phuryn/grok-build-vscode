@@ -834,7 +834,7 @@ export function subscriptionUsageMessage(session: Session): Extract<HostMsg, { t
   const windows = session.subscriptionUsage?.snapshot() ?? [];
   return { type: "subscriptionUsage",
     windows: session.provider === "agy" ? agyWindowsForModel(windows, session.client?.currentModelId) : windows,
-    ...(session.provider === "agy" ? { hideWhenEmpty: true } : {}) };
+    ...(session.provider === "agy" || session.provider === "vibe" ? { hideWhenEmpty: true } : {}) };
 }
 
 /** Goal state lives with the adapter connection and is kept out of the history buffer. */

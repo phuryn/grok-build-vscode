@@ -173,7 +173,7 @@ import { OPENAI_STT_MODEL } from "./openai-voice";
 import { MuseVoiceTimeoutError } from "./muse-voice";
 import { summarizeForSpeech } from "./speech-summary";
 import type { PromptResultMeta, PromptUsage, SessionInfoContext } from "./acp-dispatch";
-import { VibeBackend, locateVibeCli, vibeEnvironment } from "./vibe-backend";
+import { VibeBackend, locateVibeCli, vibeContinuationTranscript, vibeEnvironment } from "./vibe-backend";
 import { installManagedVibe, newestManagedVibe, vibeManagedRelease, managedVibeVersion, vibeManagedRoot, resolveVibeManagedRelease } from "./vibe-managed-installer";
 import { runVibeSignIn, vibeAuthStatus } from "./vibe-auth";
 import { DeepSeekBackend, DEEPSEEK_COLD_REOPEN, DEEPSEEK_IMAGE_REFUSAL, type DeepSeekHarness } from "./deepseek-backend";
@@ -560,6 +560,7 @@ import {
   survivingUserMessagesAfterRewind,
   truncateReplayBuffer,
   replayUserMessageKind,
+  replayUserBoundaries,
   rewindConfirmMessage,
   selectableRewindPoints,
   userFacingRewindPoints,
@@ -3800,7 +3801,7 @@ export class GrokSidebar {
     const button = isCloudEnvironment() ? {} : { keepsCliSignIn: true as const };
     return {
       type: "providerState",
-      providerContinuation: true,
+      providerContinuation: true, vibeContinuation: true,
       providers: [
         { id: "vibe", connected: connected.vibe === true && located.vibe === true && !needsLogin.vibe, ...button, clientMcp: true, remoteSetup: true,
           vibeCli: { installed: !!located.vibe, size: vibeManagedRelease()?.size, progress: this.vibeInstall },
@@ -4112,6 +4113,14 @@ export class GrokSidebar {
    * around it showed the wrong agent is exactly this frame's absence).
    *
    */
+  private vibeSessionFields(session: Session, client: AcpClient): Pick<Extract<HostMsg, { type: "session" }>, "vibeTrust" | "vibeRewind"> {
+    if (session.provider !== "vibe") return {};
+    const capabilities = { vibeRewind: true as const };
+    if (!client.vibeTrust || this.host.workspaceIsTrusted?.() === false || session.fromRoutine) return capabilities;
+    const declined = this.state.get<Record<string, boolean>>("grok.vibeDeclinedFolders", {});
+    return declined[projectProviderKey(this.sessionCwd(session))] ? capabilities : { ...capabilities, vibeTrust: client.vibeTrust };
+  }
+
   private sessionIdentityFrame(session: Session): HostMsg | undefined {
     const client = session.client;
     if (!client?.sessionId) {
@@ -4138,6 +4147,7 @@ export class GrokSidebar {
       ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
       ...(session.provider === "deepseek" && client.deepseekAgentMessaging ? { deepseekAgentMessaging: true } : {}),
       ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}),
+      ...this.vibeSessionFields(session, client),
     };
   }
 
@@ -4158,6 +4168,7 @@ export class GrokSidebar {
       ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
       ...(session.provider === "deepseek" && client.deepseekAgentMessaging ? { deepseekAgentMessaging: true } : {}),
       ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}),
+      ...this.vibeSessionFields(session, client),
     });
   }
 
@@ -5266,7 +5277,7 @@ export class GrokSidebar {
     "desktopWorktree",
     "resumeSession", "newSession", "newWorktreeSession", "applyWorktree", "removeWorktree",
     "send", "queueSend", "dequeueSend", "clearQueuedSends", "clearQueuedContribution", "resumeQueuedSends", "steerSend", "stopAndSendQueued", "cancel",
-    "permissionAnswer", "runAgentMessage", "dismissAgentMessage", "questionAnswer", "questionCancel", "exitPlanAnswer", "uiConfirmAnswer",
+    "permissionAnswer", "runAgentMessage", "dismissAgentMessage", "questionAnswer", "questionCancel", "vibeTrustDecision", "exitPlanAnswer", "uiConfirmAnswer",
     "setContextWindow", "refreshContextDetails", "refreshSubscriptionUsage",
     "setModel", "setEffort", "pickModel", "toggleModelPin", "setMode", "setDeepSeekHarness",
     "removeChip", "toggleChip", "pickFile", "dropFile", "pasteImage", "uploadFile", "pasteText",
@@ -5425,9 +5436,7 @@ export class GrokSidebar {
       session.client.currentModelId,
       true,
     );
-    const choices = this.sessionHasConversation(session)
-      ? models.filter(m => m.provider === session.provider || m.provider !== "vibe" && session.provider !== "vibe") : models;
-    const items = choices.map((m) => ({
+    const items = models.map((m) => ({
       label: `${providerDisplayName(m.provider)} · ${m.name ?? m.modelId}`,
       description: m.provider === session.provider && m.modelId === session.client?.currentModelId ? "$(check) current" : "",
       detail: m.description,
@@ -5468,10 +5477,6 @@ export class GrokSidebar {
     const id = session.activeSessionId;
     const pendingFork = this.pendingPromptHandoff(session);
     if (provider !== session.provider && (this.sessionHasConversation(session) || pendingFork || session.client?.continuation)) {
-      if (provider === "vibe" || session.provider === "vibe") {
-        this.reportRequester(requester, "info", "Start a new chat to change agents.");
-        return;
-      }
       await this.continueWithProvider(session, provider, modelId, requester);
       return;
     }
@@ -5721,10 +5726,15 @@ export class GrokSidebar {
       const name = continuationName(title, names);
       let prompt = !session.hasHistory ? unsent?.promptHandoff : undefined;
       if (!prompt) {
+        let buffer = session.buffer;
+        if (session.provider === "vibe") {
+          if (!session.client) throw new Error("Open this Vibe conversation before continuing it.");
+          buffer = vibeContinuationTranscript(await session.client.readVibeReplay());
+        }
         file = await writeContinuationTranscript(storage, {
-          id, cwd, provider: session.provider, deepseekHarness: session.deepseekHarness, buffer: session.buffer,
+          id, cwd, provider: session.provider, deepseekHarness: session.deepseekHarness, buffer,
         });
-        prompt = continuationPrompt(session.buffer, providerDisplayName(session.provider), file);
+        prompt = continuationPrompt(buffer, providerDisplayName(session.provider), file);
       }
       const spawn = { provider, modelId, cwd, worktree: session.worktree, continuation: { parent: { id, title }, name, file, prompt }, draft: typedNow() };
       if (!await this.spawnContinuation(session, id, spawn, tab, requester)) return;
@@ -8111,7 +8121,7 @@ Only continue if you trust this code.`,
   /** Agents whose later prompts can be edited in a new chat get the same on
    *  their first prompt. Grok edits by rewinding the conversation instead. */
   private firstPromptEditable(session: Session): boolean {
-    return session.provider !== "grok" && supportsFork(session.provider)
+    return session.provider !== "grok" && session.provider !== "vibe" && supportsFork(session.provider)
       && (usesTextFork(session.provider) || session.client?.supportsTurnFork?.() === true);
   }
 
@@ -15308,6 +15318,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
         ...(session.provider === "deepseek" && client.deepseekAgentMessaging ? { deepseekAgentMessaging: true } : {}),
         ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}),
+        ...this.vibeSessionFields(session, client),
       });
       postSessionGoal();
       if (compactAt !== undefined && client.autoCompactThreshold?.() !== undefined) this.emit(session, { type: "contextUsage" });
@@ -15471,7 +15482,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         messageId = session.textForkReplyId;
       }
       const forkPoint = turnFork && (session.replaying || turnIsInFlight(session))
-        ? session.forkPoints.reply(textFork || text.trim() ? messageId : undefined, session.replaying, textFork) : undefined;
+        ? session.forkPoints.reply(textFork || text.trim() ? messageId : undefined, session.replaying, textFork || session.provider === "vibe") : undefined;
       if (turnFork && !session.replaying && !turnIsInFlight(session)) session.forkPoints.interrupt();
       this.emit(session, {
         type: "messageChunk", text,
@@ -15567,6 +15578,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         type: "userMessageChunk",
         text,
         ...fork,
+        ...(session.provider === "vibe" && messageId ? { vibeMessageId: messageId, forkBefore: undefined } : {}),
         ...firstPrompt,
         ...(session.provider === "muse" && session.replayUserIsInterjection ? { forkBefore: undefined } : {}),
         timestampMs: agentTimestampMsFromMeta(meta),
@@ -15906,6 +15918,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     client.on("questionRequest", (req: QuestionRequest) => {
       if (gen !== session.gen) return;
+      if (session.provider === "vibe" && session.fromRoutine) {
+        client.respondQuestionCancelled(req.id);
+        return;
+      }
       // Questions are read-only and need a human — surface them in every mode
       // (plan/YOLO included); there's no sensible auto-answer.
       this.postQuestionRequest(session, req);
@@ -17176,6 +17192,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       case "rewindSession":
         if (this.refuseMismatchedSessionId(msg.sessionId, session, requester, tab)) break;
+        if (session.provider === "vibe") {
+          await this.handleVibeRewind(msg, session, requester, tab);
+          break;
+        }
         if (msg.keepFiles !== undefined && typeof msg.keepFiles !== "boolean") {
           this.reportRequester(requester, "warning", "Invalid rewind file choice.");
           break;
@@ -17212,6 +17232,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       case "editLastMessage":
         if (this.refuseMismatchedSessionId(msg.sessionId, session, requester, tab)) break;
+        if (session.provider === "vibe") {
+          await this.handleVibeRewind(msg, session, requester, tab);
+          break;
+        }
         if (msg.keepFiles !== undefined && typeof msg.keepFiles !== "boolean") {
           this.reportRequester(requester, "warning", "Invalid rewind file choice.");
           break;
@@ -17478,6 +17502,37 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "exitPlanAnswer":
         this.handleExitPlan(msg.requestId, msg.verdict, msg.comment, session);
         break;
+      case "vibeTrustDecision": {
+        if (session.provider !== "vibe" || msg.sessionId !== session.activeSessionId
+          || this.host.workspaceIsTrusted?.() === false
+          || !["trust_cwd", "trust_repo", "decline"].includes(msg.decision)) break;
+        await this.waitForSessionStart(session);
+        const client = session.client;
+        if (!client || client.sessionId !== msg.sessionId || sessionHasWorkInFlight(session)) break;
+        try {
+          if (!await client.decideVibeTrust(msg.decision) || session.client !== client) break;
+          if (msg.decision === "decline") {
+            const declined = this.state.get<Record<string, boolean>>("grok.vibeDeclinedFolders", {});
+            await this.state.update("grok.vibeDeclinedFolders", { ...declined, [projectProviderKey(this.sessionCwd(session))]: true });
+          }
+          if (msg.decision !== "decline" && !this.sessionHasConversation(session) && !sessionHasWorkInFlight(session)) {
+            const modelId = client.currentModelId;
+            const cwd = this.sessionCwd(session);
+            const replacement = await this.startSession(undefined, session, "replace", undefined, { modelId, pinProvider: true });
+            if (replacement && replacement.sessionId !== msg.sessionId) {
+              if (await this.discardAdapterEmptySession("vibe", msg.sessionId, cwd, replacement))
+                this.postSessionRemoved(msg.sessionId, cwd);
+            }
+          } else {
+            const identity = this.sessionIdentityFrame(session);
+            if (identity) this.emit(session, identity);
+            if (msg.decision !== "decline") this.reportRequester(requester, "info", this.l10n("Vibe will read project instructions in your next chat."));
+          }
+        } catch {
+          this.reportRequester(requester, "warning", this.l10n("Could not save Vibe's folder trust decision. Try again."));
+        }
+        break;
+      }
       case "questionAnswer":
         // A card that is no longer outstanding is a STALE card: a second tab
         // still showing it, or one replayed from the session buffer after the
@@ -17489,7 +17544,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           break;
         }
         this.syncHumanWait(session);
-        if (session.client?.respondQuestion(msg.requestId, msg.answers ?? {}, msg.annotations ?? {})) {
+        if (session.client?.respondQuestion(msg.requestId, msg.answers ?? {}, msg.annotations ?? {},
+          ...(session.provider === "vibe" ? [msg.vibeAnswers] as const : [] as const))) {
           this.emit(session, { type: "questionResolved", requestId: msg.requestId, outcome: "accepted" });
           // Answering a QUESTION is not answering a permission card that is
           // also outstanding — the agent stays blocked on it, so `working`
@@ -23143,6 +23199,70 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     );
   }
 
+  private async handleVibeRewind(
+    msg: Extract<WebviewMsg, { type: "rewindSession" | "editLastMessage" }>,
+    session: Session, requester?: RemoteRequester, tab?: EditorChatTab,
+  ): Promise<void> {
+    const client = session.client;
+    const id = session.activeSessionId;
+    const count = session.userMessageCount;
+    const index = msg.userBubbleIndex;
+    if (!client || !id || msg.sessionId !== id || sessionHasWorkInFlight(session) || session.forkInFlight || session.replaying ||
+        msg.totalUserBubbles !== count || typeof index !== "number" || !Number.isInteger(index)) {
+      this.reportRequester(requester, "warning", this.l10n("Wait for the conversation to settle before rewinding."));
+      return;
+    }
+    const boundaries = replayUserBoundaries(session.buffer);
+    const bubble = session.buffer[boundaries[index]?.index];
+    const messageId = bubble?.type === "userMessage" || bubble?.type === "userMessageChunk" ? bubble.vibeMessageId : undefined;
+    if (boundaries.length !== count || !messageId) {
+      this.reportRequester(requester, "warning", this.l10n("Vibe has no restore point for this message."));
+      return;
+    }
+    const changed = () => session.client !== client || session.activeSessionId !== id ||
+      session.userMessageCount !== count || sessionHasWorkInFlight(session);
+    try {
+      if (!msg.confirmed) {
+        const paths = await client.vibeRewindPreview(messageId);
+        if (changed()) return;
+        const cwd = this.sessionCwd(session);
+        const displayPaths = paths.map(file => {
+          const relative = path.relative(cwd, file);
+          return !relative || relative.startsWith("..") || path.isAbsolute(relative) ? file : relative;
+        });
+        const preview: HostMsg = { type: "vibeRewindPreview", sessionId: id, userBubbleIndex: index,
+          totalUserBubbles: count, messageId, paths: displayPaths, text: msg.text ?? "", edit: msg.type === "editLastMessage" };
+        if (requester) {
+          const remote = this.resolveRemoteRequester(requester);
+          if (remote && this.remoteClients.active(remote) === session) this.sendRemoteClient(remote, preview);
+        } else if (tab && this.editorChatFor(session) === tab) {
+          void tab.panel.webview.postMessage(preview);
+        } else if (!tab && this.focused === session) this.postLocal(preview);
+        return;
+      }
+      if (msg.vibeMessageId !== messageId || typeof msg.keepFiles !== "boolean" || changed()) return;
+      session.forkInFlight = true;
+      try {
+        const result = await client.rewindVibe(messageId, !msg.keepFiles);
+        if (changed()) return;
+        this.applyRewindToView(session, index);
+        const points = session.buffer.flatMap(frame =>
+          (frame.type === "agentEnd" || frame.type === "messageChunk") && frame.forkPoint ? [frame.forkPoint] : []);
+        session.forkPoints.load(points);
+        for (const point of points) session.forkPoints.observed.add(point);
+        await this.truncateSessionCardsAfterRewind(id, index);
+        this.restoreComposerFor(session, requester, msg.text ?? result.messageContent,
+          bubble.type === "userMessage" ? bubble.chips : undefined, false, tab);
+        if (result.restoreErrors.length) this.reportRequester(requester, "warning", this.l10n("Vibe could not restore every file."));
+      } finally {
+        session.forkInFlight = false;
+        if (session.queuedSends.length || session.agentMessages.hasApproved) void this.maybeFlushQueuedSends(session);
+      }
+    } catch {
+      this.reportRequester(requester, "error", this.l10n("Vibe could not rewind this message."));
+    }
+  }
+
   /**
    * Apply a completed rewind to the live view WITHOUT reloading the session.
    *
@@ -24116,17 +24236,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         );
       }
       if (session.client?.sessionId) {
-        this.emit(session, {
-          type: "session",
-          sessionId: session.client.sessionId,
-          models: this.modelsForSession(session, session.client.availableModels, session.client.currentModelId, false),
-          currentModelId: session.client.currentModelId,
-          worktree: !!session.worktree,
-          provider: session.provider,
-          ...(session.museAgentMessaging ? { museAgentMessaging: true } : {}),
-          ...(session.provider === "deepseek" && session.client.deepseekAgentMessaging ? { deepseekAgentMessaging: true } : {}),
-          ...(session.provider === "deepseek" && session.client.acceptsImageAttachments ? { imageAttachments: true } : {}),
-        });
+        const identity = this.sessionIdentityFrame(session);
+        if (identity) this.emit(session, identity);
       }
       // Image-only first message: leave the title source empty so grok's own
       // generated summary shows through, instead of pinning a permanent
@@ -24146,7 +24257,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, sessionModeMessage(session, this.displayMode(session)));
     }
     session.inUserMessage = false; // live send isn't part of the streamed-chunk count path
-    const forkBefore = (usesTextFork(session.provider) ? this.textForkEditPoint(session) : session.forkPoints.startPrompt())
+    const forkBefore = (session.provider === "vibe" ? undefined : usesTextFork(session.provider) ? this.textForkEditPoint(session) : session.forkPoints.startPrompt())
       ?? (isFirstSend && this.firstPromptEditable(session) ? FIRST_PROMPT_EDIT : undefined);
     this.emit(session, { type: "userMessage", text, chips: sentChips, submissionId,
       ...(stopAndSendCommit ? { stopAndSend: true } : {}),
@@ -24186,6 +24297,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
       }
       const meta = await this.promptWithHandoff(session, client, promptBlocks, authored, pastedText);
+      if (session.provider === "vibe" && gen === session.gen && session.client === client) {
+        const bubble = [...session.buffer].reverse().find(frame => frame.type === "userMessage");
+        if (bubble?.type === "userMessage") bubble.vibeMessageId = client.lastVibePromptId;
+        if (client.lastVibePromptId && client.lastPromptShowedOutput)
+          session.forkPoints.reply(client.lastVibePromptId, false);
+        else session.forkPoints.interrupt();
+      }
       if (gen !== session.gen) {
         this.emitAbandonedSend(session);
         return;
@@ -24203,6 +24321,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ...(stopAndSendCommit?.confirmed ? { stopAndSendConfirmed: true } : {}),
         ...(session.provider === "deepseek" && !cancelled && client.lastPromptStopReason
           ? { deepseekSubagentsSettled: true } : {}),
+        ...(session.provider === "vibe" && !cancelled && client.lastPromptStopReason === "end_turn" ? { vibeSubagentsSettled: true } : {}),
         ...(!compacted ? { durationMs: turn.durationMs, stopped: turnWasStopped(turn, client) } : {}),
       };
       if (slashCommand === "compact") {
@@ -27976,10 +28095,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const caches = this.subscriptionUsageCaches ??= new Map();
     // Claude can authenticate via an opaque OS keychain. Muse's credential key
     // never changes (`muse:cli-owned`), so a shared cache would carry one
-    // login's windows into the next process. Keep both process-local. Grok
+    // login's windows into the next process. Keep those and Vibe process-local. Grok
     // and Codex write their login to a file the key already hashes, so a swap
     // changes the key and the shared cache is safe for them.
-    let cache = provider === "claude" || provider === "muse" ? new SubscriptionUsageCache() : caches.get(key);
+    let cache = provider === "claude" || provider === "muse" || provider === "vibe" ? new SubscriptionUsageCache() : caches.get(key);
     if (!cache) caches.set(key, cache = new SubscriptionUsageCache());
     session.subscriptionUsage = new SubscriptionUsageBinding(cache, key, () =>
       subscriptionCredentialContext(provider, provider === "grok"
@@ -28011,7 +28130,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const client = session.client;
     this.publishSubscriptionUsage(session);
     if (!binding) return;
-    if (session.provider === "agy" && client?.sessionId) {
+    if ((session.provider === "agy" || session.provider === "vibe") && client?.sessionId) {
       await binding.refresh(() => client.getSubscriptionUsage());
       if (session.client === client && session.subscriptionUsage === binding) this.publishSubscriptionUsage(session);
       return;

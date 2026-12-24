@@ -187,7 +187,7 @@
     "planHistoryQueue", "toolCall", "toolCallUpdate", "permissionRequest", "permissionOptions",
     "permissionResolved", "exitPlanRequest", "planResolved", "questionRequest", "questionResolved", "planNotice", "autoCompactNotice", "planBlocked",
     "subscriptionUsage",
-    "promptComplete", "contextUsage", "commandOutput", "liveCommandOutput", "expandCommandOutputs", "setAllToolDetails", "focusInput", "findInSession", "restoreComposer", "truncateMessages", "uiConfirmRequest", "uiConfirmResolved", "agentReset", "agentError", "agentEnd", "exit", "setBusy", "backgroundCommands", "summarizing",
+    "promptComplete", "contextUsage", "commandOutput", "liveCommandOutput", "expandCommandOutputs", "setAllToolDetails", "focusInput", "findInSession", "restoreComposer", "truncateMessages", "uiConfirmRequest", "uiConfirmResolved", "vibeRewindPreview", "agentReset", "agentError", "agentEnd", "exit", "setBusy", "backgroundCommands", "summarizing",
     "sessionContext", "clearMessages", "onboarding", "error", "hostNotice", "continuationCarry", "xaiNotification", "subagentUpdate", "childStream", "runProgress", "sessions", "repoSessions", "pinnedSessions", "repos",
     "sessionDot", "queuedSends", "agentMessageInbox", "submitQueuedSend", "steerUnavailable", "steeringState", "feedbackAvailability", "turnFeedbackAck", "usage", "steerByDefault", "promptNav", "autoCompactSettings", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "soundNotifications", "processingSound", "inputNeededSound", "readRepliesAloud", "summarizeRepliesAloud", "speechSummary", "imageFull", "imageOriginal", "moveComposerCaret",
     "remoteStatus", "remoteHandoff", "showRemoteHandoff", "hostReachable", "hostLink", "deskAlerts",
@@ -212,7 +212,7 @@
     "openGlobalConfig", "openProjectConfig", "listMcpServers", "connectMcpConnector", "disconnectMcpConnector", "showLogs", "toggleDevTools", "openSettings", "openSettingsSurface", "closeSettingsSurface", "dismissWelcomeTip", "welcomeTipShown", "starPromptAction", "moveView",
     "listRoutines", "saveRoutine", "deleteRoutine", "setRoutinePaused", "runRoutineNow",
     "setShowThinking", "setAppPurpose", "setExpandCommandOutputs",
-    "dropFile", "permissionAnswer", "exitPlanAnswer", "questionAnswer", "questionCancel",
+    "dropFile", "permissionAnswer", "exitPlanAnswer", "questionAnswer", "questionCancel", "vibeTrustDecision",
     "runAgentMessage", "dismissAgentMessage",
     "setContextWindow", "setModel", "installCodex", "cancelCodexInstall", "installAgy", "cancelAgyInstall", "agySignIn", "setExperimentalAntigravity", "setExperimentalDeepSeek", "installDeepSeek", "cancelDeepSeekInstall", "installVibe", "cancelVibeInstall", "deepseekConnect", "disconnectProvider", "setDeepSeekHarness", "runInstallCmd", "runMuseInstallCmd", "runGrokLogin", "cancelDeviceLogin", "submitDeviceLoginCode", "logout", "checkGrokUpdate", "updateGrok", "updateCodex", "updateClaude",
     "recheckConnection", "refreshProviders", "retryProviderSession", "listSessions", "listRepoSessions", "searchRecentSessions", "selectRepo", "toggleRepoPin", "toggleModelPin", "setRepoArchived", "setRepoColor", "setRepoIcon", "toggleSessionPin", "resumeSession", "renameSession", "deleteSession",
@@ -784,7 +784,7 @@
 
   function isSubagentToolCall(call) {
     if (!call) return false;
-    if (call._meta?.claudeCode?.subagent === true) return true;
+    if (call._meta?.claudeCode?.subagent === true || call._meta?.effect_kind === "subagent") return true;
     if (call.kind === "subagent" || call.kind === "agent") return true;
     // Structural marker on grok 0.2.9x: _meta["x.ai/tool"].name carries the
     // real tool id regardless of how the call is titled — and when present it

@@ -900,4 +900,4 @@ for the full measurement and removal condition.
 
 ## Mistral Vibe
 
-Vibe 3.2.9 sends permission requests with only `toolCall.toolCallId`. The client correlates the preceding `tool_call` to display the operation and its diff. See [Vibe ACP](../../research/vibe-acp.md).
+Vibe 3.2.9 sends parent permission requests with only `toolCall.toolCallId`. The client correlates the preceding `tool_call` to display the operation and its diff. Vibe provides user message IDs in history replay. For a live conversation the client captures a same-process `session/load` between turns, suppressing the replay. A message-scoped fork uses the user ID in `_meta.messageId`. See [Vibe ACP](../../research/vibe-acp.md).

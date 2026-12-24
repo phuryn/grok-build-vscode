@@ -12,6 +12,7 @@ export interface SubscriptionWindow {
   periodStart?: string;
   periodEnd?: string;
   observedAt: string;
+  paygEnabled?: boolean;
 }
 
 const isoDate = (value: unknown): string | undefined => {
@@ -22,6 +23,17 @@ const isoDate = (value: unknown): string | undefined => {
 const percentage = (value: unknown, scale = 1): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value >= 0
     ? Math.min(100, value * scale) : undefined;
+
+/** Project only capacity fields from Vibe's account response. */
+export function vibeSubscriptionWindows(raw: any, now = Date.now()): SubscriptionWindow[] {
+  const usedPercent = percentage(raw?.budget?.usagePercentage);
+  if (usedPercent === undefined) return [];
+  return [{
+    usedPercent, label: typeof raw?.plan?.name === "string" && raw.plan.name.trim() ? raw.plan.name : "Vibe",
+    periodType: "vibe", periodEnd: isoDate(raw.budget.resetAt),
+    paygEnabled: raw.budget.paygEnabled === true, observedAt: new Date(now).toISOString(),
+  }];
+}
 
 /** Only WEEKLY has been measured (SuperGrok Heavy, 2026-09-13), and the enum
  *  name says there are siblings. Gating on it would blank the panel for every

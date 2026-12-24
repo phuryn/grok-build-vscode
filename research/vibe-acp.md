@@ -4,13 +4,19 @@ The installed `vibe-acp` program speaks ACP over stdio. The 3.2.9 release was me
 
 - `VibeBackend` launches the executable directly with inherited environment and no shell. The CLI manages its own authentication. `vibeEnvironment` sets `VIBE_TOKEN_STORE=file` on cloud machines. `session/new` reports an authentication error when signed out.
 - `session/set_config_option` changes `model`, `thinking` and `mode`. The model options list `_meta.thinking_levels`, and the selected model has its own current thinking option. The reply is authoritative. New chats pick Flash if offered, and the vendor's starting approval mode is kept. Reopen restores the session's configuration.
-- The native mode values are `ask`, `accept-edits` and `auto-approve`. A permission request names a tool call by ID only. The backend attaches the preceding tool title, kind, input and diff so the existing card can display the request. The vendor applies approval choices.
+- The native mode values are `ask`, `accept-edits` and `auto-approve`. A parent permission request names a tool call by ID only. The backend attaches the preceding tool title, kind, input and diff. A helper request supplies the tool details. The card identifies the requester when the wire names it or only one helper launch is known in the turn. The vendor applies approval choices.
 - `usage_update.used` and `size` measure current context; the prompt response usage counts billed tokens. Flash reports a 400,000-token window. `/compact` is a native command.
 - A concurrent prompt is refused with JSON-RPC `-31010`. Queue and Stop and send wait for a cancelled turn before sending another prompt. Vibe closes on stdin EOF.
-- History comes from folder-scoped `session/list`, `session/load` replays the transcript, and `session/fork` copies the whole conversation. `session/delete` deletes one conversation. The image capability and both stdio and HTTP MCP are available. SSE was not advertised.
+- History comes from folder-scoped `session/list`, `session/load` replays the transcript, and `session/fork` copies the conversation (with `_meta.messageId` to copy through the named user turn). `session/delete` deletes one conversation. The image capability and both stdio and HTTP MCP are available. SSE was not advertised.
 - Available commands include skills plus native commands. The autocomplete omits `data-retention`, `help`, `log`, `proxy-setup`, `teleport`, `leanstall` and `unleanstall`. These are informational or CLI administration commands, and teleport leaves the local conversation. `compact`, `usage`, `mcp`, `reload`, `retry` and skills are offered.
 
-Question cards, helper-agent detail, reply-level branching and rewind with file restoration are outside the experimental chat integration. The live smoke probe is separate from the fixture tests and requires an installed, signed-in Vibe executable and disposable folder.
+- `_meta.workspace_trust` reports untrusted folders and detected files. The host offers Trust folder and Continue without trusting when the editor trusts the workspace. `_trust/decision` receives the live session ID, cwd and decision. A new Vibe session reads newly trusted files; an already running session continues with its original configuration.
+- `elicitation/create` requires `elicitation.form` in initialize. String choices use `oneOf`; multiple selections use `items.anyOf`. The preceding question tool call provides option descriptions. Results accept a string or a list by schema key, including custom values. Cancel skips the form.
+- A subagent effect's completion means its launch completed. The card reports launch and parent turn settlement. The parent receives the helper's result.
+- Live prompts lack user message IDs. On prompt settlement the client captures a silent `session/load` of the same attached session and learns the new user ID. Rewind maps the visible prompt to that ID, previews paths with `_rewind/preview`, and invokes `_rewind/to` with `restoreFiles`. A process restart loses file restore history, so a preview with no paths leaves files as they are. Continuation uses a silent replay transcript.
+- `_account/read` projects the plan name, percentage, reset time and pay-as-you-go flag into the existing meter. The account response itself stays private.
+
+The opt-in smoke is `npm run smoke:vibe -- <vibe-acp executable> <disposable workspace>`. It needs an installed, signed-in Vibe executable and a disposable folder.
 
 ## Installation and delegated sign-in
 

@@ -85,7 +85,7 @@ it("runs the actual ACP client, picks Flash, trusts the server's model-dependent
   const init = vi.fn(); client.on("initialized", init);
   await client.start(); await client.newSession();
   expect(init.mock.calls[0][0].agentCapabilities).toMatchObject({ promptCapabilities: { image: true, audio: false }, mcpCapabilities: { http: true, sse: false } });
-  expect(received()[0].params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false, _meta: { "browser-auth-delegated": true } });
+  expect(received()[0].params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} }, _meta: { "browser-auth-delegated": true } });
   expect(client.currentModelId).toBe(VIBE_DEFAULT_MODEL);
   expect(client.currentModeId).toBe("acceptEdits");
   expect(client.pickerModes).toEqual(["agent", "acceptEdits", "yolo"]);
@@ -142,6 +142,8 @@ it("stops without steering, lists by folder, loads old replay with session-owned
   const first = open(); await first.start(); const { sessionId } = await first.newSession();
   await first.setModel("mistral-5-0-nano"); await first.setReasoningEffort("low"); await first.setMode("agent");
   await first.prompt("hello");
+  first.on("permissionRequest", req => first.respondPermission(req.id, "allow_once"));
+  await first.prompt("edit");
   expect((await first.listSessions(path.join(root, "other"))).sessions).toEqual([]);
   expect(first.supportsInterject()).toBe(false);
   const held = first.prompt("hold");
@@ -159,8 +161,8 @@ it("stops without steering, lists by folder, loads old replay with session-owned
   expect(second.currentModelId).toBe("mistral-5-0-nano"); expect(second.currentReasoningEffort).toBe("low"); expect(second.currentModeId).toBe("agent");
   expect(updates.mock.calls.some(([call]) => call.content?.some((c: any) => c.type === "diff"))).toBe(true);
   expect(thought).toHaveBeenCalled();
-  expect(second.supportsWholeSessionFork()).toBe(true); expect(second.supportsTurnFork()).toBe(false);
-  expect(await second.forkSession(root, "reply")).toBe("unsupported");
+  expect(second.supportsWholeSessionFork()).toBe(true); expect(second.supportsTurnFork()).toBe(true);
+  await expect(second.forkSession(root, "reply")).rejects.toMatchObject({ code: -32602 });
   const fork = await second.forkSession(root); expect(fork).not.toBe("unsupported");
   if (fork === "unsupported") throw Error("No fork");
   await second.deleteSession(fork.newSessionId);
@@ -251,4 +253,70 @@ it("keeps Vibe's session and permanent command permission choices in the host ca
     toolCall: { toolCallId: "c", title: "bash: python test_calc.py", kind: "execute", rawInput: { command: "python test_calc.py" } }, options }, root);
   expect(h.client.respondPermission).not.toHaveBeenCalled();
   expect(h.session.buffer.find(frame => frame.type === "permissionRequest")).toMatchObject({ req: { options } });
+});
+
+it("learns user IDs by silent replay and forks or rewinds at a user entry", async () => {
+  const client = open(); await client.start(); await client.newSession();
+  const user = vi.fn(), assistant = vi.fn(), occupancy = vi.fn();
+  client.on("userMessageChunk", user); client.on("messageChunk", assistant); client.on("contextUsage", occupancy);
+  await client.prompt("first");
+  const first = client.lastVibePromptId;
+  expect(first).toBe("user-0");
+  await client.prompt("/compact");
+  expect(client.lastVibePromptId).toBeUndefined();
+  client.on("permissionRequest", req => client.respondPermission(req.id, "allow_once"));
+  await client.prompt("edit");
+  const edit = client.lastVibePromptId!;
+  expect(edit).toBeTruthy();
+  expect(user).not.toHaveBeenCalled();
+  expect(assistant).toHaveBeenCalledTimes(3);
+  expect(occupancy).toHaveBeenCalledTimes(3);
+  const fork = await client.forkSession(root, first);
+  expect(fork).not.toBe("unsupported");
+  expect(received().findLast(r => r.method === "session/fork").params._meta).toEqual({ messageId: first });
+  expect(received().findLast(r => r.method === "session/close").params.sessionId).toBe(fork === "unsupported" ? undefined : fork.newSessionId);
+  const preview = await client.vibeRewindPreview(edit);
+  expect(preview).toEqual([path.join(root, "note.txt")]);
+  const result = await client.rewindVibe(edit, true);
+  expect(result.messageContent).toBe("edit");
+  expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe("before");
+  expect((await client.readVibeReplay()).filter(u => u.sessionUpdate === "user_message_chunk").map(u => u.messageId)).toEqual([first]);
+});
+
+it.each(["trust_cwd", "decline"] as const)("sends the offered folder trust decision %s", async decision => {
+  const client = open({ env: { ...process.env, FAKE_VIBE_TRUST: "1" } });
+  await client.start(); const { sessionId } = await client.newSession();
+  expect(client.vibeTrust).toEqual({ files: ["AGENTS.md", ".vibe/config.toml"], trust: "trust_cwd" });
+  expect(await client.decideVibeTrust(decision)).toBe(true);
+  expect(received().find(r => r.method === "_trust/decision").params).toEqual({ sessionId, cwd: root, decision });
+  await client.newSession();
+  expect(client.vibeTrust).toBeUndefined();
+});
+
+it("accepts a form with a typed answer and an exact list, and cancels skipped forms", async () => {
+  const client = open(); await client.start(); await client.newSession();
+  const questions = vi.fn();
+  client.on("questionRequest", req => {
+    questions(req);
+    client.respondQuestion(req.id, {}, {}, { q0: "Something else", q1: ["A", "B"] });
+  });
+  await client.prompt("question");
+  expect(questions.mock.calls[0][0].questions).toMatchObject([
+    { key: "q0", header: "Color preference", question: "Do you prefer red or blue?", options: [{ label: "Red", description: "Choose red." }, { label: "Blue" }] },
+    { key: "q1", header: "Toppings", question: "Which toppings?\n\nChoose all you like.", multiSelect: true },
+  ]);
+  expect(received().find(r => r.result?.action === "accept").result.content).toEqual({ q0: "Something else", q1: ["A", "B"] });
+  client.removeAllListeners("questionRequest");
+  await client.prompt("question");
+  expect(received().some(r => r.result?.action === "cancel")).toBe(true);
+});
+
+it("projects only plan usage and exposes the helper's launch marker", async () => {
+  const client = open(); await client.start(); await client.newSession();
+  const calls = vi.fn(); client.on("toolCallUpdate", calls);
+  await client.prompt("helper");
+  expect(calls.mock.calls[0][0]).toMatchObject({ _meta: { effect_kind: "subagent", agent: "explore", child_session_id: expect.any(String) } });
+  const usage = await client.getSubscriptionUsage();
+  expect(usage).toEqual([{ usedPercent: 100, label: "Vibe plan", periodType: "vibe", periodEnd: "2027-01-07T00:00:00.000Z", paygEnabled: true, observedAt: expect.any(String) }]);
+  expect(JSON.stringify(usage)).not.toContain("PRIVATE");
 });

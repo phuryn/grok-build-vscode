@@ -251,6 +251,22 @@ describe("provider picker host continuation", () => {
     await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("continues from Vibe using its ACP replay even when the displayed buffer is incomplete", async () => {
+    source.provider = "vibe";
+    const readVibeReplay = vi.fn(async () => [
+      { sessionUpdate: "user_message_chunk", messageId: "user-1", content: { text: "Replayed prompt" } },
+      { sessionUpdate: "agent_message_chunk", content: { text: "Replayed reply" } },
+    ]);
+    source.client = { sessionId: source.activeSessionId, readVibeReplay } as AcpClient;
+    await host.switchModel("sonnet", source, undefined, "claude");
+    expect(readVibeReplay).toHaveBeenCalledOnce();
+    expect(host.focused.provider).toBe("claude");
+    const handoff = meta["target-id"].continuationFile!;
+    const text = await fs.readFile(handoff, "utf8");
+    expect(text).toContain("User: Replayed prompt\nAssistant: Replayed reply");
+    expect(text).not.toContain("Fix the login");
+  });
+
   it("moves an unsent continuation to the newly picked agent with the original transcript", async () => {
     ids.push("target-id", "second-id");
     await host.onAdmittedMessage({ type: "setModel", modelId: "sonnet", provider: "claude" }, "local");

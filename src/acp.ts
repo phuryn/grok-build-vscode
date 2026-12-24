@@ -13,7 +13,7 @@ import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface, Interface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { claudeSubscriptionWindows, grokBillingReplyShape, grokSubscriptionWindows, museSubscriptionWindows, type SubscriptionWindow } from "./subscription-usage";
+import { claudeSubscriptionWindows, grokBillingReplyShape, grokSubscriptionWindows, museSubscriptionWindows, vibeSubscriptionWindows, type SubscriptionWindow } from "./subscription-usage";
 import * as path from "node:path";
 import {
   collectToolImages,
@@ -81,7 +81,7 @@ import {
   type AcpTimeouts,
 } from "./acp-timeout";
 import type { AcpMcpServer } from "./mcp-connectors";
-import { VIBE_DEFAULT_MODEL } from "./vibe-backend";
+import { VIBE_DEFAULT_MODEL, VibeBackend, vibeWorkspaceTrustOffer, type VibeTrustDecision, type VibeTrustOffer } from "./vibe-backend";
 import { leaseManagedVibe } from "./vibe-managed-installer";
 import { DEEPSEEK_IMAGE_REFUSAL } from "./deepseek-backend";
 import { AGENT_MCP_SERVER_NAME } from "./agent-tools";
@@ -249,6 +249,8 @@ export interface QuestionOption {
 
 export interface QuestionItem {
   question: string;
+  header?: string;
+  key?: string;
   options: QuestionOption[];
   multiSelect?: boolean;
 }
@@ -293,6 +295,7 @@ type Pending = {
 export { buildGrokAgentArgs } from "./grok-backend";
 
 export type AcpClientCapabilities = {
+  elicitation?: { form: Record<string, never> };
   fs: { readTextFile?: boolean; writeTextFile: boolean };
   terminal: boolean;
   subagents?: Record<string, never>;
@@ -361,7 +364,7 @@ export function acpClientCapabilities(
     _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } };
   if (provider === "claude") return { ...ACP_DELEGATED_FS_CAPABILITIES,
     _meta: { "subagent-transcript": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } };
-  if (provider === "vibe") return { ...ACP_SERVER_EXECUTED_CAPABILITIES, _meta: { "browser-auth-delegated": true } };
+  if (provider === "vibe") return { ...ACP_SERVER_EXECUTED_CAPABILITIES, elicitation: { form: {} }, _meta: { "browser-auth-delegated": true } };
   if (provider === "agy" || provider === "deepseek") return ACP_SERVER_EXECUTED_CAPABILITIES;
   if (provider !== "grok") return ACP_DELEGATED_FS_CAPABILITIES;
   if (!versionVerified) return ACP_DELEGATED_FS_CAPABILITIES;
@@ -705,6 +708,7 @@ export class AcpClient extends EventEmitter {
     }, undefined, this.opts.initializeTimeoutMs);
     this.steering = this.backend.steeringCapabilities(init, this.opts);
     this.forkAdvertised = advertisedFork(init);
+    if (this.provider === "vibe") this.vibeCloseAdvertised = !!init?.agentCapabilities?.sessionCapabilities?.close;
     const imageModels = init?._meta?.["afkpilot/imageModels"];
     if (this.provider === "deepseek" && init?.agentCapabilities?.promptCapabilities?.image === true && Array.isArray(imageModels)) {
       this.deepseekImageModels = new Set(imageModels.filter((id: unknown) => typeof id === "string"));
@@ -803,6 +807,7 @@ export class AcpClient extends EventEmitter {
     } finally {
       this.openingSession = false;
     }
+    if (this.provider === "vibe") { this.vibeTrust = vibeWorkspaceTrustOffer(raw); this.vibeKnownUserIds.clear(); }
     const res = this.backend.normalizeSessionResponse(raw);
     this.sessionId = res.sessionId;
     if (this.backend.backgroundCommands) void this.refreshCommands();
@@ -897,6 +902,7 @@ export class AcpClient extends EventEmitter {
     // Only an explicit spawn identifies a child until the load completes.
     this.loadingChildSessionIds = new Set();
     this.loadingSessionId = sessionId;
+    if (this.provider === "vibe") { this.vibeKnownUserIds.clear(); this.vibeReplayUserId = undefined; }
     this.replayedAgyHandoff = false;
     if (this.provider === "agy" && this.opts.agyFork) this.privateAgyFork = true;
     this.privateContinuation = this.opts.continuation === true;
@@ -922,6 +928,7 @@ export class AcpClient extends EventEmitter {
       this.loadingChildSessionIds = undefined;
       this.loadingSessionId = undefined;
     }
+    if (this.provider === "vibe") this.vibeTrust = vibeWorkspaceTrustOffer(raw);
     const res = this.backend.normalizeSessionResponse(raw);
     this.sessionId = sessionId;
     if (this.backend.backgroundCommands) void this.refreshCommands();
@@ -955,6 +962,68 @@ export class AcpClient extends EventEmitter {
     }
     await this.refreshContextSelection();
     return { sessionId };
+  }
+
+  vibeTrust?: VibeTrustOffer;
+  private vibeReplay?: any[];
+  private vibeCloseAdvertised = false;
+  private vibeKnownUserIds = new Set<string>();
+  private vibeReplayUserId?: string;
+  lastVibePromptId?: string;
+
+  /** Read an already attached Vibe session without routing any of the replay as live output. */
+  async readVibeReplay(): Promise<any[]> {
+    if (this.provider !== "vibe" || !this.sessionId || this.prompting || this.vibeQuestions.size || this.vibeReplay)
+      throw new Error("Wait for the current turn to finish.");
+    const updates: any[] = [];
+    this.vibeReplay = updates;
+    try {
+      await this.request("session/load", { sessionId: this.sessionId, cwd: this.opts.cwd, mcpServers: [] });
+      return updates;
+    } finally { this.vibeReplay = undefined; }
+  }
+
+  private async learnVibePromptId(prompt: PromptContentBlock[]): Promise<void> {
+    this.lastVibePromptId = undefined;
+    try {
+      const updates = await this.readVibeReplay();
+      const users = new Map<string, string>();
+      for (const update of updates) {
+        if (update.sessionUpdate === "user_message_chunk" && typeof update.messageId === "string")
+          users.set(update.messageId, (users.get(update.messageId) ?? "") + (update.content?.text ?? ""));
+      }
+      const text = prompt.filter(block => block.type === "text").map(block => block.text).join("\n\n");
+      const matches = [...users].filter(([id, value]) => !this.vibeKnownUserIds.has(id) && value === text);
+      if (matches.length === 1) this.lastVibePromptId = matches[0][0];
+      this.vibeKnownUserIds = new Set(users.keys());
+    } catch { /* The turn succeeded. A later replay can recover its history. */ }
+  }
+
+  async vibeRewindPreview(messageId: string): Promise<string[]> {
+    if (this.provider !== "vibe" || !this.sessionId || this.prompting || this.vibeQuestions.size)
+      throw new Error("Wait for the current turn to finish.");
+    const response = await this.request("_rewind/preview", { sessionId: this.sessionId, messageId });
+    if (!Array.isArray(response?.paths) || !response.paths.every((p: unknown) => typeof p === "string"))
+      throw new Error("Vibe did not return the file list.");
+    return response.paths;
+  }
+
+  async rewindVibe(messageId: string, restoreFiles: boolean): Promise<{ messageContent: string; restoredPaths: string[]; restoreErrors: unknown[] }> {
+    if (this.provider !== "vibe" || !this.sessionId || this.prompting || this.vibeQuestions.size)
+      throw new Error("Wait for the current turn to finish.");
+    const result = await this.request("_rewind/to", { sessionId: this.sessionId, messageId, restoreFiles });
+    if (typeof result?.messageContent !== "string" || !Array.isArray(result?.restoredPaths) || !Array.isArray(result?.restoreErrors))
+      throw new Error("Vibe did not return a restore result.");
+    return result;
+  }
+
+  async decideVibeTrust(decision: VibeTrustDecision): Promise<boolean> {
+    if (this.provider !== "vibe" || !this.sessionId || !this.vibeTrust || this.prompting ||
+        decision !== "decline" && decision !== this.vibeTrust.trust) return false;
+    const reply = await this.request("_trust/decision", { sessionId: this.sessionId, cwd: this.opts.cwd, decision });
+    if (decision !== "decline" && reply?.trust_status !== "trusted") return false;
+    this.vibeTrust = undefined;
+    return true;
   }
 
   get nativeApprovalModes(): boolean { return this.backend.nativeApprovalModes === true; }
@@ -1203,6 +1272,7 @@ export class AcpClient extends EventEmitter {
     if (manualCompact) this.manualCompactPrompt = true;
     if (this.ownsSteeringQueue) this.replaceablePrompt = turn;
     this.lastPromptShowedOutput = false;
+    this.lastVibePromptId = undefined;
     this.prompting = true;
     try {
       const reply = this.request("session/prompt", {
@@ -1241,6 +1311,7 @@ export class AcpClient extends EventEmitter {
     }
     const result = this.backend.normalizePromptResult(raw);
     this.lastPromptStopReason = result?.stopReason;
+    if (this.provider === "vibe") await this.learnVibePromptId(prompt);
     this.endTurn(result?.stopReason === "cancelled" ? "cancelled" : "completed");
     const meta = extractPromptMeta(result);
     this.lastMeta = meta;
@@ -1445,7 +1516,7 @@ export class AcpClient extends EventEmitter {
     return !!this.backend.emptyForkParams || (this.forkAdvertised && !!this.backend.fork);
   }
 
-  supportsTurnFork(): boolean { return !this.backend.wholeSessionForkOnly && this.supportsWholeSessionFork(); }
+  supportsTurnFork(): boolean { return this.supportsWholeSessionFork(); }
 
   /** Copy the conversation into a new session ID. Grok's route is whole-session only. */
   async forkSession(cwd: string, messageId?: string): Promise<{ newSessionId: string } | "unsupported"> {
@@ -1470,12 +1541,17 @@ export class AcpClient extends EventEmitter {
       }
     }
     if (this.provider !== "grok") {
-      if (!this.supportsWholeSessionFork() || (messageId !== undefined && this.backend.wholeSessionForkOnly)) return "unsupported";
+      if (!this.supportsWholeSessionFork()) return "unsupported";
       const call = this.backend.fork!(this.sessionId, cwd, messageId);
       try {
         const r = await this.request(call.method, call.params);
         if (typeof r?.sessionId !== "string" || !r.sessionId || r.sessionId === this.sessionId) {
           throw new Error("The agent did not return a new conversation.");
+        }
+        // Vibe opens the copy on the source connection. Release just that
+        // attachment before the host reopens it in its own conversation process.
+        if (this.provider === "vibe" && this.vibeCloseAdvertised) {
+          await this.request("session/close", { sessionId: r.sessionId });
         }
         return { newSessionId: r.sessionId };
       } catch (e) {
@@ -1643,6 +1719,10 @@ export class AcpClient extends EventEmitter {
 
   async getSubscriptionUsage(): Promise<SubscriptionWindow[]> {
     if (this.backend.readSubscriptionUsage) return this.backend.readSubscriptionUsage();
+    if (this.provider === "vibe" && this.sessionId) {
+      try { return vibeSubscriptionWindows(await this.request("_account/read", { sessionId: this.sessionId })); }
+      catch { return []; }
+    }
     if (this.provider !== "grok" || this.billingUnsupported) return [];
     try {
       const raw = await this.request("_x.ai/billing", {});
@@ -1756,17 +1836,42 @@ export class AcpClient extends EventEmitter {
     return this.writeLine(makeExitPlanUnavailableResponse(requestId));
   }
 
+  private vibeQuestions = new Map<number | string, QuestionItem[]>();
+
   /** Respond to a pending ask_user_question request with the user's selections. */
   respondQuestion(
     requestId: number | string,
     answers: Record<string, string>,
     annotations: Record<string, { notes?: string; preview?: string }> = {},
+    vibeAnswers?: Record<string, string | string[]>,
   ): boolean {
+    if (this.provider === "vibe") {
+      const questions = this.vibeQuestions.get(requestId);
+      this.vibeQuestions.delete(requestId);
+      if (!questions) return false;
+      const content: Record<string, string | string[]> = {};
+      for (const question of questions) {
+        const key = question.key!;
+        const answer = vibeAnswers?.[key];
+        if (question.multiSelect
+          ? !Array.isArray(answer) || !answer.length || answer.some(v => typeof v !== "string" || !v.trim())
+          : typeof answer !== "string" || !answer.trim()) {
+          this.respondError(requestId, -32602, "Every question needs an answer.");
+          return false;
+        }
+        content[key] = answer!;
+      }
+      return this.writeLine({ jsonrpc: "2.0", id: requestId, result: { action: "accept", content } });
+    }
     return this.writeLine(makeQuestionResponse(requestId, answers, annotations));
   }
 
   /** Respond to a pending ask_user_question request that the user dismissed. */
   respondQuestionCancelled(requestId: number | string): boolean {
+    if (this.provider === "vibe") {
+      if (!this.vibeQuestions.delete(requestId)) return false;
+      return this.writeLine({ jsonrpc: "2.0", id: requestId, result: { action: "cancel" } });
+    }
     return this.writeLine(makeQuestionCancelledResponse(requestId));
   }
 
@@ -2062,6 +2167,18 @@ export class AcpClient extends EventEmitter {
   };
 
   private handleSessionUpdate(u: any, meta?: any, sessionId?: string): void {
+    if (this.vibeReplay) {
+      if (!isForeignSessionUpdate(sessionId, this.sessionId)) this.vibeReplay.push(u);
+      return;
+    }
+    if (this.provider === "vibe" && this.loadingSessionId && !isForeignSessionUpdate(sessionId, this.loadingSessionId)) {
+      if (u?.sessionUpdate === "user_message_chunk" && typeof u.messageId === "string") {
+        this.vibeKnownUserIds.add(u.messageId);
+        this.vibeReplayUserId = u.messageId;
+      } else if (u?.sessionUpdate === "agent_message_chunk") {
+        u = { ...u, messageId: this.vibeReplayUserId };
+      }
+    }
     if (this.provider === "agy") {
       if (!this.loadingSessionId && isForeignSessionUpdate(sessionId, this.sessionId)
         && (this.creatingEmptyFork || u?.sessionUpdate === "available_commands_update")) return;
@@ -2093,7 +2210,7 @@ export class AcpClient extends EventEmitter {
     const updateGeneration = meta?.generation ?? u?._meta?.generation;
     if (this.provider === "grok" && typeof updateGeneration === "number" && updateGeneration !== this.contextGeneration) return;
     const foreignSessionId = isForeignSessionUpdate(sessionId, delegationSession) ? sessionId : undefined;
-    if (this.backend.wholeSessionForkOnly && foreignSessionId) return;
+    if (this.provider === "vibe" && foreignSessionId) return;
     const normalized = this.backend.normalizeUpdate(u, meta, foreignSessionId);
     const liveBackground = !normalized.childSessionId && this.ownsBackgroundUpdate(sessionId)
       && !meta?.isReplay && !u?._meta?.isReplay;
@@ -2280,6 +2397,7 @@ export class AcpClient extends EventEmitter {
 
   /** What a backend still holds open when a turn or a replay ends. */
   private endTurn(outcome: "completed" | "cancelled" | "failed"): void {
+    this.vibeQuestions.clear();
     this.liveCommandOutput.endTurn(this.provider);
     this.finishHooks(this.loadingChildSessionIds ? undefined : this.sessionId);
     for (const update of this.backend.turnEnded?.(outcome) ?? []) this.routeUpdate(update, undefined);
@@ -2559,6 +2677,20 @@ export class AcpClient extends EventEmitter {
           plan: params?.planContent ?? params?.plan ?? params?.input?.plan ?? "",
         };
         this.emit("exitPlanRequest", req);
+        return;
+      }
+      if (method === "elicitation/create" && this.backend instanceof VibeBackend) {
+        const questions = this.backend.elicitationQuestions(params);
+        if (!questions.length || isForeignSessionUpdate(params?.sessionId, this.sessionId)) {
+          this.respondOk(id, { action: "cancel" });
+          return;
+        }
+        this.vibeQuestions.set(id, questions);
+        if (!this.listenerCount("questionRequest")) {
+          this.respondQuestionCancelled(id);
+          return;
+        }
+        this.emit("questionRequest", { id, sessionId: params.sessionId, toolCallId: params.toolCallId, questions } satisfies QuestionRequest);
         return;
       }
       if (

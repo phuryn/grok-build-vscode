@@ -258,6 +258,7 @@ export function createVsCodeHost(
   );
 
   return {
+    workspaceIsTrusted: () => vscode.workspace.isTrusted,
     deskAlerts: {
       canApproveOnce: true,
       isAway: (showingConversation) => !vscode.window.state.focused || !showingConversation,

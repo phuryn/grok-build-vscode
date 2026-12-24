@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { bootWebview, click, dispatch, type Harness, pickerPage } from "./webview-harness";
 import { advertisedModels } from "../src/acp";
 import { VibeBackend } from "../src/vibe-backend";
@@ -9,7 +10,7 @@ afterEach(() => views.splice(0).forEach(h => h.window.close()));
 const catalog = advertisedModels(new VibeBackend().normalizeSessionResponse({ configOptions: frames.configOptions }).models.availableModels, "vibe").map(m => ({ ...m, provider: "vibe" }));
 function open(remote = false, advertise = true) {
   const h = bootWebview({ remote }); views.push(h);
-  dispatch(h.window, { type: "initialState", readRepliesAloud: false, capabilities: { queueSubmit: true, remoteSteering: true, remoteAgentSignIn: true } });
+  dispatch(h.window, { type: "initialState", readRepliesAloud: false, capabilities: { queueSubmit: true, remoteSteering: true, remoteAgentSignIn: true, rewindKeepFiles: true } });
   dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }, ...(advertise ? [{ id: "vibe", connected: true, clientMcp: true, remoteSetup: true, vibeCli: { installed: true } }] : [])] });
   dispatch(h.window, { type: "session", sessionId: "v", provider: advertise ? "vibe" : "grok", currentModelId: advertise ? "mistral-large-4-0" : "grok", models: [{ provider: "grok", modelId: "grok", name: "Grok" }, ...catalog] });
   dispatch(h.window, { type: "sessionName", sessionId: "v", name: "New session", cwd: "/work", wholeForkSupported: true });
@@ -102,4 +103,122 @@ it.each([false, true])("Clear history names Vibe and says so only when the host 
   click(h.window, h.doc.querySelector(".confirm-overlay .confirm-danger") as HTMLElement);
   await Promise.resolve();
   expect(h.posted.filter(m => m.type === "clearAllSessions")).toEqual([{ type: "clearAllSessions", cwd: "/work", ...(advertised ? { vibe: true } : {}) }]);
+});
+
+it.each([false, true])("shows the advertised trust files and keeps an empty-chat draft on replacement (remote=%s)", remote => {
+  const h = open(remote);
+  const post = (message: any) => dispatch(h.window, message);
+  const identity = { type: "session", sessionId: "v", provider: "vibe", models: catalog,
+    currentModelId: catalog[0].modelId, vibeTrust: { files: ["AGENTS.md", ".vibe/config.toml"], trust: "trust_cwd" } };
+  post({ type: "sessionName", sessionId: "v", name: "New session", cwd: "/work", newChat: true });
+  post(identity);
+  post(identity);
+  expect(h.doc.querySelectorAll(".vibe-trust-card")).toHaveLength(1);
+  const card = h.doc.querySelector(".vibe-trust-card")!;
+  expect(card.textContent).toContain("AGENTS.md");
+  expect(card.textContent).toContain("A trusted project can steer the agent.");
+  expect([...card.querySelectorAll(".card-actions button")].map(b => b.className)).toEqual(["primary", ""]);
+  const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+  input.value = "A prompt still being typed";
+  input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+  click(h.window, card.querySelector("button")!);
+  expect(h.posted).toContainEqual({ type: "vibeTrustDecision", sessionId: "v", decision: "trust_cwd" });
+  post({ ...identity, sessionId: "v2", vibeTrust: undefined });
+  post({ type: "sessionName", sessionId: "v2", name: "New session", cwd: "/work", newChat: true });
+  expect(h.doc.querySelector(".vibe-trust-card")).toBeNull();
+  expect(input.value).toBe("A prompt still being typed");
+});
+
+it("renders one two-part form, then serializes exact multi-choice labels", () => {
+  const h = open();
+  const backend = new VibeBackend();
+  backend.normalizeUpdate(frames.questionCall, undefined);
+  const questions = backend.elicitationQuestions(frames.elicitation);
+  dispatch(h.window, { type: "toolCall", call: frames.questionCall });
+  dispatch(h.window, { type: "questionRequest", req: { id: 2, questions } });
+  expect(h.doc.querySelector(".tool-group")).toBeNull();
+  const card = h.doc.querySelector(".card.question")!;
+  expect(card.textContent).toContain("Color preference");
+  expect(card.textContent).toContain("Choose all you like.");
+  expect(card.textContent).toContain("Choose red.");
+  for (const label of ["Red", "A", "B"]) click(h.window, [...card.querySelectorAll("button.question-option")]
+    .find(el => el.querySelector(".question-option-label")?.textContent === label)!);
+  click(h.window, [...card.querySelectorAll("button")].find(el => el.textContent === "Submit")!);
+  expect(h.posted.find(m => m.type === "questionAnswer")?.vibeAnswers).toEqual({ q0: "Red", q1: ["A", "B"] });
+});
+
+it("settles the helper launch with the Vibe turn and keeps child activity unreported", () => {
+  const h = open();
+  dispatch(h.window, { type: "userMessage", text: "Delegate a check" });
+  dispatch(h.window, { type: "agentStart" });
+  dispatch(h.window, { type: "toolCall", call: frames.helperStart });
+  dispatch(h.window, { type: "toolCallUpdate", call: frames.helperStarted });
+  const card = h.doc.querySelector(".subagent-card")!;
+  expect(card.querySelector(".subagent-status")!.textContent).toBe("started");
+  expect((card.querySelector(".subagent-time") as HTMLElement).hidden).toBe(true);
+  dispatch(h.window, { type: "agentEnd", vibeSubagentsSettled: true });
+  expect(card.querySelector(".subagent-status")!.textContent).toBe("finished");
+  expect(card.querySelector(".subagent-result")!.textContent).toBe("");
+});
+
+it("only shows Vibe rewind after host advertisement and confirms the preview paths", async () => {
+  const h = open(true);
+  const post = (message: any) => dispatch(h.window, message);
+  post({ type: "userMessage", text: "first" });
+  post({ type: "messageChunk", text: "done" });
+  post({ type: "agentEnd" });
+  post({ type: "userMessage", text: "second" });
+  post({ type: "messageChunk", text: "done" });
+  post({ type: "agentEnd" });
+  expect(h.doc.querySelectorAll(".msg-rewind-btn:not([hidden])")).toHaveLength(0);
+  post({ type: "session", sessionId: "v", provider: "vibe", models: catalog, vibeRewind: true });
+  click(h.window, h.doc.querySelector(".msg-rewind-btn:not([hidden])")!);
+  const request = h.posted.find(msg => msg.type === "rewindSession");
+  expect(request).toMatchObject({ sessionId: "v", userBubbleIndex: 0, totalUserBubbles: 2 });
+  post({ ...request, type: "vibeRewindPreview", edit: false, messageId: "user-id", paths: ["note.txt", "data.txt"] });
+  expect(h.doc.querySelector(".confirm-body")?.textContent).toBe("Vibe can undo changes to these files:\nnote.txt\ndata.txt");
+  click(h.window, [...h.doc.querySelectorAll(".confirm-overlay button")].find(el => el.textContent === "Keep files")!);
+  await Promise.resolve();
+  expect(h.posted).toContainEqual({ ...request, confirmed: true, vibeMessageId: "user-id", keepFiles: true });
+});
+
+it("reports billed use beyond the included Vibe capacity", () => {
+  const h = open();
+  dispatch(h.window, { type: "contextUsage", used: 12000, window: 400000 });
+  dispatch(h.window, { type: "subscriptionUsage", windows: [{ label: "Vibe plan", periodType: "vibe",
+    usedPercent: 100, observedAt: "2026-12-24T00:00:00Z", paygEnabled: true }] });
+  click(h.window, h.doc.getElementById("donut")!);
+  expect(h.doc.querySelector(".subscription-window")?.textContent).toContain("Pay-as-you-go is on. Further use is billed.");
+});
+
+it("uses the same single-colour Mistral mark in the chat, rail and Settings", () => {
+  const logo = "M3.428 3.4h3.429v3.428h3.429v3.429h-.002 3.431V6.828h3.427V3.4h3.43v13.714H24v3.429H13.714v-3.428h-3.428v-3.429h-3.43v3.428h3.43v3.429H0v-3.429h3.428V3.4zm10.286 13.715h3.428v-3.429h-3.427v3.429z";
+  for (const file of ["chat.js", "projects-rail.js", "settings.js"]) {
+    const source = readFileSync("media/" + file, "utf8");
+    expect(source).toContain('vibe: "' + logo + '"');
+    expect(source).toContain('viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"');
+  }
+});
+
+it("restores Vibe question answers from its replayed tool output", () => {
+  const h = open();
+  dispatch(h.window, { type: "historyReplay", active: true });
+  dispatch(h.window, { type: "toolCall", call: frames.questionCall });
+  dispatch(h.window, { type: "toolCallUpdate", call: frames.questionAnswered });
+  dispatch(h.window, { type: "historyReplay", active: false });
+  expect(h.doc.querySelector(".card.question .question-answer")?.textContent).toBe("✓ Red");
+  expect(h.doc.querySelector(".tool-group")).toBeNull();
+});
+
+it("identifies a Vibe helper on its ordinary approval card", () => {
+  const h = open();
+  const backend = new VibeBackend();
+  // A finished card must not still read "Starting calc_reader".
+  expect((backend.normalizeUpdate(structuredClone(frames.helperStart), undefined) as any).update.title).toBe("calc_reader");
+  backend.normalizeUpdate(structuredClone(frames.helperStarted), undefined);
+  const permission = { id: 5, sessionId: "v", toolCall: { ...frames.edit, toolCallId: "child-edit" }, options: [] };
+  dispatch(h.window, { type: "permissionRequest", req: backend.normalizePermissionParams(permission) });
+  expect(h.doc.querySelector(".permission .card-subtitle")?.textContent).toBe("Requested by calc_reader");
+  backend.normalizeUpdate({ ...frames.helperStart, toolCallId: "another-helper" }, undefined);
+  expect(backend.normalizePermissionParams(permission).toolCall._meta.vibeHelperApproval).toBe(true);
 });

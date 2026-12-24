@@ -693,6 +693,7 @@
     "marketplace:publish": "node scripts/marketplace-publish.mjs",
     "e2e:lifecycle-host": "npm run compile && node scripts/lifecycle-host.mjs",
     "smoke:live": "npm run compile && node scripts/live-smoke.mjs",
+    "smoke:vibe": "npm run compile && node research/vibe-acp-probe.cjs",
     "smoke:acp": "npm run compile && node scripts/acp-smoke.mjs",
     "smoke:render": "npm run compile && node scripts/smoke-render.mjs",
     "telemetry:probe": "tsc -p . && node scripts/telemetry-probe.cjs",

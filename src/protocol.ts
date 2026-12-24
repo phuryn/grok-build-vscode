@@ -28,6 +28,7 @@ import type { AcpProvider, SessionGoal } from "./acp-backend";
 // Payload-shape imports are `import type` so the wire contract can be imported
 // without a VS Code environment.
 
+import type { VibeTrustDecision, VibeTrustOffer } from "./vibe-backend";
 import type { ModelInfo, PromptResultMeta, PromptUsage, PermissionRequest, ExitPlanRequest, QuestionRequest } from "./acp";
 import { MAX_PASTED_TEXT_BYTES, type FileChip } from "./chips";
 import type { SttPreference, VoiceBackendState } from "./voice";
@@ -633,7 +634,7 @@ export type HostMsg =
       /** AFK-managed connectors for providers that did not have them on older hosts. */
       clientMcp?: true;
       /** Muse's new-chat default and the choices this host currently offers. */
-      museApproval?: { mode: MuseDefaultMode; modes: MuseDefaultMode[]; autoReviewUnsandboxed?: true } }[]; checking?: boolean; providerContinuation?: true }
+      museApproval?: { mode: MuseDefaultMode; modes: MuseDefaultMode[]; autoReviewUnsandboxed?: true } }[]; checking?: boolean; providerContinuation?: true; vibeContinuation?: true }
   /** Grok's grok.com + user-level MCP inventory (`_x.ai/mcp/list`; project-file
    *  servers omitted). The desk keeps launch recipes and `configFile`; remotes
    *  receive `projectMcpServerForRemote` (page fields only — no `tag`).
@@ -761,7 +762,7 @@ export type HostMsg =
       /** Rising per host (clock-seeded). A client drops a frame older than one it handled; snapshots omit it. */
       seq?: number }
   // `worktree` gates the gear's Apply/Remove worktree items to worktree sessions.
-  | { type: "session"; sessionId: string; models: ModelInfo[]; currentModelId: string | undefined; worktree?: boolean; provider?: AcpProvider; museAgentMessaging?: true; deepseekAgentMessaging?: true; imageAttachments?: true }
+  | { type: "session"; sessionId: string; models: ModelInfo[]; currentModelId: string | undefined; worktree?: boolean; provider?: AcpProvider; museAgentMessaging?: true; deepseekAgentMessaging?: true; imageAttachments?: true; vibeTrust?: VibeTrustOffer; vibeRewind?: true }
   // A new chat's agent, model and effort before its agent has started, so the
   // composer shows the chat being opened. `session` replaces it once the agent is up.
   // A client that does not know it keeps the previous chat's footer until then.
@@ -956,7 +957,7 @@ export type HostMsg =
   /** `steer` marks a mid-turn interjection (#52). It paints a user bubble but is
    *  NOT a prompt and gets no rewind point, so the bubble must not consume a
    *  rewind index — see refreshUserRewindButtons. */
-  | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string;
+  | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string; vibeMessageId?: string;
       correctionId?: string; steerUncertain?: true; stopAndSend?: true }
   | ({ type: "steerPreview"; correctionId: string } & ({ text: string; chips: FileChip[]; contributionIds?: string[]; remove?: never } | { remove: true }))
   | { type: "agentStart" }
@@ -967,6 +968,7 @@ export type HostMsg =
   | { type: "media"; media: string; src?: string; url?: string; mimeType?: string; path?: string; fullId?: string; toolCallId?: string }
   | {
       type: "userMessageChunk";
+      vibeMessageId?: string;
       text: string;
       startsMessage?: true;
       forkBefore?: string;
@@ -1025,7 +1027,7 @@ export type HostMsg =
   | { type: "agentReset" }
   // suppressTurnSound is only attached when delivering a live outcome to the other local view.
   | { type: "agentError"; text: string; suppressTurnSound?: true }
-  | { type: "agentEnd"; meta?: PromptResultMeta; forkPoint?: string; durationMs?: number; stopped?: boolean; suppressTurnSound?: true; deepseekSubagentsSettled?: true; stopAndSendConfirmed?: true }
+  | { type: "agentEnd"; meta?: PromptResultMeta; forkPoint?: string; durationMs?: number; stopped?: boolean; suppressTurnSound?: true; deepseekSubagentsSettled?: true; vibeSubagentsSettled?: true; stopAndSendConfirmed?: true }
   | { type: "exit"; code: number | null }
   | { type: "setBusy"; value: boolean; locked?: boolean }
   | { type: "backgroundCommands"; commands: BackgroundCommand[] }
@@ -1184,6 +1186,7 @@ export type HostMsg =
    *  `id` correlates the answer; the host awaits a promise keyed on it. */
   | { type: "uiConfirmRequest"; id: string; title: string; body?: string; confirmLabel: string; danger?: boolean }
   | { type: "uiConfirmResolved"; requestId: string }
+  | { type: "vibeRewindPreview"; sessionId: string; userBubbleIndex: number; totalUserBubbles: number; text: string; edit: boolean; messageId: string; paths: string[] }
   // nextOffset = the index offset the next load-more should request — ids CONSUMED
   // from the on-disk index, not entries shown (hidden subagent sessions occupy
   // slots without producing rows).
@@ -1532,8 +1535,9 @@ export type WebviewMsg =
   | { type: "runAgentMessage"; id: string }
   | { type: "dismissAgentMessage"; id: string }
   | { type: "exitPlanAnswer"; requestId: number | string; verdict: "approved" | "abandoned" | "rejected"; comment?: string }
-  | { type: "questionAnswer"; requestId: number | string; answers?: Record<string, string>; annotations?: Record<string, { notes?: string; preview?: string }> }
+  | { type: "questionAnswer"; requestId: number | string; answers?: Record<string, string>; annotations?: Record<string, { notes?: string; preview?: string }>; vibeAnswers?: Record<string, string | string[]> }
   | { type: "questionCancel"; requestId: number | string }
+  | { type: "vibeTrustDecision"; sessionId: string; decision: VibeTrustDecision }
   // `effort` rides along when one close of the picker changed both. Sending it
   // as a second `setEffort` would race: the host does not serialize its async
   // message handlers, so an effort restart could read the remembered model back
@@ -1792,10 +1796,10 @@ export type WebviewMsg =
    *  to the composer — rewind DISCARDS the message it targets, so without this
    *  the user silently loses what they wrote. Absent for the QuickPick path,
    *  which has no bubble to read. */
-  | { type: "rewindSession"; userBubbleIndex?: number; text?: string; totalUserBubbles?: number; confirmed?: true; sessionId?: string; keepFiles?: boolean }
+  | { type: "rewindSession"; userBubbleIndex?: number; text?: string; totalUserBubbles?: number; confirmed?: true; sessionId?: string; keepFiles?: boolean; vibeMessageId?: string }
   /** Edit-and-resend (#56): rewind past this (latest) user message and hand its
    *  text back to the composer. `text` is the bubble's own cleaned copy text. */
-  | { type: "editLastMessage"; userBubbleIndex: number; text: string; chips?: FileChip[]; totalUserBubbles?: number; confirmed?: true; sessionId?: string; keepFiles?: boolean }
+  | { type: "editLastMessage"; userBubbleIndex: number; text: string; chips?: FileChip[]; totalUserBubbles?: number; confirmed?: true; sessionId?: string; keepFiles?: boolean; vibeMessageId?: string }
   /** Reply to `uiConfirmRequest`. Answerable by whichever client was shown the
    *  dialog, remote included, since 2026-09-01: the confirm moved in-chat in
    *  2.0.0, so `host-local` here did not buy a more careful check — it meant a
@@ -1852,7 +1856,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   sessionContext: true, clearMessages: true, onboarding: true, error: true, hostNotice: true, continuationCarry: true,
   xaiNotification: true, subagentUpdate: true, childStream: true, runProgress: true, commandOutput: true, liveCommandOutput: true, expandCommandOutputs: true, steerByDefault: true, promptNav: true, autoCompactSettings: true, showTurnDiffSummary: true, expandDiffCard: true, showTurnDuration: true,
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,
-  setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true,
+  setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true, vibeRewindPreview: true,
   sessions: true, sessionRemoved: true, sessionOpening: true, projectPrompt: true, repoSessions: true, pinnedSessions: true, recentSessions: true, recentSessionSearch: true, repos: true, sessionDot: true, queuedSends: true, agentMessageInbox: true, submitQueuedSend: true,
   steerUnavailable: true, steeringState: true, feedbackAvailability: true, turnFeedbackAck: true, usage: true,
 };
@@ -1875,7 +1879,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   setSoundNotifications: true, setProcessingSound: true, setInputNeededSound: true, setDeskAlerts: true, setReadRepliesAloud: true, setSummarizeRepliesAloud: true, setVoiceSendPhrase: true, setVoiceKeyterms: true, setTelemetryEnabled: true, setThumbsFeedback: true, setDesktopTray: true, summarizeSpeech: true, requestImageFull: true, requestImageOriginal: true, composerFocus: true,
   dropFile: true, permissionAnswer: true, exitPlanAnswer: true, questionAnswer: true,
   runAgentMessage: true, dismissAgentMessage: true,
-  questionCancel: true, setModel: true, installCodex: true, cancelCodexInstall: true, installAgy: true, cancelAgyInstall: true, agySignIn: true, setExperimentalAntigravity: true, setExperimentalDeepSeek: true, installDeepSeek: true, cancelDeepSeekInstall: true, installVibe: true, cancelVibeInstall: true, deepseekConnect: true, disconnectProvider: true, setDeepSeekHarness: true, runInstallCmd: true, runMuseInstallCmd: true, runGrokLogin: true,
+  questionCancel: true, vibeTrustDecision: true, setModel: true, installCodex: true, cancelCodexInstall: true, installAgy: true, cancelAgyInstall: true, agySignIn: true, setExperimentalAntigravity: true, setExperimentalDeepSeek: true, installDeepSeek: true, cancelDeepSeekInstall: true, installVibe: true, cancelVibeInstall: true, deepseekConnect: true, disconnectProvider: true, setDeepSeekHarness: true, runInstallCmd: true, runMuseInstallCmd: true, runGrokLogin: true,
   cancelDeviceLogin: true, submitDeviceLoginCode: true,
   logout: true, checkGrokUpdate: true, updateGrok: true, updateCodex: true, updateClaude: true, recheckConnection: true, refreshProviders: true, retryProviderSession: true,
   listSessions: true, listRepoSessions: true, searchRecentSessions: true, selectRepo: true, toggleRepoPin: true, toggleModelPin: true, toggleSessionPin: true,

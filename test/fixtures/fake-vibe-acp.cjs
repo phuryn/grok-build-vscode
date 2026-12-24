@@ -9,6 +9,10 @@ const requests = path.join(root, 'vibe-fixture-requests.jsonl');
 let sessions = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 let running;
 let permission;
+let question;
+const trustFile = path.join(root, 'vibe-fixture-trust.json');
+const trust = fs.existsSync(trustFile) ? JSON.parse(fs.readFileSync(trustFile, 'utf8')) : {};
+
 let nextId = 0;
 let delegated = false;
 let attempt;
@@ -30,22 +34,31 @@ function makeSession(cwd) {
   save();
   return sessions[sessionId];
 }
-function info(session) { return { sessionId: session.sessionId, configOptions: session.configOptions }; }
+function info(session) { return { sessionId: session.sessionId, configOptions: session.configOptions,
+  _meta: { workspace_trust: { status: trust[session.cwd]?.startsWith('trust_') ? 'trusted' : 'untrusted', details: process.env.FAKE_VIBE_TRUST && !trust[session.cwd]
+    ? { detectedFiles: ['AGENTS.md'], repoDetectedFiles: ['.vibe/config.toml'], availableDecisions: ['trust_cwd', 'decline'] } : null } } }; }
+function record(session, event) {
+  session.history.push(event);
+  update(session.sessionId, event);
+}
+function assistant(session, text) {
+  record(session, { sessionUpdate: 'agent_message_chunk', messageId: 'assistant-' + session.history.length, content: { type: 'text', text } });
+}
 function sendCommands(sessionId) { update(sessionId, frames.commands); }
 function finish(reason = 'end_turn') {
   if (!running) return;
   const { id, sessionId } = running;
-  running = undefined; permission = undefined;
+  running = undefined; permission = undefined; question = undefined;
   reply(id, { ...frames.promptResult, stopReason: reason });
   save();
 }
 function grant() {
   const { sessionId, call } = permission;
   permission = undefined;
-  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'completed' });
-  update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+  record(sessions[sessionId], { ...call, sessionUpdate: 'tool_call_update', status: 'completed' });
+  assistant(sessions[sessionId], 'Done.');
   update(sessionId, frames.usage);
-  sessions[sessionId].history = instantiate(frames.replay, sessions[sessionId].cwd);
+  if (call.kind === 'edit') fs.writeFileSync(path.join(sessions[sessionId].cwd, 'note.txt'), 'hi');
   finish();
 }
 readline.createInterface({ input: process.stdin }).on('line', line => {
@@ -53,6 +66,17 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   const { id, method, params = {} } = msg;
   // Every recorded field is test-owned, including connector values.
   fs.appendFileSync(requests, JSON.stringify(msg) + '\n');
+  if (!method && question && id === question.id) {
+    const session = sessions[question.sessionId];
+    const accepted = msg.result?.action === 'accept';
+    const answers = accepted ? frames.questionCall.rawInput.questions.map(({ question }, i) => {
+      const value = msg.result?.content?.[`q${i}`];
+      return { question, answer: Array.isArray(value) ? value.join(', ') : value, isOther: false };
+    }) : [];
+    record(session, { ...frames.questionAnswered, rawOutput: { answers, cancelled: !accepted } });
+    assistant(session, accepted ? 'Answered.' : 'Skipped.');
+    finish(); return;
+  }
   if (!method && permission && id === permission.id) {
     if (msg.result?.outcome?.optionId === 'allow_once') grant(); else finish();
     return;
@@ -80,6 +104,27 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       if (apiKey) return error(id, -32602, 'Environment key');
       signedIn = false; fs.writeFileSync(authFile, JSON.stringify(false)); return reply(id, {});
     }
+    case '_account/read': return reply(id, { budget: { usagePercentage: 100, resetAt: '2027-01-07T00:00:00Z', paygEnabled: true },
+      plan: { name: 'Vibe plan' }, organization: { name: 'PRIVATE ORG' }, workspace: { name: 'PRIVATE WORKSPACE' }, upgradeUrl: 'https://example.test/private' });
+    case '_trust/decision':
+      if (!session || params.cwd !== session.cwd) return error(id, -32602, 'Invalid session');
+      trust[session.cwd] = params.decision;
+      fs.writeFileSync(trustFile, JSON.stringify(trust));
+      return reply(id, { trust_status: params.decision === 'decline' ? 'untrusted' : 'trusted', details: null });
+    case '_rewind/preview': {
+      if (!session.history.some(e => e.sessionUpdate === 'user_message_chunk' && e.messageId === params.messageId)) return error(id, -32602, 'Unknown message');
+      return reply(id, { paths: fs.existsSync(path.join(session.cwd, 'note.txt')) ? [path.join(session.cwd, 'note.txt')] : [] });
+    }
+    case '_rewind/to': {
+      const index = session.history.findIndex(e => e.sessionUpdate === 'user_message_chunk' && e.messageId === params.messageId);
+      if (index < 0) return error(id, -32602, 'Unknown message');
+      const messageContent = session.history[index].content.text;
+      session.history.splice(index); save();
+      const note = path.join(session.cwd, 'note.txt');
+      const restoredPaths = params.restoreFiles && fs.existsSync(note) ? [note] : [];
+      if (restoredPaths.length) fs.writeFileSync(note, 'before');
+      return reply(id, { messageContent, restoredPaths, restoreErrors: [] });
+    }
     case 'session/new': {
       if (!signedIn && !apiKey) return error(id, -32000, 'Sign in to Mistral to continue.');
       const created = makeSession(params.cwd);
@@ -103,19 +148,31 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       if (running) return error(id, -31010, 'A prompt is already running in this session. Wait for it to finish or cancel it, then send your message again.');
       running = { id, sessionId: params.sessionId };
       const text = params.prompt[0]?.text;
+      if (text && !text.startsWith('/')) session.history.push({ sessionUpdate: 'user_message_chunk',
+        messageId: 'user-' + session.history.length, content: { type: 'text', text } });
       if (text === 'hold') return;
+      if (text === 'question') {
+        record(session, frames.questionCall);
+        question = { id: 0, sessionId: session.sessionId };
+        write({ id: 0, method: 'elicitation/create', params: { ...frames.elicitation, sessionId: session.sessionId } });
+        return;
+      }
+      if (text === 'helper') {
+        record(session, frames.helperStart); record(session, frames.helperStarted);
+        assistant(session, 'Helper reported.'); finish(); return;
+      }
       if (text === 'edit' || text === 'command') {
         const call = instantiate(frames[text], session.cwd);
         permission = { id: 0, sessionId: session.sessionId, call };
-        update(session.sessionId, call);
+        record(session, call);
         write({ id: 0, method: 'session/request_permission', params: { sessionId: session.sessionId, ...frames[`${text}Permission`] } });
         return;
       }
       session.title = 'calc.py addition bug';
       update(session.sessionId, { sessionUpdate: 'session_info_update', title: session.title, updatedAt: session.updatedAt });
       update(session.sessionId, text === '/compact' ? { ...frames.usage, used: 100 } : frames.usage);
-      update(session.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: text === '/compact' ? 'Compacted.' : '42' } });
-      session.history = instantiate(frames.replay, session.cwd);
+      record(session, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking.' } });
+      assistant(session, text === '/compact' ? 'Compacted.' : '42');
       finish(); return;
     }
     case 'session/cancel': return finish('cancelled');
@@ -123,14 +180,22 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     case 'session/load': {
       if (!session || session.cwd !== params.cwd) return error(id, -32602, 'Session not found');
       for (const event of session.history) update(session.sessionId, event);
-      reply(id, { configOptions: session.configOptions }); sendCommands(session.sessionId); return;
+      update(session.sessionId, frames.usage);
+      reply(id, info(session)); sendCommands(session.sessionId); return;
     }
     case 'session/fork': {
+      const messageId = params._meta?.messageId;
+      const index = messageId ? session.history.findIndex(e => e.sessionUpdate === 'user_message_chunk' && e.messageId === messageId) : -1;
+      if (messageId && index < 0) return error(id, -32602, 'Cannot find user entry');
       const copy = makeSession(params.cwd);
       copy.configOptions = structuredClone(session.configOptions);
-      copy.history = structuredClone(session.history);
+      if (messageId) {
+        const next = session.history.findIndex((e, i) => i > index && e.sessionUpdate === 'user_message_chunk');
+        copy.history = structuredClone(session.history.slice(0, next < 0 ? undefined : next));
+      } else copy.history = structuredClone(session.history);
       save(); return reply(id, info(copy));
     }
+    case 'session/close': return reply(id, {});
     case 'session/delete': delete sessions[params.sessionId]; save(); return reply(id, {});
     default: if (id !== undefined) error(id, -32601, 'Method not found');
   }

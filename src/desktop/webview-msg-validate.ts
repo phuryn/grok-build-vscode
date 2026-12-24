@@ -403,6 +403,11 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       break;
     case "questionAnswer":
       if (!isStringOrNumber(raw.requestId)) return null;
+      if (raw.vibeAnswers !== undefined && (!isObject(raw.vibeAnswers)
+          || !Object.values(raw.vibeAnswers).every(answer => isString(answer) || Array.isArray(answer) && answer.every(isString)))) return null;
+      break;
+    case "vibeTrustDecision":
+      if (typeof raw.sessionId !== "string" || !["trust_cwd", "trust_repo", "decline"].includes(raw.decision as string)) return null;
       break;
     case "questionCancel":
       if (!isStringOrNumber(raw.requestId)) return null;
@@ -607,13 +612,13 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!opt(raw.userBubbleIndex, isNumber)) return null;
       if (!opt(raw.text, isString)) return null;
       if (!opt(raw.totalUserBubbles, isNumber)) return null;
-      if (!opt(raw.keepFiles, isBoolean)) return null;
+      if (!opt(raw.keepFiles, isBoolean) || !opt(raw.vibeMessageId, isString)) return null;
       if (raw.confirmed !== undefined && (raw.confirmed !== true || !isString(raw.sessionId) || !isNumber(raw.userBubbleIndex))) return null;
       break;
     case "editLastMessage":
       if (!isNumber(raw.userBubbleIndex) || !isString(raw.text)) return null;
       if (!opt(raw.totalUserBubbles, isNumber)) return null;
-      if (!opt(raw.keepFiles, isBoolean)) return null;
+      if (!opt(raw.keepFiles, isBoolean) || !opt(raw.vibeMessageId, isString)) return null;
       if (raw.confirmed !== undefined && (raw.confirmed !== true || !isString(raw.sessionId))) return null;
       break;
     case "uiConfirmAnswer":

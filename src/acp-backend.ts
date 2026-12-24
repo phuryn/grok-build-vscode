@@ -248,7 +248,6 @@ export interface AcpBackend<Provider extends string = AcpProvider> {
   readonly backgroundCommands?: boolean;
   rewritePrompt?(text: string, commands: readonly SlashCommand[]): string;
   readonly nativeApprovalModes?: boolean;
-  readonly wholeSessionForkOnly?: boolean;
   readonly sessionOwnedConfig?: boolean;
   readonly pickerModes?: readonly ModeId[];
   readonly nativeCompactCommand?: boolean;
