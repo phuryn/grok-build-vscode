@@ -770,6 +770,9 @@ export type HostMsg =
   // composer shows the chat being opened. `session` replaces it once the agent is up.
   // A client that does not know it keeps the previous chat's footer until then.
   | { type: "sessionTarget"; provider: AcpProvider; modelId?: string; effort?: string }
+  // An empty chat whose agent could not start has no `session` frame. This
+  // carries what the other connected agents offer, so one can still be picked.
+  | { type: "otherAgentModels"; models: ModelInfo[] }
   // The focused conversation's display name, using the same precedence as a
   // history row. It is separate from `sessions` because VS Code does not keep
   // that browser-only list populated while the history popover is closed.
@@ -1846,7 +1849,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   museSettings: true,
   starPrompt: true,
   cloudHostUpdateState: true, initialState: true, moveViewHint: true, welcomeTips: true, modelPins: true, projectSetup: true, githubState: true, githubRepos: true, providerState: true, mcpServers: true, mcpConnectors: true, mcpConnectorAuthorization: true, routines: true, codexInstallProgress: true, agyInstallProgress: true, planModeAvailability: true, showThinking: true, appPurpose: true, fontScale: true, grokUpdateStatus: true, updateAvailable: true, updateReady: true, telemetryEnabled: true, thumbsFeedback: true,
-  contextWindowSelection: true, initialized: true, cliUpdating: true, startupStatus: true, session: true, sessionTarget: true, sessionName: true, sessionGoal: true, composerDraftSession: true, modelChanged: true,
+  contextWindowSelection: true, initialized: true, cliUpdating: true, startupStatus: true, session: true, sessionTarget: true, otherAgentModels: true, sessionName: true, sessionGoal: true, composerDraftSession: true, modelChanged: true,
   modeChanged: true, openModePopover: true, voiceState: true, voiceConfigured: true,
   voicePartial: true, voiceSubmit: true, voiceTranscript: true, voiceError: true,
   chips: true, pasteTextSettled: true, commandsUpdate: true, mentionResults: true, projectDirListing: true, projectFileContent: true, projectFileWriteResult: true, gitStatusResult: true, gitPullRequestResult: true, gitFileDiffResult: true, turnFileDiffResult: true, turnDiffBaseline: true, gitRunResult: true, userMessage: true, steerPreview: true, agentStart: true,

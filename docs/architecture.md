@@ -230,6 +230,9 @@ owns the file through deletion, including after the first send consumes the bloc
 Before a new chat's agent starts, the host sends the live-only `sessionTarget` frame
 (never buffered, never for a reopened chat) with the provider, model and effort it is
 starting, so the composer shows the chat being started rather than the one left.
+An empty chat whose agent cannot start never gets a `session` frame. The host sends
+`otherAgentModels` instead, with what the other connected agents offer, so the picker
+still switches the chat to one of them.
 
 Every remote snapshot also carries the relay-safe `providerState` frame
 (`id` + `connected`, optional `needsLogin`, plus CLI/adapter version facts probed only while that provider is connected). In the history dropdown, the inline `currentColor` provider marks appear when more than one provider is connected, with status dots overlaid. Single-provider and older history rows use standalone dots. Recent rows carry the agent mark even with one connected provider.
@@ -752,7 +755,8 @@ while the helper starts. The host resolves the project against the open
 folders and applies the lead's current mode. An approval from the lead's
 permission card covers all helpers in that project on the machine. A refusal
 lasts for the lead's conversation. The permission answer uses the same
-session-bound full remote tier as other permission cards.
+session-bound full remote tier as other permission cards. It stays open after
+the lead's turn ends, because the lead is told to end it. Stop closes it.
 
 `AgentHelpers` owns one registry per window and keeps the helper clients
 outside the live conversation pool. Each helper starts with an empty ACP MCP

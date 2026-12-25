@@ -105,6 +105,42 @@ describe("model picker for an agent that needs a sign-in", () => {
   });
 });
 
+describe("a new chat whose agent could not start", () => {
+  const grok = { provider: "grok", modelId: "grok-4.7", name: "Grok 4.7" };
+  const boot = () => {
+    const h = bootWebview({ remote: true });
+    dispatch(h.window, { type: "initialState", capabilities: {} });
+    dispatch(h.window, { type: "providerState", providers: [
+      { id: "codex", connected: true, needsLogin: true }, { id: "grok", connected: true }] });
+    dispatch(h.window, { type: "sessionTarget", provider: "codex" });
+    dispatch(h.window, { type: "onboarding", state: "codex-login", provider: "codex" });
+    dispatch(h.window, { type: "setBusy", value: false });
+    return h;
+  };
+
+  it("offers the other connected agents and switches to the one picked", () => {
+    const h = boot();
+    dispatch(h.window, { type: "otherAgentModels", models: [grok] });
+    expect($(h.doc, "gear-btn").textContent).toBe("Choose model");
+    click(h.window, $(h.doc, "gear-btn"));
+    pickerPage(h.window, h.doc, "more");
+    expect([...h.doc.querySelectorAll(".model-picker-name")].map(el => el.textContent)).toEqual(["Grok 4.7"]);
+    click(h.window, modelBtn(h.doc));
+    expect($(h.doc, "gear-btn").textContent).toContain("Grok 4.7");
+    click(h.window, $(h.doc, "gear-btn"));
+    expect(h.posted.filter(p => p.type === "setModel")).toMatchObject([{ modelId: "grok-4.7", provider: "grok" }]);
+  });
+
+  it("goes back to the chat's own list once an agent is running", () => {
+    const h = boot();
+    dispatch(h.window, { type: "otherAgentModels", models: [grok] });
+    dispatch(h.window, { type: "sessionTarget", provider: "grok" });
+    expect($(h.doc, "gear-btn").textContent).toBe("Loading…");
+    dispatch(h.window, { type: "session", sessionId: "s2", provider: "grok", currentModelId: "grok-4.7", models: [grok] });
+    expect($(h.doc, "gear-btn").textContent).toContain("Grok 4.7");
+  });
+});
+
 describe("the Accounts cluster for an agent that needs a sign-in", () => {
   // The verb is Connect, same as a provider that was never linked. "Sign in
   // again" described OUR bookkeeping — linked once, credentials lapsed — and to

@@ -48,7 +48,7 @@ import { setImmediate as yieldToHost } from "node:timers/promises";
 import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRequest, QuestionRequest } from "./acp";
 import { AgentBridge } from "./agent-bridge";
 import { AgentHelpers, helperError, type HelperProject, type HelperRequest } from "./agent-helpers";
-import { HELPER_CONSENT_PREFIX, isHelperMcpPermission } from "./agent-helper-policy";
+import { HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission } from "./agent-helper-policy";
 import { HELPER_TOOL_NAMES } from "./agent-tools";
 import { agentMcpEntry } from "./agent-mcp";
 import { agentMessageInboxFrame, agentMessagePrompt } from "./agent-message-inbox";
@@ -7195,12 +7195,13 @@ Only continue if you trust this code.`,
 
   private answerPermission(session: Session, requestId: number | string, optionId: string): boolean {
     const pending = session.pendingPermissions.get(requestId);
-    if (typeof requestId === "string" && requestId.startsWith(HELPER_CONSENT_PREFIX)) {
+    if (isHelperConsent(requestId)) {
       if (!pending || (optionId !== "yes" && optionId !== "no")) return false;
       session.pendingPermissions.delete(requestId);
       this.emit(session, { type: "permissionResolved", requestId, optionId });
       this.syncHumanWait(session);
-      const project = this.agentHelpers.consent(session, requestId.slice(HELPER_CONSENT_PREFIX.length), optionId === "yes");
+      this.pushDot(session);
+      const project = this.agentHelpers.consent(session, String(requestId).slice(HELPER_CONSENT_PREFIX.length), optionId === "yes");
       if (project && optionId === "yes") this.rememberHelperConsent(project.consentKey);
       if (project && optionId === "no" && session.activeSessionId) {
         try { this.storeHelperMarker("denied", session.activeSessionId); }
@@ -7448,7 +7449,7 @@ Only continue if you trust this code.`,
           || !session.activeSessionId || session.client?.sessionId !== session.activeSessionId
           || (session.status !== "idle" && session.status !== "done")
           || session.deleted || session.forkInFlight || session.replaying || session.suppressContent
-          || turnIsInFlight(session) || session.pendingPermissions.size || session.pendingQuestions.size
+          || turnIsInFlight(session) || this.agentAwaitsPermission(session) || session.pendingQuestions.size
           || session.pendingExitPlans.size || session.queueModeChanges || session.codexModeChange
           || this.pendingPromptHandoff(session) || this.continuationMeta(session.activeSessionId)?.continuedIn) return false;
       const cwd = this.sessionCwd(session);
@@ -7559,7 +7560,7 @@ Only continue if you trust this code.`,
   private async maybeRunAgentMessage(session: Session): Promise<void> {
     if (session.forkInFlight || session.suppressContent || session.replaying ||
       session.status === "working" || session.status === "needs-you" || turnIsInFlight(session) ||
-      session.pendingPermissions.size || session.pendingQuestions.size || session.pendingExitPlans.size) return;
+      this.agentAwaitsPermission(session) || session.pendingQuestions.size || session.pendingExitPlans.size) return;
     const client = session.client;
     if (!client || !sessionReadyForPrompt(session)) return;
     const picking = this.pickerFor(session);
@@ -7588,7 +7589,7 @@ Only continue if you trust this code.`,
 
   private queuedSteerWaitReason(session: Session): string | undefined {
     if (session.pendingQuestions.size) return this.l10n("Answer {0}'s question above. Your message stays queued until the turn ends.");
-    if (session.pendingPermissions.size) return this.l10n("Respond to {0}'s approval request above. Your message stays queued until the turn ends.");
+    if (this.agentAwaitsPermission(session)) return this.l10n("Respond to {0}'s approval request above. Your message stays queued until the turn ends.");
     if (session.pendingExitPlans.size) return this.l10n("Review {0}'s plan above. Your message stays queued until the turn ends.");
     if (session.queueModeChanges || session.codexModeChange) return this.l10n("Wait for {0}'s mode to change. Your message is still queued.");
     if (this.pickerFor(session)) return this.l10n("Wait for the {0} selection to finish. Your message is still queued.");
@@ -8132,8 +8133,9 @@ Only continue if you trust this code.`,
     // that agent blocked with no way back short of restarting the session.
     if (!turnIsInFlight(session)) {
       if (kind === "error") this.pauseQueuedSends(session);
-      this.clearPendingHumanRequests(session);
-      if (turn && kind) this.showDeskTurnAlert(session, turn, kind);
+      this.clearPendingHumanRequests(session, true);
+      if (this.asksAboutHelpers(session)) this.showDeskAlert(session, "permission");
+      else if (turn && kind) this.showDeskTurnAlert(session, turn, kind);
     }
     if (session.replaying || session.suppressContent) return;
     session.liveFeedbackEligible = true;
@@ -14771,8 +14773,24 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return this.withCloudHostWork(async () => {
       if (target.provider === "muse") await this.museCliChange;
       if (this.providerCliUpdate?.provider === target.provider) await this.providerCliUpdate.done;
-      return this.runExclusiveSessionStart(target, () => this.startSessionBody(resumeId, target, intent, clock, opts));
+      return this.runExclusiveSessionStart(target, async () => {
+        const client = await this.startSessionBody(resumeId, target, intent, clock, opts);
+        if (!client && !resumeId) this.postOtherAgentModels(target);
+        return client;
+      });
     });
+  }
+
+  /** An empty chat whose agent could not start (signed out, not installed, crashed)
+   *  never gets a `session` frame, so its picker had nothing in it: a lapsed
+   *  Mistral sign-in hid every other connected agent. */
+  private postOtherAgentModels(session: Session): void {
+    if (session.client || session.priming || this.sessionHasConversation(session)) return;
+    const others = this.usableProviders().filter(provider => provider !== session.provider);
+    if (!others.length) return;
+    this.emit(session, { type: "otherAgentModels", models: withRememberedWindows(
+      modelsForConnectedProviders(others, this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})),
+      this.state.get<ModelContextWindows>(MODEL_CONTEXT_WINDOWS_KEY, {}), session.provider) });
   }
 
   private async startSessionBody(
@@ -19538,6 +19556,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       id, sessionId: session.activeSessionId ?? "", options, _meta: { afkPilotHelperConsent: details },
       toolCall: { toolCallId: id, title, kind: "other" },
     } });
+    this.pushDot(session);
   }
 
   private async createHelperClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<AcpClient> {
@@ -27995,7 +28014,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    */
   private reapPool(): void {
     const candidates = buildReapCandidates(
-      [...this.pool].filter(session => !this.desktopWorktreeCreates?.has(session) && !session.sendsInFlight),
+      [...this.pool].filter(session => !this.desktopWorktreeCreates?.has(session) && !session.sendsInFlight && !this.asksAboutHelpers(session)),
       this.focused,
       (session) => this.remoteClients.isActiveValueVisible(session),
       (session) => !!this.editorChatFor(session),
@@ -28087,7 +28106,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private syncHumanWait(session: Session): void {
     const waiting = session.pendingQuestions.size > 0
-      || session.pendingPermissions.size > 0
+      || this.agentAwaitsPermission(session)
       || session.pendingExitPlans.size > 0;
     if (waiting) this.cancelPendingStarPrompt(session);
     setTurnWaiting(session, waiting);
@@ -28115,20 +28134,30 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (turnIsInFlight(session)) this.noteAnswered(session);
   }
 
-  private clearPendingHumanRequests(session: Session): void {
+  private asksAboutHelpers(session: Session): boolean {
+    return [...session.pendingPermissions.keys()].some(isHelperConsent);
+  }
+
+  /** The agent itself waits for an answer. Our helper question holds up nothing. */
+  private agentAwaitsPermission(session: Session): boolean {
+    return [...session.pendingPermissions.keys()].some(id => !isHelperConsent(id));
+  }
+
+  private clearPendingHumanRequests(session: Session, turnEnded = false): void {
     for (const requestId of session.pendingQuestions.keys()) {
       this.emit(session, { type: "questionResolved", requestId, outcome: "closed" });
     }
     session.pendingQuestions.clear();
     // Request ids belong to a connection and can be reused by its replacement.
     // Retire the visible and buffered cards before forgetting their requests.
-    for (const requestId of session.pendingPermissions.keys()) {
-      if (typeof requestId === "string" && requestId.startsWith(HELPER_CONSENT_PREFIX)) {
-        this.agentHelpers?.cancelConsent(session, requestId.slice(HELPER_CONSENT_PREFIX.length));
+    for (const requestId of [...session.pendingPermissions.keys()]) {
+      if (isHelperConsent(requestId)) {
+        if (turnEnded) continue;
+        this.agentHelpers?.cancelConsent(session, String(requestId).slice(HELPER_CONSENT_PREFIX.length));
       }
+      session.pendingPermissions.delete(requestId);
       this.emit(session, { type: "permissionResolved", requestId, outcome: "closed" });
     }
-    session.pendingPermissions.clear();
     session.pendingExitPlans.clear();
     this.syncHumanWait(session);
   }
@@ -28271,7 +28300,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private dotForId(id: string, overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})): Dot {
     const live = [...this.pool].find((s) => s.activeSessionId === id);
     const meta = overrides[id];
-    return computeDot({ liveStatus: live?.status, unread: meta?.unread, unreadError: meta?.unreadError });
+    // The status stays the turn's own: "needs-you" there would bring back a busy composer.
+    const liveStatus = live && this.asksAboutHelpers(live) ? "needs-you" : live?.status;
+    return computeDot({ liveStatus, unread: meta?.unread, unreadError: meta?.unreadError });
   }
 
   /** Persist (or clear) a session's unread badge in globalState session-meta. */
