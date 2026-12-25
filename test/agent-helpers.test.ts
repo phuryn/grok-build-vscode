@@ -20,7 +20,8 @@ const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 async function setup(git = true) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "afk-helper-test-"));
+  // macOS reaches its temporary folder through a link, and a worktree is matched by its real path.
+  const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "afk-helper-test-"));
   const cwd = path.join(dir, "project");
   await fs.mkdir(cwd);
   const sh = async (...args: string[]) => {
