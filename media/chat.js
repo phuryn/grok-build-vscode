@@ -1154,6 +1154,8 @@
     // provider has published its catalog (the `session` frame) -- from boot, and
     // again from every `initialized`. See modelChipLoading.
     modelCatalogPending: true,
+    // This empty chat's own agent could not start: the list holds the others.
+    onlyOtherAgents: false,
     planModeAvailable: true,
     planModeUnavailableReason: "",
     // Unverified version probe: Plan row stays clickable so a pick re-probes.
@@ -6286,7 +6288,7 @@
   function modelSelectionLocked() {
     if (newComposerHold || state.busyLocked || composerClosed()) return true;
     if (state.activeProvider === "grok" && (state.busy || state.contextWindowSelection?.changing)) return true;
-    return state.busy || !currentModel() || (state.providersKnown
+    return state.busy || (!currentModel() && !state.onlyOtherAgents) || (state.providersKnown
       && !state.providers.some((p) => p.connected && !p.needsLogin));
   }
 
@@ -6348,7 +6350,7 @@
     const current = currentModel();
     const name = unavailable ? "Models unavailable" : current
       ? modelDisplayName(state.currentModelId, state.availableModels.filter((m) => !m.provider || m.provider === state.activeProvider))
-      : "Loading…";
+      : state.onlyOtherAgents ? l10n("Choose model") : "Loading…";
     const level = current && !unavailable && modelOffersEffort(current) ? effectiveEffort() : "";
     const effort = effortLabel(level);
     // The picker and chip use the same visible effort word. The full label
@@ -28541,6 +28543,7 @@ ${fullText}`
         if (goalSessionId !== msg.sessionId) renderSessionGoal(null);
         goalSessionId = msg.sessionId;
 
+        state.onlyOtherAgents = false;
         state.currentModelId = msg.currentModelId;
         state.activeProvider = provider;
         state.vibeRewind = msg.vibeRewind === true;
@@ -28600,6 +28603,7 @@ ${fullText}`
         // Seed the incoming agent and model ahead of its catalog. During New
         // the composer paints them once startup settles.
         const provider = shownProvider(msg.provider);
+        state.onlyOtherAgents = false;
         if (typeof msg.modelId === "string" && msg.modelId) {
           state.currentModelId = msg.modelId;
           state.effort = typeof msg.effort === "string" ? msg.effort : "";
@@ -28627,6 +28631,15 @@ ${fullText}`
         renderProviderSignInCard();
         break;
       }
+      case "otherAgentModels":
+        // Never over a chat that has its own list, such as a later start's.
+        if (visibleUserBubbleCount() > 0) break;
+        state.availableModels = (msg.models || []).filter(m => m.provider && m.provider !== state.activeProvider
+          && shownProvider(m.provider) === m.provider);
+        state.onlyOtherAgents = state.availableModels.length > 0;
+        setModelCatalogPending(false);
+        refreshModelControls();
+        break;
       case "sessionGoal":
         if (goalSessionId && msg.sessionId === goalSessionId) renderSessionGoal(msg.goal);
         break;

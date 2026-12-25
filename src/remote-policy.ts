@@ -1129,6 +1129,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   startupStatus: "mirror",
   session: "mirror",
   sessionTarget: "mirror",
+  otherAgentModels: "mirror",
   // Conversation names are already exposed in the remote history list, so
   // the focused-name update has the same display-only sensitivity.
   sessionName: "mirror",
@@ -1386,6 +1387,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   // Session-scoped live + restore payload — requires authorized session/repo cwd.
   session: "scope",
   sessionTarget: "scope",
+  otherAgentModels: "scope",
   sessionDot: "scope",
   chips: "scope",
   pasteTextSettled: "none",

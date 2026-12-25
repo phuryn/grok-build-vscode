@@ -6,9 +6,15 @@ export const HELPER_DECLINE = "This helper runs without a person. Include the qu
 export const HELPER_REPORT_INTRO = "AFK Pilot helper results. The following reports came from your helpers. Check their work yourself before you answer the person.";
 export const { afkPilotTool } = require("../media/webview-helpers.js") as { afkPilotTool(call: unknown): string };
 
+/** Our question about helpers outlives the turn that raised it: the agent has
+ *  already been told to end its turn, and nothing of its own waits for the answer. */
+export function isHelperConsent(requestId: unknown): boolean {
+  return typeof requestId === "string" && requestId.startsWith(HELPER_CONSENT_PREFIX);
+}
+
 /** Match connector identities, never a command or a substring of its arguments. */
 export function isHelperMcpPermission(call: { title?: string; kind?: string; rawInput?: unknown }): boolean {
-  const tool = afkPilotTool(call.kind === "other" || call.kind === "mcp"
-    ? call : { ...call, title: undefined });
+  const tool = afkPilotTool(call.kind === "execute"
+    ? { ...call, title: undefined } : call);
   return HELPER_TOOL_NAMES.some(name => name === tool);
 }

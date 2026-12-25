@@ -1926,4 +1926,21 @@ describe("startSession bounded spawn retry", () => {
     expect(onboardings(sidebar)).toHaveLength(1);
     expect(onboardings(sidebar)[0]).toMatchObject({ type: "onboarding" });
   });
+
+  it.each([true, false])("tells an empty chat what the other agents offer when its own cannot start (other agent connected: %s)", async other => {
+    startControl.failWith = "401 Unauthorized";
+    startControl.failuresRemaining = 1;
+    const sidebar = makeSidebar("/repo");
+    sidebar.usableProviders = () => other ? ["claude", "grok"] : ["grok"];
+    await sidebar.state.update("grok.providerModelCache", { claude: { models: [{ modelId: "opus", name: "Opus" }] } });
+    expect(await sidebar.startSession(undefined, sidebar.focused)).toBeUndefined();
+    const sent = sidebar.posted.filter((message: HostMsg) => message.type === "otherAgentModels");
+    expect(sent.map((message: any) => message.models.map((m: any) => [m.provider, m.modelId]))).toEqual(other ? [[["claude", "opus"]]] : []);
+    // A chat that starts names its own list; a reopened one belongs to its agent.
+    sidebar.posted.length = 0;
+    await sidebar.startSession(undefined, sidebar.focused);
+    startControl.failuresRemaining = 1;
+    await sidebar.startSession("old-chat", sidebar.focused);
+    expect(sidebar.posted.some((message: HostMsg) => message.type === "otherAgentModels")).toBe(false);
+  });
 });

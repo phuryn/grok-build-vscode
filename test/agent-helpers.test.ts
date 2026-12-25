@@ -196,6 +196,9 @@ it.each([false, true])("uses the same consent card and Stop action on desk and p
 it("recognizes the platform tool's permission without matching command text", () => {
   expect(isHelperMcpPermission({ title: "mcp__afkpilot__start_helper", kind: "other" })).toBe(true);
   expect(isHelperMcpPermission({ title: "Shell mcp__afkpilot__start_helper", kind: "execute" })).toBe(false);
+  // Mistral Vibe's name for it, as its own permission card showed it.
+  expect(isHelperMcpPermission({ title: "mcp_afkpilot.start_helper", kind: "other" })).toBe(true);
+  expect(isHelperMcpPermission({ title: "mcp_afkpilot.start_helper", kind: "execute" })).toBe(false);
 });
 
 it("remembers a refusal for the lead and presents a project approval only once while it waits", async () => {
@@ -378,7 +381,8 @@ it("releases a fake lead's tool call while consent waits and runs the fake helpe
     appPurpose: () => "coding", usableProviders: () => ["claude", "grok"],
     host: { canSwitchWorkspaceFolder: true, appendLine: vi.fn() }, projectCwdForDisplay: () => cwd,
     sessionCwd: () => cwd, authorizedSessionCwds: () => [cwd], openWorkspaceFolders: () => [cwd],
-    agentHelpers: registry, syncHumanWait: () => {}, emit: (_lead: Session, frame: HostMsg) => frames.push(frame),
+    agentHelpers: registry, emit: (_lead: Session, frame: HostMsg) => frames.push(frame),
+    pool: new Set([lead]), state: { get: (_key: string, fallback: unknown) => fallback }, pushDot: vi.fn(),
   });
   const client: AcpClient = new AcpClient({
     cliPath: fake, cwd,
@@ -401,7 +405,16 @@ it("releases a fake lead's tool call while consent waits and runs the fake helpe
   expect(asked.status).toBe("asked the person");
   expect(frames.filter(frame => frame.type === "permissionRequest")).toHaveLength(1);
   expect(registry.working).toBe(false);
+  // The lead was told to end its turn, so the question has to outlive it.
+  lead.pendingPermissions.set(7, { title: "Run a command", options: [] } as any);
+  sidebar.noteLiveTurnEnded(lead, undefined, "done");
+  expect(frames.filter(frame => frame.type === "permissionResolved").map(frame => (frame as any).requestId)).toEqual([7]);
+  expect([...lead.pendingPermissions.keys()]).toEqual([HELPER_CONSENT_PREFIX + asked.handle]);
+  lead.status = "done";
+  expect(sidebar.dotForId(lead.activeSessionId)).toBe("needs-you");
   expect(sidebar.answerPermission(lead, HELPER_CONSENT_PREFIX + asked.handle, "yes")).toBe(true);
+  expect(sidebar.dotForId(lead.activeSessionId)).not.toBe("needs-you");
+  expect(lead.status).toBe("done");
   expect(await check(asked.handle)).toMatchObject({ status: "reported", answer: '["write refused"]' });
   const project = sidebar.helperProject(lead);
   expect(project).toBeDefined();
