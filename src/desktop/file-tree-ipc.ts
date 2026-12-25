@@ -17,7 +17,8 @@ import {
 } from "./file-tree";
 import { fileTreePanelBootSource } from "./file-tree-panel";
 import { GitRunGate, readGitFileDiff, readGitStatus, runGitPlan } from "../git-run";
-import { describeGitFailure, isKnownChangedPath, planGitOp } from "../git-status";
+import { describeGitFailure, isKnownChangedPath, isPullRequestTarget, planGitOp } from "../git-status";
+import { changesPullRequests } from "../git-pull-request";
 import { isTrustedMainFrameIpc } from "./window-security";
 
 const CH_LIST = "desk-ft:list";
@@ -29,6 +30,7 @@ const CH_ROOT = "desk-ft:root";
 const CH_GIT_STATUS = "desk-ft:git-status";
 const CH_GIT_DIFF = "desk-ft:git-diff";
 const CH_GIT_RUN = "desk-ft:git-run";
+const CH_GIT_PULL_REQUEST = "desk-ft:git-pull-request";
 
 export interface FileTreeIpcOptions {
   gitRunGate?: GitRunGate;
@@ -316,6 +318,19 @@ export function registerFileTreeIpc(opts: FileTreeIpcOptions): void {
     if (!current.ok) return { ...current, kind: "failed" as const };
     if (!read.ok) return { ok: false as const, kind: read.kind, reason: read.reason };
     return { ok: true as const, snapshot: read.snapshot, busy: gitRunGate.isBusy(root) };
+  });
+
+  ipcMain.handle(CH_GIT_PULL_REQUEST, async (e, action: unknown, target: unknown, expectedRoot?: unknown) => {
+    const scope = rootFor(e, expectedRoot);
+    if (!scope.ok) return scope;
+    if (!isPullRequestTarget(target) || (action !== "read" && action !== "create")) {
+      return { ok: false as const, reason: "Refresh Changes and try again." };
+    }
+    const stillCurrent = () => rootFor(e, scope.root).ok;
+    const result = action === "create"
+      ? await changesPullRequests.create(scope.root, target, gitRunGate, stillCurrent)
+      : await changesPullRequests.read(scope.root, target);
+    return stillCurrent() ? result : { ok: false as const, reason: "Your project changed. Open Changes again to check the branch." };
   });
 
   /**

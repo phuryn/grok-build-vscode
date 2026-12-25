@@ -29,6 +29,23 @@
 /** How a changed file differs from the last commit. `?` is untracked. */
 export type GitFileStatus = "M" | "A" | "D" | "R" | "U" | "?";
 
+export interface PullRequestTarget {
+  expectedBranch: string;
+  expectedHead: string;
+}
+
+export function isGitObjectId(value: unknown): value is string {
+  return typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+}
+
+export function isPullRequestTarget(value: unknown): value is PullRequestTarget {
+  if (!value || typeof value !== "object") return false;
+  const { expectedBranch, expectedHead } = value as Partial<PullRequestTarget>;
+  return typeof expectedBranch === "string" && expectedBranch.length > 0 && expectedBranch.length <= 1024
+    && !/[\x00-\x20\x7f]/.test(expectedBranch)
+    && isGitObjectId(expectedHead);
+}
+
 /** One row of the "not committed" list. */
 export interface GitFileChange {
   /** Repository-relative, forward slashes. */
@@ -58,6 +75,7 @@ export interface GitStatusSnapshot {
   /** Repository-relative project folder; empty at the checkout root, absent on older hosts. */
   projectPrefix?: string;
   branch: string | null;
+  head?: string;
   /** HEAD is not on a branch. `branch` is null and pushing is not offered. */
   detached: boolean;
   /** A repository with no commits yet. `git diff HEAD` cannot run. */
@@ -191,6 +209,7 @@ export function nullDevicePath(platform: NodeJS.Platform = process.platform): st
 
 interface StatusHeaders {
   branch: string | null;
+  head?: string;
   upstream: string | null;
   ahead: number;
   behind: number | null;
@@ -279,6 +298,7 @@ function applyStatusHeader(headers: StatusHeaders, chunk: string): void {
   const value = rest.slice(space + 1);
   if (key === "branch.oid") {
     if (value === "(initial)") headers.unborn = true;
+    else if (isGitObjectId(value)) headers.head = value;
     return;
   }
   if (key === "branch.head") {
@@ -393,6 +413,7 @@ export function buildGitStatusSnapshot(input: {
   withCounts.sort(compareChanges);
   return {
     branch: headers.branch,
+    ...(headers.head ? { head: headers.head } : {}),
     detached: headers.detached,
     unborn: headers.unborn,
     isDefaultBranch: !!headers.branch && defaults.indexOf(headers.branch) !== -1,

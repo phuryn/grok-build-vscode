@@ -17,6 +17,7 @@
 // the part that fails the build: touch targets, no horizontal overflow, and the
 // diff using the product's own --tdiff-* palette rather than a second one.
 import { chromium } from "playwright";
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { DARK, LIGHT, VIEWPORTS, outDir, pageHtml, readMedia, root } from "./lib/panel-harness.mjs";
@@ -32,6 +33,7 @@ const CHANGES_VIEWPORTS = {
   ...VIEWPORTS,
   narrowPhone: { viewport: { width: 320, height: 740 }, isMobile: true, hasTouch: true },
 };
+const PR_URL = "https://github.com/example/project/pull/42";
 
 // Mirrors GitStatusSnapshot in src/git-status.ts. Every field, spelled the way
 // the type spells it — see the note above about what drift costs.
@@ -243,6 +245,19 @@ const CASES = {
   },
 };
 
+const prSnapshot = snap({ branch: "feature/retries", upstream: "origin/feature/retries",
+  isDefaultBranch: false, head: "a".repeat(40) });
+const PULL_REQUEST_CASES = {
+  prCreate: { kind: "create" },
+  prDraft: { kind: "view", state: "Draft", url: PR_URL },
+  prOpen: { kind: "view", state: "Open", url: PR_URL },
+  prMerged: { kind: "view", state: "Merged", url: PR_URL },
+  prClosed: { kind: "view", state: "Closed", url: PR_URL },
+  prAsk: { kind: "ask" },
+  prOffline: { kind: "ask", notice: "Try again when GitHub is reachable." },
+  prDefault: { kind: "none" },
+};
+
 // The cases where layout can genuinely break get the whole matrix; the rest are
 // one frame each. Photographing thirteen states at three widths twice over is
 // forty minutes of nobody looking at any of them.
@@ -274,6 +289,16 @@ async function mountCase(page, testCase, diffText) {
         return { ok: true, snapshot: c.snapshot };
       },
     };
+    if (c.pullRequest) {
+      access.gitPullRequest = () => new Promise(resolve => {
+        window.__finishPrRead = () => resolve({ ok: true, pullRequest: c.pullRequest });
+      });
+      access.gitCreatePullRequest = (_scope, target) => new Promise(resolve => {
+        window.__prWrites = (window.__prWrites || []).concat(target);
+        window.__finishPrCreate = () => resolve(c.createResult);
+      });
+      window.open = (url, target, features) => { window.__viewPr = { url, target, features }; };
+    }
     window.__panel = shared.createFilePanel({
       access,
       mount: {
@@ -294,7 +319,8 @@ async function mountCase(page, testCase, diffText) {
       gitEnabled: () => true,
       initialOpen: true,
     });
-  }, { snapshot: testCase.snapshot, patch: diffText, failPush: testCase.failPush || null });
+  }, { snapshot: testCase.snapshot, patch: diffText, failPush: testCase.failPush || null,
+    pullRequest: testCase.pullRequest, createResult: testCase.createResult });
 
   await page.waitForTimeout(150);
   // Files open BEFORE entering Changes, because that is the order that used to
@@ -334,6 +360,61 @@ async function mountCase(page, testCase, diffText) {
   if (testCase.failPush) {
     await page.click(".gfp-changes-primary");
     await page.waitForTimeout(280);
+  }
+}
+
+async function pullRequestScreens(browser) {
+  for (const [theme, view] of ["dark", "light"].flatMap(theme => ["desk", "narrowPhone"].map(view => [theme, view]))) {
+    for (const [name, pullRequest] of Object.entries(PULL_REQUEST_CASES)) {
+      const page = await browser.newPage(CHANGES_VIEWPORTS[view]);
+      try {
+        await page.setContent(pageHtml(theme));
+        await page.addScriptTag({ content: panelJs });
+        const snapshot = name === "prDefault"
+          ? { ...prSnapshot, branch: "trunk", upstream: "origin/trunk", isDefaultBranch: true }
+          : prSnapshot;
+        const createResult = { ok: true, pullRequest: PULL_REQUEST_CASES.prDraft };
+        await mountCase(page, { snapshot, pullRequest, createResult }, DIFF);
+        const primary = page.locator(".gfp-changes-primary");
+        const geometry = () => primary.evaluate(button => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          const { backgroundColor, borderRadius, fontSize } = getComputedStyle(button);
+          return { x, y, width, height, backgroundColor, borderRadius, fontSize };
+        });
+        assert.equal(await primary.textContent(), "Commit");
+        assert.equal(await primary.isDisabled(), true);
+        const original = await geometry();
+        if (name === "prCreate") await page.screenshot({ path: path.join(OUT, `prLoading.${theme}.${view}.png`) });
+        await page.evaluate(() => window.__finishPrRead());
+        const expected = { none: /^Commit$/, create: /^Create pull request$/,
+          view: /^View pull request/, ask: /^Ask the agent to open a pull request$/ }[pullRequest.kind];
+        await page.waitForFunction(pattern =>
+          new RegExp(pattern).test(document.querySelector(".gfp-changes-primary")?.textContent), expected.source);
+        assert.deepEqual(await geometry(), original, `${name}/${theme}/${view} must keep the original primary geometry and style`);
+        assert.equal(await primary.isDisabled(), pullRequest.kind === "none");
+        await page.mouse.move(0, CHANGES_VIEWPORTS[view].viewport.height - 1);
+        await page.screenshot({ path: path.join(OUT, `${name}.${theme}.${view}.png`) });
+        if (pullRequest.kind === "view") {
+          assert.equal(await primary.locator(".gfp-changes-pr-state").textContent(), pullRequest.state);
+          await primary.click();
+          assert.deepEqual(await page.evaluate(() => window.__viewPr), { url: PR_URL, target: "_blank", features: "noopener,noreferrer" });
+        } else if (pullRequest.kind === "create") {
+          await primary.evaluate(button => { button.click(); button.click(); });
+          assert.equal(await primary.isDisabled(), true);
+          assert.deepEqual(await page.evaluate(() => window.__prWrites), [
+            { expectedBranch: snapshot.branch, expectedHead: snapshot.head },
+          ]);
+          await page.evaluate(() => window.__finishPrCreate());
+          await primary.locator(".gfp-changes-pr-state").waitFor();
+          assert.deepEqual(await geometry(), original);
+        } else if (pullRequest.kind === "ask") {
+          await primary.click();
+          assert.match(await page.evaluate(() => window.__askedAgent), /Open a draft pull request for this branch/);
+        }
+      } finally {
+        await page.close();
+      }
+    }
   }
 }
 
@@ -548,6 +629,12 @@ async function audit(page, label, touch, viewer) {
 
 async function main() {
   const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined });
+  await pullRequestScreens(browser);
+  if (process.argv.includes("--pull-requests-only")) {
+    await browser.close();
+    log(`Pull request layout and actions passed in ${OUT}`);
+    return;
+  }
   const failures = [];
   let frames = 0;
 

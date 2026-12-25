@@ -7,6 +7,7 @@
   const MOBILE_BREAKPOINT = 640;
   const EDITABLE_KINDS = new Set(["markdown", "json", "text"]);
   const PULL_AGENT_MESSAGE = "Pull the latest changes for this branch from the remote, resolve any conflicts, and tell me what changed.";
+  const PULL_REQUEST_AGENT_MESSAGE = "Open a draft pull request for this branch using its commits for the title and description.";
   const PUSH_BRANCH_AGENT_MESSAGE = "Push this branch to the remote and set its upstream.";
   function l10n(key, ...args) {
     const fn = root.GrokWebviewHelpers && root.GrokWebviewHelpers.l10n;
@@ -158,6 +159,8 @@
       // not appear over another.
       changes: {
         snapshot: null,
+        pullRequests: new Map(),
+        creatingPullRequest: null,
         loading: false,
         loadSeq: 0,
         error: "",
@@ -562,7 +565,37 @@
         : "You are not on a branch, so there is nothing to push to.";
       return { op: null, label: "Push", disabled: true, hint: hint };
     }
-    return { op: null, label: "Commit", disabled: true, hint: "" };
+    const pr = opts && opts.pullRequest;
+    const hint = pullRequestHint(pr?.notice);
+    if (pr?.kind === "create") return { op: "createPr", label: l10n("Create pull request"), disabled: false, hint: "" };
+    if (pr?.kind === "view") return { op: "viewPr", label: l10n("View pull request"), disabled: false, hint: "" };
+    if (pr?.kind === "ask") return { op: "askPr", label: l10n("Ask the agent to open a pull request"), disabled: false, hint };
+    return { op: null, label: "Commit", disabled: true, hint };
+  }
+
+  function pullRequestHint(notice) {
+    if (notice === "Try again when GitHub is reachable.") return l10n("Try again when GitHub is reachable.");
+    if (notice === "Connect GitHub in Settings to create pull requests here.") return l10n("Connect GitHub in Settings to create pull requests here.");
+    if (notice === "Ask the agent to check which upstream repository should receive the pull request.") {
+      return l10n("Ask the agent to check which upstream repository should receive the pull request.");
+    }
+    if (notice === "Update your branch and push it before opening a pull request.") {
+      return l10n("Update your branch and push it before opening a pull request.");
+    }
+    return notice || "";
+  }
+
+  function pullRequestKey(snapshot) {
+    if (!snapshot?.branch || !snapshot.head || !snapshot.hasRemote
+      || snapshot.detached || snapshot.ahead !== 0 || snapshot.files?.length) return null;
+    return JSON.stringify([snapshot.branch, snapshot.head, snapshot.upstream]);
+  }
+
+  function pullRequestStateLabel(state) {
+    if (state === "Draft") return l10n("Draft");
+    if (state === "Open") return l10n("Open");
+    if (state === "Merged") return l10n("Merged");
+    return l10n("Closed");
   }
 
   /**
@@ -2668,7 +2701,72 @@
       if (changesMode) {
         paintRefresh();
         renderChanges();
+        void loadPullRequest();
       }
+    }
+
+    function pullRequestsAvailable() {
+      return typeof access.gitPullRequest === "function" && access.gitPullRequestsAvailable?.() !== false;
+    }
+
+    async function loadPullRequest() {
+      if (!open || destroyed || !currentScope || !currentState || !pullRequestsAvailable()) return;
+      const state = currentState.changes;
+      const snapshot = state.snapshot;
+      const key = pullRequestKey(snapshot);
+      if (!key || state.creatingPullRequest === key) return;
+      const old = state.pullRequests.get(key);
+      if (old?.pending || (old && old.expires > Date.now())) return;
+      const entry = { pending: true, result: old?.result, expires: 0 };
+      state.pullRequests.delete(key);
+      state.pullRequests.set(key, entry);
+      if (state.pullRequests.size > 32) state.pullRequests.delete(state.pullRequests.keys().next().value);
+      try {
+        const answer = await access.gitPullRequest(currentScope.id, {
+          expectedBranch: snapshot.branch, expectedHead: snapshot.head,
+        });
+        if (answer?.ok) entry.result = answer.pullRequest;
+      } catch (_) {
+        // A dropped read keeps the last answer until a later refresh succeeds.
+      } finally {
+        entry.pending = false;
+        entry.expires = Date.now() + (entry.result ? 60_000 : 5_000);
+      }
+      if (!destroyed && currentState?.changes === state && pullRequestKey(state.snapshot) === key
+        && state.pullRequests.get(key) === entry && entry.result !== old?.result) renderChanges();
+    }
+
+    async function createPullRequest(state, key, snapshot) {
+      if (!currentScope || currentState?.changes !== state || state.running || state.creatingPullRequest
+        || pullRequestKey(state.snapshot) !== key || !pullRequestsAvailable()) return;
+      state.creatingPullRequest = key;
+      state.notice = null;
+      renderChanges();
+      let result;
+      try {
+        result = await access.gitCreatePullRequest(currentScope.id, {
+          expectedBranch: snapshot.branch, expectedHead: snapshot.head,
+        });
+      } catch (_) {
+        result = { ok: false };
+      } finally {
+        state.creatingPullRequest = null;
+      }
+      if (result?.ok) {
+        state.pullRequests.set(key, { result: result.pullRequest, expires: Date.now() + 60_000 });
+      }
+      if (destroyed || currentState?.changes !== state || pullRequestKey(state.snapshot) !== key) return;
+      if (!result?.ok) {
+        const cached = state.pullRequests.get(key);
+        if (cached) cached.expires = 0;
+        const branchChanged = /^The checked-out branch is now (.+), so review Changes and try again\.$/.exec(result?.reason || "");
+        const reason = branchChanged
+          ? l10n("The checked-out branch is now {0}, so review Changes and try again.", branchChanged[1])
+          : result?.reason || l10n("Try again to check whether GitHub opened the pull request.");
+        state.notice = { tone: "warn", text: reason };
+        void loadChanges({ quiet: true, force: true });
+      }
+      renderChanges();
     }
 
     async function openChangeDiff(path, intent = true) {
@@ -2789,6 +2887,7 @@
       const moved = result && !result.ok && result.snapshot && request.expectedBranch !== undefined
         && result.snapshot.branch !== request.expectedBranch;
       if (moved) showBranchNotice(); else renderChanges();
+      if (changesMode) void loadPullRequest();
     }
 
     function leavePanelFor(run) {
@@ -3132,7 +3231,11 @@
     function changesActions(state, snapshot, files) {
       const wrap = doc.createElement("div");
       wrap.className = "gfp-changes-actions";
-      const primary = changesPrimaryAction(snapshot, { message: state.message });
+      const key = pullRequestKey(snapshot);
+      let pullRequest = key && pullRequestsAvailable() ? state.pullRequests.get(key)?.result : null;
+      if (pullRequest?.kind === "ask" && typeof ui.askAgent !== "function") pullRequest = null;
+      if (pullRequest?.kind === "create" && typeof access.gitCreatePullRequest !== "function") pullRequest = null;
+      const primary = changesPrimaryAction(snapshot, { message: state.message, pullRequest });
       // Declared up here because the message box's listener, built below,
       // has to keep it in step and closes over the binding.
       let onlyBtn = null;
@@ -3166,16 +3269,27 @@
       runBtn.type = "button";
       runBtn.className = "gfp-changes-primary";
       runBtn.textContent = state.running ? "Working\u2026" : primary.label;
+      if (primary.op === "viewPr") {
+        const badge = doc.createElement("span");
+        badge.className = "gfp-changes-pr-state";
+        badge.textContent = pullRequestStateLabel(pullRequest.state);
+        runBtn.append(" ", badge);
+      }
       // Naming a branch takes over: one enabled primary at a time is the whole
       // design of this block.
-      runBtn.disabled = primary.disabled || state.running || typeof state.branchDraft === "string";
+      runBtn.disabled = primary.disabled || state.running || !!state.creatingPullRequest || typeof state.branchDraft === "string";
       runBtn.addEventListener("click", () => {
         if (!primary.op) return;
         if (primary.op === "commit") {
           void runChangesOp({ op: "commit", message: state.message, push: !!primary.push, expectedBranch: snapshot.branch });
           return;
         }
-        void confirmedPush(snapshot);
+        if (primary.op === "push") void confirmedPush(snapshot);
+        if (primary.op === "createPr") void createPullRequest(state, key, snapshot);
+        if (primary.op === "askPr") askAgentWith(PULL_REQUEST_AGENT_MESSAGE);
+        if (primary.op === "viewPr" && /^https:\/\/github\.com\/[a-z\d-]+\/[a-z\d_.-]+\/pull\/[1-9]\d*$/i.test(pullRequest.url)) {
+          root.open(pullRequest.url, "_blank", "noopener,noreferrer");
+        }
       });
       const actionRow = doc.createElement("div");
       actionRow.className = "gfp-changes-action-row";

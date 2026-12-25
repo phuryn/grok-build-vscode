@@ -410,7 +410,8 @@ import {
   writeRemoteProjectFile,
 } from "./remote-files";
 import { GitRunGate, captureGitTurnBaseline, gitChangesRoot, readGitFileDiff, readGitTurnFileBefore, readGitStatus, runGitPlan, type GitTurnBaseline } from "./git-run";
-import { describeGitFailure, isKnownChangedPath, planGitOp } from "./git-status";
+import { describeGitFailure, isKnownChangedPath, isPullRequestTarget, planGitOp } from "./git-status";
+import { changesPullRequests } from "./git-pull-request";
 import {
   isCloudEnvironment,
   type LinkPollBody, type LinkPollResponse, type LinkStartResponse,
@@ -18871,6 +18872,27 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           snapshot: read.snapshot,
           busy: this.gitRunGate.isBusy(rootResult.root),
         });
+        break;
+      }
+      case "gitPullRequestStatus":
+      case "gitCreatePullRequest": {
+        const action = msg.type === "gitCreatePullRequest" ? "create" : "read";
+        const resolveRoot = () => this.resolveFileRoot(msg.cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
+        const scope = resolveRoot();
+        const stillCurrent = () => {
+          const current = resolveRoot();
+          return scope.ok && current.ok && pathsEqual(current.root, scope.root);
+        };
+        const result = !scope.ok ? { ok: false as const, reason: scope.reason }
+          : !isPullRequestTarget(msg) ? { ok: false as const, reason: "Refresh Changes and try again." }
+          : action === "create" ? await changesPullRequests.create(scope.root, msg, this.gitRunGate, stillCurrent)
+          : await changesPullRequests.read(scope.root, msg);
+        const body: Extract<HostMsg, { type: "gitPullRequestResult" }> = {
+          type: "gitPullRequestResult", action, requestId: msg.requestId, cwd: msg.cwd, ...result,
+        };
+        if (requester) this.sendRemoteRequester(requester, body);
+        else if (tab) replyLocal(body);
+        else this.post(body);
         break;
       }
       case "gitFileDiff": {

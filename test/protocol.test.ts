@@ -103,7 +103,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
     expect(chatSrc).toContain("Continue here");
   });
 
-  it("advertises remote voice as a host protocol capability", () => {
+  it("advertises the host protocol capabilities", () => {
     expect(HOST_CAPABILITIES).toEqual({
       museNativeModes: true,
       installMuse: true,
@@ -127,6 +127,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
       // four write operations. Separate from browse because every host released
       // before it DROPS those three messages in silence.
       gitChanges: true,
+      gitPullRequests: true,
       // Running an agent's headless sign-in for a remote. Absent on every host
       // built before it shipped, and those hosts DROP `runGrokLogin` silently —
       // so the client must gate the Connect control on this rather than offer a

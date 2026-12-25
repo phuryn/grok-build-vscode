@@ -17,6 +17,7 @@ import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
 // leg wraps them in frames so the relay can route per client.
 
 import { WEBVIEW_MESSAGE_TYPES, isWorktreeWhere, parseChatSetupActivity, parseProjectImportAction, parseRailInteraction, parseRecentSessionSearch, type HostMsg, type WebviewMsg } from "./protocol";
+import { isPullRequestTarget } from "./git-status";
 
 /** Bump when a frame shape changes incompatibly. The relay refuses a mismatched
  *  hello rather than mis-parsing — clients and extensions update independently. */
@@ -286,6 +287,13 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
   const value = msg as Record<string, unknown>;
   if (typeof value.type !== "string" || !WEBVIEW_TYPE_SET.has(value.type)) return null;
   switch (value.type) {
+    case "gitPullRequestStatus":
+    case "gitCreatePullRequest":
+      return isPullRequestTarget(value) && isRemoteCwd(value.cwd) && typeof value.requestId === "string"
+        && /^[\w-]{1,128}$/.test(value.requestId)
+        ? { type: value.type, cwd: value.cwd, requestId: value.requestId,
+            expectedBranch: value.expectedBranch, expectedHead: value.expectedHead }
+        : null;
     case "setSteerByDefault":
       return typeof value.value === "boolean" ? { type: "setSteerByDefault", value: value.value } : null;
     case "openProjectImport":

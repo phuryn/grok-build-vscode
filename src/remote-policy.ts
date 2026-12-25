@@ -270,6 +270,7 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // Neither can mutate anything: gitStatus and gitFileDiff run git with
   // GIT_OPTIONAL_LOCKS=0 and no write path at all.
   gitStatus: "view",
+  gitPullRequestStatus: "view",
   gitFileDiff: "view",
   turnFileDiff: "view",
   // input/turn control (propose+)
@@ -377,6 +378,7 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // names through a validator, and no `git clean` / `reset --hard` / `push
   // --force` in the set at all.
   gitRun: "full",
+  gitCreatePullRequest: "full",
   removeChip: "propose",
   toggleChip: "propose",
   // attaches a chip only after an exact host mention-catalog lookup plus
@@ -621,6 +623,8 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   // on disk, and refusing here would blank the view for the exact person who
   // came back to check on it.
   gitStatus: false,
+  gitPullRequestStatus: false,
+  gitCreatePullRequest: false,
   gitFileDiff: false,
   turnFileDiff: false,
   gitRun: false,
@@ -896,6 +900,8 @@ export function allowRemoteRepoTarget(msg: WebviewMsg, isKnownCwd: (cwd: string)
     // the same trap the browse rows above exist for, and the one that matters
     // most here because gitRun writes.
     case "gitStatus":
+    case "gitPullRequestStatus":
+    case "gitCreatePullRequest":
     case "gitFileDiff":
     case "turnFileDiff":
     case "gitRun":
@@ -1137,6 +1143,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   providerConfigContent: "mirror",
   providerConfigWriteResult: "mirror",
   gitStatusResult: "mirror",
+  gitPullRequestResult: "mirror",
   gitFileDiffResult: "mirror",
   turnFileDiffResult: "mirror",
   turnDiffBaseline: "mirror",
@@ -1388,6 +1395,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   providerConfigContent: "none",
   providerConfigWriteResult: "none",
   gitStatusResult: "message-cwd",
+  gitPullRequestResult: "message-cwd",
   gitFileDiffResult: "message-cwd",
   turnFileDiffResult: "message-cwd",
   turnDiffBaseline: "scope",
@@ -1576,6 +1584,7 @@ export function mayDeliverRemoteHostMsg(
         msg.type === "projectFileContent" ||
         msg.type === "projectFileWriteResult" ||
         msg.type === "gitStatusResult" ||
+        msg.type === "gitPullRequestResult" ||
         msg.type === "gitFileDiffResult" ||
         msg.type === "turnFileDiffResult" ||
         msg.type === "gitRunResult"

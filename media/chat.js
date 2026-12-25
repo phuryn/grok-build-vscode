@@ -30347,6 +30347,9 @@ ${fullText}`
       case "gitStatusResult":
         handleGitStatusResult(msg);
         break;
+      case "gitPullRequestResult":
+        settleRemoteFileRequest(msg.action === "create" ? "gitPrCreate" : "gitPrStatus", msg);
+        break;
       case "gitFileDiffResult":
         handleGitFileDiffResult(msg);
         break;
@@ -30680,10 +30683,11 @@ ${fullText}`
   const REMOTE_GIT_WRITE_TIMEOUT_MS = 195000; // the host's 180s, plus the relay round trip
 
   function remoteFileTimeoutMs(kind) {
+    if (kind === "gitPrStatus" || kind === "gitPrCreate") return 65_000;
     return kind === "gitRun" ? REMOTE_GIT_WRITE_TIMEOUT_MS : REMOTE_FILE_TIMEOUT_MS;
   }
 
-  const SHELL_HELD_READS = new Set(["list", "read", "configRead", "gitStatus", "gitDiff"]);
+  const SHELL_HELD_READS = new Set(["list", "read", "configRead", "gitStatus", "gitDiff", "gitPrStatus"]);
 
   function postLinkedFileRequest(kind, payload, pathKey, options) {
     const read = SHELL_HELD_READS.has(kind);
@@ -30954,6 +30958,13 @@ ${fullText}`
         access.gitStatus = (cwd, _value, options) => postRemoteFileRequest("gitStatus", {
           type: "gitStatus", cwd,
         }, "", options);
+        access.gitPullRequestsAvailable = () => state.hostCaps?.gitPullRequests === true;
+        access.gitPullRequest = (cwd, target) => postRemoteFileRequest("gitPrStatus", {
+          type: "gitPullRequestStatus", cwd, ...target,
+        });
+        access.gitCreatePullRequest = (cwd, target) => postRemoteFileRequest("gitPrCreate", {
+          type: "gitCreatePullRequest", cwd, ...target,
+        });
         access.gitDiff = (cwd, relPath, options) => postRemoteFileRequest("gitDiff", {
           type: "gitFileDiff", cwd, path: relPath,
         }, relPath, options);

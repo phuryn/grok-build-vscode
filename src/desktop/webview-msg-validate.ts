@@ -505,6 +505,9 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isString(raw.cwd)) return null;
       if (!opt(raw.requestId, isString)) return null;
       break;
+    case "gitPullRequestStatus":
+    case "gitCreatePullRequest":
+      return parseRemoteWebviewMsg(raw);
     case "gitFileDiff":
       if (!isString(raw.cwd) || !isString(raw.path)) return null;
       if (!opt(raw.requestId, isString)) return null;

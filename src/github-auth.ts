@@ -206,9 +206,10 @@ function execGh(
   io: GithubAuthIo,
   env: NodeJS.ProcessEnv,
   timeout: number,
+  input?: string,
 ): Promise<{ ok: boolean; stdout: string; stderr: string; missing: boolean }> {
   return new Promise((resolve) => {
-    io.execFile(
+    const child = io.execFile(
       GITHUB_CLI_BIN,
       [...args],
       {
@@ -228,7 +229,24 @@ function execGh(
         resolve({ ok: !error, stdout: out, stderr: err, missing: false });
       },
     );
+    if (input !== undefined && child.stdin) {
+      child.stdin.on("error", () => { /* The process exit supplies the result. */ });
+      child.stdin.end(input);
+    }
   });
+}
+
+/** GitHub.com REST with the CLI's existing credentials, including on gh 2.79. */
+export async function githubPullRequestApi(
+  args: readonly string[], input?: object, io: GithubAuthIo = REAL_IO, env = process.env,
+): Promise<unknown> {
+  const result = await execGh(
+    ["api", "--hostname", "github.com", ...args, ...(input ? ["--method", "POST", "--input", "-"] : [])],
+    io, { ...env, GH_HOST: "github.com", GH_PROMPT_DISABLED: "1", GH_DEBUG: "" }, 8_000,
+    input && JSON.stringify(input),
+  );
+  if (!result.ok) throw new Error("GitHub request failed.");
+  return JSON.parse(result.stdout);
 }
 
 export async function readGithubAuthState(

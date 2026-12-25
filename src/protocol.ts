@@ -39,7 +39,8 @@ import type { RunProgressUpdate } from "./run-progress";
 import type { McpServerView } from "./mcp";
 import type { ConnectorView } from "./mcp-connectors";
 import type { RoutineDraft, RoutineModelOption, RoutineProjectOption, RoutineView } from "./routines";
-import type { GitStatusSnapshot } from "./git-status";
+import type { GitStatusSnapshot, PullRequestTarget } from "./git-status";
+import type { PullRequestResult } from "./git-pull-request";
 import type { SubscriptionWindow } from "./subscription-usage";
 import type { ModelPin } from "./model-pins";
 
@@ -120,6 +121,7 @@ export const HOST_CAPABILITIES = {
   // it, so a client that drew the button unconditionally would draw one that
   // never fills in.
   gitChanges: true,
+  gitPullRequests: true,
   // Whether this host can run an agent's headless sign-in for a remote and
   // report back the URL and code.
   //
@@ -260,6 +262,7 @@ export type HostUiCapabilities = {
    * runs `git init` sees the view appear on the next refresh.
    */
   gitChanges?: boolean;
+  gitPullRequests?: boolean;
   /**
    * Whether this host can run an agent's headless sign-in on a remote's behalf.
    * OPT-IN: absent/false = the remote empty state falls back to "connect it at
@@ -907,6 +910,7 @@ export type HostMsg =
       kind: "no-git" | "not-a-repo" | "failed";
       reason: string;
     }
+  | ({ type: "gitPullRequestResult"; action: "read" | "create"; requestId: string; cwd: string } & PullRequestResult)
   /**
    * Answer to `gitFileDiff` — one file's unified patch, rendered by the client.
    * `truncated` means the patch was cut at the host's cap and the view says so
@@ -1706,6 +1710,7 @@ export type WebviewMsg =
    * Answered by `gitStatusResult`. Capability: `gitChanges`.
    */
   | { type: "gitStatus"; requestId?: string; cwd: string }
+  | ({ type: "gitPullRequestStatus" | "gitCreatePullRequest"; requestId: string; cwd: string } & PullRequestTarget)
   /**
    * Changes view: read one changed file's patch. `path` is repository-relative
    * and is checked against the snapshot the host computes fresh — a path the
@@ -1844,7 +1849,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   contextWindowSelection: true, initialized: true, cliUpdating: true, startupStatus: true, session: true, sessionTarget: true, sessionName: true, sessionGoal: true, composerDraftSession: true, modelChanged: true,
   modeChanged: true, openModePopover: true, voiceState: true, voiceConfigured: true,
   voicePartial: true, voiceSubmit: true, voiceTranscript: true, voiceError: true,
-  chips: true, pasteTextSettled: true, commandsUpdate: true, mentionResults: true, projectDirListing: true, projectFileContent: true, projectFileWriteResult: true, gitStatusResult: true, gitFileDiffResult: true, turnFileDiffResult: true, turnDiffBaseline: true, gitRunResult: true, userMessage: true, steerPreview: true, agentStart: true,
+  chips: true, pasteTextSettled: true, commandsUpdate: true, mentionResults: true, projectDirListing: true, projectFileContent: true, projectFileWriteResult: true, gitStatusResult: true, gitPullRequestResult: true, gitFileDiffResult: true, turnFileDiffResult: true, turnDiffBaseline: true, gitRunResult: true, userMessage: true, steerPreview: true, agentStart: true,
   providerConfigContent: true, providerConfigWriteResult: true,
   thoughtChunk: true, messageChunk: true, forkPointsCleared: true, media: true, userMessageChunk: true,
   historyReplay: true, historyBatch: true, permissionHistoryQueue: true, planHistoryQueue: true,
@@ -1888,7 +1893,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   clearAllSessions: true, pickFile: true, mentionQuery: true, addMentionFile: true,
   listProjectDir: true, readProjectFile: true, writeProjectFile: true,
   readProviderConfig: true, writeProviderConfig: true, restartProviderSession: true,
-  gitStatus: true, gitFileDiff: true, turnFileDiff: true, turnFileOpenDiff: true, gitRun: true,
+  gitStatus: true, gitPullRequestStatus: true, gitCreatePullRequest: true, gitFileDiff: true, turnFileDiff: true, turnFileOpenDiff: true, gitRun: true,
   pasteImage: true, pasteText: true, uploadFile: true, voiceStart: true,
   voiceStop: true, setVoiceBackend: true, configureOpenAiVoice: true, remoteVoiceStart: true, remoteVoiceChunk: true,
   configureGoogleVoice: true,
