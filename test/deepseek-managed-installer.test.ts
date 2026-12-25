@@ -259,5 +259,15 @@ describe("pinned private DeepSeek runtime", () => {
     expect(fs.readFileSync(minimal.args.at(-1)!, "utf8")).toMatch(/^        model: deepseek-flash$/m);
     expect(minimal.args.some(a => a.endsWith("afk-default-model.patch.yml"))).toBe(false);
     expect(full.env.DSH_PERMISSION_MODE).toBeUndefined();
+    const read = new DeepSeekBackend({ storageRoot, platform, helperMode: "read" }).spawn({
+      ...options, env: { ...options.env, DSH_PERMISSION_MODE: "danger-full-access" },
+    });
+    expect(read.env.DSH_PERMISSION_MODE).toBe("read-only");
+    expect(read.env.DSH_HOME).toBe(path.join(storageRoot, "deepseek-home", "helpers-read"));
+    expect(read.args).toContain("acp");
+    expect(read.args.some(arg => arg.endsWith("windows-shell.patch.yml"))).toBe(false);
+    const readPatch = fs.readFileSync(read.args.find(arg => arg.endsWith("helper-read.patch.yml"))!, "utf8");
+    expect(readPatch).toMatch(/id: tool-pwsh\r?\n  disabled: true/);
+    expect(readPatch).toMatch(/id: tool-bash\r?\n  disabled: true/);
   });
 });

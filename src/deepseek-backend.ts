@@ -54,9 +54,12 @@ export class DeepSeekBackend implements AcpBackend<"deepseek"> {
   readonly provider = "deepseek" as const;
   readonly processName = "DeepSeek harness";
   readonly usesClientPlanGate = false;
-  constructor(private readonly options: { storageRoot: string; harness?: DeepSeekHarness; assets?: string; nodePath?: string; platform?: NodeJS.Platform }) {}
+  constructor(private readonly options: { storageRoot: string; harness?: DeepSeekHarness; assets?: string; nodePath?: string; platform?: NodeJS.Platform; helperMode?: "build" | "read" }) {}
   private agentsHome = path.join(os.homedir(), ".agents");
-  private get dshHome() { return path.join(this.options.storageRoot, "deepseek-home", this.options.harness ?? "default"); }
+  private get dshHome() {
+    const profile = this.options.helperMode ? `helpers-${this.options.helperMode}` : this.options.harness ?? "default";
+    return path.join(this.options.storageRoot, "deepseek-home", profile);
+  }
   private skills: SlashCommand[] = [];
   async availableCommands(cwd: string, log: (message: string) => void) {
     if (this.options.harness === "minimal") return [];
@@ -66,13 +69,14 @@ export class DeepSeekBackend implements AcpBackend<"deepseek"> {
   }
   rewritePrompt = rewriteDeepSeekPrompt;
   spawn(options: BackendSpawnOptions) {
-    const harness = this.options.harness ?? "default";
+    const harness = this.options.helperMode ? "default" : this.options.harness ?? "default";
     const runtime = deepseekRuntimePaths(options.cliPath);
     const env: NodeJS.ProcessEnv = { ...options.env, DSH_HOME: this.dshHome };
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.NODE_OPTIONS;
     // The managed profile must not inherit persona/permission/composition overrides.
     for (const key of Object.keys(env)) if (key.startsWith("DSH_") && key !== "DSH_HOME" && key !== "DSH_AGENTS_HOME") delete env[key];
+    if (this.options.helperMode === "read") env.DSH_PERMISSION_MODE = "read-only";
     this.agentsHome = env.DSH_AGENTS_HOME ? path.resolve(options.cwd, env.DSH_AGENTS_HOME) : path.join(os.homedir(), ".agents");
     // Nor the editor's own plumbing: with VSCODE_IPC_HOOK inherited, dsh 0.2.1-rc.5
     // never answers initialize (measured: >90s, vs ~15s without it).
@@ -93,7 +97,8 @@ export class DeepSeekBackend implements AcpBackend<"deepseek"> {
     // overlay in our own home; the profile's user patches stay isolated there.
     // Default's model row sits apart from the Windows shell row: every
     // platform needs the newest default, only Windows needs the shell swap.
-    const overlays = harness === "minimal" ? ["minimal-acp.patch.yml"]
+    const overlays = this.options.helperMode === "read" ? ["default-model.patch.yml", "helper-read.patch.yml"]
+      : harness === "minimal" ? ["minimal-acp.patch.yml"]
       : ["default-model.patch.yml", ...deepseekShellUnsandboxed(harness, this.options.platform) ? ["windows-shell.patch.yml"] : []];
     for (const overlay of overlays) {
       const patch = path.join(env.DSH_HOME!, "afk-" + overlay);

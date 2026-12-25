@@ -97,11 +97,13 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
   const helpers = new Map<string, { first: number; index: number; frame: HostMsg; running: boolean }>();
   let replaying = false;
   let lastTurnEnd = -1;
+  let lastExit = -1;
   for (const [index, msg] of buffer.entries()) {
     if (msg.type === "exit" || msg.type === "clearMessages") {
       workflows.clear();
       agents.clear();
-      helpers.clear();
+      if (msg.type === "clearMessages") helpers.clear();
+      else lastExit = index;
     } else if (msg.type === "historyReplay") {
       replaying = msg.active;
     } else if (msg.type === "runProgress" && msg.update.kind === "workflow") {
@@ -160,12 +162,12 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
     }
   }
 
-  return (start: number) => {
+  return (start: number, includeHelperHistory = false) => {
     const before: HostMsg[] = [], after: HostMsg[] = [];
     const finishedBeforeWindow = new Set<string>();
     for (const helper of helpers.values()) {
-      if (helper.first >= start || !liveClient) continue;
-      if (helper.running && helper.index < start) before.push(helper.frame);
+      if (helper.first >= start || helper.index >= start) continue;
+      if (includeHelperHistory || helper.running && liveClient && lastExit < helper.index) before.push(helper.frame);
     }
     for (const { index, frame } of workflows.values()) {
       if (index >= start) continue;

@@ -50,13 +50,20 @@ describe("AFK Pilot MCP protocol", () => {
   });
 
   it("advertises platform-owned helper tools to Coding conversations", async () => {
-    const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, never, true);
-    const tools = (list?.result as { tools: { name: string; description: string }[] }).tools;
+    const roster = async () => ({ text: JSON.stringify({ agents: ["claude", "vibe", "codex"], review: true }) });
+    const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, roster, ["grok"]);
+    const tools = (list?.result as { tools: { name: string; description: string; inputSchema: unknown }[] }).tools;
     expect(tools.map(tool => tool.name)).toEqual([
       "list_sessions", "send_message", "start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper",
     ]);
-    expect(tools[2].description).toMatch(/^Provided by AFK Pilot/);
+    expect(tools[2].description).toMatch(/^AFK Pilot is the app this conversation runs in/);
     expect(tools[2].description).toContain("let Mistral write the tests");
+    expect(tools[2].description).toContain("Claude (claude), Mistral Vibe (vibe), Codex (codex)");
+    expect(tools[2].inputSchema).toMatchObject({ properties: {
+      agent: { enum: ["claude", "vibe", "codex"] }, mode: { enum: ["build", "read", "review"] },
+    } });
+    const initialize = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 2, method: "initialize" }, roster, ["grok"]);
+    expect(initialize?.result).toMatchObject({ instructions: expect.stringContaining("Claude (claude), Mistral Vibe (vibe), Codex (codex)") });
   });
 
   it("uses the bundled runtime and supplies the stdio entry environment", () => {

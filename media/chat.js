@@ -938,6 +938,7 @@
     // (#132).
     autoOpenedDiffRequests: new Set(),
     toolItemsByToolCallId: new Map(),
+    hiddenHelperTools: new Set(),
     agentMessageTargets: new Map(),
     toolFailuresById: new Map(), // toolCallId → error text, so a single-call group carries it onto the flat
     // Media-gen toolCallIds (isMediaGenToolCall on the initial tool_call). The
@@ -14612,6 +14613,7 @@
     state.welcomeVisible = true;
     state.pendingDiffByToolCallId.clear();
     state.toolItemsByToolCallId.clear();
+    state.hiddenHelperTools.clear();
     state.agentMessageTargets.clear();
     state.toolFailuresById.clear();
     state.mediaGenCallIds.clear();
@@ -16924,17 +16926,30 @@
   }
 
   function agentMessagingTool(call) {
-    if (!call) return "";
-    const raw = call.rawInput || call.input;
-    const out = call.rawOutput;
-    for (const [server, name] of [[raw?.server, raw?.tool], [out?.server_name, out?.tool_name]]) {
-      if (server === "afkpilot" && (name === "list_sessions" || name === "send_message")) return name;
+    return globalThis.GrokWebviewHelpers.afkPilotTool(call);
+  }
+
+  function hideHelperTool(call) {
+    const id = call?.toolCallId;
+    if (!agentMessagingTool(call).endsWith("_helper") && !state.hiddenHelperTools.has(id)) return false;
+    if (!id) return true;
+    state.hiddenHelperTools.add(id);
+    const item = state.toolItemsByToolCallId.get(id);
+    if (item) {
+      state.toolItemsByToolCallId.delete(id);
+      state.pendingCommandDetails = state.pendingCommandDetails.filter(entry => entry.toolCallId !== id);
+      const group = item.closest(".tool-group");
+      item.remove();
+      if (group) {
+        group._calls = group._calls.filter(entry => entry.toolCallId !== id);
+        if (group._calls.length) paintRunningToolGroup(group);
+        else {
+          if (state.activeToolGroupEl === group) state.activeToolGroupEl = null;
+          group.remove();
+        }
+      }
     }
-    for (const name of [raw?.tool_name, call._meta?.claudeCode?.toolName, toolName(call), call.title]) {
-      const match = typeof name === "string" && /^(?:mcp[\p{P}\p{S}\s]+)?afkpilot[\p{P}\p{S}\s]+(list_sessions|send_message)$/iu.exec(name.trim());
-      if (match) return match[1].toLowerCase();
-    }
-    return "";
+    return true;
   }
 
   function isAgentMessageReceiptCheck(call) {
@@ -19605,24 +19620,32 @@ ${fullText}`
       : el.classList.contains("subagent-cancelled") ? "stopped"
       : el._deepseekLaunchReceipt ? (done ? "finished" : "started")
       : done ? (el._afkPilotHelper ? "reported" : "done") : background ? "in background" : "running";
-    if (status.textContent === "failed") status.appendChild(toolFailureMarker());
+    if (el._helperCard) {
+      status.textContent = el._helperCard.state === "asked the person" ? l10n("waiting for you")
+        : el._helperCard.state === "reported" ? l10n("reported") : el._helperCard.state === "failed" ? l10n("failed")
+        : el._helperCard.state === "stopped" ? l10n("stopped") : l10n("running");
+      status.dataset.state = el._helperCard.state;
+    }
+    if (el.classList.contains("subagent-failed")) status.prepend(toolFailureMarker());
     const ms = background ? undefined : done ? el._subagentDurationMs : el._liveStartedAt != null ? Date.now() - el._liveStartedAt : el._subagentDurationMs;
     const time = el.querySelector(".subagent-time");
-    time.hidden = !Number.isFinite(ms);
-    time.textContent = time.hidden ? "" : workflowElapsed(ms);
+    const startTime = el._helperStartedAt;
+    time.hidden = !Number.isFinite(ms) && !Number.isFinite(startTime);
+    time.textContent = time.hidden ? "" : Number.isFinite(ms) ? workflowElapsed(ms) : formatTime(startTime);
     const meta = el.querySelector(".delegation-meta");
-    meta.textContent = Number.isFinite(el._subagentTokens) ? `${compactTokens(el._subagentTokens)} tokens` : "";
+    if (!el._helperCard) meta.textContent = Number.isFinite(el._subagentTokens) ? `${compactTokens(el._subagentTokens)} tokens` : "";
     wireSubagentExpand(el);
-    if (done || !el._stopToken || subagentRunsInBackground(el)) {
+    if (done || !el._stopToken || !el._helperCard && subagentRunsInBackground(el)) {
       el._stopActions?.remove();
       el._stopActions = undefined;
-    } else if (!el._stopActions) {
-      el._stopActions = workflowText(el, "run-progress-actions", "");
+    } else {
+      el._stopActions ??= workflowText(el, "run-progress-actions", "");
       syncDelegatedStop(el._stopActions, "subagent", el._stopCardId, el._stopToken);
     }
   }
 
   function subagentRunsInBackground(el) {
+    if (el._helperCard) return el._helperCard.state === "running";
     return (el._turnEnded || el._afkPilotHelper) && !!(el._stopToken || el._backgroundObserved)
       && !el.classList.contains("subagent-done") && !el.classList.contains("subagent-background");
   }
@@ -19677,11 +19700,15 @@ ${fullText}`
     const stream = el.querySelector(".subagent-stream");
     const result = el.querySelector(".subagent-result");
     const meta = el.querySelector(".delegation-meta");
-    const expandable = hasChildStreamContent(el) || !!result.textContent || !!meta.textContent;
+    const expandable = !!el._helperCard || hasChildStreamContent(el) || !!result.textContent || !!meta.textContent;
     setDelegationExpandable(row, expandable, el._expanded);
     stream.hidden = !el._expanded || !hasChildStreamContent(el);
     result.hidden = !el._expanded || !result.textContent;
     meta.hidden = !el._expanded || !meta.textContent;
+    if (el._helperCard) {
+      const details = el.querySelector(".helper-details");
+      details.hidden = !el._expanded;
+    }
     row.onclick = () => {
       if (!expandable) return;
       el._expanded = !el._expanded;
@@ -19879,6 +19906,10 @@ ${fullText}`
     if (!el) return;
     if (call?._meta?.afkPilotHelper === true) {
       el._afkPilotHelper = true;
+      if (call._meta.helperCard) {
+        applyHelperCard(el, call);
+        return;
+      }
       const stream = el.querySelector(".subagent-stream");
       if (typeof call.rawInput?.prompt === "string") {
         stream.textContent = "";
@@ -19994,6 +20025,75 @@ ${fullText}`
       failed: status === "failed",
       cancelled: status === "cancelled",
     });
+  }
+
+  function applyHelperCard(el, call) {
+    const card = el._helperCard = call._meta.helperCard;
+    el.classList.add("helper-card");
+    el.classList.toggle("subagent-done", call.status !== "in_progress");
+    el.classList.toggle("subagent-failed", card.state === "failed");
+    el.classList.toggle("subagent-cancelled", card.state === "stopped");
+    el._stopCardId = call.toolCallId;
+    el._stopToken = call.stopToken;
+    el._helperStartedAt = call._meta.startedAt;
+    el._liveStartedAt = card.state === "running" ? call._meta.startedAt : undefined;
+    el._subagentDurationMs = card.durationMs;
+    const row = el.querySelector(".subagent-row");
+    const icon = row.querySelector(".delegation-icon");
+    icon.className = "delegation-icon provider-glyph";
+    icon.innerHTML = providerLogoMarkup(card.agent, true);
+    row.querySelector(".delegation-kind").textContent = delegationAgentName(card.agent) || card.name;
+    const title = row.querySelector(".delegation-name");
+    title.textContent = card.title;
+    title.title = card.title;
+    let project = row.querySelector(".helper-project");
+    if (card.project && !project) {
+      project = workflowText(row, "helper-project", "", "span");
+      row.insertBefore(project, row.querySelector(".delegation-status"));
+      project.insertAdjacentHTML("beforeend", ICON.folder);
+      workflowText(project, "helper-project-name", card.project, "span");
+      project.title = card.project;
+    }
+    let details = el.querySelector(".helper-details");
+    if (!details) {
+      details = workflowText(el, "helper-details", "");
+      details.tabIndex = 0;
+    }
+    details.replaceChildren();
+    workflowText(details, "helper-section-label", l10n("Task"));
+    workflowText(details, "helper-task", call.rawInput?.prompt || "");
+    if (card.answer || card.reason) {
+      workflowText(details, "helper-section-label", l10n("Result"));
+      const result = workflowText(details, "helper-answer", "");
+      if (card.answer) result.innerHTML = renderMarkdown(card.answer);
+      if (card.reason) workflowText(result, "helper-reason", helperReason(card.reason));
+    }
+    const meta = [card.model, card.branch].filter(Boolean).join(" · ");
+    if (meta) workflowText(details, "helper-section-label", meta);
+    if (card.files?.length) {
+      workflowText(details, "helper-section-label", l10n("Files"));
+      workflowText(details, "helper-file-list", card.files.join("\n"));
+    }
+    if (card.refusals?.length) {
+      workflowText(details, "helper-section-label", l10n("Declined requests"));
+      workflowText(details, "helper-task", card.refusals.join("\n"));
+    }
+    el.querySelector(".helper-failure")?.remove();
+    if (card.state === "failed" && card.reason) {
+      const failure = workflowText(el, "helper-failure", helperReason(card.reason).split(/\r?\n/, 1)[0]);
+      row.after(failure);
+    }
+  }
+
+  function helperReason(reason) {
+    if (reason === "The app closed while it was working. Its branch is kept.") return l10n("The app closed while it was working. Its branch is kept.");
+    if (reason === "The permission request was closed.") return l10n("The permission request was closed.");
+    return reason;
+  }
+
+  function delegationAgentName(provider) {
+    return ({ grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", vibe: "Mistral",
+      agy: "Antigravity", deepseek: "DeepSeek" })[provider];
   }
 
   // A background delegation's result arrives on the poller tool
@@ -20119,7 +20219,15 @@ ${fullText}`
 
   function syncDelegatedStop(actions, kind, id, stopToken) {
     const previous = actions.querySelector(".delegated-stop");
-    if (previous?.dataset.stopToken === stopToken) return;
+    const showSubmitted = button => {
+      button.disabled = true;
+      button.textContent = l10n("Stop sent");
+      button.title = button.textContent;
+    };
+    if (previous?.dataset.stopToken === stopToken) {
+      if (previous && submittedDelegatedStops.has(stopToken) && !previous.disabled) showSubmitted(previous);
+      return;
+    }
     previous?.remove();
     if (!stopToken) return;
     const button = workflowText(actions, "run-progress-btn delegated-stop", l10n("Stop"), "button");
@@ -20127,16 +20235,12 @@ ${fullText}`
     button.title = kind === "backgroundCommand" ? l10n("Stop background command")
       : kind === "subagent" ? l10n("Stop subagent") : l10n("Stop workflow");
     button.dataset.stopToken = stopToken;
-    const showSubmitted = () => {
-      button.disabled = true;
-      button.textContent = l10n("Stop sent");
-      button.title = button.textContent;
-    };
-    if (submittedDelegatedStops.has(stopToken)) showSubmitted();
+    if (submittedDelegatedStops.has(stopToken)) showSubmitted(button);
     button.onclick = () => {
       if (button.disabled) return;
+      if (submittedDelegatedStops.has(stopToken)) { showSubmitted(button); return; }
       submittedDelegatedStops.add(stopToken);
-      showSubmitted();
+      showSubmitted(button);
       vscode.postMessage({ type: "stopDelegatedWork", kind, id, stopToken });
     };
     actions.prepend(button);
@@ -20534,12 +20638,22 @@ ${fullText}`
 
   function renderWorkflowSurface(el, record, reportHeader) {
     const u = record.update;
+    const pinned = el.classList.contains("workflow-pin-run");
     if (!el.firstChild) {
-      if (!reportHeader) workflowText(el, "workflow-heading", "").appendChild(makeDelegationHeader("Workflow"));
+      if (!reportHeader) {
+        const heading = workflowText(el, "workflow-heading", "");
+        const header = makeDelegationHeader("Workflow");
+        heading.appendChild(header);
+        if (pinned) {
+          header.querySelector(".delegation-kind").dataset.agent = delegationAgentName(state.activeProvider) || providerDisplayName(state.activeProvider);
+          workflowText(heading, "run-progress-actions workflow-pin-task-actions", "");
+        }
+      }
       const body = workflowText(el, "workflow-expanded", "");
       body.innerHTML = `<section class="workflow-steps"><ol class="workflow-phases"></ol></section>` +
         `<section class="workflow-agents"><ul class="workflow-roster"></ul></section>` +
-        `<div class="run-progress-detail" hidden></div><div class="workflow-spend delegation-meta" hidden></div><div class="run-progress-actions"></div>`;
+        `<div class="run-progress-detail" hidden></div><div class="workflow-spend delegation-meta" hidden></div>`;
+      if (!pinned) workflowText(body, "run-progress-actions", "");
     }
     const toggle = reportHeader || el.querySelector(".delegation-header");
     const body = el.querySelector(".workflow-expanded");
@@ -20696,6 +20810,10 @@ ${fullText}`
 
     const actions = el.querySelector(".run-progress-actions");
     const paused = /paus/i.test(u.phase || "");
+    if (pinned) {
+      const actionsParent = paused ? body : el.querySelector(".workflow-heading");
+      if (actions.parentElement !== actionsParent) actionsParent.appendChild(actions);
+    }
     const live = !u.done && !u.launchOnly;
     const controlsAvailable = live && u.controlsAvailable !== false && /^[\w.:-]+$/.test(u.displayName || "");
     // Deliberately NOT gated on `receivedAt`. The handle is what a control
@@ -20794,6 +20912,7 @@ ${fullText}`
     for (const [id, card] of state.subagentCards) {
       if (!subagentRunsInBackground(card) || !card.isConnected) continue;
       items.push({ kind: "subagent", id, name: card.querySelector(".subagent-title").textContent || l10n("Subagent"),
+        provider: card._helperCard?.agent || state.activeProvider,
         startedAt: card._liveStartedAt ?? card._observedAt, card, stopToken: card._stopToken });
     }
     if (!items.length) {
@@ -20878,18 +20997,25 @@ ${fullText}`
     if (!row) {
       row = document.createElement("div");
       row.className = "workflow-pin-entry workflow-pin-task delegation-header";
-      workflowText(row, "delegation-icon", "", "span").innerHTML = item.command ? TOOL_ICON.terminal : ICON.bot;
-      const name = workflowText(row, "workflow-pin-jump delegation-name", "", "button");
-      name.type = "button";
-      name.onclick = () => {
+      workflowText(row, "delegation-icon", "", "span");
+      const body = workflowText(row, "workflow-pin-task-body", "");
+      const jump = workflowText(body, "workflow-pin-jump delegation-name", "", "button");
+      jump.type = "button";
+      jump.onclick = () => {
         const task = row._backgroundTask;
         if (task.command) revealBackgroundCommand(task.id);
         else revealBackgroundStep(task.card);
       };
-      workflowText(row, "delegation-time", "", "span");
+      const meta = workflowText(body, "workflow-pin-task-meta", "");
+      workflowText(meta, "workflow-pin-task-agent", "", "span");
+      workflowText(meta, "delegation-time", "", "span");
       workflowText(row, "workflow-pin-task-actions", "");
     }
     row._backgroundTask = item;
+    const icon = row.querySelector(".delegation-icon");
+    const provider = item.provider || state.activeProvider;
+    icon.innerHTML = item.command ? TOOL_ICON.terminal : providerLogoMarkup(provider, true) || ICON.bot;
+    row.querySelector(".workflow-pin-task-agent").textContent = delegationAgentName(provider) || providerDisplayName(provider);
     const name = row.querySelector(".delegation-name");
     name.textContent = item.name;
     name.title = l10n("Go to step: {0}", item.name);
@@ -22670,6 +22796,7 @@ ${fullText}`
     title.className = "card-title";
     title.textContent = l10n("Plan ready for review");
     el.appendChild(title);
+    workflowText(el, "card-attention", l10n("Waiting for you"));
 
     const sub = document.createElement("div");
     sub.className = "card-subtitle";
@@ -22714,9 +22841,6 @@ ${fullText}`
 
   // agentMessagePrompt is also the format older hosts replay to the webview.
   function parseAgentMessagePrompt(text) {
-    if (typeof text === "string" && /^AFK Pilot helper results\. The following reports came from your helpers\. Check their work yourself before you answer the person\.\r?\n\r?\n/.test(text)) {
-      return { title: "AFK Pilot", text: l10n("See the helper card for its task and report.") };
-    }
     const intro = typeof text === "string" ? AGENT_MESSAGE_INTROS.find(line => text.startsWith(line)) : undefined;
     if (!intro) return null;
     const header = /^([^\r\n]+)\r?\nFrom ([^\r\n]+)\r?\n([^\r\n]+)\r?\nTo reply, call send_message with the sender's handle ([^\s.]+)\.\r?\n\r?\n/.exec(text);
@@ -23032,11 +23156,13 @@ ${fullText}`
     // The provider can title an actionable approval with its purpose. Use the
     // command itself, and retain the host's audit title on an automatic grant.
     const auditTitle = req.options?.length === 0 && call.title === `${command} — auto-approved for this session` ? call.title : "";
+    const helperConsent = req._meta?.helperConsent;
     let cardTitle = call.title || `permission: ${call.kind || "tool"}`;
     if (isCommandCard && command) cardTitle = auditTitle || command;
     else if (state.activeProvider === "deepseek" && !req._meta?.afkPilotHelperConsent) {
       cardTitle = isCommandCard ? call.title || "Run command" : toolLabel(call, { full: true });
     }
+    if (helperConsent) cardTitle = l10n("Let {0} use your other agents as helpers?", helperConsent.lead);
     const el = document.createElement("div");
     el.className = "card permission";
     // Tag the card so a buffered `permissionResolved` (replayed when this session
@@ -23049,8 +23175,12 @@ ${fullText}`
     // categorize()'s "command" bucket without being one.
     appendCommandPreview(el, cardTitle, "card-title command-card-title",
       isCommandCard ? state.commandLanguage : undefined, PERMISSION_COMMAND_PREVIEW_LINES, undefined, isCommandCard, isCommandCard);
-    if (typeof req._meta?.afkPilotHelperConsent === "string") {
+    if (helperConsent) {
+      workflowText(el, "card-subtitle", l10n("They make changes in their own copy of {0} and won't ask you about each step. {1} checks the result before anything reaches your files.", helperConsent.project, helperConsent.lead));
+    } else if (typeof req._meta?.afkPilotHelperConsent === "string") {
       workflowText(el, "card-subtitle", req._meta.afkPilotHelperConsent);
+    } else if (req.options?.length) {
+      workflowText(el, "card-attention", l10n("Waiting for you"));
     }
 
     if (state.activeProvider === "vibe" && call._meta?.vibeHelperApproval) {
@@ -23100,8 +23230,10 @@ ${fullText}`
       }
     }
 
-    const { buttons, defaultIndex } =
-      renderPermissionActions(el, req.id, cardTitle, req.options);
+    const options = helperConsent ? req.options?.map(option => ({ ...option,
+      name: option.optionId === "yes" ? l10n("Yes, in this project") : l10n("No, {0} does it alone", helperConsent.lead),
+    })) : req.options;
+    const { buttons, defaultIndex } = renderPermissionActions(el, req.id, cardTitle, options);
     appendTranscriptChild(el);
     el.querySelectorAll("pre").forEach((pre) => pre._syncOverflowAffordance?.());
     forceScrollToBottom(); // a pending permission must be visible (#16)
@@ -23283,6 +23415,7 @@ ${fullText}`
     el.dataset.questionReqId = String(req.id);
 
     const title = buildQuestionHead(el, l10n("{0} is asking", agentName(true)));
+    workflowText(el, "card-attention", l10n("Waiting for you"));
 
     // Older hosts already name the turn in turnDiffBaseline. Some requests
     // also name their tool call. A bare number can be reused after a restart.
@@ -23775,6 +23908,7 @@ ${fullText}`
     title.className = "card-title";
     title.textContent = l10n("Plan ready for review");
     el.appendChild(title);
+    workflowText(el, "card-attention", l10n("Waiting for you"));
 
     const sub = document.createElement("div");
     sub.className = "card-subtitle";
@@ -27370,6 +27504,7 @@ ${fullText}`
       state.replayHeld.push(msg);
       return;
     }
+    if (msg.type !== "userMessageChunk") state.suppressHelperReportChunks = false;
     switch (msg.type) {
       case "trackLocalChatFocus":
         if (canTrackLocalChatFocus) tracksLocalChatFocus = true;
@@ -28816,6 +28951,11 @@ ${fullText}`
         break;
       }
       case "userMessage": {
+        if (!msg.steer && !msg.chips?.length && globalThis.GrokWebviewHelpers.isHelperReportPrompt(msg.text)) {
+          beginPrompt(false);
+          finishPreviousTurnForPrompt(false);
+          break;
+        }
         if (Array.isArray(msg.contributionIds)) {
           for (const id of msg.contributionIds) confirmQueueSubmit(id, !msg.stopAndSend, msg.steerUncertain);
         }
@@ -28926,6 +29066,14 @@ ${fullText}`
         else addGeneratedMedia(msg);
         break;
       case "userMessageChunk":
+        if (state.replaying && globalThis.GrokWebviewHelpers.isHelperReportPrompt(msg.text)) {
+          state.suppressHelperReportChunks = true;
+          beginPrompt(false);
+          finishPreviousTurnForPrompt(false);
+          break;
+        }
+        if (state.suppressHelperReportChunks && !msg.startsMessage) break;
+        state.suppressHelperReportChunks = false;
         appendUserChunk(msg.text, msg.timestampMs, msg.images, msg.forkBefore);
         break;
       case "imageFull": {
@@ -29056,6 +29204,7 @@ ${fullText}`
         // Hook rows never count as history events (see emitToolCallEvent).
         if (!msg.call?._meta?.afkPilotHook) advanceHistoryEvent();
         if (state.suppressReplayTurn) break; // tool calls inside the primer turn (unlikely but defensive)
+        if (hideHelperTool(msg.call)) break;
         if (agentMessagingTool(msg.call) === "send_message" && !isAgentMessageReceiptCheck(msg.call)) {
           addSentAgentMessage(msg.call);
           renderRestoredPermissionForTool(msg.call.toolCallId, msg.call.title);
@@ -29122,6 +29271,7 @@ ${fullText}`
       case "toolCallUpdate": {
         if (!msg.call?._meta?.afkPilotHook) advanceHistoryEvent();
         if (state.suppressReplayTurn) break;
+        if (hideHelperTool(msg.call)) break;
         if (isPlanReviewTool(msg.call)) break;
         // Resume: anchor a restored permission card here — the update carries the
         // tool's real title (the tool_call is often a generic "Shell"/"Grep"), so
@@ -29464,6 +29614,7 @@ ${fullText}`
         setAllToolDetails(!!msg.open);
         break;
       case "commandOutput": {
+        if (state.hiddenHelperTools.has(msg.toolCallId)) break;
         // MCP output and uniquely attributed Grok terminals are keyed by toolCallId.
         // The separate terminal field preserves command matching on old pages.
         const mcpId = typeof msg.toolCallId === "string" ? msg.toolCallId.trim() : "";

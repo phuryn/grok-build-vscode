@@ -9,13 +9,14 @@ import { runGit } from "./git-run";
 import { HELPER_REPORT_INTRO, HELPER_WAIT_MAX_MS } from "./agent-helper-policy";
 import type { ManagedWorktree, ManagedWorktrees } from "./managed-worktrees";
 import type { HostMsg } from "./protocol";
+import type { ReviewResult } from "./codex-helper-review";
 
 export const MAX_RUNNING_HELPERS = 4;
 export const MAX_HELPER_STARTS = 20;
 
 export interface HelperRequest {
   agent: AcpProvider;
-  mode: "read" | "build";
+  mode: "read" | "build" | "review";
   title: string;
   task: string;
   model?: string;
@@ -30,6 +31,19 @@ export interface HelperProject {
 }
 
 type HelperState = "asked the person" | "running" | "reported" | "failed" | "stopped";
+type SubagentSnapshot = NonNullable<Extract<HostMsg, { type: "subagentUpdate" }>["snapshot"]>;
+export type HelperCard = { type: "subagentUpdate"; snapshot: SubagentSnapshot & {
+  toolCallId: string;
+  _meta: { afkPilotHelper: true; subagentStatusAuthoritative: true; startedAt: number;
+    helperCard: Partial<HelperResult> & { agent: AcpProvider; name: string; title: string; state: HelperState; project?: string };
+  };
+} };
+
+export function isHelperCardFrame(frame: HostMsg): frame is HelperCard {
+  if (frame.type !== "subagentUpdate" || !frame.snapshot?.toolCallId) return false;
+  const meta = frame.snapshot._meta as HelperCard["snapshot"]["_meta"] | undefined;
+  return meta?.afkPilotHelper === true && !!meta.helperCard;
+}
 
 interface HelperResult {
   answer: string;
@@ -40,6 +54,9 @@ interface HelperResult {
   model?: string;
   effort?: string;
   durationMs: number;
+  outcome?: ReviewResult["outcome"];
+  reads?: number;
+  instructionsStillLoaded?: string[];
 }
 
 interface Helper {
@@ -60,6 +77,8 @@ interface Helper {
   removing?: boolean;
   quietStop?: boolean;
   result?: HelperResult;
+  reviewSessionId?: string;
+  save?: (frame: HelperCard) => void;
 }
 
 interface Lead {
@@ -72,9 +91,11 @@ interface Lead {
 interface HelperHost<T> {
   worktrees: ManagedWorktrees;
   createClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<AcpClient>;
+  review?(request: HelperRequest, cwd: string, signal: AbortSignal, started: (id: string) => void): Promise<ReviewResult>;
   stillAuthorized(lead: T, project: HelperProject, request: HelperRequest): boolean;
   releaseTerminals(client: AcpClient): void;
-  emit(lead: T, frame: HostMsg): void;
+  emit(lead: T, frame: HelperCard): void;
+  persist?(lead: T): ((frame: HelperCard) => void) | undefined;
   notify(lead: T): void;
   activity(): void;
 }
@@ -145,7 +166,7 @@ export class AgentHelpers<T extends object> {
 
   private snapshot(helper: Helper) {
     return { handle: helper.id, status: helper.state, revision: helper.revision,
-      agent: providerDisplayName(helper.request.agent), title: helper.request.title, ...helper.result,
+      agent: providerDisplayName(helper.request.agent), title: helper.request.title, sessionId: helper.reviewSessionId, ...helper.result,
       ...(helper.result ? { branch: helper.result.branch ?? null, model: helper.result.model ?? null, effort: helper.result.effort ?? null } : {}) };
   }
 
@@ -186,9 +207,13 @@ export class AgentHelpers<T extends object> {
       id: randomUUID(), request, project, base,
       state: needsConsent ? "asked the person" : "running", revision: 0,
       changed: new Set(), startAt: Date.now(), stopToken: randomUUID(),
+      save: this.host.persist?.(owner),
     };
     lead.helpers.set(helper.id, helper);
-    if (needsConsent) ask(helper.id, project);
+    if (needsConsent) {
+      this.emitCard(owner, helper);
+      ask(helper.id, project);
+    }
     else this.run(owner, lead, helper, request.task);
     return response({ ...this.snapshot(helper), warning,
       ...(needsConsent ? { next: "End your turn. AFK Pilot will act on the person's answer." } : {}) });
@@ -202,7 +227,7 @@ export class AgentHelpers<T extends object> {
     const reason = !yes ? "The person asked you to do it alone in this conversation."
       : this.limit(lead) ?? (!this.host.stillAuthorized(owner, helper.project, helper.request) ? "The project or helper is no longer available." : undefined);
     if (reason) {
-      this.settle(owner, lead, helper, "stopped", { answer: "", reason, files: [], refusals: [], durationMs: 0 }, false);
+      this.settle(owner, lead, helper, "stopped", { answer: "", reason, files: [], refusals: [], durationMs: 0 });
     } else {
       this.run(owner, lead, helper, helper.request.task);
     }
@@ -214,7 +239,7 @@ export class AgentHelpers<T extends object> {
     const helper = lead?.helpers.get(handle);
     if (lead && helper?.state === "asked the person") {
       this.settle(owner, lead, helper, "stopped",
-        { answer: "", reason: "The permission request was closed.", files: [], refusals: [], durationMs: 0 }, false, false);
+        { answer: "", reason: "The permission request was closed.", files: [], refusals: [], durationMs: 0 }, true, false);
     }
   }
 
@@ -239,6 +264,7 @@ export class AgentHelpers<T extends object> {
         return response(this.snapshot(helper));
       }
       case "message_helper": {
+        if (helper.request.mode === "review") return helperError("A review always starts in a fresh session. Start another review to follow up.");
         if (typeof args.task !== "string" || !args.task.trim() || args.task.length > 12_000) return helperError("Supply a correction of up to 12,000 characters.");
         if (helper.running || helper.removing || !helper.client?.sessionId || !helper.result || helper.state === "stopped") {
           return helperError("Wait for a report from a live helper before sending a correction.");
@@ -259,7 +285,7 @@ export class AgentHelpers<T extends object> {
         helper.removing = true;
         try {
           await this.disposeClient(helper);
-          if (helper.worktree) await this.host.worktrees.remove(helper.worktree.id);
+          if (helper.worktree) await this.host.worktrees.removeHelper(helper.worktree.id);
           lead.notifications.delete(helper.id);
           lead.helpers.delete(helper.id);
           return response({ ...this.snapshot(helper), released: true });
@@ -280,7 +306,7 @@ export class AgentHelpers<T extends object> {
     return true;
   }
 
-  stopAll(owner: T, closing = false): Promise<unknown> {
+  stopAll(owner: T, closing = false, reason = "The lead stopped."): Promise<unknown> {
     const lead = this.leads.get(owner);
     if (!lead) {
       const finished = this.closing.get(owner) ?? Promise.resolve();
@@ -291,12 +317,12 @@ export class AgentHelpers<T extends object> {
     const cleanup: Promise<unknown>[] = [];
     for (const helper of lead.helpers.values()) {
       this.cancelConsent(owner, helper.id);
-      this.stop(helper, "The lead stopped.");
+      this.stop(helper, reason);
       helper.quietStop = true;
       if (closing) {
         cleanup.push(Promise.resolve(helper.running).then(async () => {
           await this.disposeClient(helper);
-          if (helper.worktree && !helper.removing) await this.host.worktrees.remove(helper.worktree.id);
+          if (helper.worktree && !helper.removing) await this.host.worktrees.removeHelper(helper.worktree.id);
         }));
       }
     }
@@ -317,23 +343,26 @@ export class AgentHelpers<T extends object> {
     for (const callback of helper.changed) callback();
   }
 
-  private emitCard(owner: T, helper: Helper, task?: string): void {
+  private emitCard(owner: T, helper: Helper, live = true): void {
     const result = helper.result;
-    this.host.emit(owner, { type: "subagentUpdate", snapshot: {
+    const frame: HelperCard = { type: "subagentUpdate", snapshot: {
       kind: "subagent", toolCallId: helper.id, child_session_id: helper.id,
       title: `${providerDisplayName(helper.request.agent)} · ${helper.request.title}`,
       status: helper.state === "reported" ? "completed" : helper.state === "stopped" ? "cancelled"
         : helper.state === "failed" ? "failed" : "in_progress",
       stopToken: helper.state === "running" ? helper.stopToken : undefined,
-      rawInput: { prompt: task ?? helper.task ?? helper.request.task },
-      _meta: { afkPilotHelper: true, subagentStatusAuthoritative: true, startedAt: helper.startAt },
-      ...(result ? { rawOutput: {
-        duration_ms: result.durationMs,
-        output: [result.answer, result.reason, result.branch && `Branch: ${result.branch}`,
-          result.files.length && `Files:\n${result.files.join("\n")}`,
-          result.refusals.length && `Declined:\n${result.refusals.join("\n")}`].filter(Boolean).join("\n\n"),
-      } } : {}),
-    } });
+      rawInput: { prompt: helper.task ?? helper.request.task },
+      _meta: { afkPilotHelper: true, subagentStatusAuthoritative: true, startedAt: helper.startAt,
+        helperCard: {
+          agent: helper.request.agent, name: providerDisplayName(helper.request.agent), title: helper.request.title,
+          state: helper.state, project: helper.request.project ? helper.project.label : undefined,
+          branch: helper.worktree?.branch,
+          ...result,
+        },
+      },
+    } };
+    helper.save?.(frame);
+    if (live) this.host.emit(owner, frame);
   }
 
   private settle(owner: T, lead: Lead, helper: Helper, state: HelperState, result: HelperResult,
@@ -341,8 +370,9 @@ export class AgentHelpers<T extends object> {
     helper.result = result;
     helper.state = state;
     this.changed(helper);
-    if (this.leads.get(owner) !== lead) return;
-    if (card) this.emitCard(owner, helper);
+    const live = this.leads.get(owner) === lead;
+    if (card) this.emitCard(owner, helper, live);
+    if (!live) return;
     if (notify) {
       lead.notifications.set(helper.id, JSON.stringify(this.snapshot(helper)));
       this.host.notify(owner);
@@ -369,23 +399,41 @@ export class AgentHelpers<T extends object> {
     this.changed(helper);
     lead.starts++;
     this.active++;
-    this.emitCard(owner, helper, task);
+    this.emitCard(owner, helper);
     this.host.activity();
-    helper.running = this.execute(helper, task, abort.signal).then(result => {
+    helper.running = this.execute(helper, task, abort.signal, () => {
+      this.emitCard(owner, helper, this.leads.get(owner) === lead);
+    }).then(result => {
       helper.running = undefined;
       helper.abort = undefined;
       this.active--;
-      this.settle(owner, lead, helper, abort.signal.aborted ? "stopped" : result.reason ? "failed" : "reported",
+      this.settle(owner, lead, helper, abort.signal.aborted || result.outcome === "stopped" ? "stopped" : result.reason ? "failed" : "reported",
         result, true, !helper.quietStop);
       this.host.activity();
     });
   }
 
-  private async execute(helper: Helper, task: string, signal: AbortSignal): Promise<HelperResult> {
+  private async execute(helper: Helper, task: string, signal: AbortSignal, checkoutReady: () => void): Promise<HelperResult> {
     const { request, project } = helper;
+    if (request.mode === "review") {
+      try {
+        if (!this.host.review) throw new Error("An isolated reviewer is unavailable.");
+        const head = await runGit(project.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], { signal });
+        const { sessionId, ...result } = await this.host.review(request, project.cwd, signal, id => {
+          helper.reviewSessionId = id;
+          this.changed(helper);
+        });
+        helper.reviewSessionId = sessionId ?? helper.reviewSessionId;
+        return { ...result, branch: head.ok ? head.stdout.trim() : undefined, files: [], durationMs: Date.now() - helper.startAt };
+      } catch (error) {
+        return { answer: "", outcome: signal.aborted ? "stopped" : "failed", reason: (error as Error).message,
+          files: [], refusals: [], reads: 0, instructionsStillLoaded: [], durationMs: Date.now() - helper.startAt };
+      }
+    }
     let cwd = project.cwd;
     let before: string | undefined;
     let previousCommit: string | undefined;
+    let readBranch: string | undefined;
     let reason: string | undefined;
     let answer = "";
     let model: string | undefined;
@@ -396,14 +444,19 @@ export class AgentHelpers<T extends object> {
     const refused = (text: string) => { refusals.add(text); };
     try {
       if (helper.base) {
-        helper.worktree ??= await this.host.worktrees.create(cwd, `${helper.id.slice(0, 8)}-${request.title}`,
-          "afk/helper-", { signal, helperBase: helper.base });
+        if (!helper.worktree) {
+          helper.worktree = await this.host.worktrees.create(cwd, `${helper.id.slice(0, 8)}-${request.title}`,
+            "afk/helper-", { signal, helperBase: helper.base });
+          checkoutReady();
+        }
         const source = await fs.realpath(project.cwd);
         cwd = path.join(helper.worktree.cwd, path.relative(helper.worktree.sourceRepo, source));
         previousCommit = gitOutput(await runGit(cwd, ["rev-parse", "HEAD"], { signal })).trim();
       } else {
         const status = await runGit(cwd, GIT_STATE, { signal });
         if (status.ok || !status.stderr.includes("not a git repository") && !status.spawnFailed) before = gitOutput(status);
+        const branch = before?.split("\0").find(line => line.startsWith("# branch.head "))?.slice("# branch.head ".length);
+        if (branch && !branch.startsWith("(")) readBranch = branch;
       }
       signal.throwIfAborted();
       if (!helper.client) {
@@ -466,6 +519,6 @@ export class AgentHelpers<T extends object> {
     answer = answer.trim();
     return { answer, reason: signal.aborted ? String(signal.reason?.message ?? "The helper was stopped.")
       : reason ?? (!answer ? "The helper returned an empty answer." : undefined),
-      files, branch: helper.worktree?.branch, refusals: [...refusals], model, effort, durationMs: Date.now() - helper.startAt };
+      files, branch: helper.worktree?.branch ?? readBranch, refusals: [...refusals], model, effort, durationMs: Date.now() - helper.startAt };
   }
 }

@@ -21,7 +21,7 @@ import type { AddressInfo } from "node:net";
 import type { AgentToolReply } from "./agent-tools";
 
 // Includes room for JSON escaping in a message.
-export const AGENT_BRIDGE_BODY_MAX = 64 * 1024;
+export const AGENT_BRIDGE_BODY_MAX = 2 * 1024 * 1024;
 
 export type AgentBridgeHandler<T> = (owner: T, name: string, args: unknown) => AgentToolReply | Promise<AgentToolReply>;
 

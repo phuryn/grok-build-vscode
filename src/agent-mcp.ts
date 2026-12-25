@@ -18,14 +18,18 @@
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
-import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, HELPER_TOOLS, HELPER_TOOL_ORDER, type AgentToolReply } from "./agent-tools";
+import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, helperRoster, helperTools, HELPER_TOOL_ORDER, type AgentToolReply } from "./agent-tools";
+import { isInternalProvider, type AcpProvider } from "./acp-backend";
 import { HELPER_WAIT_MAX_MS } from "./agent-helper-policy";
 import type { AcpMcpStdioServer } from "./mcp-connectors";
 
 export const AGENT_URL_ENV = "AFKPILOT_MCP_URL";
 export const AGENT_TOKEN_FILE_ENV = "AFKPILOT_MCP_TOKEN_FILE";
 
-export function agentMcpEntry(url: string, tokenFile: string, helpers = false): AcpMcpStdioServer {
+export const HELPER_ROSTER_TOOL = "_helper_roster";
+export const HELPER_AGENTS_ENV = "AFKPILOT_MCP_HELPER_AGENTS";
+
+export function agentMcpEntry(url: string, tokenFile: string, helpers: boolean | readonly AcpProvider[] = false): AcpMcpStdioServer {
   return {
     name: AGENT_MCP_SERVER_NAME,
     command: process.execPath,
@@ -35,6 +39,7 @@ export function agentMcpEntry(url: string, tokenFile: string, helpers = false): 
       { name: AGENT_URL_ENV, value: url },
       { name: AGENT_TOKEN_FILE_ENV, value: tokenFile },
       ...(helpers ? [{ name: "AFKPILOT_MCP_HELPERS", value: "1" }] : []),
+      ...(Array.isArray(helpers) ? [{ name: HELPER_AGENTS_ENV, value: helpers.join(",") }] : []),
     ],
   };
 }
@@ -59,7 +64,7 @@ export type AgentToolCaller = (name: string, args: unknown) => Promise<AgentTool
 export async function handleAgentMcpMessage(
   message: JsonRpcMessage,
   callTool: AgentToolCaller,
-  helpers = false,
+  helpers: boolean | readonly AcpProvider[] = false,
 ): Promise<Record<string, unknown> | undefined> {
   if (!message || typeof message !== "object" || Array.isArray(message) || message.jsonrpc !== "2.0") {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
@@ -69,6 +74,19 @@ export async function handleAgentMcpMessage(
   if (id === undefined || id === null) return undefined;
   const result = (value: unknown) => ({ jsonrpc: "2.0", id, result: value });
   const error = (code: number, text: string) => ({ jsonrpc: "2.0", id, error: { code, message: text } });
+  let agents: readonly AcpProvider[] = [];
+  let reviewAvailable = false;
+  if (Array.isArray(helpers) && (method === "initialize" || method === "tools/list")) {
+    agents = helpers;
+    try {
+      const roster = await callTool(HELPER_ROSTER_TOOL, {});
+      if (!roster.isError) {
+        const current = JSON.parse(roster.text);
+        if (Array.isArray(current.agents)) agents = current.agents.filter(isInternalProvider);
+        reviewAvailable = current.review === true && agents.includes("codex");
+      }
+    } catch { /* the roster at launch is still useful if the host is shutting down */ }
+  }
 
   if (method === "initialize") {
     const asked = message.params?.protocolVersion;
@@ -76,14 +94,14 @@ export async function handleAgentMcpMessage(
       protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
       capabilities: { tools: {} },
       serverInfo: { name: AGENT_MCP_SERVER_NAME, version: "1" },
-      instructions: (helpers ? HELPER_TOOL_ORDER + " " : "") + "Use list_sessions to find live conversations on this machine and on the person's other connected machines. Use send_message to message one: it runs as that conversation's next turn. Any reply arrives later as a new message in this conversation, so end your turn instead of waiting for it.",
+      instructions: (helpers ? `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ` : "") + "Use list_sessions to find live conversations and send_message to reach them. Replies arrive in a later turn.",
     });
   }
   if (method === "ping") return result({});
-  if (method === "tools/list") return result({ tools: helpers ? [...AGENT_TOOLS, ...HELPER_TOOLS] : AGENT_TOOLS });
+  if (method === "tools/list") return result({ tools: helpers ? [...AGENT_TOOLS, ...helperTools(agents, reviewAvailable)] : AGENT_TOOLS });
   if (method === "tools/call") {
     const name = message.params?.name;
-    if (typeof name !== "string") return error(-32602, "tools/call needs a tool name");
+    if (typeof name !== "string" || name === HELPER_ROSTER_TOOL) return error(-32602, "tools/call needs a tool name");
     let reply: AgentToolReply;
     try {
       reply = await callTool(name, message.params?.arguments);
@@ -144,7 +162,7 @@ export function serveAgentMcp(
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
   callTool: AgentToolCaller,
-  helpers = false,
+  helpers: boolean | readonly AcpProvider[] = false,
 ): Promise<void> {
   let buffer = "";
   const pending = new Set<Promise<void>>();
@@ -195,7 +213,9 @@ if (require.main === module) {
   const caller: AgentToolCaller = url && token
     ? hostToolCaller(url, token)
     : async () => ({ text: "unavailable", isError: true });
-  void serveAgentMcp(process.stdin, process.stdout, caller, process.env.AFKPILOT_MCP_HELPERS === "1").then(
+  const helperAgents = process.env[HELPER_AGENTS_ENV];
+  void serveAgentMcp(process.stdin, process.stdout, caller, helperAgents !== undefined
+    ? helperAgents.split(",").filter(isInternalProvider) : process.env.AFKPILOT_MCP_HELPERS === "1").then(
     () => process.stdout.write("", () => process.exit(0)),
     () => process.exit(1),
   );

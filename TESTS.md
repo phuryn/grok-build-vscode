@@ -259,6 +259,14 @@ The wire format is the highest-value test surface: ACP changes break everything 
 
 - Muse depth coverage uses the real adapter logic with an injected MSP peer in `muse-session.test.ts`. It checks method gaps, exact-turn steering, terminal compaction, bounded skill discovery and dispatch, and fork cuts and writer release. `steer-send.test.ts` exercises the host queue after a late refusal and after an unconfirmed delivery. `muse-provider.dom.test.ts` tests the same Compact control against old and new host frames on desk and phone.
 
+### Cross-agent helpers
+
+`test/agent-helpers.test.ts` covers the helper lifecycle, consent, phone Stop,
+card replay and checkout recovery. `test/agent-mcp.test.ts` checks the connected
+agent roster and tool descriptions. `test/codex-helper-review.test.ts` runs a
+local App Server fixture and verifies isolation confirmation, exact prompt
+delivery, repository reads, refusals and review outcomes.
+
 ### `test/worktree.test.ts` — worktree helpers, pure (P2-8, 23 tests)
 
 - `parseWorktreeCreate` / `parseWorktreeApply` / `parseWorktreeRemove` / `parseWorktreeList` / `parseWorktreeStatus` pull the worktree path/label/status out of each `_x.ai/git/worktree/*` payload shape (and tolerate the unsupported/malformed forms)

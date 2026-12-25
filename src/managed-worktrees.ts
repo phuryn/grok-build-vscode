@@ -32,6 +32,7 @@ interface WorktreeRecord {
   sourceRepo: string;
   commonDir: string;
   branch: string;
+  helperPid?: number;
 }
 
 export interface ManagedWorktree extends WorktreeRecord {
@@ -186,11 +187,12 @@ export class ManagedWorktrees {
     try {
       const record = JSON.parse(raw) as Partial<WorktreeRecord> | null;
       if (!record || typeof record !== "object") return;
-      const { sourceRepo, commonDir, branch } = record;
+      const { sourceRepo, commonDir, branch, helperPid } = record;
       if (typeof sourceRepo === "string" && path.isAbsolute(sourceRepo)
         && typeof commonDir === "string" && path.isAbsolute(commonDir)
         && typeof branch === "string" && /^[A-Za-z0-9_/-]+$/.test(branch)) {
-        return { id, cwd: this.checkout(id, sourceRepo), sourceRepo, commonDir, branch };
+        return { id, cwd: this.checkout(id, sourceRepo), sourceRepo, commonDir, branch,
+          ...(typeof helperPid === "number" && Number.isSafeInteger(helperPid) && helperPid > 0 ? { helperPid } : {}) };
       }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
@@ -361,7 +363,8 @@ export class ManagedWorktrees {
     }
     await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
     const id = randomUUID().replace(/-/g, "");
-    const wt = { ...repo, branch, id, cwd: this.checkout(id, repo.sourceRepo) };
+    const record = { ...repo, branch, ...(op.helperBase ? { helperPid: process.pid } : {}) };
+    const wt = { ...record, id, cwd: this.checkout(id, repo.sourceRepo) };
     await fs.mkdir(this.dir(id), { mode: 0o700 });
     let madeBranch = false;
     try {
@@ -372,8 +375,9 @@ export class ManagedWorktrees {
         ...this.withoutHooks(id), "branch", "--", branch, commit,
       ], { readOnly: false }));
       madeBranch = true;
+      if (op.helperBase) await fs.writeFile(this.metadata(id), JSON.stringify(record), { flag: "wx" });
       await this.checkoutBranch(wt, op);
-      await fs.writeFile(this.metadata(id), JSON.stringify({ ...repo, branch }), { flag: "wx" });
+      if (!op.helperBase) await fs.writeFile(this.metadata(id), JSON.stringify(record), { flag: "wx" });
       op.signal?.throwIfAborted();
       return wt;
     } catch (error) {
@@ -456,6 +460,42 @@ export class ManagedWorktrees {
     });
   }
 
+  async removeHelper(id: string): Promise<void> {
+    const wt = await this.read(id);
+    if (!wt || !await this.ownsCheckout(wt)) throw new Error("The helper's checkout is unavailable.");
+    // Git's ordinary remove can discard ignored files. Keep the copy if any
+    // exist since a helper can leave useful work under an ignore rule.
+    const ignored = gitOutput(await this.git(wt.cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]));
+    if (ignored) throw new WorktreeRemovalError("has-changes", "The helper left ignored files in its checkout.");
+    await this.remove(id);
+    await fs.unlink(this.metadata(id));
+    await fs.rmdir(this.dir(id));
+  }
+
+  async recoverHelpers(log: (message: string) => void): Promise<void> {
+    let ids: string[];
+    try { ids = await fs.readdir(this.root); }
+    catch (error) {
+      if (isMissing(error)) return;
+      throw error;
+    }
+    for (const id of ids) {
+      try {
+        const wt = await this.read(id);
+        if (!wt?.helperPid || processAlive(wt.helperPid)) continue;
+        if (await statIfPresent(wt.cwd)) {
+          await this.commitHelper(id, "Recover work after the app closed");
+          await this.removeHelper(id);
+        } else if (!(await this.staleRegistrations(wt)).length) {
+          await fs.unlink(this.metadata(id));
+          await fs.rmdir(this.dir(id));
+        }
+      } catch (error) {
+        log(`[helpers] Kept checkout ${id}: ${(error as Error).message}`);
+      }
+    }
+  }
+
   async remove(id: string, inUse?: (cwd: string) => boolean | Promise<boolean>, authorize?: (wt: ManagedWorktree) => boolean): Promise<void> {
     return this.withWorktree(id, async (wt) => {
       const checkAccess = () => {
@@ -528,4 +568,9 @@ export class ManagedWorktrees {
       this.busy.delete(id);
     }
   }
+}
+
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
 }

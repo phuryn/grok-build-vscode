@@ -1,9 +1,14 @@
 import type { AcpProvider } from "./acp-backend";
+import { providerDisplayName } from "./provider-ui";
 
 export const AGENT_MCP_SERVER_NAME = "afkpilot";
 export const AGENT_MESSAGE_TEXT_MAX = 8_000;
 export const HELPER_TOOL_NAMES = ["start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper"] as const;
-export const HELPER_TOOL_ORDER = "Provided by AFK Pilot, the app this conversation runs in, not part of your own harness. Use your own subagent tool for more of the same agent. Use AFK Pilot's start_helper for a different agent. Do not start another agent's CLI from the shell while this tool is available.";
+export const HELPER_TOOL_ORDER = "AFK Pilot is the app this conversation runs in and runs several coding agents for one person. Use your own harness's tool if it can start the agent you need, otherwise use start_helper, then a CLI.";
+
+export function helperRoster(agents: readonly AcpProvider[]): string {
+  return `Connected agents: ${agents.map(agent => `${providerDisplayName(agent)} (${agent})`).join(", ") || "none"}.`;
+}
 
 export interface AgentToolReply {
   text: string;
@@ -47,18 +52,23 @@ export const AGENT_TOOLS = [
 const handle = { type: "string", description: "Handle returned by start_helper for this conversation." };
 const task = { type: "string", minLength: 1, maxLength: 12_000 };
 
-export const HELPER_TOOLS = [
+export const REVIEW_TASK_MAX = 256_000;
+
+export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boolean) {
+  return [
   {
     name: "start_helper",
-    description: HELPER_TOOL_ORDER + " When the person says ‘let Mistral write the tests’, call this tool with agent=vibe and mode=build. Use it the same way when the person names Grok, Claude, Codex or another connected agent for part of the task. For a large job, split independent work with clear file ownership. Keep small jobs with one agent. Brief the goal, constraints, owned files and how to verify the result. A helper sees nothing of this conversation and cannot ask the person. Check its result yourself. The agent that wrote something never reviews it. Merge a reported build helper's branch with Git yourself. If AFK Pilot asks the person, end your turn and wait for the outcome to arrive automatically.",
+    description: `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agents.includes("vibe") ? "For ‘let Mistral write the tests’, use agent=vibe, mode=build. " : ""}Delegate independent work with clear ownership, constraints and checks. Helpers see only their task. Verify the result and merge build branches yourself. ${reviewAvailable ? "For independent review use a fresh Codex review with the instructions in task or task_file. " : ""}If asked for consent, end your turn.`,
     inputSchema: { type: "object", properties: {
-      agent: { type: "string", enum: ["grok", "vibe", "codex", "claude", "muse", "agy", "deepseek"],
-        description: "grok = Grok Build, vibe = Mistral Vibe, codex = OpenAI Codex, claude = Claude Code, muse = Muse Code, agy = Antigravity, deepseek = DeepSeek." },
-      title: { type: "string", minLength: 1, maxLength: 100 }, task,
-      mode: { type: "string", enum: ["build", "read"], description: "Build starts from the committed version in its own worktree. Read inspects the project in place." },
+      agent: { type: "string", ...(agents.length ? { enum: agents } : {}) },
+      title: { type: "string", minLength: 1, maxLength: 100 },
+      task: { ...task, maxLength: REVIEW_TASK_MAX, description: "Use up to 12,000 characters for build or read. Review receives the exact text. Supply either task or task_file for a review." },
+      task_file: { type: "string", description: "Review only. UTF-8 prompt file inside the project, including .git." },
+      mode: { type: "string", enum: reviewAvailable ? ["build", "read", "review"] : ["build", "read"],
+        description: "Build uses a separate worktree. Read inspects in place." + (reviewAvailable ? " Review uses Codex and high or xhigh effort." : "") },
       model: { type: "string", maxLength: 200 }, effort: { type: "string", maxLength: 40 },
       project: { type: "string", maxLength: 1_000, description: "Exact name or folder of another project already open in AFK Pilot. Omit for your current project." },
-    }, required: ["agent", "title", "task", "mode"], additionalProperties: false },
+    }, required: ["agent", "title", "mode"], additionalProperties: false },
   },
   {
     name: "check_helper",
@@ -70,7 +80,7 @@ export const HELPER_TOOLS = [
   },
   {
     name: "message_helper",
-    description: "Give a finished helper a correction in the same conversation, using its same model, effort and checkout.",
+    description: "Give a finished build or read helper a correction in the same conversation, using its same model, effort and checkout.",
     inputSchema: { type: "object", properties: { handle, task }, required: ["handle", "task"], additionalProperties: false },
   },
   ...(["stop_helper", "finish_helper"] as const).map(name => ({
@@ -78,4 +88,5 @@ export const HELPER_TOOLS = [
     description: name === "stop_helper" ? "Stop work on this helper." : "Release a finished helper's checkout. The Git branch stays for you to merge.",
     inputSchema: { type: "object", properties: { handle }, required: ["handle"], additionalProperties: false },
   })),
-];
+  ];
+}

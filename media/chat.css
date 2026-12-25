@@ -2220,7 +2220,6 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
   color: var(--vscode-foreground, CanvasText);
   background: var(--vscode-editorWidget-background, color-mix(in srgb, currentColor 8%, transparent));
   border: 1px solid var(--vscode-editorWidget-border, color-mix(in srgb, currentColor 18%, transparent));
-  border-left: 3px solid var(--vscode-charts-green, var(--vscode-focusBorder, #4ec9b0));
   border-radius: 6px;
 }
 .welcome-announcement-icon {
@@ -3168,9 +3167,9 @@ body.thinking-hidden .msg.thinking { display: none; }
   color: var(--vscode-descriptionForeground);
   padding: 5px 10px;
   margin: 4px var(--pad);
-  border-left: 2px solid var(--vscode-charts-blue, #3794ff);
+  border: 1px solid var(--vscode-editorWidget-border);
   background: var(--vscode-textBlockQuote-background, rgba(55, 148, 255, 0.08));
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--radius);
 }
 /* A cancelled subagent was a user stop, not a failure ÔÇö reads muted, not red
    (mirrors the command path's grey [Cancelled] marker). */
@@ -3259,9 +3258,9 @@ body.thinking-hidden .msg.thinking { display: none; }
   color: var(--vscode-descriptionForeground);
   padding: 5px var(--run-progress-padding);
   margin: 4px var(--pad);
-  border-left: 2px solid var(--vscode-charts-blue, #3794ff);
+  border: 1px solid var(--vscode-editorWidget-border);
   background: var(--run-progress-fill);
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--radius);
 }
 .run-progress-card.run-progress-cancelled .run-progress-phase {
   opacity: 0.7;
@@ -3349,7 +3348,11 @@ body.thinking-hidden .msg.thinking { display: none; }
 .workflow-pin-alert { flex: none; font-size: .92em; color: var(--workflow-attention); }
 .workflow-pin[data-attention="waiting"] { --workflow-attention: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow)); }
 .workflow-pin[data-attention="failed"] { --workflow-attention: var(--vscode-errorForeground, var(--vscode-charts-red)); }
-.workflow-pin[data-attention]:not([data-attention=""]) .workflow-pin-card { border-left-color: var(--workflow-attention); }
+.workflow-pin-alert:not([hidden]) {
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  padding-inline: 5px;
+}
 .workflow-expanded[hidden], .workflow-dots[hidden], .workflow-phases[hidden], .workflow-roster[hidden], .workflow-agent-detail[hidden], .workflow-chevron[hidden] { display: none; }
 .workflow-tool-marker[hidden] { display: none; }
 .workflow-card .run-progress-row { flex-wrap: wrap; align-items: baseline; }
@@ -3600,6 +3603,60 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .delegation-chevron svg { width: 12px; height: 12px; }
 .delegation-chevron.is-open { transform: rotate(90deg); }
 .delegation-header .delegation-time[hidden] + .delegation-chevron { margin-left: auto; }
+.helper-card .delegation-kind,
+.workflow-pin-task .delegation-name { color: var(--vscode-foreground); font-weight: 600; }
+.helper-project {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 32%;
+  font-size: .92em;
+}
+.helper-project svg { flex: none; }
+.helper-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.helper-card .subagent-title { flex: 0 1 auto; }
+.helper-card .subagent-status { display: inline-flex; gap: 3px; align-items: center; overflow: visible; opacity: 1; }
+.helper-card .subagent-status[data-state]::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.helper-card .subagent-status[data-state="reported"]::before { background: currentColor; }
+.helper-card .subagent-status[data-state="stopped"]::before { border-radius: 1px; }
+.helper-card .subagent-status[data-state="failed"]::before,
+.helper-card .subagent-status[data-state="asked the person"]::before { display: none; }
+.helper-card .subagent-status[data-state="failed"],
+.helper-failure { color: var(--vscode-errorForeground); opacity: 1; }
+.helper-card .subagent-status[data-state="asked the person"] { color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground)); opacity: 1; }
+.helper-card .subagent-status[data-state="asked the person"],
+.card-attention {
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  padding: 1px 5px;
+}
+.card-attention { align-self: flex-start; font-size: .9em; color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground)); }
+.card.resolved .card-attention { display: none; }
+.helper-failure { margin: 3px 0; overflow-wrap: anywhere; }
+.helper-card:has(.helper-details:not([hidden])) .helper-failure { display: none; }
+.helper-details {
+  max-height: 36vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--vscode-foreground);
+  padding-bottom: 4px;
+}
+.helper-section-label { margin-top: 8px; color: var(--vscode-descriptionForeground); font-size: .92em; }
+.helper-task, .helper-file-list { white-space: pre-wrap; }
+.helper-answer > :first-child { margin-top: 0; }
+.helper-answer > :last-child { margin-bottom: 0; }
+.workflow-pin-task-body { flex: 1; min-width: 0; }
+.workflow-pin-task-meta { display: flex; align-items: baseline; gap: 5px; font-size: .92em; }
+.workflow-pin-task-meta .delegation-time:not([hidden])::before { content: "· "; }
 .delegation-header [hidden], .delegation-meta[hidden], .workflow-steps[hidden], .workflow-agents[hidden], .run-progress-actions[hidden] { display: none; }
 .workflow-card .delegation-header, .workflow-pin-run .delegation-header { flex-wrap: nowrap; gap: 6px; align-items: center; }
 .workflow-pin .delegation-header { padding-block: 4px; }
@@ -3610,17 +3667,25 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
   overflow-wrap: anywhere;
 }
 .workflow-pin-entry .delegation-time { margin-left: 0; white-space: nowrap; }
+.workflow-pin-run .workflow-heading { display: flex; align-items: center; gap: 6px; }
+.workflow-pin-run .workflow-heading > .run-progress-actions { margin: 0; }
 .workflow-pin-run .workflow-pin-toggle {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   row-gap: 0;
 }
-.workflow-pin-run .delegation-kind { display: none; }
-.workflow-pin-run .delegation-name { grid-column: 2; }
-.workflow-pin-run .delegation-dots { grid-column: 3; }
-.workflow-pin-run .delegation-time { grid-column: 4; }
-.workflow-pin-run .delegation-chevron { grid-column: 5; }
-.workflow-pin-run .delegation-status { grid-column: 2 / -1; grid-row: 2; }
+.workflow-pin-run .delegation-kind { grid-column: 2; grid-row: 2; font-size: 0; }
+.workflow-pin-run .delegation-kind::after {
+  content: attr(data-agent);
+  font-size: calc(var(--vscode-font-size, 13px) * .92);
+  font-weight: 400;
+}
+.workflow-pin-run .delegation-name { grid-column: 2 / 4; grid-row: 1; font-weight: 600; color: var(--vscode-foreground); }
+.workflow-pin-run .delegation-time { grid-column: 3; grid-row: 2; }
+.workflow-pin-run .delegation-time:not([hidden])::before { content: "· "; }
+.workflow-pin-run .delegation-status { grid-column: 4 / -1; grid-row: 2; }
+.workflow-pin-run .delegation-dots { grid-column: 4; grid-row: 1; }
+.workflow-pin-run .delegation-chevron { grid-column: 5; grid-row: 1; }
 .workflow-pin-run[data-attention="waiting"] .delegation-status { color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow)); }
 .workflow-pin-run[data-attention="failed"] .delegation-status { color: var(--vscode-errorForeground, var(--vscode-charts-red)); }
 .workflow-pin-jump {
@@ -6030,14 +6095,12 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 .card {
   background: var(--vscode-editorWidget-background);
   border: 1px solid var(--vscode-editorWidget-border);
-  border-left: 3px solid var(--vscode-charts-orange, #d7ba7d);
   border-radius: var(--radius);
   padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.card.plan { border-left-color: var(--vscode-charts-blue, #569cd6); }
 .card .card-title {
   font-weight: 600;
   font-size: var(--vscode-font-size, 13px);
@@ -6145,13 +6208,12 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 .agent-message-card .card-actions button.primary:hover {
   background: var(--vscode-button-hoverBackground);
 }
-.card.resolved { opacity: 0.5; border-left-color: var(--vscode-editorWidget-border); }
+.card.resolved { opacity: 0.5; }
 
 /* ---- resolved (minimized) permission card ---- */
 .card.permission.perm-resolved {
   opacity: 1; /* the muted line carries the de-emphasis, not the whole card */
   padding: 6px 10px;
-  border-left-color: var(--vscode-editorWidget-border);
 }
 .perm-resolved-line {
   display: flex;
@@ -6184,7 +6246,6 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 .card .plan-toggle:hover { text-decoration: underline; }
 
 /* ---------- question card (ask_user_question) ---------- */
-.card.question { border-left-color: var(--vscode-charts-blue, #3794ff); }
 /* "Grok is asking" / "You answered" reads as a small label so the question
    itself is the prominent line. */
 .card.question .card-title {
@@ -6202,7 +6263,7 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   font-family: var(--vscode-font-family);
 }
 /* Keep submitted and recovered answers readable and copyable. */
-.card.question.resolved { opacity: 1; border-left-color: var(--vscode-editorWidget-border); }
+.card.question.resolved { opacity: 1; }
 .card .question-answer {
   font-size: 13px;
   font-weight: 600;
@@ -6565,7 +6626,8 @@ body.session-superseded .msg-fork-btn {
   color: var(--vscode-descriptionForeground);
   padding: 5px 10px;
   margin: 4px 0;
-  border-left: 2px solid var(--vscode-charts-blue, #569cd6);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: var(--radius);
   background: var(--vscode-textBlockQuote-background, rgba(86, 156, 214, 0.08));
 }
 .plan-notice svg { flex-shrink: 0; opacity: 0.8; }

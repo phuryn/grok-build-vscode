@@ -64,6 +64,18 @@ function setup(methods: string[] = [], grantedCapabilities: string[] = []) {
   return { session, spawn, handshake, client, logs, fatal, event, raw, admission, exited, closed, command, connection, description, protocolError: (e: Error) => protocolError(e) };
 }
 
+it("starts a read helper with writes and shell disabled and no workspace trust", async () => {
+  const posture = new MuseBackend(undefined, "windows", undefined, "read").spawn({
+    cwd: "/scratch", cliPath: "/fake/muse", env: {},
+  });
+  vi.stubEnv("GROK_MUSE_POSTURE", posture.env.GROK_MUSE_POSTURE);
+  const s = setup();
+  await s.session.initialize();
+  expect(s.spawn.mock.calls[0][0].args).toEqual([
+    "serve", "--disable-write", "--disable-shell", "--no-session-log", "--disable-sandbox",
+  ]);
+});
+
 describe("Muse Auto-review profile", () => {
   const nativeProfile = {
     approvalMode: { mode: "onRequest" },

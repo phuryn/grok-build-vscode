@@ -1,6 +1,7 @@
 import { contextWindowSizes, type ContextWindowSelection } from "./context-selection";
 import { HELPER_DECLINE } from "./agent-helper-policy";
-import { HELPER_TOOL_ORDER } from "./agent-tools";
+import { helperRoster, HELPER_TOOL_ORDER } from "./agent-tools";
+import { HELPER_AGENTS_ENV } from "./agent-mcp";
 import type { RunAutoCompact } from "./auto-compact";
 import { advertisedFork, supportsSessionDeletion, type SessionGoal } from "./acp-backend";
 import type { ChildHistoryReplay, DelegatedWorkKind } from "./acp-backend";
@@ -57,6 +58,7 @@ import { grokCliNeedsShell } from "./cli-process";
 import { compareVersionTuple, parseGrokVersion } from "./cli-locator";
 import { resolvedTerminalShellDialect } from "./terminal-manager";
 import type { AcpBackend, AcpProvider, BackendSessionListEntry, BackendSessionListResult, BackendSteeringCapabilities } from "./acp-backend";
+import { isInternalProvider } from "./acp-backend";
 import { buildGrokAgentArgs, grokBackend } from "./grok-backend";
 import {
   parseWorktreeApply,
@@ -761,12 +763,14 @@ export class AcpClient extends EventEmitter {
       this.opts.log("[mcp] Could not prepare connectors. Starting the conversation without them.");
     }
     const sessionServers = await this.mcpServersForSession();
-    if (this.provider === "claude" && sessionServers.some(server => server.name === AGENT_MCP_SERVER_NAME
-      && "env" in server && server.env?.some(value => value.name === "AFKPILOT_MCP_HELPERS" && value.value === "1"))) {
+    const helperServer = sessionServers.find(server => server.name === AGENT_MCP_SERVER_NAME
+      && "env" in server && server.env?.some(value => value.name === "AFKPILOT_MCP_HELPERS" && value.value === "1"));
+    if (this.provider === "claude" && helperServer && "env" in helperServer) {
+      const agents = (helperServer.env.find(entry => entry.name === HELPER_AGENTS_ENV)?.value ?? "").split(",").filter(isInternalProvider);
       // The system-prompt preset carries the same routing guidance into the
       // Claude SDK even when MCP discovery defers the tool descriptions.
       params = { ...params, _meta: { ...params._meta as object,
-        systemPrompt: { append: HELPER_TOOL_ORDER + " If the person says ‘let Mistral write the tests’, use the AFK Pilot MCP tool with agent=vibe. Use tool discovery if the server's tools are deferred." },
+        systemPrompt: { append: `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agents.includes("vibe") ? "For ‘let Mistral write the tests’, use agent=vibe. " : ""}Use tool discovery if the tools are deferred.` },
       } };
     }
     if (this.provider === "deepseek") {
@@ -948,7 +952,10 @@ export class AcpClient extends EventEmitter {
       if (this.provider === "grok" || this.provider === "claude" || this.provider === "agy") await this.setMode("plan");
       else if (this.provider === "codex") await this.setMode("askApproval");
       else if (this.provider === "vibe") await this.setMode("agent");
-      else throw new Error(`${this.backend.processName} has no verified read-only mode for helpers.`);
+      // Muse and DeepSeek set their read-only posture on the serving process.
+      else if (this.provider !== "muse" && this.provider !== "deepseek") {
+        throw new Error(`${this.backend.processName} has no verified read-only mode for helpers.`);
+      }
     } else {
       if (this.provider === "codex") await this.setMode("agent-full-access");
       if (this.provider === "grok") await this.setMode("default");

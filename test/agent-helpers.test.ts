@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AcpClient } from "../src/acp";
-import { AgentHelpers, MAX_HELPER_STARTS, type HelperRequest } from "../src/agent-helpers";
-import { HELPER_CONSENT_PREFIX, isHelperMcpPermission } from "../src/agent-helper-policy";
+import { AgentHelpers, MAX_HELPER_STARTS, type HelperCard, type HelperRequest } from "../src/agent-helpers";
+import { HELPER_APP_CLOSED, HelperCardHistory } from "../src/helper-card-history";
+import { HELPER_CONSENT_PREFIX, HELPER_REPORT_INTRO, isHelperMcpPermission } from "../src/agent-helper-policy";
 import { ManagedWorktrees } from "../src/managed-worktrees";
 import { runGit } from "../src/git-run";
 import type { HostMsg } from "../src/protocol";
@@ -44,6 +47,7 @@ async function setup(git = true) {
   const registry = new AgentHelpers({
     worktrees,
     async createClient(request, folder, signal) {
+      if (request.mode === "review") throw new Error("Unexpected ACP review");
       created.push(folder);
       const client = new AcpClient({
         cliPath: fake, cwd: folder, signal,
@@ -253,6 +257,116 @@ it("refuses a known signed-out agent before offering permission and persists pri
   sidebar.storeHelperMarker("sessions", id);
   const restarted = Object.assign(Object.create(GrokSidebar.prototype), { helperRoot: sidebar.helperRoot });
   expect(restarted.isHelperSession(id)).toBe(true);
+});
+
+it("restores finished and interrupted cards to their owner and replays them to a phone", async () => {
+  const { dir, frames, registry, lead, start, check } = await setup(false);
+  const finished = await start("SCENARIO_HELPER_WRITE", "read");
+  await check(finished.handle);
+  const running = await start("SCENARIO_HELPER_WAIT", "read");
+  const root = path.join(dir, "cards");
+  const log = vi.fn();
+  const store = new HelperCardHistory(root, log);
+  for (const frame of frames as HelperCard[]) {
+    store.save("lead-a", frame, 1, frame.snapshot.toolCallId === finished.handle ? "launch-a" : "launch-b");
+  }
+  expect((await registry.call(new Session(), "check_helper", { handle: running.handle })).isError).toBe(true);
+  const restored = new HelperCardHistory(root, log);
+  expect(restored.load("lead-b")).toEqual([]);
+  const snapshots = restored.load("lead-a").map(card => card.frame);
+  expect(snapshots).toHaveLength(2);
+  expect(snapshots[0].snapshot._meta.helperCard).toMatchObject({ state: "reported", answer: '["write refused"]' });
+  expect(snapshots[1].snapshot).toMatchObject({ status: "cancelled", _meta: { helperCard: { reason: HELPER_APP_CLOSED } } });
+  expect(snapshots[1].snapshot.stopToken).toBeUndefined();
+  const sidebar = Object.create(GrokSidebar.prototype);
+  Object.assign(sidebar, { helperCards: restored, helperRoot: path.join(dir, "markers"), replayHelperCards: new WeakMap(),
+    emitEditorSession: vi.fn(), sendRemoteSession: vi.fn(), sendRemoteHistorySnapshot: vi.fn(), refreshWorkflowCompletions: vi.fn() });
+  const reopened = new Session();
+  reopened.provider = "claude";
+  await sidebar.replayLoadedHistory(reopened, async () => {
+    reopened.userMessageCount = 1;
+    sidebar.emit(reopened, { type: "userMessageChunk", text: "Read the project" });
+    for (const id of ["launch-a", "launch-b"]) {
+      sidebar.emit(reopened, { type: "toolCall", call: { toolCallId: id, title: "mcp__afkpilot__start_helper" } });
+      sidebar.emit(reopened, { type: "messageChunk", text: "Next part of the chat." });
+    }
+  }, "lead-a");
+  expect(reopened.buffer.filter(frame => ["toolCall", "subagentUpdate", "messageChunk"].includes(frame.type))
+    .map(frame => frame.type)).toEqual(["toolCall", "subagentUpdate", "messageChunk", "toolCall", "subagentUpdate", "messageChunk"]);
+  const late = bracketRemoteSnapshot([...reopened.buffer, ...Array.from({ length: 11 }, (): HostMsg =>
+    ({ type: "userMessage", text: "Later message" }))], false);
+  const phone = bootWebview({ remote: true });
+  for (const frame of late) dispatch(phone.window, frame);
+  expect([...phone.doc.querySelectorAll(".helper-card .subagent-status")].map(node => node.textContent)).toEqual(["reported", "stopped"]);
+  expect(phone.doc.querySelector(".workflow-pin")).toBeNull();
+  sidebar.storeHelperMarker("denied", "lead-a");
+  const refusal = sidebar.helperMarker("denied", "lead-a");
+  sidebar.removeHelperHistory("lead-a");
+  await expect(fs.stat(refusal)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(restored.load("lead-a")).toEqual([]);
+  expect(log).not.toHaveBeenCalled();
+});
+
+it("recovers a dead window's checkout without removing another window's work", async () => {
+  const { dir, cwd, sh } = await setup();
+  const root = path.join(dir, "recover");
+  const worktrees = new ManagedWorktrees(root);
+  const helperBase = await sh("rev-parse", "HEAD");
+  const crashed = await worktrees.create(cwd, "crashed", "afk/helper-", { helperBase });
+  const active = await worktrees.create(cwd, "active", "afk/helper-", { helperBase });
+  const child = spawn(process.execPath, ["-e", ""], { windowsHide: true });
+  await once(child, "exit");
+  const record = path.join(root, crashed.id, "worktree.json");
+  const payload = JSON.parse(await fs.readFile(record, "utf8"));
+  await fs.writeFile(record, JSON.stringify({ ...payload, helperPid: child.pid }));
+  await fs.writeFile(path.join(crashed.cwd, "recovered.txt"), "keep this");
+  await fs.writeFile(path.join(active.cwd, "unsaved.txt"), "still running");
+  await new ManagedWorktrees(root).recoverHelpers(message => { throw new Error(message); });
+  expect(await sh("show", `${crashed.branch}:recovered.txt`)).toBe("keep this");
+  await expect(fs.stat(crashed.cwd)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(path.join(active.cwd, "unsaved.txt"), "utf8")).toBe("still running");
+});
+
+it("runs two leads independently and stops only the selected lead's helper", async () => {
+  const { registry, start, lead, project, check, created } = await setup(false);
+  const other = new Session();
+  cleanups.push(() => registry.stopAll(other, true));
+  const first = await start("SCENARIO_HELPER_WAIT", "read");
+  const second = JSON.parse((await registry.start(other, { agent: "grok", title: "Other lead", mode: "read",
+    task: "SCENARIO_HELPER_WAIT" }, project, false, () => {})).text);
+  expect([first.status, second.status]).toEqual(["running", "running"]);
+  await vi.waitFor(() => expect(created).toHaveLength(2));
+  expect((await registry.call(lead, "stop_helper", { handle: second.handle })).isError).toBe(true);
+  await registry.call(lead, "stop_helper", { handle: first.handle });
+  expect(await check(first.handle)).toMatchObject({ status: "stopped" });
+  expect(JSON.parse((await registry.call(other, "check_helper", { handle: second.handle })).text)).toMatchObject({ status: "running" });
+});
+
+it("shows only the helper card when the lead's harness reports tools and result delivery", () => {
+  const { doc, window } = bootWebview({ remote: true });
+  dispatch(window, { type: "toolCall", call: { toolCallId: "helper-tool", kind: "other", title: "MCP call" } });
+  dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "helper-tool", title: "MCP: afkpilot/start_helper", status: "completed" } });
+  dispatch(window, { type: "toolCall", call: { toolCallId: "check", title: "check_helper", rawOutput: { server_name: "afkpilot", tool_name: "check_helper" } } });
+  dispatch(window, { type: "subagentUpdate", snapshot: {
+    toolCallId: "helper-card", kind: "subagent", title: "Mistral Vibe · Checkout tests", status: "failed",
+    rawInput: { prompt: "Write tests" }, _meta: { afkPilotHelper: true, helperCard: {
+      agent: "vibe", name: "Mistral Vibe", title: "Checkout tests", state: "failed", reason: "The tests could not run.",
+      model: "Mistral 5 Flash", branch: "afk/helper-tests", durationMs: 2000, answer: "A test file was drafted.",
+    } },
+  } });
+  dispatch(window, { type: "userMessage", text: HELPER_REPORT_INTRO + '\n\n{"status":"failed"}' });
+  dispatch(window, { type: "historyReplay", active: true });
+  dispatch(window, { type: "userMessageChunk", text: HELPER_REPORT_INTRO + "\n\n", startsMessage: true });
+  dispatch(window, { type: "userMessageChunk", text: '{"replayedReport":"hidden"}' });
+  dispatch(window, { type: "messageChunk", text: "The agent can still reply." });
+  dispatch(window, { type: "historyReplay", active: false });
+  expect(doc.querySelectorAll(".helper-card")).toHaveLength(1);
+  expect(doc.querySelector(".helper-failure")?.textContent).toBe("The tests could not run.");
+  expect(doc.querySelector(".helper-card .subagent-label")?.textContent).toBe("Mistral");
+  expect(doc.body.textContent).not.toMatch(/MCP call|check_helper|helper results|See the helper card|replayedReport/);
+  click(window, doc.querySelector(".helper-card .subagent-row")!);
+  expect(doc.querySelector(".helper-details")?.textContent).toContain("TaskWrite testsResultA test file was drafted.");
+  expect(doc.querySelector(".helper-details")?.textContent).toContain("Mistral 5 Flash · afk/helper-tests");
 });
 
 it("releases a fake lead's tool call while consent waits and runs the fake helper after Yes", async () => {

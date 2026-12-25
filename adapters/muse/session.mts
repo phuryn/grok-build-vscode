@@ -242,6 +242,8 @@ export class MuseSession {
       || (posture.mode !== "yolo" && posture.shellSandbox !== false));
     this.assertSandbox(this.approvalMode);
     const args = ["serve"];
+    if (posture.helperMode === "read") args.push("--disable-write", "--disable-shell");
+    if (posture.helperMode === "read" || posture.helperMode === "build") args.push("--no-session-log");
     if (posture.compact) {
       args.push("-c", `context_compaction.soft_threshold=${posture.compact.soft}`,
         "-c", `context_compaction.hard_threshold=${posture.compact.hard}`);
@@ -251,7 +253,7 @@ export class MuseSession {
       && (posture.sandboxNetwork === "restricted" || posture.sandboxNetwork === "enabled")) {
       args.push("--sandbox-network", posture.sandboxNetwork);
     }
-    this.trustWorkspace = posture.trustWorkspaces !== false;
+    this.trustWorkspace = !posture.helperMode && posture.trustWorkspaces !== false;
     if (this.trustWorkspace) args.push("--trust-workspace");
     const methods = this.probeMethods(executable).catch(error => {
       this.log(`Muse schema export unavailable: ${String(error)}`);

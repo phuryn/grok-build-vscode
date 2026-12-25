@@ -113,7 +113,7 @@ export function bracketRemoteSnapshot(buffer: readonly HostMsg[], liveClient = t
   const boundaries = replayUserBoundaries(buffer);
   const delegated = remoteDelegatedWork(buffer, liveClient);
   const messagesAt = (start: UserBoundary) => {
-    const work = delegated(start.index);
+    const work = delegated(start.index, true);
     // A lower revision in the retained suffix cannot revive a run whose
     // newer, terminal revision was cut. The desk also rejects that revision.
     const messages = snapshotMessages(buffer, start).filter(msg => msg.type !== "runProgress"

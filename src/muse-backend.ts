@@ -33,7 +33,7 @@ export class MuseBackend implements AcpBackend<"muse"> {
   readonly usesClientPlanGate = false;
 
   constructor(private readonly posture?: MusePosture, private readonly sandboxUnavailable?: MuseSandboxUnavailable,
-    private readonly autoReviewFallback?: MuseDefaultMode) {}
+    private readonly autoReviewFallback?: MuseDefaultMode, private readonly helperMode?: "read" | "build") {}
 
   spawn(options: BackendSpawnOptions) {
     const window = options.modelWindow ?? MUSE_DEFAULT_CONTEXT_WINDOW;
@@ -51,6 +51,7 @@ export class MuseBackend implements AcpBackend<"muse"> {
         GROK_MUSE_POSTURE: JSON.stringify({ ...this.posture, sandboxUnavailable: this.sandboxUnavailable,
           ...(this.sandboxUnavailable ? { shellSandbox: false } : {}),
           autoReviewFallback: this.autoReviewFallback,
+          ...(this.helperMode ? { helperMode: this.helperMode } : {}),
           ...(compact ? { compact } : {}) }) },
       shell: false,
       autoCompact,
