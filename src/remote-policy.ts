@@ -85,8 +85,17 @@ function shiftCounterMessage(msg: HostMsg, dropped: DroppedCounters): HostMsg | 
 function snapshotMessages(buffer: readonly HostMsg[], start: UserBoundary): HostMsg[] {
   const prefix = buffer.slice(0, start.index);
   const dropped = { ...start, droppedHistoryEvents: historyEventCount(prefix) };
+  const helperConsents = new Map<number | string, HostMsg>();
+  for (const msg of buffer) {
+    if (msg.type === "clearMessages" || msg.type === "exit") helperConsents.clear();
+    else if (msg.type === "permissionRequest" && typeof msg.req._meta?.afkPilotHelperConsent === "string") {
+      helperConsents.set(msg.req.id, msg);
+    } else if (msg.type === "permissionResolved") helperConsents.delete(msg.requestId);
+  }
+  const activeHelperConsents = new Set(helperConsents.values());
   // A byte cut can remove a queue even before the first ordinary prompt.
-  const preamble = prefix.filter(msg => msg.type === "planHistoryQueue" || msg.type === "permissionHistoryQueue");
+  const preamble = prefix.filter(msg => msg.type === "planHistoryQueue" || msg.type === "permissionHistoryQueue"
+    || activeHelperConsents.has(msg));
   return [...preamble, ...buffer.slice(start.index)].flatMap(msg => {
     if (msg.type === "historyReplay") return [];
     const shifted = shiftCounterMessage(msg, dropped);

@@ -94,12 +94,14 @@ export function hasLiveDelegatedWork(buffer: readonly HostMsg[]): boolean {
 export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: boolean) {
   const workflows = new Map<string, { index: number; frame: WorkflowFrame }>();
   const agents = new Map<string, Subagent>();
+  const helpers = new Map<string, { first: number; index: number; frame: HostMsg; running: boolean }>();
   let replaying = false;
   let lastTurnEnd = -1;
   for (const [index, msg] of buffer.entries()) {
     if (msg.type === "exit" || msg.type === "clearMessages") {
       workflows.clear();
       agents.clear();
+      helpers.clear();
     } else if (msg.type === "historyReplay") {
       replaying = msg.active;
     } else if (msg.type === "runProgress" && msg.update.kind === "workflow") {
@@ -131,6 +133,12 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
         }
       }
     } else if (msg.type === "subagentUpdate") {
+      const helper = msg.snapshot;
+      if (helper && record(helper._meta).afkPilotHelper === true && helper.toolCallId) {
+        const first = helpers.get(helper.toolCallId)?.first ?? index;
+        helpers.set(helper.toolCallId, { first, index, frame: msg, running: helper.status === "in_progress" });
+        continue;
+      }
       const update = record(msg.update);
       const id = string(update.subagent_id);
       const cards = [...agents.values()];
@@ -155,6 +163,10 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
   return (start: number) => {
     const before: HostMsg[] = [], after: HostMsg[] = [];
     const finishedBeforeWindow = new Set<string>();
+    for (const helper of helpers.values()) {
+      if (helper.first >= start || !liveClient) continue;
+      if (helper.running && helper.index < start) before.push(helper.frame);
+    }
     for (const { index, frame } of workflows.values()) {
       if (index >= start) continue;
       if (frame.update.done) finishedBeforeWindow.add(frame.update.id);

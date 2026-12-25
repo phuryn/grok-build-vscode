@@ -40,6 +40,10 @@ if (argv.length === 1 && argv[0] === "--version") {
   process.exit(0);
 }
 function argvOk(a) {
+  if (a[0] === "--no-memory" && a[1] === "--no-subagents") {
+    if (a[2] !== "--tools" || !a[3]?.startsWith("read_file,list_dir,grep,glob,ask_user_question")) return false;
+    return argvOk(a.slice(4).filter(arg => arg !== "--no-leader"));
+  }
   if (a.length === 2) return a[0] === "agent" && a[1] === "stdio";
   if (a.length === 4) return a[0] === "agent" && a[1] === "--reasoning-effort" && VALID_EFFORT.has(a[2]) && a[3] === "stdio";
   return false;
@@ -74,6 +78,7 @@ function callClient(method, params) {
 
 const { createFakeSessionState } = require("./fake-session-state.cjs");
 const sessions = createFakeSessionState({ env: process.env });
+let helperTools;
 const PLAN_PATH = process.env.FAKE_PLAN_PATH || "/tmp/fake-grok-home/.grok/sessions/cwd-x/sess-y/plan.md";
 const WORKSPACE_FILE = (process.env.FAKE_WORKSPACE_ROOT || "/tmp/fake-workspace") + "/file.ts";
 const RELATIVE_WORKSPACE_FILE = "relative-file.ts";
@@ -231,6 +236,7 @@ rl.on("line", async (line) => {
       process.stderr.write(`INITIALIZE_CAPS: ${JSON.stringify(params && params.clientCapabilities)}\n`);
       return respondOk(id, { protocolVersion: 1, serverCapabilities: {} });
     case "session/new": {
+      helperTools = params?.mcpServers?.find(server => server.name === "afkpilot");
       const sid = sessions.onNew();
       persistNewSession(sid, params?.cwd);
       // FAKE_NEW_SESSION_DELAY_MS makes the agent slow ON PURPOSE.
@@ -365,6 +371,56 @@ async function runScenario(promptId, text, params) {
     // replay-only de-dup is faithfully exercised by the whole integration suite
     // — the regression that doubled every sent message lived exactly here.
     notify("session/update", { sessionId: sessions.id, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } } });
+
+    if (text === "SCENARIO_PLATFORM_HELPER_LEAD") {
+      const request = { agent: "grok", title: "Inspect", task: "SCENARIO_HELPER_WRITE", mode: "read" };
+      const permission = await callClient("session/request_permission", {
+        sessionId: sessions.id,
+        toolCall: { toolCallId: "start", kind: "other", title: "afkpilot__start_helper" },
+        options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+      });
+      if (permission?.result?.outcome?.outcome !== "selected") throw new Error("The platform permission did not settle");
+      const env = Object.fromEntries(helperTools.env.map(({ name, value }) => [name, value]));
+      const response = await fetch(env.AFKPILOT_MCP_URL, {
+        method: "POST",
+        headers: { authorization: `Bearer ${fs.readFileSync(env.AFKPILOT_MCP_TOKEN_FILE, "utf8")}` },
+        body: JSON.stringify({ name: "start_helper", arguments: request }),
+      });
+      const reply = await response.json();
+      notify("session/update", { sessionId: sessions.id, update: {
+        sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply.text },
+      } });
+      respondOk(promptId, { stopReason: "end_turn" });
+      return;
+    }
+
+    if (text.includes("SCENARIO_HELPER_")) {
+      const sessionId = sessions.id;
+      if (text.includes("SCENARIO_HELPER_WAIT")) return;
+      if (text.includes("SCENARIO_HELPER_EMPTY")) {
+        respondOk(promptId, { stopReason: "end_turn" });
+        return;
+      }
+      const answer = [];
+      if (text.includes("SCENARIO_HELPER_WRITE")) {
+        const permission = await callClient("session/request_permission", {
+          sessionId, toolCall: { toolCallId: "edit", kind: "edit", title: "Write helper.txt" },
+          options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+        });
+        const write = await callClient("fs/write_text_file", { sessionId, path: "helper.txt", content: text.split("\n").at(-1) });
+        answer.push(permission?.result?.outcome?.outcome === "selected" && !write.error ? "write allowed" : "write refused");
+      }
+      if (text.includes("SCENARIO_HELPER_QUESTIONS")) {
+        const question = await callClient("x.ai/ask_user_question", { sessionId, questions: [{ question: "Can I continue?" }] });
+        const plan = await callClient("x.ai/exit_plan_mode", { sessionId, planContent: "A plan" });
+        const trust = await callClient("fake/request_folder_trust", { sessionId });
+        const terminal = await callClient("terminal/create", { sessionId, command: "node -e \"0\"" });
+        answer.push(question.result, plan.result, !!trust.error, !!terminal.error);
+      }
+      notify("session/update", { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(answer) } } });
+      respondOk(promptId, { stopReason: "end_turn" });
+      return;
+    }
 
     if (text === "SCENARIO_DELETE_DURING_REPLY" && process.env.FAKE_GROK_WRITER_PID_FILE) {
       fs.writeFileSync(process.env.FAKE_GROK_WRITER_PID_FILE, String(process.pid));

@@ -1,4 +1,6 @@
 import { contextWindowSizes, type ContextWindowSelection } from "./context-selection";
+import { HELPER_DECLINE } from "./agent-helper-policy";
+import { HELPER_TOOL_ORDER } from "./agent-tools";
 import type { RunAutoCompact } from "./auto-compact";
 import { advertisedFork, supportsSessionDeletion, type SessionGoal } from "./acp-backend";
 import type { ChildHistoryReplay, DelegatedWorkKind } from "./acp-backend";
@@ -115,6 +117,10 @@ export interface AcpClientOptions {
   backend?: AcpBackend;
   /** Read-only auxiliary ACP connections never service agent requests. */
   refuseServerRequests?: boolean;
+  headlessHelper?: {
+    mode: "build" | "read";
+    hideSession: (id: string) => void;
+  };
   initializeTimeoutMs?: number;
   /** Banner or `X.Y.Z` from the grok version probe. Ignored for other providers. */
   grokVersion?: string;
@@ -629,7 +635,21 @@ export class AcpClient extends EventEmitter {
       modelWindow: this.opts.modelWindow,
     });
     this.autoCompact = spawnSpec.autoCompact;
-    const { args } = spawnSpec;
+    const helper = this.opts.headlessHelper;
+    const args = helper && this.provider === "grok"
+      ? ["--no-memory", "--no-subagents", "--tools", helper.mode === "read"
+        ? "read_file,list_dir,grep,glob,ask_user_question"
+        : "read_file,list_dir,grep,glob,ask_user_question,write_file,edit_file,apply_patch,run_terminal_command,get_command_or_subagent_output",
+        ...spawnSpec.args.filter(arg => arg !== "--no-leader").flatMap(arg => arg === "agent" ? ["agent", "--no-leader"] : [arg])]
+      : spawnSpec.args;
+    const env = helper && this.provider === "vibe" ? {
+      ...spawnSpec.env,
+      VIBE_MCP_SERVERS: "[]",
+      VIBE_DISABLED_TOOLS: "[]",
+      VIBE_ENABLED_TOOLS: JSON.stringify(helper.mode === "read" ? ["read_file", "grep", "ask_user_question"]
+        : ["read_file", "grep", "write_file", "edit", "bash", "git_bash", "windows_shell", "experimental_bash",
+          "todo", "ask_user_question"]),
+    } : spawnSpec.env;
     const needsShell = this.provider === "grok"
       ? grokCliNeedsShell(this.opts.cliPath)
       : spawnSpec.shell;
@@ -642,7 +662,7 @@ export class AcpClient extends EventEmitter {
     try {
       this.proc = spawn(spawnSpec.command, args, {
         cwd: this.opts.cwd,
-        env: spawnSpec.env,
+        env,
         shell: needsShell,
       });
     } catch (error) {
@@ -729,6 +749,7 @@ export class AcpClient extends EventEmitter {
   }
 
   private async requestSessionWithMcp(method: "session/new" | "session/load" | "session/resume", params: Record<string, unknown>) {
+    if (this.opts.headlessHelper) return this.request(method, { ...params, mcpServers: [] });
     let connectors: AcpMcpServer[] = [];
     this.connectorNotice = undefined;
     this.deepseekAgentMessaging = false;
@@ -740,6 +761,14 @@ export class AcpClient extends EventEmitter {
       this.opts.log("[mcp] Could not prepare connectors. Starting the conversation without them.");
     }
     const sessionServers = await this.mcpServersForSession();
+    if (this.provider === "claude" && sessionServers.some(server => server.name === AGENT_MCP_SERVER_NAME
+      && "env" in server && server.env?.some(value => value.name === "AFKPILOT_MCP_HELPERS" && value.value === "1"))) {
+      // The system-prompt preset carries the same routing guidance into the
+      // Claude SDK even when MCP discovery defers the tool descriptions.
+      params = { ...params, _meta: { ...params._meta as object,
+        systemPrompt: { append: HELPER_TOOL_ORDER + " If the person says ‘let Mistral write the tests’, use the AFK Pilot MCP tool with agent=vibe. Use tool discovery if the server's tools are deferred." },
+      } };
+    }
     if (this.provider === "deepseek") {
       const { connectorLabel, prepareDeepSeekConnectors } = await import("./deepseek-connectors");
       const all = [...connectors, ...sessionServers];
@@ -804,9 +833,15 @@ export class AcpClient extends EventEmitter {
       cwd: this.opts.cwd,
       ...this.backend.sessionParams?.(this.opts.cwd),
       ...this.handoffSessionParams(),
+      ...(this.opts.headlessHelper && this.provider === "claude" ? { _meta: { claudeCode: { options: {
+        settingSources: [], strictMcpConfig: true, persistSession: false,
+        ...(this.opts.headlessHelper.mode === "read" ? { tools: ["Read", "Glob", "Grep", "AskUserQuestion"] }
+          : { tools: ["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "Bash", "AskUserQuestion"] }),
+      } } } } : {}),
     });
     try {
       raw = await open();
+      if (typeof raw?.sessionId === "string") this.opts.headlessHelper?.hideSession(raw.sessionId);
       const source = this.provider === "vibe" ? this.opts.worktreeOf : undefined;
       const offer = source && vibeWorkspaceTrustOffer(raw);
       if (offer && await this.copyVibeTrust(offer.trust === "trust_repo" ? source.repository : source.folder, raw.sessionId, offer.trust)) {
@@ -831,7 +866,7 @@ export class AcpClient extends EventEmitter {
     // the spawn flag only when it's absent.
     this.currentReasoningEffort =
       this.availableModels.find((m) => m.modelId === this.currentModelId)?.reasoningEffort ||
-      this.opts.effort ||
+      (this.opts.headlessHelper ? undefined : this.opts.effort) ||
       undefined;
     // Adapters take effort as an RPC AFTER session/new (below), so what the CLI
     // just advertised is its own config default -- while `session` is the frame
@@ -844,7 +879,7 @@ export class AcpClient extends EventEmitter {
     // model actually offers, since an off-menu level is refused below and the
     // CLI's own value is then the honest thing to show.
     const requestedEffort = this.opts.effort;
-    if (requestedEffort && this.provider !== "grok") {
+    if (requestedEffort && this.provider !== "grok" && !this.opts.headlessHelper) {
       const current = this.availableModels.find((m) => m.modelId === this.currentModelId);
       if (current?.reasoningEfforts?.includes(requestedEffort)) {
         this.currentReasoningEffort = requestedEffort;
@@ -900,6 +935,26 @@ export class AcpClient extends EventEmitter {
     }
     await this.refreshContextSelection();
     return { sessionId: res.sessionId };
+  }
+
+  async prepareHeadlessHelper(effort?: string): Promise<void> {
+    const helper = this.opts.headlessHelper;
+    if (!helper) throw new Error("Missing helper policy.");
+    if (this.vibeTrust) {
+      this.emit("helperRefused", "Folder trust was declined. " + HELPER_DECLINE);
+      await this.decideVibeTrust("decline");
+    }
+    if (helper.mode === "read") {
+      if (this.provider === "grok" || this.provider === "claude" || this.provider === "agy") await this.setMode("plan");
+      else if (this.provider === "codex") await this.setMode("askApproval");
+      else if (this.provider === "vibe") await this.setMode("agent");
+      else throw new Error(`${this.backend.processName} has no verified read-only mode for helpers.`);
+    } else {
+      if (this.provider === "codex") await this.setMode("agent-full-access");
+      if (this.provider === "grok") await this.setMode("default");
+      if (this.provider === "claude" || this.provider === "agy" || this.provider === "vibe") await this.setMode("agent");
+    }
+    if (effort && effort !== this.currentReasoningEffort) await this.setReasoningEffort(effort).catch(() => false);
   }
 
   async loadSession(sessionId: string, modelId?: string, resumeOnly = false): Promise<{ sessionId: string }> {
@@ -2582,6 +2637,11 @@ export class AcpClient extends EventEmitter {
         return;
       }
       if (method === "fs/write_text_file") {
+        if (this.opts.headlessHelper?.mode === "read") {
+          this.emit("helperRefused", `Write ${params.path}: ${HELPER_DECLINE}`);
+          this.respondError(id, PLAN_BLOCKED_CODE, HELPER_DECLINE);
+          return;
+        }
         if (!this.fsWrite) throw new Error("fsWrite handler not registered");
         // Snoop grok's own plan.md write as a fallback. Current CLIs send
         // exit_plan_mode with planContent populated; sidebar.ts prefers
@@ -2604,6 +2664,11 @@ export class AcpClient extends EventEmitter {
         return;
       }
       if (method === "terminal/create") {
+        if (this.opts.headlessHelper?.mode === "read") {
+          this.emit("helperRefused", `Run ${params.command}: ${HELPER_DECLINE}`);
+          this.respondError(id, PLAN_BLOCKED_CODE, HELPER_DECLINE);
+          return;
+        }
         if (!this.terminal) throw new Error("terminal handler not registered");
         if (this.usesClientPlanGate && shouldBlockTerminal(params.command, {
           active: this.planActive,
@@ -2683,6 +2748,24 @@ export class AcpClient extends EventEmitter {
             ? { _meta: normalizedParams._meta }
             : {}),
         };
+        if (this.opts.headlessHelper) {
+          const call = req.toolCall;
+          const kind = call?.kind?.toLowerCase();
+          const ordinary = kind === "read" || kind === "search"
+            || this.opts.headlessHelper.mode === "build" && (kind === "edit" || kind === "delete"
+              || kind === "move" || kind === "execute");
+          const identity = `${call?.title ?? ""} ${call?.rawInput?.tool_name ?? ""}`;
+          const ask = /ask.?user|elicitation|question|mcp[_.:/]|sign.?in|trust|exit.?plan/i.test(identity)
+            || typeof call?.rawInput?.server === "string" || /^mcp$/i.test(String(call?.rawInput?.variant));
+          const own = !!this.sessionId && (!req.sessionId || req.sessionId === this.sessionId);
+          const option = own && ordinary && !ask && req.options.find(option => option.kind === "allow_once");
+          if (option) this.respondPermission(id, option.optionId);
+          else {
+            this.emit("helperRefused", `${call?.title ?? "Permission"}: ${HELPER_DECLINE}`);
+            this.respondPermissionCancelled(id);
+          }
+          return;
+        }
         this.emit("permissionRequest", req);
         return; // response is async, host calls respondPermission()
       }
@@ -2690,12 +2773,22 @@ export class AcpClient extends EventEmitter {
         method === "x.ai/exit_plan_mode" ||
         method === "_x.ai/exit_plan_mode"
       ) {
+        if (this.opts.headlessHelper) {
+          this.emit("helperRefused", `Plan approval: ${params?.planContent ?? params?.plan ?? ""} ${HELPER_DECLINE}`);
+          this.respondExitPlan(id, "rejected");
+          return;
+        }
         const req: ExitPlanRequest = {
           id,
           sessionId: params?.sessionId ?? this.sessionId ?? "",
           plan: params?.planContent ?? params?.plan ?? params?.input?.plan ?? "",
         };
         this.emit("exitPlanRequest", req);
+        return;
+      }
+      if (method === "elicitation/create" && this.opts.headlessHelper) {
+        this.emit("helperRefused", `Question: ${JSON.stringify(params?.message ?? params?.requestedSchema ?? "")}. ${HELPER_DECLINE}`);
+        this.respondOk(id, { action: "decline" });
         return;
       }
       if (method === "elicitation/create" && this.backend instanceof VibeBackend) {
@@ -2716,6 +2809,11 @@ export class AcpClient extends EventEmitter {
         method === "x.ai/ask_user_question" ||
         method === "_x.ai/ask_user_question"
       ) {
+        if (this.opts.headlessHelper) {
+          this.emit("helperRefused", `Question: ${JSON.stringify(params?.questions ?? [])}. ${HELPER_DECLINE}`);
+          this.respondQuestionCancelled(id);
+          return;
+        }
         const req: QuestionRequest = {
           id,
           sessionId: params?.sessionId ?? this.sessionId ?? "",
@@ -2821,6 +2919,11 @@ export class AcpClient extends EventEmitter {
       }
 
       // unknown server request: emit + ack so the agent doesn't hang
+      if (this.opts.headlessHelper && id != null) {
+        this.emit("helperRefused", `${method}: ${HELPER_DECLINE}`);
+        this.respondError(id, -32601, HELPER_DECLINE);
+        return;
+      }
       this.emit("serverRequest", msg);
       if (id != null) this.respondOk(id, {});
     } catch (err) {

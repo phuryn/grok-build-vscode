@@ -744,6 +744,42 @@ background launch receipt gives way to the terminal's final result. Turn
 settlement alone does not remove a running command's output. A host that sends
 no live frames keeps the usual IN-only running step.
 
+### Cross-agent helpers
+
+The AFK Pilot server adds the helper tools in Coding mode. A lead starts a
+different connected agent with `start_helper`. Its tool call returns a handle
+while the helper starts. The host resolves the project against the open
+folders and applies the lead's current mode. An approval from the lead's
+permission card covers all helpers in that project on the machine. A refusal
+lasts for the lead's conversation. The permission answer uses the same
+session-bound full remote tier as other permission cards.
+
+`AgentHelpers` owns one registry per window and keeps the helper clients
+outside the live conversation pool. Each helper starts with an empty ACP MCP
+server list. A build helper starts at the project commit captured by
+`start_helper` in a private `ManagedWorktrees` checkout. It can leave work on
+the helper branch for the host to commit and the lead to review and merge.
+The host can remove the checkout while retaining the branch. A read helper
+uses the open folder and compares its Git status before and after the turn.
+It uses a provider read-only mode or tool allowlist. Muse and DeepSeek read
+helpers are refused because their ACP routes have no verified read-only mode.
+
+The helper ACP policy answers requests for edits and commands within the
+selected mode. It declines prompts for input, a plan verdict, trust or
+sign-in and includes refusals in the report. An empty final answer or a build
+with no file changes fails. A correction reuses the helper's client and
+checkout. A lead can have four running helpers and twenty starts or
+corrections between prompts from the person.
+
+The lead can fetch a result with `check_helper`, including a wait of up to
+45 seconds. Unread reports run as the lead's next turn behind queued sends
+from the person. The host sends `subagentUpdate` snapshots for the transcript
+and composer strip. The phone snapshot carries running helpers across a
+history cut, and Stop uses the existing delegation message. The host keeps
+working helpers awake and stops them with the lead. Persisted session-ID
+markers exclude helper sessions from CLI-backed history and conversation
+opens after a restart.
+
 ### Messages between live conversations
 
 AFK Pilot supplies a stdio MCP server to every supported harness, including both
@@ -752,7 +788,7 @@ workspace. The messaging server has its own lifecycle outside the connector
 list. DeepSeek checks it alongside the configured connectors and can open a chat
 without it when a connector fails. Creating a fork's copy
 passes no servers, so the parent keeps its own; the copy gets its own when a
-client loads it. Its two tools,
+client loads it. The messaging tools,
 `list_sessions` and `send_message`, call a loopback listener with a capability
 bound to the sender's live client. The capability reaches the server in a file
 named in its environment, never as the token itself, because Claude's SDK

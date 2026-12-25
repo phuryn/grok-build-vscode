@@ -47,6 +47,9 @@ import { spawn } from "node:child_process";
 import { setImmediate as yieldToHost } from "node:timers/promises";
 import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRequest, QuestionRequest } from "./acp";
 import { AgentBridge } from "./agent-bridge";
+import { AgentHelpers, helperError, type HelperProject, type HelperRequest } from "./agent-helpers";
+import { HELPER_CONSENT_PREFIX, isHelperMcpPermission } from "./agent-helper-policy";
+import { HELPER_TOOL_NAMES } from "./agent-tools";
 import { agentMcpEntry } from "./agent-mcp";
 import { agentMessageInboxFrame, agentMessagePrompt } from "./agent-message-inbox";
 import { AgentPeerMessaging } from "./agent-peer-messaging";
@@ -284,7 +287,7 @@ import {
   type SystemProps,
   type TelemetrySession,
 } from "./telemetry";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { SubscriptionUsageBinding, SubscriptionUsageCache, subscriptionCredentialContext, type SubscriptionWindow } from "./subscription-usage";
 import { execGrokCli } from "./cli-process";
 import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix, WorktreeRemovalError, type ManagedWorktree } from "./managed-worktrees";
@@ -1058,6 +1061,21 @@ export class GrokSidebar {
   private readonly agentSessionDirectory = new AgentSessionDirectory<Session>();
   private agentPeerMessaging?: AgentPeerMessaging<Session>;
   private agentBridge?: AgentBridge<{ session: Session; client: AcpClient; gen: number }>;
+  private readonly helperToolClients = new WeakSet<AcpClient>();
+  private readonly helperRoot = path.join(os.homedir(), ".afk-pilot", "helpers");
+  private readonly agentHelpers = new AgentHelpers<Session>({
+    worktrees: new ManagedWorktrees(path.join(os.homedir(), ".afk-pilot", "worktrees", "helpers")),
+    createClient: (request, cwd, signal) => this.createHelperClient(request, cwd, signal),
+    stillAuthorized: (session, project, request) => !!session.client
+      && this.appPurpose() === "coding"
+      && this.usableProviders().includes(request.agent)
+      && (request.mode !== "build" || !effectivePlanActive(session.client.usesClientPlanGate, session.client.planActive, session.planActive))
+      && !!this.helperProject(session, request.project, project.cwd),
+    releaseTerminals: client => { this.terminalManager.releaseOwnedBy(client); },
+    emit: (session, frame) => this.emit(session, frame),
+    notify: session => { void this.maybeFlushQueuedSends(session); },
+    activity: () => this.refreshKeepAwake(),
+  });
   /**
    * Cache of parsed session metadata for the history popover, keyed by session id. Each value
    * remembers the legacy activity mtime it was read at, so the index can
@@ -1705,7 +1723,7 @@ export class GrokSidebar {
         return cloudHostBusyReason(sessions, {
           runningCommand: command && (sessions.find((s) => s.client && s.client === command.owner) ?? true),
           signingIn: this.deviceLoginInFlight() || !!this.mcpRemoteAuthorization,
-          admittedWork: this.cloudHostWork + (this.providerCliUpdate ? 1 : 0),
+          admittedWork: this.cloudHostWork + (this.providerCliUpdate || this.agentHelpers?.working ? 1 : 0),
           liveWorkflow: sessions.find((s) => cloudLiveWorkflowRuns([s], this.cloudWorkflowReceivedAt, now) > 0),
           lastAgentActivity: this.cloudLastAgentActivity,
           now,
@@ -5149,6 +5167,13 @@ export class GrokSidebar {
 
   private forgetEditorChat(tab: EditorChatTab): void {
     if (!this.editorChats.delete(tab)) return;
+    void this.agentHelpers?.stopAll(tab.session, true);
+    for (const id of tab.session.pendingPermissions.keys()) {
+      if (typeof id !== "string" || !id.startsWith(HELPER_CONSENT_PREFIX)) continue;
+      tab.session.pendingPermissions.delete(id);
+      this.emit(tab.session, { type: "permissionResolved", requestId: id, outcome: "closed" });
+      this.syncHumanWait(tab.session);
+    }
     if (this.localVoiceOwner?.tab === tab) this.stopLocalVoiceInput();
     const draft = this.editorDrafts?.get(tab.session);
     if (this.host.canSwitchWorkspaceFolder && draft) {
@@ -7019,6 +7044,12 @@ Only continue if you trust this code.`,
       client.planActive,
       session.planActive,
     );
+    if (this.helperToolClients?.has(client) && req.toolCall && isHelperMcpPermission(req.toolCall)) {
+      const option = req.options.find(option => option.kind === "allow_once");
+      if (option) client.respondPermission(req.id, option.optionId);
+      else client.respondPermissionCancelled(req.id);
+      return;
+    }
     // While planning, decline permissions for operations the same fs/terminal
     // policy would block. A read-only execute request falls through to the
     // ordinary permission prompt; Plan mode never grants permission itself.
@@ -7164,6 +7195,20 @@ Only continue if you trust this code.`,
 
   private answerPermission(session: Session, requestId: number | string, optionId: string): boolean {
     const pending = session.pendingPermissions.get(requestId);
+    if (typeof requestId === "string" && requestId.startsWith(HELPER_CONSENT_PREFIX)) {
+      if (!pending || (optionId !== "yes" && optionId !== "no")) return false;
+      session.pendingPermissions.delete(requestId);
+      this.emit(session, { type: "permissionResolved", requestId, optionId });
+      this.syncHumanWait(session);
+      const project = this.agentHelpers.consent(session, requestId.slice(HELPER_CONSENT_PREFIX.length), optionId === "yes");
+      if (project && optionId === "yes") this.rememberHelperConsent(project.consentKey);
+      if (project && optionId === "no" && session.activeSessionId) {
+        try { this.storeHelperMarker("denied", session.activeSessionId); }
+        catch (error) { this.host.appendLine(`[helpers] Could not remember this conversation's refusal: ${errorDetail(error)}`); }
+      }
+      if (project && this.agentHelpers.hasNotification?.(session)) void this.maybeFlushQueuedSends(session);
+      return !!project;
+    }
     if (!pending || !permissionAnswerAllowed(
       pendingPermissionOptions(pending, session.planActive), optionId, session.planActive, pending.toolKind,
     )) return false;
@@ -7350,6 +7395,7 @@ Only continue if you trust this code.`,
     let resolved = 0;
     // Snapshot first — persistPermissionAnswer mutates pendingPermissions.
     for (const [requestId, pending] of [...session.pendingPermissions]) {
+      if (typeof requestId === "string" && requestId.startsWith(HELPER_CONSENT_PREFIX)) continue;
       if (isPlanReviewPermission(pending.toolKind)) continue;
       const opt = preferredPermissionAllowOption(pending, session.planActive, session.provider);
       if (!opt) continue;
@@ -7468,7 +7514,7 @@ Only continue if you trust this code.`,
   private async maybeFlushQueuedSends(session: Session): Promise<void> {
     if (session.stopAndSend) return;
     // The person's own queued sends go first; agent messages wait behind them.
-    if (session.agentMessages.hasApproved && !session.queuedSends.length) {
+    if ((session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session)) && !session.queuedSends.length) {
       await this.maybeRunAgentMessage(session);
       return;
     }
@@ -7520,7 +7566,7 @@ Only continue if you trust this code.`,
     const modeChange = session.codexModeChange;
     if (picking || modeChange) {
       await Promise.allSettled([picking, modeChange]);
-      if (session.client === client && session.agentMessages.hasApproved) await this.maybeRunAgentMessage(session);
+      if (session.client === client && (session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session))) await this.maybeRunAgentMessage(session);
       return;
     }
     if (!this.pool.has(session) || this.continuationMeta(session.activeSessionId)?.continuedIn ||
@@ -7529,9 +7575,11 @@ Only continue if you trust this code.`,
       return;
     }
     await this.withCloudHostWork(async () => {
-      const message = session.agentMessages.takeReady(turnIsInFlight(session));
-      if (!message) return;
-      const text = agentMessagePrompt(message);
+      if (turnIsInFlight(session) || session.queuedSends.length || session.queuedSendCommit) return;
+      const helperReport = this.agentHelpers?.takeNotifications(session);
+      const message = !helperReport && session.agentMessages.takeReady(false);
+      const text = helperReport ?? (message ? agentMessagePrompt(message) : undefined);
+      if (!text) return;
       await this.runPreparedPrompt(session, client, text, [{ type: "text", text }], {
         origin: "local", agentMessage: true,
       });
@@ -7588,6 +7636,7 @@ Only continue if you trust this code.`,
           !client.hasPromptInFlight) return;
       const settled = new Promise<boolean>(resolve => { turn.stopAndSendSettled = resolve; });
       turn.stopRequested = true;
+      void this.agentHelpers?.stopAll(session);
       this.clearPendingHumanRequests(session);
       if (!await client.cancel("user Stop and send click")) {
         if (session.turnToken === turn && !operation.aborted) turn.stopRequested = false;
@@ -7827,6 +7876,7 @@ Only continue if you trust this code.`,
       acknowledged = true;
       client.off("exit", op.close);
       session.interjectionCount += 1;
+      this.agentHelpers?.personSent(session);
       this.emit(session, { type: "userMessage", text: displayText, chips: attached, steer: true,
         ...(correctionId ? { correctionId } : {}), ...(uncertain ? { steerUncertain: true } : {}),
         ...(contributionIds ? { contributionIds } : {}) });
@@ -8526,7 +8576,7 @@ Only continue if you trust this code.`,
             if (copy) this.restorePersistedDraft(copy, tab ?? requester ?? "local");
           }
         }
-        if (session.queuedSends.length || session.agentMessages.hasApproved) void this.maybeFlushQueuedSends(session);
+        if (session.queuedSends.length || session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session)) void this.maybeFlushQueuedSends(session);
       }
     }
   }
@@ -9599,6 +9649,7 @@ Only continue if you trust this code.`,
 
   private isManagedWorktreePath(cwd: string | undefined, overrides?: SessionMetaOverrides): boolean {
     if (!cwd) return false;
+    if (this.helperRoot && pathIsInside(cwd, this.helperRoot)) return true;
     if (this.managedWorktreeRoot && pathIsInside(cwd, this.managedWorktreeRoot)) return true;
     return !!this.managedWorktreeProjectFor(cwd, overrides);
   }
@@ -12354,7 +12405,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       legacyIndexes.set(key, legacy);
       perFolder.push({ cwd, entries: indexSessions({ ...disk, cwd, agentHostCatalog }, legacy) });
     }
-    const index = mergeSessionIndexes(perFolder);
+    const index = mergeSessionIndexes(perFolder).filter(entry => !this.isHelperSession(entry.id));
     const indexedIds = new Set(index.map((entry) => entry.id));
     const inHorizon = index.filter((entry) => withinHistoryHorizon(entry.mtimeMs, now));
     const mtimeById = new Map(inHorizon.map((entry) => [entry.id, entry.mtimeMs]));
@@ -13594,7 +13645,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.host.appendLine(`[queue] Could not park drafts at shutdown: ${errorDetail(error)}`);
     });
     // The app closes when this settles, so a stuck write must not hold it open.
-    this.shutdown = Promise.race([parked, new Promise<void>(resolve => { setTimeout(resolve, 3_000).unref?.(); })]);
+    const helpers = this.agentHelpers
+      ? [...new Set([this.focused, ...this.pool])].map(session => this.agentHelpers.stopAll(session, true))
+      : [];
+    this.shutdown = Promise.race([Promise.allSettled([parked, ...helpers]).then(() => {}),
+      new Promise<void>(resolve => { setTimeout(resolve, 3_000).unref?.(); })]);
     this.projectImport?.dispose();
     this.recentHistoryStopped = true;
     clearTimeout(this.recentHistoryTimer);
@@ -16911,6 +16966,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "cancel": {
+        void this.agentHelpers?.stopAll(session);
         if (session.stopAndSend) session.stopAndSend.aborted = true;
         const cancelled = session.turnToken;
         if (cancelled) cancelled.stopRequested = true;
@@ -17287,7 +17343,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.controlWorkflow(msg.action, msg.displayName, session);
         break;
       case "stopDelegatedWork":
-        if (!session.replaying) await session.client?.stopDelegatedWork(msg);
+        if (!session.replaying && !(msg.kind === "subagent" && this.agentHelpers?.stopCard(session, msg.id, msg.stopToken))) {
+          await session.client?.stopDelegatedWork(msg);
+        }
         break;
       case "refreshSubscriptionUsage":
         void this.refreshSubscriptionUsage(session, true);
@@ -19356,6 +19414,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (owner.session.client !== owner.client || owner.session.gen !== owner.gen) {
             return { text: "unavailable", isError: true };
           }
+          if (HELPER_TOOL_NAMES.some(tool => tool === name)) return this.callHelperTool(owner.session, name, args);
           return this.agentMessaging().call(owner.session, name, args);
         },
         (line) => this.host.appendLine(line),
@@ -19363,12 +19422,204 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const url = await this.agentBridge.url();
       if (session.client !== client || session.gen !== gen) return undefined;
       const lease = this.agentBridge.register({ session, client, gen });
-      onDispose(lease.revoke);
-      return agentMcpEntry(url, lease.tokenFile);
+      const helpers = this.appPurpose() === "coding";
+      if (helpers) this.helperToolClients?.add(client);
+      onDispose(() => {
+        this.helperToolClients?.delete(client);
+        lease.revoke();
+      });
+      return agentMcpEntry(url, lease.tokenFile, helpers);
     } catch (error) {
       this.host.appendLine(`[agent tools] unavailable: ${errorDetail(error)}`);
       return undefined;
     }
+  }
+
+  private helperProject(session: Session, name?: string, expectedCwd?: string): HelperProject | undefined {
+    if (this.host.workspaceIsTrusted?.() === false) return;
+    const here = this.sessionCwd(session);
+    const authorized = this.authorizedSessionCwds();
+    const projectHere = session.worktree?.project ?? this.projectCwdForDisplay(here);
+    const folders = [...this.openWorkspaceFolders()];
+    if (!this.host.canSwitchWorkspaceFolder) {
+      for (const added of this.extraProjectFolders()) {
+        if (!folders.some(folder => pathsEqual(folder, added))) folders.push(added);
+      }
+    }
+    const matches = name === undefined ? [here] : folders.filter(folder =>
+      (path.isAbsolute(name) && pathsEqual(name, folder))
+      || path.basename(folder).toLowerCase() === name.toLowerCase());
+    if (matches.length !== 1) return;
+    const cwd = matches[0];
+    if (!cwd || expectedCwd && !pathsEqual(cwd, expectedCwd)
+      || !cwdIsAuthorized(cwd, authorized, pathsEqual)) return;
+    try {
+      if (!fs.statSync(cwd).isDirectory()) return;
+      const project = name === undefined ? projectHere : cwd;
+      const consentKey = normalizeFsPath(fs.realpathSync(project));
+      return { cwd, consentKey, label: path.basename(project) || project };
+    } catch { return; }
+  }
+
+  private helperMarker(folder: string, value: string): string {
+    return path.join(this.helperRoot, folder, createHash("sha256").update(value).digest("hex"));
+  }
+
+  private storeHelperMarker(folder: string, value: string): void {
+    const file = this.helperMarker(folder, value);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.closeSync(fs.openSync(file, "a", 0o600));
+  }
+
+  private isHelperSession(id: string): boolean {
+    return !!this.helperRoot && fs.existsSync(this.helperMarker("sessions", id));
+  }
+
+  private rememberHelperConsent(key: string): void {
+    try { this.storeHelperMarker("consent", key); }
+    catch (error) { this.host.appendLine(`[helpers] Could not remember project permission: ${errorDetail(error)}`); }
+  }
+
+  private async callHelperTool(session: Session, name: string, args: unknown) {
+    if (this.appPurpose() !== "coding") return helperError("Helpers are available in Coding mode.");
+    if (!args || typeof args !== "object" || Array.isArray(args)) return helperError("Supply the tool's arguments.");
+    const input = args as Record<string, unknown>;
+    if (name !== "start_helper") return this.agentHelpers.call(session, name, input);
+    if (this.shutdown || session.turnToken?.stopRequested) return helperError("The lead's conversation is stopping.");
+    if (session.activeSessionId && fs.existsSync(this.helperMarker("denied", session.activeSessionId))) {
+      return helperError("The person asked you to do it alone in this conversation.");
+    }
+    if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) return helperError(CLOUD_UPDATE_REFUSAL);
+    const agent = input.agent;
+    const mode = input.mode;
+    if (!isInternalProvider(agent) || mode !== "read" && mode !== "build") {
+      return helperError("Choose a connected agent and build or read mode.");
+    }
+    if (agent === session.provider) return helperError("Use your own harness's subagent tool for the same agent.");
+    const provider = providerDisplayName(agent);
+    if (!this.usableProviders().includes(agent)) return helperError(`${provider} is not signed in or connected. Choose another agent or do the work yourself.`);
+    const str = (key: string, max: number) => typeof input[key] === "string" && input[key].length <= max ? input[key].trim() : undefined;
+    const title = str("title", 100), task = str("task", 12_000), project = str("project", 1_000);
+    const model = str("model", 200), effort = str("effort", 40);
+    if (!title || !task || input.project !== undefined && !project
+      || input.model !== undefined && !model || input.effort !== undefined && !effort) return helperError("Supply a short title, a task and valid optional arguments.");
+    const selected = this.helperProject(session, project);
+    if (!selected) return helperError("Choose a project already open and authorized in AFK Pilot.");
+    const client = session.client;
+    if (!client) return helperError("The lead's conversation is no longer available.");
+    const plan = effectivePlanActive(client.usesClientPlanGate, client.planActive, session.planActive);
+    if (plan && mode === "build") return helperError("Plan mode only allows read helpers. Ask the person before starting implementation.");
+    if (mode === "read" && (agent === "muse" || agent === "deepseek")) {
+      return helperError(`${provider} does not expose a verified read-only mode for helpers. Choose a different agent or inspect the project yourself.`);
+    }
+    const auto = !plan && (session.autoApprove || session.nativeAuto || ["auto", "yolo", "autoReview", "auto-approve"].includes(this.displayMode(session)));
+    const needsConsent = !auto && !fs.existsSync(this.helperMarker("consent", selected.consentKey));
+    try {
+      return await this.agentHelpers.start(session, { agent, mode, title, task, project, model, effort }, selected,
+        needsConsent, (handle, target) => this.askHelperConsent(session, handle, target));
+    } catch (error) {
+      return helperError(errorDetail(error));
+    }
+  }
+
+  private askHelperConsent(session: Session, handle: string, project: HelperProject): void {
+    const id = HELPER_CONSENT_PREFIX + handle;
+    const lead = providerDisplayName(session.provider);
+    const title = `Let ${lead} use your other agents as helpers?`;
+    const details = `They work in their own copy of ${project.label} and won't ask you about each step. ${lead} checks the result before anything reaches your files.`;
+    const options = [
+      { optionId: "yes", name: "Yes, in this project", kind: "allow_once" as const },
+      { optionId: "no", name: `No, ${lead} does it alone`, kind: "reject_once" as const },
+    ];
+    const pending = createPendingPermission({ title, options });
+    pending.planOptions = options;
+    session.pendingPermissions.set(id, pending);
+    this.emit(session, { type: "permissionRequest", req: {
+      id, sessionId: session.activeSessionId ?? "", options, _meta: { afkPilotHelperConsent: details },
+      toolCall: { toolCallId: id, title, kind: "other" },
+    } });
+  }
+
+  private async createHelperClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<AcpClient> {
+    const provider = request.agent;
+    const runSignal = AbortSignal.any([signal, this.providerRunSignal(provider)]);
+    runSignal.throwIfAborted();
+    const cliPath = this.locateProvider(provider);
+    if (!cliPath || !this.usableProviders().includes(provider)) throw new Error(`${providerDisplayName(provider)} is not signed in or connected.`);
+    const baseEnv: NodeJS.ProcessEnv = { ...process.env, BROWSER: "none", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+    const agyMethod = provider === "agy" ? this.agyMethod() : undefined;
+    const agyKey = agyMethod === "api-key" ? await this.agySavedKey() : undefined;
+    const env = agyMethod ? agyCredentialEnv(baseEnv, agyKey) : baseEnv;
+    delete env.AFKPILOT_MCP_URL;
+    delete env.AFKPILOT_MCP_TOKEN_FILE;
+    if (provider === "grok") {
+      if (env.XAI_API_KEY && !env.GROK_CODE_XAI_API_KEY) env.GROK_CODE_XAI_API_KEY = env.XAI_API_KEY;
+      const shell = grokShellEnvValue(resolvedTerminalShell(), process.platform);
+      if (shell && !("GROK_SHELL" in env)) env.GROK_SHELL = shell;
+    }
+    const deepseek = provider === "deepseek" ? await this.deepseekCredential() : undefined;
+    if (agyMethod === "api-key" && !agyKey || provider === "deepseek" && !deepseek?.key) {
+      throw new Error(`${providerDisplayName(provider)} is not signed in.`);
+    }
+    if (deepseek?.key) env.DEEPSEEK_API_KEY = deepseek.key;
+    const key = agyKey ?? deepseek?.key;
+    runSignal.throwIfAborted();
+    const client = new AcpClient({
+      cliPath, cwd, signal: runSignal, env, modelId: request.model,
+      backend: agyMethod ? new AgyBackend({ profile: this.agyProfileForChat(undefined, agyMethod) })
+        : this.createProviderBackend(provider),
+      ...(agyKey ? { startupAuth: { methodId: AGY_KEY_METHOD } } : {}),
+      ...(key ? { redactInbound: (text: string) => text.split(key).join("[redacted]") } : {}),
+      headlessHelper: { mode: request.mode, hideSession: id => this.storeHelperMarker("sessions", id) },
+      timeouts: { requestTimeoutMs: 30_000 },
+      log: () => {},
+    });
+    const checkout = await fs.promises.realpath(cwd);
+    client.fsRead = async file => {
+      const target = await fs.promises.realpath(path.resolve(cwd, file));
+      if (!pathIsInside(target, checkout)) throw new Error("Helper file access must stay in the checkout.");
+      return fs.promises.readFile(target, "utf8");
+    };
+    if (request.mode === "build") {
+      client.fsWrite = async (file, content) => {
+        const target = path.resolve(cwd, file);
+        const parent = path.dirname(target);
+        if (!pathIsInside(target, checkout)) throw new Error("Helper writes must stay in the checkout.");
+        let ancestor = parent;
+        while (!fs.existsSync(ancestor)) ancestor = path.dirname(ancestor);
+        const entry = await fs.promises.lstat(target).catch(error => {
+          if (error.code !== "ENOENT") throw error;
+          return undefined;
+        });
+        if (!pathIsInside(await fs.promises.realpath(ancestor), checkout) || entry?.isSymbolicLink()) {
+          throw new Error("Helper writes must stay in the checkout.");
+        }
+        await fs.promises.mkdir(parent, { recursive: true });
+        await fs.promises.writeFile(target, content, "utf8");
+      };
+      const terminal = this.terminalManager.ownedBy(client);
+      const files = new Set<string>();
+      const own = (id: string) => {
+        if (!files.has(id)) throw new Error("That terminal does not belong to this helper.");
+        return id;
+      };
+      client.terminal = {
+        create: params => {
+          const dir = fs.realpathSync(path.resolve(cwd, params.cwd ?? cwd));
+          if (!pathIsInside(dir, checkout)) throw new Error("Helper commands must start in the checkout.");
+          const result = terminal.create({ ...params, cwd: dir });
+          files.add(result.terminalId);
+          return result;
+        },
+        output: id => terminal.output(own(id)),
+        liveOutput: id => terminal.liveOutput(own(id)),
+        isRunning: id => files.has(id) && terminal.isRunning(id),
+        waitForExit: id => terminal.waitForExit(own(id)),
+        kill: id => terminal.kill(own(id)),
+        release: id => { terminal.release(own(id)); files.delete(id); },
+      };
+    }
+    return client;
   }
 
   private agentMessaging(): AgentPeerMessaging<Session> {
@@ -20416,6 +20667,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (signal.aborted) return;
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    for (const [key, sessions] of listed) {
+      listed.set(key, sessions.filter(entry => !this.isHelperSession(entry.sessionId)));
+    }
     if (provider === "deepseek") {
       for (const [key, sessions] of listed) {
         listed.set(key, sessions.filter((entry) => this.deepseekSessionInHistory(entry.sessionId, overrides)));
@@ -20552,7 +20806,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const entries = cached ?? indexLegacySessions(deps);
       if (!cached) indexes.set(key, { at: now, entries });
       return { cwd: c, entries: indexSessions(deps, entries) };
-    })).filter((e) => withinHistoryHorizon(e.mtimeMs, now));
+    })).filter((e) => withinHistoryHorizon(e.mtimeMs, now) && !this.isHelperSession(e.id));
     const mtimeById = new Map(index.map((e) => [e.id, e.mtimeMs]));
     const cwdById = new Map(index.map((e) => [e.id, e.cwd]));
 
@@ -24319,7 +24573,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   ): Promise<void> {
     const gen = session.gen;
     // Anything but an agent message is the person (or their routine) speaking: agent messages may go straight in again.
-    if (!agentMessage) session.agentMessages.personSent();
+    if (!agentMessage) {
+      session.agentMessages.personSent();
+      this.agentHelpers?.personSent(session);
+    }
     const isFirstSend = !session.hasHistory;
     session.hasHistory = true;
     if (isFirstSend) {
@@ -27652,6 +27909,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  Returns the detached client so the caller can dispose it as it needs —
    *  fire-and-forget, or awaited. */
   private detachClient(session: Session): AcpClient | undefined {
+    void this.agentHelpers?.stopAll(session, true);
     const client = session.client;
     client?.disconnectBackgroundCommands?.();
     session.nextEffort = undefined;
@@ -27693,6 +27951,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  Recomputes the dot after removal — a reaped session that's still unread stays
    *  green; an idle/read one goes gray. */
   private disposeSession(session: Session): Promise<void> {
+    const helpers = this.agentHelpers?.stopAll(session, true);
     const id = session.activeSessionId;
     const tab = this.editorChatFor(session);
     if (tab) this.closeEditorChat(tab);
@@ -27712,7 +27971,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // turn that is taken away. Without it the heartbeat outlives the work and
     // holds a machine we rent awake until something else happens to stop it.
     this.refreshKeepAwake();
-    return exited ?? Promise.resolve();
+    return helpers ? Promise.all([exited, helpers]).then(() => {}) : exited ?? Promise.resolve();
   }
 
   /** A running workflow or observed background child lives in the agent process,
@@ -27864,6 +28123,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Request ids belong to a connection and can be reused by its replacement.
     // Retire the visible and buffered cards before forgetting their requests.
     for (const requestId of session.pendingPermissions.keys()) {
+      if (typeof requestId === "string" && requestId.startsWith(HELPER_CONSENT_PREFIX)) {
+        this.agentHelpers?.cancelConsent(session, requestId.slice(HELPER_CONSENT_PREFIX.length));
+      }
       this.emit(session, { type: "permissionResolved", requestId, outcome: "closed" });
     }
     session.pendingPermissions.clear();
@@ -27897,6 +28159,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   /** True when any live pool member is mid-turn or waiting on the user. */
   private anyTurnInFlight(): boolean {
+    if (this.agentHelpers?.working) return true;
     for (const s of this.pool) {
       if (hasLiveWork(s)) return true;
     }
@@ -27954,6 +28217,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private anyTurnWorking(): boolean {
+    if (this.agentHelpers?.working) return true;
     // A command that is still running is the one answer that does not depend on
     // reading a status. An agent can start a twenty-five-minute build and THEN
     // ask a question — the session then says it is waiting for a person while
@@ -28804,6 +29068,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     notifyCatalog = true,
     explicitClaim = false,
   ): Promise<void> {
+    if (this.isHelperSession(id)) {
+      this.sendRemoteClient(clientId, { type: "error", text: "That conversation is unavailable." });
+      return;
+    }
     // Same reason the local open owns its clock: a phone tapping a conversation
     // waits through the reservation, the repo adoption and the metadata reads
     // before `startSession` is reached, and a clock made down there reports
@@ -29051,6 +29319,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * session and load this one cold from grok's on-disk history into a fresh member.
    */
   private async openSession(id: string, sessionCwd?: string, workspaceSwitchHeld = false): Promise<void> {
+    if (this.isHelperSession(id)) return;
     // The user's open starts HERE, not in startSession. See the note there.
     const clock = new OpenClock();
     const seq = this.localOpenSeq = (this.localOpenSeq ?? 0) + 1;
@@ -29286,6 +29555,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private configureLocalResumeSession(session: Session, id: string, sessionCwd?: string): boolean {
+    if (this.isHelperSession(id)) return false;
     // Session cwd is resolved host-side from the on-disk catalog. The message
     // may name an id (and optionally a look-first cwd that must already be
     // trusted); it never supplies the process root.
@@ -30079,6 +30349,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  config change over. The opt-out key remains `grok.remote.keepAwake` (ships
    *  today) even though local turns are now covered too. */
   private refreshKeepAwake(): void {
+    if (this.shutdown) return;
     try {
       const enabled = this.host.getConfiguration("grok").get<boolean>("remote.keepAwake", true);
       const turnInFlight = this.anyTurnInFlight();

@@ -832,6 +832,7 @@
   "Search projects and sessions": "搜索项目和会话",
   "Search sessions…": "搜索会话…",
   "Search settings": "搜索设置",
+  "See the helper card for its task and report.": "请在助手卡片中查看任务和报告。",
   "Send": "发送",
   "Send messages into the running turn when the agent can steer. Change this setting on the linked computer.": "当 agent 支持引导时，将消息直接发送到正在运行的回合。请在已关联的电脑上修改此设置。",
   "Send messages into the running turn when the agent can steer. This setting is shared with linked devices.": "当 agent 支持引导时，将消息直接发送到正在运行的回合。此设置与已关联的设备共享。",

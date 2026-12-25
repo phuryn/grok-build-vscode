@@ -55,6 +55,7 @@ type Progress = "preparing" | "checkingOut" | "copyingFiles";
 interface WorktreeOperation {
   signal?: AbortSignal;
   onProgress?: (phase: Progress) => void;
+  helperBase?: string;
 }
 
 const EXCLUDE_DEPENDENCIES = ":(exclude,icase,glob)**/node_modules/**";
@@ -348,7 +349,7 @@ export class ManagedWorktrees {
     op.onProgress?.("preparing");
     const repo = await repository(cwd, this.git, op.signal);
     const [head, refs] = await Promise.all([
-      this.git(repo.sourceRepo, ["rev-parse", "--verify", "HEAD^{commit}"], { signal: op.signal }),
+      this.git(cwd, ["rev-parse", "--verify", `${op.helperBase ?? "HEAD"}^{commit}`], { signal: op.signal }),
       this.git(repo.sourceRepo, ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"], { signal: op.signal }),
     ]);
     op.signal?.throwIfAborted();
@@ -411,7 +412,7 @@ export class ManagedWorktrees {
     gitOutput(result);
     op.onProgress?.("copyingFiles");
     op.signal?.throwIfAborted();
-    await copyIgnoredFiles(wt.sourceRepo, wt.cwd, this.git, op.signal);
+    if (!op.helperBase) await copyIgnoredFiles(wt.sourceRepo, wt.cwd, this.git, op.signal);
     op.signal?.throwIfAborted();
   }
 
@@ -433,6 +434,26 @@ export class ManagedWorktrees {
 
   isRemoving(cwd: string): boolean {
     return [...this.removing].some(root => pathIsInside(cwd, root));
+  }
+
+  async commitHelper(id: string, title: string): Promise<string> {
+    return this.withWorktree(id, async (wt) => {
+      if (!await this.ownsCheckout(wt)) throw new Error("The helper's checkout is unavailable.");
+      const branch = gitOutput(await this.git(wt.cwd, ["symbolic-ref", "HEAD"])).trim();
+      if (branch !== `refs/heads/${wt.branch}`) throw new Error("The helper left its assigned branch.");
+      const config = [...this.withoutHooks(id), "-c", "core.fsmonitor=false"];
+      const status = gitOutput(await this.git(wt.cwd, [...config, "status", "--porcelain=v1", "--untracked-files=all", "-z"]));
+      if (status) {
+        gitOutput(await this.git(wt.cwd, [...config, "add", "--all", "--", "."], { readOnly: false }));
+        const staged = gitOutput(await this.git(wt.cwd, [...config, "diff", "--cached", "--name-only", "-z"]));
+        if (staged) {
+          const identity = await this.git(wt.cwd, ["var", "GIT_AUTHOR_IDENT"]);
+          const author = identity.ok ? [] : ["-c", "user.name=AFK Pilot", "-c", "user.email=helpers@afkpilot.com"];
+          gitOutput(await this.git(wt.cwd, [...config, ...author, "commit", "--no-gpg-sign", "-m", `Helper: ${title}`], { readOnly: false }));
+        }
+      }
+      return gitOutput(await this.git(wt.cwd, ["rev-parse", "HEAD"])).trim();
+    });
   }
 
   async remove(id: string, inUse?: (cwd: string) => boolean | Promise<boolean>, authorize?: (wt: ManagedWorktree) => boolean): Promise<void> {

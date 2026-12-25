@@ -18,13 +18,14 @@
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
-import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, type AgentToolReply } from "./agent-tools";
+import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, HELPER_TOOLS, HELPER_TOOL_ORDER, type AgentToolReply } from "./agent-tools";
+import { HELPER_WAIT_MAX_MS } from "./agent-helper-policy";
 import type { AcpMcpStdioServer } from "./mcp-connectors";
 
 export const AGENT_URL_ENV = "AFKPILOT_MCP_URL";
 export const AGENT_TOKEN_FILE_ENV = "AFKPILOT_MCP_TOKEN_FILE";
 
-export function agentMcpEntry(url: string, tokenFile: string): AcpMcpStdioServer {
+export function agentMcpEntry(url: string, tokenFile: string, helpers = false): AcpMcpStdioServer {
   return {
     name: AGENT_MCP_SERVER_NAME,
     command: process.execPath,
@@ -33,6 +34,7 @@ export function agentMcpEntry(url: string, tokenFile: string): AcpMcpStdioServer
       { name: "ELECTRON_RUN_AS_NODE", value: "1" },
       { name: AGENT_URL_ENV, value: url },
       { name: AGENT_TOKEN_FILE_ENV, value: tokenFile },
+      ...(helpers ? [{ name: "AFKPILOT_MCP_HELPERS", value: "1" }] : []),
     ],
   };
 }
@@ -57,6 +59,7 @@ export type AgentToolCaller = (name: string, args: unknown) => Promise<AgentTool
 export async function handleAgentMcpMessage(
   message: JsonRpcMessage,
   callTool: AgentToolCaller,
+  helpers = false,
 ): Promise<Record<string, unknown> | undefined> {
   if (!message || typeof message !== "object" || Array.isArray(message) || message.jsonrpc !== "2.0") {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
@@ -73,11 +76,11 @@ export async function handleAgentMcpMessage(
       protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
       capabilities: { tools: {} },
       serverInfo: { name: AGENT_MCP_SERVER_NAME, version: "1" },
-      instructions: "Use list_sessions to find live conversations on this machine and on the person's other connected machines. Use send_message to message one: it runs as that conversation's next turn. Any reply arrives later as a new message in this conversation, so end your turn instead of waiting for it.",
+      instructions: (helpers ? HELPER_TOOL_ORDER + " " : "") + "Use list_sessions to find live conversations on this machine and on the person's other connected machines. Use send_message to message one: it runs as that conversation's next turn. Any reply arrives later as a new message in this conversation, so end your turn instead of waiting for it.",
     });
   }
   if (method === "ping") return result({});
-  if (method === "tools/list") return result({ tools: AGENT_TOOLS });
+  if (method === "tools/list") return result({ tools: helpers ? [...AGENT_TOOLS, ...HELPER_TOOLS] : AGENT_TOOLS });
   if (method === "tools/call") {
     const name = message.params?.name;
     if (typeof name !== "string") return error(-32602, "tools/call needs a tool name");
@@ -99,6 +102,7 @@ export function hostToolCaller(url: string, token: string): AgentToolCaller {
   return (name, args) =>
     new Promise<AgentToolReply>((resolve, reject) => {
       const body = JSON.stringify({ name, arguments: args ?? {} });
+      const timeout = name === "check_helper" ? HELPER_WAIT_MAX_MS + 5_000 : 30_000;
       const req = http.request(
         url,
         {
@@ -108,7 +112,7 @@ export function hostToolCaller(url: string, token: string): AgentToolCaller {
             "content-length": Buffer.byteLength(body),
             authorization: `Bearer ${token}`,
           },
-          timeout: 30_000,
+          timeout,
         },
         (res) => {
           const chunks: Buffer[] = [];
@@ -129,7 +133,7 @@ export function hostToolCaller(url: string, token: string): AgentToolCaller {
           });
         },
       );
-      req.on("timeout", () => req.destroy(new Error("host did not answer in 30 seconds")));
+      req.on("timeout", () => req.destroy(new Error(`host did not answer in ${timeout / 1_000} seconds`)));
       req.on("error", reject);
       req.end(body);
     });
@@ -140,10 +144,10 @@ export function serveAgentMcp(
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
   callTool: AgentToolCaller,
+  helpers = false,
 ): Promise<void> {
   let buffer = "";
-  // Answers are written in arrival order even when a later call returns first.
-  let chain: Promise<void> = Promise.resolve();
+  const pending = new Set<Promise<void>>();
   const onLine = (line: string): void => {
     const trimmed = line.trim();
     if (!trimmed) return;
@@ -154,11 +158,11 @@ export function serveAgentMcp(
       output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
       return;
     }
-    const pending = handleAgentMcpMessage(message, callTool);
-    chain = chain.then(async () => {
-      const response = await pending;
+    const request = handleAgentMcpMessage(message, callTool, helpers).then(response => {
       if (response) output.write(`${JSON.stringify(response)}\n`);
     });
+    pending.add(request);
+    void request.finally(() => pending.delete(request));
   };
   input.setEncoding("utf8");
   input.on("data", (chunk: string) => {
@@ -174,7 +178,7 @@ export function serveAgentMcp(
     input.once("error", reject);
     input.once("end", () => {
       if (buffer) onLine(buffer);
-      void chain.then(resolve, reject);
+      void Promise.all(pending).then(() => resolve(), reject);
     });
   });
 }
@@ -191,7 +195,7 @@ if (require.main === module) {
   const caller: AgentToolCaller = url && token
     ? hostToolCaller(url, token)
     : async () => ({ text: "unavailable", isError: true });
-  void serveAgentMcp(process.stdin, process.stdout, caller).then(
+  void serveAgentMcp(process.stdin, process.stdout, caller, process.env.AFKPILOT_MCP_HELPERS === "1").then(
     () => process.stdout.write("", () => process.exit(0)),
     () => process.exit(1),
   );

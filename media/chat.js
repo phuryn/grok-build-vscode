@@ -19604,7 +19604,7 @@ ${fullText}`
     status.textContent = el.classList.contains("subagent-failed") ? "failed"
       : el.classList.contains("subagent-cancelled") ? "stopped"
       : el._deepseekLaunchReceipt ? (done ? "finished" : "started")
-      : done ? "done" : background ? "in background" : "running";
+      : done ? (el._afkPilotHelper ? "reported" : "done") : background ? "in background" : "running";
     if (status.textContent === "failed") status.appendChild(toolFailureMarker());
     const ms = background ? undefined : done ? el._subagentDurationMs : el._liveStartedAt != null ? Date.now() - el._liveStartedAt : el._subagentDurationMs;
     const time = el.querySelector(".subagent-time");
@@ -19623,7 +19623,7 @@ ${fullText}`
   }
 
   function subagentRunsInBackground(el) {
-    return el._turnEnded && !!(el._stopToken || el._backgroundObserved)
+    return (el._turnEnded || el._afkPilotHelper) && !!(el._stopToken || el._backgroundObserved)
       && !el.classList.contains("subagent-done") && !el.classList.contains("subagent-background");
   }
 
@@ -19877,6 +19877,24 @@ ${fullText}`
   function applySubagentUpdate(call, elOpt) {
     const el = elOpt || state.subagentCards.get(call?.toolCallId);
     if (!el) return;
+    if (call?._meta?.afkPilotHelper === true) {
+      el._afkPilotHelper = true;
+      const stream = el.querySelector(".subagent-stream");
+      if (typeof call.rawInput?.prompt === "string") {
+        stream.textContent = "";
+        workflowText(stream, "subagent-prose", call.rawInput.prompt);
+      }
+      if (call.status === "in_progress" && el._helperRun !== call.stopToken) {
+        el._helperRun = call.stopToken;
+        el.classList.remove("subagent-done", "subagent-failed", "subagent-cancelled");
+        const result = el.querySelector(".subagent-result");
+        result.textContent = "";
+        result.hidden = true;
+        el._explicitSubagentResult = undefined;
+        el._liveStartedAt = call._meta.startedAt;
+        el._subagentDurationMs = undefined;
+      }
+    }
     setSubagentTitle(el, call);
     // A background spawn's updates carry the child's task_id — stash it so the
     // get_command_or_subagent_output poller's TaskOutput can find this card.
@@ -22696,6 +22714,9 @@ ${fullText}`
 
   // agentMessagePrompt is also the format older hosts replay to the webview.
   function parseAgentMessagePrompt(text) {
+    if (typeof text === "string" && /^AFK Pilot helper results\. The following reports came from your helpers\. Check their work yourself before you answer the person\.\r?\n\r?\n/.test(text)) {
+      return { title: "AFK Pilot", text: l10n("See the helper card for its task and report.") };
+    }
     const intro = typeof text === "string" ? AGENT_MESSAGE_INTROS.find(line => text.startsWith(line)) : undefined;
     if (!intro) return null;
     const header = /^([^\r\n]+)\r?\nFrom ([^\r\n]+)\r?\n([^\r\n]+)\r?\nTo reply, call send_message with the sender's handle ([^\s.]+)\.\r?\n\r?\n/.exec(text);
@@ -23013,7 +23034,7 @@ ${fullText}`
     const auditTitle = req.options?.length === 0 && call.title === `${command} — auto-approved for this session` ? call.title : "";
     let cardTitle = call.title || `permission: ${call.kind || "tool"}`;
     if (isCommandCard && command) cardTitle = auditTitle || command;
-    else if (state.activeProvider === "deepseek") {
+    else if (state.activeProvider === "deepseek" && !req._meta?.afkPilotHelperConsent) {
       cardTitle = isCommandCard ? call.title || "Run command" : toolLabel(call, { full: true });
     }
     const el = document.createElement("div");
@@ -23028,6 +23049,9 @@ ${fullText}`
     // categorize()'s "command" bucket without being one.
     appendCommandPreview(el, cardTitle, "card-title command-card-title",
       isCommandCard ? state.commandLanguage : undefined, PERMISSION_COMMAND_PREVIEW_LINES, undefined, isCommandCard, isCommandCard);
+    if (typeof req._meta?.afkPilotHelperConsent === "string") {
+      workflowText(el, "card-subtitle", req._meta.afkPilotHelperConsent);
+    }
 
     if (state.activeProvider === "vibe" && call._meta?.vibeHelperApproval) {
       const helper = call._meta.vibeHelperApproval;
@@ -29222,7 +29246,7 @@ ${fullText}`
         }
         // Exact IDs can match a restored live child. Only the unidentified
         // fallback must exclude restored cards when a new live event arrives.
-        const allCards = [...state.subagentCards.values()];
+        const allCards = [...state.subagentCards.values()].filter(card => !card._afkPilotHelper);
         const cards = allCards.filter(
           (c) => state.replaying || !c.dataset.subagentReplayed,
         );

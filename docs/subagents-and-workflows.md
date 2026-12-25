@@ -22,6 +22,12 @@ differences: the host maps every provider onto one of two card shapes, a
 messages reach VS Code, the desktop app and a phone or browser connected
 remotely, so all of them draw the same cards.
 
+In Coding mode, AFK Pilot also lets a conversation start a different connected
+agent as a helper. The Subagent card shows the helper's agent, task and report.
+It reads **reported** when the helper hands its work back to the lead for
+review. The pinned strip offers Stop while the helper runs. See
+[Cross-agent helpers](architecture.md#cross-agent-helpers).
+
 Antigravity and DeepSeek came later and are not in the measurements below.
 Antigravity's subagents use the Subagent card with their tool calls, and the
 card settles when the turn ends because Antigravity reports no result of its

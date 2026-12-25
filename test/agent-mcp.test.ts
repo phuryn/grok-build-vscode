@@ -45,8 +45,18 @@ describe("AFK Pilot MCP protocol", () => {
     input.end('od":"tools/call","params":{"name":"send_message"}}\nnot json\nnull\n');
     finish();
     await served;
-    expect(lines.filter(({ error }) => !error).map(({ id }) => id)).toEqual([1, 2]);
+    expect(lines.filter(({ error }) => !error).map(({ id }) => id)).toEqual([2, 1]);
     expect(lines.filter(({ error }) => error).map(({ error }) => error?.code)).toEqual([-32700, -32600]);
+  });
+
+  it("advertises platform-owned helper tools to Coding conversations", async () => {
+    const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, never, true);
+    const tools = (list?.result as { tools: { name: string; description: string }[] }).tools;
+    expect(tools.map(tool => tool.name)).toEqual([
+      "list_sessions", "send_message", "start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper",
+    ]);
+    expect(tools[2].description).toMatch(/^Provided by AFK Pilot/);
+    expect(tools[2].description).toContain("let Mistral write the tests");
   });
 
   it("uses the bundled runtime and supplies the stdio entry environment", () => {
