@@ -20648,14 +20648,13 @@ ${fullText}`
         heading.appendChild(header);
         if (pinned) {
           header.querySelector(".delegation-kind").dataset.agent = delegationAgentName(state.activeProvider) || providerDisplayName(state.activeProvider);
-          workflowText(heading, "run-progress-actions workflow-pin-task-actions", "");
+          workflowText(heading, "workflow-pin-task-actions", "");
         }
       }
       const body = workflowText(el, "workflow-expanded", "");
       body.innerHTML = `<section class="workflow-steps"><ol class="workflow-phases"></ol></section>` +
         `<section class="workflow-agents"><ul class="workflow-roster"></ul></section>` +
-        `<div class="run-progress-detail" hidden></div><div class="workflow-spend delegation-meta" hidden></div>`;
-      if (!pinned) workflowText(body, "run-progress-actions", "");
+        `<div class="run-progress-detail" hidden></div><div class="workflow-spend delegation-meta" hidden></div><div class="run-progress-actions"></div>`;
     }
     const toggle = reportHeader || el.querySelector(".delegation-header");
     const body = el.querySelector(".workflow-expanded");
@@ -20812,10 +20811,9 @@ ${fullText}`
 
     const actions = el.querySelector(".run-progress-actions");
     const paused = /paus/i.test(u.phase || "");
-    if (pinned) {
-      const actionsParent = paused ? body : el.querySelector(".workflow-heading");
-      if (actions.parentElement !== actionsParent) actionsParent.appendChild(actions);
-    }
+    // In the strip Stop sits on the row, like every other running item. Pause stays
+    // with the details: both on the row cut a long name to pieces on a phone.
+    const stopActions = pinned ? el.querySelector(".workflow-pin-task-actions") : actions;
     const live = !u.done && !u.launchOnly;
     const controlsAvailable = live && u.controlsAvailable !== false && /^[\w.:-]+$/.test(u.displayName || "");
     // Deliberately NOT gated on `receivedAt`. The handle is what a control
@@ -20827,9 +20825,10 @@ ${fullText}`
     if (actions.dataset.controlsKey !== controlsKey) {
       actions.dataset.controlsKey = controlsKey;
       actions.replaceChildren();
+      stopActions.replaceChildren();
       if (controlsAvailable) {
         for (const action of [paused ? "resume" : "pause", "stop"]) {
-          const button = workflowText(actions, "run-progress-btn", action[0].toUpperCase() + action.slice(1), "button");
+          const button = workflowText(action === "stop" ? stopActions : actions, "run-progress-btn", action[0].toUpperCase() + action.slice(1), "button");
           button.type = "button";
           button.title = `${button.textContent} ${u.displayName}`;
           button.onclick = () => {
@@ -20838,7 +20837,7 @@ ${fullText}`
         }
       }
     }
-    syncDelegatedStop(actions, "workflow", u.id, live && u.controlsAvailable === false ? u.stopToken : undefined);
+    syncDelegatedStop(stopActions, "workflow", u.id, live && u.controlsAvailable === false ? u.stopToken : undefined);
     actions.hidden = !actions.childElementCount;
     const expandable = !!(hasPhases || u.agents?.length || !actions.hidden || detailText || outputText || totals.length);
     setDelegationExpandable(toggle, expandable, reportHeader ? toggle.parentElement.open : expanded);

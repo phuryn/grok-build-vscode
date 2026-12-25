@@ -246,8 +246,8 @@ describe("card Stop", () => {
   it.each(["running", "paused"])("preserves the existing named workflow controls for %s", status => {
     const h = view();
     dispatch(h.window, { type: "runProgress", update: parseRunProgressUpdate({ ...workflow, controlsAvailable: undefined, status }) });
-    expect(controls(h).map(el => el.textContent)).toEqual([status === "paused" ? "Resume" : "Pause", "Stop"]);
-    controls(h)[1].click();
+    expect(controls(h).map(el => el.textContent)).toEqual(["Stop", status === "paused" ? "Resume" : "Pause"]);
+    controls(h)[0].click();
     expect(h.posted.at(-1)).toEqual({ type: "workflowControl", action: "stop", displayName: "check-output" });
   });
 

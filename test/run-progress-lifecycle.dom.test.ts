@@ -278,7 +278,7 @@ describe("the captured workflow lifecycle", () => {
       expect(h.doc.querySelector(".workflow-card .blink-dots")).toBeNull();
     }
     expect(text(h, ".workflow-pin .run-progress-phase")).toBe("paused");
-    expect([...h.doc.querySelectorAll(".workflow-pin .run-progress-btn")].map((b) => b.textContent)).toEqual(["Resume", "Stop"]);
+    expect([...h.doc.querySelectorAll(".workflow-pin .run-progress-btn")].map((b) => b.textContent)).toEqual(["Stop", "Resume"]);
   });
   it("observes a cancelled state transition without portraying it as ongoing work", () => {
     const h = replay(); h.frame(4); h.frame(5);

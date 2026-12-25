@@ -3668,7 +3668,6 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 }
 .workflow-pin-entry .delegation-time { margin-left: 0; white-space: nowrap; }
 .workflow-pin-run .workflow-heading { display: flex; align-items: center; gap: 6px; }
-.workflow-pin-run .workflow-heading > .run-progress-actions { margin: 0; }
 .workflow-pin-run .workflow-pin-toggle {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto auto;
@@ -3680,10 +3679,19 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
   font-size: calc(var(--vscode-font-size, 13px) * .92);
   font-weight: 400;
 }
-.workflow-pin-run .delegation-name { grid-column: 2 / 4; grid-row: 1; font-weight: 600; color: var(--vscode-foreground); }
+.workflow-pin-run .delegation-name {
+  grid-column: 2 / 4;
+  grid-row: 1;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--vscode-foreground);
+}
 .workflow-pin-run .delegation-time { grid-column: 3; grid-row: 2; }
 .workflow-pin-run .delegation-time:not([hidden])::before { content: "· "; }
-.workflow-pin-run .delegation-status { grid-column: 4 / -1; grid-row: 2; }
+.workflow-pin-run .delegation-status { grid-column: 2 / -1; grid-row: 3; }
 .workflow-pin-run .delegation-dots { grid-column: 4; grid-row: 1; }
 .workflow-pin-run .delegation-chevron { grid-column: 5; grid-row: 1; }
 .workflow-pin-run[data-attention="waiting"] .delegation-status { color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow)); }
