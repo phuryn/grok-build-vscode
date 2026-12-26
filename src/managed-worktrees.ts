@@ -576,6 +576,12 @@ export class ManagedWorktrees {
           const more = ignored.length > 10 ? ` (${ignored.length - 10} more)` : "";
           throw new WorktreeRemovalError("has-changes", `The helper left ignored files in its checkout: ${listed}${more}.`);
         }
+        // A commit on no branch would go with the checkout.
+        const held = await this.git(wt.cwd, ["for-each-ref", "--count=1", "--contains", "HEAD", "--format=%(refname)"]);
+        if (!gitOutput(held).trim()) {
+          const commit = gitOutput(await this.git(wt.cwd, ["rev-parse", "--short", "HEAD"])).trim();
+          throw new WorktreeRemovalError("has-changes", `The helper left commit ${commit} on no branch. Create a branch for it in ${wt.cwd}, then release the checkout.`);
+        }
       }
       checkAccess();
       // Git's non-forced remove inherits status.showUntrackedFiles. Pin it

@@ -403,6 +403,8 @@ async function runScenario(promptId, text, params) {
       }
       const answer = [];
       if (text.includes("SCENARIO_HELPER_REFUSAL")) {
+        if (text.includes("NO_ANSWER")) notify("session/update", { sessionId, update: {
+          sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Let me look at the files first." } } });
         const noReject = text.includes("NO_REJECT");
         const permission = await callClient("session/request_permission", {
           sessionId, toolCall: { toolCallId: "question", kind: "other", title: "Ask user" },
@@ -413,6 +415,10 @@ async function runScenario(promptId, text, params) {
         if (permission?.result?.outcome?.outcome === "cancelled" || permission?.result?.outcome?.optionId === "cancel"
           || (permission?.result?.outcome?.optionId === "deny-this" && !permission.result._meta?.followup_message)) {
           respondOk(promptId, { stopReason: "cancelled" });
+          return;
+        }
+        if (text.includes("NO_ANSWER")) {
+          respondOk(promptId, { stopReason: "end_turn" });
           return;
         }
         answer.push(permission?.result?.outcome?.optionId ?? (permission?.error ? "permission error" : "missing refusal"));

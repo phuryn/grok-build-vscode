@@ -52,7 +52,9 @@ createInterface({ input: process.stdin }).on("line", line => {
         send({ id, error: { code: -32000, message: "The sandbox could not start." } });
         break;
       }
+      // `git diff --exit-code` over a file that contains these words was not refused.
       send({ id, result: script === "attempt to write" ? { exitCode: 1, stderr: "Permission denied", stdout: "" }
+        : script === "third read" ? { exitCode: 1, stderr: "", stdout: "third read\n+ Permission denied" }
         : { exitCode: 0, stdout: script, stderr: "" } });
       break;
     }
@@ -74,7 +76,7 @@ createInterface({ input: process.stdin }).on("line", line => {
     default:
       if (typeof id === "string" && id.startsWith("command-")) {
         const index = Number(id.slice("command-".length));
-        if (index < 3 && result?.success && result.contentItems[0].text.includes(commands[index])) run(index + 1);
+        if (index < 3 && result?.success === (index < 2) && result.contentItems[0].text.includes(commands[index])) run(index + 1);
         else if (index === 3 && result?.success === false && result.contentItems[0].text.includes("Permission denied")) {
           send({ id: "edit", method: "item/fileChange/requestApproval", params: { threadId, turnId: "turn-1", reason: "Write note.txt" } });
         } else throw new Error("Incorrect command result");

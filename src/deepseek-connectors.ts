@@ -13,9 +13,6 @@ const { StdioClientTransport } = connectorRequire("@modelcontextprotocol/sdk/cli
 const { StreamableHTTPClientTransport } = connectorRequire("@modelcontextprotocol/sdk/client/streamableHttp.js") as typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
 const CHECK_MS = 3_000;
-// Our own server never waits for a sign-in or a network. A busy PC can still
-// take several seconds to start and end its process.
-const OWN_CHECK_MS = 20_000;
 
 export function connectorLabel(server: AcpMcpServer): string {
   if (server.name === AGENT_MCP_SERVER_NAME) return "Helpers and messages between chats";
@@ -44,8 +41,7 @@ function processGone(pid: number | null): boolean {
  * No tool calls, output logging, or auth dialogs. A failed check is local to
  * its connector. A successful child must be gone before it can be mounted. */
 async function checkConnector(server: AcpMcpServer, cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
-  const checkMs = server.name === AGENT_MCP_SERVER_NAME ? OWN_CHECK_MS : CHECK_MS;
-  const deadline = AbortSignal.timeout(checkMs);
+  const deadline = AbortSignal.timeout(CHECK_MS);
   const checkSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   const client = new Client({ name: "AFK Pilot", version: "1" });
   // dsh 0.2.1-rc.5 scrubs these inherited names before adding the explicitly
@@ -72,14 +68,14 @@ async function checkConnector(server: AcpMcpServer, cwd: string, env: NodeJS.Pro
   transport.close = () => closing ??= closeTransport();
   try {
     checkSignal.throwIfAborted();
-    const connecting = client.connect(transport, { signal: checkSignal, timeout: checkMs });
+    const connecting = client.connect(transport, { signal: checkSignal, timeout: CHECK_MS });
     if (transport instanceof StdioClientTransport) {
       pid = transport.pid;
       const onclose = transport.onclose;
       transport.onclose = () => { closed = true; confirmClosed(); onclose?.(); };
     }
     await connecting;
-    if (client.getServerCapabilities()?.tools) await client.listTools(undefined, { signal: checkSignal, timeout: checkMs });
+    if (client.getServerCapabilities()?.tools) await client.listTools(undefined, { signal: checkSignal, timeout: CHECK_MS });
     passed = true;
   } catch { /* Connector diagnostics can contain credentials. */ }
   finally {
@@ -105,6 +101,9 @@ export async function prepareDeepSeekConnectors(servers: readonly AcpMcpServer[]
       } else if (!/^https?:$/.test(new URL(server.url).protocol)) {
         return { label: connectorLabel(server), reason: "unsupported address" };
       }
+      // Our own server needs no sign-in or network, so there is nothing to check.
+      // A busy PC can take longer than the check allows to end its process.
+      if (server.name === AGENT_MCP_SERVER_NAME) return { server };
       if (await checkConnector(server, cwd, env, signal)) return { server };
     } catch { /* Malformed declarations are also left out. */ }
     return { label: connectorLabel(server), reason: "didn't start" };

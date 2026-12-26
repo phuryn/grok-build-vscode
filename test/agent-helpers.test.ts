@@ -148,6 +148,15 @@ describe("helper ACP and worktrees", () => {
       });
     }, 60_000);
 
+  it("asks a helper that stops without an answer after a refusal to go on without it", async () => {
+    const { start, check, prompts } = await setup();
+    const started = await start("SCENARIO_HELPER_REFUSAL NO_ANSWER", "read");
+    const report = await check(started.handle);
+    expect(report).toMatchObject({ status: "reported", refusals: [expect.stringContaining("Ask user")] });
+    expect(report.answer).not.toContain("Let me look");
+    expect(prompts.map(prompt => /Go on without it/.test(prompt))).toEqual([false, true]);
+  }, 60_000);
+
   it("works off the lead's commit, reports its branch and keeps it after release", async () => {
     const { cwd, sh, start, check, registry, lead, created } = await setup();
     await fs.writeFile(path.join(cwd, "base.txt"), "Lead's draft");
@@ -504,6 +513,22 @@ it("recovers a dead window's checkout without removing another window's work", a
   await expect(fs.stat(crashed.cwd)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await fs.readFile(path.join(active.cwd, "unsaved.txt"), "utf8")).toBe("still running");
 });
+
+it("keeps a helper's checkout while a commit in it is on no branch", async () => {
+  const { dir, cwd, sh } = await setup();
+  const worktrees = new ManagedWorktrees(path.join(dir, "detached"));
+  const wt = await worktrees.create(cwd, "detached", "afk/helper-", { helperBase: await sh("rev-parse", "HEAD") });
+  await runGit(wt.cwd, ["checkout", "--detach"], { readOnly: false });
+  await fs.writeFile(path.join(wt.cwd, "work.txt"), "the helper's work");
+  await runGit(wt.cwd, ["add", "work.txt"], { readOnly: false });
+  await runGit(wt.cwd, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Work"], { readOnly: false });
+  await expect(worktrees.removeHelper(wt.id)).rejects.toThrow(/on no branch/);
+  expect(await fs.readFile(path.join(wt.cwd, "work.txt"), "utf8")).toBe("the helper's work");
+  await runGit(wt.cwd, ["branch", "rescued"], { readOnly: false });
+  await worktrees.removeHelper(wt.id);
+  await expect(fs.stat(wt.cwd)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await sh("show", "rescued:work.txt")).toBe("the helper's work");
+}, 60_000);
 
 it.runIf(process.platform === "win32")("releases a finished helper whose folder a closing process still uses", async () => {
   const { dir, cwd, sh } = await setup();

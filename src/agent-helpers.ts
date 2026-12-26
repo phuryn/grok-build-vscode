@@ -611,7 +611,9 @@ export class AgentHelpers<T extends object> {
     let files: string[] = [];
     const refusals = new Set<string>();
     const output = (text: string) => { answer += text; };
-    const refused = (text: string) => { refusals.add(text); };
+    let declined = false;
+    // Text before a request isn't the report, as with any tool call.
+    const refused = (text: string) => { refusals.add(text); declined = true; answer = ""; };
     try {
       if (helper.base) {
         if (!helper.worktree) {
@@ -670,11 +672,19 @@ export class AgentHelpers<T extends object> {
         const prompt = [
           `You are a headless AFK Pilot ${request.mode} helper. Your lead is responsible for checking and integrating your work.`,
           request.mode === "build" ? `Work in ${cwd} and leave your changes there. The original project folder is off limits for edits.`
-            : "Only inspect this project. Do not edit files or run commands that can write.",
+            : request.agent === "codex" ? "Only inspect this project. Do not edit files. Your commands run in a read-only sandbox."
+              : "Only inspect this project. Read and search its files. Edits and commands are declined here, git included.",
           "You have not seen the lead's conversation. If you have a question or a request is declined, include it in your final answer. Return a concise final report.",
           "", task,
         ].join("\n");
+        declined = false;
         await client.prompt(prompt);
+        // Antigravity ends its turn on a refusal, with nothing after it.
+        for (let left = 3; left && declined && !answer.trim(); left--) {
+          signal.throwIfAborted();
+          declined = false;
+          await client.prompt("That request was declined, and nobody can approve it here. Go on without it. Then give your final report and say what was declined.");
+        }
         if (client.lastPromptStopReason !== "end_turn") reason = `The agent ended the turn with ${client.lastPromptStopReason ?? "no stop reason"}.`;
       } finally {
         model = client.currentModelId;

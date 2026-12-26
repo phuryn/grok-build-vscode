@@ -166,7 +166,7 @@ export class CodexReadHelper extends EventEmitter {
     }
     try {
       const { exitCode, stdout, stderr } = await this.command(server, cwd, script);
-      if (exitCode !== 0 && accessDenied.test(stdout + "\n" + stderr)) {
+      if (exitCode !== 0 && accessDenied.test(stderr)) {
         this.emit("helperRefused", `Run ${script.slice(0, 2_000)}: Codex's read-only sandbox denied access.`);
       }
       reply(exitCode === 0, `Exit code ${exitCode}\n${stdout.slice(0, 64_000)}\n${stderr.slice(0, 16_000)}`);
