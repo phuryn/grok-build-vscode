@@ -65,6 +65,8 @@ function host(provider: "claude" | "muse" | "codex" | "grok", sessionId = "first
 }
 
 function clickStop(h: Harness): Stop {
+  const summary = h.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary[aria-expanded='false']");
+  summary?.click();
   const [button] = controls(h);
   expect(button?.textContent).toBe("Stop");
   button.click();
@@ -224,8 +226,8 @@ describe("card Stop", () => {
     post({ stopToken: token, revision: 1 });
     expect(controls(h).map(el => el.textContent)).toEqual(["Stop"]);
     const [button] = controls(h);
+    h.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!.click();
     if (kind === "workflow") {
-      h.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!.click();
       h.doc.querySelector<HTMLButtonElement>(".workflow-pin-toggle")!.click();
     }
     button.focus();

@@ -267,6 +267,14 @@ The wire format is the highest-value test surface: ACP changes break everything 
 
 ### Cross-agent helpers
 
+`test/background-work-strip.dom.test.ts` checks that the launch line and live
+panel row travel together on desk and linked replay. It checks in-place
+settlement, the first helper's permission question, older host frames and a
+foreground child that finishes before either live surface appears. It covers
+both Vibe and DeepSeek receipts through the owning turn's settlement.
+`test/delegation-cards.dom.test.ts` checks that Find opens live task details in
+the panel and that settled cards still disclose their results in the transcript.
+
 `test/agent-helpers.test.ts` covers the helper lifecycle, consent, phone Stop,
 scoped helper listings with restored cards, and hidden tool and report rows.
 It sends long task files to build, read and correction calls and checks the

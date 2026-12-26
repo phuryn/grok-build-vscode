@@ -20,12 +20,17 @@ and some send nothing until the end. The UI does not mirror those
 differences: the host maps every provider onto one of two card shapes, a
 **Subagent card** and a **Workflow card**, and both share one header. The same
 messages reach VS Code, the desktop app and a phone or browser connected
-remotely, so all of them draw the same cards.
+remotely, so all of them use the same presentation. A running workflow,
+helper or subagent leaves one launch line in the conversation. The work panel
+shows the live row and offers Stop where the host supplies it. Agent rows let
+you jump to the launch and open the available task or child activity in the
+panel. The result card takes the launch line's place when the run ends.
 
 In Coding mode, AFK Pilot also lets a conversation start a different connected
-agent as a helper. The Subagent card shows the helper's agent, task and report.
+agent as a helper. A finished helper card includes its agent, task and report.
 It reads **reported** when the helper hands its work back to the lead for
-review. The pinned strip offers Stop while the helper runs. See
+review. The permission or question card stands on its own while the helper
+waits for you. See
 [Cross-agent helpers](architecture.md#cross-agent-helpers).
 
 Antigravity and DeepSeek came later and are not in the measurements below.

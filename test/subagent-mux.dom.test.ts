@@ -182,7 +182,7 @@ describe("grok 1.0.3 multiplexed subagent stream (sanitized live capture)", () =
     expect(doc.querySelector(".subagent-card")).toBeNull();
   });
 
-  it("cards stay collapsed with a live one-line status until expanded", async () => {
+  it("keeps live child activity collapsed in the panel until expanded", async () => {
     const { window, doc } = bootWebview();
     dispatch(window, {
       type: "toolCall",
@@ -207,9 +207,11 @@ describe("grok 1.0.3 multiplexed subagent stream (sanitized live capture)", () =
     const card = doc.querySelector(".subagent-card") as HTMLElement;
     const stream = card.querySelector(".subagent-stream") as HTMLElement;
     expect(stream.hidden).toBe(true);
-    expect((card.querySelector(".subagent-status") as HTMLElement).textContent).toBe("running");
-    const row = card.querySelector(".subagent-row") as HTMLElement;
-    expect(row.classList.contains("expandable")).toBe(true);
+    expect(doc.querySelector("#messages .subagent-trace")?.textContent).toContain("List directory files · live below");
+    expect(doc.querySelector("#messages .subagent-card")).toBeNull();
+    doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!.click();
+    const row = doc.querySelector<HTMLButtonElement>(".workflow-pin-task-details-toggle")!;
+    expect(row.hidden).toBe(false);
     row.click();
     expect(stream.hidden).toBe(false);
     expect(stream.textContent).toContain("I'll list the contents");
@@ -223,35 +225,35 @@ describe("grok 1.0.3 multiplexed subagent stream (sanitized live capture)", () =
     spawnCard(window, "spawn-b", "Task B");
     startedAck(window, "spawn-a", ID_A);
 
-    const cards = [...doc.querySelectorAll(".subagent-card")] as HTMLElement[];
-    expect(cards).toHaveLength(2);
-    expect(cards[0].dataset.subagentId).toBe(ID_A);
-    expect(cards[1].dataset.subagentId).toBeUndefined();
+    const a = doc.querySelector<HTMLElement>(".workflow-pin-task .subagent-card")!;
+    const b = doc.querySelector<HTMLElement>("#messages .subagent-card")!;
+    expect(a.dataset.subagentId).toBe(ID_A);
+    expect(b.dataset.subagentId).toBeUndefined();
 
     // Lifecycle for A arrives after the ack tagged A. FIFO-first would steal B.
     dispatch(window, {
       type: "subagentUpdate",
       update: { sessionUpdate: "subagent_spawned", subagent_id: ID_A, child_session_id: ID_A },
     });
-    expect(cards[0].dataset.subagentId).toBe(ID_A);
-    expect(cards[0].dataset.childSessionId).toBe(ID_A);
-    expect(cards[1].dataset.subagentId).toBeUndefined();
-    expect(cards[1].dataset.childSessionId).toBeUndefined();
+    expect(a.dataset.subagentId).toBe(ID_A);
+    expect(a.dataset.childSessionId).toBe(ID_A);
+    expect(b.dataset.subagentId).toBeUndefined();
+    expect(b.dataset.childSessionId).toBeUndefined();
 
     dispatch(window, {
       type: "subagentUpdate",
       update: { sessionUpdate: "subagent_spawned", subagent_id: ID_B, child_session_id: ID_B },
     });
-    expect(cards[1].dataset.subagentId).toBe(ID_B);
-    expect(cards[1].dataset.childSessionId).toBe(ID_B);
+    expect(b.dataset.subagentId).toBe(ID_B);
+    expect(b.dataset.childSessionId).toBe(ID_B);
 
     dispatch(window, { type: "childStream", childSessionId: ID_A, event: "messageChunk", text: "ALPHA_ONLY" });
     dispatch(window, { type: "childStream", childSessionId: ID_B, event: "messageChunk", text: "BRAVO_ONLY" });
     await nextFrame(window);
-    expect(cards[0].querySelector(".subagent-prose")!.textContent).toContain("ALPHA_ONLY");
-    expect(cards[0].querySelector(".subagent-prose")!.textContent).not.toContain("BRAVO_ONLY");
-    expect(cards[1].querySelector(".subagent-prose")!.textContent).toContain("BRAVO_ONLY");
-    expect(cards[1].querySelector(".subagent-prose")!.textContent).not.toContain("ALPHA_ONLY");
+    expect(a.querySelector(".subagent-prose")!.textContent).toContain("ALPHA_ONLY");
+    expect(a.querySelector(".subagent-prose")!.textContent).not.toContain("BRAVO_ONLY");
+    expect(b.querySelector(".subagent-prose")!.textContent).toContain("BRAVO_ONLY");
+    expect(b.querySelector(".subagent-prose")!.textContent).not.toContain("ALPHA_ONLY");
   });
 
   it("coalesces a child chunk storm to one markdown/thought paint per frame", async () => {

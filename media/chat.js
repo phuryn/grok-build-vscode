@@ -14634,9 +14634,9 @@
     state.agentMessageTargets.clear();
     state.toolFailuresById.clear();
     state.mediaGenCallIds.clear();
+    clearWorkflowPin();
     state.subagentCards.clear();
     state.runProgressCards.clear();
-    clearWorkflowPin();
     submittedDelegatedStops.clear();
     // Question/restored-card maps too, or a new session's tool updates could
     // attach to the previous session's (now-detached) cards by toolCallId.
@@ -16324,15 +16324,10 @@
     }
     turn.finished = true;
     if (!state.historyHydrating) {
-      let backgroundSubagents = false;
       for (const card of state.subagentCards.values()) {
         card._turnEnded = true;
-        if (subagentRunsInBackground(card)) {
-          refreshSubagentCard(card);
-          backgroundSubagents = true;
-        }
       }
-      if (backgroundSubagents) syncWorkflowPin();
+      if (state.subagentCards.size) syncWorkflowPin();
     }
     // A first diff may arrive after the next prompt. Keep its original place.
     turn.last = (historyPark || messagesEl).lastElementChild;
@@ -19513,13 +19508,9 @@ ${fullText}`
     scrollToBottom();
   }
 
-  // Distinct row for a subagent delegation (grok's spawn_subagent tool) — the
-  // task reads as "Subagent · <description>" with the shared blink-dots while
-  // the child works, then a duration stamp and a click-to-expand result once
-  // the completed tool_call_update lands (its rawOutput.SubagentCompleted
-  // carries output + stats — research/subagents.md). Keyed by toolCallId in
-  // state.subagentCards; a replayed one-shot tool_call that already carries
-  // the final state renders completed immediately.
+  // The launch keeps its place in the transcript. The same keyed card supplies
+  // task/activity to the panel while live and moves back to show the outcome.
+  const SUBAGENT_REVEAL_MS = 500;
 
   // Human title for the row: the task description grok puts in rawInput, else
   // a non-generic call title (updates re-title the call from the literal
@@ -19643,15 +19634,15 @@ ${fullText}`
     status.textContent = el.classList.contains("subagent-failed") ? "failed"
       : el.classList.contains("subagent-cancelled") ? "stopped"
       : el._deepseekLaunchReceipt ? (done ? "finished" : "started")
-      : done ? (el._afkPilotHelper ? "reported" : "done") : background ? "in background" : "running";
+      : done ? (el._afkPilotHelper ? "reported" : "done") : background ? "in background" : l10n("Status unavailable");
     if (el._helperCard) {
       status.textContent = el._helperCard.state === "asked the person" ? l10n("waiting for you")
         : el._helperCard.state === "reported" ? l10n("reported") : el._helperCard.state === "failed" ? l10n("failed")
-        : el._helperCard.state === "stopped" ? l10n("stopped") : l10n("running");
+        : el._helperCard.state === "stopped" ? l10n("stopped") : l10n("Status unavailable");
       status.dataset.state = el._helperCard.state;
     }
     if (el.classList.contains("subagent-failed")) status.prepend(toolFailureMarker());
-    const ms = background ? undefined : done ? el._subagentDurationMs : el._liveStartedAt != null ? Date.now() - el._liveStartedAt : el._subagentDurationMs;
+    const ms = background ? undefined : el._subagentDurationMs;
     const time = el.querySelector(".subagent-time");
     const startTime = el._helperStartedAt;
     time.hidden = !Number.isFinite(ms) && !Number.isFinite(startTime);
@@ -19659,28 +19650,61 @@ ${fullText}`
     const meta = el.querySelector(".delegation-meta");
     if (!el._helperCard) meta.textContent = Number.isFinite(el._subagentTokens) ? `${compactTokens(el._subagentTokens)} tokens` : "";
     wireSubagentExpand(el);
-    if (done || !el._stopToken || !el._helperCard && subagentRunsInBackground(el)) {
-      el._stopActions?.remove();
-      el._stopActions = undefined;
-    } else {
-      el._stopActions ??= workflowText(el, "run-progress-actions", "");
-      syncDelegatedStop(el._stopActions, "subagent", el._stopCardId, el._stopToken);
-    }
   }
 
-  function subagentRunsInBackground(el) {
+  function subagentIsLive(el) {
+    if (el._exited || el._historyPark || el.classList.contains("subagent-done")) return false;
     if (el._helperCard) return el._helperCard.state === "running";
-    return (el._turnEnded || el._afkPilotHelper) && !!(el._stopToken || el._backgroundObserved)
-      && !el.classList.contains("subagent-done") && !el.classList.contains("subagent-background");
+    const inTurn = subagentInLiveTurn(el);
+    // Vibe and DeepSeek only report the launch. The parent turn is the live
+    // evidence, and its normal settlement is the only result we can report.
+    if (el._deepseekLaunchReceipt) return inTurn;
+    if (el.classList.contains("subagent-background")) return false;
+    return !!(el._stopToken || el._backgroundObserved || inTurn && el._liveCall);
+  }
+
+  function subagentInLiveTurn(card) {
+    return !card._turnEnded && card._ownerTurn === state.turn && state.busy && !state.busyLocked;
+  }
+
+  function showSubagentTranscript(card, mode, provider, name) {
+    const anchor = card._anchor;
+    anchor.hidden = mode === "hidden";
+    if (mode === "card") {
+      if (anchor.firstChild !== card) {
+        const returnFocus = card.closest(".workflow-pin-task")?.contains(document.activeElement);
+        anchor.replaceChildren(card);
+        wireSubagentExpand(card);
+        if (returnFocus) card.querySelector(".subagent-row").focus({ preventScroll: true });
+      }
+    } else if (mode === "hidden") {
+      if (anchor.firstChild) anchor.replaceChildren();
+      card.remove();
+    } else {
+      let trace = anchor.firstElementChild;
+      if (!trace?.classList.contains("subagent-trace")) {
+        anchor.replaceChildren();
+        trace = workflowText(anchor, "workflow-trace subagent-trace", "");
+        const icon = workflowText(trace, "run-progress-badge provider-glyph", "", "span");
+        icon.setAttribute("aria-hidden", "true");
+        icon.innerHTML = provider ? providerLogoMarkup(provider, true) : ICON.bot;
+        workflowText(trace, "workflow-trace-label", "", "span");
+        trace.append(" ");
+        workflowText(trace, "subagent-trace-state", l10n("· live below"), "span");
+      }
+      const label = trace.querySelector(".workflow-trace-label");
+      const text = l10n("{0} started: {1}", provider ? delegationAgentName(provider) || providerDisplayName(provider) : l10n("Helper"), name);
+      if (label.textContent !== text) label.title = label.textContent = text;
+    }
   }
 
   function observeSubagentLive(el) {
     if (state.replaying || el._deepseekLaunchReceipt || el.classList.contains("subagent-done") || el.classList.contains("subagent-background") || el._liveStartedAt != null) return;
     el._liveStartedAt = Date.now();
-    if (!workflowAgeTimer) workflowAgeTimer = setInterval(refreshWorkflowAges, 1000);
   }
 
   function finishSubagentCard(el, info) {
+    if (state.historyHydrating && el._historyPark !== historyPark) return;
     el.classList.remove("subagent-background");
     if (!el.classList.contains("subagent-done")) {
       flushChildStream(el);
@@ -19698,7 +19722,7 @@ ${fullText}`
     }
     settleChildResult(el);
     refreshSubagentCard(el);
-    if (el._turnEnded) syncWorkflowPin();
+    syncWorkflowPin();
   }
 
   // Codex ends the child session without repeating its final reply on the tool
@@ -19724,14 +19748,25 @@ ${fullText}`
     const stream = el.querySelector(".subagent-stream");
     const result = el.querySelector(".subagent-result");
     const meta = el.querySelector(".delegation-meta");
-    const expandable = !!el._helperCard || hasChildStreamContent(el) || !!result.textContent || !!meta.textContent;
+    const task = el.querySelector(".subagent-task");
+    const entry = el.closest(".workflow-pin-task");
+    const hasActivity = hasChildStreamContent(el);
+    const expandable = !!(el._helperCard || entry && task || hasActivity || result.textContent || meta.textContent);
     setDelegationExpandable(row, expandable, el._expanded);
-    stream.hidden = !el._expanded || !hasChildStreamContent(el);
+    stream.hidden = !el._expanded || !hasActivity;
     result.hidden = !el._expanded || !result.textContent;
     meta.hidden = !el._expanded || !meta.textContent;
     if (el._helperCard) {
       const details = el.querySelector(".helper-details");
       details.hidden = !el._expanded;
+    }
+    if (task) task.hidden = !entry || !el._expanded;
+    if (entry) {
+      const toggle = entry.querySelector(".workflow-pin-task-details-toggle");
+      toggle.hidden = !expandable;
+      toggle.setAttribute("aria-expanded", String(expandable && !!el._expanded));
+      toggle.firstElementChild.classList.toggle("is-open", !!el._expanded);
+      el.parentElement.hidden = !expandable || !el._expanded;
     }
     row.onclick = () => {
       if (!expandable) return;
@@ -19744,7 +19779,8 @@ ${fullText}`
     if (!id) return null;
     const sid = String(id);
     return [...state.subagentCards.values()].find(
-      (c) => c.dataset.childSessionId === sid || c.dataset.subagentId === sid,
+      (c) => (!state.historyHydrating || c._historyPark === historyPark)
+        && (c.dataset.childSessionId === sid || c.dataset.subagentId === sid),
     ) || null;
   }
 
@@ -19892,12 +19928,13 @@ ${fullText}`
     else if (msg.event === "thoughtChunk") appendChildThought(el, stream, msg.text);
     else if (msg.event === "toolCall") addChildToolRow(el, stream, msg.call);
     else if (msg.event === "toolCallUpdate") updateChildToolRow(el, stream, msg.call);
-    if (hasChildStreamContent(el)) wireSubagentExpand(el, "Show the subagent's activity");
+    if (hasChildStreamContent(el)) wireSubagentExpand(el);
   }
 
   function addSubagentCard(call) {
-    if (call?.child_session_id && call.toolCallId && state.subagentCards.has(call.toolCallId)) {
-      applySubagentUpdate(call);
+    const existing = state.subagentCards.get(call?.toolCallId);
+    if (existing?._anchor.parentNode) {
+      applySubagentUpdate(call, existing);
       return;
     }
     closeToolGroup();
@@ -19907,17 +19944,26 @@ ${fullText}`
     detachAgentBubble();
     const el = document.createElement("div");
     el.className = "subagent-card";
+    el._ownerTurn = state.turn;
     el._turnEnded = state.turn.finished;
     el._observedAt = Date.now();
+    el._provider = state.activeProvider;
     el.appendChild(makeDelegationHeader("Subagent"));
-    workflowText(el, "subagent-stream", "").hidden = true;
+    const stream = workflowText(el, "subagent-stream", "");
+    stream.dataset.activityLabel = l10n("Activity");
+    stream.hidden = true;
     workflowText(el, "subagent-result", "").hidden = true;
     workflowText(el, "delegation-meta", "").hidden = true;
     setSubagentTitle(el, call);
     // Replay may omit lifecycle IDs. A later live spawn must not claim an
     // untagged historical card through the Grok FIFO fallback.
     if (state.replaying) el.dataset.subagentReplayed = "1";
-    appendTranscriptChild(el);
+    const anchor = document.createElement("div");
+    anchor._subagentCard = el;
+    el._anchor = anchor;
+    el._historyPark = historyPark;
+    anchor.appendChild(el);
+    appendTranscriptChild(anchor);
     if (call && call.toolCallId) state.subagentCards.set(call.toolCallId, el);
     tagSubagentChildSession(el, call);
     applySubagentUpdate(call, el); // a replayed call may already be completed
@@ -19927,13 +19973,22 @@ ${fullText}`
 
   function applySubagentUpdate(call, elOpt) {
     const el = elOpt || state.subagentCards.get(call?.toolCallId);
-    if (!el) return;
+    if (!el || state.historyHydrating && el._historyPark !== historyPark) return;
+    if (!state.replaying) el._historyPark = null;
     if (call?._meta?.afkPilotHelper === true) {
       el._afkPilotHelper = true;
       if (call._meta.helperCard) {
         applyHelperCard(el, call);
+        refreshSubagentCard(el);
+        if (state.historyHydrating) showSubagentTranscript(el, el._helperCard.state === "asked the person" ? "hidden" : "card");
+        else syncWorkflowPin();
         return;
       }
+      // Older helper snapshots put the provider and task together in the title.
+      const [legacyAgent, legacyTask] = String(call.title || "").split(/ · (.*)/s, 2);
+      el._provider = Object.keys(PROVIDER_LOGO_PATHS).find(id =>
+        providerDisplayName(id) === legacyAgent || delegationAgentName(id) === legacyAgent);
+      if (el._provider && legacyTask) el._legacyHelperTask = legacyTask;
       const stream = el.querySelector(".subagent-stream");
       if (typeof call.rawInput?.prompt === "string") {
         stream.textContent = "";
@@ -19964,6 +20019,17 @@ ${fullText}`
     if (typeof usage?.durationMs === "number") el._subagentDurationMs = usage.durationMs;
     if (typeof usage?.tokens === "number") el._subagentTokens = usage.tokens;
     const status = String(call?.status || "").toLowerCase();
+    if (status) el._liveCall = status === "in_progress" || status === "running";
+    if (!el._afkPilotHelper && typeof call.rawInput?.prompt === "string" && call.rawInput.prompt.trim()) {
+      let task = el.querySelector(".subagent-task");
+      if (!task) {
+        task = workflowText(el, "subagent-task", "");
+        workflowText(task, "helper-section-label", l10n("Task"));
+        workflowText(task, "helper-task", "");
+        el.querySelector(".subagent-stream").before(task);
+      }
+      task.querySelector(".helper-task").textContent = call.rawInput.prompt;
+    }
     el.classList.toggle("subagent-background", status === "background");
     // A launch receipt says nothing about elapsed work or its eventual outcome.
     if (status === "background") el._liveStartedAt = null;
@@ -19980,15 +20046,13 @@ ${fullText}`
     }
     if (!finished && !el.classList.contains("subagent-done") && typeof call?.stopToken === "string") {
       el._stopToken = call.stopToken;
-      el._stopCardId = call.toolCallId;
-      if (el._stopActions) syncDelegatedStop(el._stopActions, "subagent", el._stopCardId, el._stopToken);
     } else if (finished || call?.stopAvailable === false) {
       el._stopToken = undefined;
     }
     if (!finished) {
       observeSubagentLive(el);
       refreshSubagentCard(el);
-      if (el._turnEnded) syncWorkflowPin();
+      syncWorkflowPin();
       return;
     }
     // Output lives in rawOutput.output (SubagentCompleted), rawOutput.text
@@ -20021,6 +20085,7 @@ ${fullText}`
             : "Subagent started. DeepSeek receives any result and may include it in a reply.");
       }
       refreshSubagentCard(el);
+      syncWorkflowPin();
       return;
     }
     // A background spawn (rawInput.background: true) "completes" immediately
@@ -20033,7 +20098,7 @@ ${fullText}`
       if (ackId && !el.dataset.subagentId) el.dataset.subagentId = ackId[1];
       if (ackId && !state.replaying) el._backgroundObserved = true;
       observeSubagentLive(el);
-      if (el._turnEnded) syncWorkflowPin();
+      syncWorkflowPin();
       return;
     }
     // A provider can correct a provisional stopped edge with its final outcome.
@@ -20057,7 +20122,6 @@ ${fullText}`
     el.classList.toggle("subagent-done", call.status !== "in_progress");
     el.classList.toggle("subagent-failed", card.state === "failed");
     el.classList.toggle("subagent-cancelled", card.state === "stopped");
-    el._stopCardId = call.toolCallId;
     el._stopToken = call.stopToken;
     el._helperStartedAt = call._meta.startedAt;
     el._liveStartedAt = card.state === "running" ? call._meta.startedAt : undefined;
@@ -20251,6 +20315,9 @@ ${fullText}`
     workflowPin = null;
     clearInterval(workflowAgeTimer);
     workflowAgeTimer = null;
+    for (const card of state.subagentCards.values()) {
+      if (card._anchor.querySelector(".subagent-trace")) showSubagentTranscript(card, "card");
+    }
   }
 
   function syncDelegatedStop(actions, kind, id, stopToken) {
@@ -20433,11 +20500,6 @@ ${fullText}`
   }
 
   function refreshWorkflowAges() {
-    let activeSubagentClock = false;
-    for (const el of state.subagentCards.values()) {
-      refreshSubagentCard(el);
-      if (el._liveStartedAt != null && !el.classList.contains("subagent-done")) activeSubagentClock = true;
-    }
     for (const el of state.runProgressCards.values()) {
       const record = el._workflow;
       if (!record) continue;
@@ -20450,7 +20512,7 @@ ${fullText}`
       }
     }
     for (const row of workflowPin?.querySelectorAll(".workflow-pin-task") || []) refreshBackgroundTaskTime(row);
-    if (!workflowPin && !activeSubagentClock) {
+    if (!workflowPin) {
       clearInterval(workflowAgeTimer);
       workflowAgeTimer = null;
     }
@@ -20920,6 +20982,7 @@ ${fullText}`
   }
 
   function syncWorkflowPin() {
+    if (state.historyHydrating) return;
     // Every live run, including one this view only learned about from a replay.
     // A phone joining a conversation replays the transcript, so `receivedAt` is
     // null until the NEXT frame lands -- and a deep-research run emits about a
@@ -20944,10 +21007,35 @@ ${fullText}`
       items.push({ kind: "backgroundCommand", id: command.toolCallId, name,
         startedAt: command.startedAt, command, stopToken: command.stopToken });
     }
+    const composer = document.querySelector(".composer");
     for (const [id, card] of state.subagentCards) {
-      if (!subagentRunsInBackground(card) || !card.isConnected) continue;
-      items.push({ kind: "subagent", id, name: card.querySelector(".subagent-title").textContent || l10n("Subagent"),
-        provider: card._helperCard?.agent || state.activeProvider,
+      if (!card._anchor.isConnected) continue;
+      if (card._helperCard?.state === "asked the person") {
+        showSubagentTranscript(card, "hidden");
+        continue;
+      }
+      if (state.replaying && !card.closest(".workflow-pin-task-details")) continue;
+      // Give foreground children and new helpers a moment to finish before publishing either
+      // surface. A replay already observed these launches, so it can show them
+      // as soon as the live snapshot is assembled.
+      const observedStart = Math.min(card._observedAt, card._liveStartedAt ?? card._observedAt);
+      const age = Date.now() - observedStart;
+      if ((subagentInLiveTurn(card) || card._afkPilotHelper) && !card._exited
+          && !card.classList.contains("subagent-done") && !card.dataset.subagentReplayed && age < SUBAGENT_REVEAL_MS) {
+        showSubagentTranscript(card, "hidden");
+        card._revealTimer ??= setTimeout(() => {
+          card._revealTimer = undefined;
+          if (state.subagentCards.get(id) === card && card._anchor.hidden) syncWorkflowPin();
+        }, SUBAGENT_REVEAL_MS - age);
+        continue;
+      }
+      if (!composer || !subagentIsLive(card)) {
+        showSubagentTranscript(card, "card");
+        continue;
+      }
+      const name = card._legacyHelperTask || card.querySelector(".subagent-title").textContent || l10n("Subagent");
+      const provider = card._helperCard?.agent || card._provider;
+      items.push({ kind: "subagent", id, name, provider,
         startedAt: card._liveStartedAt ?? card._observedAt, card, stopToken: card._stopToken });
     }
     if (!items.length) {
@@ -20958,7 +21046,6 @@ ${fullText}`
     }
     items.sort((a, b) => a.startedAt - b.startedAt);
     if (!workflowPin) {
-      const composer = document.querySelector(".composer");
       if (!composer) return;
       workflowPin = document.createElement("section");
       workflowPin.className = "workflow-pin";
@@ -20974,11 +21061,7 @@ ${fullText}`
       stack.hidden = true;
       toggle.setAttribute("aria-controls", stack.id);
       setDelegationExpandable(toggle, true, false);
-      toggle.onclick = () => {
-        stack.hidden = !stack.hidden;
-        setDelegationExpandable(toggle, true, !stack.hidden);
-        workflowPin.classList.toggle("is-expanded", !stack.hidden);
-      };
+      toggle.onclick = () => setWorkflowPinExpanded(stack.hidden);
       // INSIDE the composer, not between it and the transcript. The
       // scroll-to-bottom pill and the previous-prompt circle are absolutely
       // positioned against the composer's padding box, so a pin that is a
@@ -21028,6 +21111,12 @@ ${fullText}`
     workflowAgeTimer ??= setInterval(refreshWorkflowAges, 1000);
   }
 
+  function setWorkflowPinExpanded(expanded) {
+    workflowPin.querySelector(".workflow-pin-runs").hidden = !expanded;
+    setDelegationExpandable(workflowPin.querySelector(".workflow-pin-summary"), true, expanded);
+    workflowPin.classList.toggle("is-expanded", expanded);
+  }
+
   function renderBackgroundTaskRow(row, item) {
     if (!row) {
       row = document.createElement("div");
@@ -21039,22 +21128,42 @@ ${fullText}`
       jump.onclick = () => {
         const task = row._backgroundTask;
         if (task.command) revealBackgroundCommand(task.id);
-        else revealBackgroundStep(task.card);
+        else revealBackgroundStep(task.card._anchor.firstElementChild);
       };
       const meta = workflowText(body, "workflow-pin-task-meta", "");
       workflowText(meta, "workflow-pin-task-agent", "", "span");
       workflowText(meta, "delegation-time", "", "span");
+      if (item.card) {
+        const toggle = workflowText(row, "workflow-pin-jump workflow-pin-task-details-toggle", "", "button");
+        toggle.type = "button";
+        const chevron = workflowText(toggle, "delegation-chevron", "", "span");
+        chevron.setAttribute("aria-hidden", "true");
+        chevron.innerHTML = ICON.chevronRight;
+        toggle.onclick = () => {
+          const card = row._backgroundTask.card;
+          card._expanded = !card._expanded;
+          wireSubagentExpand(card);
+        };
+      }
       workflowText(row, "workflow-pin-task-actions", "");
+      if (item.card) workflowText(row, "workflow-pin-task-details", "");
     }
     row._backgroundTask = item;
     const icon = row.querySelector(".delegation-icon");
-    const provider = item.provider || state.activeProvider;
-    icon.innerHTML = item.command ? TOOL_ICON.terminal : providerLogoMarkup(provider, true) || ICON.bot;
-    row.querySelector(".workflow-pin-task-agent").textContent = delegationAgentName(provider) || providerDisplayName(provider);
+    const provider = item.command ? state.activeProvider : item.provider;
+    icon.innerHTML = item.command ? TOOL_ICON.terminal : provider ? providerLogoMarkup(provider, true) : ICON.bot;
+    row.querySelector(".workflow-pin-task-agent").textContent = provider ? delegationAgentName(provider) || providerDisplayName(provider) : l10n("Helper");
     const name = row.querySelector(".delegation-name");
     name.textContent = item.name;
     name.title = l10n("Go to step: {0}", item.name);
     syncDelegatedStop(row.querySelector(".workflow-pin-task-actions"), item.kind, item.id, item.stopToken);
+    if (item.card) {
+      showSubagentTranscript(item.card, "trace", provider, item.name);
+      const details = row.querySelector(".workflow-pin-task-details");
+      if (details.firstChild !== item.card) details.replaceChildren(item.card);
+      row.querySelector(".workflow-pin-task-details-toggle").setAttribute("aria-label", l10n("Details for {0}", item.name));
+      wireSubagentExpand(item.card);
+    }
     return row;
   }
 
@@ -26776,7 +26885,7 @@ ${fullText}`
    * searchable, so "find the command I ran" and "find that file path" still
    * work — it is only the payload bodies that drop out.
    */
-  const FIND_SKIP_SEL = ".tool-item-details, .tool-diff-region, .code-language";
+  const FIND_SKIP_SEL = ".tool-item-details, .tool-diff-region, .code-language, .workflow-pin-task-details .subagent-row, #messages .subagent-task";
 
   function findCollectNodes() {
     const nodes = [];
@@ -26800,6 +26909,9 @@ ${fullText}`
         nodes.push(el);
         continue;
       }
+      // Index the displaced details at the launch's position in the chat.
+      const card = el._subagentCard;
+      if (card?.isConnected && card.closest(".workflow-pin-task-details")) stack.push(card);
       for (let i = el.childNodes.length - 1; i >= 0; i--) stack.push(el.childNodes[i]);
     }
     return nodes;
@@ -26997,7 +27109,7 @@ ${fullText}`
   function revealFindMatch(m) {
     if (!m || !m.node) return;
     const el = m.node.parentElement;
-    if (!el) return;
+    if (!el?.isConnected) return;
     const thinking = el.closest(".msg.thinking");
     if (thinking) {
       thinking.classList.add("find-reveal");
@@ -27021,10 +27133,13 @@ ${fullText}`
     // could not close it.
     const openable = (card) => !!card?.querySelector(".delegation-header.expandable");
     const sub = el.closest(".subagent-card");
+    if (sub?.closest(".workflow-pin-task-details")) setWorkflowPinExpanded(true);
     if (sub && !sub._expanded && openable(sub)) {
       sub._expanded = true;
       wireSubagentExpand(sub);
     }
+    const longTask = el.closest(".helper-long-task");
+    if (longTask) longTask.open = true;
     const workflowBody = el.closest(".workflow-expanded");
     if (workflowBody && workflowBody.hidden && openable(workflowBody.parentElement)) {
       const surface = workflowBody.parentElement;
@@ -27046,6 +27161,11 @@ ${fullText}`
     setStickToBottom(false);
     updateScrollBtn();
     const range = rangeForFindMatch(m);
+    const pane = m.node.parentElement?.closest(".workflow-pin-task-details");
+    if (pane) {
+      m.node.parentElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
     // Centre the MATCH, not the element containing it. scrollIntoView centres
     // the BLOCK, and a message body wraps to well over a screen on a phone —
     // measured at 1017px inside a 727px viewport. Centring that block puts the
@@ -28356,10 +28476,11 @@ ${fullText}`
         // interjections and hidden replayed user events do not consume a slot.
         if (Array.isArray(msg.discardedHelpers)) {
           for (const id of msg.discardedHelpers) {
-            state.subagentCards.get(id)?.remove();
+            state.subagentCards.get(id)?._anchor.remove();
             state.subagentCards.delete(id);
           }
         }
+        if (state.subagentCards.size || msg.discardedHelpers?.length) syncWorkflowPin();
         state.exportEvents = truncateExportEvents(state.exportEvents, surviving);
         state.agentMessageTargets = collectAgentMessageTargets(state.exportEvents);
         // Nothing streaming survives a truncation — drop the per-turn handles so
@@ -29226,14 +29347,7 @@ ${fullText}`
           // it now at the bottom so we don't silently drop those plans.
           flushPlanHistory();
           flushPermissionHistory();
-          // A replayed delegation whose completion never reached the tool
-          // channel (Composer's Task completes only via live lifecycle events,
-          // which the CLI doesn't replay) must not keep dots running on
-          // history — settle any still-running subagent rows quietly.
-          for (const el of state.subagentCards.values()) {
-            const dots = el.querySelector(".blink-dots");
-            if (dots) dots.remove();
-          }
+          syncWorkflowPin();
           // A replay can end without a turn_completed frame. Reveal the final
           // footer as history even though the renderer has left replay mode.
           if (!running) revealTurnFooter({ replaying: true });
@@ -29442,7 +29556,8 @@ ${fullText}`
           const call = msg.snapshot;
           if (!call.toolCallId) break;
           let el = state.subagentCards.get(call.toolCallId);
-          if (!el) {
+          if (state.historyHydrating && el && el._historyPark !== historyPark) break;
+          if (!el?._anchor.parentNode) {
             addSubagentCard(call);
             el = state.subagentCards.get(call.toolCallId);
           } else {
@@ -29470,7 +29585,8 @@ ${fullText}`
         }
         // Exact IDs can match a restored live child. Only the unidentified
         // fallback must exclude restored cards when a new live event arrives.
-        const allCards = [...state.subagentCards.values()].filter(card => !card._afkPilotHelper);
+        const allCards = [...state.subagentCards.values()].filter(card => !card._afkPilotHelper
+          && (!state.historyHydrating || card._historyPark === historyPark));
         const cards = allCards.filter(
           (c) => state.replaying || !c.dataset.subagentReplayed,
         );
@@ -29491,8 +29607,9 @@ ${fullText}`
               // Grok's lifecycle rail confirms the live child and reports its
               // finish. Historical launch events alone cannot confirm liveness.
               if (!state.replaying) {
+                el._historyPark = null;
                 el._backgroundObserved = true;
-                if (el._turnEnded) syncWorkflowPin();
+                syncWorkflowPin();
               }
             }
           }
@@ -29845,6 +29962,7 @@ ${fullText}`
           if (el._workflow) el._workflow.exited = true;
         }
         for (const el of state.subagentCards.values()) {
+          el._exited = true;
           el._stopToken = undefined;
           el._backgroundObserved = false;
           refreshSubagentCard(el);
@@ -30036,6 +30154,7 @@ ${fullText}`
         if (!state.busy) settleNewComposerHold();
         if (!contextPopover.hidden) renderContextPopover();
         state.busyLocked = !!msg.locked;
+        if (state.subagentCards.size) syncWorkflowPin();
         if (!state.busy || state.busyLocked) finishThought();
         ensureActivityIndicator();
         if (!state.busy && !state.replaying) {

@@ -293,9 +293,10 @@ it.each([false, true])("uses the same consent card and Stop action on desk and p
   const token = randomUUID();
   const snapshot = { toolCallId: handle, kind: "subagent", title: "Mistral Vibe · Checkout tests",
     rawInput: { prompt: "Write tests" }, status: "in_progress", stopToken: token,
-    _meta: { afkPilotHelper: true, subagentStatusAuthoritative: true, startedAt: Date.now() } };
+    _meta: { afkPilotHelper: true, subagentStatusAuthoritative: true, startedAt: Date.now() - 1_000 } };
   dispatch(window, { type: "subagentUpdate", snapshot });
-  expect(doc.querySelector(".subagent-status")?.textContent).toBe("running");
+  expect(doc.querySelector("#messages .subagent-card")).toBeNull();
+  expect(doc.querySelector("#messages .subagent-trace")?.textContent).toBe("Mistral started: Checkout tests · live below");
   click(window, doc.querySelector(".workflow-pin-summary")!);
   const stop = [...doc.querySelectorAll(".workflow-pin button")].find(button => button.textContent?.trim() === "Stop");
   expect(stop).toBeTruthy();

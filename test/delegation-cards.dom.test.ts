@@ -67,6 +67,19 @@ describe("Find inside a closed card", () => {
     return api;
   };
 
+  it("finds a live child's task and opens its activity in the panel", () => {
+    const h = view("claude");
+    const card = subagent(h, "in_progress", { stopToken: "live-child",
+      rawInput: { description: "Check facts", prompt: "Search the archives for the citation." } });
+    dispatch(h.window, { type: "childStream", childSessionId: "child", event: "toolCall",
+      call: { toolCallId: "read", kind: "read", title: "Read extract.txt" } });
+    find(h, "archives");
+    expect(h.doc.querySelector(".workflow-pin-summary")?.getAttribute("aria-expanded")).toBe("true");
+    expect(h.doc.querySelector(".workflow-pin-task-details-toggle")?.getAttribute("aria-expanded")).toBe("true");
+    expect((card.querySelector(".subagent-stream") as HTMLElement).hidden).toBe(false);
+    expect(card.querySelector(".subagent-stream")?.textContent).toContain("extract.txt");
+  });
+
   it("opens a finished subagent card and keeps it open through the refresh timer", () => {
     const h = view("claude");
     const card = subagent(h);
@@ -181,20 +194,20 @@ describe("a delegation card ends the narration above it", () => {
 });
 
 describe("quiet delegation card contract", () => {
-  it.each(["grok", "claude", "codex"])("%s subagent has the same closed header across running, done and failed", provider => {
+  it.each(["grok", "claude", "codex"])("%s subagent has a live trace and the same closed header for done and failed", provider => {
     for (const state of ["running", "done", "failed"]) {
       const h = view(provider);
-      const card = subagent(h);
-      header(card, "Subagent", "running", false);
-      if (state !== "running") subagent(h, state === "done" ? "completed" : "failed", {
+      subagent(h, "in_progress", { stopToken: "live-child" });
+      expect(h.doc.querySelector("#messages .subagent-card")).toBeNull();
+      expect(h.doc.querySelector("#messages .subagent-trace")?.textContent).toContain("Check facts · live below");
+      if (state === "running") continue;
+      const card = subagent(h, state === "done" ? "completed" : "failed", {
         rawOutput: { text: "**Result**" }, _meta: { subagentUsage: { tokens: 36420, durationMs: 7343 } },
       });
-      header(card, "Subagent", state, state !== "running");
+      header(card, "Subagent", state, true);
       expect((card.querySelector(".subagent-result") as HTMLElement).hidden).toBe(true);
-      if (state !== "running") {
-        expect(card.querySelector(".delegation-meta")!.textContent).toBe("36.42K tokens");
-        expect(card.querySelector(".subagent-time")!.textContent).toBe("0:07");
-      }
+      expect(card.querySelector(".delegation-meta")!.textContent).toBe("36.42K tokens");
+      expect(card.querySelector(".subagent-time")!.textContent).toBe("0:07");
     }
   });
 
@@ -214,12 +227,14 @@ describe("quiet delegation card contract", () => {
 
   it("offers a chevron only when activity, result, metadata or controls exist", () => {
     const h = view("claude");
-    const card = subagent(h);
-    header(card, "Subagent", "running", false);
+    const card = subagent(h, "in_progress", { stopToken: "live-child" });
+    const row = h.doc.querySelector<HTMLButtonElement>(".workflow-pin-task-details-toggle")!;
+    expect(row.hidden).toBe(true);
     dispatch(h.window, { type: "childStream", childSessionId: "child", event: "messageChunk", text: "Child prose" });
-    const row = header(card, "Subagent", "running", true);
+    expect(row.hidden).toBe(false);
+    h.doc.querySelector<HTMLButtonElement>(".workflow-pin-summary")!.click();
     expect(row.tagName).toBe("BUTTON"); // native Enter/Space activation
-    expect(row.getAttribute("tabindex")).toBe("0");
+    expect(row.tabIndex).toBe(0);
     click(h.window, row);
     expect(row.getAttribute("aria-expanded")).toBe("true");
     expect(row.querySelector(".delegation-chevron")!.classList.contains("is-open")).toBe(true);
@@ -233,10 +248,13 @@ describe("quiet delegation card contract", () => {
 
   it.each(["subagent", "workflow"])("%s measures time only after a live start and freezes at completion", kind => {
     const h = view(kind === "subagent" ? "codex" : "muse");
-    const send = (status = "running") => kind === "subagent" ? subagent(h, status === "running" ? "in_progress" : "completed") : workflow(h, "muse", status);
+    const send = (status = "running") => kind === "subagent"
+      ? subagent(h, status === "running" ? "in_progress" : "completed", { stopToken: "live-child" })
+      : workflow(h, "muse", status);
     const card = send();
     h.tick(5000);
-    expect((kind === "workflow" ? liveWorkflow(h) : card).querySelector(".delegation-time")!.textContent).toBe("0:05");
+    const liveSurface = kind === "workflow" ? liveWorkflow(h) : h.doc.querySelector(".workflow-pin-task")!;
+    expect(liveSurface.querySelector(".delegation-time")!.textContent).toBe("0:05");
     send("done"); h.tick(60000);
     expect(card.querySelector(".delegation-time")!.textContent).toBe("0:05");
     send("done");

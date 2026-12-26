@@ -174,11 +174,11 @@ it("settles the helper launch with the Vibe turn and keeps child activity unrepo
   dispatch(h.window, { type: "agentStart" });
   dispatch(h.window, { type: "toolCall", call: frames.helperStart });
   dispatch(h.window, { type: "toolCallUpdate", call: frames.helperStarted });
-  const card = h.doc.querySelector(".subagent-card")!;
-  expect(card.querySelector(".subagent-status")!.textContent).toBe("started");
-  expect((card.querySelector(".subagent-time") as HTMLElement).hidden).toBe(true);
+  expect(h.doc.querySelector(".subagent-card, .subagent-trace, .workflow-pin")).toBeNull();
   dispatch(h.window, { type: "agentEnd", vibeSubagentsSettled: true });
+  const card = h.doc.querySelector(".subagent-card")!;
   expect(card.querySelector(".subagent-status")!.textContent).toBe("finished");
+  expect((card.querySelector(".subagent-time") as HTMLElement).hidden).toBe(true);
   expect(card.querySelector(".subagent-result")!.textContent).toBe("");
 });
 

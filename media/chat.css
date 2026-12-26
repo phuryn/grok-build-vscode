@@ -3540,6 +3540,9 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .workflow-dots-more { font-size: 11px; line-height: 1; opacity: 0.6; }
 .workflow-trace { display: flex; align-items: center; gap: 7px; padding: 3px 0; background: none; border: 0; color: var(--vscode-descriptionForeground); }
 .workflow-trace-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent-trace { margin-inline: var(--pad); font-size: var(--vscode-font-size); }
+.subagent-trace-state { flex: none; white-space: nowrap; }
+.subagent-trace:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 
 .workflow-report-toggle { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 9px; }
 /* The native disclosure triangle sits on the LEFT and is not our chevron; the
@@ -3694,6 +3697,23 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .helper-answer > :first-child { margin-top: 0; }
 .helper-answer > :last-child { margin-bottom: 0; }
 .workflow-pin-task-body { flex: 1; min-width: 0; }
+.workflow-pin-task:has(.workflow-pin-task-details) { flex-wrap: wrap; }
+.workflow-pin-task-details { flex: 0 0 100%; min-width: 0; }
+.workflow-pin-task-details > .subagent-card {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.workflow-pin-task-details .subagent-card > .subagent-row { display: none; }
+.workflow-pin-task-details-toggle:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+.subagent-task { overflow-wrap: anywhere; }
 .workflow-pin-task-meta { display: flex; align-items: baseline; gap: 5px; font-size: .92em; }
 .workflow-pin-task-meta .delegation-time:not([hidden])::before { content: "· "; }
 .delegation-header [hidden], .delegation-meta[hidden], .workflow-steps[hidden], .workflow-agents[hidden], .run-progress-actions[hidden] { display: none; }
@@ -3750,7 +3770,7 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .workflow-pin-task-actions:empty { display: none; }
 .delegation-meta { margin-top: 8px; font-size: .88em; opacity: .7; }
 .delegation-section-label { margin-top: 10px; font-size: .88em; opacity: .7; }
-.subagent-stream::before { content: "Activity"; font-size: .88em; opacity: .7; }
+.subagent-stream::before { content: attr(data-activity-label); font-size: .88em; opacity: .7; }
 .delegation-result .msg-actions { opacity: 1; }
 @media (hover: none), (pointer: coarse) {
   .delegation-header, .workflow-card .run-progress-btn { min-height: 36px; }
@@ -3758,6 +3778,7 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
     min-height: 44px;
   }
   .workflow-pin .run-progress-btn { min-width: 44px; }
+  .workflow-pin .workflow-pin-task-details-toggle { min-width: 44px; }
 }
 
 .tool-group {
@@ -8279,13 +8300,6 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
 #context-popover .context-window-select:disabled { opacity: .6; cursor: default; }
 @media (hover: none), (pointer: coarse) { #context-popover .context-window-select { min-height: 36px; } }
 
-.subagent-card > .run-progress-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-}
-.subagent-card > .run-progress-actions .run-progress-btn,
 .workflow-pin-task-actions .run-progress-btn {
   min-height: 36px;
   font: inherit;
@@ -8298,7 +8312,6 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
   color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
   cursor: pointer;
 }
-.subagent-card > .run-progress-actions .run-progress-btn:hover,
 .workflow-pin-task-actions .run-progress-btn:hover:not(:disabled) {
   background-color: var(--vscode-button-secondaryHoverBackground, rgba(127, 127, 127, 0.35));
 }

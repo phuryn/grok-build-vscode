@@ -8,6 +8,23 @@ function boot(options?: Parameters<typeof bootWebview>[0]) {
   windows.push(h.window);
   return h;
 }
+function bootWithRevealClock() {
+  let now = 100_000;
+  const callbacks: (() => void)[] = [];
+  const h = boot({ beforeScripts(window) {
+    const timeout = window.setTimeout.bind(window);
+    window.setTimeout = ((fn: () => void, ms: number) => {
+      if (ms === 500) { callbacks.push(fn); return 100; }
+      return timeout(fn, ms);
+    }) as typeof window.setTimeout;
+    (window as any).Date = class extends window.Date { static now() { return now; } };
+  } });
+  return { ...h, advanceReveal() {
+    expect(callbacks).toHaveLength(1);
+    now += 500;
+    callbacks.shift()!();
+  } };
+}
 const send = (h: Harness, msg: Record<string, unknown>) => dispatch(h.window, msg);
 const query = <T extends HTMLElement = HTMLElement>(h: Harness, selector: string) => h.doc.querySelector<T>(selector)!;
 const toggle = (h: Harness) => query<HTMLButtonElement>(h, ".workflow-pin-summary");
@@ -19,8 +36,121 @@ const server = { toolCallId: "serve", status: "running", purpose: "Keep the deve
 const watch = { toolCallId: "watch", status: "running", command: "npm run watch", elapsedMs: 63_000 };
 const snapshot = (h: Harness, ...commands: object[]) => send(h, { type: "backgroundCommands", commands });
 const commandCall = { toolCallId: "serve", kind: "execute", title: "npm run dev", rawInput: { description: server.purpose, command: "npm run dev" } };
+const helper = (state: string, extra = {}) => ({ type: "subagentUpdate", snapshot: {
+  toolCallId: "helper", child_session_id: "helper", kind: "subagent", title: "Review paging",
+  status: state === "failed" ? "failed" : "in_progress", rawInput: { prompt: "Check the last page in detail." },
+  stopToken: state === "running" ? "helper-stop" : undefined,
+  _meta: { afkPilotHelper: true, startedAt: Date.now() - 10_000,
+    helperCard: { agent: "codex", name: "Codex", title: "Review paging", state, ...extra } },
+} });
 
 describe("background work strip", () => {
+  it("keeps the task in the strip during a run and replaces the line in place with a failure", () => {
+    const h = boot();
+    send(h, { type: "agentStart" });
+    send(h, helper("running"));
+    send(h, { type: "messageChunk", text: "The lead keeps working." });
+    send(h, { type: "agentEnd" });
+    const line = query(h, "#messages .subagent-trace");
+    const launch = line.parentElement!;
+    const next = launch.nextElementSibling;
+    expect(next?.textContent).toContain("The lead keeps working.");
+    expect(line.textContent).toBe("Codex started: Review paging · live below");
+    expect(line.querySelector("button, .delegation-time")).toBeNull();
+    expect(h.doc.querySelector("#messages .subagent-card")).toBeNull();
+    expect(toggle(h).getAttribute("aria-expanded")).toBe("false");
+    expect(toggle(h).textContent).toBe("1 runningReview paging");
+    toggle(h).click();
+    query(h, ".workflow-pin-jump").click();
+    expect(h.doc.activeElement).toBe(line);
+    query(h, ".workflow-pin-task-details-toggle").click();
+    expect(query(h, ".workflow-pin-task .delegated-stop").textContent).toBe("Stop");
+    expect(query(h, ".workflow-pin-task-details").hidden).toBe(false);
+    expect(query(h, ".workflow-pin-task-details").textContent).toContain("Check the last page in detail.");
+    send(h, helper("failed", { reason: "Usage limit reached." }));
+    expect(h.doc.querySelector(".workflow-pin, #messages .subagent-trace")).toBeNull();
+    expect(launch.nextElementSibling).toBe(next);
+    expect(launch.querySelector(".subagent-card.subagent-failed")?.textContent).toContain("Usage limit reached.");
+  });
+
+  it("restores confirmed live helpers and completed history on another device", () => {
+    const h = boot({ remote: true });
+    send(h, { type: "historyReplay", active: true });
+    send(h, { type: "userMessage", text: "Review paging" });
+    send(h, { type: "toolCall", call: { toolCallId: "old", kind: "subagent", title: "Earlier review",
+      status: "completed", rawOutput: { text: "Earlier result" } } });
+    send(h, helper("running"));
+    send(h, { type: "historyReplay", active: false });
+    expect(query(h, "#messages .subagent-card").textContent).toContain("Earlier result");
+    expect(query(h, "#messages .subagent-trace").textContent).toContain("Review paging · live below");
+    expect(toggle(h).textContent).toBe("1 runningReview paging");
+    send(h, { type: "exit" });
+    expect(h.doc.querySelector(".workflow-pin, #messages .subagent-trace")).toBeNull();
+    expect(query(h, "#messages .helper-card .delegation-status").textContent).toBe("Status unavailable");
+  });
+
+  it("keeps an older host's unconfirmed launch readable and uses its existing lifecycle when it reports one", () => {
+    const h = boot({ remote: true });
+    send(h, { type: "initialState", extVersion: "4.18.0" });
+    send(h, { type: "historyReplay", active: true });
+    send(h, { type: "toolCall", call: { toolCallId: "old", title: "spawn_subagent",
+      _meta: { "x.ai/tool": { name: "spawn_subagent" } }, rawInput: { description: "Earlier review" } } });
+    send(h, { type: "historyReplay", active: false });
+    expect(query(h, "#messages .subagent-card").textContent).toContain("Earlier review");
+    expect(query(h, "#messages .subagent-status").textContent).toBe("Status unavailable");
+    expect(h.doc.querySelector(".workflow-pin, .subagent-trace")).toBeNull();
+    send(h, { type: "toolCall", call: { toolCallId: "new", title: "spawn_subagent",
+      _meta: { "x.ai/tool": { name: "spawn_subagent" } }, rawInput: { description: "Current review" } } });
+    send(h, { type: "subagentUpdate", update: { sessionUpdate: "subagent_spawned", subagent_id: "older-child" } });
+    expect(query(h, "#messages .subagent-trace").textContent).toContain("Current review · live below");
+    expect(toggle(h).textContent).toBe("1 runningCurrent review");
+    send(h, { type: "subagentUpdate", update: { sessionUpdate: "subagent_finished", subagent_id: "older-child", output: "Checked." } });
+    expect(query(h, "#messages .subagent-done").textContent).toContain("Checked.");
+    expect(h.doc.querySelector(".workflow-pin, .subagent-trace")).toBeNull();
+  });
+
+  it("lets the first helper's permission question stand alone", () => {
+    const h = boot();
+    send(h, helper("asked the person"));
+    send(h, { type: "permissionRequest", req: {
+      id: "helper-consent:1", toolCall: { toolCallId: "permission", kind: "other", title: "Let Claude use helpers?" },
+      options: [{ optionId: "yes", name: "Yes, in this project", kind: "allow_once" }],
+    } });
+    expect(query(h, ".card.permission").textContent).toContain("Let Claude use helpers?");
+    expect(h.doc.querySelector("#messages .helper-card, #messages .subagent-trace, .workflow-pin")).toBeNull();
+  });
+
+  it("goes straight to a report when a foreground child finishes within the reveal window", () => {
+    const h = bootWithRevealClock();
+    send(h, { type: "agentStart" });
+    const call = { toolCallId: "short", kind: "subagent", title: "Check one name", status: "in_progress" };
+    send(h, { type: "toolCall", call });
+    expect(h.doc.querySelector("#messages .subagent-card, #messages .subagent-trace, .workflow-pin")).toBeNull();
+    send(h, { type: "toolCallUpdate", call: { ...call, status: "completed", rawOutput: { text: "Name matches." } } });
+    h.advanceReveal();
+    expect(query(h, "#messages .subagent-card.subagent-done").textContent).toContain("Name matches.");
+    expect(h.doc.querySelector("#messages .subagent-trace, .workflow-pin")).toBeNull();
+  });
+
+  it.each([
+    ["vibe", { _meta: { effect_kind: "subagent", child_session_id: "child" } }, "vibeSubagentsSettled"],
+    ["deepseek", { rawOutput: { text: "Started subagent child" } }, "deepseekSubagentsSettled"],
+  ] as const)("shows a %s launch receipt in the panel until the owning turn settles", (provider, receipt, settled) => {
+    const h = bootWithRevealClock();
+    send(h, { type: "providerState", providers: [{ id: provider, connected: true }] });
+    send(h, { type: "session", provider, sessionId: "parent", models: [] });
+    send(h, { type: "agentStart" });
+    const call = { toolCallId: "child", kind: "subagent", title: "Check facts", status: "pending" };
+    send(h, { type: "toolCall", call });
+    send(h, { type: "toolCallUpdate", call: { ...call, ...receipt, status: "completed" } });
+    h.advanceReveal();
+    expect(query(h, "#messages .subagent-trace").textContent).toContain("Check facts · live below");
+    expect(query(h, ".workflow-pin-task .delegation-time").hidden).toBe(true);
+    expect(h.doc.querySelector("#messages .subagent-card, .workflow-pin .delegated-stop")).toBeNull();
+    send(h, { type: "agentEnd", [settled]: true });
+    expect(query(h, "#messages .subagent-status").textContent).toBe("finished");
+    expect(h.doc.querySelector("#messages .subagent-trace, .workflow-pin")).toBeNull();
+  });
   it.each([{}, { vscode: true }, { remote: true }])("shows a collapsed count and names in the composer, with no header counter on %j", options => {
     const h = boot(options);
     workflow(h);

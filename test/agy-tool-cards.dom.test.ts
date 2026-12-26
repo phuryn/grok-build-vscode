@@ -102,7 +102,7 @@ describe("Antigravity tool cards in the renderer", () => {
     feed(window, new AgyBackend(), subagentTurn.slice(0, 3));
     const card = doc.querySelector(".subagent-card") as HTMLElement;
     expect(card.querySelector(".subagent-title")!.textContent).toBe("Project Explorer");
-    expect(card.querySelector(".subagent-status")!.textContent).toBe("running");
+    expect(card.querySelector(".subagent-status")!.textContent).toBe("Status unavailable");
     const backend = new AgyBackend();
     const fresh = bootWebview();
     feed(fresh.window, backend, subagentTurn);
@@ -110,7 +110,7 @@ describe("Antigravity tool cards in the renderer", () => {
     const inside = fresh.doc.querySelector(".subagent-card")!;
     expect(inside.querySelectorAll(".subagent-tool")).toHaveLength(3);
     expect(fresh.doc.querySelectorAll(".tool-group, .tool-flat")).toHaveLength(0);
-    expect(inside.querySelector(".subagent-status")!.textContent).toBe("running");
+    expect(inside.querySelector(".subagent-status")!.textContent).toBe("Status unavailable");
     // The host settles the backend's cards, then reports the turn complete.
     endTurn(fresh.window, backend);
     dispatch(fresh.window, { type: "promptComplete" });
