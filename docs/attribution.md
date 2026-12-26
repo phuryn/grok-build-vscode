@@ -66,7 +66,7 @@ The desktop app's file-tree panel uses a curated subset of the **[Seti UI](https
 | **License** | MIT — Copyright (c) 2014 Jesse Weed |
 | **Vendored at** | [`media/file-icons/`](../media/file-icons/) |
 | **License text** | [`media/file-icons/LICENSE-SETI.md`](../media/file-icons/LICENSE-SETI.md) |
-| **Wiring** | [`src/desktop/file-icons.ts`](../src/desktop/file-icons.ts) maps extensions → icon ids; SVGs are inlined as `data:` URLs into the panel boot script (no runtime network fetch; CSP-safe). |
+| **Wiring** | [`media/file-panel.js`](../media/file-panel.js) maps file names to icons and loads the SVGs from that folder (no network). |
 
 The MIT notice above is the hard requirement for redistribution of those SVGs. Do not replace this set with a non-redistributable icon pack without updating this section and the vendored license file.
 

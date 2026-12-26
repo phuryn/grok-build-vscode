@@ -1,10 +1,12 @@
 # Slash commands
 
-Slash commands are sourced live from the running CLI via the ACP `available_commands_update` notification — the autocomplete list reflects exactly what your installed `grok` version and auth method expose. Type `/` in the composer to open it.
+Type `/` in the message box to see the commands and skills of the agent you are
+talking to. The list comes from that agent's own program, so it is always right for
+your version. In Codex, the names of skills start with `$`.
 
-This page is a snapshot for reference; the autocomplete list is the source of truth. Skills installed under `~/.grok/skills/` or `~/.grok/bundled/skills/` also appear in autocomplete as `/<skill-name>` but are not documented here — they vary per install and are owned by their respective `SKILL.md` files.
-
-Snapshot last reconciled against a recent `grok` 0.2.x build; the autocomplete list is the source of truth.
+This page lists what **Grok Build** offers, as of a 0.2.x version. Your list can be
+longer: it also has the skills you installed, such as the
+[Product Engineering skills](guides/product-engineering-skills.md).
 
 ## Built-in
 
@@ -22,11 +24,11 @@ Snapshot last reconciled against a recent `grok` 0.2.x build; the autocomplete l
 
 ## Hidden by the extension
 
-The CLI advertises these over ACP, but the extension removes them from autocomplete and dispatch because they misbehave outside the CLI's own TUI:
+Grok's program offers these too, but they don't work outside a terminal, so AFK Pilot hides them:
 
 | Command | Why hidden | Use instead |
 |---|---|---|
-| `/context` | Renders only in the CLI's own terminal UI — over ACP it streams nothing back ([#39](https://github.com/phuryn/grok-build-vscode/issues/39)) | `/session-info`, or click the **context donut** for the exact count |
+| `/context` (Claude Code keeps its own) | Renders only in the CLI's own terminal UI — over ACP it streams nothing back ([#39](https://github.com/phuryn/grok-build-vscode/issues/39)) | `/session-info`, or click the **context donut** for the exact count |
 | `/always-approve` | Silently flips a **global** `config.toml` setting that outlives the session ([#31](https://github.com/phuryn/grok-build-vscode/issues/31)) | **Auto accept** on the model picker's Mode page (no change to the CLI's config; remembered for your next chats) |
 
 ## Subscription only
@@ -44,6 +46,6 @@ Since v1.4.0 the extension **renders the result inline** — `/imagine` output s
 
 A few things look like slash commands but are surfaced through the extension UI, not the CLI:
 
-- **New session** — the pencil button in the conversation header (`AFK Pilot: New Session` from the command palette)
+- **New chat** — the pencil button in the conversation header (`AFK Pilot: New Session` from the command palette)
 - **Plan mode** — Mode page of the composer's model picker; native CLI verdicts drive plan review, while the extension's safety gate blocks workspace writes and non-read-only commands until approval (see [src/plan-gate.ts](../src/plan-gate.ts)); Plan is unavailable when the CLI is below the required version; when its version cannot be verified, picking Plan checks again
 - **Auto accept (YOLO)** — Model → Mode; toggles auto-approval on the client side

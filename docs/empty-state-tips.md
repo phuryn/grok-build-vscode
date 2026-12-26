@@ -14,23 +14,28 @@ There is never more than one, and there is none once nothing is left to say.
 | | Shown while |
 |---|---|
 | Connect another agent (names supported agents you have not connected yet) | At least one supported agent is not connected |
-| Agents can [message each other](guides/agent-messages.md) | Active agent supports messaging. For Muse Code this requires a reported version of 1.4.25 or later and workspace trust. Other machines appear in the tip when linked for Remote control |
-| [Run another agent as a subagent](guides/run-another-agent.md) (names the agents you connected) | Coding mode, and the active agent can use the agent tools. With one agent connected, it asks you to connect another and opens Settings → Providers |
-| Add the [Product Engineering skills](guides/product-engineering-skills.md) | Coding mode, and none of the packs is added. Opens Settings → General at the skills |
+| Agents can message each other | Active agent supports messaging. For Muse Code this requires a reported version of 1.4.25 or later and workspace trust. Other machines appear in the tip when linked for Remote control |
+| Run another agent as a subagent (names the agents you connected) | Coding mode, and the active agent can use the agent tools. With one agent connected, it asks you to connect another and opens Settings → Providers |
+| Add the Product Engineering skills | Coding mode, and none of the packs is added. Opens Settings → General → Coding at the skills |
 | Continue a chat with another agent | Two or more agents are connected |
-| Set up a [routine](guides/routines.md) | You have none |
-| Continue [on your phone](guides/phone.md) | This machine is not linked |
+| Set up a routine | You have none |
+| Continue on your phone | This machine is not linked |
 | Get the phone app. Opens afkpilot.com/mobile in your browser | This machine is linked |
 | Read replies out loud | Read aloud is off |
 | Voice control | Voice is not set up |
 | Mention a file with `@` | Always |
-| Turn on [worktrees](guides/worktrees.md) | A new chat for a Git project in Coding mode with Worktrees off. Opens Settings → General → Coding at the Worktrees switch |
+| Turn on worktrees | A new chat for a Git project in Coding mode with Worktrees off. Opens Settings → General → Coding at the Worktrees switch |
 | Start it in a worktree | A new chat for a Git project in Coding mode with Worktrees enabled. Selects **New worktree** in the composer |
 | Open two conversations side by side | VS Code, the desktop app and computer browsers over Remote control (fine pointer); hidden on phones |
 | Hold Shift when dragging from the Explorer | VS Code only |
 | Paste a screenshot | Fine-pointer devices |
 
 Tips that open a control or a page link straight to it. The others show the action in bold.
+
+The guides behind these tips: [messages between chats](guides/agent-messages.md),
+[another agent as a subagent](guides/run-another-agent.md),
+[the skills](guides/product-engineering-skills.md), [routines](guides/routines.md),
+[your phone](guides/phone.md) and [worktrees](guides/worktrees.md).
 
 ## The rules
 

@@ -1,8 +1,8 @@
 # Projects
 
-A project is a folder. That is the whole definition — no `git init`, no
-manifest, no marker file. Grok works inside it, conversations are grouped by it,
-and routines are scheduled against it.
+A project is a folder. It needs no `git init`, no manifest and no marker file. Your
+agents work inside it, chats are grouped by it, and a [routine](guides/routines.md)
+runs in one.
 
 ## Add a project
 
@@ -55,13 +55,13 @@ Some names are refused, and the form says why:
 
 ## Import a folder
 
-The unchanged path: your operating system's picker opens and whatever you choose
-joins the project list.
+Your operating system's picker opens, and the folder you choose joins the project
+list.
 
 What happens next differs by app, and deliberately:
 
 - **Desktop** switches to the folder you added and starts a conversation there.
-- **VS Code** adds it to Grok's project list and nothing else moves. Adding a
+- **VS Code** adds it to Projects and nothing else moves. Adding a
   second folder to a single-folder VS Code window converts it to a multi-root
   workspace, which restarts the extension host and takes running conversations
   with it — so the Explorer, the open folder and every live session stay exactly

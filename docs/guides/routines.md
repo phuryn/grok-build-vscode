@@ -10,6 +10,9 @@ week. Each run is a new chat that you can open and continue.
 - **AFK Pilot open and the computer awake** at that time. On a cloud machine
   nothing has to be open: the machine wakes up for the routine.
 
+To open Settings, press the gear below the project list. In VS Code, press **+** in
+the message box, then **Settings**.
+
 ## Try it
 
 1. Open Settings → **Routines** and press **New routine**.

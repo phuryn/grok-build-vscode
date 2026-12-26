@@ -129,7 +129,8 @@ sizing.
 
 While multiple chats are open, **Close chat pane** removes any chat from
 the window. Its agent keeps running, and reopening the conversation recovers
-its draft. For a chat with no saved history, the next **New session** in its
+its draft. [Other agents that the chat started as subagents](guides/run-another-agent.md)
+stop. For a chat with no saved history, the next **New session** in its
 project recovers the draft. The window restores open chats in order, with
 their drafts and Files dock preferences. File tabs and their edit buffers
 live in memory while the app is running.

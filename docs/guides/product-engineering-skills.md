@@ -12,11 +12,14 @@ them in all your projects.
 - **At least one connected agent.** An agent you connect later gets the skills
   too.
 
+To open Settings, press the gear below the project list. In VS Code, press **+** in
+the message box, then **Settings**.
+
 ## Try it
 
 1. Open Settings → General and find **Product Engineering skills**.
-2. Press **Add all**. To pick, press **Choose packs**, tick the ones you want and
-   press **Add**.
+2. Press **Add all**. To leave some out, press **Choose packs**, untick those and
+   press the blue **Add** button.
 
    ![Settings, General: the five packs of Product Engineering skills with their checkboxes and the Add button](../screenshots/skill_packs.webp)
 
@@ -38,13 +41,13 @@ Codex they start with a dollar sign, such as `/$code-review`.
 
 ## What is in each pack
 
-| Pack | Skills | Good for |
-|---|---|---|
-| **Product** | 8 | Is this worth building? Market and competitor research, what to propose next |
-| **Shipping** | 10 | Code review, independent review, security and performance audits, tests, release checks |
-| **App stack** | 12 | Web apps on Next.js, Supabase and Clerk: sign-in, email, MCP servers, monitoring, legal pages |
-| **Agent setup** | 6 | Rules your agents keep, a status board for long jobs, handing over to a new chat |
-| **Humanizer** | 1 | Text that doesn't read as AI, with every fact kept |
+| Pack | Good for |
+|---|---|
+| **Product** | Is this worth building? Market and competitor research, what to propose next |
+| **Shipping** | Code review, independent review, security and performance audits, tests, release checks |
+| **App stack** | Web apps on Next.js, Supabase and Clerk: sign-in, email, MCP servers, monitoring, legal pages |
+| **Agent setup** | Rules your agents keep, a status board for long jobs, handing over to a new chat |
+| **Humanizer** | Text that doesn't read as AI, with every fact kept |
 
 Shipping, App stack and Agent setup use each other's skills. They work alone, but
 do less. With **Shipping**, your agents also review changes before you deploy,

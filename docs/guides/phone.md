@@ -46,8 +46,8 @@ your computer.
 - **Find the chat that needs you.** Open the list with the button at the top left.
   A yellow dot means that a chat waits for you. Blue is working, green is finished,
   red ended with an error.
-- **Check the work.** The button at the top right opens **Files** and **Changes**.
-  In Changes you can read each diff, then press **Commit and push**.
+- **Check the work.** The button at the top right opens **Files** and, in Coding,
+  **Changes**. In Changes you can read each diff, then press **Commit and push**.
 
 The page doesn't send notifications. Open it to see if something waits for you.
 

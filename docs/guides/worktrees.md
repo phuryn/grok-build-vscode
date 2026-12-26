@@ -1,8 +1,8 @@
 # Give a chat its own copy of the project
 
 A worktree is a second folder of your project, on its own Git branch. A chat that
-works in one can't touch the files you have open. Use it for a risky change, or
-to let two agents work on the same project at the same time.
+works in one edits its own files and leaves yours alone. Use it for a risky change,
+or to let two agents work on the same project at the same time.
 
 ## What you need
 
@@ -11,6 +11,9 @@ to let two agents work on the same project at the same time.
 - **A Git project with at least one commit.**
 - To start one from a phone or browser: the desktop app or a cloud machine must run
   the agent. With VS Code, start the chat in VS Code.
+
+To open Settings, press the gear below the project list. In VS Code, press **+** in
+the message box, then **Settings**.
 
 ## Try it
 

@@ -40,7 +40,7 @@ It works in Knowledge work and in Coding.
 An answer comes back to the first chat as a new message, and that agent carries on
 by itself.
 
-Another one to try, for a review between two chats that know different things:
+Another one to try:
 
 > Ask the Claude chat "Payments" how it handles a failed card, then use the same
 > wording here.

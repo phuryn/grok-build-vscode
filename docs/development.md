@@ -61,6 +61,18 @@ so the GitHub dual-host README cannot ship as the store listing by accident.
 The generator drops this section from the listing by name, so contributor
 material under `## Development` in `README.md` never reaches the store page.
 
+## User guides
+
+Guides for people who use AFK Pilot are in [docs/guides/](guides/), listed by what the
+reader wants to do in [docs/README.md](README.md). When a label, a mode or a limit
+changes, search the guides for it in the same change. They quote the exact words on
+the screen.
+
+A guide says what the feature is for, what you need, the steps, a prompt to paste,
+what you will see, and what to do when it doesn't work. Pictures use invented data and
+are webp files under 150 KB in `docs/screenshots/`. `.vscodeignore` keeps the guides
+and the pictures out of the extension package.
+
 ## Repo conventions
 
 - Direct-to-`main`, no feature branches.

@@ -17,6 +17,9 @@ The app sometimes calls them *helpers*, which means the same thing.
 Any of the seven agents can start the others. Muse Code needs version 1.4.25 or
 later, with **Trust workspaces** on, which is its default.
 
+To open Settings, press the gear below the project list. In VS Code, press **+** in
+the message box, then **Settings**.
+
 ## Try it
 
 1. Open a **new chat** in your project. A chat that you started in Knowledge

@@ -69,7 +69,8 @@ remote.
 Connecting Grok, Codex, Claude Code or Muse uses the device-code flow that any remote client uses
 (shipped 3.19.0 — see [Signing agents in](provider-login.md)). Antigravity connects
 with a Gemini API key, or a Google sign-in whose code is pasted
-back into the card, and DeepSeek with an API key, both from the remote too. It has to work:
+back into the card, and DeepSeek with an API key, both from the remote too. Mistral
+Vibe shows a link and a code. It has to work:
 there is no desk to fall back to, so a cloud environment with nothing connected
 could otherwise never be made usable.
 
@@ -146,7 +147,8 @@ the AppImage is named `grok-build-desktop`. Hosts that run the AppImage file,
 or `AppRun` after extracting it, still use that entry point; process probes
 continue to see `grok-build-desktop`.
 
-Antigravity and DeepSeek are offered on cloud machines too. With `remoteSetup`
+Antigravity, DeepSeek and Mistral Vibe are offered on cloud machines too. Vibe
+installs on demand and keeps its sign-in in a file there. For the other two, with `remoteSetup`
 advertised in `providerState`, a phone can install the managed runtime on demand,
 paste an API key into host secret storage, and Sign out to remove credentials.
 Antigravity Sign out clears both its stored key and any stored Google sign-in,

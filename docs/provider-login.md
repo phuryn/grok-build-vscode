@@ -10,6 +10,9 @@ account or key. You can connect one agent or all seven.
    exception: install Anthropic's `claude` program yourself first.
 3. Press **Connect** or **Sign in** and follow the card.
 
+To open Settings, press the gear below the project list. In VS Code, press **+** in
+the message box, then **Settings**.
+
 If you already use that agent in a terminal and you are signed in there, AFK Pilot
 uses that sign-in and nothing opens.
 
