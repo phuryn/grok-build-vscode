@@ -78,9 +78,10 @@ run on your computer.
 ### When it reads
 
 Codex can also run commands, inside its own read-only sandbox. Claude, Grok,
-Mistral Vibe, Muse Code, DeepSeek and Antigravity can read and search files, but
-they can't run commands. That includes `git diff`, so your agent is told to send
-them the changes they should look at.
+Mistral Vibe, Muse Code and DeepSeek can read and search files, but they can't run
+commands. Antigravity gets a list of the project's files and can read them. None of
+these can run `git diff`, so your agent is told to send them the changes they should
+look at.
 
 Antigravity needs version 1.6.4 or later of its own program to read. An older one
 can only build.
