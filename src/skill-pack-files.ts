@@ -74,7 +74,9 @@ export async function syncSkillFolders(root: string, wanted: Map<string, string>
       const source = wanted.get(name);
       const existing = await stat(target);
       const old = Object.hasOwn(owned, name) ? owned[name] : undefined;
-      const currentHash = existing?.isDirectory() && (old || source) ? await treeHash(target) : undefined;
+      // Our own folder that cannot be read is tried again. Someone else's is theirs, readable or not.
+      const currentHash = existing?.isDirectory() && (old || source)
+        ? await treeHash(target).catch(error => { if (old) throw error; return undefined; }) : undefined;
       const ours = !!old && currentHash === old.hash;
       if (existing && !ours) {
         delete next[name];
@@ -89,7 +91,8 @@ export async function syncSkillFolders(root: string, wanted: Map<string, string>
       if (!existing && !source) { delete next[name]; continue; }
       if (!scratch) {
         await fs.mkdir(root, { recursive: true });
-        scratch = await fs.mkdtemp(path.join(path.dirname(await fs.realpath(root)), ".afk-skill-packs-"));
+        // Inside the folder itself: always the same disk and as writable, wherever a link leads.
+        scratch = await fs.mkdtemp(path.join(root, ".afk-skill-packs-"));
       }
       const change: typeof changes[number] = { name };
       if (existing) {

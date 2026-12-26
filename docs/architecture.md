@@ -765,7 +765,7 @@ current connections, the selection and the recorded failures.
 Plain skills use the shared user skill folder. A Codex plugin excludes the
 corresponding shared copy. Ownership follows content hashes. Existing and edited
 folders stay in place, unreadable folders retain ownership for retry, and
-transaction backups sit beside the resolved skills folder.
+transaction backups sit inside the skills folder while it is changed.
 
 Claude Code uses the local AFK Pilot marketplace at user scope to preserve
 plugin-qualified names. Claude's installed-plugin registry supplies ownership

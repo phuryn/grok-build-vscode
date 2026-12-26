@@ -204,7 +204,21 @@ describe("skill choices and ownership across hosts", () => {
     expect((await fs.lstat(unexpected)).isSymbolicLink()).toBe(true);
   });
 
-  it("exchanges skills beside the resolved directory when a link crosses filesystems", async () => {
+  it("steps around a person's own folder it cannot read", async () => {
+    const theirs = path.join(home, shared, skill);
+    await fs.mkdir(path.dirname(theirs), { recursive: true });
+    await fs.writeFile(theirs, "Mine");
+    const readFile = fs.readFile;
+    vi.spyOn(fs, "readFile").mockImplementation((...args: Parameters<typeof fs.readFile>) =>
+      args[0] === theirs ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })) : readFile(...args));
+    await app.set(["product"]);
+    expect(await fs.readdir(path.join(home, shared))).toHaveLength(app.status()!.packs.find(pack => pack.id === "product")!.count);
+    expect(app.status()!.failures.every(failure => failure.reason === "existing")).toBe(true);
+    vi.restoreAllMocks();
+    expect(await fs.readFile(theirs, "utf8")).toBe("Mine");
+  });
+
+  it("exchanges skills inside a linked folder, whatever disk or parent it has", async () => {
     const root = path.join(home, shared);
     const remote = path.join(home, "other-disk");
     const resolved = path.join(remote, "skills");
@@ -213,15 +227,11 @@ describe("skill choices and ownership across hosts", () => {
     await fs.symlink(resolved, root, "junction");
     await app.set(["product"]);
     const rename = fs.rename;
-    const exchange = vi.spyOn(fs, "rename").mockImplementation((from, to) => {
-      const physicalFrom = String(from).startsWith(root + path.sep) ? path.join(resolved, path.basename(String(from))) : String(from);
-      if (physicalFrom.startsWith(resolved + path.sep) && !String(to).startsWith(remote + path.sep)) {
-        return Promise.reject(Object.assign(new Error("other filesystem"), { code: "EXDEV" }));
-      }
-      return rename(from, to);
-    });
+    const inside = (file: unknown) => String(file).startsWith(root + path.sep);
+    const exchange = vi.spyOn(fs, "rename").mockImplementation((from, to) => inside(from) === inside(to)
+      ? rename(from, to) : Promise.reject(Object.assign(new Error("other filesystem"), { code: "EXDEV" })));
     await app.set([]);
-    expect(exchange.mock.calls.some(([, to]) => String(to).startsWith(remote + path.sep))).toBe(true);
+    expect(exchange.mock.calls.some(([from]) => inside(from))).toBe(true);
     expect(await fs.readdir(resolved)).toEqual([]);
     expect(await fs.readdir(remote)).toEqual(["skills"]);
   });
