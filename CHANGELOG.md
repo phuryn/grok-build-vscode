@@ -1,5 +1,29 @@
 # Changelog
 
+## 5.2.0 — 2026-12-26
+
+**Your agents can help each other.** Ask the agent you are talking to for help from another one you connected: "let Codex review this", "have Mistral write the tests". You keep one chat, and each helper shows as a card in it.
+
+### Added
+
+- **Helpers.** In Coding, an agent can start another connected agent on part of the task. A helper that builds starts from your last commit, in its own copy of the project on a separate Git branch, and your agent is told to check the result before using it. The chat asks first, and a yes counts for the whole project. A chat in Auto accept doesn't ask. What runs shows above the message box, with Stop.
+- **Independent reviews.** A current Codex can review a change as a helper that only reads.
+- **Product Engineering skills.** In Coding, Settings → General gives your agents skills for planning, building, reviewing and shipping. Add all the packs or choose some. The row says if an agent couldn't get them. They update with the app.
+- **Create pull request** in Changes, for a branch you pushed to GitHub, other than the default one, with nothing left to commit. It opens as a draft. Once there is one, the button is **View pull request**.
+
+### Changed
+
+- **Clearer screens.** Each way to connect an agent says what it needs. A question with one choice no longer shows a Submit it doesn't need. Changes says what a commit takes. On a phone, names of tasks and devices get more room, and a switch in Settings answers on its whole row.
+- **Cards and changed lines have no coloured left edge.** Words and signs say what they are.
+- **A running workflow has Stop on its row.** Pause, where the agent supports it, is in its details.
+
+### Fixed
+
+- **A new chat whose agent can't start offers your other agents.** The model list was empty.
+- **Enter no longer allows a command while you are doing something else.** An approval that arrives while you type in another field, have Stop selected or have just pasted leaves the keyboard alone.
+- **Save and Commit on a phone say when they couldn't be sent** because your computer is reconnecting. They could stay busy.
+- **Enter that picks a Chinese or Japanese word** in your own answer to a question no longer sends it.
+
 ## 5.1.1 — 2026-12-24
 
 ### Fixed
