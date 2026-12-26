@@ -83,6 +83,8 @@ files:
   - "!node_modules/@agentclientprotocol/claude-agent-acp/node_modules/**"
   - "!out/**/*.map"
   - "!**/*.{ts,tsx,md}"
+  # Skill instructions, references and scripts are runtime data.
+  - resources/skill-packs/**/*
   - "!out/mcp-remote-runtime/**"
 
 extraResources:

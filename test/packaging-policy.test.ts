@@ -530,3 +530,13 @@ describe("VS Code Marketplace Trusted Publishing", () => {
     expect(release).toMatch(/gh workflow run marketplace-publish\.yml --ref \$tag -f release_tag=\$tag/);
   });
 });
+it("includes complete skill packs in both packages and synchronizes them before the release gate", () => {
+  expect(read(".vscodeignore")).toMatch(/^!resources\/skill-packs\/\*\*$/m);
+  expect(read("electron-builder.yml")).toMatch(/"!\*\*\/\*\.\{ts,tsx,md\}"\s*(?:#[^\n]*\n\s*)?- resources\/skill-packs\/\*\*\/\*/);
+  expect(read("scripts/check-vsix-requires.mjs")).toContain("Missing Product Engineering resource");
+  for (const script of ["scripts/release.ps1", "scripts/release.sh"]) {
+    const source = read(script);
+    expect(source).toContain("node scripts/sync-skill-packs.mjs");
+    expect(source.indexOf("node scripts/sync-skill-packs.mjs")).toBeLessThan(source.indexOf("npx tsc -p . --noEmit"));
+  }
+});

@@ -51,7 +51,10 @@ import { AgentHelpers, helperError, isHelperCardFrame, type HelperProject, type 
 import { afkPilotTool, HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission } from "./agent-helper-policy";
 import { HELPER_APP_CLOSED, HelperCardHistory } from "./helper-card-history";
 import { codexSupportsHelperReview, readReviewPrompt, runCodexHelperReview } from "./codex-helper-review";
-import { HELPER_TOOL_NAMES, helperRoster, REVIEW_TASK_MAX } from "./agent-tools";
+import { DELEGATION_GUIDE_TOOL, HELPER_TOOL_NAMES, helperRoster, REVIEW_TASK_MAX } from "./agent-tools";
+import { readDelegationGuide } from "./delegation-guide";
+import { SkillPacks } from "./skill-packs";
+import { parseSkillPackSelection } from "./skill-pack-wire";
 import { agentMcpEntry, HELPER_ROSTER_TOOL } from "./agent-mcp";
 import { agentMessageInboxFrame, agentMessagePrompt } from "./agent-message-inbox";
 import { AgentPeerMessaging } from "./agent-peer-messaging";
@@ -1306,7 +1309,7 @@ export class GrokSidebar {
     "cloudHostUpdateState", "showThinking", "appPurpose", "autoCompactSettings", "fontScale", "grokUpdateStatus", "cliUpdating",
     "onboarding", "providerState", "mcpServers", "mcpConnectors", "expandCommandOutputs", "steerByDefault", "soundNotifications",
     "mcpConnectorAuthorization",
-    "chatSetupComplete", "worktreesEnabled",
+    "chatSetupComplete", "worktreesEnabled", "skillPacks",
     // Device-global, not session-scoped: a phone reading conversation B asked
     // for the routines page and must get it, even though the desk is focused on
     // conversation A. Without this, `post` routes the answer through the
@@ -1413,6 +1416,8 @@ export class GrokSidebar {
     "setExperimentalAntigravity", "setExperimentalDeepSeek", "installDeepSeek", "cancelDeepSeekInstall", "installVibe", "cancelVibeInstall", "deepseekConnect", "disconnectProvider",
     "cancelAgyInstall",
     "setAppPurpose",
+    "getSkillPacks",
+    "setSkillPacks",
     "listManagedWorktrees",
     "setManagedWorktrees",
     "removeManagedWorktree",
@@ -1626,6 +1631,7 @@ export class GrokSidebar {
   private routineError?: { id?: string; message: string };
 
   private readonly defaultModeCohort: import("./default-mode-cohort").DefaultModeCohort;
+  private readonly skillPacks?: SkillPacks;
   private chatSetupInFlight?: Promise<void>;
   private projectImport?: ProjectImportOffers;
   private readonly starPromptRecord: StarPromptRecord;
@@ -1663,6 +1669,21 @@ export class GrokSidebar {
     // Once per person, so not under a workspace's own Grok home.
     this.starPromptRecord = new StarPromptRecord(path.join(os.homedir(), ".grok", "client-state"), fs);
     this.providerConnectionState = this.migrateProviderConnections();
+    const skillHome = os.homedir();
+    if (context.extensionUri?.fsPath) {
+      this.skillPacks = new SkillPacks({
+        home: skillHome,
+        bundle: path.join(context.extensionUri.fsPath, "resources", "skill-packs"),
+        connected: () => INTERNAL_PROVIDERS.filter(provider => this.hasProviderConsent(provider)),
+        claudeCli: () => this.locateProvider("claude"),
+        claudeConfig: path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(skillHome, ".claude")),
+        codexHome: resolveCodexHome(),
+        deepSeekAgentsHome: process.env.DSH_AGENTS_HOME,
+        changed: () => this.postSkillPacks(),
+        log: line => this.host.appendLine(line),
+      });
+      void this.skillPacks.refresh();
+    }
     if (context.globalStorageUri?.fsPath) {
       this.helperCards = new HelperCardHistory(path.join(context.globalStorageUri.fsPath, "helper-cards"),
         message => this.host.appendLine(message));
@@ -2542,6 +2563,7 @@ export class GrokSidebar {
       this.adapterHistoryStamps?.delete(provider);
     }
     this.postProviderState();
+    void this.skillPacks?.refresh();
     // Consent is recorded above, so this is now a plain local `--version` read:
     // the chain that used to make it expensive (probe -> refreshModelsIfCliChanged
     // -> a full ACP session) is broken, and refreshModelsIfCliChanged is called
@@ -17251,6 +17273,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (this.supportsManagedWorktrees()) this.postDesktopWorktreeOptions();
         break;
       }
+      case "getSkillPacks":
+        this.postSkillPacks();
+        void this.skillPacks?.refresh();
+        break;
+      case "setSkillPacks": {
+        const ids = parseSkillPackSelection(msg.packIds);
+        if (ids && this.appPurpose() === "coding") void this.skillPacks?.set(ids);
+        else this.postSkillPacks();
+        break;
+      }
       case "completeChatSetup":
         if (!isChatSetupAnswer(msg) || (origin === "remote" && (!remoteBound || !requester))
           || !sessionReadyForPrompt(session) || session.hasHistory) break;
@@ -19552,6 +19584,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (this.appPurpose() !== "coding") return helperError("Helpers are available in Coding mode.");
     if (!args || typeof args !== "object" || Array.isArray(args)) return helperError("Supply the tool's arguments.");
     const input = args as Record<string, unknown>;
+    if (name === DELEGATION_GUIDE_TOOL) {
+      return readDelegationGuide(path.join(this.context.extensionUri.fsPath, "resources", "skill-packs"), input);
+    }
     if (name !== "start_helper") return this.agentHelpers.call(session, name, input);
     if (this.shutdown || session.turnToken?.stopRequested) return helperError("The lead's conversation is stopping.");
     if (session.activeSessionId && fs.existsSync(this.helperMarker("denied", session.activeSessionId))) {
@@ -26073,6 +26108,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       desktopTray: cfg.get("desktop.tray", true),
       thumbsFeedback: cfg.get("thumbsFeedback", false),
       appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
+      skillPacks: this.skillPacks?.status(),
       ...(this.state.get(CHAT_SETUP_KEY) === undefined ? { chatSetup: {
         worktreesEnabled, worktreesAvailable, reportActivity: true,
         ...(this.defaultModeCohort === "new" ? { required: true } : {}),
@@ -26541,8 +26577,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private static readonly EDITOR_CHAT_SHARED_TYPES = new Set<HostMsg["type"]>([
     "providerState", "modelPins", "fontScale", "showThinking", "expandCommandOutputs",
     "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault", "promptNav", "autoCompactSettings",
-    "museSettings", "thumbsFeedback", "appPurpose", "chatSetupComplete", "remoteStatus",
+    "museSettings", "thumbsFeedback", "appPurpose", "chatSetupComplete", "remoteStatus", "skillPacks",
   ]);
+
+  private postSkillPacks(): void {
+    const value = this.skillPacks?.status();
+    if (!value) return;
+    const message = { type: "skillPacks", value } satisfies HostMsg;
+    this.post(message);
+    void this.settingsEditor?.webview.postMessage(message);
+  }
 
   /** Chat + the settings tab (when open) both consume About update status. */
   private postGrokUpdateStatus(message: Extract<HostMsg, { type: "grokUpdateStatus" }>): void {
@@ -31054,6 +31098,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private async onSettingsPanelMessage(msg: WebviewMsg): Promise<void> {
     if (msg.type === "ready") {
+      this.postSkillPacks();
       await this.postRemoteStatus();
       return;
     }
@@ -31084,6 +31129,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const boot = {
       snapshot: {
         appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
+        skillPacks: this.skillPacks?.status(),
         showThinking: cfg.get("showThinking", false),
         expandCommandOutputs: cfg.get("expandCommandOutputs", false),
         steerByDefault: cfg.get("steerByDefault", true),
@@ -31199,6 +31245,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         if (msg.type === "museSettings") surface.update({ museSettings: msg.value });
         if (msg.type === "appPurpose") surface.update({ appPurpose: msg.value });
+        if (msg.type === "skillPacks") surface.update({ skillPacks: msg.value });
         if (msg.type === "managedWorktreeSettings") surface.update({ managedWorktreeSettings: msg });
         if (msg.type === "autoCompactSettings") surface.update({ autoCompactSettings: msg.value });
         if (msg.type === "expandDiffCard") surface.update({ expandDiffCard: msg.value });

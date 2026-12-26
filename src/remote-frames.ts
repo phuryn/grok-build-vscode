@@ -1,6 +1,7 @@
 import { isInternalProvider } from "./acp-backend";
 import { createHash } from "node:crypto";
 import { isAgentMessageId } from "./agent-tools";
+import { parseSkillPackSelection } from "./skill-pack-wire";
 import { isModelPinId } from "./model-pins";
 import { isModeId, isMuseDefaultMode } from "./mode-prefs";
 import { isManagedWorktreeId } from "./managed-worktrees";
@@ -296,6 +297,12 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
         : null;
     case "setSteerByDefault":
       return typeof value.value === "boolean" ? { type: "setSteerByDefault", value: value.value } : null;
+    case "getSkillPacks":
+      return { type: "getSkillPacks" };
+    case "setSkillPacks": {
+      const packIds = parseSkillPackSelection(value.packIds);
+      return packIds ? { type: "setSkillPacks", packIds } : null;
+    }
     case "openProjectImport":
     case "addImportedProjects":
     case "dismissProjectImport":

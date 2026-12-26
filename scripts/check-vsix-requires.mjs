@@ -80,6 +80,12 @@ for (const specifier of ["@modelcontextprotocol/sdk/client/index.js", "@modelcon
 for (const file of ["resources/deepseek/image-acp-register.mjs", "resources/deepseek/image-acp-loader.mjs", "resources/deepseek/default-model.patch.yml"]) {
   if (!packedSet.has(file)) problems.push(`Missing DeepSeek launch resource (${file})`);
 }
+const skillPackRoot = path.join(root, "resources/skill-packs");
+for (const entry of readdirSync(skillPackRoot, { recursive: true, withFileTypes: true })) {
+  if (!entry.isFile()) continue;
+  const file = path.relative(root, path.join(entry.parentPath, entry.name)).replace(/\\/g, "/");
+  if (!packedSet.has(file)) problems.push(`Missing Product Engineering resource (${file})`);
+}
 if (existsSync(path.join(root, connectorRuntime))) {
   for (const entry of readdirSync(path.join(root, connectorRuntime), { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;

@@ -32,3 +32,4 @@
 *.mp4 binary
 *.webm binary
 *.vsix binary
+resources/skill-packs/** -text

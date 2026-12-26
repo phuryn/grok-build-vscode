@@ -3,7 +3,8 @@ import { providerDisplayName } from "./provider-ui";
 
 export const AGENT_MCP_SERVER_NAME = "afkpilot";
 export const AGENT_MESSAGE_TEXT_MAX = 8_000;
-export const HELPER_TOOL_NAMES = ["start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper"] as const;
+export const DELEGATION_GUIDE_TOOL = "delegation_guide";
+export const HELPER_TOOL_NAMES = ["start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper", DELEGATION_GUIDE_TOOL] as const;
 export const HELPER_TOOL_ORDER = "AFK Pilot is the app this conversation runs in and runs several coding agents for one person. Use your own harness's tool if it can start the agent you need, otherwise use start_helper, then a CLI.";
 
 export function helperRoster(agents: readonly AcpProvider[]): string {
@@ -57,8 +58,13 @@ export const REVIEW_TASK_MAX = 256_000;
 export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boolean) {
   return [
   {
+    name: DELEGATION_GUIDE_TOOL,
+    description: "Read the delegation guide. It lists references you can request by name.",
+    inputSchema: { type: "object", properties: { reference: { type: "string" } }, additionalProperties: false },
+  },
+  {
     name: "start_helper",
-    description: `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agents.includes("vibe") ? "For ‘let Mistral write the tests’, use agent=vibe, mode=build. " : ""}Delegate independent work with clear ownership, constraints and checks. Helpers see only their task. Verify the result and merge build branches yourself. ${reviewAvailable ? "For independent review use a fresh Codex review with the instructions in task or task_file. " : ""}If asked for consent, end your turn.`,
+    description: `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agents.includes("vibe") ? "For ‘let Mistral write the tests’, use agent=vibe, mode=build. " : ""}Read delegation_guide before a large handoff. Helpers see only their task. Verify their work and merge build branches. ${reviewAvailable ? "For independent review use a fresh Codex review with the instructions in task or task_file. " : ""}If asked for consent, end your turn.`,
     inputSchema: { type: "object", properties: {
       agent: { type: "string", ...(agents.length ? { enum: agents } : {}) },
       title: { type: "string", minLength: 1, maxLength: 100 },

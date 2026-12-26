@@ -1,0 +1,69 @@
+{
+  "tag": "v1.59.0",
+  "commit": "6ad03bf3234d5a5df55365c52a9310298ed41ed4",
+  "contentHash": "9663b338ed30c3f4ef00b898eebf7961798a4436ec6fb5dcc86ee1ec0abe9b65",
+  "packs": {
+    "product": [
+      "beachhead-segment",
+      "competitor-analysis",
+      "growth-loops",
+      "market-segments",
+      "propose",
+      "start-here",
+      "value-curve",
+      "value-proposition"
+    ],
+    "ai-shipping": [
+      "code-review",
+      "derive-tests",
+      "document-app",
+      "independent-review",
+      "intended-vs-implemented",
+      "release-gate",
+      "ship-check",
+      "shipping-artifacts",
+      "static-audit",
+      "test-harness"
+    ],
+    "app-stack": [
+      "app-lifecycle",
+      "clerk-production",
+      "embedded-agents",
+      "environments",
+      "legal-pages",
+      "mcp-server",
+      "product-analytics",
+      "saas-authorization",
+      "supabase-production",
+      "transactional-email",
+      "ui-design",
+      "uptime-monitoring"
+    ],
+    "agent-harness": [
+      "agent-instructions",
+      "flight-deck",
+      "guardrail-hooks",
+      "handover",
+      "retro",
+      "windows-agent-shell"
+    ],
+    "work-humanizer": [
+      "work-humanizer"
+    ]
+  },
+  "delegation": {
+    "references": [
+      "brief-template.md",
+      "claude-code.md",
+      "claude-troubleshooting.md",
+      "codex-manual-review.md",
+      "codex.md",
+      "deepseek.md",
+      "gemini.md",
+      "grok.md",
+      "muse.md",
+      "starting-an-agent.md",
+      "vibe.md"
+    ]
+  }
+}

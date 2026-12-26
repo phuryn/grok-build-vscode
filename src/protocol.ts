@@ -3,6 +3,7 @@ import type { AgentMessageCard } from "./agent-message-inbox";
 import type { AutoCompactSettings, AutoCompactThreshold } from "./auto-compact";
 import type { ManagedWorktreeSummary } from "./managed-worktrees";
 import type { ChatSetupAnswer } from "./chat-setup";
+import type { SkillPackStatus } from "./skill-pack-wire";
 export type RemoteHandoffSource = "topbar" | "rail" | "projects" | "settings" | "palette";
 
 import type { AcpProvider, SessionGoal } from "./acp-backend";
@@ -473,6 +474,7 @@ export type HostMsg =
   | ({ type: "providerConfigWriteResult"; requestId?: string; provider: "grok" | "codex" | "claude"; relPath: string }
       & ({ ok: true; stamp: { mtimeMs: number; size: number } } | { ok: false; reason: string }))
   | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Defaults to visible for Coding. */ showTurnDiffSummary?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
+      skillPacks?: SkillPackStatus;
       /** Present while this computer still offers first-chat setup. */
       chatSetup?: { worktreesEnabled: boolean; worktreesAvailable: boolean; required?: true; reportActivity?: true };
       restoreSession?: { id: string; cwd?: string; repoCwd: string };
@@ -675,6 +677,7 @@ export type HostMsg =
   | { type: "showThinking"; value: boolean }
   /** Live update of the global app-purpose preference (Knowledge work / Coding). */
   | { type: "appPurpose"; value: "knowledge" | "coding" }
+  | { type: "skillPacks"; value: SkillPackStatus }
   /** Device-wide dismissal. The submitting remote alone can receive its browser-local detail change. */
   | { type: "chatSetupComplete"; expandDiffCard?: boolean }
   | {
@@ -1473,6 +1476,8 @@ export type WebviewMsg =
   | { type: "setShowThinking"; value: boolean }
   /** Persist the global "Use this app for" preference (Knowledge work / Coding). */
   | { type: "setAppPurpose"; value: "knowledge" | "coding" }
+  | { type: "getSkillPacks" }
+  | { type: "setSkillPacks"; packIds: string[] }
   | ({ type: "completeChatSetup" } & ChatSetupAnswer)
   | { type: "chatSetupActivity"; activity: ChatSetupActivity }
   | ({ type: "railInteraction"; action: RailAction } & RailInteraction)
@@ -1848,7 +1853,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   desktopWorktreeState: true,
   museSettings: true,
   starPrompt: true,
-  cloudHostUpdateState: true, initialState: true, moveViewHint: true, welcomeTips: true, modelPins: true, projectSetup: true, githubState: true, githubRepos: true, providerState: true, mcpServers: true, mcpConnectors: true, mcpConnectorAuthorization: true, routines: true, codexInstallProgress: true, agyInstallProgress: true, planModeAvailability: true, showThinking: true, appPurpose: true, fontScale: true, grokUpdateStatus: true, updateAvailable: true, updateReady: true, telemetryEnabled: true, thumbsFeedback: true,
+  cloudHostUpdateState: true, initialState: true, moveViewHint: true, welcomeTips: true, modelPins: true, projectSetup: true, githubState: true, githubRepos: true, providerState: true, mcpServers: true, mcpConnectors: true, mcpConnectorAuthorization: true, routines: true, codexInstallProgress: true, agyInstallProgress: true, planModeAvailability: true, showThinking: true, appPurpose: true, skillPacks: true, fontScale: true, grokUpdateStatus: true, updateAvailable: true, updateReady: true, telemetryEnabled: true, thumbsFeedback: true,
   contextWindowSelection: true, initialized: true, cliUpdating: true, startupStatus: true, session: true, sessionTarget: true, otherAgentModels: true, sessionName: true, sessionGoal: true, composerDraftSession: true, modelChanged: true,
   modeChanged: true, openModePopover: true, voiceState: true, voiceConfigured: true,
   voicePartial: true, voiceSubmit: true, voiceTranscript: true, voiceError: true,
@@ -1879,7 +1884,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   openProjectConfig: true, listMcpServers: true, connectMcpConnector: true, disconnectMcpConnector: true,
   starPromptAction: true,
   listRoutines: true, saveRoutine: true, deleteRoutine: true, setRoutinePaused: true, runRoutineNow: true, showLogs: true, toggleDevTools: true, openSettings: true, openSettingsSurface: true, closeSettingsSurface: true, dismissWelcomeTip: true, welcomeTipShown: true, moveView: true,
-  setShowThinking: true, setAppPurpose: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setShowTurnDiffSummary: true, setExpandDiffCard: true, setShowTurnDuration: true,
+  setShowThinking: true, setAppPurpose: true, getSkillPacks: true, setSkillPacks: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setShowTurnDiffSummary: true, setExpandDiffCard: true, setShowTurnDuration: true,
   completeChatSetup: true,
   chatSetupActivity: true,
   openProjectImport: true, addImportedProjects: true, dismissProjectImport: true, cancelProjectImport: true,

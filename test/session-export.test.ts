@@ -42,6 +42,18 @@ describe("exportSessionFilename", () => {
 });
 
 describe("exportSessionMarkdown", () => {
+  it("omits a delegation guide identified by its result while keeping the assistant's reply", () => {
+    const md = exportSessionMarkdown([
+      { type: "userMessage", text: "Delegate the build" },
+      { type: "toolCall", call: { toolCallId: "guide", title: "MCP call" } },
+      { type: "toolCallUpdate", call: { toolCallId: "guide",
+        rawOutput: { server_name: "afkpilot", tool_name: "delegation_guide", content: "Private guide result" } } },
+      { type: "messageChunk", text: "I started the build." },
+    ]);
+    expect(md).toContain("I started the build.");
+    expect(md).not.toMatch(/delegation_guide|Private guide result|MCP call/);
+  });
+
   it("preserves separate agent messages as paragraphs within one turn", () => {
     const md = exportSessionMarkdown([
       { type: "userMessage", text: "Check it." },

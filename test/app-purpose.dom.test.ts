@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootWebview, pickerPage, type Harness } from "./webview-harness";
+import { bootWebview, openAppSettings, pickerPage, type Harness } from "./webview-harness";
 
 function dispatch(window: any, msg: object) {
   window.dispatchEvent(
@@ -65,6 +65,50 @@ function findSessionMenuItem(h: Harness, re: RegExp): HTMLElement | undefined {
 }
 
 describe("app purpose + session menu (DOM)", () => {
+  it("shows Product Engineering on a linked page only in Coding with a host catalog", async () => {
+    const h = bootWebview({ ready: true, remote: true, beforeScripts: window => {
+      const rail = window.document.createElement("aside");
+      rail.id = "projects-rail";
+      rail.hidden = true;
+      const scroll = window.document.createElement("div");
+      scroll.id = "rail-scroll";
+      const footer = window.document.createElement("div");
+      footer.className = "rail-foot";
+      rail.append(scroll, footer);
+      window.document.body.append(rail);
+    } });
+    const initial = {
+      type: "initialState", cwd: "/w", appPurpose: "coding",
+      capabilities: { remoteSteering: true, remoteChatDetailSettings: true },
+    };
+    const row = () => h.doc.querySelector("[data-id=skillPacks]");
+    dispatch(h.window, initial);
+    dispatch(h.window, { type: "initialized", info: { provider: "grok", steeringSupported: true, init: {} } });
+    openAppSettings(h.window, h.doc);
+    await Promise.resolve();
+    expect(row()).toBeNull();
+    const available = { packs: [{ id: "product", count: 8 }, { id: "ai-shipping", count: 10 },
+      { id: "app-stack", count: 12 }], selected: [], available: false, failures: [] };
+    dispatch(h.window, { type: "skillPacks", value: available });
+    expect(row()?.previousElementSibling?.getAttribute("data-id")).toBe("appPurpose");
+    const button = (label: string) => [...row()!.querySelectorAll("button")].find(b => b.textContent === label);
+    click(h.window, button("Choose packs"));
+    const checks = [...row()!.querySelectorAll("input[type=checkbox]")] as HTMLInputElement[];
+    expect(checks.every(check => check.checked)).toBe(true);
+    checks[1].checked = false;
+    checks[1].dispatchEvent(new h.window.Event("change", { bubbles: true }));
+    expect(row()?.textContent).toContain("App stack uses skills from Shipping.");
+    click(h.window, button("Add 2 packs"));
+    expect(h.posted).toContainEqual({ type: "setSkillPacks", packIds: ["product", "app-stack"] });
+    dispatch(h.window, { type: "skillPacks", value: { ...available, busy: "adding" } });
+    expect(row()?.textContent).toContain("Adding…");
+    dispatch(h.window, { type: "skillPacks", value: { ...available, selected: ["product", "app-stack"], available: true } });
+    expect(row()?.textContent).toContain("2 packs, 20 skills. In all your projects, for every connected agent.");
+    expect(row()?.textContent).toContain("New chats have them.");
+    dispatch(h.window, { type: "appPurpose", value: "knowledge" });
+    expect(row()).toBeNull();
+  });
+
   it("defaults to Knowledge work when initialState omits appPurpose", () => {
     const h = bootWebview({ ready: true, vscode: true });
     dispatch(h.window, {

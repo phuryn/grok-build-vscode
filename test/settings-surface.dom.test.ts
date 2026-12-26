@@ -69,6 +69,28 @@ function fullEnv(overrides: Record<string, unknown> = {}) {
   };
 }
 
+it("keeps Product Engineering choices on the host in the standalone settings editor", () => {
+  const h = bootWebview({ vscode: true });
+  const dom = h.doc.createElement("div");
+  h.doc.body.appendChild(dom);
+  const messages: unknown[] = [];
+  const status = { packs: [{ id: "product", count: 8 }], selected: [], available: false, failures: [] };
+  const surface = (h.window as any).GrokSettings.mount(dom, {
+    snapshot: { appPurpose: "coding", skillPacks: status },
+    env: fullEnv({ isDesktop: false }),
+    standalone: true,
+    post: (msg: unknown) => messages.push(msg),
+  });
+  const row = () => dom.querySelector('[data-id="skillPacks"]')!;
+  expect(messages).toContainEqual({ type: "getSkillPacks" });
+  (row().querySelector(".is-primary") as HTMLButtonElement).click();
+  expect(messages).toContainEqual({ type: "setSkillPacks", packIds: ["product"] });
+  expect(row().textContent).not.toContain("New chats have them.");
+  surface.update({ skillPacks: { ...status, selected: ["product"], available: true } });
+  expect(row().textContent).toContain("New chats have them.");
+  surface.dispose();
+});
+
 describe("Muse default approval mode", () => {
   it.each([
     ["VS Code", false, false, false], ["desktop", false, true, false],

@@ -199,6 +199,8 @@ it("recognizes the platform tool's permission without matching command text", ()
   // Mistral Vibe's name for it, as its own permission card showed it.
   expect(isHelperMcpPermission({ title: "mcp_afkpilot.start_helper", kind: "other" })).toBe(true);
   expect(isHelperMcpPermission({ title: "mcp_afkpilot.start_helper", kind: "execute" })).toBe(false);
+  expect(isHelperMcpPermission({ title: "mcp__afkpilot__delegation_guide", kind: "other" })).toBe(true);
+  expect(isHelperMcpPermission({ title: "mcp__elsewhere__delegation_guide", kind: "other" })).toBe(false);
 });
 
 it("remembers a refusal for the lead and presents a project approval only once while it waits", async () => {
@@ -350,6 +352,9 @@ it("shows only the helper card when the lead's harness reports tools and result 
   dispatch(window, { type: "toolCall", call: { toolCallId: "helper-tool", kind: "other", title: "MCP call" } });
   dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "helper-tool", title: "MCP: afkpilot/start_helper", status: "completed" } });
   dispatch(window, { type: "toolCall", call: { toolCallId: "check", title: "check_helper", rawOutput: { server_name: "afkpilot", tool_name: "check_helper" } } });
+  dispatch(window, { type: "toolCall", call: { toolCallId: "guide", title: "MCP: afkpilot/delegation_guide" } });
+  dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "guide", status: "completed",
+    rawOutput: { server_name: "afkpilot", tool_name: "delegation_guide", content: "Private guide result" } } });
   dispatch(window, { type: "subagentUpdate", snapshot: {
     toolCallId: "helper-card", kind: "subagent", title: "Mistral Vibe · Checkout tests", status: "failed",
     rawInput: { prompt: "Write tests" }, _meta: { afkPilotHelper: true, helperCard: {
@@ -366,7 +371,7 @@ it("shows only the helper card when the lead's harness reports tools and result 
   expect(doc.querySelectorAll(".helper-card")).toHaveLength(1);
   expect(doc.querySelector(".helper-failure")?.textContent).toBe("The tests could not run.");
   expect(doc.querySelector(".helper-card .subagent-label")?.textContent).toBe("Mistral");
-  expect(doc.body.textContent).not.toMatch(/MCP call|check_helper|helper results|See the helper card|replayedReport/);
+  expect(doc.body.textContent).not.toMatch(/MCP call|check_helper|delegation_guide|Private guide result|helper results|See the helper card|replayedReport/);
   click(window, doc.querySelector(".helper-card .subagent-row")!);
   expect(doc.querySelector(".helper-details")?.textContent).toContain("TaskWrite testsResultA test file was drafted.");
   expect(doc.querySelector(".helper-details")?.textContent).toContain("Mistral 5 Flash · afk/helper-tests");

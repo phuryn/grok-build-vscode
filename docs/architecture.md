@@ -747,10 +747,30 @@ background launch receipt gives way to the terminal's final result. Turn
 settlement alone does not remove a running command's output. A host that sends
 no live frames keeps the usual IN-only running step.
 
+### Product Engineering skills
+
+The host advertises the pack catalog and current result in Settings. Linked
+pages send only the chosen pack IDs, at the same access level as changing app
+purpose. The host resolves them against its shipped catalog. Closing Settings
+doesn't cancel the operation. Later connections inherit the saved selection.
+
+`scripts/sync-skill-packs.mjs` sources the release at packaging time. At runtime,
+`SkillPacks` reconciles a new selection, a new connected agent, or a newer
+bundled tag in the background. The versioned copy and ownership record under
+`~/.grok/client-state/skill-packs` are shared by both hosts. The newest set wins.
+Plain skills use the shared user skill folder. Claude Code uses a local
+marketplace at user scope to preserve plugin-qualified skill names. Existing
+Product Engineering plugins stay with their owner. A Codex plugin excludes
+the corresponding shared copy to avoid loading the same skills twice.
+Filesystem checks preserve pre-existing folders and relinquish an installed
+folder when its contents have been edited.
+
 ### Cross-agent helpers
 
 The AFK Pilot server adds the helper tools and the current connected agent
-roster in Coding mode. A lead starts a different connected agent with
+roster in Coding mode. The lead can read the bundled `delegation_guide` and
+its allowlisted references before a handoff. The guide uses the same hidden
+AFK Pilot tool path as the helpers. A lead starts a different connected agent with
 `start_helper` or requests an isolated Codex review. The call returns a handle
 while the helper starts. The host resolves the project against the open
 folders and applies the lead's current mode. An approval from the lead's

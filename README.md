@@ -87,6 +87,8 @@ In an empty chat with a connected agent, AFK Pilot asks how you want to use it. 
 
 On a phone or in a browser connected to a supported host, you can change the worktrees switch, thinking traces and tool details in **Settings**. Thinking traces are available in Coding and Coding with worktrees. Knowledge work hides them. **Steer by default** is shared with the host. **Show changed files** starts on for both coding setups, and each phone or browser keeps its own choice. Cloud machines offer all three purposes during setup.
 
+In Coding, **Settings → General → Product Engineering skills** adds a collection for new chats across your projects. Choose **Add all** or pick the packs you want. AFK Pilot updates your choices with the app and makes them available to agents you connect later. The row tells you when an agent needs attention.
+
 1. **Open** AFK Pilot — in VS Code: `Ctrl/Cmd+;` (Secondary Side Bar by default); in Desktop: launch the app and add a project folder. When VS Code loads or reloads a window, the chat leaves focus in the terminal or whichever editor part already has it.
 2. **Type a prompt** and press **Enter**; the agent's answer streams in. Use **Show more** to expand a long prompt in the transcript, including after a reopen. In Coding, turn on **Show thinking traces** in Settings to read its reasoning inline; **Show turn duration** adds how long each reply took.
 3. **Approve actions.** When the agent wants to write a file or run a command it may raise a permission card — preview an edit (native diff in VS Code; in-app viewer on Desktop), then pick one of the card's options, such as *Allow once* or *Reject*.

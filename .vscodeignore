@@ -74,6 +74,7 @@ node_modules/**
 .git/**
 **/*.map
 **/*.ts
+!resources/skill-packs/**
 # Re-include only top-level compiled extension JS (out/*.js).
 # Do NOT use `!out/**/*.js` — that also un-ignores out/desktop/** and a later
 # `out/desktop/**` rule does not re-exclude those files under vsce's matcher.

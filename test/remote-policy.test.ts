@@ -32,6 +32,8 @@ import {
 import { HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, type HostMsg, type WebviewMsg } from "../src/protocol";
 import { connectorViews } from "../src/mcp-connectors";
 import { pathsEqual } from "../src/worktree";
+import { parseRemoteWebviewMsg } from "../src/remote-frames";
+import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 
 const { countHistoryReplayCounters } = require("../media/webview-helpers.js") as {
   countHistoryReplayCounters(messages: HostMsg[]): { userMsgCount: number; interjectionCount: number; historyEventCount: number };
@@ -40,6 +42,20 @@ const { countHistoryReplayCounters } = require("../media/webview-helpers.js") as
 const sorted = (a: readonly string[]) => [...a].sort();
 
 describe("remote-policy classification tables", () => {
+  it("accepts only fixed skill pack ids with the same access as changing app purpose", () => {
+    expect(OUTBOUND_DISPOSITION.skillPacks).toBe("mirror");
+    expect(OUTBOUND_PROJECT_AUTH.skillPacks).toBe("none");
+    expect(allowFromRemote("getSkillPacks", "read-only")).toBe(true);
+    for (const tier of ["read-only", "propose", "full"] as const) {
+      expect(allowFromRemote("setSkillPacks", tier)).toBe(allowFromRemote("setAppPurpose", tier));
+    }
+    const raw = { type: "setSkillPacks", packIds: ["product", "unknown"], path: "ignored", url: "ignored" };
+    for (const parse of [parseRemoteWebviewMsg, parseWebviewMsg]) {
+      expect(parse(raw)).toEqual({ type: "setSkillPacks", packIds: ["product", "unknown"] });
+      expect(parse({ ...raw, packIds: [null] })).toBeNull();
+      expect(parse({ ...raw, packIds: [] })).toEqual({ type: "setSkillPacks", packIds: [] });
+    }
+  });
   it("mirrors live command output only with its authorized conversation scope", () => {
     const message: HostMsg = { type: "liveCommandOutput", toolCallId: "cmd", seq: 1, output: "partial" };
     expect(OUTBOUND_DISPOSITION[message.type]).toBe("mirror");

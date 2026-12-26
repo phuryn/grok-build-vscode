@@ -1,5 +1,9 @@
 # Test Design
 
+## Product Engineering skills
+
+`test/skill-packs.test.ts` checks the tagged bundle and its file hash, the delegation guide's reference names, and changes to skills in temporary homes. It covers shared ownership, an updated bundle, an older app, an agent connected later, and failure recovery. The app-purpose DOM test drives the row from a linked page and the remote-policy test checks the fixed-id message. `npm run check:vsix` also verifies each bundled file in the extension's package list.
+
 ## Long turns and image steering
 
 Run `npm test -- --maxWorkers=4 backend-steering steer-send queued-steer-delivery remote-queue-draft remote-queue-delivery queue-controls effort-queue image-attach image-delivery steering-replay session-start-retry plan-native-verdict exit-empty-session wait-elapsed turn-progress turn-segments` from the extension. These tests use scripted replies. The image matrix stages the two portrait JPEGs captured from a synthetic browser selection and checks the content blocks byte for byte. It covers plain text, one image, mixed text and image, and two through four images with Send, Queue and Steer. It also checks refusal or queue fallback where appropriate. The queued Steer regression drives Claude and Codex through the live host and renderer with a shell call in progress, including a repeated queue snapshot between touch down and up, requester-specific refusal notices, desk queue and composer Steer, and a queue that flushes after a pending question is answered.

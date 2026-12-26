@@ -18,7 +18,7 @@
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
-import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, helperRoster, helperTools, HELPER_TOOL_ORDER, type AgentToolReply } from "./agent-tools";
+import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, helperRoster, helperTools, HELPER_TOOL_NAMES, HELPER_TOOL_ORDER, type AgentToolReply } from "./agent-tools";
 import { isInternalProvider, type AcpProvider } from "./acp-backend";
 import { HELPER_WAIT_MAX_MS } from "./agent-helper-policy";
 import type { AcpMcpStdioServer } from "./mcp-connectors";
@@ -102,6 +102,7 @@ export async function handleAgentMcpMessage(
   if (method === "tools/call") {
     const name = message.params?.name;
     if (typeof name !== "string" || name === HELPER_ROSTER_TOOL) return error(-32602, "tools/call needs a tool name");
+    if (!helpers && HELPER_TOOL_NAMES.some(tool => tool === name)) return error(-32602, "Helpers are available in Coding mode");
     let reply: AgentToolReply;
     try {
       reply = await callTool(name, message.params?.arguments);

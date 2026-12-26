@@ -1,6 +1,7 @@
 import { isModeId, isMuseDefaultMode } from "../mode-prefs";
 import { isChatSetupAnswer } from "../chat-setup";
 import { isAgentMessageId } from "../agent-tools";
+import { parseSkillPackSelection } from "../skill-pack-wire";
 import { isAutoCompactPreset } from "../auto-compact";
 import { isPastedText, isPasteTextId } from "../chips";
 
@@ -340,6 +341,12 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "setAppPurpose":
       if (raw.value !== "knowledge" && raw.value !== "coding") return null;
       break;
+    case "getSkillPacks":
+      return { type: "getSkillPacks" };
+    case "setSkillPacks": {
+      const packIds = parseSkillPackSelection(raw.packIds);
+      return packIds ? { type: "setSkillPacks", packIds } : null;
+    }
     case "completeChatSetup":
       if (!isChatSetupAnswer(raw)) return null;
       break;

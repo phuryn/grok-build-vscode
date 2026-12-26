@@ -119,6 +119,7 @@ if ($branch -ne "main" -and $branch -notmatch '^release-[A-Za-z0-9._-]+$') {
 }
 
 # 2. gate
+Run "Sync Product Engineering skills from the latest GitHub release" { node scripts/sync-skill-packs.mjs }
 if (-not $NoTest) {
   Run "tsc --noEmit"  { npx tsc -p . --noEmit }
   Run "npm test"      { npm test }

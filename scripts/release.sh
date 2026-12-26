@@ -65,6 +65,9 @@ printf '\033[32mReleasing %s\033[0m\n' "$tag"
 branch="$(git rev-parse --abbrev-ref HEAD)"
 [ "$branch" = "main" ] || { echo "Not on main (on '$branch'). Releases are direct-to-main." >&2; exit 1; }
 
+step "Sync Product Engineering skills from the latest GitHub release"
+node scripts/sync-skill-packs.mjs
+
 if [ "$NO_TEST" -eq 0 ]; then
   step "tsc --noEmit"; npx tsc -p . --noEmit
   step "npm test";     npm test

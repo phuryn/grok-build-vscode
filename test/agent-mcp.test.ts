@@ -54,14 +54,21 @@ describe("AFK Pilot MCP protocol", () => {
     const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, roster, ["grok"]);
     const tools = (list?.result as { tools: { name: string; description: string; inputSchema: unknown }[] }).tools;
     expect(tools.map(tool => tool.name)).toEqual([
-      "list_sessions", "send_message", "start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper",
+      "list_sessions", "send_message", "delegation_guide", "start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper",
     ]);
-    expect(tools[2].description).toMatch(/^AFK Pilot is the app this conversation runs in/);
-    expect(tools[2].description).toContain("let Mistral write the tests");
-    expect(tools[2].description).toContain("Claude (claude), Mistral Vibe (vibe), Codex (codex)");
-    expect(tools[2].inputSchema).toMatchObject({ properties: {
+    const start = tools.find(tool => tool.name === "start_helper")!;
+    expect(start.description).toMatch(/^AFK Pilot is the app this conversation runs in/);
+    expect(start.description).toContain("let Mistral write the tests");
+    expect(start.description).toContain("Claude (claude), Mistral Vibe (vibe), Codex (codex)");
+    expect(start.description).toContain("Read delegation_guide");
+    expect(start.inputSchema).toMatchObject({ properties: {
       agent: { enum: ["claude", "vibe", "codex"] }, mode: { enum: ["build", "read", "review"] },
     } });
+    const request = { jsonrpc: "2.0", id: 8, method: "tools/call",
+      params: { name: "delegation_guide", arguments: {} } };
+    expect(await handleAgentMcpMessage(request, never)).toMatchObject({ error: { code: -32602 } });
+    expect(await handleAgentMcpMessage(request, async () => ({ text: "Guide" }), true))
+      .toMatchObject({ result: { content: [{ type: "text", text: "Guide" }] } });
     const initialize = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 2, method: "initialize" }, roster, ["grok"]);
     expect(initialize?.result).toMatchObject({ instructions: expect.stringContaining("Claude (claude), Mistral Vibe (vibe), Codex (codex)") });
   });

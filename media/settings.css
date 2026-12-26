@@ -630,6 +630,91 @@ body.settings-page .settings-surface {
   min-width: 0;
 }
 
+[data-kind="skillPacks"] {
+  --settings-skill-gap: 8px;
+  --settings-skill-target: 36px;
+  --settings-skill-radius: 8px;
+  --settings-skill-caption: 12px;
+}
+
+.settings-skill-tag {
+  display: inline-block;
+  padding: 1px var(--settings-skill-gap);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 999px;
+  color: var(--vscode-descriptionForeground);
+  font-size: max(var(--settings-skill-caption), 0.85em);
+  font-weight: normal;
+  vertical-align: 1px;
+}
+
+.settings-skill-choices {
+  grid-column: 1 / -1;
+}
+
+.settings-skill-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--settings-skill-gap);
+  align-items: start;
+  padding-block: var(--settings-skill-gap);
+  cursor: pointer;
+}
+
+.settings-skill-choice input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--vscode-button-background);
+}
+
+.settings-skill-choice input:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.settings-skill-count {
+  margin-inline-start: var(--settings-skill-gap);
+}
+
+.settings-skill-detail {
+  display: block;
+  font-size: max(var(--settings-skill-caption), 0.9em);
+}
+
+.settings-skill-note {
+  margin-top: var(--settings-skill-gap);
+  font-size: var(--settings-skill-caption);
+}
+
+.settings-skill-choices .settings-row-control {
+  justify-content: flex-start;
+  margin-top: var(--settings-skill-gap);
+}
+
+.settings-row[data-kind="skillPacks"] .settings-action {
+  width: auto;
+  min-height: var(--settings-skill-target);
+  border-radius: var(--settings-skill-radius);
+}
+
+.settings-row[data-kind="skillPacks"] .settings-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  [data-kind="skillPacks"] {
+    --settings-skill-target: 44px;
+  }
+}
+
+@media (max-width: 360px) {
+  .settings-skill-detail {
+    font-size: var(--settings-skill-caption);
+  }
+}
+
 .settings-switch {
   position: relative;
   width: 34px;

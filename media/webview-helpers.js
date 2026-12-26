@@ -179,7 +179,7 @@
     "museSettings",
     "cloudHostUpdateState",
     "providerConfigContent", "providerConfigWriteResult",
-    "starPrompt", "initialState", "moveViewHint", "welcomeTips", "modelPins", "projectSetup", "githubState", "githubRepos", "providerState", "mcpServers", "mcpConnectors", "mcpConnectorAuthorization", "routines", "codexInstallProgress", "agyInstallProgress", "planModeAvailability", "showThinking", "appPurpose", "fontScale", "grokUpdateStatus", "updateAvailable", "updateReady", "telemetryEnabled", "thumbsFeedback", "initialized",
+    "starPrompt", "initialState", "moveViewHint", "welcomeTips", "modelPins", "projectSetup", "githubState", "githubRepos", "providerState", "mcpServers", "mcpConnectors", "mcpConnectorAuthorization", "routines", "codexInstallProgress", "agyInstallProgress", "planModeAvailability", "showThinking", "appPurpose", "skillPacks", "fontScale", "grokUpdateStatus", "updateAvailable", "updateReady", "telemetryEnabled", "thumbsFeedback", "initialized",
     "cliUpdating", "startupStatus", "session", "sessionTarget", "otherAgentModels", "sessionName", "sessionGoal", "composerDraftSession", "sessionRemoved", "sessionOpening", "recentSessions", "recentSessionSearch", "projectPrompt", "contextWindowSelection", "modelChanged", "modeChanged", "openModePopover",
     "voiceState", "voiceConfigured", "voicePartial", "voiceSubmit", "voiceTranscript",
     "voiceError", "chips", "pasteTextSettled", "commandsUpdate", "mentionResults", "projectDirListing", "projectFileContent", "projectFileWriteResult", "gitStatusResult", "gitPullRequestResult", "gitFileDiffResult", "turnFileDiffResult", "turnDiffBaseline", "gitRunResult", "userMessage", "steerPreview", "agentStart", "thoughtChunk",
@@ -211,7 +211,7 @@
     "addProjectFolder", "removeProjectFolder", "createProject", "cloneProject", "setupGithubCli", "listGithubRepos", "githubSignOut", "githubLoginWithToken",
     "openGlobalConfig", "openProjectConfig", "listMcpServers", "connectMcpConnector", "disconnectMcpConnector", "showLogs", "toggleDevTools", "openSettings", "openSettingsSurface", "closeSettingsSurface", "dismissWelcomeTip", "welcomeTipShown", "starPromptAction", "moveView",
     "listRoutines", "saveRoutine", "deleteRoutine", "setRoutinePaused", "runRoutineNow",
-    "setShowThinking", "setAppPurpose", "setExpandCommandOutputs",
+    "setShowThinking", "setAppPurpose", "getSkillPacks", "setSkillPacks", "setExpandCommandOutputs",
     "dropFile", "permissionAnswer", "exitPlanAnswer", "questionAnswer", "questionCancel", "vibeTrustDecision",
     "runAgentMessage", "dismissAgentMessage",
     "setContextWindow", "setModel", "installCodex", "cancelCodexInstall", "installAgy", "cancelAgyInstall", "agySignIn", "setExperimentalAntigravity", "setExperimentalDeepSeek", "installDeepSeek", "cancelDeepSeekInstall", "installVibe", "cancelVibeInstall", "deepseekConnect", "disconnectProvider", "setDeepSeekHarness", "runInstallCmd", "runMuseInstallCmd", "runGrokLogin", "cancelDeviceLogin", "submitDeviceLoginCode", "logout", "checkGrokUpdate", "updateGrok", "updateCodex", "updateClaude",
@@ -786,7 +786,7 @@
     if (!call) return "";
     const raw = call.rawInput || call.input;
     const out = call.rawOutput;
-    const names = /^(list_sessions|send_message|start_helper|check_helper|message_helper|stop_helper|finish_helper)$/i;
+    const names = /^(list_sessions|send_message|start_helper|check_helper|message_helper|stop_helper|finish_helper|delegation_guide)$/i;
     for (const [server, name] of [[raw?.server, raw?.tool], [out?.server_name, out?.tool_name]]) {
       if (server === "afkpilot" && typeof name === "string" && names.test(name)) return name.toLowerCase();
     }
@@ -2353,16 +2353,15 @@
 
     const flushAgent = () => {
       agentMessageId = undefined;
-      if (!agentText && !toolOrder.length && !mediaItems.length) return;
+      const visibleTools = toolOrder.map(id => tools.get(id)).filter(rec => rec && afkPilotTool(rec.call) !== "delegation_guide");
+      if (!agentText && !visibleTools.length && !mediaItems.length) return;
       const lines = ["## Assistant"];
       if (agentText.trim()) {
         lines.push("", agentText.trim());
       }
-      if (toolOrder.length) {
+      if (visibleTools.length) {
         lines.push("");
-        for (const id of toolOrder) {
-          const rec = tools.get(id);
-          if (!rec) continue;
+        for (const rec of visibleTools) {
           const chunk = exportToolLine(rec);
           if (chunk.length) lines.push(chunk.join("\n"));
         }

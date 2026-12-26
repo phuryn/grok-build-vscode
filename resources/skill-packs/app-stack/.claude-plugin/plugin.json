@@ -1,0 +1,26 @@
+{
+  "name": "app-stack",
+  "description": "Build a SaaS app with coding agents on Next.js, Supabase, Clerk and Netlify: the path from idea to production, multi-tenant authorization, the production choices for Supabase and Clerk, environments and secrets, product design, transactional email, uptime monitoring, cookieless analytics, legal pages, remote MCP servers, ChatGPT plugins and embedded Claude agents.",
+  "author": {
+    "name": "Paweł Huryn",
+    "email": "pawel@productcompass.pm",
+    "url": "https://www.productcompass.pm"
+  },
+  "homepage": "https://www.productcompass.pm",
+  "license": "MIT",
+  "keywords": [
+    "nextjs",
+    "supabase",
+    "clerk",
+    "netlify",
+    "saas",
+    "authorization",
+    "design",
+    "mcp",
+    "apps-sdk",
+    "embedded-agents",
+    "monitoring",
+    "analytics",
+    "privacy"
+  ]
+}

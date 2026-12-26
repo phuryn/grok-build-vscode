@@ -3988,6 +3988,7 @@
       pendingPreferences: Object.fromEntries([...pendingPreferences.values()].map((p) => [p.key, p.op.label])),
       pendingPreferenceValues: Object.fromEntries([...pendingPreferences.values()].map((p) => [p.key, p.value])),
       appPurpose: state.appPurpose === "coding" ? "coding" : "knowledge",
+      skillPacks: state.skillPacks,
       managedWorktreeSettings: state.managedWorktreeSettings,
       remoteManagedWorktreeList: state.remoteManagedWorktreeList,
       showThinking: !!state.showThinking,
@@ -16933,7 +16934,8 @@
 
   function hideHelperTool(call) {
     const id = call?.toolCallId;
-    if (!agentMessagingTool(call).endsWith("_helper") && !state.hiddenHelperTools.has(id)) return false;
+    const tool = agentMessagingTool(call);
+    if (tool !== "delegation_guide" && !tool.endsWith("_helper") && !state.hiddenHelperTools.has(id)) return false;
     if (!id) return true;
     state.hiddenHelperTools.add(id);
     const item = state.toolItemsByToolCallId.get(id);
@@ -27491,7 +27493,7 @@ ${fullText}`
     "managedWorktreeSettings", "remoteManagedWorktreeList", "worktreesEnabled", "repos", "hostLink",
     "museSettings",
     "autoCompactSettings",
-    "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "expandCommandOutputs",
+    "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "skillPacks", "expandCommandOutputs",
     "steerByDefault", "steeringState", "promptNav", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerUnavailable", "soundNotifications", "processingSound", "inputNeededSound", "deskAlerts",
     "readRepliesAloud", "summarizeRepliesAloud", "fontScale", "voiceConfigured",
     "providerState", "githubState", "mcpServers", "mcpConnectors", "remoteStatus", "telemetryEnabled", "thumbsFeedback", "grokUpdateStatus", "initialized",
@@ -27660,6 +27662,7 @@ ${fullText}`
         releaseAudioIfSilent();
         // Absent appPurpose (older host) → Knowledge work — smaller surface.
         state.appPurpose = msg.appPurpose === "coding" ? "coding" : "knowledge";
+        state.skillPacks = msg.skillPacks;
         chatSetupOffer = !chatSetupFinished && msg.chatSetup || null;
         if (typeof msg.readRepliesAloud === "boolean") {
           state.readRepliesAloud = msg.readRepliesAloud;
@@ -28140,6 +28143,9 @@ ${fullText}`
         break;
       case "managedWorktreeSettings":
         if (!IS_REMOTE) state.managedWorktreeSettings = msg;
+        break;
+      case "skillPacks":
+        state.skillPacks = msg.value;
         break;
       case "remoteManagedWorktreeList":
         if (IS_REMOTE && state.hostCaps?.remoteWorktreeManagement === true

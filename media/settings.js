@@ -656,6 +656,14 @@
       message: (value) => ({ type: "setAppPurpose", value }),
     },
     {
+      id: "skillPacks",
+      category: "general",
+      title: l10n("Product Engineering skills"),
+      description: l10n("Independent review, market research, security and performance audits, MCP servers, mobile apps, and more. From the maker of AFK Pilot, who ships four live products with them."),
+      kind: "skillPacks",
+      visible: (s) => purposeOf(s) === "coding" && !!s.skillPacks?.packs?.length,
+    },
+    {
       id: "chatFontScale",
       category: "general",
       title: l10n("Text size"),
@@ -3521,6 +3529,134 @@
     return el;
   }
 
+  const SKILL_PACK_COPY = {
+    product: [l10n("Product"), l10n("Build the right thing. It researches the market and your competitors, then shows you screens to judge before any code is written."), []],
+    "ai-shipping": [l10n("Shipping"), l10n("Catch what the builder missed. An agent that never saw the code reviews your changes, with security and performance audits."), ["app-stack"]],
+    "app-stack": [l10n("App stack"), l10n("Go from idea to live on Next.js, Supabase and Clerk: sign-in, billing, MCP servers, ChatGPT plugins, Claude connectors, mobile apps."), ["ai-shipping"]],
+    "agent-harness": [l10n("Agent setup"), l10n("Stop repeating yourself. Agents follow your rules, keep a status board on long jobs, and learn from each session."), ["ai-shipping", "app-stack"]],
+    "work-humanizer": [l10n("Humanizer"), l10n("Text that doesn’t read as AI, with every number, name and promise kept."), []],
+  };
+
+  function packQuantity(count) {
+    return count === 1 ? l10n("1 pack") : l10n("{0} packs", count);
+  }
+
+  function skillQuantity(count) {
+    return count === 1 ? l10n("1 skill") : l10n("{0} skills", count);
+  }
+
+  function skillPackFailure({ provider, reason }) {
+    const name = providerLabel(provider);
+    if (!provider) return l10n("AFK Pilot couldn’t save your changes. Try again.");
+    if (reason === "existing") return l10n("{0} kept existing skills with the same names.", name);
+    if (reason === "plugin") return l10n("{0} missed packs already installed as Codex plugins.", name);
+    if (reason === "unavailable") return l10n("{0} couldn’t get the skills because its CLI is unavailable.", name);
+    if (reason === "location") return l10n("{0} uses a different skills folder in each project.", name);
+    return l10n("{0} couldn’t get some skills because the computer couldn’t save them.", name);
+  }
+
+  function renderSkillPacks(row, status, draft, changeDraft, saveSelection) {
+    const el = document.createElement("div");
+    el.className = "settings-row";
+    el.dataset.id = el.dataset.kind = "skillPacks";
+    const packs = status.packs.filter(({ id }) => Object.hasOwn(SKILL_PACK_COPY, id));
+    const current = new Set(status.selected);
+    const count = packs.filter(({ id }) => current.has(id)).reduce((total, pack) => total + pack.count, 0);
+    const added = status.available && current.size && !status.busy;
+    const open = !!draft && !status.busy;
+    const summary = status.busy === "adding" ? l10n("Adding…") : status.busy === "removing" ? l10n("Removing…")
+      : !current.size ? row.description
+      : added && !status.failures.length ? l10n("{0}, {1}. In all your projects, for every connected agent.", packQuantity(current.size), skillQuantity(count))
+      : l10n("{0}, {1} selected.", packQuantity(current.size), skillQuantity(count));
+    const update = added ? l10n("New chats have them.") : current.size && !status.failures.length && !status.busy
+      ? l10n("They’ll be ready when you connect an agent.") : "";
+    const failures = status.busy ? [] : status.failures.map(skillPackFailure);
+    el.innerHTML =
+      `<div class="settings-row-copy">
+        <div class="settings-row-title">${escapeHtml(row.title)}${added ? ` <span class="settings-skill-tag">${escapeHtml(l10n("Added"))}</span>` : ""}</div>
+        <div role="status"><div class="settings-row-desc">${escapeHtml(summary)}</div>
+          ${[update, ...failures].filter(Boolean).map(text => `<div class="settings-row-desc">${escapeHtml(text)}</div>`).join("")}</div>
+      </div>`;
+    if (status.busy) return el;
+
+    const button = (text, click, primary = false) => {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.className = "settings-action" + (primary ? " is-primary" : "");
+      element.textContent = text;
+      element.onclick = click;
+      return element;
+    };
+    const all = packs.map(({ id }) => id);
+    const note = document.createElement("div");
+    note.className = "settings-row-desc settings-skill-note";
+    note.textContent = l10n("Shipping spends quota on deploy reviews. Next.js, Clerk, Supabase + our Staygreen uptime.");
+    if (!open) {
+      const actions = document.createElement("div");
+      actions.className = "settings-row-control";
+      if (!current.size) {
+        el.firstElementChild.append(note);
+        actions.append(button(l10n("Add all"), () => saveSelection(all), true));
+      }
+      actions.append(button(current.size ? l10n("Change") : l10n("Choose packs"),
+        () => changeDraft(new Set(current.size ? current : all))));
+      el.append(actions);
+      return el;
+    }
+
+    const choices = document.createElement("div");
+    choices.className = "settings-skill-choices";
+    const missing = document.createElement("div");
+    missing.className = "settings-row-desc";
+    missing.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "settings-row-control";
+    const save = button("", () => saveSelection(all.filter(id => draft.has(id))), true);
+    const updateChoices = () => {
+      const needs = new Set();
+      const neededBy = new Set();
+      for (const id of draft) {
+        for (const other of SKILL_PACK_COPY[id][2]) {
+          if (draft.has(other)) continue;
+          needs.add(SKILL_PACK_COPY[other][0]);
+          neededBy.add(SKILL_PACK_COPY[id][0]);
+        }
+      }
+      const join = values => new Intl.ListFormat(document.documentElement.lang || "en").format([...values]);
+      missing.hidden = !needs.size;
+      missing.textContent = neededBy.size === 1
+        ? l10n("{0} uses skills from {1}. It will still work, with less.", join(neededBy), join(needs))
+        : l10n("{0} use skills from {1}. They will still work, with less.", join(neededBy), join(needs));
+      note.hidden = !draft.has("ai-shipping") && !draft.has("app-stack");
+      save.textContent = !current.size ? (draft.size ? l10n("Add {0}", packQuantity(draft.size)) : l10n("Add"))
+        : !draft.size ? l10n("Remove all")
+        : failures.length && draft.size === current.size && [...draft].every(id => current.has(id)) ? l10n("Try again") : l10n("Save");
+      save.disabled = !failures.length && draft.size === current.size && [...draft].every(id => current.has(id))
+        || !current.size && !draft.size;
+    };
+    for (const pack of packs) {
+      const [name, description] = SKILL_PACK_COPY[pack.id];
+      const label = document.createElement("label");
+      label.className = "settings-skill-choice";
+      label.innerHTML = `<input type="checkbox"><span><span class="settings-row-title">${escapeHtml(name)}</span>
+        <span class="settings-row-desc settings-skill-count">${escapeHtml(skillQuantity(pack.count))}</span>
+        <span class="settings-row-desc settings-skill-detail">${escapeHtml(description)}</span></span>`;
+      const check = label.querySelector("input");
+      check.checked = draft.has(pack.id);
+      check.onchange = () => {
+        if (check.checked) draft.add(pack.id);
+        else draft.delete(pack.id);
+        updateChoices();
+      };
+      choices.append(label);
+    }
+    actions.append(save, button(l10n("Cancel"), () => changeDraft(null)));
+    choices.append(missing, note, actions);
+    updateChoices();
+    el.append(choices);
+    return el;
+  }
+
   function renderRow(row, snapshot, env, keyForm, githubTokenForm, githubCliStarted) {
     if (row.kind === "providerConfigs") {
       const el = document.createElement("details");
@@ -3790,6 +3926,8 @@
     let githubTokenForm = { open: false, value: "" };
     let githubCliStarted = false;
     let providerConfigsOpen = false;
+    let skillPackDraft = null;
+    let skillPacksRequested = false;
     /** Row groups the person opened, kept across repaints of this mount. */
     const openRowGroups = new Set();
     let pendingRestore = null;
@@ -4079,6 +4217,11 @@
       reconcileProviderTerminal(snapshot);
       const chrome = describeChrome(container);
       ensureCategory();
+      if (!skillPacksRequested && categoryId === "general" && snapshot.skillPacks && purposeOf(snapshot) === "coding") {
+        skillPacksRequested = true;
+        post({ type: "getSkillPacks" });
+      }
+      if (purposeOf(snapshot) !== "coding" || snapshot.skillPacks?.busy) skillPackDraft = null;
       maybeCheckAbout();
       maybeRefreshProviders();
       maybeRefreshMcp();
@@ -4107,6 +4250,19 @@
       const rows = searching
         ? filterRows(query, snapshot, env)
         : visibleRows(snapshot, env).filter((row) => row.category === categoryId);
+      const rowElement = row => row.kind !== "skillPacks"
+        ? renderRow(row, snapshot, env, keyForm, githubTokenForm, githubCliStarted)
+        : renderSkillPacks(row, snapshot.skillPacks, skillPackDraft, draft => {
+          skillPackDraft = draft;
+          lastPaintedKey = "";
+          paint();
+          container.querySelector(draft ? ".settings-skill-choice input" : '[data-kind="skillPacks"] .settings-action:last-child')?.focus();
+        }, packIds => {
+          skillPackDraft = null;
+          lastPaintedKey = "";
+          paint();
+          post({ type: "setSkillPacks", packIds });
+        });
       const matchedCats = new Set(rows.map((row) => row.category));
 
       // Every repaint rebuilds the whole surface, which puts the scroll back at
@@ -4288,7 +4444,7 @@
             heading.textContent = cat ? cat.title : row.category;
             body.appendChild(heading);
           }
-          body.appendChild(renderRow(row, snapshot, env, keyForm, githubTokenForm, githubCliStarted));
+          body.appendChild(rowElement(row));
         }
       } else {
         let lastSection = "";
@@ -4312,7 +4468,7 @@
             });
             body.appendChild(group);
           }
-          (group || body).appendChild(renderRow(row, snapshot, env, keyForm, githubTokenForm, githubCliStarted));
+          (group || body).appendChild(rowElement(row));
         }
         if (categoryId === "about") {
           const disclaimer = document.createElement("p");

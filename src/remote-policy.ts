@@ -556,6 +556,8 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // Machine-global disclosure preference in ~/.grok/client-state — the web
   // client inherits and may set it (host-owned store, not VS Code settings).
   setAppPurpose: "propose",
+  getSkillPacks: "view",
+  setSkillPacks: "propose",
   completeChatSetup: "propose",
   // The card reports display and send friction without sending a prompt or settings.
   chatSetupActivity: "view",
@@ -777,6 +779,8 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   setThumbsFeedback: false,
   setDesktopTray: false,
   setAppPurpose: false,
+  getSkillPacks: false,
+  setSkillPacks: false,
   completeChatSetup: true,
   chatSetupActivity: true,
   summarizeSpeech: true,
@@ -1110,6 +1114,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   githubRepos: "mirror",
   showThinking: "mirror",
   appPurpose: "mirror",
+  skillPacks: "mirror",
   chatSetupComplete: "mirror",
   projectImportOffer: "mirror",
   worktreesEnabled: "mirror",
@@ -1304,6 +1309,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   githubRepos: "none",
   showThinking: "none",
   appPurpose: "none",
+  skillPacks: "none",
   chatSetupComplete: "none",
   projectImportOffer: "unscoped-import",
   worktreesEnabled: "none",
