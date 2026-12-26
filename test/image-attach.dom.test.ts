@@ -306,6 +306,19 @@ describe("large text paste", () => {
     expect(h.doc.querySelector("#attachments .attachment")).toBeNull();
   });
 
+  it("an approval that arrives while the paste is still being attached leaves the keyboard in the message box", () => {
+    const h = bootWebview({ remote: true });
+    enable(h);
+    dispatch(h.window, { type: "setBusy", value: true });
+    const input = h.doc.getElementById("input") as HTMLTextAreaElement;
+    input.focus();
+    input.dispatchEvent(pasteEvent(h.window, [], "x".repeat(32769)));
+    dispatch(h.window, { type: "permissionRequest", req: { id: 5, toolCall: { toolCallId: "t", kind: "execute", title: "git push" },
+      options: [{ optionId: "a", name: "Allow once", kind: "allow_once" }, { optionId: "r", name: "Reject", kind: "reject_once" }] } } as any);
+    expect(h.doc.querySelector(".card.permission")).not.toBeNull();
+    expect(h.doc.activeElement).toBe(input);
+  });
+
   it("queues an attachment-only draft without cancelling a running turn", () => {
     const h = bootWebview({ remote: true });
     enable(h);

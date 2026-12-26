@@ -23330,7 +23330,8 @@ ${fullText}`
     const focused = document.activeElement;
     return shouldFocusPermissionCard({
       replaying: state.replaying,
-      composing: state.composingIME,
+      // A long paste is on its way to becoming an attachment.
+      composing: state.composingIME || state.pendingPaste > 0,
       // Enter does nothing in a command's scroll box, so a card may follow it.
       focusElsewhere: !!focused && focused !== document.body && focused !== input
         && !focused.matches(".permission-command-scroll"),
