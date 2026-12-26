@@ -212,6 +212,11 @@ describe("skill choices and ownership across hosts", () => {
     await host(later).refresh();
     expect(await fs.readFile(installed, "utf8")).toBe(old);
     expect(app.status()!.failures).toContainEqual({ provider: "codex", reason: "write" });
+    // The next start tries again, without anyone pressing anything.
+    await fs.cp(path.join(fixture, "product/skills/growth-loops"), path.join(home, ".grok/client-state/skill-packs/v999.0.0/product/skills/growth-loops"), { recursive: true });
+    await host(later).refresh();
+    expect(await fs.readFile(installed, "utf8")).toMatch(/new release$/);
+    expect(app.status()!.failures).toEqual([]);
   });
 
   it("leaves installed Codex plugins alone and explains the shared-folder trade-off", async () => {

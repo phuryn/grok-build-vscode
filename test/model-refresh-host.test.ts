@@ -20,6 +20,8 @@ const agent = vi.hoisted(() => ({
   credentialError: false,
 }));
 const cli = vi.hoisted(() => ({ run: vi.fn(async (_path: string, _args: readonly string[], _options?: any) => ({ stdout: "", stderr: "" })) }));
+// Starting the real installer here could reach the skill folders of whoever runs the tests.
+vi.mock("../src/skill-packs", () => ({ SkillPacks: class { refresh() {} status() { return undefined; } } }));
 vi.mock("../src/cli-process", async original => ({
   ...await original<typeof import("../src/cli-process")>(), execGrokCli: cli.run,
 }));

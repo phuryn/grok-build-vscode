@@ -11,6 +11,8 @@ import { INTERNAL_PROVIDERS } from "../src/acp-backend";
 import { DISCONNECTED_GITHUB, readGithubAuthState } from "../src/github-auth";
 
 const calls = vi.hoisted(() => ({ start: vi.fn(), newSession: vi.fn(), loadSession: vi.fn(), list: vi.fn(), delete: vi.fn() }));
+// Starting the real installer here could reach the skill folders of whoever runs the tests.
+vi.mock("../src/skill-packs", () => ({ SkillPacks: class { refresh() {} status() { return undefined; } } }));
 vi.mock("../src/acp", async original => {
   const actual = await original<typeof import("../src/acp")>();
   const { EventEmitter } = await import("node:events");
@@ -45,7 +47,9 @@ vi.mock("../src/github-auth", async original => ({
   readGithubAuthState: vi.fn(),
 }));
 vi.mock("../src/claude-cli-locator", () => ({ locateClaudeCli: vi.fn(() => process.execPath) }));
-vi.mock("../src/codex-cli-locator", () => ({ locateCodexCli: vi.fn(() => undefined) }));
+vi.mock("../src/codex-cli-locator", async original => ({
+  ...await original<typeof import("../src/codex-cli-locator")>(), locateCodexCli: vi.fn(() => undefined),
+}));
 vi.mock("../src/muse-cli-locator", () => ({ locateMuseCli: vi.fn(() => undefined) }));
 vi.mock("../src/cli-locator", async original => ({
   ...await original<typeof import("../src/cli-locator")>(), locateGrokCli: vi.fn(() => undefined),

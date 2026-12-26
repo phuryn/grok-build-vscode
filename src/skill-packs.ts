@@ -301,7 +301,8 @@ export class SkillPacks {
           if (issue) fail("claude", issue);
         } catch { fail("claude", "write"); }
       }
-      state.checked = [...state.checked, signature];
+      // A write that failed is tried again at the next start or when Settings opens.
+      state.checked = [...failures.values()].includes("write") ? [] : [...state.checked, signature];
       state.failures = [...failures].map(([provider, reason]) => ({ provider, reason }));
       state.available = selected.length > 0 && successful.size > 0;
       await save();

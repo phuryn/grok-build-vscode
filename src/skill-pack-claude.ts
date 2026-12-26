@@ -52,7 +52,8 @@ export async function syncClaudePacks(options: {
     await execGrokCli(cli, shim ? args.map(arg => /\s/.test(arg) ? `"${arg}"` : arg) : args, {
       cwd: marketplace,
       env: { ...process.env, CLAUDE_CONFIG_DIR: config, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
-      timeout: 15_000, windowsHide: true, closeStdin: true,
+      // The first call after a cloud machine wakes took over 15 seconds (26 Dec 2026).
+      timeout: 90_000, windowsHide: true, closeStdin: true,
     });
   };
   const sourceFor = (pack: string) => path.join(marketplace, tag, pack);

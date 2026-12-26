@@ -11,6 +11,8 @@ import { normalizeRepoPath } from "../src/sessions";
 // now remembers, per window root, the conversation it last showed, and a cold
 // start reopens it.
 
+// Starting the real installer here could reach the skill folders of whoever runs the tests.
+vi.mock("../src/skill-packs", () => ({ SkillPacks: class { refresh() {} status() { return undefined; } } }));
 vi.mock("../src/cli-locator", async original => ({
   ...await original<typeof import("../src/cli-locator")>(), locateGrokCli: vi.fn(() => undefined),
 }));
