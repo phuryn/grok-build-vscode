@@ -7,31 +7,30 @@ choosing a purpose keeps the current preferences and dismisses setup. On an
 empty chat after setup, the welcome screen can show one tip about something
 you have yet to set up.
 
-It is advice, not a call to action, and it behaves like advice: never more than
-one, never in the way, and gone entirely once there is nothing left to say.
+There is never more than one, and there is none once nothing is left to say.
 
 ## What it can suggest
 
 | | Shown while |
 |---|---|
 | Connect another agent (names supported agents you have not connected yet) | At least one supported agent is not connected |
-| Agents can message each other | Active agent supports messaging. For Muse Code this requires a reported version of 1.4.25 or later and workspace trust. Other machines appear in the tip when linked for Remote control |
-| Run another agent as a subagent (names the agents you connected) | Coding mode, and the active agent can use the agent tools. With one agent connected, it asks you to connect another and opens Settings → Providers |
-| Add the Product Engineering skills | Coding mode, and none of the packs is added. Opens Settings → General → Coding at the skills |
+| Agents can [message each other](guides/agent-messages.md) | Active agent supports messaging. For Muse Code this requires a reported version of 1.4.25 or later and workspace trust. Other machines appear in the tip when linked for Remote control |
+| [Run another agent as a subagent](guides/run-another-agent.md) (names the agents you connected) | Coding mode, and the active agent can use the agent tools. With one agent connected, it asks you to connect another and opens Settings → Providers |
+| Add the [Product Engineering skills](guides/product-engineering-skills.md) | Coding mode, and none of the packs is added. Opens Settings → General at the skills |
 | Continue a chat with another agent | Two or more agents are connected |
-| Set up a routine | You have none |
-| Continue on your phone | This machine is not linked |
+| Set up a [routine](guides/routines.md) | You have none |
+| Continue [on your phone](guides/phone.md) | This machine is not linked |
 | Get the phone app. Opens afkpilot.com/mobile in your browser | This machine is linked |
 | Read replies out loud | Read aloud is off |
 | Voice control | Voice is not set up |
 | Mention a file with `@` | Always |
-| Turn on worktrees | A new chat for a Git project in Coding mode with Worktrees off. Opens Settings → General → Coding at the Worktrees switch |
+| Turn on [worktrees](guides/worktrees.md) | A new chat for a Git project in Coding mode with Worktrees off. Opens Settings → General → Coding at the Worktrees switch |
 | Start it in a worktree | A new chat for a Git project in Coding mode with Worktrees enabled. Selects **New worktree** in the composer |
 | Open two conversations side by side | VS Code, the desktop app and computer browsers over Remote control (fine pointer); hidden on phones |
 | Hold Shift when dragging from the Explorer | VS Code only |
 | Paste a screenshot | Fine-pointer devices |
 
-Tips that open a control or page link straight to it; gesture and workflow tips highlight the action in bold. Nothing here is a tour you have to sit through.
+Tips that open a control or a page link straight to it. The others show the action in bold.
 
 ## The rules
 
@@ -60,15 +59,15 @@ today, the slot is simply empty and the screen is what it always was.
 ## On a phone
 
 The pool is smaller, because some advice cannot be taken from where you are
-standing. Turning on or starting a worktree, continuing on your phone, getting the phone app and
-Explorer drags all need the computer running the extension, so those are never
-offered on a remote client — the same reason the move-view hint has never
-appeared there. Connecting an agent appears remotely only when the host supports
+standing. Turning on or starting a worktree, continuing on your phone, getting the
+phone app and Explorer drags all need the computer running the extension, so a
+remote client never offers them. Connecting an agent appears remotely only when the host supports
 remote sign-in for it, and screenshot pasting is hidden on touch devices.
 
 What a phone can see: connecting supported agents (when the host permits remote
-sign-in), agent messaging, continuing with another agent, routines, read aloud,
-voice, and file mentions.
+sign-in), agent messaging, running another agent as a subagent, the Product
+Engineering skills, continuing with another agent, routines, read aloud, voice, and
+file mentions.
 
 ## End-to-end encryption notice (until 2027-01-01)
 

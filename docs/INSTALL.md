@@ -1,14 +1,24 @@
-# Advanced install
+# Install from the command line or from source
 
-The quickest path is in the [README](../README.md#install): install the extension from the Extensions view, then let the sidebar's onboarding install the `grok` CLI and sign you in. This file covers the manual, build-from-source, and multi-IDE paths.
+Most people don't need this page. Install AFK Pilot from the Extensions view of your
+editor, open it, and it asks which agent to connect. The
+[README](../README.md#install) has the steps. For the app without an editor, see
+[Desktop app](desktop.md).
 
-For the **standalone desktop app, AFK Pilot** (installers, code-signing and SmartScreen notes, packaging commands), see **[desktop.md](desktop.md)**.
+## Install the extension from the command line
 
-## Install the CLI yourself (optional)
+```bash
+code --install-extension PawelHuryn.grok-vscode-phuryn
+```
 
-The extension's onboarding installs the CLI and signs you in for you — but if you'd rather use the terminal:
+Use `cursor` instead of `code` for Cursor.
 
-macOS / Linux / WSL:
+## Install the agents yourself
+
+AFK Pilot installs every agent for you except Claude Code. You can also install them
+yourself, for example Grok Build:
+
+macOS, Linux and WSL:
 
 ```bash
 curl -fsSL https://x.ai/cli/install.sh | bash
@@ -22,15 +32,17 @@ irm https://x.ai/cli/install.ps1 | iex
 grok login
 ```
 
-`grok login` opens a browser and completes OAuth in one step. Prefer an API key? Get one at [console.x.ai](https://console.x.ai) and set `XAI_API_KEY` in your shell or a workspace `.env` (the extension auto-loads it).
+`grok login` opens your browser. To use an API key instead, get one at
+[console.x.ai](https://console.x.ai) and set `XAI_API_KEY` in your environment or in
+the project's `.env` file. AFK Pilot reads that key from `.env`.
 
-## Install the extension from the command line
-
-```bash
-code --install-extension PawelHuryn.grok-vscode-phuryn
-```
+AFK Pilot looks for each agent on your `PATH` and in the usual install folders. If yours is somewhere else, set its path in VS Code Settings, for example
+`grok.cliPath` or `grok.claudeCliPath`. How to sign in to each agent:
+[Signing agents in](provider-login.md).
 
 ## Build from source
+
+You need Node 20 and Git.
 
 ```bash
 git clone https://github.com/phuryn/grok-build-vscode.git
@@ -39,15 +51,26 @@ npm install
 ./scripts/install.sh        # Windows: pwsh scripts\install.ps1
 ```
 
-The install script auto-detects your IDE's CLI (`code` → `code-insiders` → `cursor` → Antigravity's `antigravity-ide`/`antigravity`). To target a specific code-compatible IDE, pass its CLI name or path — `./scripts/install.sh cursor` (Windows: `pwsh scripts\install.ps1 -Cli cursor`) — or set `CODE_CLI=…`. To install into **every** detected IDE in one run, pass `--all` (Windows: `-All`).
+The script builds the extension and installs it into the first editor it finds:
+VS Code, VS Code Insiders, Cursor, then Antigravity.
+
+| To | macOS, Linux | Windows |
+|---|---|---|
+| Choose the editor | `./scripts/install.sh cursor` | `pwsh scripts\install.ps1 -Cli cursor` |
+| Install into every editor it finds | `./scripts/install.sh --all` | `pwsh scripts\install.ps1 -All` |
+
+You can also set `CODE_CLI` to the editor's command or its full path. If you keep a
+`.env` file in the repository folder, add `--prod` (`-Prod` on Windows), or the script
+stops and asks for a test server.
 
 ## Uninstall
 
-Remove it from the Extensions view, or:
+Remove it in the Extensions view, or run:
 
 ```bash
-./scripts/uninstall.sh [cli]          # Windows: pwsh scripts\uninstall.ps1 [-Cli name]
 code --uninstall-extension PawelHuryn.grok-vscode-phuryn
+./scripts/uninstall.sh      # Windows: pwsh scripts\uninstall.ps1
 ```
 
-The uninstall scripts take the same optional CLI argument as install.
+The scripts take the same editor name as above: `./scripts/uninstall.sh cursor`, or
+`-Cli cursor` on Windows.

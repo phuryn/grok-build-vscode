@@ -1,5 +1,10 @@
 # Subagents and workflows
 
+> To have one agent start another, for a review or a build, read the guide:
+> [Run another agent as a subagent](guides/run-another-agent.md). This page is the
+> reference behind it. It is about the subagents and workflows that each agent
+> starts by itself.
+
 How the extension shows work that an agent hands to other agents, for each
 CLI it drives, and why the cards look the way they do. For the
 message flow around it see [architecture.md](architecture.md); the raw wire
@@ -46,15 +51,18 @@ review. The permission or question card stands on its own while the helper
 waits for you. See
 [Cross-agent helpers](architecture.md#cross-agent-helpers).
 
-Antigravity and DeepSeek came later and are not in the measurements below.
-Antigravity's subagents use the Subagent card with their tool calls, and the
+Antigravity, DeepSeek and Mistral Vibe came later and are not in the measurements
+below. Antigravity's subagents use the Subagent card with their tool calls, and the
 card settles when the turn ends because Antigravity reports no result of its
 own. DeepSeek's card shows the launch and settles when dsh confirms normal
 completion of the owning turn. Cold replay marks the launches finished when the root's completed turn and recorded child-settlement notices establish that outcome. Dsh delivers child results to the parent agent.
 The card directs the person to the reply for any result. After cancellation
-or failure, a launch card still says "started", without live tracking. Details:
-[Antigravity ACP](../research/antigravity-acp.md) and
-[DeepSeek ACP](../research/deepseek-acp.md).
+or failure, a launch card still says "started", without live tracking.
+Mistral Vibe's card also shows the launch and settles with the turn that started
+it. The result goes to Vibe, which reports it in its reply. Details:
+[Antigravity ACP](../research/antigravity-acp.md),
+[DeepSeek ACP](../research/deepseek-acp.md) and
+[Vibe ACP](../research/vibe-acp.md).
 
 ## What each CLI sends
 
@@ -87,9 +95,9 @@ more than it gains. The choice per provider is in `acpClientCapabilities`
 
 Muse Code delegates in two ways, and which one runs is Muse's choice. In a
 trusted workspace 1.4.25 spawns subagents natively, with `subagent_spawn` and
-`subagent_wait`. A conversation started or reopened in Allow all is trusted
-(the adapter passes `--trust-workspace`); switching a running one to Allow all
-leaves its trust as it was. Otherwise, and sometimes
+`subagent_wait`. The **Trust workspaces** setting decides the trust in every mode
+(`grok.museTrustWorkspaces`, on by default). The adapter reads it when it starts or
+reopens a conversation and passes `--trust-workspace`. Otherwise, and sometimes
 in a trusted workspace too, its model runs a one-agent workflow, which gets a
 Workflow card; the workflow's agents also arrive as subagent items, each with
 its own card. A workflow agent's card has no Stop: stopping one agent ended its
