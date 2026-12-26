@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.2.1 — 2026-12-26
+
+**Helpers, repaired after their first day.**
+
+### Changed
+
+- **A running helper shows once.** While it works, the chat has one line where it started, and the panel above the message box has its model, time, task and Stop. When it ends, the line becomes the card, with the result first. An agent's own subagents work the same way.
+
+### Fixed
+
+- **A Codex helper that only reads can't change your files.** In 5.2.0 only its instructions stopped it. It now runs in Codex's read-only sandbox, also on a Windows PC where Codex has none set up.
+- **A helper goes on after a declined request.** It stopped there, often with "The agent ended the turn with cancelled."
+- **A finished helper leaves no folder behind on Windows.** Your agent also got an error when it released the helper.
+- **A helper's copy of the project stays while it holds a commit that is on no branch.**
+- **DeepSeek can ask your other agents for help on a busy PC.** Its chats could start without the helper tools.
+- **Search scrolls to a match inside a long card.**
+
 ## 5.2.0 — 2026-12-26
 
 **Your agents can help each other.** Ask the agent you are talking to for help from another one you connected: "let Codex review this", "have Mistral write the tests". You keep one chat, and each helper shows as a card in it.
