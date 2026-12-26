@@ -76,6 +76,7 @@ export async function handleAgentMcpMessage(
   const error = (code: number, text: string) => ({ jsonrpc: "2.0", id, error: { code, message: text } });
   let agents: readonly AcpProvider[] = [];
   let reviewAvailable = false;
+  let guide = true;
   if (Array.isArray(helpers) && (method === "initialize" || method === "tools/list")) {
     agents = helpers;
     try {
@@ -84,6 +85,7 @@ export async function handleAgentMcpMessage(
         const current = JSON.parse(roster.text);
         if (Array.isArray(current.agents)) agents = current.agents.filter(isInternalProvider);
         reviewAvailable = current.review === true && agents.includes("codex");
+        guide = current.guide !== false;
       }
     } catch { /* the roster at launch is still useful if the host is shutting down */ }
   }
@@ -98,7 +100,7 @@ export async function handleAgentMcpMessage(
     });
   }
   if (method === "ping") return result({});
-  if (method === "tools/list") return result({ tools: helpers ? [...AGENT_TOOLS, ...helperTools(agents, reviewAvailable)] : AGENT_TOOLS });
+  if (method === "tools/list") return result({ tools: helpers ? [...AGENT_TOOLS, ...helperTools(agents, reviewAvailable, guide)] : AGENT_TOOLS });
   if (method === "tools/call") {
     const name = message.params?.name;
     if (typeof name !== "string" || name === HELPER_ROSTER_TOOL) return error(-32602, "tools/call needs a tool name");

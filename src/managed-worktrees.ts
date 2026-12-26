@@ -5,7 +5,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { runGit, type GitExecResult } from "./git-run";
 import { parseGitStatusPorcelain2 } from "./git-status";
-import { pathIsInside, pathsEqual } from "./worktree";
+import { normalizeFsPath, pathIsInside, pathsEqual } from "./worktree";
 
 export const DEFAULT_WORKTREE_PREFIX = "afk/";
 export const isManagedWorktreeId = (id: unknown): id is string =>
@@ -60,6 +60,7 @@ interface WorktreeOperation {
 }
 
 const EXCLUDE_DEPENDENCIES = ":(exclude,icase,glob)**/node_modules/**";
+const isNodeModules = (name: string) => process.platform === "win32" ? /^node_modules$/i.test(name) : name === "node_modules";
 const ENV_PATHS = [":(glob)**/.env", ":(glob)**/.env.*"];
 const OWNER_FILE = "afk-pilot-owner";
 
@@ -461,15 +462,51 @@ export class ManagedWorktrees {
   }
 
   async removeHelper(id: string): Promise<void> {
-    const wt = await this.read(id);
-    if (!wt || !await this.ownsCheckout(wt)) throw new Error("The helper's checkout is unavailable.");
-    // Git's ordinary remove can discard ignored files. Keep the copy if any
-    // exist since a helper can leave useful work under an ignore rule.
-    const ignored = gitOutput(await this.git(wt.cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]));
-    if (ignored) throw new WorktreeRemovalError("has-changes", "The helper left ignored files in its checkout.");
-    await this.remove(id);
-    await fs.unlink(this.metadata(id));
-    await fs.rmdir(this.dir(id));
+    await this.withWorktree(id, async wt => {
+      await this.removeCheckout(wt, undefined, undefined, true);
+      await fs.unlink(this.metadata(id));
+      await fs.rmdir(this.dir(id));
+    });
+  }
+
+  private async clearHelperDependencies(cwd: string): Promise<void> {
+    const root = await fs.realpath(cwd);
+    const tracked = gitOutput(await this.git(cwd, ["ls-files", "-z", "--",
+      ":(icase,glob)**/node_modules", ":(icase,glob)**/node_modules/**"]));
+    const trackedDirs = new Set<string>();
+    for (const file of tracked.split("\0")) {
+      const parts = file.split("/");
+      for (const [index, part] of parts.entries()) {
+        if (isNodeModules(part)) trackedDirs.add(normalizeFsPath(path.join(root, ...parts.slice(0, index + 1))));
+      }
+    }
+    const folders = [root];
+    const dependencies: string[] = [];
+    while (folders.length) {
+      const folder = folders.pop()!;
+      const entries = await fs.readdir(folder, { withFileTypes: true });
+      if (folder !== root && entries.some(entry => pathsEqual(path.join(folder, entry.name), path.join(folder, ".git")))) continue;
+      for (const entry of entries) {
+        const file = path.join(folder, entry.name);
+        if (entry.isSymbolicLink()) {
+          const relative = path.relative(root, file);
+          if (relative.split(path.sep).some(isNodeModules)) {
+            throw new WorktreeRemovalError("has-changes", `The helper left a link in its dependencies: ${relative}.`);
+          }
+        }
+        if (!entry.isDirectory() || entry.name === ".git") continue;
+        if (isNodeModules(entry.name) && !trackedDirs.has(normalizeFsPath(file))) dependencies.push(file);
+        else folders.push(file);
+      }
+    }
+    for (const directory of dependencies) {
+      if (!(await fs.lstat(directory)).isDirectory() || !pathsEqual(await fs.realpath(directory), directory)) {
+        throw new WorktreeRemovalError("has-changes", `The dependency folder changed: ${path.relative(root, directory)}.`);
+      }
+      // Older Git for Windows follows junctions during worktree removal.
+      // Node removes the junction itself, including links inside this directory.
+      await fs.rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
   }
 
   async recoverHelpers(log: (message: string) => void): Promise<void> {
@@ -497,31 +534,49 @@ export class ManagedWorktrees {
   }
 
   async remove(id: string, inUse?: (cwd: string) => boolean | Promise<boolean>, authorize?: (wt: ManagedWorktree) => boolean): Promise<void> {
-    return this.withWorktree(id, async (wt) => {
-      const checkAccess = () => {
-        if ((authorize && !authorize(wt)) || !this.ownsCheckoutSync(wt)) throw new Error("This worktree is no longer available.");
-      };
+    return this.withWorktree(id, wt => this.removeCheckout(wt, inUse, authorize));
+  }
+
+  private async removeCheckout(wt: ManagedWorktree, inUse?: (cwd: string) => boolean | Promise<boolean>,
+    authorize?: (wt: ManagedWorktree) => boolean, helper = false): Promise<void> {
+    const checkAccess = () => {
+      if ((authorize && !authorize(wt)) || !this.ownsCheckoutSync(wt)) throw new Error("This worktree is no longer available.");
+    };
+    checkAccess();
+    const source = await this.checkedSource(wt);
+    this.removing.add(wt.cwd);
+    try {
       checkAccess();
-      const source = await this.checkedSource(wt);
-      this.removing.add(wt.cwd);
-      try {
-        checkAccess();
-        if (await inUse?.(wt.cwd)) {
-          throw new WorktreeRemovalError("in-use", "Close the conversation using this worktree before removing it.");
-        }
-        checkAccess();
-        // Git's non-forced remove inherits status.showUntrackedFiles. Pin it
-        // so a repo setting cannot make worktree removal discard untracked files.
-        const result = await this.git(source, ["-c", "status.showUntrackedFiles=all", "-c", "core.fsmonitor=false",
-          "worktree", "remove", "--", wt.cwd], { readOnly: false });
-        if (!result.ok && result.stderr.includes("contains modified or untracked files")) {
-          throw new WorktreeRemovalError("has-changes", result.stderr.trim());
-        }
-        gitOutput(result);
-      } finally {
-        this.removing.delete(wt.cwd);
+      if (await inUse?.(wt.cwd)) {
+        throw new WorktreeRemovalError("in-use", "Close the conversation using this worktree before removing it.");
       }
-    });
+      checkAccess();
+      if (helper) {
+        await this.clearHelperDependencies(wt.cwd);
+        checkAccess();
+        // Git's ordinary remove can discard ignored files. Keep the copy if
+        // any remain, since a helper can leave useful work under an ignore rule.
+        const ignored = gitOutput(await this.git(wt.cwd, ["ls-files", "--others", "--ignored", "--exclude-standard",
+          "--directory", "--no-empty-directory", "-z"])).split("\0").filter(Boolean);
+        if (ignored.length) {
+          const listed = ignored.slice(0, 10).join(", ");
+          const more = ignored.length > 10 ? ` (${ignored.length - 10} more)` : "";
+          throw new WorktreeRemovalError("has-changes", `The helper left ignored files in its checkout: ${listed}${more}.`);
+        }
+      }
+      checkAccess();
+      // Git's non-forced remove inherits status.showUntrackedFiles. Pin it
+      // so a repo setting cannot make worktree removal discard untracked files.
+      const result = await this.git(source, ["-c", "status.showUntrackedFiles=all", "-c", "core.fsmonitor=false",
+        "worktree", "remove", "--", wt.cwd], { readOnly: false });
+      if (!result.ok && result.stderr.includes("contains modified or untracked files")) {
+        const changed = helper ? await this.git(wt.cwd, ["-c", "core.fsmonitor=false", "status", "--short", "--no-renames", "--untracked-files=all"]) : undefined;
+        throw new WorktreeRemovalError("has-changes", [result.stderr.trim(), changed?.ok ? changed.stdout.trim() : ""].filter(Boolean).join("\n"));
+      }
+      gitOutput(result);
+    } finally {
+      this.removing.delete(wt.cwd);
+    }
   }
 
   async canRecreate(id: string): Promise<boolean> {

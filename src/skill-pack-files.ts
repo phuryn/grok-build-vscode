@@ -54,21 +54,21 @@ export async function copyTree(from: string, to: string): Promise<void> {
   }
 }
 
+/** Ours while its content is what we wrote. A disk's own numbers for a folder can
+ *  change with a restart, which would make every folder of ours look like someone else's. */
 export interface OwnedSkillFolder {
-  dev: number;
-  ino: number;
   hash: string;
 }
 
 export async function folderIdentity(dir: string, ignoreEntry?: string): Promise<OwnedSkillFolder> {
   const info = await fs.lstat(dir);
   if (!info.isDirectory()) throw new Error("Expected a skill directory");
-  return { dev: info.dev, ino: info.ino, hash: await treeHash(dir, ignoreEntry) };
+  return { hash: await treeHash(dir, ignoreEntry) };
 }
 
 export async function stillOwns(dir: string, old: OwnedSkillFolder, ignoreEntry?: string): Promise<boolean> {
   const info = await stat(dir);
-  if (!info?.isDirectory() || info.dev !== old.dev || info.ino !== old.ino) return false;
+  if (!info?.isDirectory()) return false;
   return await treeHash(dir, ignoreEntry).catch(() => undefined) === old.hash;
 }
 

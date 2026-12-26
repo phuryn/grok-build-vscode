@@ -52,7 +52,7 @@ describe("AFK Pilot MCP protocol", () => {
   it("advertises platform-owned helper tools to Coding conversations", async () => {
     const roster = async () => ({ text: JSON.stringify({ agents: ["claude", "vibe", "codex"], review: true }) });
     const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, roster, ["grok"]);
-    const tools = (list?.result as { tools: { name: string; description: string; inputSchema: unknown }[] }).tools;
+    const tools = (list?.result as { tools: { name: string; description: string; inputSchema: { required?: string[] } }[] }).tools;
     expect(tools.map(tool => tool.name)).toEqual([
       "list_sessions", "send_message", "delegation_guide", "start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper",
     ]);
@@ -62,8 +62,16 @@ describe("AFK Pilot MCP protocol", () => {
     expect(start.description).toContain("Claude (claude), Mistral Vibe (vibe), Codex (codex)");
     expect(start.description).toContain("Read delegation_guide");
     expect(start.inputSchema).toMatchObject({ properties: {
-      agent: { enum: ["claude", "vibe", "codex"] }, mode: { enum: ["build", "read", "review"] },
+      agent: { enum: ["claude", "vibe", "codex"] }, mode: { enum: ["build", "read", "review"] }, task_file: { type: "string" },
     } });
+    const named = (name: string) => tools.find(tool => tool.name === name)!;
+    expect(named("check_helper").description).toContain("Omit handle to list");
+    expect(named("check_helper").inputSchema.required).toBeUndefined();
+    expect(named("message_helper").inputSchema).toMatchObject({ required: ["handle"], properties: { task_file: { type: "string" } } });
+    // A lead with the skill installed reads its own copy.
+    const own = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 9, method: "tools/list" },
+      async () => ({ text: JSON.stringify({ agents: ["grok"], review: false, guide: false }) }), ["grok"]);
+    expect(JSON.stringify(own)).not.toContain("delegation_guide");
     const request = { jsonrpc: "2.0", id: 8, method: "tools/call",
       params: { name: "delegation_guide", arguments: {} } };
     expect(await handleAgentMcpMessage(request, never)).toMatchObject({ error: { code: -32602 } });

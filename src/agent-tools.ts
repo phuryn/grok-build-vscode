@@ -51,25 +51,27 @@ export const AGENT_TOOLS = [
 ];
 
 const handle = { type: "string", description: "Handle returned by start_helper for this conversation." };
-const task = { type: "string", minLength: 1, maxLength: 12_000 };
+export const HELPER_INLINE_TASK_MAX = 12_000;
+const task = { type: "string", minLength: 1, maxLength: HELPER_INLINE_TASK_MAX };
+const taskFile = { type: "string", description: "UTF-8 file in the project or its own Git directory, up to 256,000 bytes. Use instead of task." };
 
 export const REVIEW_TASK_MAX = 256_000;
 
-export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boolean) {
+export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boolean, guide = true) {
   return [
-  {
+  ...(guide ? [{
     name: DELEGATION_GUIDE_TOOL,
     description: "Read the delegation guide. It lists references you can request by name.",
     inputSchema: { type: "object", properties: { reference: { type: "string" } }, additionalProperties: false },
-  },
+  }] : []),
   {
     name: "start_helper",
-    description: `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agents.includes("vibe") ? "For ‘let Mistral write the tests’, use agent=vibe, mode=build. " : ""}Read delegation_guide before a large handoff. Helpers see only their task. Verify their work and merge build branches. ${reviewAvailable ? "For independent review use a fresh Codex review with the instructions in task or task_file. " : ""}If asked for consent, end your turn.`,
+    description: `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agents.includes("vibe") ? "For ‘let Mistral write the tests’, use agent=vibe, mode=build. " : ""}${guide ? "Read delegation_guide before a large handoff. " : ""}Helpers see only their task. Verify their work and merge build branches. ${reviewAvailable ? "For independent review use a fresh Codex review with the instructions in task or task_file. " : ""}If asked for consent, end your turn.`,
     inputSchema: { type: "object", properties: {
       agent: { type: "string", ...(agents.length ? { enum: agents } : {}) },
       title: { type: "string", minLength: 1, maxLength: 100 },
-      task: { ...task, maxLength: REVIEW_TASK_MAX, description: "Use up to 12,000 characters for build or read. Review receives the exact text. Supply either task or task_file for a review." },
-      task_file: { type: "string", description: "Review only. UTF-8 prompt file inside the project, including .git." },
+      task: { ...task, maxLength: REVIEW_TASK_MAX, description: "Up to 12,000 characters for build or read. Review receives the exact text." },
+      task_file: taskFile,
       mode: { type: "string", enum: reviewAvailable ? ["build", "read", "review"] : ["build", "read"],
         description: "Build uses a separate worktree. Read inspects in place." + (reviewAvailable ? " Review uses Codex and high or xhigh effort." : "") },
       model: { type: "string", maxLength: 200 }, effort: { type: "string", maxLength: 40 },
@@ -78,16 +80,16 @@ export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boo
   },
   {
     name: "check_helper",
-    description: "Read a helper's state or final report. Optionally wait for a change for up to 45 seconds. Pass the last revision to skip the wait if it already changed. Results also start your next turn if you end this turn before checking them.",
+    description: "Omit handle to list this conversation's helpers. With a handle, read state or report and optionally wait up to 45 seconds. Pass the last revision to skip waiting if it changed. Unread reports start your next turn.",
     inputSchema: { type: "object", properties: { handle,
       wait_seconds: { type: "number", minimum: 0, maximum: 45 },
       revision: { type: "integer", minimum: 0 },
-    }, required: ["handle"], additionalProperties: false },
+    }, additionalProperties: false },
   },
   {
     name: "message_helper",
     description: "Give a finished build or read helper a correction in the same conversation, using its same model, effort and checkout.",
-    inputSchema: { type: "object", properties: { handle, task }, required: ["handle", "task"], additionalProperties: false },
+    inputSchema: { type: "object", properties: { handle, task, task_file: taskFile }, required: ["handle"], additionalProperties: false },
   },
   ...(["stop_helper", "finish_helper"] as const).map(name => ({
     name,

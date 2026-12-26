@@ -646,6 +646,8 @@
       category: "general",
       title: l10n("Use this app for"),
       description: l10n("Knowledge work hides worktrees, thinking traces, and tool details. Coding unlocks those controls, still off by default."),
+      // Hosts with helpers announce the skill packs too.
+      describe: (s) => s.skillPacks ? l10n("Coding also lets your agent hand parts of a job to your other agents. Knowledge work hides worktrees, thinking traces, and tool details.") : l10n("Knowledge work hides worktrees, thinking traces, and tool details. Coding unlocks those controls, still off by default."),
       kind: "select",
       options: [
         { value: "knowledge", label: l10n("Knowledge work") },
@@ -3549,8 +3551,8 @@
     const name = providerLabel(provider);
     if (!provider) return l10n("AFK Pilot couldn’t save your changes. Try again.");
     if (reason === "existing") return l10n("{0} kept existing skills with the same names.", name);
-    if (reason === "plugin") return l10n("{0} missed packs already installed as Codex plugins.", name);
-    if (reason === "unavailable") return l10n("{0} couldn’t get the skills because its CLI is unavailable.", name);
+    if (reason === "plugin") return l10n("{0} didn’t get the packs you already have as Codex plugins.", name);
+    if (reason === "unavailable") return l10n("{0} didn’t get the skills: its program wasn’t found on this computer.", name);
     if (reason === "location") return l10n("{0} uses a different skills folder in each project.", name);
     return l10n("{0} couldn’t get some skills because the computer couldn’t save them.", name);
   }
@@ -3590,7 +3592,12 @@
     const all = packs.map(({ id }) => id);
     const note = document.createElement("div");
     note.className = "settings-row-desc settings-skill-note";
-    note.textContent = l10n("Shipping spends quota on deploy reviews. Next.js, Clerk, Supabase + our Staygreen uptime.");
+    const describe = ids => {
+      note.textContent = [ids.has("ai-shipping") && l10n("Your agents will also review changes before you deploy, which uses their limits."),
+        ids.has("app-stack") && l10n("App stack is mainly for Next.js, Clerk and Supabase, and suggests Staygreen, our own uptime monitor.")].filter(Boolean).join(" ");
+      note.hidden = !note.textContent;
+    };
+    describe(draft ?? new Set(all));
     if (!open) {
       const actions = document.createElement("div");
       actions.className = "settings-row-control";
@@ -3627,7 +3634,7 @@
       missing.textContent = neededBy.size === 1
         ? l10n("{0} uses skills from {1}. It will still work, with less.", join(neededBy), join(needs))
         : l10n("{0} use skills from {1}. They will still work, with less.", join(neededBy), join(needs));
-      note.hidden = !draft.has("ai-shipping") && !draft.has("app-stack");
+      describe(draft);
       save.textContent = !current.size ? (draft.size ? l10n("Add {0}", packQuantity(draft.size)) : l10n("Add"))
         : !draft.size ? l10n("Remove all")
         : failures.length && draft.size === current.size && [...draft].every(id => current.has(id)) ? l10n("Try again") : l10n("Save");

@@ -7,6 +7,8 @@ if (process.argv.includes("--version")) {
 }
 if (!process.argv.includes("notify=[]")) throw new Error("Review must disable command notifications");
 const testCase = fs.readFileSync("scenario.txt", "utf8");
+const gitDir = testCase === "linked"
+  ? path.resolve(fs.readFileSync(".git", "utf8").trim().slice("gitdir: ".length)) : path.resolve(".git");
 const write = payload => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\n");
 const reply = (id, result) => write({ id, result });
 const event = (method, params) => write({ method, params: { threadId: "fresh-review", turnId: "turn", ...params } });
@@ -28,7 +30,7 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
         instructionSources: [], thread: { id: "fresh-review" }, sandbox: { type: "readOnly" }, approvalPolicy: "never" });
       break;
     case "turn/start":
-      if (params.input[0].text !== fs.readFileSync(path.join(".git", "prompt.txt"), "utf8")) {
+      if (params.input[0].text !== fs.readFileSync(path.join(gitDir, "prompt.txt"), "utf8")) {
         throw new Error("Review prompt was changed");
       }
       reply(id, { turn: { id: "turn" } });
@@ -38,12 +40,23 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
       else if (testCase === "empty") {
         event("item/completed", { item: { type: "agentMessage", text: "Found nothing." } });
         complete("completed");
+      } else if (testCase === "linked") {
+        tool("list", "list_dir", { path: gitDir });
       } else {
         tool("refused", "run_command", { path: "invalid" });
       }
       break;
     default:
-      if (id === "refused" && !result?.success) tool("read", "read_file", { path: path.resolve(".git", "subject.txt") });
+      if (id === "list") {
+        if (!result?.success || !result.contentItems[0].text.includes("subject.txt")) {
+          complete("failed", { message: "Could not list the worktree Git directory." });
+        } else {
+          tool("outside", "read_file", { path: path.resolve(gitDir, "..", "..", "outside.txt") });
+        }
+      }
+      if (id === "outside" && !result?.success) tool("escape", "list_dir", { path: path.join(gitDir, "escape") });
+      if ((id === "outside" || id === "escape") && result?.success) complete("failed", { message: "Read outside the worktree." });
+      if ((id === "refused" || id === "escape") && !result?.success) tool("read", "read_file", { path: path.join(gitDir, "subject.txt") });
       if (id === "read" && result?.success && result.contentItems[0].text.includes("Subject evidence")) {
         event("item/completed", { item: { type: "agentMessage", phase: "commentary", text: "Checking." } });
         event("item/completed", { item: { type: "agentMessage", phase: "final_answer", text: "Complete answer.\nFinding." } });

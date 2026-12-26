@@ -140,6 +140,40 @@ export class SkillPacks {
     return path.join(this.root, tag);
   }
 
+  private async unpack(bundle: string): Promise<void> {
+    if (await stat(bundle)) return;
+    const staged = path.join(this.root, "bundle-" + randomUUID());
+    await copyTree(this.options.bundle, staged);
+    try { await fs.rename(staged, bundle); }
+    finally { await fs.rm(staged, { recursive: true, force: true }); }
+  }
+
+  /** The collection as ordinary files. An installer keeps its own copy inside an
+   *  archive, where no agent can run a skill's scripts. */
+  async files(): Promise<string> {
+    if (!this.manifest) throw new Error("The bundled skills are unavailable.");
+    const bundle = this.bundleCache(this.manifest.tag);
+    if (!await stat(bundle)) await this.locked(() => this.unpack(bundle));
+    return bundle;
+  }
+
+  /** The person installed the delegation skill for this agent, so ours would be a second copy. */
+  async hasDelegationSkill(provider: AcpProvider): Promise<boolean> {
+    const { home, claudeConfig, codexHome } = this.options;
+    try {
+      if (provider === "claude") {
+        const file = path.join(claudeConfig, "plugins", "installed_plugins.json");
+        const installed = await readJson<{ plugins?: Record<string, unknown[]> }>(file);
+        if (installed?.plugins?.["agent-teams@product-engineering"]?.length) return true;
+      }
+      if (provider === "codex" && (await codexPluginPacks(codexHome, ["agent-teams"])).size) return true;
+      const roots = provider === "claude" ? [path.join(claudeConfig, "skills")]
+        : [path.join(home, ".agents", "skills"), ...(provider === "grok" ? [path.join(home, ".claude", "skills")] : [])];
+      for (const root of roots) if (await stat(path.join(root, "delegation", "SKILL.md"))) return true;
+    } catch { /* offering a second copy costs less than offering none */ }
+    return false;
+  }
+
   /** Link a fully written lock so both apps can safely inspect its owning PID. */
   private async locked<T>(operation: () => Promise<T>): Promise<T> {
     await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
@@ -192,12 +226,7 @@ export class SkillPacks {
       const all = Object.keys(info.packs);
       const selected = all.filter(id => (ids ?? state.selected).includes(id));
       if (ids?.length && !selected.length) return;
-      if (!await stat(bundle)) {
-        const staged = path.join(this.root, "bundle-" + randomUUID());
-        await copyTree(this.options.bundle, staged);
-        try { await fs.rename(staged, bundle); }
-        finally { await fs.rm(staged, { recursive: true, force: true }); }
-      }
+      await this.unpack(bundle);
       const save = () => writeJson(this.ledger, state);
       state.selected = selected;
       state.tag = info.tag;

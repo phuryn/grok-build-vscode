@@ -20063,9 +20063,25 @@ ${fullText}`
       details = workflowText(el, "helper-details", "");
       details.tabIndex = 0;
     }
+    const taskOpen = details.querySelector(".helper-long-task")?.open;
     details.replaceChildren();
-    workflowText(details, "helper-section-label", l10n("Task"));
-    workflowText(details, "helper-task", call.rawInput?.prompt || "");
+    el.querySelector(".helper-refusal-summary")?.remove();
+    if (card.refusals?.length) {
+      const summary = workflowText(el, "helper-refusal-summary", l10n("Declined requests"));
+      row.after(summary);
+      workflowText(details, "helper-section-label", l10n("Declined requests"));
+      workflowText(details, "helper-task", card.refusals.join("\n"));
+    }
+    const prompt = call.rawInput?.prompt || "";
+    if (prompt.length > 12_000) {
+      const task = workflowText(details, "helper-long-task", "", "details");
+      task.open = !!taskOpen;
+      workflowText(task, "helper-section-label", l10n("Task"), "summary");
+      workflowText(task, "helper-task", prompt);
+    } else {
+      workflowText(details, "helper-section-label", l10n("Task"));
+      workflowText(details, "helper-task", prompt);
+    }
     if (card.answer || card.reason) {
       workflowText(details, "helper-section-label", l10n("Result"));
       const result = workflowText(details, "helper-answer", "");
@@ -20077,10 +20093,6 @@ ${fullText}`
     if (card.files?.length) {
       workflowText(details, "helper-section-label", l10n("Files"));
       workflowText(details, "helper-file-list", card.files.join("\n"));
-    }
-    if (card.refusals?.length) {
-      workflowText(details, "helper-section-label", l10n("Declined requests"));
-      workflowText(details, "helper-task", card.refusals.join("\n"));
     }
     el.querySelector(".helper-failure")?.remove();
     if (card.state === "failed" && card.reason) {

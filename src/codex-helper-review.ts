@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { grokCliNeedsShell } from "./cli-process";
+import { runGit } from "./git-run";
 import { pathIsInside, pathsEqual } from "./worktree";
 import { REVIEW_TASK_MAX } from "./agent-tools";
 
@@ -37,16 +38,25 @@ export async function codexSupportsHelperReview(cli: string, cwd: string, signal
   } catch { return false; }
 }
 
-async function reviewPath(root: string, file: string): Promise<string> {
-  const target = path.resolve(root, file);
-  if (!pathIsInside(target, root)) throw new Error("The path is outside the review repository.");
+async function reviewRoots(cwd: string, signal?: AbortSignal): Promise<string[]> {
+  const git = await runGit(cwd, ["rev-parse", "--absolute-git-dir"], { signal });
+  signal?.throwIfAborted();
+  const directory = git.ok ? git.stdout.replace(/\r?\n$/, "") : "";
+  return path.isAbsolute(directory) ? [cwd, await fs.realpath(directory)] : [cwd];
+}
+
+async function reviewPath(roots: string[], file: string): Promise<string> {
+  const target = path.resolve(roots[0], file);
+  const root = roots.find(root => pathIsInside(target, root));
+  const outside = "The path is outside the selected checkout and its Git directory.";
+  if (!root) throw new Error(outside);
   const resolved = await fs.realpath(target);
-  if (!pathIsInside(resolved, root)) throw new Error("The path is outside the review repository.");
+  if (!pathIsInside(resolved, root)) throw new Error(outside);
   return resolved;
 }
 
-async function reviewText(root: string, file: string, limit: number): Promise<string> {
-  const resolved = await reviewPath(root, file);
+async function reviewText(roots: string[], file: string, limit: number): Promise<string> {
+  const resolved = await reviewPath(roots, file);
   const info = await fs.stat(resolved);
   if (!info.isFile() || info.size > limit) throw new Error(`Choose a regular text file up to ${limit} bytes.`);
   const bytes = await fs.readFile(resolved);
@@ -55,17 +65,17 @@ async function reviewText(root: string, file: string, limit: number): Promise<st
 }
 
 export async function readReviewPrompt(cwd: string, file: string): Promise<string> {
-  return reviewText(await fs.realpath(cwd), file, REVIEW_TASK_MAX);
+  return reviewText(await reviewRoots(await fs.realpath(cwd)), file, REVIEW_TASK_MAX);
 }
 
 const readTool = {
-  type: "function", name: "read_file", description: "Read a UTF-8 file in the repository, including Git metadata. Offset is one-based. The result gives the last line number and the next offset if another page exists.",
+  type: "function", name: "read_file", description: "Read a UTF-8 file in this checkout or its own Git directory. Offset is one-based. The result gives the last line number and the next offset if another page exists.",
   inputSchema: { type: "object", properties: {
     path: { type: "string" }, offset: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 1000 },
   }, required: ["path"], additionalProperties: false },
 };
 const listTool = {
-  type: "function", name: "list_dir", description: "List entries in a directory in the repository, including hidden files.",
+  type: "function", name: "list_dir", description: "List entries, including hidden files, in this checkout or its own Git directory.",
   inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"], additionalProperties: false },
 };
 
@@ -101,6 +111,7 @@ export async function runCodexHelperReview(options: {
   const signal = AbortSignal.any([options.signal, deadline]);
   const result = reviewError("");
   signal.throwIfAborted();
+  const roots = await reviewRoots(cwd, signal);
   const { file, shell } = reviewExecutable(cli);
   const child = spawn(file, ["app-server", "--listen", "stdio://", "--disable", "hooks",
     "--disable", "plugins", "--disable", "apps", "--disable", "shell_tool", "--disable", "shell_snapshot",
@@ -151,7 +162,7 @@ export async function runCodexHelperReview(options: {
         if (!Number.isSafeInteger(offset) || offset < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
           throw new Error("Supply a positive line offset and a limit of 1 to 1000.");
         }
-        const file = await reviewText(cwd, args.path, 4 * 1024 * 1024);
+        const file = await reviewText(roots, args.path, 4 * 1024 * 1024);
         const rows = file ? file.split(/\r?\n/) : [];
         const page = rows.slice(offset - 1, offset - 1 + limit).join("\n");
         if (Buffer.byteLength(page) > 160_000) throw new Error("This page is too large. Request fewer lines.");
@@ -159,7 +170,7 @@ export async function runCodexHelperReview(options: {
         const next = offset + limit <= rows.length ? `next offset: ${offset + limit}` : "end of file";
         text = `${args.path} (${rows.length} lines, ${next})\n${page}`;
       } else if (tool === listTool.name) {
-        const entries = await fs.readdir(await reviewPath(cwd, args.path), { withFileTypes: true });
+        const entries = await fs.readdir(await reviewPath(roots, args.path), { withFileTypes: true });
         text = entries.map(entry => entry.name + (entry.isDirectory() ? "/" : "")).sort().join("\n");
         if (Buffer.byteLength(text) > 160_000) throw new Error("This directory has too many entries.");
       } else {
@@ -168,7 +179,8 @@ export async function runCodexHelperReview(options: {
       send({ id, result: { success: true, contentItems: [{ type: "inputText", text }] } });
     } catch (error) {
       const reason = (error as Error).message;
-      result.refusals.push(`${params?.tool ?? method}: ${reason}`);
+      const requestedPath = typeof params?.arguments?.path === "string" ? ` (${params.arguments.path.slice(0, 2_000)})` : "";
+      result.refusals.push(`${params?.tool ?? method}${requestedPath}: ${reason}`);
       if (method === "item/tool/call") {
         send({ id, result: { success: false, contentItems: [{ type: "inputText", text: reason }] } });
       } else {

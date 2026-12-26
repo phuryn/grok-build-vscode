@@ -784,10 +784,14 @@ outside the live conversation pool. Each helper starts with an empty ACP MCP
 server list. A build helper starts at the project commit captured by
 `start_helper` in a private `ManagedWorktrees` checkout. It can leave work on
 the helper branch for the host to commit and the lead to review and merge.
-The host can remove a clean checkout while retaining the branch. Startup
-recovers helper checkouts whose owning process has exited. It commits their
-changes before attempting removal and keeps checkouts with uncommitted or
-ignored files. Helper checkouts are omitted from Worktrees settings. A read helper
+The host can remove a clean checkout while retaining the branch. Helper
+release, conversation close and startup recovery share the same cleanup.
+The host removes real, untracked `node_modules` directories before calling Git
+so Git cannot follow junctions inside installed packages. A linked
+`node_modules` blocks cleanup. Other ignored or uncommitted files keep the
+checkout, and a release refusal names the paths. Startup commits changes in
+helper checkouts whose owning process has exited before attempting removal.
+Helper checkouts are omitted from Worktrees settings. A read helper
 uses the open folder and compares its Git status before and after the turn.
 It uses a provider read-only mode or tool allowlist. The DeepSeek ACP
 process uses `DSH_PERMISSION_MODE=read-only` for files and omits the native
@@ -796,21 +800,33 @@ on the serving process.
 
 Review requires Codex 0.180.0 or later and confirmation of isolated dynamic
 tools on a new ephemeral App Server thread. The thread runs in the project
-root. It accepts only the app's repository file and directory reads, including
-paths in `.git`. It receives the task unchanged, either inline or as a UTF-8
-file. The report includes the thread ID, provider-reported model and effort,
-final answer, successful file read count, refusals, and outcome. Reviews
-have an hour to finish and require another fresh thread for follow-up.
+root. It accepts only the app's file and directory reads in the checkout
+and its resolved Git directory. A linked worktree gets its own Git directory
+under `worktrees/`. Links escaping either root are refused. Review receives
+the task unchanged. The report includes the thread ID, provider-reported model
+and effort, final answer, successful file read count, refusals, and outcome.
+A completed review with file content and a final answer can report refusals.
+The lead sees them near the start of the report, and the card flags them
+while collapsed. Reviews have an hour and require a fresh thread for follow-up.
 
 The helper ACP policy answers requests for edits and commands within the
 selected mode. It declines prompts for input, a plan verdict, trust or
 sign-in and includes refusals in the report. An empty final answer or a build
 with no file changes fails. A correction reuses the helper's client and
-checkout. A lead can have four running helpers and twenty starts or
-corrections between prompts from the person.
+checkout. Build and read accept inline tasks up to 12,000 characters, including
+corrections via `message_helper`. All start modes and build/read corrections
+also accept `task_file` in place of `task`. The host reads up to 256,000 bytes
+of UTF-8 from the selected project or its own Git directory and passes the
+text unchanged. Long tasks open separately within the helper card. A lead
+can have four running helpers and twenty starts or corrections between prompts
+from the person.
 
 The lead can fetch a result with `check_helper`, including a wait of up to
-45 seconds. Unread reports run as the lead's next turn behind queued sends
+45 seconds. Omitting the handle lists the conversation's helpers in launch
+order with their handle, agent, title, mode, state, branch and live status.
+Saved cards supply entries after restart. Their last recorded branch is
+available when known, and their handles are inactive. Older cards can have
+an unknown mode. Unread reports run as the lead's next turn behind queued sends
 from the person. The transcript renders the helper card in place of its tool
 and report rows. The host saves one snapshot per helper in its app storage
 with the launch position, removes it with the conversation, and restores an

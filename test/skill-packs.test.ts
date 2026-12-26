@@ -41,7 +41,9 @@ it("keeps the release manifest, complete skill directories, references and licen
 
 it("reads the guide and a listed reference without resolving arbitrary names", async () => {
   const guide = path.join(bundle, "agent-teams/skills/delegation");
-  expect((await readDelegationGuide(bundle, {})).text.startsWith(await fs.readFile(path.join(guide, "SKILL.md"), "utf8"))).toBe(true);
+  const { text } = await readDelegationGuide(bundle, {});
+  expect(text.startsWith(await fs.readFile(path.join(guide, "SKILL.md"), "utf8"))).toBe(true);
+  expect(text).toContain("folder, for its scripts: " + guide);
   expect(await readDelegationGuide(bundle, { reference: "brief-template.md" })).toEqual({
     text: await fs.readFile(path.join(guide, "references/brief-template.md"), "utf8"),
   });
@@ -151,6 +153,36 @@ describe("skill choices and ownership across hosts", () => {
     await app.set(["product", "work-humanizer"]);
     expect(await fs.readFile(path.join(home, shared, skill), "utf8")).toMatch(/new release$/);
     expect(app.status()!.selected).toEqual(["product", "work-humanizer"]);
+  });
+
+  it("still knows its folders after the disk gives them new numbers", async () => {
+    await app.set(["product"]);
+    const folder = path.join(home, shared, "beachhead-segment");
+    await fs.cp(folder, folder + "-copy", { recursive: true });
+    await fs.rm(folder, { recursive: true });
+    await fs.rename(folder + "-copy", folder);
+    await app.set([]);
+    expect(await fs.readdir(path.join(home, shared))).toEqual([]);
+    expect(app.status()!.failures).toEqual([]);
+  });
+
+  it("unpacks the guide's files once and leaves it out for an agent that has the skill", async () => {
+    const files = await app.files();
+    expect(files.startsWith(home)).toBe(true);
+    expect(await app.files()).toBe(files);
+    expect(await fs.readdir(home)).not.toContain(".agents");
+    for (const provider of ["claude", "codex", "grok", "vibe"] as const) expect(await app.hasDelegationSkill(provider)).toBe(false);
+    await fs.mkdir(path.join(home, ".claude/plugins"), { recursive: true });
+    await fs.writeFile(path.join(home, ".claude/plugins/installed_plugins.json"),
+      JSON.stringify({ plugins: { "agent-teams@product-engineering": [{ scope: "user" }] } }));
+    await fs.mkdir(path.join(home, ".codex/plugins/cache/product-engineering/agent-teams/local/.codex-plugin"), { recursive: true });
+    await fs.writeFile(path.join(home, ".codex/plugins/cache/product-engineering/agent-teams/local/.codex-plugin/plugin.json"), "{}");
+    await fs.mkdir(path.join(home, shared, "delegation"), { recursive: true });
+    expect(await app.hasDelegationSkill("claude")).toBe(true);
+    expect(await app.hasDelegationSkill("codex")).toBe(true);
+    expect(await app.hasDelegationSkill("vibe")).toBe(false);
+    await fs.writeFile(path.join(home, shared, "delegation/SKILL.md"), "Mine");
+    expect(await app.hasDelegationSkill("vibe")).toBe(true);
   });
 
   it("keeps other agents working, remembers a failed agent, and adds a later connection", async () => {

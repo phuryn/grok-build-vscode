@@ -3641,7 +3641,8 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .card-attention { align-self: flex-start; font-size: .9em; color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground)); }
 .card.resolved .card-attention { display: none; }
 .helper-failure { margin: 3px 0; overflow-wrap: anywhere; }
-.helper-card:has(.helper-details:not([hidden])) .helper-failure { display: none; }
+.helper-refusal-summary { margin: 3px 0; color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
+.helper-card:has(.helper-details:not([hidden])) :is(.helper-failure, .helper-refusal-summary) { display: none; }
 .helper-details {
   max-height: 36vh;
   overflow: auto;
@@ -3651,6 +3652,7 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
   padding-bottom: 4px;
 }
 .helper-section-label { margin-top: 8px; color: var(--vscode-descriptionForeground); font-size: .92em; }
+.helper-long-task summary { cursor: pointer; }
 .helper-task, .helper-file-list { white-space: pre-wrap; }
 .helper-answer > :first-child { margin-top: 0; }
 .helper-answer > :last-child { margin-bottom: 0; }

@@ -22,7 +22,7 @@ const fake = path.join(__dirname, "fixtures", process.platform === "win32" ? "fa
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function setup(git = true) {
+async function setup(git = true, gitRunner: typeof runGit = runGit) {
   // macOS reaches its temporary folder through a link, and a worktree is matched by its real path.
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "afk-helper-test-"));
   const cwd = path.join(dir, "project");
@@ -42,7 +42,8 @@ async function setup(git = true) {
   const lead = new Session();
   const frames: HostMsg[] = [];
   const notifications = vi.fn();
-  const worktrees = new ManagedWorktrees(path.join(dir, "worktrees"));
+  const history = new HelperCardHistory(path.join(dir, "cards"), () => {});
+  const worktrees = new ManagedWorktrees(path.join(dir, "worktrees"), gitRunner);
   const created: string[] = [];
   const registry = new AgentHelpers({
     worktrees,
@@ -59,6 +60,11 @@ async function setup(git = true) {
     },
     stillAuthorized: () => true,
     releaseTerminals: () => {}, emit: (_lead, frame) => frames.push(frame), notify: notifications, activity: () => {},
+    persist: (owner: Session) => {
+      const offset = frames.length;
+      return frame => { if (owner.activeSessionId) history.save(owner.activeSessionId, frame, 1, undefined, offset); };
+    },
+    history: (owner: Session) => owner.activeSessionId ? history.load(owner.activeSessionId).map(card => card.frame) : [],
   });
   cleanups.push(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }), () => registry.stopAll(lead, true));
   const project = { cwd, consentKey: cwd, label: "Project" };
@@ -88,6 +94,91 @@ describe("helper ACP and worktrees", () => {
     expect(JSON.parse((await registry.call(lead, "finish_helper", { handle: started.handle })).text).released).toBe(true);
     await expect(fs.stat(created[0])).rejects.toMatchObject({ code: "ENOENT" });
     expect(await sh("show", `${report.branch}:helper.txt`)).toBe("SCENARIO_HELPER_WRITE second");
+  }, 90_000);
+
+  it("releases installed dependencies without following a junction inside them", async () => {
+    let dependencies: string | undefined;
+    const { cwd, sh, start, check, registry, lead, created } = await setup(true, async (folder, args, options) => {
+      if (dependencies && args.includes("worktree") && args.includes("remove")) {
+        await expect(fs.lstat(dependencies)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      return runGit(folder, args, options);
+    });
+    await fs.writeFile(path.join(cwd, ".gitignore"), "node_modules/\ncache/\n");
+    const target = path.join(cwd, "cache", "packages");
+    await fs.mkdir(target, { recursive: true });
+    await fs.writeFile(path.join(target, "keep.txt"), "Other checkout data");
+    await sh("add", ".gitignore");
+    await sh("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Ignore dependencies");
+    const started = await start("SCENARIO_HELPER_WRITE installed");
+    const report = await check(started.handle);
+    dependencies = path.join(created[0], "cache", "nested", "node_modules");
+    await fs.mkdir(dependencies, { recursive: true });
+    await fs.writeFile(path.join(dependencies, "package.txt"), "Package data");
+    const link = path.join(dependencies, "workspace-package");
+    await fs.symlink(target, link, process.platform === "win32" ? "junction" : "dir");
+    try {
+      const released = await registry.call(lead, "finish_helper", { handle: started.handle });
+      expect(released.isError, released.text).toBeUndefined();
+      expect(JSON.parse(released.text).released).toBe(true);
+      await expect(fs.lstat(created[0])).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await sh("show", `${report.branch}:helper.txt`)).toBe("SCENARIO_HELPER_WRITE installed");
+    } finally {
+      await fs.unlink(link).catch(error => { if (error.code !== "ENOENT") throw error; });
+      expect(await fs.readFile(path.join(target, "keep.txt"), "utf8")).toBe("Other checkout data");
+    }
+  }, 90_000);
+
+  it("names and keeps a linked dependency folder and unrelated ignored files", async () => {
+    const { cwd, sh, start, check, registry, lead, created } = await setup();
+    await fs.writeFile(path.join(cwd, ".gitignore"), "node_modules\n/keep-output.txt\n");
+    await sh("add", ".gitignore");
+    await sh("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Ignore output");
+    const target = path.join(cwd, "node_modules");
+    await fs.mkdir(target);
+    await fs.writeFile(path.join(target, "keep.txt"), "Other checkout data");
+    const started = await start("SCENARIO_HELPER_WRITE kept");
+    await check(started.handle);
+    const link = path.join(created[0], "node_modules");
+    await fs.symlink(target, link, process.platform === "win32" ? "junction" : "dir");
+    const output = path.join(created[0], "keep-output.txt");
+    await fs.writeFile(output, "Important output");
+    try {
+      const result = await registry.call(lead, "finish_helper", { handle: started.handle });
+      expect(result).toMatchObject({ isError: true, text: expect.stringContaining("node_modules") });
+      expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+      await fs.unlink(link);
+      const retry = await registry.call(lead, "finish_helper", { handle: started.handle });
+      expect(retry).toMatchObject({ isError: true, text: expect.stringContaining("keep-output.txt") });
+      expect(await fs.readFile(output, "utf8")).toBe("Important output");
+    } finally {
+      await fs.unlink(link).catch(error => { if (error.code !== "ENOENT") throw error; });
+    }
+    expect(await fs.readFile(path.join(target, "keep.txt"), "utf8")).toBe("Other checkout data");
+  }, 90_000);
+
+  it("removes root dependencies when the lead closes and keeps tracked dependency edits on refusal", async () => {
+    const { cwd, sh, start, check, registry, lead, created } = await setup();
+    await fs.writeFile(path.join(cwd, ".gitignore"), "node_modules/\n");
+    const vendored = path.join("vendor", "node_modules", "tracked.txt");
+    await fs.mkdir(path.dirname(path.join(cwd, vendored)), { recursive: true });
+    await fs.writeFile(path.join(cwd, vendored), "Tracked package");
+    await sh("add", ".gitignore");
+    await sh("add", "-f", vendored);
+    await sh("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Vendor a package");
+    const { handle } = await start("SCENARIO_HELPER_WRITE installed");
+    await check(handle);
+    const tracked = path.join(created[0], vendored);
+    await fs.writeFile(tracked, "Unsaved edit");
+    const refusal = await registry.call(lead, "finish_helper", { handle });
+    expect(refusal).toMatchObject({ isError: true, text: expect.stringContaining("vendor/node_modules/tracked.txt") });
+    expect(await fs.readFile(tracked, "utf8")).toBe("Unsaved edit");
+    await fs.writeFile(tracked, "Tracked package");
+    const deps = path.join(created[0], "node_modules");
+    await fs.mkdir(deps);
+    await fs.writeFile(path.join(deps, "package.txt"), "Installed package");
+    await registry.stopAll(lead, true);
+    await expect(fs.lstat(created[0])).rejects.toMatchObject({ code: "ENOENT" });
   }, 90_000);
 
   it("answers denied writes, commands, questions, trust and plan requests without waiting", async () => {
@@ -314,6 +405,9 @@ it("restores finished and interrupted cards to their owner and replays them to a
 
 it("recovers a dead window's checkout without removing another window's work", async () => {
   const { dir, cwd, sh } = await setup();
+  await fs.writeFile(path.join(cwd, ".gitignore"), "node_modules/\n");
+  await sh("add", ".gitignore");
+  await sh("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Ignore dependencies");
   const root = path.join(dir, "recover");
   const worktrees = new ManagedWorktrees(root);
   const helperBase = await sh("rev-parse", "HEAD");
@@ -325,6 +419,8 @@ it("recovers a dead window's checkout without removing another window's work", a
   const payload = JSON.parse(await fs.readFile(record, "utf8"));
   await fs.writeFile(record, JSON.stringify({ ...payload, helperPid: child.pid }));
   await fs.writeFile(path.join(crashed.cwd, "recovered.txt"), "keep this");
+  await fs.mkdir(path.join(crashed.cwd, "node_modules"));
+  await fs.writeFile(path.join(crashed.cwd, "node_modules", "package.txt"), "Installed package");
   await fs.writeFile(path.join(active.cwd, "unsaved.txt"), "still running");
   await new ManagedWorktrees(root).recoverHelpers(message => { throw new Error(message); });
   expect(await sh("show", `${crashed.branch}:recovered.txt`)).toBe("keep this");
@@ -375,6 +471,91 @@ it("shows only the helper card when the lead's harness reports tools and result 
   click(window, doc.querySelector(".helper-card .subagent-row")!);
   expect(doc.querySelector(".helper-details")?.textContent).toContain("TaskWrite testsResultA test file was drafted.");
   expect(doc.querySelector(".helper-details")?.textContent).toContain("Mistral 5 Flash · afk/helper-tests");
+});
+
+it("lists this lead's helpers oldest first, including cards with no live helper", async () => {
+  const { dir, frames, lead, start, check, registry } = await setup(false);
+  lead.activeSessionId = "current-lead";
+  const history = new HelperCardHistory(path.join(dir, "cards"), vi.fn());
+  const restoredHandle = randomUUID();
+  history.save(lead.activeSessionId, {
+    type: "subagentUpdate", snapshot: {
+      toolCallId: restoredHandle, kind: "subagent", status: "in_progress",
+      _meta: { afkPilotHelper: true, subagentStatusAuthoritative: true, startedAt: 1, helperCard: {
+        agent: "claude", name: "Claude", title: "Previous launch", state: "running", branch: "afk/helper-previous",
+      } },
+    },
+  }, 0);
+  const first = await start("SCENARIO_HELPER_WRITE", "read");
+  await check(first.handle);
+  const second = await start("SCENARIO_HELPER_WAIT", "read");
+  const list = await registry.call(lead, "check_helper", {});
+  expect(list.isError).toBeUndefined();
+  expect(JSON.parse(list.text)).toEqual({ helpers: [
+    { handle: restoredHandle, agent: "claude", title: "Previous launch", mode: null, state: "stopped", branch: "afk/helper-previous", live: false },
+    { handle: first.handle, agent: "grok", title: "Test", mode: "read", state: "reported", branch: null, live: true },
+    { handle: second.handle, agent: "grok", title: "Test", mode: "read", state: "running", branch: null, live: true },
+  ] });
+  expect(JSON.parse((await registry.call(new Session(), "check_helper", {})).text)).toEqual({ helpers: [] });
+  expect((await registry.call(lead, "message_helper", { handle: restoredHandle, task: "Correction" })).isError).toBe(true);
+  expect(frames).toHaveLength(3);
+});
+
+it("sends a long task file to build, read and message helper through the tool paths", async () => {
+  const { cwd, dir, lead, check, registry, frames, sh, created } = await setup();
+  lead.provider = "claude";
+  lead.autoApprove = true;
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    helperRoot: path.join(dir, "markers"), appPurpose: () => "coding", usableProviders: () => ["claude", "grok"],
+    host: { canSwitchWorkspaceFolder: true }, projectCwdForDisplay: () => cwd, sessionCwd: () => cwd,
+    authorizedSessionCwds: () => [cwd], openWorkspaceFolders: () => [cwd], agentHelpers: registry,
+  });
+  lead.client = { usesClientPlanGate: false } as AcpClient;
+  const prompt = "  SCENARIO_HELPER_WRITE\r\n" + "Body evidence. ".repeat(3_000) + "\nLong task evidence.  ";
+  await fs.writeFile(path.join(cwd, ".git", "task.txt"), prompt);
+  await fs.writeFile(path.join(cwd, ".git", "too-big.txt"), "é".repeat(128_001));
+  const launch = (mode: "build" | "read", input: object) =>
+    sidebar.callHelperTool(lead, "start_helper", { agent: "grok", title: "Long task", mode, ...input });
+  expect((await launch("build", { task: prompt })).isError).toBe(true);
+  expect((await launch("read", { task_file: ".git/task.txt", task: "Both" })).isError).toBe(true);
+  expect((await launch("read", { task_file: ".git/too-big.txt" })).isError).toBe(true);
+  for (const mode of ["build", "read"] as const) {
+    const reply = await launch(mode, { task_file: ".git/task.txt" });
+    expect(reply.isError, reply.text).toBeUndefined();
+    const { handle } = JSON.parse(reply.text);
+    const report = await check(handle);
+    expect(report.status).toBe("reported");
+    const card = (frames as HelperCard[]).filter(frame => frame.snapshot.toolCallId === handle).at(-1);
+    expect(card?.snapshot.rawInput).toEqual({ prompt });
+    if (mode === "build") {
+      expect(await sh("show", `${report.branch}:helper.txt`)).toBe("Long task evidence.");
+      const correction = prompt.replace("Long task evidence.", "Updated task evidence.");
+      await fs.writeFile(path.join(cwd, ".git", "correction.txt"), correction);
+      expect((await registry.call(lead, "message_helper", { handle, task_file: ".git/correction.txt", task: "Both" })).isError).toBe(true);
+      const followup = await registry.call(lead, "message_helper", { handle, task_file: ".git/correction.txt" });
+      expect(followup.isError, followup.text).toBeUndefined();
+      expect(await check(handle)).toMatchObject({ status: "reported", branch: report.branch });
+      expect(await sh("show", `${report.branch}:helper.txt`)).toContain("Updated task evidence.");
+      expect(created).toHaveLength(1);
+    }
+  }
+}, 90_000);
+
+it("shows refused reads on a reported card and folds a long task away from the result", () => {
+  const { doc, window } = bootWebview({ remote: true });
+  const prompt = "Review prompt evidence. ".repeat(3_000);
+  dispatch(window, { type: "subagentUpdate", snapshot: {
+    toolCallId: "review", kind: "subagent", title: "Codex · Review", status: "completed", rawInput: { prompt },
+    _meta: { afkPilotHelper: true, helperCard: { agent: "codex", name: "Codex", title: "Review", state: "reported",
+      outcome: "finished", refusals: ["read_file: subject.txt was refused."], answer: "The review result." } },
+  } });
+  expect(doc.querySelector(".helper-card .helper-refusal-summary")?.textContent).toBe("Declined requests");
+  click(window, doc.querySelector(".helper-card .subagent-row")!);
+  expect(doc.querySelector(".helper-details .helper-answer")?.textContent).toBe("The review result.");
+  expect(doc.querySelector(".helper-details")?.textContent).toContain("subject.txt was refused");
+  const task = doc.querySelector(".helper-details details")!;
+  expect(task.hasAttribute("open")).toBe(false);
+  expect(task.querySelector(".helper-task")?.textContent).toBe(prompt);
 });
 
 it("releases a fake lead's tool call while consent waits and runs the fake helper after Yes", async () => {
