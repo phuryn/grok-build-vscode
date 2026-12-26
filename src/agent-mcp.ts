@@ -77,6 +77,7 @@ export async function handleAgentMcpMessage(
   let agents: readonly AcpProvider[] = [];
   let reviewAvailable = false;
   let guide = true;
+  let agyReadUnavailable: string | undefined;
   if (Array.isArray(helpers) && (method === "initialize" || method === "tools/list")) {
     agents = helpers;
     try {
@@ -86,6 +87,7 @@ export async function handleAgentMcpMessage(
         if (Array.isArray(current.agents)) agents = current.agents.filter(isInternalProvider);
         reviewAvailable = current.review === true && agents.includes("codex");
         guide = current.guide !== false;
+        if (typeof current.agyReadUnavailable === "string") agyReadUnavailable = current.agyReadUnavailable;
       }
     } catch { /* the roster at launch is still useful if the host is shutting down */ }
   }
@@ -96,11 +98,11 @@ export async function handleAgentMcpMessage(
       protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
       capabilities: { tools: {} },
       serverInfo: { name: AGENT_MCP_SERVER_NAME, version: "1" },
-      instructions: (helpers ? `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ` : "") + "Use list_sessions to find live conversations and send_message to reach them. Replies arrive in a later turn.",
+      instructions: (helpers ? `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agyReadUnavailable ? agyReadUnavailable + " " : ""}` : "") + "Use list_sessions to find live conversations and send_message to reach them. Replies arrive in a later turn.",
     });
   }
   if (method === "ping") return result({});
-  if (method === "tools/list") return result({ tools: helpers ? [...AGENT_TOOLS, ...helperTools(agents, reviewAvailable, guide)] : AGENT_TOOLS });
+  if (method === "tools/list") return result({ tools: helpers ? [...AGENT_TOOLS, ...helperTools(agents, reviewAvailable, guide, agyReadUnavailable)] : AGENT_TOOLS });
   if (method === "tools/call") {
     const name = message.params?.name;
     if (typeof name !== "string" || name === HELPER_ROSTER_TOOL) return error(-32602, "tools/call needs a tool name");

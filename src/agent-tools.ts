@@ -57,7 +57,7 @@ const taskFile = { type: "string", description: "UTF-8 file in the project or it
 
 export const REVIEW_TASK_MAX = 256_000;
 
-export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boolean, guide = true) {
+export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boolean, guide = true, agyReadUnavailable?: string) {
   return [
   ...(guide ? [{
     name: DELEGATION_GUIDE_TOOL,
@@ -73,7 +73,8 @@ export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boo
       task: { ...task, maxLength: REVIEW_TASK_MAX, description: "Up to 12,000 characters for build or read. Review receives the exact text." },
       task_file: taskFile,
       mode: { type: "string", enum: reviewAvailable ? ["build", "read", "review"] : ["build", "read"],
-        description: "Build uses a separate worktree. Read inspects in place. Only a Codex reader can run commands, so give the others the diff or output they need in the task." + (reviewAvailable ? " Review uses Codex and high or xhigh effort." : "") },
+        description: "Build uses a separate worktree. Read inspects in place. Only a Codex reader can run commands, so give the others the diff or output they need in the task." + (reviewAvailable ? " Review uses Codex and high or xhigh effort." : "")
+          + (agyReadUnavailable ? ` Antigravity (agy) is available for build only. ${agyReadUnavailable}` : "") },
       model: { type: "string", maxLength: 200 }, effort: { type: "string", maxLength: 40 },
       project: { type: "string", maxLength: 1_000, description: "Exact name or folder of another project already open in AFK Pilot. Omit for your current project." },
     }, required: ["agent", "title", "mode"], additionalProperties: false },

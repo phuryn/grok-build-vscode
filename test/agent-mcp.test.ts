@@ -93,6 +93,21 @@ describe("AFK Pilot MCP protocol", () => {
       ],
     });
   });
+
+  it("explains a build-only Antigravity entry to the lead", async () => {
+    const reason = "This Antigravity CLI lacks permission overrides.";
+    const roster = async () => ({ text: JSON.stringify({ agents: ["agy", "grok"], agyReadUnavailable: reason }) });
+    const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, roster, ["grok", "agy"]);
+    const tools = (list?.result as { tools: { name: string }[] }).tools;
+    expect(tools.find(tool => tool.name === "start_helper")).toMatchObject({
+      inputSchema: { properties: {
+        agent: { enum: ["agy", "grok"] },
+        mode: { enum: ["build", "read"], description: expect.stringContaining(`Antigravity (agy) is available for build only. ${reason}`) },
+      } },
+    });
+    const init = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 2, method: "initialize" }, roster, ["grok", "agy"]);
+    expect(init?.result).toMatchObject({ instructions: expect.stringContaining(reason) });
+  });
 });
 
 describe("loopback tool bridge", () => {

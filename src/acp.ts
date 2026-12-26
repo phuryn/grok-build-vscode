@@ -628,6 +628,9 @@ export class AcpClient extends EventEmitter {
     if (this.provider === "codex" && this.opts.headlessHelper?.mode === "read") {
       throw new Error("Codex read helpers require the native read-only sandbox.");
     }
+    if (this.provider === "agy" && this.opts.headlessHelper?.mode === "read") {
+      throw new Error("Antigravity read helpers require the headless CLI with permission overrides.");
+    }
     this.opts.signal?.throwIfAborted();
     this.opts.signal?.addEventListener("abort", this.onAbort, { once: true });
     const spawnSpec = this.backend.spawn({
@@ -953,7 +956,7 @@ export class AcpClient extends EventEmitter {
       await this.decideVibeTrust("decline");
     }
     if (helper.mode === "read") {
-      if (this.provider === "grok" || this.provider === "claude" || this.provider === "agy") await this.setMode("plan");
+      if (this.provider === "grok" || this.provider === "claude") await this.setMode("plan");
       else if (this.provider === "vibe") await this.setMode("agent");
       // Muse and DeepSeek set their read-only posture on the serving process.
       else if (this.provider !== "muse" && this.provider !== "deepseek") {

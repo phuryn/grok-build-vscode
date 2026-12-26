@@ -827,6 +827,19 @@ the helper uses the sandbox set in Codex. With none set, Codex would run
 `unelevated` sandbox, which needs no setup. If the sandbox cannot start, the
 card reports the error. A correction reuses the thread.
 
+Antigravity readers use `AgyReadHelper` with headless agy 1.6.4 or later.
+Each turn applies session-only deny rules for writes, commands, URLs and
+MCP. A private agent limits the tools to local inspection and turns off
+inherited hooks, customizations and MCP. It starts in a temporary folder and
+reads the actual project through `--add-dir`. The host supplies a bounded
+file listing for models that only expose the file reader. Tasks travel
+through stdin, and only silence ends a turn, as for other agents. Follow-ups resume the exact
+conversation ID, hidden from AFK Pilot history. A bounded `/model` query
+supplies the CLI's defaults when the lead omits the model or effort. The saved API key enters
+through the child environment. Stop terminates the process tree. If the
+installed CLI lacks the required flags, the lead sees why Antigravity is
+available for build only. Antigravity builds use ACP.
+
 Other read helpers use provider modes or tool allowlists. The DeepSeek ACP
 process uses `DSH_PERMISSION_MODE=read-only` for files and omits the native
 shell tools. The Muse adapter disables workspace writes and shell execution

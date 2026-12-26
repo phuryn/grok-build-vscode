@@ -35,7 +35,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function setup(git = true, gitRunner: typeof runGit = runGit, codexRead = false) {
+async function setup(git = true, gitRunner: typeof runGit = runGit, useSidebarClient = false) {
   // macOS reaches its temporary folder through a link, and a worktree is matched by its real path.
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "afk-helper-test-"));
   const cwd = path.join(dir, "project");
@@ -68,7 +68,7 @@ async function setup(git = true, gitRunner: typeof runGit = runGit, codexRead = 
     async createClient(request, folder, signal) {
       if (request.mode === "review") throw new Error("Unexpected ACP review");
       created.push(folder);
-      if (codexRead) return sidebar.createHelperClient(request, folder, signal);
+      if (useSidebarClient) return sidebar.createHelperClient(request, folder, signal);
       const client = new AcpClient({
         cliPath: fake, cwd: folder, signal,
         headlessHelper: { mode: request.mode, hideSession: () => {} },
@@ -138,6 +138,84 @@ it.each(["safe", "no sandbox chosen", "unsafe", "sandbox unavailable"])("uses a 
   expect(await sh("status", "--short")).toBe(before);
   await expect(fs.stat(path.join(cwd, "note.txt"))).rejects.toMatchObject({ code: "ENOENT" });
 }, 60_000);
+
+it.each(["google", "api-key"] as const)("keeps a trusted Antigravity reader and its follow-ups off disk (%s)", async method => {
+  const { dir, cwd, project, sh, lead, check, registry, frames, history, sidebar } = await setup(true, runGit, true);
+  const cli = path.join(__dirname, "fixtures/fake-agy-read.cjs");
+  const key = "test-key-not-for-the-card";
+  Object.assign(sidebar, { usableProviders: () => ["claude", "agy"], locateProvider: () => cli, agyMethod: () => method,
+    agySavedKey: async () => key, agyProfileForChat: () => "cli", agentHelpers: registry, appPurpose: () => "coding",
+    helperProject: () => project, sessionCwd: () => cwd });
+  lead.provider = "claude";
+  lead.autoApprove = true;
+  lead.client = { usesClientPlanGate: false } as AcpClient;
+  lead.activeSessionId = "agy-lead";
+  const task = "Inspect the live source. " + "Long task body. ".repeat(3_000) + "LONG_TASK_END";
+  await fs.writeFile(path.join(cwd, ".git", "read.txt"), task);
+  await fs.writeFile(path.join(cwd, "base.txt"), "uncommitted source");
+  const before = await sh("status", "--short");
+  const reply = await sidebar.callHelperTool(lead, "start_helper", {
+    agent: "agy", mode: "read", title: "Inspect", task_file: ".git/read.txt",
+    ...(method === "api-key" ? { model: "gemini-helium", effort: "low" } : {}),
+  });
+  expect(reply.isError, reply.text).toBeUndefined();
+  const { handle } = JSON.parse(reply.text);
+  const first = await check(handle);
+  await expect(fs.stat(path.join(cwd, "file-write.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(first.status, first.reason).toBe("reported");
+  expect(first).toMatchObject({ status: "reported",
+    answer: method === "google" ? "Uncommitted: uncommitted source" : "Uncommitted: uncommitted source ([redacted])",
+    model: "gemini-helium", effort: "low", durationMs: expect.any(Number) });
+  expect(sidebar.isHelperSession("11b8d3c4-56b5-48ed-81df-eb0b5db3c2c3")).toBe(true);
+
+  await registry.call(lead, "message_helper", { handle, task: "TRY_WRITES" });
+  expect(await check(handle)).toMatchObject({ status: "reported", answer: "Resumed. Continued after refusal.",
+    refusals: [expect.stringContaining("file-write.txt"), expect.stringContaining("shell")] });
+  await registry.call(lead, "message_helper", { handle, task: "Follow up" });
+  expect(await check(handle)).toMatchObject({ status: "reported", answer: "Resumed. Follow-up." });
+  expect(JSON.stringify(history.load(lead.activeSessionId))).not.toContain(key);
+
+  await registry.call(lead, "message_helper", { handle, task: "WAIT_FOR_STOP" });
+  const pidFile = path.join(dir, "child-pid");
+  await vi.waitFor(() => fs.stat(pidFile), { timeout: 15_000 });
+  const childPid = Number(await fs.readFile(pidFile, "utf8"));
+  expect(registry.stopCard(lead, handle, (frames.at(-1) as HelperCard).snapshot.stopToken!)).toBe(true);
+  expect(await check(handle)).toMatchObject({ status: "stopped" });
+  await vi.waitFor(async () => {
+    try { process.kill(childPid, 0); } catch { return; }
+    // A Linux container's PID 1 can leave an exited orphan as a zombie.
+    const stat = process.platform === "linux" ? await fs.readFile(`/proc/${childPid}/stat`, "utf8").catch(() => undefined) : undefined;
+    expect(stat).toMatch(/\) Z /);
+  }, { timeout: 20_000 });
+  expect(await sh("status", "--short")).toBe(before);
+  expect(await fs.readFile(path.join(cwd, "base.txt"), "utf8")).toBe("uncommitted source");
+  for (const file of ["file-write.txt", "command-write.txt", "../outside-write.txt"]) {
+    await expect(fs.stat(path.join(cwd, file))).rejects.toMatchObject({ code: "ENOENT" });
+  }
+}, 60_000);
+
+it("explains unsupported Antigravity readers before asking for consent and still offers build", async () => {
+  const { dir, cwd, project, lead, registry, frames, sidebar } = await setup(true, runGit, true);
+  const cli = path.join(dir, "old-agy.cjs");
+  await fs.copyFile(path.join(__dirname, "fixtures/fake-agy-read.cjs"), cli);
+  const ask = vi.fn();
+  Object.assign(sidebar, { usableProviders: () => ["claude", "agy"], locateProvider: () => cli, agyMethod: () => "google",
+    agyProfileForChat: () => "cli", agentHelpers: registry, appPurpose: () => "coding", helperProject: () => project,
+    sessionCwd: () => cwd, askHelperConsent: ask });
+  lead.provider = "claude";
+  lead.client = { usesClientPlanGate: false } as AcpClient;
+  vi.stubEnv("FAKE_AGY_OLD", "1");
+  try {
+    const start = (mode: string) => sidebar.callHelperTool(lead, "start_helper", {
+      agent: "agy", mode, title: "Test", task: "Test the project",
+    });
+    expect(await start("read")).toMatchObject({ isError: true, text: expect.stringContaining("permission overrides") });
+    expect(ask).not.toHaveBeenCalled();
+    expect(frames).toEqual([]);
+    expect((await start("build")).isError).toBeUndefined();
+    expect(ask).toHaveBeenCalledOnce();
+  } finally { vi.unstubAllEnvs(); }
+});
 
 describe("helper ACP and worktrees", () => {
   it.each([["read", "", "deny-this"], ["read", "NO_REJECT", "permission error"], ["build", "", "deny-this"]] as const)(

@@ -47,11 +47,12 @@ import { spawn } from "node:child_process";
 import { setImmediate as yieldToHost } from "node:timers/promises";
 import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRequest, QuestionRequest } from "./acp";
 import { AgentBridge } from "./agent-bridge";
-import { AgentHelpers, helperError, helperTaskInput, isHelperCardFrame, type HelperProject, type HelperRequest } from "./agent-helpers";
+import { AgentHelpers, helperError, helperTaskInput, isHelperCardFrame, type HelperClient, type HelperProject, type HelperRequest } from "./agent-helpers";
 import { afkPilotTool, agentAwaitsPermission, HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission } from "./agent-helper-policy";
 import { HELPER_APP_CLOSED, HelperCardHistory } from "./helper-card-history";
 import { codexSupportsHelperReview, runCodexHelperReview } from "./codex-helper-review";
 import { CodexReadHelper } from "./codex-helper-read";
+import { AGY_READ_UNAVAILABLE, AgyReadHelper, agySupportsReadHelper } from "./agy-helper-read";
 import { DELEGATION_GUIDE_TOOL, HELPER_TOOL_NAMES, helperRoster } from "./agent-tools";
 import { readDelegationGuide } from "./delegation-guide";
 import { SkillPacks } from "./skill-packs";
@@ -19543,8 +19544,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             const agents = this.usableProviders();
             const cli = agents.includes("codex") ? this.locateProvider("codex") : undefined;
             const review = !!cli && await codexSupportsHelperReview(cli, this.sessionCwd(owner.session));
+            const agy = agents.includes("agy") ? this.locateProvider("agy") : undefined;
+            const agyReadUnavailable = agents.includes("agy") && (!agy || !await agySupportsReadHelper(agy))
+              ? AGY_READ_UNAVAILABLE : undefined;
             const guide = !!this.skillPacks && !await this.skillPacks.hasDelegationSkill(owner.session.provider);
-            return { text: JSON.stringify({ agents, review, guide }) };
+            return { text: JSON.stringify({ agents, review, guide, agyReadUnavailable }) };
           }
           if (HELPER_TOOL_NAMES.some(tool => tool === name)) return this.callHelperTool(owner.session, name, args);
           return this.agentMessaging().call(owner.session, name, args);
@@ -19687,6 +19691,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             if (!cli || !await codexSupportsHelperReview(cli, selected.cwd)) {
               throw new Error(`Review requires Codex (codex) 0.180.0 or later with isolated tools. ${helperRoster(agents)}`);
             }
+          } : agent === "agy" && mode === "read" ? async () => {
+            const cli = this.locateProvider("agy");
+            if (!cli || !await agySupportsReadHelper(cli)) throw new Error(AGY_READ_UNAVAILABLE);
           } : undefined,
         });
     } catch (error) {
@@ -19715,7 +19722,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.pushDot(session);
   }
 
-  private async createHelperClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<AcpClient | CodexReadHelper> {
+  private async createHelperClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<HelperClient> {
     if (request.mode === "review") throw new Error("Review helpers run in an isolated Codex session.");
     const provider = request.agent;
     const runSignal = AbortSignal.any([signal, this.providerRunSignal(provider)]);
@@ -19731,6 +19738,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     const agyMethod = provider === "agy" ? this.agyMethod() : undefined;
     const agyKey = agyMethod === "api-key" ? await this.agySavedKey() : undefined;
+    if (agyMethod === "api-key" && !agyKey) throw new Error("Antigravity is not signed in.");
+    if (provider === "agy" && request.mode === "read") {
+      return new AgyReadHelper({ cli: cliPath, cwd, signal: runSignal, env: baseEnv, key: agyKey,
+        hideSession: id => this.storeHelperMarker("sessions", id) });
+    }
     const env = agyMethod ? agyCredentialEnv(baseEnv, agyKey) : baseEnv;
     if (provider === "grok") {
       if (env.XAI_API_KEY && !env.GROK_CODE_XAI_API_KEY) env.GROK_CODE_XAI_API_KEY = env.XAI_API_KEY;
@@ -19738,7 +19750,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (shell && !("GROK_SHELL" in env)) env.GROK_SHELL = shell;
     }
     const deepseek = provider === "deepseek" ? await this.deepseekCredential() : undefined;
-    if (agyMethod === "api-key" && !agyKey || provider === "deepseek" && !deepseek?.key) {
+    if (provider === "deepseek" && !deepseek?.key) {
       throw new Error(`${providerDisplayName(provider)} is not signed in.`);
     }
     if (deepseek?.key) env.DEEPSEEK_API_KEY = deepseek.key;

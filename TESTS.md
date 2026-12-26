@@ -307,6 +307,15 @@ follow-up, Stop, and the card's private session marker. The fixture also
 rejects a workspace-write response before sending any task, and on Windows it
 refuses to run a command when no sandbox is set. A Windows test holds a
 finished helper's folder with a live process while the helper is released.
+The Antigravity fixture reproduces an ACP Plan-mode write in a trusted folder.
+It checks that the headless reader leaves file and shell write targets absent,
+reads uncommitted content on both sign-in routes, receives a task larger than a
+Windows command line, reports the CLI's default model and effort, and redacts
+the key from saved cards. It exercises
+follow-ups, empty answers after denials, the hidden conversation ID, and
+process-tree Stop. An older CLI is refused before consent for read, and still
+offered for build. `test/agent-mcp.test.ts` checks the mode restriction and its
+reason in the lead's tool list.
 
 ### `test/worktree.test.ts` — worktree helpers, pure (P2-8, 23 tests)
 

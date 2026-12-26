@@ -4,6 +4,7 @@ import * as path from "node:path";
 import type { AcpProvider } from "./acp-backend";
 import type { AcpClient } from "./acp";
 import type { CodexReadHelper } from "./codex-helper-read";
+import type { AgyReadHelper } from "./agy-helper-read";
 import { providerDisplayName } from "./provider-ui";
 import { HELPER_INLINE_TASK_MAX, REVIEW_TASK_MAX, type AgentToolReply } from "./agent-tools";
 import { runGit } from "./git-run";
@@ -15,7 +16,7 @@ import { pathIsInside } from "./worktree";
 
 export const MAX_RUNNING_HELPERS = 4;
 export const MAX_HELPER_STARTS = 20;
-export type HelperClient = AcpClient | CodexReadHelper;
+export type HelperClient = AcpClient | CodexReadHelper | AgyReadHelper;
 
 interface HelperTask {
   task: string;

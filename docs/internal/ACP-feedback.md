@@ -17,6 +17,11 @@ helpers. Helpers select an offered denial or return a denial the provider
 can interpret without a person. See
 [Cross-agent helpers](../architecture.md#cross-agent-helpers).
 
+Antigravity ACP Plan mode can write directly in a trusted folder and does not
+accept session-only permission overrides. AFK uses a private headless reader
+with deny rules and a local inspection tool allowlist. The allowlist also
+removes web search, which is outside the URL deny rules.
+
 Muse MSP resume contention and its ACP error mapping are documented separately in [Muse Code adapter](../../research/muse-adapter.md). A prompt arriving while Muse runs a turn of its own (a workflow's result delivery) is queued by Muse (`ifBusy: "queue"`, disposition `queued`) and awaited; Stop reclaims it with `turn/unqueue`.
 
 Muse Deny unmatched is temporarily omitted from the picker: it denies its own
