@@ -165,6 +165,13 @@ export class AgyReadHelper extends EventEmitter {
     const lines = createInterface({ input: child.stdout });
     let response: { status?: string; response?: string; error?: string; denied_actions?: unknown[]; conversation_id?: string } | undefined;
     const refusals = new Set<string>();
+    // At once, so a stopped helper still shows what was declined.
+    const refuse = (message: string) => {
+      const refusal = this.redact(message).slice(0, 2_000);
+      if (refusals.has(refusal)) return;
+      refusals.add(refusal);
+      this.emit("helperRefused", refusal);
+    };
     let failure: Error | undefined;
     let stderr = "";
     let initialized = false;
@@ -212,7 +219,7 @@ export class AgyReadHelper extends EventEmitter {
           if (data?.event === "step_update" && data.step_update?.state === "ERROR") {
             const message = data.step_update.tool_info?.error?.message;
             if (typeof message === "string" && /permission denied|needs approval/i.test(message)) {
-              refusals.add(this.redact(message).slice(0, 2_000));
+              refuse(message);
             }
           }
           if (data?.event !== "init" || initialized || failure) return;
@@ -250,10 +257,9 @@ export class AgyReadHelper extends EventEmitter {
       if (!refusals.size && Array.isArray(response.denied_actions)) {
         for (const denied of response.denied_actions) {
           const detail = typeof denied === "string" ? denied : JSON.stringify(denied);
-          refusals.add(this.redact(detail || "Antigravity declined a tool request.").slice(0, 2_000));
+          refuse(detail || "Antigravity declined a tool request.");
         }
       }
-      for (const refusal of refusals) this.emit("helperRefused", refusal);
       if (typeof response.response === "string") this.emit("messageChunk", this.redact(response.response));
       this.lastPromptStopReason = "end_turn";
     } finally {
