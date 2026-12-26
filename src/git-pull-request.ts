@@ -1,9 +1,13 @@
 import { githubPullRequestApi, readGithubAuthState } from "./github-auth";
 import { GitRunGate, gitChangesRoot, runGit } from "./git-run";
-import { GIT_STATUS_ARGS, isGitObjectId, parseGitStatusPorcelain2, type PullRequestTarget } from "./git-status";
+import {
+  GITHUB_REPO_NAME, GIT_STATUS_ARGS, isGitObjectId, parseGitStatusPorcelain2,
+  type PullRequestDestination, type PullRequestTarget,
+} from "./git-status";
 
 export type PullRequestState =
-  | { kind: "none" | "create" | "ask"; notice?: string }
+  | { kind: "none" | "ask"; notice?: string }
+  | { kind: "create"; destination?: PullRequestDestination }
   | { kind: "view"; state: "Draft" | "Open" | "Merged" | "Closed"; url: string };
 
 export type PullRequestResult =
@@ -20,12 +24,11 @@ type Pull = {
 type Inspection = { result: PullRequestResult; destination?: Destination };
 
 const NONE = { ok: true, pullRequest: { kind: "none" } } as const;
-const CREATE = { ok: true, pullRequest: { kind: "create" } } as const;
+const DESTINATION_CHANGED = "Review Changes and try again because the pull request destination changed.";
 const GITHUB_UNAVAILABLE = "Try again when GitHub is reachable.";
 const PUSH_FIRST = "Update your branch and push it before opening a pull request.";
 const READ_TTL = 60_000;
 const CACHE_LIMIT = 128;
-const REPO_NAME = /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i;
 
 function ask(notice?: string): PullRequestResult {
   return { ok: true, pullRequest: { kind: "ask", notice } };
@@ -38,16 +41,25 @@ function refuse(reason: string): PullRequestResult {
 function repoFromUrl(url: string): string | undefined {
   const match = /^(?:(?:https|ssh):\/\/(?:[^/@\s]+@)?github\.com\/|ssh:\/\/git@ssh\.github\.com:443\/|git@github\.com:)([^\s]+)$/i.exec(url);
   const repo = match?.[1].replace(/\/$/, "").replace(/\.git$/i, "");
-  return repo && REPO_NAME.test(repo) ? repo : undefined;
+  return repo && GITHUB_REPO_NAME.test(repo) ? repo : undefined;
 }
 
 function isRepo(repo: Repo | undefined): repo is Repo {
-  return !!repo && typeof repo.full_name === "string" && REPO_NAME.test(repo.full_name)
+  return !!repo && typeof repo.full_name === "string" && GITHUB_REPO_NAME.test(repo.full_name)
     && typeof repo.default_branch === "string" && !!repo.default_branch;
 }
 
 function sameRepo(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
+}
+
+function offeredDestination({ base, head, branch }: Destination): PullRequestDestination {
+  return { headRepo: head.full_name, headBranch: branch, baseRepo: base.full_name, baseBranch: base.default_branch };
+}
+
+function destinationMatches(expected: PullRequestDestination, actual: Destination): boolean {
+  return sameRepo(expected.headRepo, actual.head.full_name) && expected.headBranch === actual.branch
+    && sameRepo(expected.baseRepo, actual.base.full_name) && expected.baseBranch === actual.base.default_branch;
 }
 
 function pathRef(ref: string): string {
@@ -114,7 +126,7 @@ interface PullRequestIo {
 
 export class ChangesPullRequests {
   private readonly cache = new Map<string, { expires: number; result: Promise<PullRequestResult> }>();
-  private readonly creating = new Map<string, Promise<PullRequestResult>>();
+  private readonly creating = new Map<string, { expectation?: string; result: Promise<PullRequestResult> }>();
 
   constructor(private readonly io: PullRequestIo = {
     api: githubPullRequestApi,
@@ -131,11 +143,12 @@ export class ChangesPullRequests {
   read(project: string, target: PullRequestTarget): Promise<PullRequestResult> {
     const root = gitChangesRoot(project);
     const key = JSON.stringify([root, target.expectedBranch, target.expectedHead]);
-    const pending = this.creating.get(key);
+    const pending = this.creating.get(key)?.result;
     if (pending) return pending;
     const cached = this.cache.get(key);
     if (cached && cached.expires > Date.now()) return cached.result;
-    return this.remember(key, this.inspect(root, target).then(found => found.result));
+    const { expectedBranch, expectedHead } = target;
+    return this.remember(key, this.inspect(root, { expectedBranch, expectedHead }).then(found => found.result));
   }
 
   create(
@@ -144,7 +157,11 @@ export class ChangesPullRequests {
     const root = gitChangesRoot(project);
     const key = JSON.stringify([root, target.expectedBranch, target.expectedHead]);
     const pending = this.creating.get(key);
-    if (pending) return pending;
+    const expectation = JSON.stringify(target.expectedDestination && [
+      target.expectedDestination.headRepo.toLowerCase(), target.expectedDestination.headBranch,
+      target.expectedDestination.baseRepo.toLowerCase(), target.expectedDestination.baseBranch,
+    ]);
+    if (pending && pending.expectation === expectation) return pending.result;
     if (!gate.tryAcquire(root)) return Promise.resolve(refuse("Wait for the current Git action to finish and try again."));
     const result = this.createDraft(root, target, stillCurrent).then(answer => {
       if (answer.ok) this.remember(key, Promise.resolve(answer));
@@ -154,7 +171,7 @@ export class ChangesPullRequests {
       this.creating.delete(key);
       gate.release(root);
     });
-    this.creating.set(key, result);
+    this.creating.set(key, { expectation, result });
     return result;
   }
 
@@ -197,12 +214,15 @@ export class ChangesPullRequests {
       const base = await this.baseRepo(root, head, target.expectedBranch);
       if (!base) return { result: ask("Ask the agent to check which upstream repository should receive the pull request.") };
       const destination = { base, head, branch };
+      if (target.expectedDestination && !destinationMatches(target.expectedDestination, destination)) {
+        return { result: refuse(DESTINATION_CHANGED) };
+      }
       const existing = await this.findPull(destination, target.expectedHead);
       if (existing) return { result: existing };
       if (await this.remoteHead(destination) !== target.expectedHead) {
         return { result: { ok: true, pullRequest: { kind: "none", notice: PUSH_FIRST } } };
       }
-      return { result: CREATE, destination };
+      return { result: { ok: true, pullRequest: { kind: "create", destination: offeredDestination(destination) } }, destination };
     } catch {
       return { result: await fallback(GITHUB_UNAVAILABLE) };
     }
@@ -256,6 +276,8 @@ export class ChangesPullRequests {
     try {
       const { result, destination } = await this.inspect(root, target);
       if (!destination) {
+        if (target.expectedDestination && result.ok && result.pullRequest.kind !== "view"
+          && (result.pullRequest.kind !== "none" || !result.pullRequest.notice)) return refuse(DESTINATION_CHANGED);
         if (!result.ok || result.pullRequest.kind === "view" || result.pullRequest.kind === "ask") return result;
         return refuse("Review the current branch in Changes before opening a pull request.");
       }

@@ -145,6 +145,8 @@ function harness(options: {
   status?: () => Promise<unknown>;
   diff?: () => Promise<unknown>;
   run?: (request: Record<string, unknown>) => Promise<unknown>;
+  pullRequest?: { kind: "create"; destination?: object };
+  createPullRequest?: (scopeId: string, target: Record<string, unknown>) => Promise<unknown>;
   gitEnabled?: () => boolean;
   pollChanges?: () => boolean;
   omitGit?: boolean;
@@ -198,6 +200,10 @@ function harness(options: {
     }),
   };
   if (options.write) access.write = options.write;
+  if (options.pullRequest) {
+    access.gitPullRequest = async () => ({ ok: true, pullRequest: options.pullRequest });
+    access.gitCreatePullRequest = options.createPullRequest;
+  }
   if (!options.omitGit) {
     access.gitStatus = async () => {
       statusCalls += 1;
@@ -287,6 +293,28 @@ describe("the sentence at the top", () => {
     expect(changesHeadline(snap({}))).toEqual({ tone: "ok", text: "Everything is committed and pushed" });
     expect(changesHeadline(snap({ unborn: true })).text).toBe("Nothing committed yet");
   });
+});
+
+it.each([true, false])("echoes the destination from the Create offer when present (bound=%s)", async bound => {
+  const head = "b".repeat(40);
+  const destination = { headRepo: "fork/repo", headBranch: "feature", baseRepo: "upstream/repo", baseBranch: "trunk" };
+  const createPullRequest = vi.fn(async () => ({
+    ok: false, reason: "Review Changes and try again because the pull request destination changed.",
+  }));
+  const h = harness({
+    snapshot: snap({ branch: "feature", upstream: "origin/feature", head, isDefaultBranch: false }),
+    pullRequest: { kind: "create", ...(bound ? { destination } : {}) },
+    createPullRequest,
+  });
+  await h.open();
+  const button = h.q(".gfp-changes-primary")!;
+  expect(button.textContent).toBe("Create pull request");
+  button.click();
+  await settle();
+  expect(createPullRequest).toHaveBeenCalledWith("/work/app", {
+    expectedBranch: "feature", expectedHead: head, ...(bound ? { expectedDestination: destination } : {}),
+  });
+  expect(h.document.body.textContent).toContain("the pull request destination changed");
 });
 
 describe("the branch line", () => {

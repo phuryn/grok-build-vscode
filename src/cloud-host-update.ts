@@ -1,6 +1,7 @@
 import type { HostMsg } from "./protocol";
 import { promises as fs, readFileSync } from "node:fs";
 import * as path from "node:path";
+import { agentAwaitsPermission } from "./agent-helper-policy";
 
 // Restart-safe BOOT function defined in grok-remote/src/pool-bootstrap.ts.
 export const CLOUD_UPDATE_BOOT_MARKER = "cleanup_display";
@@ -78,7 +79,7 @@ export function cloudUpdateMandatory(installed: string | null, latest: string | 
 
 export interface CloudUpdateSession {
   turnToken?: object;
-  pendingPermissions: { size: number };
+  pendingPermissions: { size: number; keys(): Iterable<unknown> };
   pendingQuestions: { size: number };
   pendingExitPlans: { size: number };
   priming: boolean;
@@ -105,11 +106,12 @@ export function cloudHostBusyReason<S extends CloudUpdateSession>(sessions: Iter
     return `${info?.agent || "An agent"} ${action}${inConversation(info?.title)}.`;
   };
   for (const s of sessions) {
-    if (s.pendingPermissions.size) return sessionReason(s, "is waiting for your approval");
+    if (agentAwaitsPermission(s)) return sessionReason(s, "is waiting for your approval");
     if (s.pendingQuestions.size) return sessionReason(s, "is waiting for your answer");
     if (s.pendingExitPlans.size) return sessionReason(s, "is waiting for you to review its plan");
     if (s.turnToken) return sessionReason(s, "is working");
     if (s.priming) return sessionReason(s, "is starting");
+    if (s.pendingPermissions.size) return "A helper request is waiting for your answer.";
     if (s.queuedSends.length) {
       const info = describeSession?.(s);
       return `A message${info?.agent ? ` to ${info.agent}` : ""} is queued to send${inConversation(info?.title)}.`;

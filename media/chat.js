@@ -5876,7 +5876,9 @@
     }
     if (update.state === "available" && outcome) status = outcome + " " + status;
     if (update.busyReason) {
-      return l10n("{0} {1} Updating now will restart the host and interrupt any ongoing work.", status, update.busyReason);
+      const reason = update.busyReason === "A helper request is waiting for your answer."
+        ? l10n("A helper request is waiting for your answer.") : update.busyReason;
+      return l10n("{0} {1} Updating now will restart the host and interrupt any ongoing work.", status, reason);
     }
     return l10n("{0} Update now restarts the cloud host.", status);
   }
@@ -15937,13 +15939,20 @@
 
   function addMessage(role, text, chips, opts) {
     clearWelcome();
-    const received = role === "user" && !opts?.steer && !opts?.optimistic && !chips?.length && parseAgentMessagePrompt(text);
-    if (received) {
+    const internal = role === "user" && !opts?.steer && !opts?.optimistic && !chips?.length;
+    const report = internal && globalThis.GrokWebviewHelpers.isHelperReportPrompt(text);
+    const received = internal && parseAgentMessagePrompt(text);
+    if (report || received) {
       finishPreviousTurnForPrompt();
-      const row = makeReceivedAgentMessageRow(received, true);
+      const row = received ? makeReceivedAgentMessageRow(received, true) : document.createElement("div");
+      if (report) {
+        // The adapter gets this prompt even though the person only sees the helper card.
+        row.className = "agent-message-turn";
+        row.hidden = true;
+      }
       appendTranscriptChild(row);
       refreshUserRewindButtons();
-      scrollToBottom();
+      if (received) scrollToBottom();
       return row;
     }
     const el = document.createElement("div");
@@ -21692,10 +21701,10 @@ ${fullText}`
     text = verdict.text;
     const steer = isInterjectionText(text);
     beginPrompt(steer);
-    const received = !steer && parseAgentMessagePrompt(text);
-    const body = addMessage("user", received ? text : "", undefined,
+    const internal = !steer && (parseAgentMessagePrompt(text) || globalThis.GrokWebviewHelpers.isHelperReportPrompt(text));
+    const body = addMessage("user", internal ? text : "", undefined,
       { timestampMs, steer, forkBefore: steer ? undefined : forkBefore });
-    if (received) return;
+    if (internal) return;
     const displayRaw = steer ? stripInterjectionEnvelope(text) : text;
     // The replayed prompt carries the <vscode-context> envelope we sent; strip it
     // back out so the bubble shows the user's own words + filename-only chips (with
@@ -27519,7 +27528,6 @@ ${fullText}`
       state.replayHeld.push(msg);
       return;
     }
-    if (msg.type !== "userMessageChunk") state.suppressHelperReportChunks = false;
     switch (msg.type) {
       case "trackLocalChatFocus":
         if (canTrackLocalChatFocus) tracksLocalChatFocus = true;
@@ -28312,6 +28320,12 @@ ${fullText}`
         }
         // Same surviving-user-turn count as the DOM filter above. Steer
         // interjections and hidden replayed user events do not consume a slot.
+        if (Array.isArray(msg.discardedHelpers)) {
+          for (const id of msg.discardedHelpers) {
+            state.subagentCards.get(id)?.remove();
+            state.subagentCards.delete(id);
+          }
+        }
         state.exportEvents = truncateExportEvents(state.exportEvents, surviving);
         state.agentMessageTargets = collectAgentMessageTargets(state.exportEvents);
         // Nothing streaming survives a truncation — drop the per-turn handles so
@@ -28651,6 +28665,9 @@ ${fullText}`
       case "otherAgentModels":
         // Never over a chat that has its own list, such as a later start's.
         if (visibleUserBubbleCount() > 0) break;
+        if (typeof msg.provider === "string" && (!state.activeProviderNamed || shownProvider(msg.provider) !== state.activeProvider)) {
+          handleHostMessage({ type: "sessionTarget", provider: msg.provider });
+        }
         state.availableModels = (msg.models || []).filter(m => m.provider && m.provider !== state.activeProvider
           && shownProvider(m.provider) === m.provider);
         state.onlyOtherAgents = state.availableModels.length > 0;
@@ -28982,8 +28999,9 @@ ${fullText}`
       }
       case "userMessage": {
         if (!msg.steer && !msg.chips?.length && globalThis.GrokWebviewHelpers.isHelperReportPrompt(msg.text)) {
+          state.skipUserBubble = false;
           beginPrompt(false);
-          finishPreviousTurnForPrompt(false);
+          addMessage("user", msg.text);
           break;
         }
         if (Array.isArray(msg.contributionIds)) {
@@ -29096,14 +29114,6 @@ ${fullText}`
         else addGeneratedMedia(msg);
         break;
       case "userMessageChunk":
-        if (state.replaying && globalThis.GrokWebviewHelpers.isHelperReportPrompt(msg.text)) {
-          state.suppressHelperReportChunks = true;
-          beginPrompt(false);
-          finishPreviousTurnForPrompt(false);
-          break;
-        }
-        if (state.suppressHelperReportChunks && !msg.startsMessage) break;
-        state.suppressHelperReportChunks = false;
         appendUserChunk(msg.text, msg.timestampMs, msg.images, msg.forkBefore);
         break;
       case "imageFull": {

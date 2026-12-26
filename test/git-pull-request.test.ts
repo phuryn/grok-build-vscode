@@ -38,6 +38,7 @@ describe("Changes pull requests with Git and gh 2.79", () => {
   const view = (state: string, repo = "team/project") => ({
     ok: true, pullRequest: { kind: "view", state, url: `https://github.com/${repo}/pull/7` },
   });
+  const destination = { headRepo: "team/project", headBranch: "main", baseRepo: "team/project", baseBranch: "trunk" };
   const setPull = (state: FakePull["state"], draft: boolean, merged_at?: string, sha = headSha) => {
     pull = { number: 7, state, draft, merged_at, head: { ref: "main", sha, repo: headRepo } };
   };
@@ -102,7 +103,9 @@ describe("Changes pull requests with Git and gh 2.79", () => {
         } else queueMicrotask(() => {
           if (offline) return fail("Network disconnected");
           if (endpoint === `repos/${headRepo.full_name}`) return succeed(headRepo);
-          if (endpoint.includes("/git/ref/heads/")) return succeed({ ref: "refs/heads/main", sha: headSha });
+          if (endpoint.includes("/git/ref/heads/")) {
+            return succeed({ ref: "refs/heads/" + endpoint.split("/git/ref/heads/")[1], sha: headSha });
+          }
           if (endpoint.includes("/pulls?")) {
             return succeed(pull && endpoint.includes(`&state=${pull.state}`) ? [pull] : []);
           }
@@ -132,7 +135,7 @@ describe("Changes pull requests with Git and gh 2.79", () => {
   it("uses remote HEAD instead of a branch name convention and caches the result", async () => {
     const snapshot = await readGitStatus(root);
     expect(snapshot.ok && snapshot.snapshot.head).toBe(target.expectedHead);
-    expect(await service.read(root, target)).toEqual({ ok: true, pullRequest: { kind: "create" } });
+    expect(await service.read(root, target)).toEqual({ ok: true, pullRequest: { kind: "create", destination } });
     const count = calls.length;
     await service.read(root, target);
     expect(calls).toHaveLength(count);
@@ -156,12 +159,12 @@ describe("Changes pull requests with Git and gh 2.79", () => {
 
   it("offers a new draft when the only closed PR was for another commit", async () => {
     setPull("closed", false, undefined, baseSha);
-    expect(await service.read(root, target)).toEqual({ ok: true, pullRequest: { kind: "create" } });
+    expect(await service.read(root, target)).toEqual({ ok: true, pullRequest: { kind: "create", destination } });
   });
 
   it("finds a branch published without an upstream when Git knows a single matching remote ref", async () => {
     git("branch", "--unset-upstream");
-    expect(await service.read(root, target)).toEqual({ ok: true, pullRequest: { kind: "create" } });
+    expect(await service.read(root, target)).toEqual({ ok: true, pullRequest: { kind: "create", destination } });
   });
 
   it.each(["no sign-in", "offline", "another host"])("offers a composer handoff for %s", async mode => {
@@ -195,6 +198,33 @@ describe("Changes pull requests with Git and gh 2.79", () => {
     expect(await service.create(root, target, gate, () => true)).toMatchObject({ ok: false, reason: expect.stringContaining("trunk") });
     expect(gate.isBusy(root)).toBe(false);
     expect(posts).toHaveLength(0);
+  });
+
+  it.each(["headRepo", "headBranch", "baseRepo", "baseBranch"] as const)("refuses a changed %s at the same local branch and SHA", async field => {
+    if (field === "headRepo") {
+      git("remote", "set-url", "origin", "https://github.com/mirror/project.git");
+      headRepo = { ...headRepo, full_name: "mirror/project" };
+    } else if (field === "headBranch") {
+      git("update-ref", "refs/remotes/origin/other", seedHead);
+      git("branch", "--set-upstream-to=origin/other");
+    } else if (field === "baseRepo") {
+      git("remote", "add", "upstream", "https://github.com/parent/project.git");
+      headRepo = { ...headRepo, fork: true, parent: { full_name: "parent/project", default_branch: "trunk" } };
+    } else {
+      headRepo = { ...headRepo, default_branch: "stable" };
+    }
+    expect(await service.create(root, { ...target, expectedDestination: destination }, gate, () => true))
+      .toEqual({ ok: false, reason: "Review Changes and try again because the pull request destination changed." });
+    expect(posts).toHaveLength(0);
+    expect(gate.isBusy(root)).toBe(false);
+  });
+
+  it("creates when the returned destination still matches", async () => {
+    const offer = await service.read(root, target);
+    if (!offer.ok || offer.pullRequest.kind !== "create") throw new Error("Missing Create offer");
+    expect(await service.create(root, { ...target, expectedDestination: offer.pullRequest.destination }, gate, () => true))
+      .toEqual(view("Draft"));
+    expect(posts).toHaveLength(1);
   });
 
   it("refuses a new local commit, even if the branch name is still the same", async () => {
@@ -238,6 +268,12 @@ it("validates the PR target at both entrances and gives writes the push tier", (
     expectedBranch: "feature/one", expectedHead: "a".repeat(40) } as const;
   expect(parseRemoteWebviewMsg(request)).toEqual(request);
   expect(parseWebviewMsg(request)).toEqual(request);
+  const bound = { ...request, expectedDestination: {
+    headRepo: "fork/repo", headBranch: "feature/one", baseRepo: "owner/repo", baseBranch: "main",
+  } };
+  expect(parseRemoteWebviewMsg(bound)).toEqual(bound);
+  expect(parseWebviewMsg(bound)).toEqual(bound);
+  expect(parseWebviewMsg({ ...bound, expectedDestination: { ...bound.expectedDestination, baseBranch: "bad\n" } })).toBeNull();
   expect(parseRemoteWebviewMsg({ ...request, expectedBranch: "feature\n" })).toBeNull();
   expect(parseWebviewMsg({ ...request, expectedHead: "HEAD" })).toBeNull();
   expect(allowRemoteRepoTarget(request, () => false)).toBe(false);

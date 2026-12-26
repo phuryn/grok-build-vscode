@@ -2339,6 +2339,10 @@
 
     const flushUser = () => {
       if (!userText && !userChips.length && !userImages.length) return;
+      if (!userChips.length && !userImages.length && isHelperReportPrompt(userText)) {
+        userText = "";
+        return;
+      }
       const parts = exportUserParts(userText, userChips, userImages);
       const lines = ["## User", ""];
       if (parts.text) lines.push(parts.text);

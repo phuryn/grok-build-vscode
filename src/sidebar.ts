@@ -47,8 +47,8 @@ import { spawn } from "node:child_process";
 import { setImmediate as yieldToHost } from "node:timers/promises";
 import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRequest, QuestionRequest } from "./acp";
 import { AgentBridge } from "./agent-bridge";
-import { AgentHelpers, helperError, helperTask, isHelperCardFrame, type HelperProject, type HelperRequest } from "./agent-helpers";
-import { afkPilotTool, HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission } from "./agent-helper-policy";
+import { AgentHelpers, helperError, helperTaskInput, isHelperCardFrame, type HelperProject, type HelperRequest } from "./agent-helpers";
+import { afkPilotTool, agentAwaitsPermission, HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission } from "./agent-helper-policy";
 import { HELPER_APP_CLOSED, HelperCardHistory } from "./helper-card-history";
 import { codexSupportsHelperReview, runCodexHelperReview } from "./codex-helper-review";
 import { DELEGATION_GUIDE_TOOL, HELPER_TOOL_NAMES, helperRoster } from "./agent-tools";
@@ -1074,6 +1074,7 @@ export class GrokSidebar {
   private readonly replayHelperCards = new WeakMap<Session, ReturnType<HelperCardHistory["load"]>>();
   private readonly agentHelpers = new AgentHelpers<Session>({
     worktrees: this.helperWorktrees,
+    identity: session => session.activeSessionId,
     createClient: (request, cwd, signal) => this.createHelperClient(request, cwd, signal),
     review: (request, cwd, signal, started) => {
       const cli = this.locateProvider("codex");
@@ -1082,12 +1083,22 @@ export class GrokSidebar {
         signal: AbortSignal.any([signal, this.providerRunSignal("codex")]), started });
     },
     stillAuthorized: (session, project, request) => !!session.client
+      && !this.shutdown && !session.turnToken?.stopRequested
       && this.appPurpose() === "coding"
       && this.usableProviders().includes(request.agent)
       && (request.mode !== "build" || !effectivePlanActive(session.client.usesClientPlanGate, session.client.planActive, session.planActive))
       && !!this.helperProject(session, request.project, project.cwd, request.mode === "review"),
     releaseTerminals: client => { this.terminalManager.releaseOwnedBy(client); },
-    emit: (session, frame) => this.emit(session, frame),
+    emit: (session, frame, replaceOnly) => {
+      if (!replaceOnly || session.buffer.some(current =>
+        isHelperCardFrame(current) && current.snapshot.toolCallId === frame.snapshot.toolCallId)) this.emit(session, frame);
+    },
+    closeConsent: (session, handle) => {
+      const requestId = HELPER_CONSENT_PREFIX + handle;
+      if (!session.pendingPermissions.delete(requestId)) return;
+      this.emit(session, { type: "permissionResolved", requestId, outcome: "closed" });
+      this.pushDot(session);
+    },
     history: session => session.activeSessionId
       ? this.helperCards?.load(session.activeSessionId).map(card => card.frame) ?? [] : [],
     persist: session => {
@@ -1096,7 +1107,7 @@ export class GrokSidebar {
       const turn = session.userMessageCount;
       const tool = this.latestHelperLaunch(session);
       const offset = session.buffer.length;
-      return frame => { if (!session.deleted) this.helperCards?.save(id, frame, turn, tool, offset); };
+      return (frame, replaceOnly) => { if (!session.deleted) this.helperCards?.save(id, frame, turn, tool, offset, replaceOnly); };
     },
     notify: session => { void this.maybeFlushQueuedSends(session); },
     activity: () => this.refreshKeepAwake(),
@@ -5216,12 +5227,6 @@ export class GrokSidebar {
   private forgetEditorChat(tab: EditorChatTab): void {
     if (!this.editorChats.delete(tab)) return;
     void this.agentHelpers?.stopAll(tab.session, true);
-    for (const id of tab.session.pendingPermissions.keys()) {
-      if (typeof id !== "string" || !id.startsWith(HELPER_CONSENT_PREFIX)) continue;
-      tab.session.pendingPermissions.delete(id);
-      this.emit(tab.session, { type: "permissionResolved", requestId: id, outcome: "closed" });
-      this.syncHumanWait(tab.session);
-    }
     if (this.localVoiceOwner?.tab === tab) this.stopLocalVoiceInput();
     const draft = this.editorDrafts?.get(tab.session);
     if (this.host.canSwitchWorkspaceFolder && draft) {
@@ -5776,7 +5781,7 @@ export class GrokSidebar {
   private async continueWithProvider(session: Session, provider: AcpProvider, modelId: string, requester?: RemoteRequester): Promise<void> {
     const id = session.activeSessionId;
     if (!id || session.priming || sessionHasWorkInFlight(session) || session.replaying
-      || session.suppressContent || session.pendingPermissions.size || session.forkInFlight
+      || session.suppressContent || agentAwaitsPermission(session) || session.forkInFlight
       || session.client?.contextWindowSelection?.changing) {
       this.reportRequester(requester, "warning", this.l10n("Wait for the current turn or session setup to finish before switching providers."));
       return;
@@ -7440,11 +7445,11 @@ Only continue if you trust this code.`,
     if (!supportsAutoAccept(session.provider) || session.provider === "deepseek" && session.deepseekHarness === "minimal") return;
     const client = session.client;
     if (!usesClientAutoAccept(session.provider)) return;
-    if (!client || session.pendingPermissions.size === 0) return;
+    if (!client || !agentAwaitsPermission(session)) return;
     let resolved = 0;
     // Snapshot first — persistPermissionAnswer mutates pendingPermissions.
     for (const [requestId, pending] of [...session.pendingPermissions]) {
-      if (typeof requestId === "string" && requestId.startsWith(HELPER_CONSENT_PREFIX)) continue;
+      if (isHelperConsent(requestId)) continue;
       if (isPlanReviewPermission(pending.toolKind)) continue;
       const opt = preferredPermissionAllowOption(pending, session.planActive, session.provider);
       if (!opt) continue;
@@ -7497,7 +7502,7 @@ Only continue if you trust this code.`,
           || !session.activeSessionId || session.client?.sessionId !== session.activeSessionId
           || (session.status !== "idle" && session.status !== "done")
           || session.deleted || session.forkInFlight || session.replaying || session.suppressContent
-          || turnIsInFlight(session) || this.agentAwaitsPermission(session) || session.pendingQuestions.size
+          || turnIsInFlight(session) || agentAwaitsPermission(session) || session.pendingQuestions.size
           || session.pendingExitPlans.size || session.queueModeChanges || session.codexModeChange
           || this.pendingPromptHandoff(session) || this.continuationMeta(session.activeSessionId)?.continuedIn) return false;
       const cwd = this.sessionCwd(session);
@@ -7608,7 +7613,7 @@ Only continue if you trust this code.`,
   private async maybeRunAgentMessage(session: Session): Promise<void> {
     if (session.forkInFlight || session.suppressContent || session.replaying ||
       session.status === "working" || session.status === "needs-you" || turnIsInFlight(session) ||
-      this.agentAwaitsPermission(session) || session.pendingQuestions.size || session.pendingExitPlans.size) return;
+      agentAwaitsPermission(session) || session.pendingQuestions.size || session.pendingExitPlans.size) return;
     const client = session.client;
     if (!client || !sessionReadyForPrompt(session)) return;
     const picking = this.pickerFor(session);
@@ -7624,7 +7629,7 @@ Only continue if you trust this code.`,
       return;
     }
     await this.withCloudHostWork(async () => {
-      if (turnIsInFlight(session) || session.queuedSends.length || session.queuedSendCommit) return;
+      if (session.forkInFlight || turnIsInFlight(session) || session.queuedSends.length || session.queuedSendCommit) return;
       const helperReport = this.agentHelpers?.takeNotifications(session);
       const message = !helperReport && session.agentMessages.takeReady(false);
       const text = helperReport ?? (message ? agentMessagePrompt(message) : undefined);
@@ -7637,7 +7642,7 @@ Only continue if you trust this code.`,
 
   private queuedSteerWaitReason(session: Session): string | undefined {
     if (session.pendingQuestions.size) return this.l10n("Answer {0}'s question above. Your message stays queued until the turn ends.");
-    if (this.agentAwaitsPermission(session)) return this.l10n("Respond to {0}'s approval request above. Your message stays queued until the turn ends.");
+    if (agentAwaitsPermission(session)) return this.l10n("Respond to {0}'s approval request above. Your message stays queued until the turn ends.");
     if (session.pendingExitPlans.size) return this.l10n("Review {0}'s plan above. Your message stays queued until the turn ends.");
     if (session.queueModeChanges || session.codexModeChange) return this.l10n("Wait for {0}'s mode to change. Your message is still queued.");
     if (this.pickerFor(session)) return this.l10n("Wait for the {0} selection to finish. Your message is still queued.");
@@ -8463,7 +8468,7 @@ Only continue if you trust this code.`,
       return void this.reportRequester(requester, "info", "Earlier messages are unavailable in this view. Send a message before continuing in a new chat.");
     }
     if ((turnFork || wholeFork) && (sessionHasWorkInFlight(session) || session.replaying
-      || session.suppressContent || session.pendingPermissions.size > 0)) {
+      || session.suppressContent || agentAwaitsPermission(session))) {
       return void this.reportRequester(requester, "warning", "Wait for the current turn to finish before continuing in a new chat.");
     }
     if (session.forkInFlight) {
@@ -8744,6 +8749,7 @@ Only continue if you trust this code.`,
       );
     }
     const { client, gen, activeSessionId, userMessageCount } = session;
+    let queueBeforeRewind: Session["queuedSends"] | undefined;
     // Capture before rewind truncates the buffer. Webview chips are display
     // data, never authority to attach a path from the host filesystem.
     let chips: FileChip[] | undefined;
@@ -8807,17 +8813,20 @@ Only continue if you trust this code.`,
       if (
         session.client !== client || session.gen !== gen || session.activeSessionId !== activeSessionId ||
         session.userMessageCount !== userMessageCount ||
-        ["working", "needs-you"].includes(session.status)
+        session.forkInFlight || ["working", "needs-you"].includes(session.status)
       ) {
         return void this.reportRequester(
           requester, "warning",
           "Edit cancelled because the conversation changed or another turn started. Nothing was rewound. Try Edit again when the conversation is idle.",
         );
       }
+      queueBeforeRewind = session.queuedSends;
+      session.forkInFlight = true;
       const result = await client.executeRewind({
         targetPromptIndex: target.promptIndex,
         mode: keepFiles ? "conversation_only" : "all",
       });
+      if (session.gen !== gen || session.client !== client || session.activeSessionId !== activeSessionId) return;
       if (result === "unsupported") {
         return void this.reportRequester(
           requester,
@@ -8848,6 +8857,8 @@ Only continue if you trust this code.`,
       }
     } catch (e: any) {
       this.reportRequester(requester, "error", `Couldn't edit that message: ${e?.message ?? e}`);
+    } finally {
+      if (queueBeforeRewind) this.finishRewind(session, queueBeforeRewind);
     }
   }
 
@@ -8980,6 +8991,7 @@ Only continue if you trust this code.`,
       return void this.reportRequester(requester, "info", "Nothing to rewind yet — this session has no conversation.");
     }
     const { client, gen, activeSessionId, userMessageCount } = session;
+    let queueBeforeRewind: Session["queuedSends"] | undefined;
     try {
       const points = await client.listRewindPoints();
       if (points === "unsupported") {
@@ -9074,17 +9086,20 @@ Only continue if you trust this code.`,
       if (
         session.client !== client || session.gen !== gen || session.activeSessionId !== activeSessionId ||
         session.userMessageCount !== userMessageCount ||
-        ["working", "needs-you"].includes(session.status)
+        session.forkInFlight || ["working", "needs-you"].includes(session.status)
       ) {
         return void this.reportRequester(
           requester, "warning",
           "Rewind cancelled because the conversation changed or another turn started. Nothing was rewound. Try Rewind again when the conversation is idle.",
         );
       }
+      queueBeforeRewind = session.queuedSends;
+      session.forkInFlight = true;
       const result = await client.executeRewind({
         targetPromptIndex: target.promptIndex,
         mode: keepFiles ? "conversation_only" : "all",
       });
+      if (session.gen !== gen || session.client !== client || session.activeSessionId !== activeSessionId) return;
       if (result === "unsupported") {
         return void this.reportRequester(
           requester,
@@ -9136,6 +9151,8 @@ Only continue if you trust this code.`,
       }
     } catch (e: any) {
       this.reportRequester(requester, "error", `Rewind failed: ${e?.message ?? e}`);
+    } finally {
+      if (queueBeforeRewind) this.finishRewind(session, queueBeforeRewind);
     }
   }
 
@@ -14697,6 +14714,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  captures a one-paragraph summary of the conversation and re-injects it as
    *  hidden context after the restart so the new session keeps the thread. */
   private async restartSession(mode: "clear" | "summarize", session: Session = this.focused): Promise<void> {
+    void this.agentHelpers?.stopAll(session, true, "The lead restarted its conversation.");
     if (mode === "clear") {
       this.emit(session, { type: "clearMessages" });
       await this.startSession(undefined, session);
@@ -14837,7 +14855,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (session.client || session.priming || this.sessionHasConversation(session)) return;
     const others = this.usableProviders().filter(provider => provider !== session.provider);
     if (!others.length) return;
-    this.emit(session, { type: "otherAgentModels", models: withRememberedWindows(
+    this.emit(session, { type: "otherAgentModels", provider: session.provider, models: withRememberedWindows(
       modelsForConnectedProviders(others, this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})),
       this.state.get<ModelContextWindows>(MODEL_CONTEXT_WINDOWS_KEY, {}), session.provider) });
   }
@@ -15016,6 +15034,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (replacedClient) {
       this.queueInFlightPlanCommentsOnExit(session, replacedClient, session.gen);
       replacedClient.disconnectBackgroundCommands?.();
+    }
+    // The same conversation with a fresh process (another effort, a renewed
+    // sign-in) keeps its helpers. Only another conversation retires them.
+    if (!resumeId || resumeId !== session.activeSessionId) {
+      void this.agentHelpers?.stopAll(session, true, "The lead's conversation was replaced.");
     }
     const gen = ++session.gen;
     this.clearAgentMessages(session);
@@ -19591,11 +19614,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       try { return await readDelegationGuide(await this.skillPacks!.files(), input); }
       catch (error) { return helperError(errorDetail(error)); }
     }
-    if (name !== "start_helper") return this.agentHelpers.call(session, name, input);
-    if (this.shutdown || session.turnToken?.stopRequested) return helperError("The lead's conversation is stopping.");
-    if (session.activeSessionId && fs.existsSync(this.helperMarker("denied", session.activeSessionId))) {
-      return helperError("The person asked you to do it alone in this conversation.");
+    if (name === "start_helper" || name === "message_helper") {
+      if (this.shutdown || session.turnToken?.stopRequested) return helperError("The lead's conversation is stopping.");
+      if (session.activeSessionId && fs.existsSync(this.helperMarker("denied", session.activeSessionId))) {
+        return helperError("The person asked you to do it alone in this conversation.");
+      }
     }
+    if (name !== "start_helper") return this.agentHelpers.call(session, name, input);
     if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) return helperError(CLOUD_UPDATE_REFUSAL);
     const agent = input.agent;
     const mode = input.mode;
@@ -19619,22 +19644,23 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       : "Choose a project already open and authorized in AFK Pilot.");
     const client = session.client;
     if (!client) return helperError("The lead's conversation is no longer available.");
-    if (mode === "review") {
-      if (effort && effort !== "high" && effort !== "xhigh") return helperError("Review effort must be high or xhigh.");
-      const cli = this.locateProvider("codex");
-      if (!cli || !await codexSupportsHelperReview(cli, selected.cwd)) {
-        return helperError(`Review requires Codex (codex) 0.180.0 or later with isolated tools. ${helperRoster(agents)}`);
-      }
-    }
+    if (mode === "review" && effort && effort !== "high" && effort !== "xhigh") return helperError("Review effort must be high or xhigh.");
     try {
-      const task = await helperTask(selected.cwd, input, mode);
-      if (session.client !== client) return helperError("The lead's conversation is no longer available.");
+      const task = helperTaskInput(input, mode);
       const plan = effectivePlanActive(client.usesClientPlanGate, client.planActive, session.planActive);
       if (plan && mode === "build") return helperError("Plan mode only allows read helpers. Ask the person before starting implementation.");
       const auto = !plan && (session.autoApprove || session.nativeAuto || ["auto", "yolo", "autoReview", "auto-approve"].includes(this.displayMode(session)));
       const needsConsent = !auto && !fs.existsSync(this.helperMarker("consent", selected.consentKey));
-      return await this.agentHelpers.start(session, { agent, mode, title, task, project, model, effort }, selected,
-        needsConsent, (handle, target) => this.askHelperConsent(session, handle, target));
+      return await this.agentHelpers.start(session, { agent, mode, title, ...task, project, model, effort }, selected,
+        needsConsent, (handle, target) => this.askHelperConsent(session, handle, target), {
+          turn: session.userMessageCount,
+          prepare: mode === "review" ? async () => {
+            const cli = this.locateProvider("codex");
+            if (!cli || !await codexSupportsHelperReview(cli, selected.cwd)) {
+              throw new Error(`Review requires Codex (codex) 0.180.0 or later with isolated tools. ${helperRoster(agents)}`);
+            }
+          } : undefined,
+        });
     } catch (error) {
       return helperError(errorDetail(error));
     }
@@ -19779,7 +19805,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         readOnly: !!overrides[id]?.continuedIn,
         turnToken: session.turnToken,
         waiting: session.status === "needs-you" || !!(
-          session.pendingPermissions.size || session.pendingQuestions.size || session.pendingExitPlans.size),
+          agentAwaitsPermission(session) || session.pendingQuestions.size || session.pendingExitPlans.size),
       });
     }
     return this.agentSessionDirectory.list(candidates, deviceDisplayName(os.hostname(), process.platform, os.release()));
@@ -23730,8 +23756,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           bubble.type === "userMessage" ? bubble.chips : undefined, false, tab);
         if (result.restoreErrors.length) this.reportRequester(requester, "warning", this.l10n("Vibe could not restore every file."));
       } finally {
-        session.forkInFlight = false;
-        if (session.queuedSends.length || session.agentMessages.hasApproved) void this.maybeFlushQueuedSends(session);
+        this.finishRewind(session);
       }
     } catch {
       this.reportRequester(requester, "error", this.l10n("Vibe could not rewind this message."));
@@ -23750,17 +23775,38 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * the chat from the pre-rewind history and resurrect every discarded turn.
    */
   private applyRewindToView(session: Session, surviving: number): void {
+    const discardedHelpers = new Set(this.agentHelpers?.rewind(session, surviving));
+    if (session.activeSessionId) {
+      for (const id of this.helperCards?.truncate(session.activeSessionId, surviving) ?? []) discardedHelpers.add(id);
+    }
     session.buffer = truncateReplayBuffer(session.buffer, surviving);
+    if (discardedHelpers.size) {
+      session.buffer = session.buffer.filter(frame => !isHelperCardFrame(frame)
+        || !discardedHelpers.has(frame.snapshot.toolCallId));
+    }
     session.userMessageCount = surviving;
     session.liveFeedbackEligible = false;
     session.turnRating = 0;
     session.historyEventCount = historyEventCount(session.buffer);
     // Positions for anything persisted after this point are counted against the
     // same number the webview now holds.
-    this.emitLocalTransient(session, { type: "truncateMessages", surviving });
+    this.emitLocalTransient(session, { type: "truncateMessages", surviving,
+      ...(discardedHelpers.size ? { discardedHelpers: [...discardedHelpers] } : {}) });
     // Linked viewers may have different history windows. A legacy viewer can
     // mistake the full-history survivor count for an index into its own window.
     this.sendRemoteHistorySnapshot(session, true);
+  }
+
+  private finishRewind(session: Session, queueBeforeRewind?: Session["queuedSends"]): void {
+    session.forkInFlight = false;
+    // Keep an existing Grok queue parked. A send that raced the rewind has
+    // just been queued and needs the normal flush when the operation settles.
+    const ready = session.queuedSends.length
+      ? session.queuedSends !== queueBeforeRewind
+      : session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session);
+    if (ready) {
+      void this.maybeFlushQueuedSends(session);
+    }
   }
 
   /**
@@ -25583,7 +25629,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
     }
     if (!project || session.deleted || session.priming || session.replaying || session.forkInFlight
-      || sessionHasWorkInFlight(session) || session.queuedSends.length || session.pendingPermissions.size
+      || sessionHasWorkInFlight(session) || session.queuedSends.length || agentAwaitsPermission(session)
       || this.desktopWorktreeCreates.has(session)) {
       return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
     }
@@ -28252,7 +28298,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private syncHumanWait(session: Session): void {
     const waiting = session.pendingQuestions.size > 0
-      || this.agentAwaitsPermission(session)
+      || agentAwaitsPermission(session)
       || session.pendingExitPlans.size > 0;
     if (waiting) this.cancelPendingStarPrompt(session);
     setTurnWaiting(session, waiting);
@@ -28284,11 +28330,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return [...session.pendingPermissions.keys()].some(isHelperConsent);
   }
 
-  /** The agent itself waits for an answer. Our helper question holds up nothing. */
-  private agentAwaitsPermission(session: Session): boolean {
-    return [...session.pendingPermissions.keys()].some(id => !isHelperConsent(id));
-  }
-
   private clearPendingHumanRequests(session: Session, turnEnded = false): void {
     for (const requestId of session.pendingQuestions.keys()) {
       this.emit(session, { type: "questionResolved", requestId, outcome: "closed" });
@@ -28318,11 +28359,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * either way, or a machine can freeze on work that has only just begun.
    */
   noteAnswered(session: Session): void {
-    // EVERY kind of card, not just permissions. Parallel tool calls can raise a
-    // question and a plan review together, and answering one of them resumed
-    // nothing — while `working` is what holds a rented machine awake, so the
-    // claim cost money as well as being untrue.
-    if (session.pendingPermissions.size === 0
+    // Parallel tool calls can raise a question and a plan review together.
+    // Keep waiting while any request from the agent still needs an answer.
+    if (!agentAwaitsPermission(session)
       && session.pendingExitPlans.size === 0
       && session.pendingQuestions.size === 0) {
       this.setStatus(session, "working"); // setStatus touches and re-asserts

@@ -775,7 +775,7 @@ export type HostMsg =
   | { type: "sessionTarget"; provider: AcpProvider; modelId?: string; effort?: string }
   // An empty chat whose agent could not start has no `session` frame. This
   // carries what the other connected agents offer, so one can still be picked.
-  | { type: "otherAgentModels"; models: ModelInfo[] }
+  | { type: "otherAgentModels"; models: ModelInfo[]; provider?: AcpProvider }
   // The focused conversation's display name, using the same precedence as a
   // history row. It is separate from `sessions` because VS Code does not keep
   // that browser-only list populated while the history popover is closed.
@@ -1189,7 +1189,7 @@ export type HostMsg =
   /** Drop everything after the Nth visible user message (rewind/edit, P2-9).
    *  Replaces the old clearMessages + full reload, which blanked the panel to
    *  the welcome logo and re-rendered the whole conversation. */
-  | { type: "truncateMessages"; surviving: number }
+  | { type: "truncateMessages"; surviving: number; discardedHelpers?: string[] }
   /** Ask the webview to run its own in-chat confirm dialog and report back.
    *  Used where only the HOST knows whether a confirm is warranted (rewind/edit
    *  reverting files), so the webview can't decide to show `uiConfirm` itself.

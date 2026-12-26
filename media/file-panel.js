@@ -2736,7 +2736,7 @@
         && state.pullRequests.get(key) === entry && entry.result !== old?.result) renderChanges();
     }
 
-    async function createPullRequest(state, key, snapshot) {
+    async function createPullRequest(state, key, snapshot, destination) {
       if (!currentScope || currentState?.changes !== state || state.running || state.creatingPullRequest
         || pullRequestKey(state.snapshot) !== key || !pullRequestsAvailable()) return;
       state.creatingPullRequest = key;
@@ -2746,6 +2746,7 @@
       try {
         result = await access.gitCreatePullRequest(currentScope.id, {
           expectedBranch: snapshot.branch, expectedHead: snapshot.head,
+          ...(destination ? { expectedDestination: destination } : {}),
         });
       } catch (_) {
         result = { ok: false };
@@ -2759,10 +2760,13 @@
       if (!result?.ok) {
         const cached = state.pullRequests.get(key);
         if (cached) cached.expires = 0;
-        const branchChanged = /^The checked-out branch is now (.+), so review Changes and try again\.$/.exec(result?.reason || "");
+        const detail = result?.reason;
+        const branchChanged = /^The checked-out branch is now (.+), so review Changes and try again\.$/.exec(detail || "");
+        const destinationChanged = "Review Changes and try again because the pull request destination changed.";
         const reason = branchChanged
           ? l10n("The checked-out branch is now {0}, so review Changes and try again.", branchChanged[1])
-          : result?.reason || l10n("Try again to check whether GitHub opened the pull request.");
+          : detail === destinationChanged ? l10n("Review Changes and try again because the pull request destination changed.")
+          : detail || l10n("Try again to check whether GitHub opened the pull request.");
         state.notice = { tone: "warn", text: reason };
         void loadChanges({ quiet: true, force: true });
       }
@@ -3285,7 +3289,7 @@
           return;
         }
         if (primary.op === "push") void confirmedPush(snapshot);
-        if (primary.op === "createPr") void createPullRequest(state, key, snapshot);
+        if (primary.op === "createPr") void createPullRequest(state, key, snapshot, pullRequest.destination);
         if (primary.op === "askPr") askAgentWith(PULL_REQUEST_AGENT_MESSAGE);
         if (primary.op === "viewPr" && /^https:\/\/github\.com\/[a-z\d-]+\/[a-z\d_.-]+\/pull\/[1-9]\d*$/i.test(pullRequest.url)) {
           root.open(pullRequest.url, "_blank", "noopener,noreferrer");

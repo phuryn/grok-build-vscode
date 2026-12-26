@@ -12,6 +12,11 @@ export function isHelperConsent(requestId: unknown): boolean {
   return typeof requestId === "string" && requestId.startsWith(HELPER_CONSENT_PREFIX);
 }
 
+export function agentAwaitsPermission(session: { pendingPermissions: { keys(): Iterable<unknown> } }): boolean {
+  for (const id of session.pendingPermissions.keys()) if (!isHelperConsent(id)) return true;
+  return false;
+}
+
 /** Match connector identities, never a command or a substring of its arguments. */
 export function isHelperMcpPermission(call: { title?: string; kind?: string; rawInput?: unknown }): boolean {
   const tool = afkPilotTool(call.kind === "execute"
