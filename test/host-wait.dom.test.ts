@@ -304,6 +304,19 @@ describe("one page-local waiting strip", () => {
     expect(latest(h, "writeProviderConfig").text).toBe("edited = true");
   });
 
+  it("ends a save the page refused to send: its answer names the provider, not the file", async () => {
+    const h = boot(upLink()); const read = await config(h); await configReply(h, read);
+    click(h.window, h.doc.querySelector("#provider-config-panel .gfp-edit")!);
+    const editor = h.doc.querySelector(".gfp-editor") as HTMLTextAreaElement;
+    editor.value = "edited = true"; editor.dispatchEvent(new h.window.Event("input", { bubbles: true }) as never);
+    click(h.window, button(h, "Save", h.doc.getElementById("provider-config-panel")!));
+    dispatch(h.window, { type: "providerConfigWriteResult", provider: "codex",
+      requestId: latest(h, "writeProviderConfig").requestId, ok: false, reason: "That didn't reach your computer." });
+    await settle();
+    expect(strip(h).dataset.state).toBe("failure");
+    expect((h.doc.querySelector(".gfp-editor") as HTMLTextAreaElement).value).toBe("edited = true");
+  });
+
   it("a failed save cannot be retried after discarding its tab", async () => {
     const h = boot(upLink()); const read = await config(h); await configReply(h, read);
     click(h.window, h.doc.querySelector(".gfp-edit")!);

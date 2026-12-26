@@ -93,7 +93,12 @@ describe("shouldFocusPermissionCard (#68)", () => {
     expect(shouldFocusPermissionCard({ ...base, composing: true })).toBe(false);
   });
 
-  it.each(["textarea", "input"])("leaves the keyboard in another field (%s), so its Enter approves nothing", (tag) => {
+  it("leaves focus alone when a picture is staged in the empty composer", () => {
+    expect(shouldFocusPermissionCard({ ...base, chips: [{ id: "image-1" }] })).toBe(false);
+    expect(shouldFocusPermissionCard({ ...base, chips: [{ id: "implicit:active" }] })).toBe(true);
+  });
+
+  it.each(["textarea", "input", "button"])("leaves the keyboard in another control (%s), so its Enter approves nothing", (tag) => {
     const { window, doc, posted } = bootWebview();
     const field = doc.createElement(tag) as HTMLInputElement;
     doc.body.appendChild(field);

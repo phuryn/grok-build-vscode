@@ -23331,9 +23331,11 @@ ${fullText}`
     return shouldFocusPermissionCard({
       replaying: state.replaying,
       composing: state.composingIME,
-      typingElsewhere: focused !== input
-        && !!focused?.matches("textarea, select, [contenteditable], input:not([type=checkbox], [type=radio], [type=button])"),
+      // Enter does nothing in a command's scroll box, so a card may follow it.
+      focusElsewhere: !!focused && focused !== document.body && focused !== input
+        && !focused.matches(".permission-command-scroll"),
       composerText: input.value,
+      chips: state.chips,
       defaultIndex,
     });
   }
@@ -31118,7 +31120,7 @@ ${fullText}`
         candidate
         && candidate.kind === kind
         && candidate.cwd === (msg.provider || msg.cwd)
-        && (candidate.relPath === replyPath || (kind === "configRead" && !msg.ok && !replyPath && msg.provider === candidate.cwd))
+        && (candidate.relPath === replyPath || (/^config(Read|Write)$/.test(kind) && !msg.ok && !replyPath && msg.provider === candidate.cwd))
         && !candidate.retryOnRestore
       ) {
         pending = candidate;

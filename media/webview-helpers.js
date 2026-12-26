@@ -1580,16 +1580,16 @@
   }
 
   // Should an arriving permission card steal keyboard focus? Only when there is
-  // nothing to steal it FROM: a composer with text (or a live IME composition)
-  // means the user is mid-thought, and so does the cursor in any other field: a
-  // question's own answer, a chat's new name, a commit message. Their next Enter
-  // must not approve a command. Replay means this card is history being
+  // nothing to steal it FROM: a composer with text or a staged file (or a live
+  // IME composition) means the user is mid-thought. So does the focus anywhere
+  // else: another field, Stop, an earlier card. Their next Enter is meant for
+  // that and must not approve a command. Replay means this card is history being
   // re-rendered, not a live ask.
   function shouldFocusPermissionCard(state) {
     const s = state || {};
     if (s.replaying) return false;
-    if (s.composing || s.typingElsewhere) return false;
-    if ((s.composerText || "").trim().length > 0) return false;
+    if (s.composing || s.focusElsewhere) return false;
+    if (composerHasSendIntent(s.composerText, s.chips)) return false;
     return s.defaultIndex >= 0;
   }
 
