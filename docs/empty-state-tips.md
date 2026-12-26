@@ -16,6 +16,8 @@ one, never in the way, and gone entirely once there is nothing left to say.
 |---|---|
 | Connect another agent (names supported agents you have not connected yet) | At least one supported agent is not connected |
 | Agents can message each other | Active agent supports messaging. For Muse Code this requires a reported version of 1.4.25 or later and workspace trust. Other machines appear in the tip when linked for Remote control |
+| Run another agent as a subagent (names the agents you connected) | Coding mode, and the active agent can use the agent tools. With one agent connected, it asks you to connect another and opens Settings → Providers |
+| Add the Product Engineering skills | Coding mode, and none of the packs is added. Opens Settings → General → Coding at the skills |
 | Continue a chat with another agent | Two or more agents are connected |
 | Set up a routine | You have none |
 | Continue on your phone | This machine is not linked |

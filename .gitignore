@@ -31,6 +31,7 @@ terminals/
 
 # Ad-hoc screenshot/probe scripts an agent may leave behind
 .tmp-*
+.desktop-worktree-test-*/
 
 # tsc emitting NEXT TO the source instead of into out/. Happens when a config
 # with its own rootDir pulls in a file from src/ — an integration tsconfig that

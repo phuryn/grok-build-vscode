@@ -521,6 +521,35 @@ describe("empty-state advice", () => {
     expect(overlay.doc.querySelector('.settings-row[data-id="worktreesEnabled"]')).toBeTruthy();
   });
 
+  it("offers helpers and skill packs in Coding mode, and drops the packs tip once they are added", () => {
+    const h = bootWebview({ ready: false });
+    const packs = { packs: [{ id: "ai-shipping", count: 8 }], selected: [] as string[], failures: [], available: false };
+    dispatch(h.window, { type: "session", sessionId: "draft", provider: "claude", models: [] });
+    settle(h, { dismissed: ["agentMessaging", "continueWithAgent", "routines", "remote", "readAloud", "voice", "mentions", "splitView", "dragShift", "pasteScreenshot"],
+      providers: ["grok", "codex", "claude", "agy", "deepseek", "muse"].map(id => ({ id, connected: true })) });
+    expect(tipId(h)).toBeNull();
+    dispatch(h.window, { type: "appPurpose", value: "coding" });
+    dispatch(h.window, { type: "skillPacks", value: packs });
+    expect(tipId(h)).toBe("helpers");
+    expect(tipText(h)).toContain("Ask Claude Code to run Grok, Codex, Antigravity or another agent as a subagent, to build");
+    click(h.window, dismiss(h)!);
+    expect(tipId(h)).toBe("skillPacks");
+    dispatch(h.window, { type: "skillPacks", value: { ...packs, selected: ["ai-shipping"] } });
+    expect(tipId(h)).toBeNull();
+
+    const one = bootWebview({ ready: false });
+    dispatch(one.window, { type: "session", sessionId: "draft", provider: "claude", models: [] });
+    settle(one, { dismissed: ["providers", "agentMessaging", "routines", "remote", "readAloud", "voice", "mentions", "splitView", "dragShift", "pasteScreenshot"],
+      providers: [{ id: "claude", connected: true }, { id: "codex", connected: false }, { id: "grok", connected: false }] });
+    dispatch(one.window, { type: "appPurpose", value: "coding" });
+    dispatch(one.window, { type: "skillPacks", value: packs });
+    expect(tipId(one)).toBe("helpers");
+    expect(action(one)?.textContent).toMatch(/^Connect Grok or Codex\.$/);
+    click(one.window, action(one)!);
+    expect(one.doc.getElementById("settings-overlay")).toBeTruthy();
+    expect(tipId(one)).toBe("skillPacks");
+  });
+
   it("sets the managed Where choice from the tip in Coding mode", () => {
     const h = bootWebview({ ready: false });
     const allButWorktrees = [

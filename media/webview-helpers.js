@@ -2606,6 +2606,47 @@
       eligible: (f) => f.agentMessagingSupported,
     },
     {
+      id: "helpers",
+      copy: l10n("{Ask your agent to run another one as a subagent}, to build something or review your code."),
+      copyWhen: (f) => {
+        const lead = unconnectedProviderNames([f.activeProvider])[0];
+        const names = unconnectedProviderNames(f.helperProviders);
+        if (!lead) return undefined;
+        if (!names.length) {
+          const more = unconnectedProviderNames(f.unconnectedProviders);
+          if (!more.length) return undefined;
+          return more.length === 1
+            ? l10n("{0} can run another agent as a subagent, to build something or review your code. {Connect {1}.}", lead, more[0])
+            : l10n("{0} can run other agents as subagents, to build something or review your code. {Connect {1} or {2}.}", lead, more[0], more[1]);
+        }
+        if (names.length === 1) {
+          return l10n("{Ask {0} to run {1} as a subagent}, to build something or review your code.", lead, names[0]);
+        }
+        if (names.length === 2) {
+          return l10n("{Ask {0} to run {1} or {2} as a subagent}, to build something or review your code.", lead, names[0], names[1]);
+        }
+        if (names.length === 3) {
+          return l10n("{Ask {0} to run {1}, {2} or {3} as a subagent}, to build something or review your code.", lead, names[0], names[1], names[2]);
+        }
+        return l10n("{Ask {0} to run {1}, {2}, {3} or another agent as a subagent}, to build something or review your code.", lead, names[0], names[1], names[2]);
+      },
+      target: null,
+      // With one agent connected, the tip is to connect another.
+      targetWhen: (f) => (f.helperProviders?.length ? null : "settings:providers"),
+      requiresLocalSurface: false,
+      // Hosts that offer skill packs are the ones whose agents can start helpers.
+      eligible: (f) => f.appPurpose === "coding" && f.skillPacksOffered && f.agentMessagingSupported
+        && (f.helperProviders.length > 0
+          || f.connectedProviderCount > 0 && f.unconnectedProviders.length > 0 && (!f.isRemote || f.remoteCanConnectAgents)),
+    },
+    {
+      id: "skillPacks",
+      copy: l10n("Teach your agents code review, market research, security audits and more. {Add the Product Engineering skills.}"),
+      target: "settings:general#skillPacks",
+      requiresLocalSurface: false,
+      eligible: (f) => f.appPurpose === "coding" && f.skillPacksOffered && !f.skillPacksAdded,
+    },
+    {
       id: "continueWithAgent",
       copy: l10n("Want to switch agents mid-chat? {Pick another agent’s model in the model picker} to continue the conversation there."),
       target: null,
@@ -2737,6 +2778,11 @@
     return typeof variant === "string" && variant ? variant : tip.copy;
   }
 
+  /** Where a tip's action goes for these facts; null shows it as plain text. */
+  function welcomeTipTarget(tip, facts) {
+    return typeof tip?.targetWhen === "function" ? tip.targetWhen(facts || {}) : tip?.target ?? null;
+  }
+
   function chatSetupPreselection({ appPurpose, worktreesEnabled, showThinking, expandCommandOutputs, expandDiffCard, showTurnDiffSummary }) {
     return {
       purpose: appPurpose === "coding" ? (worktreesEnabled ? "worktrees" : "coding") : "knowledge",
@@ -2774,6 +2820,9 @@
       connectedProviderCount: typeof f.connectedProviderCount === "number" ? f.connectedProviderCount : 0,
       providerContinuation: f.providerContinuation !== false,
       agentMessagingSupported: f.agentMessagingSupported !== false,
+      helperProviders: Array.isArray(f.helperProviders) ? f.helperProviders : [],
+      skillPacksOffered: f.skillPacksOffered === true,
+      skillPacksAdded: f.skillPacksAdded === true,
       routineCount: typeof f.routineCount === "number" ? f.routineCount : -1,
       readRepliesAloud: !!f.readRepliesAloud,
       voiceConfigured: !!f.voiceConfigured,
@@ -3859,7 +3908,8 @@
     return n === 1 ? "Changed 1 file" : `Changed ${n.toLocaleString("en-US")} files`;
   }
 
-  const api = { chatSetupPreselection, WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, afkPilotTool, isHelperReportPrompt, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
+  const api = { chatSetupPreselection, WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy,
+    welcomeTipTarget, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, afkPilotTool, isHelperReportPrompt, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
 
   // The remote page dispatches its own host messages with a source-less MessageEvent.
   function isPageHostMessage(event) {

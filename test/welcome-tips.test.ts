@@ -34,6 +34,7 @@ import {
   splitWelcomeTipCopy,
   welcomeTipById,
   welcomeTipCopy,
+  welcomeTipTarget,
   welcomeTipsFor,
 } from "../media/webview-helpers.js";
 
@@ -362,6 +363,43 @@ describe("eligibility", () => {
     const offTip = welcomeTipById("worktreesEnable") as { target: string | null };
     expect(onTip.target).toBe("worktree");
     expect(offTip.target).toBe("settings:general#worktreesEnabled");
+  });
+
+  it("names the agents this one can run, in Coding mode on a host that can", () => {
+    const facts = { ...SETTLED, appPurpose: "coding", skillPacksOffered: true, skillPacksAdded: true,
+      activeProvider: "claude", helperProviders: ["codex", "agy"] };
+    expect(ids(facts)).toContain("helpers");
+    const copy = (helperProviders: string[]) => welcomeTipCopy(welcomeTipById("helpers"), { ...facts, helperProviders });
+    expect(copy(["codex"])).toBe("{Ask Claude Code to run Codex as a subagent}, to build something or review your code.");
+    expect(copy(["codex", "agy"])).toContain("run Codex or Antigravity as");
+    expect(copy(["grok", "codex", "vibe"])).toContain("run Grok, Codex or Mistral Vibe as");
+    expect(copy(["grok", "codex", "agy", "vibe"])).toContain("run Grok, Codex, Antigravity or another agent as");
+    expect(welcomeTipTarget(welcomeTipById("helpers"), facts)).toBeNull();
+    for (const without of [{ appPurpose: "knowledge" }, { skillPacksOffered: false }, { helperProviders: [] }, { agentMessagingSupported: false }]) {
+      expect(ids({ ...facts, ...without }), JSON.stringify(without)).not.toContain("helpers");
+    }
+  });
+
+  it("asks someone with one agent to connect another, where they can", () => {
+    const facts = { ...SETTLED, appPurpose: "coding", skillPacksOffered: true, skillPacksAdded: true, connectedProviderCount: 1,
+      activeProvider: "claude", helperProviders: [] as string[], unconnectedProviders: ["grok", "codex", "agy"] };
+    const tip = welcomeTipById("helpers");
+    expect(ids(facts)).toContain("helpers");
+    expect(welcomeTipCopy(tip, facts))
+      .toBe("Claude Code can run other agents as subagents, to build something or review your code. {Connect Grok or Codex.}");
+    expect(welcomeTipCopy(tip, { ...facts, unconnectedProviders: ["codex"] })).toContain("{Connect Codex.}");
+    expect(welcomeTipTarget(tip, facts)).toBe("settings:providers");
+    expect(ids({ ...facts, connectedProviderCount: 0 })).not.toContain("helpers");
+    expect(ids({ ...facts, isRemote: true })).not.toContain("helpers");
+    expect(ids({ ...facts, isRemote: true, remoteCanConnectAgents: true })).toContain("helpers");
+  });
+
+  it("offers the skill packs in Coding mode until some are added", () => {
+    const facts = { ...SETTLED, appPurpose: "coding", skillPacksOffered: true };
+    expect(ids(facts)).toContain("skillPacks");
+    for (const without of [{ appPurpose: "knowledge" }, { skillPacksOffered: false }, { skillPacksAdded: true }]) {
+      expect(ids({ ...facts, ...without }), JSON.stringify(without)).not.toContain("skillPacks");
+    }
   });
 
   it("hides from a phone what a phone cannot do", () => {

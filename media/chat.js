@@ -13002,6 +13002,10 @@
       connectedProviderCount: connectedProviders.length,
       providerContinuation: state.providerContinuation === true,
       agentMessagingSupported: helpers.providerSupports(state.activeProvider, "agentMessaging", state),
+      activeProvider: state.activeProvider,
+      helperProviders: connectedProviders.filter((id) => id !== state.activeProvider),
+      skillPacksOffered: !!state.skillPacks?.packs?.length,
+      skillPacksAdded: !!(state.skillPacks?.selected?.length || state.skillPacks?.busy),
       remoteCanConnectAgents: !!(state.hostCaps && state.hostCaps.remoteAgentSignIn),
       routineCount: host.routineCount,
       // A phone's read-aloud is its own client-side preference, not the desk's.
@@ -13210,9 +13214,10 @@
       // A <span role="button">, not an <a href="#">: an anchor makes the
       // webview attempt a navigation and the editor answers by trying to open a
       // file that does not exist. Same reason as the move-view hint above.
-      const action = document.createElement(tip.target ? "span" : "b");
+      const target = typeof helpers.welcomeTipTarget === "function" ? helpers.welcomeTipTarget(tip, facts) : tip.target;
+      const action = document.createElement(target ? "span" : "b");
       action.textContent = parts.action;
-      if (tip.target) {
+      if (target) {
         action.className = "muted-link";
         action.setAttribute("role", "button");
         action.setAttribute("tabindex", "0");
@@ -13224,7 +13229,7 @@
           // the same tick, which is precisely how the Plan link looked broken
           // while doing exactly what it was told.
           if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-          runWelcomeTipTarget(tip.target);
+          runWelcomeTipTarget(target);
           // Acting on advice retires the advice - the principle the move-view
           // hint established. Retire AFTER opening, so a target that refuses to
           // open still leaves the reader holding the tip.
@@ -28416,6 +28421,7 @@ ${fullText}`
         break;
       case "skillPacks":
         state.skillPacks = msg.value;
+        renderWelcomeTip(); // Adding the packs withdraws their tip.
         break;
       case "remoteManagedWorktreeList":
         if (IS_REMOTE && state.hostCaps?.remoteWorktreeManagement === true
