@@ -5,23 +5,20 @@ import * as path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import type { AcpProvider } from "./acp-backend";
 import { copyTree, missing, readJson, stat, syncSkillFolders, writeJson, type OwnedSkillFolder } from "./skill-pack-files";
-import { syncClaudePacks, type OwnedClaudePack } from "./skill-pack-claude";
+import { hasUserClaudePlugin, syncClaudePacks } from "./skill-pack-claude";
 import type { SkillPackFailure, SkillPackStatus } from "./skill-pack-wire";
 
 interface Manifest {
   tag: string;
-  contentHash: string;
   packs: Record<string, string[]>;
 }
 
 interface RecordFile {
   tag: string;
   selected: string[];
-  checked: string[];
+  checked?: string;
   folders: Record<string, Record<string, OwnedSkillFolder>>;
-  claude: Record<string, Record<string, OwnedClaudePack>>;
   failures: SkillPackFailure[];
-  available: boolean;
 }
 
 interface Options {
@@ -48,8 +45,12 @@ function readSync<T>(file: string): T | undefined {
   catch (error) { if (!missing(error)) throw error; }
 }
 
-function needsReconcile(record: RecordFile | undefined): boolean {
-  return !!record && (record.selected.length > 0 || Object.keys(record.folders).length > 0 || Object.keys(record.claude).length > 0);
+function retryable(reason: SkillPackFailure["reason"]): boolean {
+  return reason === "write" || reason === "unavailable";
+}
+
+function checked(record: RecordFile, signature: string): boolean {
+  return record.checked === signature && !record.failures.some(failure => retryable(failure.reason));
 }
 
 function processAlive(pid: number): boolean {
@@ -99,12 +100,14 @@ export class SkillPacks {
         manifest = readSync<Manifest>(path.join(this.bundleCache(record.tag), "manifest.json")) ?? manifest;
       }
     } catch { failed = true; }
-    const failures: SkillPackFailure[] = record?.failures ?? [];
+    const connected = this.options.connected();
+    const selected = record?.selected ?? [];
+    const failures = (record?.failures ?? []).filter(({ provider }) => !provider || !selected.length || connected.includes(provider));
     return {
       packs: Object.entries(manifest.packs).map(([id, skills]) => ({ id, count: skills.length })),
-      selected: record?.selected ?? [],
+      selected,
       failures: failed ? [...failures, { reason: "write" }] : failures,
-      available: record?.available ?? false,
+      available: selected.length > 0 && connected.some(provider => !failures.some(failure => failure.provider === provider)),
       ...(this.busy ? { busy: this.busy } : {}),
     };
   }
@@ -161,11 +164,7 @@ export class SkillPacks {
   async hasDelegationSkill(provider: AcpProvider): Promise<boolean> {
     const { home, claudeConfig, codexHome } = this.options;
     try {
-      if (provider === "claude") {
-        const file = path.join(claudeConfig, "plugins", "installed_plugins.json");
-        const installed = await readJson<{ plugins?: Record<string, unknown[]> }>(file);
-        if (installed?.plugins?.["agent-teams@product-engineering"]?.length) return true;
-      }
+      if (provider === "claude" && await hasUserClaudePlugin(claudeConfig, "agent-teams@product-engineering")) return true;
       if (provider === "codex" && (await codexPluginPacks(codexHome, ["agent-teams"])).size) return true;
       const roots = provider === "claude" ? [path.join(claudeConfig, "skills")]
         : [path.join(home, ".agents", "skills"), ...(provider === "grok" ? [path.join(home, ".claude", "skills")] : [])];
@@ -201,42 +200,57 @@ export class SkillPacks {
     const connected = [...this.options.connected()].sort();
     const current = await readJson<RecordFile>(this.ledger);
     const context = (tag: string) => JSON.stringify([tag, connected, this.options.claudeConfig,
-      this.options.deepSeekAgentsHome, connected.includes("claude") && !!this.options.claudeCli()]);
+      this.options.codexHome, this.options.deepSeekAgentsHome]);
     const tag = current && isNewer(current.tag, shipped.tag) ? current.tag : shipped.tag;
-    if (!ids && (!current || !needsReconcile(current) || current.checked.includes(context(tag)))) return;
-    const catalog = tag === shipped.tag ? shipped : await readJson<Manifest>(path.join(this.bundleCache(tag), "manifest.json"));
-    if (!catalog) throw new Error("Newer bundle unavailable");
-    // Unknown-only input, including a newer page connected to an older host,
-    // must not turn into the explicit empty selection that removes everything.
-    if (ids?.length && !ids.some(id => Object.hasOwn(catalog.packs, id))) return;
-    if (ids) {
-      this.busy = ids.length ? "adding" : "removing";
-      this.options.changed();
-    }
+    if (!ids && (!current || checked(current, context(tag)))) return;
     await this.locked(async () => {
-      const state = await readJson<RecordFile>(this.ledger) ?? {
-        tag: shipped.tag, selected: [], checked: [], folders: {}, claude: {}, failures: [], available: false,
+      const previous = await readJson<RecordFile>(this.ledger);
+      const state: RecordFile = {
+        tag: previous?.tag ?? shipped.tag,
+        selected: previous?.selected ?? [],
+        folders: previous?.folders ?? {},
+        failures: previous?.failures ?? [],
+        checked: typeof previous?.checked === "string" ? previous.checked : undefined,
       };
       const newer = isNewer(shipped.tag, state.tag);
       const bundle = this.bundleCache(newer ? shipped.tag : state.tag);
       const info = newer || state.tag === shipped.tag ? shipped : await readJson<Manifest>(path.join(bundle, "manifest.json"));
       if (!info) throw new Error("Newer bundle unavailable");
       const signature = context(info.tag);
-      if (!ids && (!needsReconcile(state) || state.checked.includes(signature))) return;
+      if (!ids && checked(state, signature)) return;
       const all = Object.keys(info.packs);
       const selected = all.filter(id => (ids ?? state.selected).includes(id));
-      if (ids?.length && !selected.length) return;
+      if (ids) {
+        // Unknown-only input must never remove everything on an older host.
+        if (ids.length && !selected.length) return;
+        this.busy = selected.length ? "adding" : "removing";
+        this.options.changed();
+      }
       await this.unpack(bundle);
-      const save = () => writeJson(this.ledger, state);
-      state.selected = selected;
-      state.tag = info.tag;
-      if (ids || newer) state.checked = [];
-      await save();
+      let saved = JSON.stringify(previous);
+      const save = async () => {
+        const content = JSON.stringify(state);
+        if (content === saved) return;
+        await writeJson(this.ledger, state);
+        saved = content;
+      };
+      const selectionChanged = JSON.stringify(selected) !== JSON.stringify(state.selected);
+      if (newer || selectionChanged) {
+        state.selected = selected;
+        state.tag = info.tag;
+        state.checked = undefined;
+        await save();
+      }
       const failures = new Map<AcpProvider, SkillPackFailure["reason"]>();
-      const successful = new Set(connected);
+      if (selected.length && !selectionChanged && !newer) {
+        for (const { provider, reason } of state.failures) {
+          if (provider && !connected.includes(provider)) failures.set(provider, reason);
+        }
+      }
       const fail = (provider: AcpProvider, reason: SkillPackFailure["reason"]) => {
+        const previous = failures.get(provider);
+        if (previous === "write" || previous && retryable(previous) && !retryable(reason)) return;
         failures.set(provider, reason);
-        successful.delete(provider);
         this.options.log("[skills] " + provider + ": " + reason);
       };
 
@@ -256,7 +270,7 @@ export class SkillPacks {
       let fromCodex: Set<string> | undefined;
       if (selected.length && (roots.has(shared) || Object.hasOwn(state.folders, shared))) {
         try { fromCodex = await codexPluginPacks(this.options.codexHome, selected); }
-        catch { for (const provider of roots.get(shared) ?? []) fail(provider, "write"); }
+        catch { for (const provider of roots.get(shared) ?? ["codex"] as const) fail(provider, "write"); }
       }
       for (const root of new Set([...Object.keys(state.folders), ...roots.keys()])) {
         if (root === shared && selected.length && !fromCodex) continue;
@@ -278,33 +292,29 @@ export class SkillPacks {
             if (Object.keys(next).length) state.folders[root] = next;
             else delete state.folders[root];
             try { await save(); }
-            catch (error) { state.folders[root] = previous; throw error; }
+            catch (error) {
+              if (Object.keys(previous).length) state.folders[root] = previous;
+              else delete state.folders[root];
+              throw error;
+            }
           });
           if (conflict) for (const provider of providers) fail(provider, "existing");
         } catch {
-          for (const provider of providers.length ? providers : [root === deepSeek && root !== shared ? "deepseek" : "codex"] as const) {
+          for (const provider of providers.length ? providers : [root === shared ? "codex" : "deepseek"] as const) {
             fail(provider, "write");
           }
         }
       }
 
-      const claudeConfig = this.options.claudeConfig;
-      for (const config of new Set([...Object.keys(state.claude), ...(connected.includes("claude") ? [claudeConfig] : [])])) {
-        const owned = state.claude[config] ?? {};
-        const wanted = config === claudeConfig && connected.includes("claude") ? selected : selected.filter(id => Object.hasOwn(owned, id));
-        try {
-          const issue = await syncClaudePacks({
-            cli: this.options.claudeCli(), config, marketplace: path.join(this.root, "claude-marketplace"),
-            bundle, tag: info.tag, packs: all, wanted, owned,
-            save: async next => { state.claude[config] = { ...next }; await save(); },
-          });
-          if (issue) fail("claude", issue);
-        } catch { fail("claude", "write"); }
-      }
-      // A write that failed is tried again at the next start or when Settings opens.
-      state.checked = [...failures.values()].includes("write") ? [] : [...state.checked, signature];
-      state.failures = [...failures].map(([provider, reason]) => ({ provider, reason }));
-      state.available = selected.length > 0 && successful.size > 0;
+      try {
+        const issue = await syncClaudePacks({
+          cli: this.options.claudeCli, config: this.options.claudeConfig, marketplace: path.join(this.root, "claude-marketplace"),
+          bundle, tag: info.tag, packs: all, selected, connected: connected.includes("claude"),
+        });
+        if (issue) fail("claude", issue);
+      } catch { fail("claude", "write"); }
+      state.checked = signature;
+      state.failures = [...failures].sort(([a], [b]) => a.localeCompare(b)).map(([provider, reason]) => ({ provider, reason }));
       await save();
     });
     this.operationFailed = false;

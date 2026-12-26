@@ -22,9 +22,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
-const root = "C:/GitHub/grok-build-vscode";
+const root = fileURLToPath(new URL("../", import.meta.url));
 const OUT = path.join(root, ".screens");
 const log = (m) => console.log(`[gh-unauth] ${m}`);
 // A private repository of the owner's. Any private or nonexistent GitHub URL
@@ -35,7 +36,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "grok-unauth-"));
 const fixtureCli = path.join(root, "test", "fixtures", "fake-grok-acp.cmd");
 fs.writeFileSync(path.join(tmp, "test-config.json"), JSON.stringify({ "grok.cliPath": fixtureCli }), "utf8");
 
-const env = { ...process.env };
+const env = { ...process.env, GROK_SKILL_PACKS_TEST_HOME: path.join(tmp, "skills-home") };
 delete env.ELECTRON_RUN_AS_NODE;
 // The whole point. `credential.helper=` with an empty value CLEARS the list, so
 // git has no way to obtain a username — precisely the state of a machine where

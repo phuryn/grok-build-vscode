@@ -187,7 +187,7 @@ try {
   writeHeavyMeta(qa);
   const filler = writeFillerSessions(qa);
   if (filler) log(`wrote ${filler} synthesised conversations beside the fixture's ${qa.sessions.length}`);
-  const env = { ...process.env, GROK_HOME: qa.grokHome };
+  const env = { ...process.env, GROK_HOME: qa.grokHome, GROK_SKILL_PACKS_TEST_HOME: path.join(userData, "skills-home") };
   delete env.ELECTRON_RUN_AS_NODE;
   const electronArgs = JSON.parse(process.env.OPEN_TIMING_ELECTRON_ARGS || "[]");
   assert.ok(Array.isArray(electronArgs) && electronArgs.every((arg) => typeof arg === "string"));

@@ -96,6 +96,7 @@ describe("provider continuation in real Electron", () => {
         NODE_ENV: "test",
         GROK_DESKTOP_TEST_ALLOW_MULTIPLE: "1",
         GROK_HOME: grokHome,
+        GROK_SKILL_PACKS_TEST_HOME: path.join(userData, "skills-home"),
         CODEX_HOME: path.join(userData, "codex-home"),
         GROK_TEST_CODEX_ACP_ADAPTER_PATH: codexCli,
         FAKE_CODEX_SPAWN_SINK: path.join(userData, "codex-events.jsonl"),

@@ -111,6 +111,7 @@ describe("desktop Electron app (real window + fake CLI)", () => {
     fs.writeFileSync(path.join(workspace, "src", "hello.ts"), "export const n = 1;\n");
 
     userData = fs.mkdtempSync(path.join(os.tmpdir(), "grok-desk-ud-"));
+    fs.writeFileSync(path.join(userData, "globalState.json"), JSON.stringify({ "grok.providerConnections.v2": { grok: true } }));
     configJson = path.join(userData, "test-config.json");
     openSink = path.join(userData, "open-sink.txt");
     fs.writeFileSync(
@@ -129,6 +130,7 @@ describe("desktop Electron app (real window + fake CLI)", () => {
       ],
       env: {
         ...stripElectronRunAsNode(process.env),
+        GROK_SKILL_PACKS_TEST_HOME: path.join(userData, "skills-home"),
         GROK_DESKTOP_OPEN_SINK: openSink,
       },
       timeout: 60_000,
@@ -1036,13 +1038,14 @@ describe("desktop single-instance lock (real second launch)", () => {
     const cfg = path.join(ud, "test-config.json");
     fs.writeFileSync(path.join(ws, "readme.txt"), "si\n");
     fs.writeFileSync(cfg, JSON.stringify({ "grok.cliPath": fixtureCli() }), "utf8");
+    const env = { ...stripElectronRunAsNode(process.env), GROK_SKILL_PACKS_TEST_HOME: path.join(ud, "skills-home") };
 
     let first: ElectronApplication | undefined;
     try {
       first = await electron.launch({
         executablePath: electronExe,
         args: [mainJs, `--workspace=${ws}`, `--user-data-dir=${ud}`, `--config-json=${cfg}`],
-        env: stripElectronRunAsNode(process.env),
+        env,
         timeout: 60_000,
       });
       const win1 = await first.firstWindow({ timeout: 60_000 });
@@ -1056,7 +1059,7 @@ describe("desktop single-instance lock (real second launch)", () => {
             electronExe,
             [mainJs, `--workspace=${ws}`, `--user-data-dir=${ud}`, `--config-json=${cfg}`],
             {
-              env: stripElectronRunAsNode(process.env),
+              env,
               stdio: ["ignore", "pipe", "pipe"],
             },
           );
@@ -1127,6 +1130,7 @@ describe("desktop multi-folder rail + isolation", () => {
     fs.writeFileSync(path.join(wsB, "b.txt"), "project B\n");
 
     userData = fs.mkdtempSync(path.join(os.tmpdir(), "grok-mf-ud-"));
+    fs.writeFileSync(path.join(userData, "globalState.json"), JSON.stringify({ "grok.providerConnections.v2": { grok: true } }));
     // Persist both open folders before launch (config store multi-folder shape).
     fs.writeFileSync(
       path.join(userData, "config.json"),
@@ -1145,7 +1149,7 @@ describe("desktop multi-folder rail + isolation", () => {
         `--workspace=${wsA}`,
         `--user-data-dir=${userData}`,
       ],
-      env: stripElectronRunAsNode(process.env),
+      env: { ...stripElectronRunAsNode(process.env), GROK_SKILL_PACKS_TEST_HOME: path.join(userData, "skills-home") },
       timeout: 60_000,
     });
     page = await app.firstWindow({ timeout: 60_000 });
@@ -1332,6 +1336,7 @@ describe("desktop rail: case-mismatched session catalog (selected project)", () 
       env: {
         ...stripElectronRunAsNode(process.env),
         GROK_HOME: grokHome,
+        GROK_SKILL_PACKS_TEST_HOME: path.join(userData, "skills-home"),
       },
       timeout: 60_000,
     });

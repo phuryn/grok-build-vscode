@@ -1682,16 +1682,17 @@ export class GrokSidebar {
     // Once per person, so not under a workspace's own Grok home.
     this.starPromptRecord = new StarPromptRecord(path.join(os.homedir(), ".grok", "client-state"), fs);
     this.providerConnectionState = this.migrateProviderConnections();
-    const skillHome = os.homedir();
+    const testSkillHome = process.env.GROK_SKILL_PACKS_TEST_HOME;
+    const skillHome = testSkillHome || os.homedir();
     if (context.extensionUri?.fsPath) {
       this.skillPacks = new SkillPacks({
         home: skillHome,
         bundle: path.join(context.extensionUri.fsPath, "resources", "skill-packs"),
         connected: () => INTERNAL_PROVIDERS.filter(provider => this.hasProviderConsent(provider)),
-        claudeCli: () => this.locateProvider("claude"),
-        claudeConfig: path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(skillHome, ".claude")),
-        codexHome: resolveCodexHome(),
-        deepSeekAgentsHome: process.env.DSH_AGENTS_HOME,
+        claudeCli: () => testSkillHome ? undefined : this.locateProvider("claude"),
+        claudeConfig: path.resolve((!testSkillHome && process.env.CLAUDE_CONFIG_DIR) || path.join(skillHome, ".claude")),
+        codexHome: testSkillHome ? path.join(skillHome, ".codex") : resolveCodexHome(),
+        deepSeekAgentsHome: testSkillHome ? undefined : process.env.DSH_AGENTS_HOME,
         changed: () => this.postSkillPacks(),
         log: line => this.host.appendLine(line),
       });

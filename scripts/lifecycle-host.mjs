@@ -115,6 +115,7 @@ export function lifecycleChildEnv(envIn, { grokHome, userData }) {
   const env = { ...envIn };
   delete env.ELECTRON_RUN_AS_NODE;
   env.GROK_HOME = path.resolve(grokHome);
+  env.GROK_SKILL_PACKS_TEST_HOME = path.join(userData, "skills-home");
   env.NODE_ENV = "test";
   env.GROK_DESKTOP_TEST_ALLOW_MULTIPLE = "1";
   env.GROK_DESKTOP_USER_DATA = userData;

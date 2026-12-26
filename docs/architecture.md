@@ -759,15 +759,25 @@ purpose. The host resolves them against its shipped catalog. Closing Settings
 doesn't cancel the operation. Later connections inherit the saved selection.
 
 `scripts/sync-skill-packs.mjs` sources the release at packaging time. At runtime,
-`SkillPacks` reconciles a new selection, a new connected agent, or a newer
-bundled tag in the background. The versioned copy and ownership record under
-`~/.grok/client-state/skill-packs` are shared by both hosts. The newest set wins.
-Plain skills use the shared user skill folder. Claude Code uses a local
-marketplace at user scope to preserve plugin-qualified skill names. Existing
-Product Engineering plugins stay with their owner. A Codex plugin excludes
-the corresponding shared copy to avoid loading the same skills twice.
-Filesystem checks preserve pre-existing folders and relinquish an installed
-folder when its contents have been edited.
+`SkillPacks` reconciles the saved selection in the background when the connected
+agents or bundled tag change. Startup and Settings opening retry failed writes
+and missing CLIs. Both hosts share the versioned bundle, selection, last checked
+context, failures and plain-folder hashes under `~/.grok/client-state/skill-packs`.
+The newest bundle wins. Each host derives Settings availability from its
+current connections, the selection and the recorded failures.
+
+Plain skills use the shared user skill folder. A Codex plugin excludes the
+corresponding shared copy. Ownership follows content hashes. Existing and edited
+folders stay in place, unreadable folders retain ownership for retry, and
+transaction backups sit inside the skills folder while it is changed.
+
+Claude Code uses the local AFK Pilot marketplace at user scope to preserve
+plugin-qualified names. Claude's installed-plugin registry supplies ownership
+and versions. An upstream Product Engineering plugin covers every project only
+at user scope. The same scope rule applies when deciding whether to offer the
+built-in delegation guide. When the last AFK Pilot plugin is removed and none
+is wanted, the host unregisters its marketplace and clears the published and
+retired Claude copies. The unpacked bundle also serves the delegation guide.
 
 ### Cross-agent helpers
 

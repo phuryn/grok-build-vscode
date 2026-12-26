@@ -64,6 +64,7 @@ for kind in appimage deb; do
       HOME="/home/$smoke_user" USER="$smoke_user" LOGNAME="$smoke_user" PATH=/usr/bin:/bin \
       GROK_DESKTOP_WORKSPACE="$scratch/workspace" \
       GROK_DESKTOP_USER_DATA="$scratch/profile-$kind" \
+      GROK_SKILL_PACKS_TEST_HOME="$scratch/profile-$kind/skills-home" \
       GROK_DESKTOP_CONFIG_JSON="$scratch/config.json" \
       xvfb-run -a python3 "$scratch/smoke.py" "$kind" "$executable" "$scratch/$kind.log"
     sudo cat "$scratch/$kind.log"

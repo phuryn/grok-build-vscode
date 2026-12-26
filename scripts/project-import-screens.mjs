@@ -30,6 +30,7 @@ const env = {
   NODE_ENV: "test",
   GROK_DESKTOP_TEST_ALLOW_MULTIPLE: "1",
   GROK_HOME: qa.grokHome,
+  GROK_SKILL_PACKS_TEST_HOME: join(fixture, "skills-home"),
   CLAUDE_CONFIG_DIR: join(fixture, "claude"),
   CODEX_HOME: join(fixture, "codex"),
   GEMINI_HOME: join(fixture, "gemini"),
