@@ -66,7 +66,7 @@ export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boo
   }] : []),
   {
     name: "start_helper",
-    description: `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agents.includes("vibe") ? "For ‘let Mistral write the tests’, use agent=vibe, mode=build. " : ""}${guide ? "Read delegation_guide before a large handoff. " : ""}Helpers see only their task. Verify their work and merge build branches. ${reviewAvailable ? "For independent review use a fresh Codex review with the instructions in task or task_file. " : ""}If asked for consent, end your turn.`,
+    description: `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agents.includes("vibe") ? "For ‘let Mistral write the tests’, use agent=vibe, mode=build. " : ""}${guide ? "Read delegation_guide before a large handoff. " : ""}Helpers see only their task. Build paths are translated to the helper's worktree. Verify their work and merge build branches. ${reviewAvailable ? "For independent review use a fresh Codex review with the instructions in task or task_file. " : ""}If asked for consent, end your turn.`,
     inputSchema: { type: "object", properties: {
       agent: { type: "string", ...(agents.length ? { enum: agents } : {}) },
       title: { type: "string", minLength: 1, maxLength: 100 },

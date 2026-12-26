@@ -1912,6 +1912,17 @@ describe("startSession bounded spawn retry", () => {
     });
   });
 
+  it("keeps a conversation's helpers through a restart of its agent and retires them with the conversation", async () => {
+    const sidebar = makeSidebar("/repo");
+    const session: Session = sidebar.focused;
+    await sidebar.startSession("a-chat", session);
+    sidebar.agentHelpers = { stopAll: vi.fn(async () => {}), working: false };
+    await sidebar.startSession("a-chat", session);
+    expect(sidebar.agentHelpers.stopAll).not.toHaveBeenCalled();
+    await sidebar.startSession(undefined, session);
+    expect(sidebar.agentHelpers.stopAll).toHaveBeenCalledWith(session, true, expect.any(String));
+  });
+
   it("emits onboarding on the first credential failure and does not retry", async () => {
     startControl.failWith = "401 Unauthorized";
     startControl.failuresRemaining = 5;

@@ -14,6 +14,7 @@
  * globally to every module.
  */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { PullRequestTarget } from "../git-status";
 import {
   DesktopConversationArg,
   type DesktopMainCloseSnapshot, type DesktopPaneCloseSnapshot,
@@ -102,7 +103,7 @@ contextBridge.exposeInMainWorld("grokDesktopFileTree", {
    * renderer sends becomes a git argument without passing a validator there.
    */
   gitStatus: (root?: string) => ipcRenderer.invoke("desk-ft:git-status", root),
-  gitPullRequest: (action: "read" | "create", target: { expectedBranch: string; expectedHead: string }, root?: string) =>
+  gitPullRequest: (action: "read" | "create", target: PullRequestTarget, root?: string) =>
     ipcRenderer.invoke("desk-ft:git-pull-request", action, target, root),
   gitDiff: (relPath: string, root?: string) => ipcRenderer.invoke("desk-ft:git-diff", relPath, root),
   gitRun: (request: {

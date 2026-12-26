@@ -11,16 +11,28 @@ import { HELPER_APP_CLOSED, HelperCardHistory } from "../src/helper-card-history
 import { HELPER_CONSENT_PREFIX, HELPER_REPORT_INTRO, isHelperMcpPermission } from "../src/agent-helper-policy";
 import { ManagedWorktrees } from "../src/managed-worktrees";
 import { runGit } from "../src/git-run";
+import * as gitRun from "../src/git-run";
+import * as helperReview from "../src/codex-helper-review";
 import type { HostMsg } from "../src/protocol";
 import { allowFromRemote, bracketRemoteSnapshot, remoteRequiresBoundSession } from "../src/remote-policy";
 import { parseRemoteWebviewMsg } from "../src/remote-frames";
-import { Session } from "../src/session";
+import { beginTurn, Session } from "../src/session";
+import { hasLiveDelegatedWork } from "../src/remote-delegated-work";
+import { bubbleMapIsConsistent, replayUserBoundaries, resolveEditRewindTarget, type RewindPoint } from "../src/rewind";
 import { GrokSidebar } from "../src/sidebar";
 import { bootWebview, click, dispatch } from "./webview-harness";
+
+vi.mock("node:fs/promises", async importOriginal => ({ ...await importOriginal<typeof fs>() }));
 
 const fake = path.join(__dirname, "fixtures", process.platform === "win32" ? "fake-grok-acp.cmd" : "fake-grok-acp.sh");
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 
 async function setup(git = true, gitRunner: typeof runGit = runGit) {
   // macOS reaches its temporary folder through a link, and a worktree is matched by its real path.
@@ -45,6 +57,7 @@ async function setup(git = true, gitRunner: typeof runGit = runGit) {
   const history = new HelperCardHistory(path.join(dir, "cards"), () => {});
   const worktrees = new ManagedWorktrees(path.join(dir, "worktrees"), gitRunner);
   const created: string[] = [];
+  const prompts: string[] = [];
   const registry = new AgentHelpers({
     worktrees,
     async createClient(request, folder, signal) {
@@ -56,13 +69,23 @@ async function setup(git = true, gitRunner: typeof runGit = runGit) {
         env: { ...process.env, GROK_HOME: path.join(dir, "grok") }, log: () => {},
       });
       client.fsWrite = (file, content) => fs.writeFile(path.resolve(folder, file), content, "utf8");
+      const prompt = client.prompt.bind(client);
+      client.prompt = (text, ...args) => {
+        if (typeof text === "string") prompts.push(text);
+        return prompt(text, ...args);
+      };
       return client;
     },
+    identity: (owner: Session) => owner.activeSessionId,
     stillAuthorized: () => true,
+    closeConsent: (owner, handle) => { owner.pendingPermissions.delete(HELPER_CONSENT_PREFIX + handle); },
     releaseTerminals: () => {}, emit: (_lead, frame) => frames.push(frame), notify: notifications, activity: () => {},
     persist: (owner: Session) => {
       const offset = frames.length;
-      return frame => { if (owner.activeSessionId) history.save(owner.activeSessionId, frame, 1, undefined, offset); };
+      const { activeSessionId, userMessageCount } = owner;
+      return (frame, replaceOnly) => {
+        if (activeSessionId) history.save(activeSessionId, frame, userMessageCount, undefined, offset, replaceOnly);
+      };
     },
     history: (owner: Session) => owner.activeSessionId ? history.load(owner.activeSessionId).map(card => card.frame) : [],
   });
@@ -71,7 +94,7 @@ async function setup(git = true, gitRunner: typeof runGit = runGit) {
   const start = async (task: string, mode: HelperRequest["mode"] = "build") =>
     JSON.parse((await registry.start(lead, { agent: "grok", title: "Test", mode, task }, project, false, () => {})).text);
   const check = async (handle: string) => JSON.parse((await registry.call(lead, "check_helper", { handle, wait_seconds: 35 })).text);
-  return { dir, cwd, project, sh, lead, start, check, registry, frames, created, notifications };
+  return { dir, cwd, project, sh, lead, start, check, registry, frames, created, prompts, notifications, history, worktrees };
 }
 
 describe("helper ACP and worktrees", () => {
@@ -313,6 +336,7 @@ it("remembers a refusal for the lead and presents a project approval only once w
 
 it("resets the start budget when the person writes and lets helper reports bypass the message inbox cap", async () => {
   const { registry, lead, project } = await setup(false);
+  lead.activeSessionId = "lead";
   const leadState = (registry as any).lead(lead);
   leadState.starts = MAX_HELPER_STARTS;
   const request = { agent: "grok", title: "Inspect", task: "SCENARIO_HELPER_WRITE", mode: "read" } as const;
@@ -325,7 +349,6 @@ it("resets the start budget when the person writes and lets helper reports bypas
   await vi.waitFor(() => expect(registry.hasNotification(lead)).toBe(true), { timeout: 15_000 });
   const sidebar = Object.create(GrokSidebar.prototype);
   lead.client = { sessionId: "lead" } as Session["client"];
-  lead.activeSessionId = "lead";
   lead.hasHistory = true;
   lead.queuedSends = [{ text: "Person's message", chips: [] }];
   const prompt = vi.fn();
@@ -472,6 +495,383 @@ it("shows only the helper card when the lead's harness reports tools and result 
   expect(doc.querySelector(".helper-details")?.textContent).toContain("TaskWrite testsResultA test file was drafted.");
   expect(doc.querySelector(".helper-details")?.textContent).toContain("Mistral 5 Flash · afk/helper-tests");
 });
+
+it("rewrites absolute build paths on every prompt while keeping the brief on the card", async () => {
+  const { cwd, sh, start, check, lead, registry, frames, created, prompts } = await setup();
+  await fs.writeFile(path.join(cwd, "base.txt"), "Personal edits\n");
+  const before = await sh("status", "--short");
+  const slash = (value: string) => value.replace(/\\/g, "/");
+  const variants = (value: string) => process.platform === "win32" ? [
+    `${value}\\base.txt`, `${slash(value).toLowerCase()}/base.txt`,
+    slash(value).replace(/^([a-z]):/i, (_, drive) => "/" + drive.toLowerCase()) + "/base.txt",
+  ] : [`${value}/base.txt`];
+  const paths = variants(cwd);
+  const task = `SCENARIO_HELPER_WRITE ${paths.map(file => '"' + file + '"').join(" ")} "${slash(cwd)}/" "${slash(cwd)}-sibling/base.txt"`;
+  const { handle } = await start(task);
+  expect(await check(handle)).toMatchObject({ status: "reported" });
+  const checkout = created[0];
+  const correct = (prompt: string) => {
+    for (const [index, file] of variants(checkout).entries()) {
+      expect(process.platform === "win32" && index === 1 ? prompt.toLowerCase() : prompt).toContain(file);
+    }
+    for (const file of paths) expect(prompt).not.toContain(file);
+    expect(prompt).toContain(`"${slash(checkout)}/"`);
+    expect(prompt).toContain(`"${slash(cwd)}-sibling/base.txt"`);
+    expect(prompt).toContain(`Work in ${checkout} and leave your changes there. The original project folder is off limits for edits.`);
+  };
+  correct(prompts[0]);
+  expect((frames.at(-1) as HelperCard).snapshot.rawInput).toEqual({ prompt: task });
+  const correction = task + " Correction";
+  await registry.call(lead, "message_helper", { handle, task: correction });
+  expect(await check(handle)).toMatchObject({ status: "reported" });
+  correct(prompts[1]);
+  expect((frames.at(-1) as HelperCard).snapshot.rawInput).toEqual({ prompt: correction });
+  expect(await sh("status", "--short")).toBe(before);
+  expect(await fs.readFile(path.join(cwd, "base.txt"), "utf8")).toBe("Personal edits\n");
+  const read = await start(task, "read");
+  await check(read.handle);
+  expect(prompts[2]).toContain(task);
+  expect(prompts[2]).not.toContain("off limits for edits");
+}, 90_000);
+
+it("leaves a build folder outside the managed checkout untouched", async () => {
+  const { cwd, sh, project, lead, registry, check, created, worktrees } = await setup();
+  const nested = path.join(cwd, "nested");
+  const elsewhere = path.join(cwd, "elsewhere");
+  await fs.mkdir(elsewhere);
+  if (process.platform !== "win32") {
+    await fs.symlink(elsewhere, nested);
+    await sh("add", "nested");
+  } else {
+    // Keep the Windows test independent of symlink privileges. Simulate the
+    // realpath of the committed link after Git lays out the checkout.
+    await fs.mkdir(nested);
+    await fs.writeFile(path.join(nested, "file.txt"), "Test");
+    await sh("add", "nested");
+  }
+  await sh("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Nested project");
+  if (process.platform !== "win32") {
+    await fs.unlink(nested);
+    await fs.mkdir(nested);
+  } else {
+    const create = worktrees.create.bind(worktrees);
+    const realpath = fs.realpath;
+    vi.spyOn(worktrees, "create").mockImplementation(async (...args) => {
+      const checkout = await create(...args);
+      const resolved = vi.spyOn(fs, "realpath").mockImplementation(async file =>
+        file === path.join(checkout.cwd, "nested") ? elsewhere : realpath(file));
+      cleanups.push(async () => resolved.mockRestore());
+      return checkout;
+    });
+  }
+  const reply = await registry.start(lead, { agent: "grok", title: "Nested", mode: "build", task: "SCENARIO_HELPER_WRITE" },
+    { ...project, cwd: nested }, false, () => {});
+  const report = await check(JSON.parse(reply.text).handle);
+  expect(report).toMatchObject({ status: "failed", reason: "The helper's project folder resolves outside its checkout." });
+  expect(created).toEqual([]);
+});
+
+it.each(["no", "yes"] as const)("shows only the task file path while waiting for %s", async answer => {
+  const { dir, cwd, project, lead, registry, frames, history, prompts } = await setup();
+  const other = path.join(dir, "other-project");
+  await fs.mkdir(other);
+  const secret = "SCENARIO_HELPER_WRITE private task text";
+  await fs.writeFile(path.join(other, "task.txt"), secret);
+  lead.activeSessionId = "consent-file";
+  lead.provider = "claude";
+  lead.client = { usesClientPlanGate: false } as AcpClient;
+  const ask = vi.fn();
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    helperRoot: path.join(dir, "markers"), appPurpose: () => "coding", usableProviders: () => ["claude", "grok"],
+    helperProject: () => ({ ...project, cwd: other, consentKey: other, label: "Other project" }),
+    sessionCwd: () => cwd, agentHelpers: registry, askHelperConsent: ask,
+  });
+  const started = await sidebar.callHelperTool(lead, "start_helper", {
+    agent: "grok", mode: "read", title: "Read a task", project: "Other project", task_file: "task.txt",
+  });
+  const { handle } = JSON.parse(started.text);
+  expect(ask).toHaveBeenCalled();
+  expect((frames.at(-1) as HelperCard).snapshot.rawInput).toEqual({ prompt: "task.txt" });
+  expect(JSON.stringify(bracketRemoteSnapshot(frames, true))).not.toContain(secret);
+  expect(JSON.stringify(history.load(lead.activeSessionId))).not.toContain(secret);
+  registry.consent(lead, handle, answer === "yes");
+  if (answer === "yes") {
+    await vi.waitFor(() => expect(prompts[0] ?? "").toContain(secret), { timeout: 15_000 });
+  } else {
+    expect(JSON.stringify(frames)).not.toContain(secret);
+    expect(JSON.stringify(history.load(lead.activeSessionId))).not.toContain(secret);
+    expect(prompts).toEqual([]);
+  }
+});
+
+it.each([false, true])("invalidates a build checking Git when the lead stops (closing=%s)", async closing => {
+  const { lead, project, registry, created } = await setup();
+  const gotStatus = deferred<void>();
+  const release = deferred<void>();
+  const git = gitRun.runGit;
+  const mock = vi.spyOn(gitRun, "runGit").mockImplementation(async (cwd, args, options) => {
+    if (args.includes("--porcelain=v2")) {
+      gotStatus.resolve();
+      await release.promise;
+    }
+    return git(cwd, args, options);
+  });
+  try {
+    const pending = registry.start(lead, { agent: "grok", mode: "build", title: "Test", task: "SCENARIO_HELPER_WRITE" },
+      project, false, () => {});
+    await gotStatus.promise;
+    await registry.stopAll(lead, closing);
+    registry.personSent(lead);
+    release.resolve();
+    expect(await pending).toMatchObject({ isError: true });
+    expect(created).toEqual([]);
+  } finally {
+    release.resolve();
+    mock.mockRestore();
+  }
+});
+
+it("invalidates a build still reading its approved task file when the editor closes and reopens", async () => {
+  const { dir, project, lead, registry, created } = await setup();
+  lead.provider = "claude";
+  lead.autoApprove = true;
+  lead.client = { usesClientPlanGate: false } as AcpClient;
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    helperRoot: path.join(dir, "markers"), appPurpose: () => "coding", usableProviders: () => ["claude", "grok"],
+    helperProject: () => project, agentHelpers: registry,
+  });
+  const started = deferred<void>();
+  const release = deferred<string>();
+  const read = vi.spyOn(helperReview, "readReviewPrompt").mockImplementation(() => {
+    started.resolve();
+    return release.promise;
+  });
+  try {
+    const pending = sidebar.callHelperTool(lead, "start_helper", {
+      agent: "grok", mode: "build", title: "Test", task_file: "task.txt",
+    });
+    await started.promise;
+    await registry.stopAll(lead, true);
+    registry.personSent(lead);
+    release.resolve("SCENARIO_HELPER_WRITE");
+    expect(await pending).toMatchObject({ isError: true });
+    expect(created).toEqual([]);
+  } finally {
+    release.resolve("");
+    read.mockRestore();
+  }
+});
+
+it.each(["stop", "close", "no"] as const)("blocks a file correction if %s happens while reading it", async action => {
+  const { lead, start, registry, check, prompts, project } = await setup(false);
+  const { handle } = await start("SCENARIO_HELPER_WRITE", "read");
+  expect(await check(handle)).toMatchObject({ status: "reported" });
+  const gotRead = deferred<void>();
+  const release = deferred<string>();
+  const mock = vi.spyOn(helperReview, "readReviewPrompt").mockImplementation(() => {
+    gotRead.resolve();
+    return release.promise;
+  });
+  try {
+    const correction = registry.call(lead, "message_helper", { handle, task_file: "update.txt" });
+    await gotRead.promise;
+    if (action === "no") {
+      const asked = await registry.start(lead, { agent: "grok", title: "Another project", mode: "read", task: "Inspect" },
+        { ...project, consentKey: "another" }, true, () => {});
+      registry.consent(lead, JSON.parse(asked.text).handle, false);
+    } else await registry.stopAll(lead, action === "close");
+    release.resolve("SCENARIO_HELPER_WRITE Correction");
+    expect(await correction).toMatchObject({ isError: true });
+    expect((await registry.call(lead, "message_helper", { handle, task: "Another correction" })).isError)
+      .toBe(action === "stop" ? undefined : true);
+    if (action !== "stop") expect(prompts).toHaveLength(1);
+  } finally {
+    release.resolve("");
+    mock.mockRestore();
+  }
+});
+
+it("settles the warm card when its editor closes and clears the reaper blocker", async () => {
+  const { lead, start, frames, registry, history } = await setup(false);
+  lead.activeSessionId = "warm-close";
+  beginTurn(lead);
+  const { handle } = await start("SCENARIO_HELPER_WAIT", "read");
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    agentHelpers: registry, editorChats: new Set(), host: {}, parkBoundEditorDraft: vi.fn(),
+    postProjectsRailChatTarget: vi.fn(), persistDesktopConversationLayout: vi.fn(),
+  });
+  const tab = { session: lead, panel: {} };
+  sidebar.editorChats.add(tab);
+  expect(hasLiveDelegatedWork(frames)).toBe(true);
+  sidebar.forgetEditorChat(tab);
+  await registry.stopAll(lead, true);
+  expect((frames.at(-1) as HelperCard).snapshot).toMatchObject({
+    toolCallId: handle, status: "cancelled", stopToken: undefined, _meta: { helperCard: { state: "stopped" } },
+  });
+  expect(hasLiveDelegatedWork(frames)).toBe(false);
+  expect(history.load(lead.activeSessionId)[0].frame.snapshot.status).toBe("cancelled");
+  expect(registry.hasNotification(lead)).toBe(false);
+});
+
+it("delivers a report that lands while the lead's agent restarts", async () => {
+  const { lead, start, registry } = await setup(false);
+  lead.activeSessionId = "same-chat";
+  await start("SCENARIO_HELPER_WRITE", "read");
+  lead.activeSessionId = undefined;
+  await vi.waitFor(() => expect(registry.working).toBe(false), { timeout: 20_000 });
+  lead.activeSessionId = "same-chat";
+  expect(registry.takeNotifications(lead)).toContain("AFK Pilot helper results");
+});
+
+it("retires the old helpers when Just Restart reuses their lead session", async () => {
+  const { lead, start, registry, frames, history } = await setup(false);
+  lead.activeSessionId = "old-chat";
+  const { handle } = await start("SCENARIO_HELPER_WAIT", "read");
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    agentHelpers: registry, emit: vi.fn(), startSession: vi.fn(async () => { lead.activeSessionId = "new-chat"; }),
+  });
+  await sidebar.restartSession("clear", lead);
+  registry.personSent(lead);
+  expect(registry.hasNotification(lead)).toBe(false);
+  expect((await registry.call(lead, "check_helper", { handle })).isError).toBe(true);
+  expect((frames.at(-1) as HelperCard).snapshot.status).toBe("cancelled");
+  expect(history.load("old-chat")).toHaveLength(1);
+  expect(history.load("new-chat")).toHaveLength(0);
+});
+
+it("keeps earlier helpers on rewind and removes discarded live and saved work", async () => {
+  const { lead, project, registry, check, history, frames } = await setup();
+  lead.activeSessionId = "rewind-helpers";
+  const launch = async (turn: number, task: string, ask = false) => {
+    lead.userMessageCount = turn;
+    const result = await registry.start(lead, { agent: "grok", mode: "read", title: "Inspect", task }, project,
+      ask, id => lead.pendingPermissions.set(HELPER_CONSENT_PREFIX + id, {} as never), { turn });
+    return JSON.parse(result.text).handle as string;
+  };
+  const earlier = await launch(1, "SCENARIO_HELPER_WRITE");
+  expect(await check(earlier)).toMatchObject({ status: "reported" });
+  const report = await launch(2, "SCENARIO_HELPER_WRITE");
+  await vi.waitFor(() => expect(registry.hasNotification(lead)).toBe(true), { timeout: 20_000 });
+  const running = await launch(2, "SCENARIO_HELPER_WAIT");
+  const asked = await launch(3, "SCENARIO_HELPER_WRITE", true);
+  lead.buffer = [
+    { type: "userMessage", text: "First" }, ...frames.filter(f => (f as HelperCard).snapshot.toolCallId === earlier),
+    { type: "userMessage", text: "Second" }, ...frames.filter(f => (f as HelperCard).snapshot.toolCallId !== earlier),
+    { type: "userMessage", text: "Third" },
+  ];
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    agentHelpers: registry, helperCards: history, emitLocalTransient: vi.fn(), sendRemoteHistorySnapshot: vi.fn(),
+  });
+  sidebar.applyRewindToView(lead, 1);
+  expect(lead.pendingPermissions.size).toBe(0);
+  expect(registry.hasNotification(lead)).toBe(false);
+  for (const handle of [running, report, asked]) {
+    expect((await registry.call(lead, "check_helper", { handle })).isError).toBe(true);
+  }
+  expect(JSON.parse((await registry.call(lead, "check_helper", { handle: earlier })).text).status).toBe("reported");
+  expect(history.load(lead.activeSessionId).map(card => card.frame.snapshot.toolCallId)).toEqual([earlier]);
+  expect(sidebar.emitLocalTransient).toHaveBeenCalledWith(lead, {
+    type: "truncateMessages", surviving: 1, discardedHelpers: expect.arrayContaining([running, report, asked]),
+  });
+});
+
+it("returns the lead to working with a helper consent still on screen", () => {
+  const lead = new Session();
+  beginTurn(lead);
+  lead.status = "needs-you";
+  lead.pendingPermissions.set(HELPER_CONSENT_PREFIX + "question", {} as never);
+  const keepAwake = vi.fn();
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    touch: vi.fn(), refreshKeepAwake: keepAwake, sessionHasViewingSurface: () => true,
+  });
+  sidebar.noteAnswered(lead);
+  expect(lead.status).toBe("working");
+  expect(keepAwake).toHaveBeenCalled();
+  expect(lead.pendingPermissions.size).toBe(1);
+});
+
+it.each(["live", "reopened", "linked", "report in linked prefix"] as const)(
+  "keeps Vibe Edit ordinals and Grok restore points aligned with a hidden report (%s)", async mode => {
+    const remote = mode.startsWith("linked") || mode === "report in linked prefix";
+    const replay = mode !== "live";
+    const hidden = HELPER_REPORT_INTRO + '\n\n{"status":"reported"}';
+    const before = mode === "linked" ? Array.from({ length: 10 }, (_, index) => "Older " + index) : [];
+    const after = mode === "report in linked prefix" ? Array.from({ length: 9 }, (_, index) => "Newer " + index) : [];
+    const prompts = [...before, "First", "Second", hidden, "Third", ...after];
+    const frames: HostMsg[] = prompts.flatMap((text, index): HostMsg[] => [
+      ...(replay
+        ? text === hidden ? [
+          { type: "userMessageChunk" as const, text: text.slice(0, 20), startsMessage: true, vibeMessageId: "id-" + index },
+          { type: "userMessageChunk" as const, text: text.slice(20) },
+        ] : [{ type: "userMessageChunk" as const, text, startsMessage: true, vibeMessageId: "id-" + index }]
+        : [{ type: "userMessage" as const, text, vibeMessageId: "id-" + index }]),
+      { type: "messageChunk", text: "Done" }, { type: "agentEnd" },
+    ]);
+    const history = remote ? bracketRemoteSnapshot(frames, true)
+      : replay ? [{ type: "historyReplay", active: true }, ...frames, { type: "historyReplay", active: false }] : frames;
+    for (const provider of ["vibe", "grok"] as const) {
+      const { window, doc, posted } = bootWebview({ remote });
+      dispatch(window, { type: "initialState", capabilities: { remoteRewind: true } });
+      dispatch(window, { type: "providerState", providers: [{ id: provider, connected: true }] });
+      dispatch(window, { type: "session", sessionId: "edit-report", provider, vibeRewind: provider === "vibe", models: [] });
+      dispatch(window, { type: "sessionName", sessionId: "edit-report", name: "Report between prompts", cwd: "/work", hasHistory: true });
+      for (const frame of history) dispatch(window, frame);
+      expect(doc.getElementById("messages")?.textContent).not.toContain("AFK Pilot helper results.");
+      const visible = [...doc.querySelectorAll<HTMLElement>(".msg.user")];
+      const texts = mode === "report in linked prefix" ? ["Third"] : ["First", "Second", "Third"];
+      for (const text of texts) {
+        const index = prompts.indexOf(text);
+        const bubble = visible.find(el => el.querySelector(".body")?.textContent === text);
+        expect(bubble?.dataset.userBubbleIndex).toBe(String(index));
+        const edit = provider === "vibe" || index === prompts.length - 1;
+        const button = bubble!.querySelector<HTMLButtonElement>(edit ? ".msg-edit-btn" : ".msg-rewind-btn")!;
+        expect(button.hidden).toBe(false);
+        click(window, button);
+        const request = posted.at(-1)!;
+        expect(request).toMatchObject({
+          type: edit ? "editLastMessage" : "rewindSession", userBubbleIndex: index, totalUserBubbles: prompts.length, text,
+        });
+        if (provider === "grok") {
+          const points = prompts.map((promptPreview, promptIndex) => ({ promptPreview, promptIndex }) as RewindPoint);
+          expect(bubbleMapIsConsistent(points, request.totalUserBubbles)).toBe(true);
+          expect(resolveEditRewindTarget(points, request.userBubbleIndex)?.promptPreview).toBe(text);
+          const executeRewind = vi.fn(async () => ({
+            success: true, targetPromptIndex: index, revertedFiles: [], mode: "conversation_only",
+          }));
+          const session = Object.assign(new Session(), {
+            activeSessionId: "edit-report", buffer: frames, userMessageCount: prompts.length, hasHistory: true,
+            client: { sessionId: "edit-report", listRewindPoints: async () => points, executeRewind } as unknown as AcpClient,
+          });
+          const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+            host: { appendLine: vi.fn() }, reportRequester: vi.fn(), focused: session, applyRewindToView: vi.fn(),
+            truncateSessionCardsAfterRewind: vi.fn(), restoreComposerFor: vi.fn(),
+          });
+          await sidebar.editLastMessage(index, text, request.totalUserBubbles, session, undefined, undefined, true, true);
+          expect(executeRewind).toHaveBeenCalledWith({ targetPromptIndex: index, mode: "conversation_only" });
+          expect(sidebar.applyRewindToView).toHaveBeenCalledWith(session, index);
+        } else {
+          const session = new Session();
+          const messageId = "id-" + index;
+          const preview = vi.fn(async () => []);
+          const rewind = vi.fn(async () => ({ messageContent: text, restoreErrors: [] }));
+          Object.assign(session, { activeSessionId: "edit-report", buffer: frames, userMessageCount: prompts.length,
+            client: { sessionId: "edit-report", vibeRewindPreview: preview, rewindVibe: rewind } });
+          const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+            host: {}, reportRequester: vi.fn(), postLocal: vi.fn(), focused: session, applyRewindToView: vi.fn(), sessionCwd: () => "/work",
+            truncateSessionCardsAfterRewind: vi.fn(), restoreComposerFor: vi.fn(),
+          });
+          await sidebar.handleVibeRewind(request, session);
+          expect(replayUserBoundaries(frames)).toHaveLength(prompts.length);
+          expect(sidebar.reportRequester.mock.calls).toEqual([]);
+          expect(preview).toHaveBeenCalledWith(messageId);
+          await sidebar.handleVibeRewind({ ...request, confirmed: true, vibeMessageId: messageId, keepFiles: true }, session);
+          expect(rewind).toHaveBeenCalledWith(messageId, false);
+          expect(sidebar.restoreComposerFor).toHaveBeenCalledWith(session, undefined, text, undefined, false, undefined);
+        }
+      }
+    }
+  },
+);
 
 it("lists this lead's helpers oldest first, including cards with no live helper", async () => {
   const { dir, frames, lead, start, check, registry } = await setup(false);

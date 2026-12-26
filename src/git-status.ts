@@ -32,6 +32,25 @@ export type GitFileStatus = "M" | "A" | "D" | "R" | "U" | "?";
 export interface PullRequestTarget {
   expectedBranch: string;
   expectedHead: string;
+  expectedDestination?: PullRequestDestination;
+}
+
+export interface PullRequestDestination {
+  headRepo: string;
+  headBranch: string;
+  baseRepo: string;
+  baseBranch: string;
+}
+
+export const GITHUB_REPO_NAME = /^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i;
+
+function isPullRequestBranch(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 1024
+    && !/[\x00-\x20\x7f]/.test(value);
+}
+
+function isPullRequestRepo(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 256 && GITHUB_REPO_NAME.test(value);
 }
 
 export function isGitObjectId(value: unknown): value is string {
@@ -40,10 +59,11 @@ export function isGitObjectId(value: unknown): value is string {
 
 export function isPullRequestTarget(value: unknown): value is PullRequestTarget {
   if (!value || typeof value !== "object") return false;
-  const { expectedBranch, expectedHead } = value as Partial<PullRequestTarget>;
-  return typeof expectedBranch === "string" && expectedBranch.length > 0 && expectedBranch.length <= 1024
-    && !/[\x00-\x20\x7f]/.test(expectedBranch)
-    && isGitObjectId(expectedHead);
+  const { expectedBranch, expectedHead, expectedDestination } = value as Partial<PullRequestTarget>;
+  return isPullRequestBranch(expectedBranch) && isGitObjectId(expectedHead)
+    && (expectedDestination === undefined || (!!expectedDestination
+      && isPullRequestRepo(expectedDestination.headRepo) && isPullRequestRepo(expectedDestination.baseRepo)
+      && isPullRequestBranch(expectedDestination.headBranch) && isPullRequestBranch(expectedDestination.baseBranch)));
 }
 
 /** One row of the "not committed" list. */

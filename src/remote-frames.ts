@@ -293,7 +293,11 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       return isPullRequestTarget(value) && isRemoteCwd(value.cwd) && typeof value.requestId === "string"
         && /^[\w-]{1,128}$/.test(value.requestId)
         ? { type: value.type, cwd: value.cwd, requestId: value.requestId,
-            expectedBranch: value.expectedBranch, expectedHead: value.expectedHead }
+            expectedBranch: value.expectedBranch, expectedHead: value.expectedHead,
+            ...(value.type === "gitCreatePullRequest" && value.expectedDestination ? { expectedDestination: {
+              headRepo: value.expectedDestination.headRepo, headBranch: value.expectedDestination.headBranch,
+              baseRepo: value.expectedDestination.baseRepo, baseBranch: value.expectedDestination.baseBranch,
+            } } : {}) }
         : null;
     case "setSteerByDefault":
       return typeof value.value === "boolean" ? { type: "setSteerByDefault", value: value.value } : null;

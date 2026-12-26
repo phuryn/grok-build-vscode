@@ -182,7 +182,7 @@ describe("a phone with nothing connected", () => {
     expect(onb(h).querySelector('[data-provider="grok"] small')?.textContent).toBe("Open a link and confirm a short code.");
     expect(onb(h).querySelector('[data-provider="claude"] small')?.textContent).toBe("Open a link and paste the code it gives you.");
     expect(onb(h).querySelector('[data-provider="deepseek"] small')?.textContent).toBe("Requires a DeepSeek API key.");
-    expect(onb(h).querySelector('[data-provider="agy"] small')?.textContent).toBe("Use a Gemini API key");
+    expect(onb(h).querySelector('[data-provider="agy"] small')?.textContent).toBe("Requires a Gemini API key.");
     dispatch(h.window, { type: "providerState", providers: [deepseek, { ...antigravity, googleSignInPaste: true }] });
     onboarding(h, { state: "connect-agent", provider: undefined });
     expect(onb(h).querySelector('[data-provider="agy"] small')?.textContent).toBe("Use your Google account or a Gemini API key.");

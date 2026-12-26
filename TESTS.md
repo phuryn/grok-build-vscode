@@ -271,6 +271,14 @@ The wire format is the highest-value test surface: ACP changes break everything 
 scoped helper listings with restored cards, and hidden tool and report rows.
 It sends long task files to build, read and correction calls and checks the
 card's long-task disclosure and refusal notice. Real Git tests cover
+absolute build paths in the first task and a correction, build working
+directory containment, and card redaction before project consent. The
+lifecycle tests cover Stop during Git inspection or a correction file read,
+conversation-wide refusal, editor close, restart, rewind, and keep-awake
+status with a helper question open. A three-prompt conversation places an
+unread report between prompts two and three and checks Vibe Edit positions and
+Grok restore-point mapping on live, reopened, and clipped linked transcripts.
+Real Git tests also cover
 dependency cleanup on release, conversation close and startup recovery, with
 a Windows junction inside installed dependencies and a linked dependency
 folder that must block cleanup. `test/agent-mcp.test.ts` checks the connected
@@ -1017,7 +1025,7 @@ The narrow touch file page tests cover the open-files count with one and forty f
 
 `test/remote-file-drafts.dom.test.ts` drives the relay message boundary rather than the component, so a response is delivered only after the browser emitted the matching request. Beyond drafts it covers what a cloud machine does to the Changes view. Silence is never taken as evidence of a host too old to echo requestIds — that poisoned the key and left the panel dead after the machine woke, curable only by reloading. A reconnect keeps the view: every remote snapshot carries an `initialState`, and a waking machine re-asserts the cwd it already had, so the panel must not read that as a project switch and drop the person back to the file tree. It must also re-read without waiting out the request that vanished into the frozen socket, which means abandoning what the previous connection was still holding — until a reply proves requestIds are echoed these are serialized per key, so one swallowed read holds up every read behind it. The reconnect case deliberately does not fire the request timeouts, because the reconnect arriving mid-request is the ordinary case now that the relay probes a frozen uplink on the next click.
 
-`test/git-pull-request.test.ts` uses real local Git and a fake gh 2.79 to cover default branches, fork targets, sign-in, offline responses, stale refs, and duplicate creation with a lost reply. The relay screenshot suite checks that the pull request action stays in the lookup slot at desktop and phone widths in both themes. `test/changes-view.dom.test.ts` also covers a missing reply and the fallback.
+`test/git-pull-request.test.ts` uses real local Git and a fake gh 2.79 to cover default branches, fork targets, sign-in, offline responses, stale refs, and duplicate creation with a lost reply. It checks all four destination fields against live repository and branch data and verifies both message validators. `test/changes-view.dom.test.ts` presses Create with offers from both new and older hosts. The Changes screenshot suite compares pull request states at desktop and touch widths in both themes. `test/provider-needs-login.dom.test.ts` checks the fallback picker on a fresh linked page using the failed provider carried by the host. The relay screenshot suite checks that the pull request action stays in the lookup slot at desktop and phone widths in both themes. `test/changes-view.dom.test.ts` also covers a missing reply and the fallback.
 
 The Playwright scripts provide geometry that happy-dom cannot: `scripts/changes-view-screens.mjs` photographs both themes through desktop, tablet, phone and 320px, and checks side-by-side commit buttons, unclipped labels, primary width, the lone primary filling its row, tree-only refresh, muted project titles, circle badges and touch targets. `scripts/turn-diff-screens.mjs` checks header-only and expanded cards independently of tool details, chevrons, hidden footers, keyboard toggling, and the existing row geometry and palette. `scripts/panel-flow-screens.mjs` exercises refresh beside the filter and keeps trailing controls pinned inside the strip across mode changes. The Changes harness also photographs the standalone projects rail with open and closed outline marks. All three write reviewable frames under `.screens/`.
 

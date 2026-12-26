@@ -30,11 +30,12 @@ export class HelperCardHistory {
     }
   }
 
-  save(id: string, frame: HelperCard, turn: number, tool?: string, offset?: number): void {
+  save(id: string, frame: HelperCard, turn: number, tool?: string, offset?: number, replaceOnly = false): void {
     const file = path.join(this.directory(id), frame.snapshot.toolCallId + ".json");
     // The card stays at its launch even when it reports in another turn.
     const { stopToken, ...snapshot } = frame.snapshot;
     try {
+      if (replaceOnly && !fs.existsSync(file)) return;
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       writeFileAtomic(file, JSON.stringify({
         turn, tool, offset,
@@ -70,6 +71,25 @@ export class HelperCardHistory {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.log("[helpers] Could not restore helper cards.");
       return [];
     }
+  }
+
+  truncate(id: string, surviving: number): string[] {
+    const directory = this.directory(id);
+    const removed: string[] = [];
+    try {
+      for (const name of fs.readdirSync(directory)) {
+        if (!/^[a-f0-9-]+\.json$/.test(name)) continue;
+        const file = path.join(directory, name);
+        const card = this.read(file);
+        if (card && card.turn > surviving) {
+          removed.push(card.frame.snapshot.toolCallId);
+          fs.unlinkSync(file);
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.log("[helpers] Could not truncate saved helper cards.");
+    }
+    return removed;
   }
 
   remove(id: string): void {
