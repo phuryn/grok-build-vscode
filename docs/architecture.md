@@ -233,9 +233,9 @@ owns the file through deletion, including after the first send consumes the bloc
 Before a new chat's agent starts, the host sends the live-only `sessionTarget` frame
 (never buffered, never for a reopened chat) with the provider, model and effort it is
 starting, so the composer shows the chat being started rather than the one left.
-An empty chat whose agent cannot start never gets a `session` frame. The host sends
-`otherAgentModels` instead. It carries the failed provider and the models the other
-connected agents offer. The linked snapshot includes that frame so a fresh page
+An empty chat whose agent cannot start never gets a `session` frame. When another
+connected agent can be used, the host sends `otherAgentModels` instead. It carries the
+failed provider and, for each other agent, its known models or a default entry. The linked snapshot includes that frame so a fresh page
 can identify the chat's provider and offer the same recovery picker.
 
 Every remote snapshot also carries the relay-safe `providerState` frame
@@ -758,7 +758,8 @@ pages send only the chosen pack IDs, at the same access level as changing app
 purpose. The host resolves them against its shipped catalog. Closing Settings
 doesn't cancel the operation. Later connections inherit the saved selection.
 
-`scripts/sync-skill-packs.mjs` sources the release at packaging time. At runtime,
+The release scripts run `scripts/sync-skill-packs.mjs`, which takes the latest
+tagged skills. Plain `npm run package` uses the bundle in the tree. At runtime,
 `SkillPacks` reconciles the saved selection in the background when the connected
 agents or bundled tag change. Startup and Settings opening retry failed writes
 and missing CLIs. Both hosts share the versioned bundle, selection, last checked
@@ -787,7 +788,9 @@ its allowlisted references before a handoff. The guide uses the same hidden
 AFK Pilot tool path as the helpers. A lead starts a different connected agent with
 `start_helper` or requests an isolated Codex review. The call returns a handle
 while the helper starts. The host resolves the project against the open
-folders and applies the lead's current mode. An approval from the lead's
+folders. The lead's current mode decides whether a build may start and whether
+the person is asked. A helper runs under its own provider's build or read policy,
+not the lead's mode. An approval from the lead's
 permission card covers all helpers in that project on the machine. A refusal
 blocks starts and corrections for the rest of the lead's conversation. The permission answer uses the same
 session-bound full remote tier as other permission cards. It stays open after
