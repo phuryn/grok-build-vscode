@@ -21,6 +21,7 @@ import { hasLiveDelegatedWork } from "../src/remote-delegated-work";
 import { bubbleMapIsConsistent, replayUserBoundaries, resolveEditRewindTarget, type RewindPoint } from "../src/rewind";
 import { GrokSidebar } from "../src/sidebar";
 import { bootWebview, click, dispatch } from "./webview-harness";
+import { defaultPermissionIndex, orderPermissionOptions } from "../media/webview-helpers.js";
 
 vi.mock("node:fs/promises", async importOriginal => ({ ...await importOriginal<typeof fs>() }));
 
@@ -324,7 +325,10 @@ it("remembers a refusal for the lead and presents a project approval only once w
   const start = () => registry.start(lead, request, project, true, ask);
   const first = JSON.parse((await start()).text);
   expect(first.status).toBe("asked the person");
-  expect((await start()).text).toContain("asked the person");
+  const second = JSON.parse((await start()).text);
+  expect(second.status).toBe("not started");
+  expect(second.next).toContain("Start this one again");
+  expect(second.handle).toBeUndefined();
   expect(ask).toHaveBeenCalledTimes(1);
   const check = await registry.call(lead, "check_helper", { handle: first.handle, wait_seconds: 45 });
   expect(JSON.parse(check.text).status).toBe("asked the person");
@@ -1008,7 +1012,10 @@ it("releases a fake lead's tool call while consent waits and runs the fake helpe
   await client.prompt("SCENARIO_PLATFORM_HELPER_LEAD");
   const asked = JSON.parse(answer);
   expect(asked.status).toBe("asked the person");
-  expect(frames.filter(frame => frame.type === "permissionRequest")).toHaveLength(1);
+  const questions = frames.filter(frame => frame.type === "permissionRequest");
+  expect(questions).toHaveLength(1);
+  // A yes lasts for the project, so the card must not offer it to the next Enter.
+  expect(defaultPermissionIndex(orderPermissionOptions((questions[0] as any).req.options))).toBe(-1);
   expect(registry.working).toBe(false);
   // The lead was told to end its turn, so the question has to outlive it.
   lead.pendingPermissions.set(7, { title: "Run a command", options: [] } as any);

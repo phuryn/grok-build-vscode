@@ -240,6 +240,12 @@ export class AgentHelpers<T extends object> {
       ...(helper.result ? { branch: helper.result.branch ?? null, model: helper.result.model ?? null, effort: helper.result.effort ?? null } : {}) };
   }
 
+  /** One question at a time. This helper isn't kept for later, so say so. */
+  private waitForAnswer(): AgentToolReply {
+    return response({ status: "not started", next: "The person is still answering the question about helpers. End your turn. "
+      + "If they agree, the helper you asked for first starts. Start this one again when AFK Pilot brings you its report." });
+  }
+
   async start(owner: T, request: HelperRequest, project: HelperProject, needsConsent: boolean,
     ask: (id: string, project: HelperProject) => void,
     { turn = 0, prepare }: { turn?: number; prepare?: () => Promise<void> } = {}): Promise<AgentToolReply> {
@@ -249,7 +255,7 @@ export class AgentHelpers<T extends object> {
     const before = this.limit(lead);
     if (before) return helperError(before);
     if (needsConsent && [...lead.helpers.values()].some(h => h.state === "asked the person")) {
-      return response({ status: "asked the person", next: "End your turn. AFK Pilot will tell you what they decide." });
+      return this.waitForAnswer();
     }
     const { signal } = lead.pending;
     const save = this.host.persist?.(owner);
@@ -281,7 +287,7 @@ export class AgentHelpers<T extends object> {
     const after = this.limit(lead);
     if (after) return helperError(after);
     if (needsConsent && [...lead.helpers.values()].some(h => h.state === "asked the person")) {
-      return response({ status: "asked the person", next: "End your turn. AFK Pilot will tell you what they decide." });
+      return this.waitForAnswer();
     }
     const helper: Helper = {
       id: randomUUID(), request, project, base, launchTurn: turn,

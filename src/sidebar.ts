@@ -19676,7 +19676,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const title = `Let ${lead} use your other agents as helpers?`;
     const details = `They make changes in their own copy of ${project.label} and won't ask you about each step. ${lead} checks the result before anything reaches your files.`;
     const options = [
-      { optionId: "yes", name: "Yes, in this project", kind: "allow_once" as const },
+      // It lasts for the project, so no keystroke may land on it by default.
+      { optionId: "yes", name: "Yes, in this project", kind: "allow_always" as const },
       { optionId: "no", name: `No, ${lead} does it alone`, kind: "reject_once" as const },
     ];
     const pending = createPendingPermission({ title, options });
