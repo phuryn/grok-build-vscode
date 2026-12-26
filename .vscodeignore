@@ -20,6 +20,8 @@ adapters/**
 # README pictures: the packaged README (README.marketplace.md) loads them from
 # GitHub by absolute URL, so copies in the vsix are never read.
 docs/screenshots/**
+# User guides: read on GitHub, never opened from the package.
+docs/guides/**
 # Desktop app icons: electron-builder reads them from the repo, and the
 # extension never loads them (it uses grok-icon.png and grok-icon.svg).
 resources/icon.ico
