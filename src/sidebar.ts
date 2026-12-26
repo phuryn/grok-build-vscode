@@ -1092,8 +1092,8 @@ export class GrokSidebar {
       && this.usableProviders().includes(request.agent)
       && (request.mode !== "build" || !effectivePlanActive(session.client.usesClientPlanGate, session.client.planActive, session.planActive))
       && !!this.helperProject(session, request.project, project.cwd, request.mode === "review"),
-    modelName: (agent, model) => modelDisplayName(model,
-      this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[agent]?.models),
+    modelName: (agent, model, client) => modelDisplayName(model, client instanceof AcpClient && client.availableModels.length
+      ? client.availableModels : this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[agent]?.models),
     releaseTerminals: client => { if (client instanceof AcpClient) this.terminalManager.releaseOwnedBy(client); },
     emit: (session, frame, replaceOnly) => {
       if (!replaceOnly || session.buffer.some(current =>

@@ -81,7 +81,7 @@ interface Helper {
   base?: string;
   worktree?: ManagedWorktree;
   client?: HelperClient;
-  model?: { model?: string; effort?: string };
+  model?: { model?: string; effort?: string; name?: string };
   abort?: AbortController;
   running?: Promise<void>;
   removing?: boolean;
@@ -109,7 +109,7 @@ interface HelperHost<T> {
   review?(request: HelperRequest, cwd: string, signal: AbortSignal, started: (id: string, model: string, effort: string) => void): Promise<ReviewResult>;
   stillAuthorized(lead: T, project: HelperProject, request: HelperRequest): boolean;
   releaseTerminals(client: HelperClient): void;
-  modelName?(agent: AcpProvider, model: string): string;
+  modelName?(agent: AcpProvider, model: string, client?: HelperClient): string;
   emit(lead: T, frame: HelperCard, replaceOnly?: boolean): void;
   persist?(lead: T): Helper["save"];
   history?(lead: T): HelperCard[];
@@ -511,7 +511,8 @@ export class AgentHelpers<T extends object> {
           agent: helper.request.agent, name: providerDisplayName(helper.request.agent), title: helper.request.title,
           state: helper.state, mode: helper.request.mode, project: helper.request.project ? helper.project.label : undefined,
           branch: helper.worktree?.branch,
-          ...result, model, effort, modelName: model && this.host.modelName?.(helper.request.agent, model),
+          ...result, model, effort, modelName: model && (model === helper.model?.model && helper.model.name
+            || this.host.modelName?.(helper.request.agent, model)),
         },
       },
     } };
@@ -666,7 +667,8 @@ export class AgentHelpers<T extends object> {
         }
       }
       const client = helper.client;
-      helper.model = { model: client.currentModelId, effort: client.currentReasoningEffort };
+      helper.model = { model: client.currentModelId, effort: client.currentReasoningEffort,
+        name: client.currentModelId && this.host.modelName?.(request.agent, client.currentModelId, client) };
       cardChanged();
       client.on("helperRefused", refused);
       const toolStarted = () => { answer = ""; };

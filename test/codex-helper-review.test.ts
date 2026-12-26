@@ -31,7 +31,7 @@ it.each([
     model: "requested-model", effort: "high", signal: AbortSignal.timeout(25_000), started });
   expect(result.outcome).toBe(outcome);
   if (scenario === "success") {
-    expect(started).toHaveBeenCalledWith("fresh-review");
+    expect(started).toHaveBeenCalledWith("fresh-review", expect.any(String), "xhigh");
     expect(result).toMatchObject({ answer: "Complete answer.\nFinding.", reads: 1, sessionId: "fresh-review",
       model: "actual-model", effort: "xhigh", refusals: [expect.stringContaining("run_command")], instructionsStillLoaded: [] });
   } else if (scenario === "old") {
