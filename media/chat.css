@@ -3628,12 +3628,12 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .helper-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .helper-card .subagent-title { flex: 0 1 auto; }
 @media (max-width: 600px) {
-  .subagent-card:is(.helper-card, .subagent-background) .subagent-row {
+  .subagent-card .subagent-row {
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
     gap: 2px 6px;
   }
-  :is(.helper-card, .subagent-background) .delegation-name {
+  .subagent-card .delegation-name {
     grid-area: 1 / 2 / 2 / 6;
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -3642,17 +3642,17 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
     overflow-wrap: anywhere;
   }
   /* The task leads and the agent is a detail, as in the strip above the composer. */
-  :is(.helper-card, .subagent-background) .delegation-name { color: var(--vscode-foreground); font-weight: 600; }
-  :is(.helper-card, .subagent-background) .delegation-kind {
+  .subagent-card .delegation-name { color: var(--vscode-foreground); font-weight: 600; }
+  .subagent-card .delegation-kind {
     grid-area: 2 / 2;
     color: var(--vscode-descriptionForeground);
     font-size: .92em;
     font-weight: 400;
   }
   .helper-card .helper-project { grid-area: 2 / 3; max-width: none; }
-  :is(.helper-card, .subagent-background) .delegation-status { grid-area: 2 / 4; }
-  :is(.helper-card, .subagent-background) .delegation-time { grid-area: 2 / 5; margin-left: 0; }
-  :is(.helper-card, .subagent-background) .delegation-chevron { grid-area: 1 / 6; }
+  .subagent-card .delegation-status { grid-area: 2 / 4; }
+  .subagent-card .delegation-time { grid-area: 2 / 5; margin-left: 0; }
+  .subagent-card .delegation-chevron { grid-area: 1 / 6; }
 }
 .helper-card .subagent-status { display: inline-flex; gap: 3px; align-items: center; overflow: visible; opacity: 1; }
 .helper-card .subagent-status[data-state]::before {
