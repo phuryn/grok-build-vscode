@@ -38,6 +38,9 @@ full task. Its finished card shows the result first and the task last.
 
 In Coding mode, AFK Pilot also lets a conversation start a different connected
 agent as a helper. A finished helper card includes its agent, task and report.
+Markdown export keeps one entry at the card’s position, with the latest
+report or reason and any declined requests. It includes the agent, model
+when known, task title and state. The long task stays in the card.
 It reads **reported** when the helper hands its work back to the lead for
 review. The permission or question card stands on its own while the helper
 waits for you. See
@@ -138,7 +141,12 @@ Notes:
   agent contributes to the outer card. A child's file edits stay in the
   transcript with their diffs, as before, and so do a forked skill's tools.
   On reopen the host reads the bundled SDK's separately stored child
-  transcripts alongside the owning cards.
+  transcripts alongside the owning cards. A foreground result may contain
+  the answer directly or point to a separate SubagentHandback call. The host
+  uses the Agent response’s handbackReport.text or the child call’s
+  rawInput.message. The report feeds the card, Copy, Find and Markdown.
+  The delivery tool has no activity row. The footer keeps the measured time
+  and token count.
 - The bundled adapter's AIR registry tracks attributed background Agent
   tasks through the host preload. An observed task exposes Stop on its card
   and reports its final state by task and tool ID. A receipt alone settles

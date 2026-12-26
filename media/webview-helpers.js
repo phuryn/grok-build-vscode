@@ -1992,7 +1992,13 @@
     return base + ".md";
   }
 
+  function exportHelper(msg) {
+    const call = msg?.type === "subagentUpdate" && msg.snapshot;
+    return call?.toolCallId && call._meta?.afkPilotHelper === true ? call : undefined;
+  }
+
   function isExportableSessionEvent(msg) {
+    if (msg?.type === "subagentUpdate") return !!exportHelper(msg);
     return !!(msg && EXPORT_EVENT_TYPES.has(msg.type));
   }
 
@@ -2211,13 +2217,17 @@
     return !replayedUserBubbleVerdict(text).hide;
   }
 
-  function truncateExportEvents(events, surviving) {
+  function truncateExportEvents(events, surviving, discardedHelpers) {
     const keep = Math.max(0, Number(surviving) || 0);
     const list = flattenExportEvents(events);
     const out = [];
     let counted = 0;
     for (let i = 0; i < list.length; ) {
       const ev = list[i];
+      if (discardedHelpers?.includes(exportHelper(ev)?.toolCallId)) {
+        i++;
+        continue;
+      }
       if (ev && (ev.type === "userMessage" || ev.type === "userMessageChunk")) {
         const group = [ev];
         if (ev.type === "userMessageChunk") {
@@ -2258,7 +2268,8 @@
         : (typeof rawOut.output === "string" ? rawOut.output : rec.output);
       const cleaned = cleanSubagentOutput(nested || "");
       if (cleaned) {
-        lines.push("", exportFence(exportTrimmed(cleaned)));
+        const claude = call._meta?.claudeCode?.toolName === "Agent" || call._meta?.subagentUsage;
+        lines.push("", exportFence(claude ? cleaned : exportTrimmed(cleaned)));
       }
       return lines;
     }
@@ -2305,7 +2316,7 @@
     const newToolRec = (id) => ({ id, call: {}, command: "", output: "", kind: "", subagent: false });
 
     const mergeTool = (call) => {
-      if (!call || typeof call !== "object") return;
+      if (!call || typeof call !== "object" || hiddenTools.has(call.toolCallId)) return;
       const id = call.toolCallId || `anon-${toolOrder.length}`;
       let rec = tools.get(id);
       if (!rec) {
@@ -2376,7 +2387,7 @@
 
     const flushAgent = () => {
       agentMessageId = undefined;
-      const visibleTools = toolOrder.map(id => tools.get(id)).filter(rec => rec && afkPilotTool(rec.call) !== "delegation_guide");
+      const visibleTools = toolOrder.map(id => tools.get(id)).filter(Boolean);
       if (!agentText && !visibleTools.length && !mediaItems.length) return;
       const lines = ["## Assistant"];
       if (agentText.trim()) {
@@ -2401,7 +2412,21 @@
       mediaItems = [];
     };
 
-    for (const ev of flattenExportEvents(events)) {
+    // A follow-up replaces the same card, even across assistant turns.
+    // Fold after truncation so discarded updates cannot change earlier turns.
+    const frames = flattenExportEvents(events);
+    const helpers = new Map();
+    const hiddenTools = new Set();
+    for (const ev of frames) {
+      // A card can land between a helper tool's launch and its untitled result.
+      if (ev.type === "toolCall" || ev.type === "toolCallUpdate") {
+        const tool = afkPilotTool(ev.call);
+        if (ev.call?.toolCallId && (tool === "delegation_guide" || tool.endsWith("_helper"))) hiddenTools.add(ev.call.toolCallId);
+      }
+      const call = exportHelper(ev);
+      if (call) helpers.set(call.toolCallId, call);
+    }
+    for (const ev of frames) {
       switch (ev.type) {
         case "userMessage":
           flushAgent();
@@ -2421,6 +2446,26 @@
           if (ev.agentMessageId) agentMessageId = ev.agentMessageId;
           agentText += ev.text || "";
           break;
+        case "subagentUpdate": {
+          const id = exportHelper(ev)?.toolCallId;
+          const snapshot = helpers.get(id);
+          if (!snapshot) break;
+          // Earlier hosts sent the agent and task together in the title.
+          const card = snapshot._meta.helperCard || {
+            title: snapshot.title, answer: snapshot.rawOutput?.output,
+            state: ({ completed: "reported", cancelled: "stopped", in_progress: "running" })[snapshot.status] || snapshot.status,
+          };
+          helpers.delete(id);
+          flushUser();
+          flushAgent();
+          const label = [card.name || card.agent, card.modelName || card.model, card.title, card.state].filter(Boolean).join(" · ");
+          const lines = ["## Helper · " + label];
+          if (card.answer) lines.push("", card.answer);
+          if (card.reason) lines.push("", card.reason);
+          if (card.refusals?.length) lines.push("", "### Declined requests", "", exportFence(card.refusals.join("\n")));
+          sections.push(lines.join("\n"));
+          break;
+        }
         case "agentStart":
           flushUser();
           flushAgent();

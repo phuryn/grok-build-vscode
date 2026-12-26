@@ -2954,7 +2954,7 @@
     const pct = contextPercent(used, state.contextWindow);
     info(
       l10n("Context used"),
-      `${tok(used)} / ${tok(state.contextWindow)} (${pct}%)`,
+      state.contextWindow ? `${tok(used)} / ${tok(state.contextWindow)} (${pct}%)` : tok(used),
       lead,
     );
 
@@ -2969,7 +2969,7 @@
     fill.style.width = pct + "%";
     fill.style.setProperty("--context-fill", contextFullnessColor(pct));
     bar.appendChild(fill);
-    lead.appendChild(bar);
+    if (state.contextWindow) lead.appendChild(bar);
     const compact = state.autoCompact;
     if (compact && compact.tokens > 0 && compact.tokens < state.contextWindow) {
       const agent = providerDisplayName(state.activeProvider);
@@ -3214,7 +3214,7 @@
     fine.textContent = turn || sess
       ? l10n("Context is how full the window is. Token counts are billed usage tracked here — each model call re-sends the conversation, so a turn bills far more than the context it holds.")
       : l10n("Counted by the CLI at the end of each turn.");
-    if (state.activeProvider !== "deepseek" || turn || sess) contextPopover.appendChild(fine);
+    if (turn || sess || !["deepseek", "claude"].includes(state.activeProvider)) contextPopover.appendChild(fine);
 
     showContextPopover();
   }
@@ -11426,6 +11426,7 @@
 
   function shouldRecordExportEvent(msg) {
     if (!isExportableSessionEvent(msg)) return false;
+    if (msg.type === "subagentUpdate" && msg.sessionId !== undefined && msg.sessionId !== renderedSessionId) return false;
     // The renderer already applied replayedUserBubbleVerdict: suppressReplayTurn
     // hides a whole primer turn; skipUserBubble hides a replayed userMessageChunk
     // that did not render. userMessage is a live send — including when the
@@ -14251,6 +14252,7 @@
 
   function recordPrefixExport(msgs) {
     for (const m of flattenHistoryMessages(msgs)) {
+      if (m.type === "subagentUpdate" && m.sessionId !== undefined && m.sessionId !== renderedSessionId) continue;
       if (isExportableSessionEvent(m)) state.exportEvents.push(m);
     }
   }
@@ -24683,11 +24685,11 @@ ${fullText}`
   }
 
   function contextPercent(used, max) {
-    return Math.min(100, Math.round((used / max) * 100));
+    return max ? Math.min(100, Math.round((used / max) * 100)) : 0;
   }
 
   function syncDonutLabel(used = state.usedTokens || 0, max = state.contextWindow) {
-    donutLabel.textContent = compactComposer ? String(contextPercent(used, max)) : `${toK(used)}/${toK(max)}`;
+    donutLabel.textContent = !max ? toK(used) : compactComposer ? String(contextPercent(used, max)) : `${toK(used)}/${toK(max)}`;
   }
 
   function updateDonut(used) {
@@ -24704,7 +24706,7 @@ ${fullText}`
     syncDonutLabel(used, max);
     // The exact token counts and percentage remain available in the tooltip
     // and popover, including where the header displays only the percentage.
-    const reading = `${used.toLocaleString()} / ${max.toLocaleString()} tokens (${pct}%)`;
+    const reading = max ? `${used.toLocaleString()} / ${max.toLocaleString()} tokens (${pct}%)` : used.toLocaleString() + " tokens";
     donutLabel.title = reading;
     donutEl.title = `Context usage — ${reading}`;
     if (compactComposer) donutEl.setAttribute("aria-label", donutEl.title);
@@ -28575,7 +28577,7 @@ ${fullText}`
           }
         }
         if (state.subagentCards.size || msg.discardedHelpers?.length) syncWorkflowPin();
-        state.exportEvents = truncateExportEvents(state.exportEvents, surviving);
+        state.exportEvents = truncateExportEvents(state.exportEvents, surviving, msg.discardedHelpers);
         state.agentMessageTargets = collectAgentMessageTargets(state.exportEvents);
         // Nothing streaming survives a truncation — drop the per-turn handles so
         // the next turn starts clean rather than appending into a removed node.
@@ -28864,12 +28866,12 @@ ${fullText}`
           // Same conversation: its count and the window the host reported stay.
           // Zeroing here showed 0 on an opened chat, and the 200K guess under a
           // held replay's count showed 214K/200K on a 1M Opus chat.
-          if (m?.totalContextTokens) state.contextWindow = m.totalContextTokens;
+          if (m?.totalContextTokens || (usageChanged && provider === "claude")) state.contextWindow = m?.totalContextTokens;
           updateDonut();
         } else {
           // A new chat starts from its own model's window; one that names none
           // must not keep the previous chat's (Antigravity's 1M on a Codex chat).
-          state.contextWindow = m?.totalContextTokens || 200000;
+          state.contextWindow = m?.totalContextTokens || (provider === "claude" ? undefined : 200000);
           state.contextBreakdown = null;
           state.autoCompact = null;
           updateDonut(0);
@@ -28986,7 +28988,8 @@ ${fullText}`
         break;
       }
       case "modelChanged": {
-        if (state.currentModelId !== msg.modelId) state.nextEffort = null;
+        const changed = state.currentModelId !== msg.modelId;
+        if (changed) state.nextEffort = null;
         if (typeof msg.nextEffort === "string") state.nextEffort = msg.nextEffort || null;
         state.currentModelId = msg.modelId;
         state.deepseekImageModelId = state.activeProvider === "deepseek" && msg.imageAttachments === true ? msg.modelId : null;
@@ -29008,7 +29011,12 @@ ${fullText}`
         // switch (e.g. to the configured default) recompute the max — otherwise the
         // donut keeps showing the wrong ceiling and an inflated percentage.
         const m = state.availableModels.find((x) => x.modelId === msg.modelId && (!x.provider || x.provider === state.activeProvider));
-        if (m && m.totalContextTokens) { state.contextWindow = m.totalContextTokens; updateDonut(); }
+        // Previewing the picker already changed currentModelId. A selected
+        // Claude row without a window must still clear the previous limit.
+        if (m?.totalContextTokens || ((m || changed) && state.activeProvider === "claude")) {
+          state.contextWindow = m?.totalContextTokens;
+          updateDonut();
+        }
         break;
       }
       case "modeChanged": {
@@ -29870,7 +29878,13 @@ ${fullText}`
         // used-only frame keeps them; currency is `contextBreakdownIsCurrent`.
         state.contextBreakdown = nextContextBreakdown(state.contextBreakdown, msg);
         if (Object.hasOwn(msg, "autoCompact")) state.autoCompact = msg.autoCompact;
-        if (msg.window) state.contextWindow = msg.window;
+        if (msg.window) {
+          state.contextWindow = msg.window;
+          if (state.activeProvider === "claude") {
+            const model = state.availableModels.find(row => row.provider === "claude" && row.modelId === state.currentModelId);
+            if (model) model.totalContextTokens = msg.window;
+          }
+        }
         if (msg.used != null) updateDonut(msg.used);
         else updateDonut();
         break;

@@ -66,6 +66,7 @@ vi.mock("../src/acp", async (importOriginal) => {
   return { ...actual, AcpClient: FakeAcpClient };
 });
 
+import { normalizeClaudeUpdate } from "../src/claude-backend";
 import { GrokSidebar } from "../src/sidebar";
 
 const META_KEY = "grok.sessionMeta";
@@ -199,6 +200,61 @@ async function seedTurn(sidebar: any): Promise<void> {
 describe("context meter after /compact and a reload (#195)", () => {
   beforeEach(reset);
   afterEach(reset);
+
+  it("streams parent call sizes before Claude settles a multi-step first turn", async () => {
+    const memento: Record<string, unknown> = { "grok.modelContextWindows": { "claude:fake-model": 1000000 } };
+    const sidebar = makeSidebar("claude", memento);
+    await sidebar.startSession(undefined, sidebar.focused);
+    const live: (number | undefined)[] = [];
+    let snapshot: HostMsg[] = [];
+    control.promptScript = client => {
+      for (const used of [50521, 50884, 62016, 96578, 170442]) {
+        const sample = normalizeClaudeUpdate({ sessionUpdate: "usage_update", used, size: 200000 });
+        client.emit("adapterUsageUpdate", sample.usageUpdateUsed, sample.contextWindow);
+        if (sample.contextWindow) client.emit("contextUsage", undefined, sample.contextWindow);
+        live.push(contextFrames(sidebar).at(-1)?.used);
+        if (used === 96578) snapshot = sidebar.uiSnapshot(sidebar.focused);
+      }
+      client.emit("adapterUsageUpdate", 170442, 1000000);
+    };
+    control.promptMeta = { totalTokens: 2361309, usage: { inputTokens: 40, outputTokens: 16340,
+      cachedReadTokens: 2195111, cachedWriteTokens: 149818, totalTokens: 2361309 } };
+    await sidebar.handleSend("inspect", true);
+    expect(snapshot).toContainEqual({ type: "contextUsage", used: 96578, window: 1000000 });
+    expect(live).toEqual([50521, 50884, 62016, 96578, 170442]);
+    expect(contextFrames(sidebar).some(frame => frame.window === 200000)).toBe(false);
+    expect(contextFrames(sidebar).at(-1)).toMatchObject({ used: 170442, window: 1000000 });
+    const reloaded = makeSidebar("claude", memento);
+    await reloaded.startSession(sidebar.focused.activeSessionId, reloaded.focused);
+    expect(contextFrames(reloaded).at(-1)?.used).toBe(170442);
+  });
+
+  it("never substitutes a Claude bill when the stream has no usable observation", async () => {
+    const sidebar = makeSidebar("claude", {});
+    await sidebar.startSession(undefined, sidebar.focused);
+    control.promptMeta = { totalTokens: 2361309, usage: { inputTokens: 2344969, outputTokens: 16340, totalTokens: 2361309 } };
+    await sidebar.handleSend("inspect", true);
+    expect(contextFrames(sidebar).some(frame => frame.used)).toBe(false);
+    expect(sidebar.posted.find((frame: HostMsg) => frame.type === "promptComplete")?.meta.totalTokens).toBeUndefined();
+  });
+
+  it("keeps only calls after an automatic compact in the same Claude turn", async () => {
+    const memento: Record<string, unknown> = {};
+    const sidebar = makeSidebar("claude", memento);
+    await sidebar.startSession(undefined, sidebar.focused);
+    control.promptScript = client => {
+      client.emit("adapterUsageUpdate", 170442);
+      const _meta = { contextCompaction: { version: 1 }, claudeCode: { toolName: "compact" } };
+      client.emit("toolCall", { sessionUpdate: "tool_call", toolCallId: "cmp", title: "Compact conversation", kind: "think", status: "in_progress", _meta });
+      client.emit("toolCallUpdate", { sessionUpdate: "tool_call_update", toolCallId: "cmp", status: "completed", _meta });
+      client.emit("adapterUsageUpdate", 3647);
+      client.emit("adapterUsageUpdate", 5412);
+    };
+    control.promptMeta = { totalTokens: 2361309, usage: { inputTokens: 2344969, outputTokens: 16340, totalTokens: 2361309 } };
+    await sidebar.handleSend("inspect", true);
+    expect(contextFrames(sidebar).at(-1)?.used).toBe(5412);
+    expect(contextUsageFromLog((memento[META_KEY] as SessionMetaOverrides)["conv-1"].usageLog).used).toBe(5412);
+  });
 
   it("Codex: the compacted size arrives BEFORE completed and is what a reload shows", async () => {
     const memento: Record<string, unknown> = {};

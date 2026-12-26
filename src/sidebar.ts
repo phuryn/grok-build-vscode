@@ -640,7 +640,7 @@ import {
 } from "./mcp-connector-auth";
 import { authorizeMcpConnectorOAuth, ownedMcpOAuthClient, writeOAuthClientInfoFile } from "./mcp-connector-oauth";
 import { writeMcpRemoteHeadlessPreload } from "./mcp-remote-headless";
-import { adapterContextCount, rememberModelWindow, withRememberedWindows, type ModelContextWindows } from "./model-context-windows";
+import { adapterContextCount, modelWindowKey, rememberModelWindow, withRememberedWindows, type ModelContextWindows } from "./model-context-windows";
 
 // HostMsg (host -> webview) and WebviewMsg (webview -> host) both live in
 // src/protocol.ts now — the single source of truth for the message contract,
@@ -7557,6 +7557,10 @@ Only continue if you trust this code.`,
   private uiSnapshot(session: Session, localChips?: FileChip[]) {
     const snapshot = sessionUiSnapshot(session, this.displayMode(session), localChips ?? session.chips,
       this.queueSnapshot(session, localChips ? false : this.uplink?.queueDeliveryAvailable));
+    if (session.provider === "claude" && session.activeSessionId) {
+      const reading = this.claudeContext(session);
+      if (reading.used || reading.window) snapshot.push(reading);
+    }
     if (localChips && session.client && !session.replaying) {
       snapshot.push(...remoteDelegatedWork(session.buffer, true, session.activeSessionId)(0).after);
     }
@@ -15892,7 +15896,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     client.on("promptComplete", (meta) => {
       if (gen !== session.gen) return;
-      const gated = gateZeroTokenMeta(meta);
+      // Claude's result combines all calls, including when a replay or a
+      // missing measurement leaves us without an occupancy reading.
+      const gated = session.provider === "claude" ? { ...meta, totalTokens: undefined } : gateZeroTokenMeta(meta);
       if (usesPerCallContextOccupancy(session.provider) && !session.replaying) {
         // Stale partitions on a zero-inference compact turn are the previous
         // turn replayed — observing them would undo the compact reset.
@@ -15943,8 +15949,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
       if (usesPerCallContextOccupancy(session.provider)) {
-        // Window only. Occupancy is remembered from prompt size / compact,
-        // never from billed usage_update.used.
+        // Don't repaint the previous turn's stored count over a live reading.
+        if (session.provider === "claude" && session.adapterTurnCallUsed.length) return;
         this.rememberAdapterContext(session, {
           ...(typeof window === "number" && Number.isFinite(window) && window > 0 ? { window } : {}),
         });
@@ -15980,6 +15986,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       if (session.compactUsageArmed) {
         session.compactUsageArmed = false;
+        session.adapterTurnCallUsed = [];
         this.rememberAdapterContext(session, {
           occupancy: used,
           compacted: true,
@@ -15988,6 +15995,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
       if (typeof used === "number" && Number.isFinite(used) && used > 0) {
+        if (session.provider === "claude") {
+          session.adapterTurnCallUsed[0] = Math.max(used, session.adapterTurnCallUsed[0] ?? 0);
+          // A live call includes its output. Preview the peak, leaving
+          // the saved turn to the more precise result partition below.
+          this.emit(session, this.claudeContext(session));
+          return;
+        }
         session.adapterTurnCallUsed.push(used);
       }
       if (typeof window === "number" && Number.isFinite(window) && window > 0) {
@@ -28688,8 +28702,31 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * A compact turn must not feed that sum back over getContextUsage.
    */
   private adapterTurnOccupancy(session: Session, meta: PromptResultMeta): number | undefined {
+    if (session.provider === "claude") {
+      // The compact boundary cleared all earlier calls. Automatic compaction
+      // can be followed by more work within this same turn.
+      if (!session.adapterTurnCallUsed.length) return undefined;
+      if (session.adapterCompactThisTurn || !usageIsRealMeasurement(meta)) return session.adapterTurnCallUsed[0];
+    }
     if (!usageIsRealMeasurement(meta) || session.adapterCompactThisTurn) return undefined;
     return occupancyFromAdapterTurn(adapterContextOccupancy(meta.usage), session.adapterTurnCallUsed);
+  }
+
+  // Session occupancy survives a model switch. The window belongs to
+  // the selected model, even on a reconnect before its first result.
+  private claudeWindow(session: Session) {
+    const modelId = session.client?.currentModelId;
+    const model = session.client?.availableModels?.find(row => row.modelId === modelId);
+    const windows = this.state.get<ModelContextWindows>(MODEL_CONTEXT_WINDOWS_KEY, {});
+    return model?.totalContextTokens ?? (modelId ? windows[modelWindowKey("claude", modelId)] : undefined);
+  }
+
+  private claudeContext(session: Session) {
+    const window = this.claudeWindow(session);
+    const id = session.activeSessionId;
+    const stored = id ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id] : undefined;
+    const used = Math.max(stored?.contextUsed ?? 0, session.adapterTurnCallUsed[0] ?? 0);
+    return { type: "contextUsage" as const, ...(used ? { used } : {}), ...(window ? { window } : {}) };
   }
 
   /**
@@ -28706,6 +28743,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (!id) return undefined;
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const next = persistSessionContext(overrides[id] ?? {}, event);
+    if (session.provider === "claude") next.contextWindow = event.window ?? this.claudeWindow(session);
     void this.state.update(SESSION_META_KEY, { ...overrides, [id]: next });
     const usage = persistedContextUsage(next);
     if (usage) {
@@ -28727,6 +28765,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private emitContextUsage(session: Session): void {
     const id = session.activeSessionId;
     if (!id) return;
+    if (session.provider === "claude") {
+      const reading = this.claudeContext(session);
+      if (reading.used || reading.window) this.emit(session, reading);
+      return;
+    }
     if (usesAdapterHistory(session.provider)) {
       const usage = persistedContextUsage(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id]);
       if (usage) {

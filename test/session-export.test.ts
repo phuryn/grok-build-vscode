@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 // @ts-expect-error — plain JS module, no types
-import { exportSessionMarkdown, exportSessionFilename } from "../media/webview-helpers.js";
+import { exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, truncateExportEvents } from "../media/webview-helpers.js";
 import { buildPrompt, buildPromptWithImages } from "../src/prompt-builder";
 import { makeExplicitChip, makeImageChip } from "../src/chips";
 
@@ -42,6 +42,44 @@ describe("exportSessionFilename", () => {
 });
 
 describe("exportSessionMarkdown", () => {
+  it("keeps the latest helper report at launch, including a declined permission", () => {
+    const answer = "**README title:** \x60# Scratch project\x60\n\n" + "detail\n".repeat(10) + "No files were changed.";
+    const refusal = "Permission: This helper runs without a person. Include the question or refused request in your final answer.";
+    const frame = (state: string, extra = {}, toolCallId = "reader") => ({ type: "subagentUpdate", snapshot: {
+      toolCallId, rawInput: { prompt: "long task" }, _meta: { afkPilotHelper: true, helperCard: {
+        agent: "deepseek", name: "DeepSeek", title: "Test enforced reading", state, ...extra,
+      } },
+    } });
+    const report = frame("reported", { model: "deepseek-flash", answer, refusals: [refusal] });
+    const events = [{ type: "userMessage", text: "Check" }, frame("running"), frame("reported", { answer: "obsolete" }),
+      { type: "agentEnd" }, { type: "userMessage", text: "Again" }, report, frame("failed", { reason: "Unavailable" }, "other"),
+      { type: "messageChunk", text: "done" }].filter(isExportableSessionEvent);
+    expect(isExportableSessionEvent({ type: "subagentUpdate", update: {} })).toBe(false);
+    for (const list of [events, [{ type: "historyBatch", messages: events }], [report, report]]) {
+      const md = exportSessionMarkdown(list);
+      expect(md.split(answer)).toHaveLength(2);
+      for (const field of ["DeepSeek", "deepseek-flash", "Test enforced reading", "reported", refusal]) expect(md).toContain(field);
+      expect(md).not.toMatch(/obsolete|long task/);
+    }
+    const md = exportSessionMarkdown(events);
+    expect(md.indexOf(answer)).toBeLessThan(md.indexOf("Again"));
+    expect(md).toContain("Unavailable");
+    const kept = exportSessionMarkdown(truncateExportEvents(events, 1));
+    expect(kept).toContain("obsolete");
+    expect(kept).not.toMatch(/Unavailable|No files were changed/);
+    expect(exportSessionMarkdown(truncateExportEvents(events, 2, ["reader"]))).not.toContain("No files were changed");
+    const legacy = { type: "subagentUpdate", snapshot: { toolCallId: "old", title: "Mistral Vibe · Checkout tests",
+      _meta: { afkPilotHelper: true }, status: "completed", rawOutput: { output: "Tests passed." } } };
+    expect(exportSessionMarkdown([legacy].filter(isExportableSessionEvent))).toContain("Tests passed.");
+    const delivered = exportSessionMarkdown([
+      { type: "toolCall", call: { toolCallId: "read", title: "mcp__afkpilot__check_helper" } },
+      report,
+      { type: "toolCallUpdate", call: { toolCallId: "read", rawOutput: { output: "internal receipt" } } },
+      { type: "userMessageChunk", text: "AFK Pilot helper results. The following reports came from your helpers. Check their work yourself before you answer the person.\n\n{hidden}" },
+    ]);
+    expect(delivered).not.toMatch(/internal receipt|check_helper|hidden/);
+  });
+
   it("omits a delegation guide identified by its result while keeping the assistant's reply", () => {
     const md = exportSessionMarkdown([
       { type: "userMessage", text: "Delegate the build" },

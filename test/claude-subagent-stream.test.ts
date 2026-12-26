@@ -8,7 +8,7 @@ import type { HostMsg } from "../src/protocol";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
 import { GrokSidebar } from "../src/sidebar";
-import { bootWebview, dispatch, type Harness } from "./webview-harness";
+import { bootWebview, click, dispatch, type Harness } from "./webview-harness";
 import background from "./fixtures/claude-background-subagent.json";
 
 const sessionId = "11111111-2222-4333-8444-555555555555";
@@ -51,6 +51,57 @@ function setup(cwd = process.cwd()) {
 }
 
 describe("Claude child stream", () => {
+  // Claude 2.1.357 splits the report, delivery acknowledgement and pointer.
+  const pointer = "  This agent's report was delivered to you as a message from \"a123\" (its SubagentHandback call). Read it there; it is not repeated here.\n  \nagentId: a123 (use SendMessage with to: 'a123', summary: '<5-10 word recap>' to continue this agent)\n<usage>subagent_tokens: 41463\ntool_uses: 0\nduration_ms: 2387</usage>";
+  const report = "Done. As instructed, I replied with the single word \"ok\" and did nothing else: no files read or changed, no commands run, no tools called beyond this handback.";
+  it.each(["live", "replay", "response only"])("renders the report once (%s)", async source => {
+    const { client, frames } = setup();
+    client.sessionId = sessionId;
+    update(client, background.launch[0]);
+    if (source !== "response only") {
+      update(client, child({ ...tool("send", "SubagentHandback"), rawInput: { message: report } }, agentId, "SubagentHandback"));
+      update(client, child({ sessionUpdate: "tool_call_update", toolCallId: "send", status: "completed" }, agentId, "SubagentHandback"));
+    }
+    const finish = { sessionUpdate: "tool_call_update", toolCallId: agentId };
+    if (source !== "replay") update(client, { ...finish, _meta: { claudeCode: { toolName: "Agent",
+      toolResponse: { agentId: "a123", handbackReport: { text: report, toolUseId: "send" } } } } });
+    update(client, { ...finish, status: "completed", rawOutput: [text(pointer)] });
+    const { doc, window } = view();
+    for (const frame of frames) dispatch(window, frame);
+    expect(frames.filter(frame => frame.type === "childStream")).toHaveLength(0);
+    const find = (window as any).__grokFind;
+    find.open();
+    find.setQuery("As instructed");
+    find.next();
+    expect(doc.querySelector(".find-count")?.textContent).toMatch(/1/);
+    click(window, doc.querySelector(".subagent-result .msg-copy-btn")!);
+    expect(await window.navigator.clipboard.readText()).toBe(report);
+    expect(doc.querySelector(".subagent-card")?.textContent).not.toContain("SubagentHandback");
+    expect(frames.at(-1)).toMatchObject({ call: { rawOutput: { output: report },
+      _meta: { subagentUsage: { tokens: 41463, durationMs: 2387 } } } });
+    const md = (window as any).GrokWebviewHelpers.exportSessionMarkdown(frames);
+    expect(md).toContain(report);
+    expect(md).not.toContain("SubagentHandback");
+  });
+
+  it("unwraps the direct report after Claude lists the tools used", () => {
+    const { client, frames } = setup();
+    update(client, background.launch[0]);
+    const raw = "  <tools-used-before-summary>Read</tools-used-before-summary>\n  \n"
+      + "[Subagent hand-back] The text below is the final report. The report follows:\n  alpha fruit"
+      + pointer.slice(pointer.indexOf("\nagentId:"));
+    update(client, { sessionUpdate: "tool_call_update", toolCallId: agentId, status: "completed", rawOutput: [text(raw)] });
+    expect(frames.at(-1)).toMatchObject({ call: { rawOutput: { output: "alpha fruit" } } });
+  });
+
+  it("leaves a quotation of the pointer intact", () => {
+    const { client, frames } = setup();
+    update(client, background.launch[0]);
+    update(client, child({ ...tool("send", "SubagentHandback"), rawInput: { message: report } }, agentId, "SubagentHandback"));
+    update(client, { sessionUpdate: "tool_call_update", toolCallId: agentId, status: "completed", rawOutput: [text(pointer + " quoted")] });
+    expect(frames.at(-1)).toMatchObject({ call: { rawOutput: { output: pointer + " quoted" } } });
+  });
+
   it.each([false, true])("routes child activity before settlement (background=%s)", async (asyncAgent) => {
     const { client, frames } = setup();
     client.sessionId = sessionId;
@@ -163,6 +214,8 @@ describe("Claude child stream", () => {
           { type: "tool_use", id: "nested", name: "Agent", input: { description: "Delegate again", prompt: "Nested task" } }]],
         ["user", [{ type: "tool_result", tool_use_id: "nested", content: "nested hand-back" }]],
         ["assistant", [text("second child answer")]],
+        ["assistant", [{ type: "tool_use", id: "send", name: "SubagentHandback", input: { message: report } }]],
+        ["user", [{ type: "tool_result", tool_use_id: "send", content: "Report delivered to your caller." }]],
       ]);
       writeFileSync(join(children, "agent-root.meta.json"), JSON.stringify({ toolUseId: agentId }));
       writeTranscript(join(children, "agent-grandchild.jsonl"), [["assistant", [text("nested answer")]]]);
@@ -179,7 +232,7 @@ describe("Claude child stream", () => {
         if (method === "session/load") {
           update(client, chunk("user_message_chunk", "Parent prompt"));
           update(client, background.launch[0]);
-          update(client, { sessionUpdate: "tool_call_update", toolCallId: agentId, status: "completed", rawOutput: "hand-back" });
+          update(client, { sessionUpdate: "tool_call_update", toolCallId: agentId, status: "completed", rawOutput: pointer });
           update(client, chunk("agent_message_chunk", "Parent answer"));
           update(client, chunk("user_message_chunk", "Next parent prompt"));
         }
@@ -209,6 +262,7 @@ describe("Claude child stream", () => {
       expect(doc.querySelector(".subagent-card")).toBeNull();
       expect((window as any).__grokHistory.expandMore()).toBe(true);
       const card = doc.querySelector(".subagent-card")!;
+      expect(card.querySelector(".subagent-result")?.textContent).toContain(report);
       expect(card.getAttribute("data-child-session-id")).toBe(agentId);
       expect([...card.querySelectorAll(".subagent-prose")].map(el => el.textContent)).toEqual([
         "first child answer", "nested answersecond child answer",

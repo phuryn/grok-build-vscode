@@ -121,6 +121,37 @@ describe("export conversation lives in the session overflow", () => {
     }
   });
 
+  it("downloads a replayed helper at its launch with only its latest report", async () => {
+    const { window, doc } = bootWebview({ remote: true });
+    const card = (answer: string, sessionId = "s1") => ({ type: "subagentUpdate", sessionId, snapshot: {
+      toolCallId: "reader", child_session_id: "reader", kind: "subagent", status: "completed",
+      rawInput: { prompt: "long task" }, _meta: { afkPilotHelper: true, helperCard: {
+        agent: "deepseek", name: "DeepSeek", title: "Test enforced reading", state: "reported", answer,
+      } },
+    } });
+    dispatch(window, { type: "session", sessionId: "s1", provider: "claude", models: [] });
+    dispatch(window, { type: "sessionName", sessionId: "s1", name: "Windowed", cwd: "/work/repo" });
+    dispatch(window, { type: "historyReplay", active: true });
+    dispatch(window, { type: "historyBatch", messages: [
+      { type: "userMessage", text: "Check" }, card("earlier"), { type: "agentEnd" },
+      { type: "userMessage", text: "Follow up" },
+    ] } as any);
+    dispatch(window, { type: "historyReplay", active: false });
+    dispatch(window, card("No files were changed.") as any);
+    dispatch(window, card("unrelated", "another") as any);
+    dispatch(window, { type: "messageChunk", text: "done" });
+    const stub = stubRemoteDownload(window);
+    try {
+      exportViaOverflow(window, doc);
+      const text = await stub.blobs[0].text();
+      expect(text.split("No files were changed.")).toHaveLength(2);
+      expect(text.indexOf("No files were changed.")).toBeLessThan(text.indexOf("Follow up"));
+      expect(text).not.toMatch(/unrelated|earlier|long task/);
+    } finally {
+      stub.restore();
+    }
+  });
+
   it("says last N turns after a remote historyReplay window", async () => {
     const { window, doc, posted } = bootWebview({ remote: true });
     dispatch(window, { type: "sessionName", sessionId: "s1", name: "Windowed", cwd: "/work/repo" });

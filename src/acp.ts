@@ -2383,13 +2383,10 @@ export class AcpClient extends EventEmitter {
       meta = normalized.meta;
     }
     if (!foreign) {
-      // Ordinary adapter usage_update.used is billed per call (includes
-      // output) and is not occupancy by itself. The compacted size is the
-      // exception — sidebar adopts the first one after a compaction
-      // signal. Other values are per-call observations for
-      // occupancyFromAdapterTurn.
+      // Include only this observation's window. Reusing the previous
+      // model's window on a Claude streaming sample poisons the new row.
       if (normalized.usageUpdateUsed !== undefined) {
-        this.emit("adapterUsageUpdate", normalized.usageUpdateUsed, this.lastContextWindow);
+        this.emit("adapterUsageUpdate", normalized.usageUpdateUsed, normalized.contextWindow);
       }
       const contextUsed = normalized.contextUsed ?? contextUsedFromUpdateEnvelope(meta);
       const usedChanged = contextUsed !== null && contextUsed !== this.lastContextUsed;

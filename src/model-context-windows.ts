@@ -38,11 +38,9 @@ export function adapterContextCount(provider: string, used: number | undefined):
   return provider === "agy" && used === 0 ? undefined : used;
 }
 
-/** The window to assume for an agent whose model list names none, until a
- *  turn reports the real one. Claude Code: 1M (the owner, 2026-11-22: "it's
- *  1M"). Codex: 258,400, the size codex-acp reports in usage_update
- *  (test/codex-acp-integration.test.ts). */
-export const DEFAULT_MODEL_WINDOWS: Readonly<Record<string, number>> = { claude: 1_000_000, codex: 258_400 };
+/** Claude's unlabelled rows can have different windows. Show just the
+ *  count until the model has reported one. */
+export const DEFAULT_MODEL_WINDOWS: Readonly<Record<string, number>> = { codex: 258_400 };
 
 /** Models whose window is missing, filled from what that model last reported,
  *  else the agent's default. A window the agent itself advertises always wins. */

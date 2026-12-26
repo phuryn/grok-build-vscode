@@ -221,11 +221,15 @@ export function modelsFromClaudeConfigOptions(configOptions: any): { currentMode
       if (!modelId) return [];
       if (modelId === CLAUDE_DEFAULT_MODEL_ID && currentModelId !== CLAUDE_DEFAULT_MODEL_ID) return [];
       const resolved = modelId === CLAUDE_DEFAULT_MODEL_ID ? claudeDefaultModelName(entry?.description, rows) : undefined;
+      const size = /\b(\d+(?:\.\d+)?)([KM])\s+context\b/i.exec([entry.name, entry.description].join(" "));
+      const window = size ? Number(size[1]) * (size[2].toUpperCase() === "M" ? 1000000 : 1000)
+        : /\[1m\]$/i.test(modelId) ? 1000000 : undefined;
       return [{
         modelId,
         name: resolved ? `Default (${resolved})` : typeof entry?.name === "string" && entry.name.trim() ? entry.name : modelId,
         description: claudeModelDescription(entry?.description),
         _meta: {
+          ...(window ? { totalContextTokens: window } : {}),
           supportsReasoningEffort: effortValues.length > 0,
           reasoningEfforts: effortValues.map((value) => ({ value })),
           ...(currentModelId === modelId && currentEffort && currentEffort !== "default"
@@ -287,6 +291,19 @@ function claudeWorkflowName(output: string, runId: string): string {
 
 const claudeText = (raw: any): string | undefined => typeof raw === "string" ? raw
   : Array.isArray(raw) ? raw.filter(c => c?.type === "text").map(c => c.text).join("\n") : undefined;
+
+function claudeAgentResult(raw: string, report?: string) {
+  const trailer = /\r?\nagentId: ([\w-]+) \(use SendMessage [^\r\n]*\)\s+<usage>subagent_tokens: (\d+)\s+tool_uses: \d+\s+duration_ms: (\d+)<\/usage>\s*$/.exec(raw);
+  if (!trailer) return;
+  const body = raw.slice(0, trailer.index).trim()
+    .replace(/^<tools-used-before-summary>[^\r\n]*<\/tools-used-before-summary>\s*/, "");
+  const usage = { tokens: Number(trailer[2]), durationMs: Number(trailer[3]) };
+  const pointer = /^This agent's report was delivered to you as a message from "([\w-]+)" \(its SubagentHandback call\)\. Read it there; it is not repeated here\.$/.exec(body);
+  if (pointer?.[1] === trailer[1]) return { ...usage, output: report ?? "" };
+  const direct = /^\[Subagent hand-back\] [^\r\n]*The report follows:\r?\n/.exec(body);
+  if (direct) return { ...usage, output: body.slice(direct[0].length).replace(/^  /gm, "").trim() };
+}
+
 const taskTerminal = (state: string | undefined) => !!state && /^(completed|failed|stopped|cancelled)$/.test(state);
 interface ClaudeSubagentTask {
   toolCallId?: string;
@@ -303,6 +320,8 @@ const cleanClaudeError = (text: string) => text.replace(/^\s*<tool_use_error>([\
 /** Receipts and task edges arrive separately, sometimes in the opposite order. */
 class ClaudeSubagents {
   readonly calls = new Set<string>();
+  readonly reports = new Map<string, string>();
+  readonly handbacks = new Set<string>();
   private readonly childCalls = new Map<string, string>();
   private readonly transcriptCalls = new Set<string>();
   private readonly agents = new Map<string, string>();
@@ -415,6 +434,17 @@ export function normalizeClaudeUpdate(update: any, meta?: any, subagents = new C
   if (!update || typeof update !== "object") return { update, meta };
   const childSessionId = subagents.childStreamId(update);
   if (childSessionId !== undefined) {
+    const claude = update._meta?.claudeCode;
+    if (typeof update.toolCallId === "string" && (claude?.toolName === "SubagentHandback"
+        || subagents.handbacks.has(update.toolCallId))) {
+      subagents.handbacks.add(update.toolCallId);
+      // A nested agent's report belongs to its caller, not the outer card.
+      const message = update.rawInput?.message;
+      if (claude?.parentToolUseId === childSessionId && typeof message === "string" && message.trim()) {
+        subagents.reports.set(childSessionId, message);
+      }
+      return { update: undefined, childSessionId };
+    }
     // The child has its own prompt and accounting. Send only the activity the
     // stream can display, without the parent's context-usage envelope.
     const visible = ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"].includes(update.sessionUpdate);
@@ -441,16 +471,19 @@ export function normalizeClaudeUpdate(update: any, meta?: any, subagents = new C
     if (output !== undefined && update.status === "failed") output = cleanClaudeError(output);
     let durationMs = finiteNumber(response?.totalDurationMs);
     let tokens = finiteNumber(response?.totalTokens);
-    // Replay drops toolResponse but keeps this framed hand-back, including
-    // the usage trailer. Strip only that envelope, retaining report Markdown.
-    if (output?.startsWith("[Subagent hand-back]")) {
-      const usage = /<usage>([\s\S]*?)<\/usage>/.exec(output)?.[1] || "";
-      const duration = /duration_ms:\s*(\d+)/.exec(usage);
-      const tokenCount = /subagent_tokens:\s*(\d+)/.exec(usage);
-      durationMs ??= duration ? Number(duration[1]) : undefined;
-      tokens ??= tokenCount ? Number(tokenCount[1]) : undefined;
-      output = output.replace(/^[\s\S]*?The report follows:\s*\n/, "")
-        .replace(/\nagentId:[\s\S]*$/, "").replace(/^  /gm, "").trim();
+    // The live response precedes the result. Cold replay has only the
+    // child's tool input. Match the complete delivery receipt, never prose
+    // that happens to quote it, and keep the usage for the card footer.
+    const report = response?.handbackReport?.text;
+    if (typeof report === "string" && report.trim()) subagents.reports.set(update.toolCallId, report);
+    if (output && update.status === "completed") {
+      const result = claudeAgentResult(output, subagents.reports.get(update.toolCallId));
+      if (result) {
+        tokens ??= result.tokens;
+        durationMs ??= result.durationMs;
+        output = result.output;
+      }
+      subagents.reports.delete(update.toolCallId);
     }
     if (output !== undefined || durationMs !== undefined || tokens !== undefined) return { meta, update: {
       ...update,
@@ -478,7 +511,9 @@ export function normalizeClaudeUpdate(update: any, meta?: any, subagents = new C
   }
   if (update.sessionUpdate === "usage_update") {
     const used = finiteNumber(update.used);
-    const size = finiteNumber(update.size);
+    // 0.76 streams the parent call including cache and output. Only the
+    // result (cost-bearing) frame has consulted modelUsage for the window.
+    const size = finiteNumber(update.cost?.amount) !== undefined ? finiteNumber(update.size) : undefined;
     return {
       update,
       meta,

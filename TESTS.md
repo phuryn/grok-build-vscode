@@ -267,6 +267,10 @@ The wire format is the highest-value test surface: ACP changes break everything 
 
 ### Cross-agent helpers
 
+Session export tests cover replacement reports across turns, declined requests,
+failed and older helper cards, the rewind cut and hidden delivery prompts.
+The DOM test downloads Markdown from a linked replay with a follow-up.
+
 `test/background-work-strip.dom.test.ts` checks that the launch line and live
 panel row travel together on desk and linked replay. It checks in-place
 settlement, the first helper's permission question, older host frames and a
@@ -630,7 +634,8 @@ happy-dom test locking in the native-Windows regressions this build fixed (plus 
 - **Sound notifications (#59)** — the Settings switch reflects the setting and posts `setSoundNotifications` on toggle
 - **Sound when input is needed (#228)** — `input-needed-sound.dom.test.ts` covers live and background waiting transitions, focus/visibility, independent switches, burst deduplication, silent snapshot/replay/reconnect state, and AudioContext suspension. `input-needed-sound.test.ts` checks the separate Settings tab setter, config rebroadcast, and desktop validation; settings-surface and remote-policy tests pin surface parity and host-local disposition.
 - **Settings surface** — shared overlay renders every category, search filters across pages, the Coding thinking switch posts `setShowThinking`, and host-local rows stay hidden on remote. `test/app-purpose.dom.test.ts` checks that Knowledge work hides the thinking switch and traces.
-- **Context window before the first reply**. `model-context-windows.test.ts` covers the per-agent defaults, a remembered window over the default, an advertised window over both, the size cap and Antigravity's ignored zero count. `tool-row-failure-fetch.dom.test.ts` checks that a new chat takes its own model's window, and the web-row labels for Claude's web search and Codex's page actions. `session-ui-snapshot.test.ts` pins Antigravity's command list, with its marked `/compact`, in the live snapshot.
+- **Claude live context**. The compact-context-reload suite checks a 50,521 to 170,442 first turn against a 2,361,309-token bill, a mid-turn snapshot, a missing stream, post-compact growth and cold reopen. The webview UI suite switches between 1M, unknown and 200K windows and checks the popup.
+- **Context window before the first reply**. `model-context-windows.test.ts` covers unknown Claude windows, the Codex default, remembered and advertised windows, the size cap and Antigravity's ignored zero count. `tool-row-failure-fetch.dom.test.ts` checks that a new chat takes its own model's window, and the web-row labels for Claude's web search and Codex's page actions. `session-ui-snapshot.test.ts` pins Antigravity's command list, with its marked `/compact`, in the live snapshot.
 - **Daily model lists**. `model-refresh.test.ts` covers the day's age rule, the attempt stamp and what counts as a changed list. `model-refresh-host.test.ts` runs the host against a fake agent for all six providers: one at a time, no read without consent, a failure that keeps the list and the sign-in, Grok's and Antigravity's blank sessions removed and nothing else, Muse read from `initialize`, pickers repainted only on a change, the version check, Settings' Refresh, and the timer.
 - **Compaction ceiling**. `auto-compact.test.ts` checks all presets through backend launch specs and exercises the standalone Settings setter and host broadcast. The settings and meter DOM suites use the real renderer with host fixtures, including an old host's percent-only context frame. The remote-policy test covers access and scope. The [operator probe](research/auto-compact-probe.cjs) runs outside the unit suite: it looks for live compaction reports from Grok, Claude, Codex and Muse, and for DeepSeek it checks the composed configuration of both harnesses.
 - **Reasoning trace** — with thinking traces enabled in Coding, a thought chunk renders a collapsed thinking block whose header click toggles the body open/closed (chevron ▶/▼)
@@ -834,7 +839,7 @@ posted.
 
 ### Claude child-stream coverage
 
-`test/claude-subagent-stream.test.ts` drives the real ACP router and shared card renderer with synthetic live frames and local transcripts read by the bundled Claude SDK. It covers foreground and background activity, nested agents, parent reply and usage isolation, and permission replies from desk and phone. `test/acp.test.ts` and `test/claude-workflows.test.ts` pin the negotiated capabilities. `test/acp-smoke-helpers.test.ts` rejects missing, misplaced and leaked child text. The owner-run `npm run smoke:acp -- --provider=claude --scenario=subagent` uses the small-model default (Haiku when advertised) and reopens on a fresh adapter.
+`test/claude-subagent-stream.test.ts` drives the real ACP router and shared card renderer with synthetic live frames and local transcripts read by the bundled Claude SDK. It covers separate SubagentHandback delivery, direct reports with tool summaries, quoted lookalikes, Copy, Find, Markdown, foreground and background activity, nested agents, parent reply and usage isolation, and permission replies from desk and phone. `test/acp.test.ts` and `test/claude-workflows.test.ts` pin the negotiated capabilities. `test/acp-smoke-helpers.test.ts` rejects missing, misplaced and leaked child text. The owner-run `npm run smoke:acp -- --provider=claude --scenario=subagent` uses the small-model default (Haiku when advertised) and reopens on a fresh adapter.
 
 ### Delegated work Stop
 

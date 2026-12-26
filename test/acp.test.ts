@@ -124,7 +124,7 @@ describe("AcpClient notification metadata", () => {
     (client as any).onLine(JSON.stringify({
       jsonrpc: "2.0",
       method: "session/update",
-      params: { update: { sessionUpdate: "usage_update", used: 35671, size: 1000000 } },
+      params: { update: { sessionUpdate: "usage_update", used: 35671, size: 1000000, cost: { amount: 0, currency: "USD" } } },
     }));
     expect(seen).toEqual([{ used: undefined, window: 1000000 }]);
     expect(billed).toEqual([35671]);
@@ -134,7 +134,7 @@ describe("AcpClient notification metadata", () => {
     (client as any).onLine(JSON.stringify({
       jsonrpc: "2.0",
       method: "session/update",
-      params: { update: { sessionUpdate: "usage_update", used: 35709, size: 1000000 } },
+      params: { update: { sessionUpdate: "usage_update", used: 35709, size: 1000000, cost: { amount: 0, currency: "USD" } } },
     }));
     expect(seen[1]).toEqual({ used: undefined, window: 1000000 });
     expect((client as any).availableModels[0].totalContextTokens).toBeUndefined();
@@ -143,9 +143,16 @@ describe("AcpClient notification metadata", () => {
     (client as any).onLine(JSON.stringify({
       jsonrpc: "2.0",
       method: "session/update",
-      params: { update: { sessionUpdate: "usage_update", used: 35709, size: 1000000 } },
+      params: { update: { sessionUpdate: "usage_update", used: 35709, size: 1000000, cost: { amount: 0, currency: "USD" } } },
     }));
     expect((client as any).availableModels[0].totalContextTokens).toBe(1000000);
+
+    const live = vi.fn();
+    client.on("adapterUsageUpdate", live);
+    (client as any).handleSessionUpdate({ sessionUpdate: "usage_update", used: 50521, size: 200000 });
+    expect(live).toHaveBeenCalledWith(50521, undefined);
+    expect((client as any).availableModels[0].totalContextTokens).toBe(1000000);
+    expect(seen).toHaveLength(3);
   });
 
   it("preserves session/update metadata on routed text events", () => {

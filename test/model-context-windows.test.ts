@@ -1,14 +1,11 @@
-// The window a model list leaves out: what that model last reported, else the
-// agent's default, never the meter's generic 200K (owner, 2026-11-22: Claude
-// "it's 1M. Later override it and store it locally when different value arrives").
 import { describe, expect, it } from "vitest";
 import { adapterContextCount, DEFAULT_MODEL_WINDOWS, rememberModelWindow, withRememberedWindows } from "../src/model-context-windows";
 
 describe("model context windows", () => {
-  it("assumes Claude's 1M and Codex's 258,400 before any turn", () => {
+  it("leaves an unknown Claude window open and keeps the Codex default", () => {
     const claude = withRememberedWindows([{ modelId: "sonnet" }], {}, "claude");
     const codex = withRememberedWindows([{ modelId: "gpt-6.2-sol" }], {}, "codex");
-    expect(claude[0].totalContextTokens).toBe(1_000_000);
+    expect(claude[0].totalContextTokens).toBeUndefined();
     expect(codex[0].totalContextTokens).toBe(258_400);
     expect(DEFAULT_MODEL_WINDOWS.grok).toBeUndefined();
   });
@@ -19,7 +16,7 @@ describe("model context windows", () => {
       [{ modelId: "sonnet" }, { modelId: "opus[1m]", totalContextTokens: 1_000_000 }, { modelId: "haiku" }], map, "claude");
     expect(remembered.totalContextTokens).toBe(200_000);
     expect(advertised.totalContextTokens).toBe(1_000_000);
-    expect(other.totalContextTokens).toBe(1_000_000);
+    expect(other.totalContextTokens).toBeUndefined();
   });
 
   it("keys by the row's own agent in a mixed picker", () => {

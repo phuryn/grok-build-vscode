@@ -190,14 +190,21 @@ describe("claudeModelDescription", () => {
 });
 
 describe("Claude output and usage normalization", () => {
-  it("feeds usage_update window without treating billed used as occupancy", () => {
+  it("keeps the call count but waits for the result to confirm the window", () => {
     expect(normalizeClaudeUpdate({ sessionUpdate: "usage_update", used: 12, size: 200000 }, { replay: false }))
       .toEqual({
         update: { sessionUpdate: "usage_update", used: 12, size: 200000 },
         meta: { replay: false },
-        contextWindow: 200000,
+        contextWindow: undefined,
         usageUpdateUsed: 12,
       });
+  });
+
+  it("accepts a confirmed smaller window and reads the advertised larger window", () => {
+    expect(normalizeClaudeUpdate({ sessionUpdate: "usage_update", used: 50521, size: 200000,
+      cost: { amount: 0, currency: "USD" } }).contextWindow).toBe(200000);
+    const options = [{ id: "model", options: [{ value: "opus", name: "Opus", description: "Opus 5.6 with 1M context" }] }];
+    expect(modelsFromClaudeConfigOptions(options).availableModels[0]._meta.totalContextTokens).toBe(1000000);
   });
 
   it("lifts a session title off session_info_update", () => {
