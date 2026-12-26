@@ -262,10 +262,16 @@ The wire format is the highest-value test surface: ACP changes break everything 
 ### Cross-agent helpers
 
 `test/agent-helpers.test.ts` covers the helper lifecycle, consent, phone Stop,
-card replay and checkout recovery. `test/agent-mcp.test.ts` checks the connected
-agent roster and tool descriptions. `test/codex-helper-review.test.ts` runs a
-local App Server fixture and verifies isolation confirmation, exact prompt
-delivery, repository reads, refusals and review outcomes.
+scoped helper listings with restored cards, and hidden tool and report rows.
+It sends long task files to build, read and correction calls and checks the
+card's long-task disclosure and refusal notice. Real Git tests cover
+dependency cleanup on release, conversation close and startup recovery, with
+a Windows junction inside installed dependencies and a linked dependency
+folder that must block cleanup. `test/agent-mcp.test.ts` checks the connected
+agent roster and tool schemas. `test/codex-helper-review.test.ts` runs a local
+App Server fixture and verifies isolation confirmation, exact prompt delivery,
+and file and directory reads in a linked worktree's own Git directory. It
+checks common-directory and link escapes, refusals, and review outcomes.
 
 ### `test/worktree.test.ts` — worktree helpers, pure (P2-8, 23 tests)
 

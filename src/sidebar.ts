@@ -47,11 +47,11 @@ import { spawn } from "node:child_process";
 import { setImmediate as yieldToHost } from "node:timers/promises";
 import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRequest, QuestionRequest } from "./acp";
 import { AgentBridge } from "./agent-bridge";
-import { AgentHelpers, helperError, isHelperCardFrame, type HelperProject, type HelperRequest } from "./agent-helpers";
+import { AgentHelpers, helperError, helperTask, isHelperCardFrame, type HelperProject, type HelperRequest } from "./agent-helpers";
 import { afkPilotTool, HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission } from "./agent-helper-policy";
 import { HELPER_APP_CLOSED, HelperCardHistory } from "./helper-card-history";
-import { codexSupportsHelperReview, readReviewPrompt, runCodexHelperReview } from "./codex-helper-review";
-import { HELPER_TOOL_NAMES, helperRoster, REVIEW_TASK_MAX } from "./agent-tools";
+import { codexSupportsHelperReview, runCodexHelperReview } from "./codex-helper-review";
+import { HELPER_TOOL_NAMES, helperRoster } from "./agent-tools";
 import { agentMcpEntry, HELPER_ROSTER_TOOL } from "./agent-mcp";
 import { agentMessageInboxFrame, agentMessagePrompt } from "./agent-message-inbox";
 import { AgentPeerMessaging } from "./agent-peer-messaging";
@@ -1085,6 +1085,8 @@ export class GrokSidebar {
       && !!this.helperProject(session, request.project, project.cwd, request.mode === "review"),
     releaseTerminals: client => { this.terminalManager.releaseOwnedBy(client); },
     emit: (session, frame) => this.emit(session, frame),
+    history: session => session.activeSessionId
+      ? this.helperCards?.load(session.activeSessionId).map(card => card.frame) ?? [] : [],
     persist: session => {
       const id = session.activeSessionId;
       if (!id || !this.helperCards) return;
@@ -19578,33 +19580,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const selected = this.helperProject(session, project, undefined, mode === "review");
     if (!selected) return helperError(mode === "review" ? "Choose an open, authorized Git project for review."
       : "Choose a project already open and authorized in AFK Pilot.");
-    let task: string | undefined;
+    const client = session.client;
+    if (!client) return helperError("The lead's conversation is no longer available.");
     if (mode === "review") {
       if (effort && effort !== "high" && effort !== "xhigh") return helperError("Review effort must be high or xhigh.");
       const cli = this.locateProvider("codex");
       if (!cli || !await codexSupportsHelperReview(cli, selected.cwd)) {
         return helperError(`Review requires Codex (codex) 0.180.0 or later with isolated tools. ${helperRoster(agents)}`);
       }
-      if (input.task_file !== undefined) {
-        const file = str("task_file", 2_000);
-        if (!file || input.task !== undefined) return helperError("Supply either task or task_file for a review.");
-        try { task = await readReviewPrompt(selected.cwd, file); }
-        catch (error) { return helperError(errorDetail(error)); }
-      } else if (typeof input.task === "string" && Buffer.byteLength(input.task) <= REVIEW_TASK_MAX) {
-        task = input.task;
-      }
-      if (!task?.trim()) return helperError("Supply a review task or a UTF-8 prompt file up to 256,000 bytes.");
-    } else {
-      task = str("task", 12_000);
-      if (!task || input.task_file !== undefined) return helperError("Supply a task of up to 12,000 characters for build or read.");
     }
-    const client = session.client;
-    if (!client) return helperError("The lead's conversation is no longer available.");
-    const plan = effectivePlanActive(client.usesClientPlanGate, client.planActive, session.planActive);
-    if (plan && mode === "build") return helperError("Plan mode only allows read helpers. Ask the person before starting implementation.");
-    const auto = !plan && (session.autoApprove || session.nativeAuto || ["auto", "yolo", "autoReview", "auto-approve"].includes(this.displayMode(session)));
-    const needsConsent = !auto && !fs.existsSync(this.helperMarker("consent", selected.consentKey));
     try {
+      const task = await helperTask(selected.cwd, input, mode);
+      if (session.client !== client) return helperError("The lead's conversation is no longer available.");
+      const plan = effectivePlanActive(client.usesClientPlanGate, client.planActive, session.planActive);
+      if (plan && mode === "build") return helperError("Plan mode only allows read helpers. Ask the person before starting implementation.");
+      const auto = !plan && (session.autoApprove || session.nativeAuto || ["auto", "yolo", "autoReview", "auto-approve"].includes(this.displayMode(session)));
+      const needsConsent = !auto && !fs.existsSync(this.helperMarker("consent", selected.consentKey));
       return await this.agentHelpers.start(session, { agent, mode, title, task, project, model, effort }, selected,
         needsConsent, (handle, target) => this.askHelperConsent(session, handle, target));
     } catch (error) {

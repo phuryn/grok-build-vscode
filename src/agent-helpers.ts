@@ -4,12 +4,12 @@ import * as path from "node:path";
 import type { AcpProvider } from "./acp-backend";
 import type { AcpClient } from "./acp";
 import { providerDisplayName } from "./provider-ui";
-import type { AgentToolReply } from "./agent-tools";
+import { HELPER_INLINE_TASK_MAX, REVIEW_TASK_MAX, type AgentToolReply } from "./agent-tools";
 import { runGit } from "./git-run";
 import { HELPER_REPORT_INTRO, HELPER_WAIT_MAX_MS } from "./agent-helper-policy";
 import type { ManagedWorktree, ManagedWorktrees } from "./managed-worktrees";
 import type { HostMsg } from "./protocol";
-import type { ReviewResult } from "./codex-helper-review";
+import { readReviewPrompt, type ReviewResult } from "./codex-helper-review";
 
 export const MAX_RUNNING_HELPERS = 4;
 export const MAX_HELPER_STARTS = 20;
@@ -35,7 +35,8 @@ type SubagentSnapshot = NonNullable<Extract<HostMsg, { type: "subagentUpdate" }>
 export type HelperCard = { type: "subagentUpdate"; snapshot: SubagentSnapshot & {
   toolCallId: string;
   _meta: { afkPilotHelper: true; subagentStatusAuthoritative: true; startedAt: number;
-    helperCard: Partial<HelperResult> & { agent: AcpProvider; name: string; title: string; state: HelperState; project?: string };
+    helperCard: Partial<HelperResult> & { agent: AcpProvider; name: string; title: string; state: HelperState;
+      mode?: HelperRequest["mode"]; project?: string };
   };
 } };
 
@@ -96,6 +97,7 @@ interface HelperHost<T> {
   releaseTerminals(client: AcpClient): void;
   emit(lead: T, frame: HelperCard): void;
   persist?(lead: T): ((frame: HelperCard) => void) | undefined;
+  history?(lead: T): HelperCard[];
   notify(lead: T): void;
   activity(): void;
 }
@@ -106,6 +108,24 @@ function response(data: object): AgentToolReply {
 
 export function helperError(text: string): AgentToolReply {
   return { text, isError: true };
+}
+
+export async function helperTask(cwd: string, args: Record<string, unknown>, mode: HelperRequest["mode"]): Promise<string> {
+  if (args.task_file !== undefined) {
+    if (args.task !== undefined || typeof args.task_file !== "string" || args.task_file.length > 2_000 || !args.task_file.trim()) {
+      throw new Error("Supply either task or task_file.");
+    }
+    const task = await readReviewPrompt(cwd, args.task_file.trim());
+    if (!task.trim()) throw new Error("The task file is empty.");
+    return task;
+  }
+  const task = args.task;
+  if (mode === "review") {
+    if (typeof task === "string" && task.trim() && Buffer.byteLength(task) <= REVIEW_TASK_MAX) return task;
+    throw new Error("Supply a review task or a UTF-8 prompt file up to 256,000 bytes.");
+  }
+  if (typeof task === "string" && task.trim() && task.length <= HELPER_INLINE_TASK_MAX) return task.trim();
+  throw new Error("Supply a task of up to 12,000 characters or use task_file.");
 }
 
 const GIT_STATE = ["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"];
@@ -165,8 +185,9 @@ export class AgentHelpers<T extends object> {
   }
 
   private snapshot(helper: Helper) {
+    const { refusals, ...result } = helper.result ?? {};
     return { handle: helper.id, status: helper.state, revision: helper.revision,
-      agent: providerDisplayName(helper.request.agent), title: helper.request.title, sessionId: helper.reviewSessionId, ...helper.result,
+      agent: providerDisplayName(helper.request.agent), title: helper.request.title, sessionId: helper.reviewSessionId, refusals, ...result,
       ...(helper.result ? { branch: helper.result.branch ?? null, model: helper.result.model ?? null, effort: helper.result.effort ?? null } : {}) };
   }
 
@@ -246,6 +267,19 @@ export class AgentHelpers<T extends object> {
   async call(owner: T, name: string, args: Record<string, unknown>): Promise<AgentToolReply> {
     const lead = this.leads.get(owner);
     const handle = args.handle;
+    if (name === "check_helper" && handle === undefined) {
+      const helpers = new Map((this.host.history?.(owner) ?? []).map(({ snapshot }) => {
+        const { agent, title, mode, state, branch } = snapshot._meta.helperCard;
+        const handle = snapshot.toolCallId;
+        return [handle, { handle, agent, title, mode: mode ?? null, state, branch: branch ?? null, live: false }];
+      }));
+      for (const helper of lead?.helpers.values() ?? []) {
+        const { agent, title, mode } = helper.request;
+        helpers.set(helper.id, { handle: helper.id, agent, title, mode, state: helper.state,
+          branch: helper.result?.branch ?? helper.worktree?.branch ?? null, live: true });
+      }
+      return response({ helpers: [...helpers.values()] });
+    }
     const helper = typeof handle === "string" ? lead?.helpers.get(handle) : undefined;
     if (!lead || !helper) return helperError("Unknown helper handle in this conversation.");
     switch (name) {
@@ -265,15 +299,23 @@ export class AgentHelpers<T extends object> {
       }
       case "message_helper": {
         if (helper.request.mode === "review") return helperError("A review always starts in a fresh session. Start another review to follow up.");
-        if (typeof args.task !== "string" || !args.task.trim() || args.task.length > 12_000) return helperError("Supply a correction of up to 12,000 characters.");
-        if (helper.running || helper.removing || !helper.client?.sessionId || !helper.result || helper.state === "stopped") {
+        const canResume = () => this.leads.get(owner) === lead && lead.helpers.get(helper.id) === helper
+          && !helper.running && !helper.removing && !!helper.client?.sessionId && !!helper.result && helper.state !== "stopped";
+        if (!canResume()) {
           return helperError("Wait for a report from a live helper before sending a correction.");
         }
         if (!this.host.stillAuthorized(owner, helper.project, helper.request)) return helperError("The project or helper is no longer available.");
+        let task: string;
+        const revision = helper.revision;
+        try { task = await helperTask(helper.project.cwd, args, helper.request.mode); }
+        catch (error) { return helperError((error as Error).message); }
+        if (!canResume() || helper.revision !== revision || !this.host.stillAuthorized(owner, helper.project, helper.request)) {
+          return helperError("The project or helper is no longer available.");
+        }
         const limit = this.limit(lead);
         if (limit) return helperError(limit);
         lead.notifications.delete(helper.id);
-        this.run(owner, lead, helper, args.task.trim());
+        this.run(owner, lead, helper, task);
         return response(this.snapshot(helper));
       }
       case "stop_helper":
@@ -355,7 +397,7 @@ export class AgentHelpers<T extends object> {
       _meta: { afkPilotHelper: true, subagentStatusAuthoritative: true, startedAt: helper.startAt,
         helperCard: {
           agent: helper.request.agent, name: providerDisplayName(helper.request.agent), title: helper.request.title,
-          state: helper.state, project: helper.request.project ? helper.project.label : undefined,
+          state: helper.state, mode: helper.request.mode, project: helper.request.project ? helper.project.label : undefined,
           branch: helper.worktree?.branch,
           ...result,
         },

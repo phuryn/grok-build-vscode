@@ -52,7 +52,7 @@ describe("AFK Pilot MCP protocol", () => {
   it("advertises platform-owned helper tools to Coding conversations", async () => {
     const roster = async () => ({ text: JSON.stringify({ agents: ["claude", "vibe", "codex"], review: true }) });
     const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, roster, ["grok"]);
-    const tools = (list?.result as { tools: { name: string; description: string; inputSchema: unknown }[] }).tools;
+    const tools = (list?.result as { tools: { name: string; description: string; inputSchema: { required?: string[] } }[] }).tools;
     expect(tools.map(tool => tool.name)).toEqual([
       "list_sessions", "send_message", "start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper",
     ]);
@@ -60,8 +60,11 @@ describe("AFK Pilot MCP protocol", () => {
     expect(tools[2].description).toContain("let Mistral write the tests");
     expect(tools[2].description).toContain("Claude (claude), Mistral Vibe (vibe), Codex (codex)");
     expect(tools[2].inputSchema).toMatchObject({ properties: {
-      agent: { enum: ["claude", "vibe", "codex"] }, mode: { enum: ["build", "read", "review"] },
+      agent: { enum: ["claude", "vibe", "codex"] }, mode: { enum: ["build", "read", "review"] }, task_file: { type: "string" },
     } });
+    expect(tools[3].description).toContain("Omit handle to list");
+    expect(tools[3].inputSchema.required).toBeUndefined();
+    expect(tools[4].inputSchema).toMatchObject({ required: ["handle"], properties: { task_file: { type: "string" } } });
     const initialize = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 2, method: "initialize" }, roster, ["grok"]);
     expect(initialize?.result).toMatchObject({ instructions: expect.stringContaining("Claude (claude), Mistral Vibe (vibe), Codex (codex)") });
   });
