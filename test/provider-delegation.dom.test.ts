@@ -8,7 +8,7 @@ import { grokBackend } from "../src/grok-backend";
 import { childStreamFromRoute } from "../src/acp-dispatch";
 import { parseRunProgressUpdate } from "../src/run-progress";
 import { bracketRemoteSnapshot, REMOTE_HISTORY_BYTE_LIMIT, OUTBOUND_DISPOSITION, OUTBOUND_PROJECT_AUTH, transformHostMsgForRemote } from "../src/remote-policy";
-import { hasLiveDelegatedWork } from "../src/remote-delegated-work";
+import { hasLiveDelegatedWork, remoteDelegatedWork } from "../src/remote-delegated-work";
 import type { HostMsg } from "../src/protocol";
 import { Projection } from "../adapters/muse/projection.mts";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
@@ -16,6 +16,8 @@ import claudeAsyncWire from "./fixtures/claude-async-workflow.json";
 import claudeBackground from "./fixtures/claude-background-subagent.json";
 
 const grokWorkflowWire = readFileSync(new URL("fixtures/workflow-lifecycle-live.jsonl", import.meta.url), "utf8")
+  .trim().split(/\r?\n/).map(line => JSON.parse(line));
+const grokChildWire = readFileSync(new URL("fixtures/grok-subagent-mux.jsonl", import.meta.url), "utf8")
   .trim().split(/\r?\n/).map(line => JSON.parse(line));
 
 // Whitelisted fields from the 2026-09-26 captures. IDs and paths are neutral;
@@ -28,6 +30,11 @@ function view(remote = false) {
   const ticks: (() => void)[] = [];
   const h = bootWebview({ remote, beforeScripts(window) {
     (window as any).Date = class extends window.Date { static now() { return now; } };
+    const timeout = window.setTimeout.bind(window);
+    window.setTimeout = ((fn: () => void, ms: number) => {
+      if (ms === 500) { ticks.push(fn); return 124; }
+      return timeout(fn, ms);
+    }) as any;
     const interval = window.setInterval.bind(window);
     window.setInterval = ((fn: () => void, ms: number) => {
       if (ms === 1000) { ticks.push(fn); return 123; }
@@ -71,8 +78,9 @@ function setup(provider: string, parent = "parent") {
   client.on("xaiNotification", lifecycle);
   return { desk, phone, buffer, emit, client,
     accept: (update: any, sessionId = parent) => (client as any).handleSessionUpdate(update, undefined, sessionId),
-    reopen: () => {
+    reopen: (historyWindow?: number) => {
       const h = view();
+      if (historyWindow) (h.window as any).__grokHistoryWindow = historyWindow;
       dispatch(h.window, { type: "historyReplay", active: true });
       for (const msg of buffer) dispatch(h.window, structuredClone(msg));
       dispatch(h.window, { type: "historyReplay", active: false });
@@ -81,6 +89,74 @@ function setup(provider: string, parent = "parent") {
   };
 }
 const frame = (h: Harness) => new Promise<void>(resolve => h.window.requestAnimationFrame(() => resolve()));
+
+it("keeps the recorded Claude pending call live through statusless updates and warm replay", () => {
+  const rows = fixtures["claude-subagent"].filter((r: any) => r.phase === "live");
+  const s = setup("claude", rows[0].sessionId);
+  s.emit({ type: "session", sessionId: rows[0].sessionId, provider: "claude", models: [] });
+  s.emit({ type: "userMessage", text: "Delegate a foreground task" });
+  s.emit({ type: "agentStart" });
+  const completion = rows.findIndex((r: any) => r.update.status === "completed");
+  for (const row of rows.slice(0, completion)) s.accept(row.update, row.sessionId);
+  s.desk.tick(500);
+  const reopened = s.reopen();
+  for (const h of [s.desk, reopened]) {
+    expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+    expect(h.doc.querySelector("#messages .subagent-trace")?.textContent).toContain("Compute 2+2");
+    expect(h.doc.querySelector("#messages .subagent-card")).toBeNull();
+  }
+  for (const row of rows.slice(completion)) s.accept(row.update, row.sessionId);
+  expect(s.desk.doc.querySelector(".workflow-pin")).toBeNull();
+  expect(s.desk.doc.querySelector("#messages .subagent-result")?.textContent).toContain("4");
+});
+
+it("restores recorded Grok background children while their owning turn is still open", () => {
+  const parent = grokChildWire.find(row => row.method === "session/update").params.sessionId;
+  const s = setup("grok", parent);
+  s.emit({ type: "session", sessionId: parent, provider: "grok", models: [] });
+  s.emit({ type: "userMessage", text: "Start two background children" });
+  s.emit({ type: "agentStart" });
+  for (const row of grokChildWire.slice(0, 36)) {
+    if (row.method === "session/update") s.accept(row.params.update, row.params.sessionId);
+    if (row.method === "_x.ai/session_notification") s.client.emit("xaiNotification", row.params.update);
+  }
+  const h = view(true);
+  dispatch(h.window, { type: "session", sessionId: parent, provider: "grok", models: [] });
+  const replay = bracketRemoteSnapshot(s.buffer, true, parent);
+  for (const msg of replay) dispatch(h.window, msg);
+  expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("2 running");
+  expect(h.doc.querySelectorAll("#messages .subagent-trace")).toHaveLength(2);
+  dispatch(h.window, { type: "agentEnd" });
+  expect(h.doc.querySelectorAll(".workflow-pin-task")).toHaveLength(2);
+  for (const row of grokChildWire.slice(36)) {
+    const u = row.params?.update;
+    if (u?.sessionUpdate === "subagent_finished") dispatch(h.window, { type: "subagentUpdate", update: u });
+  }
+  expect(h.doc.querySelector(".workflow-pin")).toBeNull();
+  const cold = view(true);
+  dispatch(cold.window, { type: "session", sessionId: parent, provider: "grok", models: [] });
+  const historic = s.buffer.filter(msg => msg.type !== "agentStart");
+  for (const msg of bracketRemoteSnapshot([
+    { type: "historyReplay", active: true }, ...historic, { type: "historyReplay", active: false },
+  ], true, parent)) dispatch(cold.window, msg);
+  expect(cold.doc.querySelector(".workflow-pin")).toBeNull();
+  expect(cold.doc.querySelectorAll("#messages .subagent-card")).toHaveLength(2);
+  const confirmations = (replay[1] as Extract<HostMsg, { type: "historyBatch" }>).messages
+    .filter(msg => msg.type === "subagentUpdate" && msg.snapshot);
+  expect(confirmations).toHaveLength(2);
+  for (const msg of confirmations) dispatch(cold.window, { ...msg, sessionId: "another-conversation" });
+  expect(cold.doc.querySelector(".workflow-pin")).toBeNull();
+  expect(cold.doc.querySelectorAll("#messages .subagent-card")).toHaveLength(2);
+  // An older host sends the retained launch and the live turn without a
+  // confirmation. It can still show the children for that owning turn.
+  const legacy = view(true);
+  for (const msg of replay) dispatch(legacy.window, msg.type === "historyBatch"
+    ? { ...msg, messages: msg.messages.filter(frame => !(frame.type === "subagentUpdate" && frame.snapshot)) }
+    : msg);
+  expect(legacy.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("2 running");
+  dispatch(legacy.window, { type: "agentEnd" });
+  expect(legacy.doc.querySelector(".workflow-pin")).toBeNull();
+});
 
 describe("trimmed remote delegation", () => {
   function prompts(s: ReturnType<typeof setup>) {
@@ -195,6 +271,13 @@ describe("trimmed remote delegation", () => {
       expect(h.doc.querySelectorAll(".workflow-pin .delegated-stop")).toHaveLength(["claude", "muse"].includes(provider) ? 1 : 0);
     }
     const card = s.phone.doc.querySelector(".subagent-card");
+    const desk = s.reopen(10);
+    for (const msg of remoteDelegatedWork(s.buffer, true, "parent")(0).after) dispatch(desk.window, msg);
+    expect(desk.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+    expect(desk.doc.querySelector("#messages .subagent-trace")).toBeNull();
+    (desk.doc.querySelector(".workflow-pin-summary") as HTMLElement).click();
+    (desk.doc.querySelector(".workflow-pin-task .workflow-pin-jump") as HTMLElement).click();
+    expect(desk.doc.querySelectorAll("#messages .subagent-trace")).toHaveLength(1);
     if (provider === "grok") s.client.emit("xaiNotification", { sessionUpdate: "subagent_finished", subagent_id: "grok-id", status: "completed", output: "OK" });
     if (provider === "claude") s.accept({ sessionUpdate: "async_task_state_update", asyncTaskId: "agent-task", state: "completed", summary: "OK" });
     if (provider === "codex") s.accept({ ...codex, sessionUpdate: "subagent_state_update", state: "completed" });

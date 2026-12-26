@@ -139,6 +139,21 @@ describe("Antigravity tool cards in the renderer", () => {
     }
   });
 
+  it("keeps the recorded Antigravity child in the panel during a reopened live turn", () => {
+    const { window, doc } = bootWebview({ remote: true });
+    const backend = new AgyBackend();
+    dispatch(window, { type: "historyReplay", active: true });
+    dispatch(window, { type: "agentStart" });
+    feed(window, backend, subagentTurn.slice(0, 3));
+    dispatch(window, { type: "historyReplay", active: false });
+    expect(doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
+    expect(doc.querySelector("#messages .subagent-trace")?.textContent).toContain("Project Explorer");
+    endTurn(window, backend);
+    dispatch(window, { type: "agentEnd" });
+    expect(doc.querySelector(".workflow-pin")).toBeNull();
+    expect(doc.querySelector("#messages .subagent-status")?.textContent).toBe("done");
+  });
+
   // agy 1.5.19 (research/agy-1519-probe.cjs): every update carries the tool's
   // `name`; titles read "Run invoke_subagent" and "File notes.txt"; a child's
   // calls are `<child id>:call_…`; arguments are `Path` and flat Role/Prompt;

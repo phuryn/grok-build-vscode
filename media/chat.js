@@ -1832,7 +1832,7 @@
 
   // ---------- markdown ----------
 
-  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
+  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
 
   function escapeAttr(s) {
     return String(s == null ? "" : s)
@@ -14323,6 +14323,20 @@
     // clamp scrollTop to zero. Keep its height until the whole window is in.
     deferPendingClearSweep += 1;
     try {
+      // Helper follow-ups replace the launch snapshot in the host buffer.
+      // Keep that live card even if its transcript anchor is still paginated.
+      const helpers = new Map();
+      for (const msg of split.prefix) {
+        if (msg.type === "exit" || msg.type === "clearMessages") helpers.clear();
+        const call = msg.type === "subagentUpdate" && msg.snapshot;
+        if (call?._meta?.afkPilotHelper === true && call.toolCallId
+            && (msg.sessionId === undefined || msg.sessionId === renderedSessionId)) {
+          helpers.set(call.toolCallId, call);
+        }
+      }
+      for (const call of helpers.values()) {
+        if (call.status === "in_progress") restoreSubagentSnapshot(call, true);
+      }
       replayMessages(split.suffix);
     } finally {
       deferPendingClearSweep -= 1;
@@ -14463,6 +14477,9 @@
       flushPermissionHistory();
     }
     const nodes = [...historyPark.children];
+    for (const node of nodes) {
+      if (node._subagentCard) node._subagentCard._historyPark = null;
+    }
     historyPark = null;
     state.historyPrefixPlans = state.historyPrefix.length ? plans.rest : [];
     state.historyPrefixPermissions = state.historyPrefix.length ? perms.rest : [];
@@ -17918,6 +17935,15 @@
     row.scrollIntoView({ block: "nearest", inline: "nearest" });
     repinIfAtBottom();
     updateScrollBtn();
+    // History prepend restores the prior viewport once more after layout.
+    // Finish the jump after that adjustment if the row still has focus.
+    if (prependLock) requestAnimationFrame(() => {
+      if (row.isConnected && document.activeElement === row) {
+        row.scrollIntoView({ block: "nearest", inline: "nearest" });
+        repinIfAtBottom();
+        updateScrollBtn();
+      }
+    });
   }
 
   function revealToolDiff(toolCallId) {
@@ -19627,21 +19653,33 @@ ${fullText}`
     chevron.classList.toggle("is-open", !!expanded);
   }
 
-  function refreshSubagentCard(el) {
+  function refreshSubagentStatus(el) {
     const done = el.classList.contains("subagent-done");
     const background = el.classList.contains("subagent-background");
     const status = el.querySelector(".subagent-status");
-    status.textContent = el.classList.contains("subagent-failed") ? "failed"
+    const live = subagentIsLive(el);
+    const failed = el.classList.contains("subagent-failed");
+    let text = failed ? "failed"
       : el.classList.contains("subagent-cancelled") ? "stopped"
-      : el._deepseekLaunchReceipt ? (done ? "finished" : "started")
-      : done ? (el._afkPilotHelper ? "reported" : "done") : background ? "in background" : l10n("Status unavailable");
+      : live ? l10n("running") : el._deepseekLaunchReceipt ? (done ? "finished" : "started")
+      : done ? (el._afkPilotHelper ? "reported" : "done")
+      : background ? "in background" : l10n("Status unavailable");
     if (el._helperCard) {
-      status.textContent = el._helperCard.state === "asked the person" ? l10n("waiting for you")
+      text = el._helperCard.state === "asked the person" ? l10n("waiting for you")
         : el._helperCard.state === "reported" ? l10n("reported") : el._helperCard.state === "failed" ? l10n("failed")
-        : el._helperCard.state === "stopped" ? l10n("stopped") : l10n("Status unavailable");
+        : el._helperCard.state === "stopped" ? l10n("stopped")
+        : live ? l10n("running") : l10n("Status unavailable");
       status.dataset.state = el._helperCard.state;
     }
-    if (el.classList.contains("subagent-failed")) status.prepend(toolFailureMarker());
+    if (status.textContent !== text || failed !== !!status.firstElementChild) {
+      status.textContent = text;
+      if (failed) status.prepend(toolFailureMarker());
+    }
+  }
+
+  function refreshSubagentCard(el) {
+    refreshSubagentStatus(el);
+    const background = el.classList.contains("subagent-background");
     const ms = background ? undefined : el._subagentDurationMs;
     const time = el.querySelector(".subagent-time");
     const startTime = el._helperStartedAt;
@@ -19653,14 +19691,14 @@ ${fullText}`
   }
 
   function subagentIsLive(el) {
-    if (el._exited || el._historyPark || el.classList.contains("subagent-done")) return false;
-    if (el._helperCard) return el._helperCard.state === "running";
-    const inTurn = subagentInLiveTurn(el);
-    // Vibe and DeepSeek only report the launch. The parent turn is the live
-    // evidence, and its normal settlement is the only result we can report.
-    if (el._deepseekLaunchReceipt) return inTurn;
-    if (el.classList.contains("subagent-background")) return false;
-    return !!(el._stopToken || el._backgroundObserved || inTurn && el._liveCall);
+    return subagentIsRunning({
+      exited: el._exited,
+      done: el.classList.contains("subagent-done"),
+      helperState: el._helperCard?.state,
+      backgroundObserved: el._backgroundObserved,
+      inTurn: subagentInLiveTurn(el),
+      callActive: el._deepseekLaunchReceipt || el._liveCall,
+    });
   }
 
   function subagentInLiveTurn(card) {
@@ -19931,17 +19969,25 @@ ${fullText}`
     if (hasChildStreamContent(el)) wireSubagentExpand(el);
   }
 
-  function addSubagentCard(call) {
+  function addSubagentCard(call, launchPending = false) {
     const existing = state.subagentCards.get(call?.toolCallId);
-    if (existing?._anchor.parentNode) {
+    const revealLaunch = existing?._launchPending && state.historyHydrating;
+    if (existing && !revealLaunch) {
       applySubagentUpdate(call, existing);
-      return;
+      return existing;
     }
-    closeToolGroup();
-    clearWelcome();
-    hideGrokking();
-    finishThought();
-    detachAgentBubble();
+    if (!launchPending) {
+      closeToolGroup();
+      clearWelcome();
+      hideGrokking();
+      finishThought();
+      detachAgentBubble();
+    }
+    if (revealLaunch) {
+      existing._launchPending = false;
+      appendTranscriptChild(existing._anchor);
+      return existing;
+    }
     const el = document.createElement("div");
     el.className = "subagent-card";
     el._ownerTurn = state.turn;
@@ -19962,13 +20008,41 @@ ${fullText}`
     anchor._subagentCard = el;
     el._anchor = anchor;
     el._historyPark = historyPark;
+    el._launchPending = launchPending;
     anchor.appendChild(el);
-    appendTranscriptChild(anchor);
+    if (!launchPending) appendTranscriptChild(anchor);
     if (call && call.toolCallId) state.subagentCards.set(call.toolCallId, el);
     tagSubagentChildSession(el, call);
     applySubagentUpdate(call, el); // a replayed call may already be completed
     refreshSubagentCard(el);
-    scrollToBottom();
+    if (!launchPending) scrollToBottom();
+    return el;
+  }
+
+  function restoreSubagentSnapshot(call, launchPending, liveConfirmation = false) {
+    const existing = state.subagentCards.get(call.toolCallId);
+    if (state.historyHydrating) {
+      if (!existing || existing._launchPending || existing._historyPark === historyPark) addSubagentCard(call);
+      return;
+    }
+    // Compact confirmations can follow a retained launch. Keep its full task,
+    // title and child stream as rendered from the original provider frames.
+    const el = existing && liveConfirmation ? existing : addSubagentCard(call, launchPending);
+    tagSubagentChildSession(el, call);
+    el._backgroundObserved = true;
+    refreshSubagentCard(el);
+    syncWorkflowPin();
+  }
+
+  function revealSubagentLaunch(card) {
+    while (card._launchPending && state.historyPrefix.length) {
+      if (!loadEarlierHistory()) break;
+    }
+    if (card._launchPending) {
+      card._launchPending = false;
+      messagesEl.insertBefore(card._anchor, firstLiveTranscriptChild());
+    }
+    revealBackgroundStep(card._anchor.firstElementChild);
   }
 
   function applySubagentUpdate(call, elOpt) {
@@ -20019,7 +20093,7 @@ ${fullText}`
     if (typeof usage?.durationMs === "number") el._subagentDurationMs = usage.durationMs;
     if (typeof usage?.tokens === "number") el._subagentTokens = usage.tokens;
     const status = String(call?.status || "").toLowerCase();
-    if (status) el._liveCall = status === "in_progress" || status === "running";
+    if (status) el._liveCall = subagentCallIsActive(status);
     if (!el._afkPilotHelper && typeof call.rawInput?.prompt === "string" && call.rawInput.prompt.trim()) {
       let task = el.querySelector(".subagent-task");
       if (!task) {
@@ -20030,7 +20104,7 @@ ${fullText}`
       }
       task.querySelector(".helper-task").textContent = call.rawInput.prompt;
     }
-    el.classList.toggle("subagent-background", status === "background");
+    if (status) el.classList.toggle("subagent-background", status === "background");
     // A launch receipt says nothing about elapsed work or its eventual outcome.
     if (status === "background") el._liveStartedAt = null;
     const finished = status === "completed" || status === "failed" || status === "cancelled" ||
@@ -20038,11 +20112,10 @@ ${fullText}`
     // The Claude task normalizer supplies an authoritative task state even
     // for a task without Stop. Codex's synthetic call is its child lifecycle.
     // Never infer live background work from a launch receipt alone.
-    if (status === "in_progress" && (call?._meta?.subagentStatusAuthoritative === true
-        || state.activeProvider === "codex" && call.child_session_id && call.toolCallId === `codex-subagent:${call.child_session_id}`)) {
-      el._backgroundObserved = true;
-    } else if (status === "background") {
+    if (status === "background") {
       el._backgroundObserved = false;
+    } else if (subagentCallConfirmsBackground(call)) {
+      el._backgroundObserved = true;
     }
     if (!finished && !el.classList.contains("subagent-done") && typeof call?.stopToken === "string") {
       el._stopToken = call.stopToken;
@@ -20096,7 +20169,10 @@ ${fullText}`
     if (/^subagent started in background\b/i.test(String(output || "").trim())) {
       const ackId = /subagent_id:\s*([0-9a-f-]+)/i.exec(String(output));
       if (ackId && !el.dataset.subagentId) el.dataset.subagentId = ackId[1];
-      if (ackId && !state.replaying) el._backgroundObserved = true;
+      if (ackId) {
+        el._liveCall = true;
+        if (!state.replaying) el._backgroundObserved = true;
+      }
       observeSubagentLive(el);
       syncWorkflowPin();
       return;
@@ -21009,7 +21085,7 @@ ${fullText}`
     }
     const composer = document.querySelector(".composer");
     for (const [id, card] of state.subagentCards) {
-      if (!card._anchor.isConnected) continue;
+      if (!card._anchor.isConnected && !card._launchPending) continue;
       if (card._helperCard?.state === "asked the person") {
         showSubagentTranscript(card, "hidden");
         continue;
@@ -21020,7 +21096,9 @@ ${fullText}`
       // as soon as the live snapshot is assembled.
       const observedStart = Math.min(card._observedAt, card._liveStartedAt ?? card._observedAt);
       const age = Date.now() - observedStart;
-      if ((subagentInLiveTurn(card) || card._afkPilotHelper) && !card._exited
+      const live = subagentIsLive(card);
+      refreshSubagentStatus(card);
+      if (live && (subagentInLiveTurn(card) || card._afkPilotHelper)
           && !card.classList.contains("subagent-done") && !card.dataset.subagentReplayed && age < SUBAGENT_REVEAL_MS) {
         showSubagentTranscript(card, "hidden");
         card._revealTimer ??= setTimeout(() => {
@@ -21029,7 +21107,7 @@ ${fullText}`
         }, SUBAGENT_REVEAL_MS - age);
         continue;
       }
-      if (!composer || !subagentIsLive(card)) {
+      if (!composer || !live) {
         showSubagentTranscript(card, "card");
         continue;
       }
@@ -21128,7 +21206,7 @@ ${fullText}`
       jump.onclick = () => {
         const task = row._backgroundTask;
         if (task.command) revealBackgroundCommand(task.id);
-        else revealBackgroundStep(task.card._anchor.firstElementChild);
+        else revealSubagentLaunch(task.card);
       };
       const meta = workflowText(body, "workflow-pin-task-meta", "");
       workflowText(meta, "workflow-pin-task-agent", "", "span");
@@ -27161,9 +27239,22 @@ ${fullText}`
     setStickToBottom(false);
     updateScrollBtn();
     const range = rangeForFindMatch(m);
-    const pane = m.node.parentElement?.closest(".workflow-pin-task-details");
+    const target = m.node.parentElement;
+    const pane = target?.closest(".workflow-pin");
     if (pane) {
-      m.node.parentElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+      // Scroll from the task's own box out to the list of runs. Each inner
+      // scroll changes where the range lands in the next container.
+      const zoom = chatZoomFactor();
+      for (let box = target; box && box !== pane; box = box.parentElement) {
+        if (box.scrollHeight <= box.clientHeight || !/^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) continue;
+        const rect = range?.getBoundingClientRect?.();
+        if (!rect || (!rect.width && !rect.height)) continue;
+        const top = unzoomClientPx(rect.top - box.getBoundingClientRect().top, zoom) - box.clientTop;
+        const height = unzoomClientPx(rect.height, zoom);
+        if (top < 0 || top + height > box.clientHeight) {
+          box.scrollTop += top - (box.clientHeight - height) / 2;
+        }
+      }
       return;
     }
     // Centre the MATCH, not the element containing it. scrollIntoView centres
@@ -27186,12 +27277,12 @@ ${fullText}`
     }
     // No usable Range geometry (jsdom, or a detached node): the block is still
     // a better answer than nothing.
-    const target = (range && range.startContainer && range.startContainer.parentElement) || m.node.parentElement;
-    if (!target || typeof target.scrollIntoView !== "function") return;
+    const fallback = range?.startContainer?.parentElement || target;
+    if (!fallback || typeof fallback.scrollIntoView !== "function") return;
     try {
-      target.scrollIntoView({ block: "center", inline: "nearest" });
+      fallback.scrollIntoView({ block: "center", inline: "nearest" });
     } catch {
-      try { target.scrollIntoView(true); } catch { /* ignore */ }
+      try { fallback.scrollIntoView(true); } catch { /* ignore */ }
     }
   }
 
@@ -29549,25 +29640,13 @@ ${fullText}`
         break;
       }
       case "subagentUpdate": {
-        // A live background card whose launch fell outside the remote history
-        // window. This additive snapshot carries its tool identity without
-        // inserting a tool event into Rewind or the history queues.
+        if (msg.sessionId !== undefined && msg.sessionId !== renderedSessionId) break;
         if (msg.snapshot) {
           const call = msg.snapshot;
           if (!call.toolCallId) break;
-          let el = state.subagentCards.get(call.toolCallId);
-          if (state.historyHydrating && el && el._historyPark !== historyPark) break;
-          if (!el?._anchor.parentNode) {
-            addSubagentCard(call);
-            el = state.subagentCards.get(call.toolCallId);
-          } else {
-            applySubagentUpdate(call, el);
-          }
-          tagSubagentChildSession(el, call);
-          el._turnEnded = true;
-          el._backgroundObserved = true;
-          refreshSubagentCard(el);
-          syncWorkflowPin();
+          const launchPending = state.historyPrefix.some(frame =>
+            frame.type === "toolCall" && frame.call.toolCallId === call.toolCallId);
+          restoreSubagentSnapshot(call, launchPending, msg.liveConfirmation === true);
           break;
         }
         // Lifecycle stream (method _x.ai/session/update): subagent_spawned tags
@@ -29605,7 +29684,8 @@ ${fullText}`
             if (el) {
               tagSubagentChildSession(el, u);
               // Grok's lifecycle rail confirms the live child and reports its
-              // finish. Historical launch events alone cannot confirm liveness.
+              // finish. On old hosts a replayed launch only has the turn as evidence.
+              el._liveCall = true;
               if (!state.replaying) {
                 el._historyPark = null;
                 el._backgroundObserved = true;

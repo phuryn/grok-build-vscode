@@ -607,6 +607,37 @@ it("rewrites absolute build paths on every prompt while keeping the brief on the
   expect(prompts[2]).not.toContain("off limits for edits");
 }, 90_000);
 
+it("reopens a running message_helper follow-up before its original launch is loaded", async () => {
+  const { lead, registry, frames, start, check } = await setup(false);
+  lead.activeSessionId = "helper-conversation";
+  const { handle } = await start("SCENARIO_HELPER_WRITE", "read");
+  expect(await check(handle)).toMatchObject({ status: "reported" });
+  await registry.call(lead, "message_helper", { handle, task: "SCENARIO_HELPER_WAIT" });
+  const latest = frames.findLast(frame => (frame as HelperCard).snapshot?.toolCallId === handle)!;
+  expect((latest as HelperCard).snapshot.status).toBe("in_progress");
+  const buffer: HostMsg[] = [
+    { type: "userMessage", text: "Original helper launch" }, latest, { type: "agentEnd" },
+    ...Array.from({ length: 30 }, (_, i): HostMsg => ({ type: "userMessage", text: "Follow-up " + (i + 1) })),
+  ];
+  const { window, doc } = bootWebview();
+  cleanups.push(async () => window.happyDOM.abort());
+  for (const msg of [{ type: "historyReplay", active: true }, ...buffer, { type: "historyReplay", active: false }]) dispatch(window, msg);
+  expect(doc.querySelector("#messages")?.textContent).not.toContain("Original helper launch");
+  expect(doc.querySelector(".workflow-pin-task .delegated-stop")?.textContent).toBe("Stop");
+  click(window, doc.querySelector(".workflow-pin-summary")!);
+  const row = doc.querySelector(".workflow-pin-task");
+  click(window, row!.querySelector(".workflow-pin-jump")!);
+  expect(doc.querySelector("#messages .msg.user")?.textContent).toContain("Original helper launch");
+  expect(doc.activeElement?.matches(".subagent-trace")).toBe(true);
+  expect(doc.querySelector(".workflow-pin-task")).toBe(row);
+  expect(doc.querySelectorAll(".helper-card")).toHaveLength(1);
+  await registry.call(lead, "stop_helper", { handle });
+  await vi.waitFor(() => expect((frames.at(-1) as HelperCard).snapshot.status).toBe("cancelled"));
+  dispatch(window, frames.at(-1)!);
+  expect(doc.querySelector(".workflow-pin")).toBeNull();
+  expect(doc.querySelector("#messages .helper-card .delegation-status")?.textContent).toBe("stopped");
+});
+
 it("leaves a build folder outside the managed checkout untouched", async () => {
   const { cwd, sh, project, lead, registry, check, created, worktrees } = await setup();
   const nested = path.join(cwd, "nested");

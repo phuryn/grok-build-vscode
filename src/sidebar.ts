@@ -131,7 +131,7 @@ import {
 } from "./routines";
 import { RoutineRunStore } from "./routine-store";
 import { routinesMessageForRemote } from "./remote-policy";
-import { hasLiveDelegatedWork } from "./remote-delegated-work";
+import { hasLiveDelegatedWork, remoteDelegatedWork } from "./remote-delegated-work";
 import { INSTALL_MILESTONE_KEYS, PersistedState, mementoWithout } from "./persisted-state";
 import { MODEL_PINS_KEY, orderedModelPins, parseModelPins, toggleModelPin } from "./model-pins";
 import { DESK_ALERT_TITLES, deskApprovalCommand, type DeskAlert, type DeskAlertKind } from "./desk-alerts";
@@ -7550,8 +7550,12 @@ Only continue if you trust this code.`,
   }
 
   private uiSnapshot(session: Session, localChips?: FileChip[]) {
-    return sessionUiSnapshot(session, this.displayMode(session), localChips ?? session.chips,
+    const snapshot = sessionUiSnapshot(session, this.displayMode(session), localChips ?? session.chips,
       this.queueSnapshot(session, localChips ? false : this.uplink?.queueDeliveryAvailable));
+    if (localChips && session.client && !session.replaying) {
+      snapshot.push(...remoteDelegatedWork(session.buffer, true, session.activeSessionId)(0).after);
+    }
+    return snapshot;
   }
 
   private emitQueuedSends(session: Session): void {
@@ -26787,7 +26791,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const snapshot: HostMsg[] = [
       ...(clearFirst ? [{ type: "clearMessages" } as const] : []),
       ...(identity ? [identity] : []),
-      ...bracketRemoteSnapshot(session.buffer, !!session.client),
+      ...bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId),
       ...this.uiSnapshot(session),
       { type: "setBusy", ...rehydrateBusyChrome(session) },
     ];
@@ -27748,7 +27752,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const replay: HostMsg[] = [
         { type: "clearMessages" },
         ...(identity ? [identity] : []),
-        ...bracketRemoteSnapshot(session.buffer, !!session.client),
+        ...bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId),
         ...this.uiSnapshot(session),
       ];
       for (const m of replay) {
@@ -29037,7 +29041,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (identity) this.sendRemoteClient(clientId, identity);
     this.refreshWorkflowCompletions(session);
     if (session.provider === "deepseek") void session.client?.refreshCommands?.();
-    for (const msg of bracketRemoteSnapshot(session.buffer, !!session.client)) this.sendRemoteClient(clientId, msg);
+    for (const msg of bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId)) this.sendRemoteClient(clientId, msg);
     for (const msg of this.uiSnapshot(session)) {
       this.sendRemoteClient(clientId, msg);
     }
@@ -30963,7 +30967,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // authorized cwd (revoke disposes doomed sessions; this is the belt).
     if (session && sessionCwdOk && !session.replaying) {
       this.refreshWorkflowCompletions(session);
-      snap.push(...bracketRemoteSnapshot(session.buffer, !!session.client));
+      snap.push(...bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId));
     }
     if (session && sessionCwdOk) {
       snap.push(...this.uiSnapshot(session));

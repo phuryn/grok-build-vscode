@@ -109,9 +109,9 @@ function historyBatchBytes(messages: readonly HostMsg[], droppedUserBubbles: num
 
 /** Mark a reconnect snapshot as replayed UI state. The batch owns one outer
  * bracket pair, so buffered load-session brackets are removed before delivery. */
-export function bracketRemoteSnapshot(buffer: readonly HostMsg[], liveClient = true): HostMsg[] {
+export function bracketRemoteSnapshot(buffer: readonly HostMsg[], liveClient = true, sessionId?: string): HostMsg[] {
   const boundaries = replayUserBoundaries(buffer);
-  const delegated = remoteDelegatedWork(buffer, liveClient);
+  const delegated = remoteDelegatedWork(buffer, liveClient, sessionId);
   const messagesAt = (start: UserBoundary) => {
     const work = delegated(start.index, true);
     // A lower revision in the retained suffix cannot revive a run whose

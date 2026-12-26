@@ -89,6 +89,20 @@ describe("background work strip", () => {
     expect(query(h, "#messages .helper-card .delegation-status").textContent).toBe("Status unavailable");
   });
 
+  it("uses the last helper snapshot in an unrendered history prefix", () => {
+    const h = boot({ beforeScripts(window) { (window as any).__grokHistoryWindow = 1; } });
+    send(h, { type: "historyReplay", active: true });
+    send(h, { type: "userMessage", text: "Old launch" });
+    send(h, helper("running"));
+    send(h, helper("failed", { reason: "The helper exited." }));
+    send(h, { type: "agentEnd" });
+    send(h, { type: "userMessage", text: "Most recent turn" });
+    send(h, { type: "agentEnd" });
+    send(h, { type: "historyReplay", active: false });
+    expect(h.doc.querySelector(".workflow-pin, #messages .subagent-card")).toBeNull();
+    expect(query(h, "#messages").textContent).not.toContain("Old launch");
+  });
+
   it("keeps an older host's unconfirmed launch readable and uses its existing lifecycle when it reports one", () => {
     const h = boot({ remote: true });
     send(h, { type: "initialState", extVersion: "4.18.0" });
@@ -147,6 +161,19 @@ describe("background work strip", () => {
     expect(query(h, "#messages .subagent-trace").textContent).toContain("Check facts · live below");
     expect(query(h, ".workflow-pin-task .delegation-time").hidden).toBe(true);
     expect(h.doc.querySelector("#messages .subagent-card, .workflow-pin .delegated-stop")).toBeNull();
+    const reopened = boot({ remote: true });
+    const launch = [
+      { type: "agentStart" }, { type: "toolCall", call },
+      { type: "toolCallUpdate", call: { ...call, ...receipt, status: "completed" } },
+    ];
+    send(reopened, { type: "providerState", providers: [{ id: provider, connected: true }] });
+    send(reopened, { type: "session", provider, sessionId: "parent", models: [] });
+    send(reopened, { type: "historyReplay", active: true });
+    for (const msg of launch) send(reopened, msg);
+    send(reopened, { type: "historyReplay", active: false });
+    expect(toggle(reopened).textContent).toBe("1 runningCheck facts");
+    send(reopened, { type: "agentEnd", [settled]: true });
+    expect(reopened.doc.querySelector(".workflow-pin")).toBeNull();
     send(h, { type: "agentEnd", [settled]: true });
     expect(query(h, "#messages .subagent-status").textContent).toBe("finished");
     expect(h.doc.querySelector("#messages .subagent-trace, .workflow-pin")).toBeNull();

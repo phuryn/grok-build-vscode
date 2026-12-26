@@ -863,7 +863,7 @@ async function main() {
   const { acpClientCapabilities } = require("../out/acp.js");
   const { advertisedFork } = require("../out/acp-backend.js");
   const { TerminalManager } = require("../out/terminal-manager.js");
-  const outputParent = path.join(root, ".verification", "acp-smoke");
+  const outputParent = process.env.ACP_SMOKE_OUTPUT_DIR || path.join(root, ".verification", "acp-smoke");
   fs.mkdirSync(outputParent, { recursive: true });
   const output = fs.mkdtempSync(path.join(outputParent, `${new Date().toISOString().replace(/[:.]/g, "-")}-`));
   const rows = [];

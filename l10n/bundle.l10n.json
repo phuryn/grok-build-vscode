@@ -1274,6 +1274,7 @@
   "or": "or",
   "reasoning": "reasoning",
   "reported": "reported",
+  "running": "running",
   "stopped": "stopped",
   "v{0} is available. Runs its updater on the connected machine. This stops this provider’s running sessions, then resumes visible conversations.": "v{0} is available. Runs its updater on the connected machine. This stops this provider’s running sessions, then resumes visible conversations.",
   "waiting for you": "waiting for you",

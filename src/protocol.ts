@@ -1121,7 +1121,7 @@ export type HostMsg =
   // plus replayed turn_completed, whose timestamp finalizes the agent footer.
   // The host can also supply a live background card outside the remote history
   // window. Its tool identity is view state, not a counted transcript event.
-  | { type: "subagentUpdate"; update?: unknown; timestampMs?: number; snapshot?: ToolCallPayload }
+  | { type: "subagentUpdate"; update?: unknown; timestampMs?: number; snapshot?: ToolCallPayload; sessionId?: string; liveConfirmation?: true }
   /**
    * Live child-session stream demuxed off the parent ACP stdout (#62).
    * Additive: an older webview that ignores this type loses nothing it has today.

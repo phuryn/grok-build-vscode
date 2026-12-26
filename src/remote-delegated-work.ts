@@ -1,12 +1,15 @@
 import type { HostMsg, ToolCallPayload } from "./protocol";
 
-const { isSubagentToolCall, parseSubagentTaskResult, subagentLabel } = require("../media/webview-helpers.js") as {
+const { isSubagentToolCall, parseSubagentTaskResult, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel } = require("../media/webview-helpers.js") as {
   isSubagentToolCall(call: ToolCallPayload): boolean;
+  subagentCallConfirmsBackground(call: ToolCallPayload): boolean;
+  subagentIsRunning(evidence: { exited?: boolean; done?: boolean; helperState?: string; backgroundObserved?: boolean }): boolean;
   parseSubagentTaskResult(text: string): { taskId: string; status: string } | null;
   subagentLabel(call: ToolCallPayload): string;
 };
 
 type WorkflowFrame = Extract<HostMsg, { type: "runProgress" }>;
+type SubagentFrame = Extract<HostMsg, { type: "subagentUpdate" }>;
 type Subagent = {
   index: number;
   call: ToolCallPayload;
@@ -16,7 +19,6 @@ type Subagent = {
   taskId?: string;
   observed: boolean;
   done: boolean;
-  grok: boolean;
 };
 
 function record(value: unknown): Record<string, any> {
@@ -54,16 +56,13 @@ function observeCall(agent: Subagent, call: ToolCallPayload, replaying: boolean)
   if (call.stopAvailable === false) agent.call.stopToken = undefined;
   const status = call.status?.toLowerCase();
   if (status === "background") agent.observed = false;
-  if (status === "in_progress" && (meta.subagentStatusAuthoritative === true
-      || (agent.childId && call.toolCallId === `codex-subagent:${agent.childId}`))) agent.observed = true;
-  if (string(call.stopToken)) agent.observed = true;
+  else if (subagentCallConfirmsBackground(call)) agent.observed = true;
   if (!/^(completed|failed|cancelled)$/.test(status ?? "") && record(call.rawOutput).type !== "SubagentCompleted") return;
   const output = outputText(call);
   if (/^subagent started in background\b/i.test(output.trim())) {
     const id = /subagent_id:\s*([0-9a-f-]+)/i.exec(output)?.[1];
     agent.subagentId ??= id;
     agent.childId ??= id;
-    agent.grok = true;
     if (id && !replaying) agent.observed = true;
     return;
   }
@@ -91,12 +90,11 @@ export function hasLiveDelegatedWork(buffer: readonly HostMsg[]): boolean {
 /** Fold the session's own lifecycle messages, before the remote history cut.
  * An exit retires the owning process's work. Unpinned receipts and unobserved children
  * alone never qualify. The same terminal and exact-ID evidence drives the desk. */
-export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: boolean) {
+export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: boolean, sessionId?: string) {
   const workflows = new Map<string, { index: number; frame: WorkflowFrame }>();
   const agents = new Map<string, Subagent>();
-  const helpers = new Map<string, { first: number; index: number; frame: HostMsg; running: boolean }>();
+  const helpers = new Map<string, { first: number; index: number; frame: SubagentFrame; running: boolean }>();
   let replaying = false;
-  let lastTurnEnd = -1;
   let lastExit = -1;
   for (const [index, msg] of buffer.entries()) {
     if (msg.type === "exit" || msg.type === "clearMessages") {
@@ -110,14 +108,12 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
       const previous = workflows.get(msg.update.id)?.frame.update;
       if (previous?.revision !== undefined && msg.update.revision !== undefined && msg.update.revision < previous.revision) continue;
       workflows.set(msg.update.id, { index, frame: msg });
-    } else if (msg.type === "agentEnd" || msg.type === "promptComplete" || msg.type === "userMessage" && !msg.steer) {
-      lastTurnEnd = index;
     } else if (msg.type === "toolCall" || msg.type === "toolCallUpdate") {
       const { call } = msg;
       const id = call.toolCallId;
       let agent = id ? agents.get(id) : undefined;
       if (!agent && id && msg.type === "toolCall" && isSubagentToolCall(call)) {
-        agent = { index, call, replayed: replaying, observed: false, done: false, grok: false };
+        agent = { index, call, replayed: replaying, observed: false, done: false };
         agents.set(id, agent);
       }
       if (agent) observeCall(agent, call, replaying);
@@ -135,24 +131,24 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
         }
       }
     } else if (msg.type === "subagentUpdate") {
+      if (msg.sessionId !== undefined && msg.sessionId !== sessionId) continue;
       const helper = msg.snapshot;
       if (helper && record(helper._meta).afkPilotHelper === true && helper.toolCallId) {
         const first = helpers.get(helper.toolCallId)?.first ?? index;
-        helpers.set(helper.toolCallId, { first, index, frame: msg, running: helper.status === "in_progress" });
+        const helperState = record(record(helper._meta).helperCard).state;
+        const running = helperState ? subagentIsRunning({ helperState }) : helper.status === "in_progress";
+        helpers.set(helper.toolCallId, { first, index, frame: msg, running });
         continue;
       }
       const update = record(msg.update);
       const id = string(update.subagent_id);
       const cards = [...agents.values()];
-      if (update.sessionUpdate === "turn_completed") {
-        lastTurnEnd = index;
-      } else if (update.sessionUpdate === "subagent_spawned" && id) {
+      if (update.sessionUpdate === "subagent_spawned" && id) {
         const agent = cards.find(card => card.subagentId === id || card.childId === id)
           ?? cards.find(card => !card.subagentId && (replaying || !card.replayed));
         if (!agent) continue;
         agent.subagentId ??= id;
         agent.childId ??= string(update.child_session_id) ?? id;
-        agent.grok = true;
         if (!replaying) agent.observed = true;
       } else if (update.sessionUpdate === "subagent_finished") {
         const matches = id ? cards.filter(card => card.subagentId === id || card.childId === id)
@@ -167,7 +163,9 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
     const finishedBeforeWindow = new Set<string>();
     for (const helper of helpers.values()) {
       if (helper.first >= start || helper.index >= start) continue;
-      if (includeHelperHistory || helper.running && liveClient && lastExit < helper.index) before.push(helper.frame);
+      if (includeHelperHistory || helper.running && liveClient && lastExit < helper.index) {
+        before.push(sessionId === undefined ? helper.frame : { ...helper.frame, sessionId });
+      }
     }
     for (const { index, frame } of workflows.values()) {
       if (index >= start) continue;
@@ -177,11 +175,12 @@ export function remoteDelegatedWork(buffer: readonly HostMsg[], liveClient: bool
       }
     }
     for (const agent of agents.values()) {
-      if (!liveClient || agent.done || !agent.observed || agent.call.status === "background" || !(agent.index < lastTurnEnd || agent.index < start)) continue;
-      // Rebuild an omitted launch before later child/tool updates. A retained
-      // Grok launch needs its live observation reapplied after ordinary replay.
-      if (agent.index < start) before.push({ type: "subagentUpdate", snapshot: compactSubagent(agent) });
-      else if (agent.grok) after.push({ type: "subagentUpdate", snapshot: compactSubagent(agent) });
+      if (!subagentIsRunning({ exited: !liveClient, done: agent.done, backgroundObserved: agent.observed })) continue;
+      const frame: SubagentFrame = { type: "subagentUpdate", snapshot: compactSubagent(agent), liveConfirmation: true,
+        ...(sessionId === undefined ? {} : { sessionId }) };
+      // Seed a clipped launch before its later frames. Confirm every retained
+      // child after replay, including children started in the current turn.
+      (agent.index < start ? before : after).push(frame);
     }
     return { before, after, finishedBeforeWindow };
   };

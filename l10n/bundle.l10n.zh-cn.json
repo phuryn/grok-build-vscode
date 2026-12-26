@@ -1274,6 +1274,7 @@
   "or": "或",
   "reasoning": "推理",
   "reported": "已报告",
+  "running": "运行中",
   "stopped": "已停止",
   "v{0} is available. Runs its updater on the connected machine. This stops this provider’s running sessions, then resumes visible conversations.": "v{0} 可用。在已连接的机器上运行其更新程序。这会停止此提供方正在运行的会话，然后恢复可见的对话。",
   "waiting for you": "等待你处理",

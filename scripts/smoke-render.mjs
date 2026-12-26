@@ -250,7 +250,8 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
       // Muse case. Everything below the click holds for both.
       const parentKeepsTurn = provider === "claude";
       await page.locator("#input").fill(draft);
-      const selector = kind === "workflow" ? ".workflow-pin-run, #messages .workflow-card:not(.workflow-trace)" : "#messages .subagent-card";
+      const selector = kind === "workflow" ? ".workflow-pin-run, #messages .workflow-card:not(.workflow-trace)"
+        : ".workflow-pin-task[data-work-key^='subagent:']";
       const card = page.locator(selector).filter({ has: page.locator(".delegated-stop") });
       await waitPage(async () => {
         const count = await card.count();
@@ -267,10 +268,14 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
         }
         return false;
       }, "host-advertised card Stop", workflowMs);
+      if (await card.evaluate(el => !!el.closest(".workflow-pin"))) {
+        const collapsed = page.locator(".workflow-pin-summary[aria-expanded=false]");
+        if (await collapsed.count()) await collapsed.click({ timeout: rpcMs });
+      }
       if (kind === "workflow") await card.locator(".delegation-header[aria-expanded=false]").click({ timeout: rpcMs });
       assert.deepEqual(await card.locator(".run-progress-btn").allTextContents(), ["Stop"]);
       const runId = kind === "workflow" ? await card.getAttribute("data-run-id") : undefined;
-      const subagent = kind === "subagent" ? await card.elementHandle() : undefined;
+      const subagent = kind === "subagent" ? await card.locator(".subagent-card").elementHandle() : undefined;
       if (parentKeepsTurn) assert(!promptCompletion(readEvents(), from, client.clientId, client.sessionId), "parent completed before pressing Stop");
       await card.getByRole("button", { name: "Stop", exact: true }).click({ timeout: rpcMs });
       await waitPage(async () => subagent

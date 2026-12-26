@@ -25,6 +25,13 @@ helper or subagent leaves one launch line in the conversation. The work panel
 shows the live row and offers Stop where the host supplies it. Agent rows let
 you jump to the launch and open the available task or child activity in the
 panel. The result card takes the launch line's place when the run ends.
+Across all seven agents and on every view, a helper or subagent is running
+while its host confirms an active helper or child lifecycle, or its owning turn
+is live and the provider has an open call or a launch receipt for it, until a
+result, failure, stop or process exit ends that work, or the turn ends for work
+with only turn evidence.
+If the launch is outside the visible history, the panel still shows the work
+and its row takes you to the launch or the earliest available step.
 
 In Coding mode, AFK Pilot also lets a conversation start a different connected
 agent as a helper. A finished helper card includes its agent, task and report.
