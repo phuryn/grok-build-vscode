@@ -106,7 +106,7 @@ interface HelperHost<T> {
   worktrees: ManagedWorktrees;
   identity?(lead: T): string | undefined;
   createClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<HelperClient>;
-  review?(request: HelperRequest, cwd: string, signal: AbortSignal, started: (id: string) => void): Promise<ReviewResult>;
+  review?(request: HelperRequest, cwd: string, signal: AbortSignal, started: (id: string, model: string, effort: string) => void): Promise<ReviewResult>;
   stillAuthorized(lead: T, project: HelperProject, request: HelperRequest): boolean;
   releaseTerminals(client: HelperClient): void;
   modelName?(agent: AcpProvider, model: string): string;
@@ -592,8 +592,10 @@ export class AgentHelpers<T extends object> {
         if (!this.host.review) throw new Error("An isolated reviewer is unavailable.");
         const head = await runGit(project.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], { signal });
         signal.throwIfAborted();
-        const { sessionId, ...result } = await this.host.review({ ...request, task, taskFile: undefined }, project.cwd, signal, id => {
+        const { sessionId, ...result } = await this.host.review({ ...request, task, taskFile: undefined }, project.cwd, signal, (id, model, effort) => {
           helper.reviewSessionId = id;
+          helper.model = { model, effort };
+          cardChanged();
           this.changed(helper);
         });
         helper.reviewSessionId = sessionId ?? helper.reviewSessionId;

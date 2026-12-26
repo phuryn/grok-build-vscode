@@ -94,7 +94,7 @@ export async function runCodexHelperReview(options: {
   model?: string;
   effort?: string;
   signal: AbortSignal;
-  started(sessionId: string): void;
+  started(sessionId: string, model: string, effort: string): void;
 }): Promise<ReviewResult> {
   const { cli, prompt, model, effort, started } = options;
   const cwd = await fs.realpath(options.cwd);
@@ -194,7 +194,7 @@ export async function runCodexHelperReview(options: {
     result.sessionId = thread.thread.id;
     result.model = thread.model;
     result.effort = thread.reasoningEffort;
-    started(thread.thread.id);
+    started(thread.thread.id, thread.model, thread.reasoningEffort);
     const turnStart = await request("turn/start", { threadId: result.sessionId, input: [{ type: "text", text: prompt, text_elements: [] }] });
     turnId ??= turnStart.turn.id;
     const turn = await server.wait(completion, signal);

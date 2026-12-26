@@ -3715,9 +3715,8 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
   min-height: 24px;
 }
 .subagent-task { overflow-wrap: anywhere; }
-.workflow-pin-task-meta { display: flex; align-items: baseline; gap: 5px; font-size: .92em; }
-.workflow-pin-task-agent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workflow-pin-task-meta .delegation-time { flex: none; }
+.workflow-pin-task-meta { font-size: .92em; }
+.workflow-pin-task-meta .workflow-pin-task-agent + .delegation-time { margin-inline-start: 5px; }
 .workflow-pin-task-meta .delegation-time:not([hidden])::before { content: "· "; }
 .delegation-header [hidden], .delegation-meta[hidden], .workflow-steps[hidden], .workflow-agents[hidden], .run-progress-actions[hidden] { display: none; }
 .workflow-card .delegation-header, .workflow-pin-run .delegation-header { flex-wrap: nowrap; gap: 6px; align-items: center; }

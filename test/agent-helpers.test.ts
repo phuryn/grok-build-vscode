@@ -525,6 +525,7 @@ it("keeps a helper's checkout while a commit in it is on no branch", async () =>
   await fs.writeFile(path.join(wt.cwd, "work.txt"), "the helper's work");
   await runGit(wt.cwd, ["add", "work.txt"], { readOnly: false });
   await runGit(wt.cwd, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Work"], { readOnly: false });
+  await runGit(wt.cwd, ["update-ref", "refs/worktree/checkpoint", "HEAD"], { readOnly: false });
   await expect(worktrees.removeHelper(wt.id)).rejects.toThrow(/on no branch/);
   expect(await fs.readFile(path.join(wt.cwd, "work.txt"), "utf8")).toBe("the helper's work");
   await runGit(wt.cwd, ["branch", "rescued"], { readOnly: false });
@@ -1118,15 +1119,16 @@ it("names the model of a running helper and shows its task with one click", () =
     _meta: { afkPilotHelper: true, startedAt: Date.now() - 5_000, helperCard: { agent, name, title: "Review", state: "running", ...card } },
   } });
   const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
-  send("codex", "Codex", { model: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", effort: "high" });
+  send("codex", "Codex", { model: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", effort: "xhigh" });
   send("deepseek", "DeepSeek", { model: "flash", modelName: "DeepSeek V4.1 Flash" });
   send("vibe", "Mistral Vibe", {});
   now.mockRestore();
   expect([...doc.querySelectorAll(".workflow-pin-task-agent")].map(el => el.textContent))
-    .toEqual(["Codex · GPT-6.3 Astra High", "DeepSeek V4.1 Flash", "Mistral"]);
+    .toEqual(["Codex · GPT-6.3 Astra X-high", "DeepSeek V4.1 Flash", "Mistral"]);
   const row = doc.querySelector(".workflow-pin-task")!;
   click(window, row.querySelector(".workflow-pin-task-details-toggle")!);
   expect(row.querySelector("details")).toBeNull();
+  expect(row.textContent!.match(/Astra/g)).toHaveLength(1);
   expect(row.querySelector(".helper-details")!.hasAttribute("hidden")).toBe(false);
   expect(row.querySelector(".helper-task")!.textContent).toBe(prompt);
 });

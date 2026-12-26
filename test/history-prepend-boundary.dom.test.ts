@@ -1,7 +1,7 @@
 // What a page of earlier history must keep when it is loaded on scroll-up or
 // by a rewind. Since #238 the open window is 30 prompts, so these pages load in
 // ordinary conversations, not only in very long ones.
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { parseRunProgressUpdate } from "../src/run-progress";
 import { bootWebview, dispatch, type Harness } from "./webview-harness";
@@ -51,6 +51,28 @@ describe("a page of earlier history", () => {
     history(window).expandMore();
     await settle(window);
     expect(replies(doc)).toEqual(Array.from({ length: 10 }, (_, i) => `reply-${i}`));
+  });
+
+  it.each([[false, 0], [true, 1]])("shows a subagent started there as running only if the host says so (%s)", async (confirmed, rows) => {
+    const child = { toolCallId: "child", kind: "subagent", title: "Check the docs", status: "in_progress",
+      stopToken: "stop-child", child_session_id: "child", _meta: { subagentStatusAuthoritative: true } };
+    const { window, doc } = boot(2);
+    replay(window, [
+      { type: "userMessage", text: "Check the docs" },
+      { type: "toolCall", call: child },
+      ...[1, 2, 3].map((i) => ({ type: "userMessage", text: `later-${i}` })),
+      ...confirmed ? [{ type: "subagentUpdate", snapshot: child, liveConfirmation: true }] : [],
+    ]);
+    // A running child keeps a clock going, so settle() would never return.
+    await vi.waitFor(() => expect(history(window).prefixRemaining()).toBeGreaterThan(0));
+    history(window).expandMore();
+    await vi.waitFor(() => expect(prompts(doc)).toContain("Check the docs"));
+    dispatch(window, { type: "userMessage", text: "one more" } as any);
+    dispatch(window, { type: "agentStart" } as any);
+    dispatch(window, { type: "agentEnd" } as any);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(doc.querySelectorAll(".workflow-pin-task")).toHaveLength(rows);
+    expect(doc.querySelectorAll("#messages .subagent-card, #messages .subagent-trace")).toHaveLength(1);
   });
 
   it("applies every update of a workflow that ran inside the page", async () => {

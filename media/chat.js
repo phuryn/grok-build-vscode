@@ -14478,7 +14478,12 @@
     }
     const nodes = [...historyPark.children];
     for (const node of nodes) {
-      if (node._subagentCard) node._subagentCard._historyPark = null;
+      const card = node._subagentCard;
+      if (!card) continue;
+      // Work that still runs has its card already, from the host's snapshot.
+      // A launch that only this older page knows has ended.
+      if (card._historyPark === historyPark) card._backgroundObserved = false;
+      card._historyPark = null;
     }
     historyPark = null;
     state.historyPrefixPlans = state.historyPrefix.length ? plans.rest : [];
@@ -20225,7 +20230,8 @@ ${fullText}`
     }
     details.replaceChildren();
     el.querySelector(".helper-refusal-summary")?.remove();
-    const meta = [helperModel(card), card.branch].filter(Boolean).join(" · ");
+    // The panel's row names the model while it runs.
+    const meta = [card.state !== "running" && helperModel(card), card.branch].filter(Boolean).join(" · ");
     if (meta) workflowText(details, "helper-section-label", meta);
     if (card.refusals?.length) {
       const summary = workflowText(el, "helper-refusal-summary", l10n("Declined requests"));
@@ -20255,7 +20261,8 @@ ${fullText}`
 
   function helperModel(card) {
     const name = card.modelName || card.model;
-    return name ? [name, card.effort && effortLabel(card.effort)].filter(Boolean).join(" ") : "";
+    const effort = card.effort === "xhigh" ? l10n("X-high") : card.effort && effortLabel(card.effort);
+    return name ? [name, effort].filter(Boolean).join(" ") : "";
   }
 
   function helperReason(reason) {
@@ -21231,7 +21238,6 @@ ${fullText}`
     const model = item.card?._helperCard ? helperModel(item.card._helperCard) : "";
     const agentText = row.querySelector(".workflow-pin-task-agent");
     agentText.textContent = model.toLowerCase().startsWith(agent.toLowerCase()) ? model : [agent, model].filter(Boolean).join(" · ");
-    agentText.title = agentText.textContent;
     const name = row.querySelector(".delegation-name");
     name.textContent = item.name;
     name.title = l10n("Go to step: {0}", item.name);
@@ -27240,22 +27246,20 @@ ${fullText}`
     const range = rangeForFindMatch(m);
     const target = m.node.parentElement;
     const pane = target?.closest(".workflow-pin");
-    if (pane) {
-      // Scroll from the task's own box out to the list of runs. Each inner
-      // scroll changes where the range lands in the next container.
-      const zoom = chatZoomFactor();
-      for (let box = target; box && box !== pane; box = box.parentElement) {
-        if (box.scrollHeight <= box.clientHeight || !/^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) continue;
-        const rect = range?.getBoundingClientRect?.();
-        if (!rect || (!rect.width && !rect.height)) continue;
-        const top = unzoomClientPx(rect.top - box.getBoundingClientRect().top, zoom) - box.clientTop;
-        const height = unzoomClientPx(rect.height, zoom);
-        if (top < 0 || top + height > box.clientHeight) {
-          box.scrollTop += top - (box.clientHeight - height) / 2;
-        }
+    // Scroll from the match's own box out to the panel or the transcript. Each
+    // inner scroll changes where the range lands in the next container.
+    const zoom = chatZoomFactor();
+    for (let box = target; box && box !== (pane ?? messagesEl); box = box.parentElement) {
+      if (box.scrollHeight <= box.clientHeight || !/^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) continue;
+      const rect = range?.getBoundingClientRect?.();
+      if (!rect || (!rect.width && !rect.height)) continue;
+      const top = unzoomClientPx(rect.top - box.getBoundingClientRect().top, zoom) - box.clientTop;
+      const height = unzoomClientPx(rect.height, zoom);
+      if (top < 0 || top + height > box.clientHeight) {
+        box.scrollTop += top - (box.clientHeight - height) / 2;
       }
-      return;
     }
+    if (pane) return;
     // Centre the MATCH, not the element containing it. scrollIntoView centres
     // the BLOCK, and a message body wraps to well over a screen on a phone —
     // measured at 1017px inside a 727px viewport. Centring that block puts the
