@@ -4101,7 +4101,7 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 /* Inline edit-diff palette ÔÇö Codex's exact green/red (they read well in both
    themes and match the Codex panel a lot of users run side-by-side). Dark is the
    default; light overrides on the VS Code body class. bg = translucent tint,
-   line = the solid stroke used for the left border + the +/- glyph + the stat. */
+   line = the solid stroke used for the +/- glyph + the stat. */
 :root {
   --tdiff-add-bg: #4ec9b03b;
   --tdiff-del-bg: #f487713b;
@@ -4354,9 +4354,8 @@ body.hide-turn-diff-summary .turn-diff-summary { display: none; }
      1000+ line file, which real file line numbers made reachable. */
   grid-template-columns: 1.1ch var(--tdl-num-w, 4ch) 1fr;
   gap: 0 8px;
-  padding-left: 7px;  /* breathing room between the colored border stripe and the +/- glyph */
+  padding-left: 9px;
   padding-right: 10px;
-  border-left: 2px solid transparent;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--vscode-editor-foreground, var(--vscode-foreground));
@@ -4381,9 +4380,9 @@ body.hide-turn-diff-summary .turn-diff-summary { display: none; }
   white-space: nowrap; /* never wrap 3+ digit line numbers onto a second row */
 }
 .tdl-code { min-width: 0; }
-.tdl-add { background: var(--tdiff-add-bg); border-left-color: var(--tdiff-add-line); }
-.tdl-del { background: var(--tdiff-del-bg); border-left-color: var(--tdiff-del-line); }
-.tdl-read { background: var(--tdiff-read-bg); border-left-color: var(--tdiff-read-line); }
+.tdl-add { background: var(--tdiff-add-bg); }
+.tdl-del { background: var(--tdiff-del-bg); }
+.tdl-read { background: var(--tdiff-read-bg); }
 .tdl-add .tdl-sign { color: var(--tdiff-add-line); }
 .tdl-del .tdl-sign { color: var(--tdiff-del-line); }
 /* Hairline between two NON-CONTIGUOUS hunks of one edit ÔÇö a replace_all's sites sit
@@ -4711,18 +4710,17 @@ body.hide-turn-diff-summary .turn-diff-summary { display: none; }
 .diff-code { display: block; }
 /* A ```diff fence in Grok's MESSAGE text (renderDiffCode) shares the same visual
    language as an edit row's inline diff (buildInlineDiffRegion): the Codex palette
-   + a colored left-border stripe + subtle tint. No line-number gutter here ÔÇö a raw
+   as a subtle tint. No line-number gutter here ÔÇö a raw
    unified-diff fence carries no reliable per-line numbers (Grok's message diffs
    have no @@ hunk headers) ÔÇö but the +/- prefix stays as the color-blind glyph. */
 .diff-line {
   display: block;
-  padding: 0 10px 0 9px;
-  border-left: 2px solid transparent;
+  padding: 0 10px 0 11px;
   white-space: pre-wrap;
   word-break: break-word;
 }
-.diff-line.diff-add { background: var(--tdiff-add-bg); border-left-color: var(--tdiff-add-line); }
-.diff-line.diff-del { background: var(--tdiff-del-bg); border-left-color: var(--tdiff-del-line); }
+.diff-line.diff-add { background: var(--tdiff-add-bg); }
+.diff-line.diff-del { background: var(--tdiff-del-bg); }
 .diff-line.diff-hunk { color: var(--vscode-textLink-foreground); }
 .diff-line.diff-meta { color: var(--vscode-descriptionForeground); }
 .workflow-output-body strong, .msg.agent .body strong, .desk-ft-md strong, .files-browse-md strong { font-weight: 600; }
