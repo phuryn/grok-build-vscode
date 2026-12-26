@@ -76,6 +76,7 @@ async function setup(git = true, gitRunner: typeof runGit = runGit) {
       };
       return client;
     },
+    identity: (owner: Session) => owner.activeSessionId,
     stillAuthorized: () => true,
     closeConsent: (owner, handle) => { owner.pendingPermissions.delete(HELPER_CONSENT_PREFIX + handle); },
     releaseTerminals: () => {}, emit: (_lead, frame) => frames.push(frame), notify: notifications, activity: () => {},
@@ -335,6 +336,7 @@ it("remembers a refusal for the lead and presents a project approval only once w
 
 it("resets the start budget when the person writes and lets helper reports bypass the message inbox cap", async () => {
   const { registry, lead, project } = await setup(false);
+  lead.activeSessionId = "lead";
   const leadState = (registry as any).lead(lead);
   leadState.starts = MAX_HELPER_STARTS;
   const request = { agent: "grok", title: "Inspect", task: "SCENARIO_HELPER_WRITE", mode: "read" } as const;
@@ -347,7 +349,6 @@ it("resets the start budget when the person writes and lets helper reports bypas
   await vi.waitFor(() => expect(registry.hasNotification(lead)).toBe(true), { timeout: 15_000 });
   const sidebar = Object.create(GrokSidebar.prototype);
   lead.client = { sessionId: "lead" } as Session["client"];
-  lead.activeSessionId = "lead";
   lead.hasHistory = true;
   lead.queuedSends = [{ text: "Person's message", chips: [] }];
   const prompt = vi.fn();
@@ -710,6 +711,16 @@ it("settles the warm card when its editor closes and clears the reaper blocker",
   expect(hasLiveDelegatedWork(frames)).toBe(false);
   expect(history.load(lead.activeSessionId)[0].frame.snapshot.status).toBe("cancelled");
   expect(registry.hasNotification(lead)).toBe(false);
+});
+
+it("delivers a report that lands while the lead's agent restarts", async () => {
+  const { lead, start, registry } = await setup(false);
+  lead.activeSessionId = "same-chat";
+  await start("SCENARIO_HELPER_WRITE", "read");
+  lead.activeSessionId = undefined;
+  await vi.waitFor(() => expect(registry.working).toBe(false), { timeout: 20_000 });
+  lead.activeSessionId = "same-chat";
+  expect(registry.takeNotifications(lead)).toContain("AFK Pilot helper results");
 });
 
 it("retires the old helpers when Just Restart reuses their lead session", async () => {

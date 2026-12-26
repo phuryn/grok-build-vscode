@@ -187,7 +187,10 @@ export class AgentHelpers<T extends object> {
 
   private currentLead(owner: T): Lead | undefined {
     const lead = this.leads.get(owner);
-    return lead?.identity === this.host.identity?.(owner) ? lead : undefined;
+    const identity = this.host.identity?.(owner);
+    // A conversation has no id while its agent restarts, and stays the same one.
+    // Another conversation has retired this lead before it starts.
+    return !identity || lead?.identity === identity ? lead : undefined;
   }
 
   private lead(owner: T): Lead {
