@@ -3692,13 +3692,14 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
   padding-bottom: 4px;
 }
 .helper-section-label { margin-top: 8px; color: var(--vscode-descriptionForeground); font-size: .92em; }
-.helper-long-task summary { cursor: pointer; }
 .helper-task, .helper-file-list { white-space: pre-wrap; }
 .helper-answer > :first-child { margin-top: 0; }
 .helper-answer > :last-child { margin-bottom: 0; }
 .workflow-pin-task-body { flex: 1; min-width: 0; }
 .workflow-pin-task:has(.workflow-pin-task-details) { flex-wrap: wrap; }
-.workflow-pin-task-details { flex: 0 0 100%; min-width: 0; }
+/* In line with the name: the icon's width and the header's gap. */
+.workflow-pin-task-details { flex: 0 0 100%; min-width: 0; padding-inline-start: 20px; }
+.workflow-pin-task-details .helper-section-label:first-child { margin-top: 0; }
 .workflow-pin-task-details > .subagent-card {
   margin: 0;
   padding: 0;
@@ -3715,6 +3716,8 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 }
 .subagent-task { overflow-wrap: anywhere; }
 .workflow-pin-task-meta { display: flex; align-items: baseline; gap: 5px; font-size: .92em; }
+.workflow-pin-task-agent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-pin-task-meta .delegation-time { flex: none; }
 .workflow-pin-task-meta .delegation-time:not([hidden])::before { content: "· "; }
 .delegation-header [hidden], .delegation-meta[hidden], .workflow-steps[hidden], .workflow-agents[hidden], .run-progress-actions[hidden] { display: none; }
 .workflow-card .delegation-header, .workflow-pin-run .delegation-header { flex-wrap: nowrap; gap: 6px; align-items: center; }

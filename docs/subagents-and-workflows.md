@@ -33,6 +33,9 @@ with only turn evidence.
 If the launch is outside the visible history, the panel still shows the work
 and its row takes you to the launch or the earliest available step.
 
+A running AFK Pilot helper's row names its model and effort, and opens to its
+full task. Its finished card shows the result first and the task last.
+
 In Coding mode, AFK Pilot also lets a conversation start a different connected
 agent as a helper. A finished helper card includes its agent, task and report.
 It reads **reported** when the helper hands its work back to the lead for

@@ -653,6 +653,9 @@ const LAST_CONVERSATION_KEY = "grok.lastConversation";
 // Older booleans included silent credential-probe promotions. Never import them.
 const PROVIDER_CONNECTIONS_KEY = "grok.providerConnections.v2";
 const PROVIDER_MODEL_CACHE_KEY = "grok.providerModelCache";
+const { modelDisplayName } = require("../media/webview-helpers.js") as {
+  modelDisplayName(model: string, models?: readonly { modelId: string; name?: string }[]): string;
+};
 /** The last window each model reported (model-context-windows.ts). */
 const MODEL_CONTEXT_WINDOWS_KEY = "grok.modelContextWindows";
 /** How Antigravity signs in on this machine: a preference, never a secret. */
@@ -1089,6 +1092,8 @@ export class GrokSidebar {
       && this.usableProviders().includes(request.agent)
       && (request.mode !== "build" || !effectivePlanActive(session.client.usesClientPlanGate, session.client.planActive, session.planActive))
       && !!this.helperProject(session, request.project, project.cwd, request.mode === "review"),
+    modelName: (agent, model) => modelDisplayName(model,
+      this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[agent]?.models),
     releaseTerminals: client => { if (client instanceof AcpClient) this.terminalManager.releaseOwnedBy(client); },
     emit: (session, frame, replaceOnly) => {
       if (!replaceOnly || session.buffer.some(current =>

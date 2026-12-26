@@ -43,7 +43,7 @@ export type HelperCard = { type: "subagentUpdate"; snapshot: SubagentSnapshot & 
   toolCallId: string;
   _meta: { afkPilotHelper: true; subagentStatusAuthoritative: true; startedAt: number;
     helperCard: Partial<HelperResult> & { agent: AcpProvider; name: string; title: string; state: HelperState;
-      mode?: HelperRequest["mode"]; project?: string };
+      modelName?: string; mode?: HelperRequest["mode"]; project?: string };
   };
 } };
 
@@ -81,6 +81,7 @@ interface Helper {
   base?: string;
   worktree?: ManagedWorktree;
   client?: HelperClient;
+  model?: { model?: string; effort?: string };
   abort?: AbortController;
   running?: Promise<void>;
   removing?: boolean;
@@ -108,6 +109,7 @@ interface HelperHost<T> {
   review?(request: HelperRequest, cwd: string, signal: AbortSignal, started: (id: string) => void): Promise<ReviewResult>;
   stillAuthorized(lead: T, project: HelperProject, request: HelperRequest): boolean;
   releaseTerminals(client: HelperClient): void;
+  modelName?(agent: AcpProvider, model: string): string;
   emit(lead: T, frame: HelperCard, replaceOnly?: boolean): void;
   persist?(lead: T): Helper["save"];
   history?(lead: T): HelperCard[];
@@ -496,6 +498,7 @@ export class AgentHelpers<T extends object> {
 
   private emitCard(owner: T, helper: Helper, live = true, replaceOnly = false): void {
     const result = helper.result;
+    const { model, effort } = result?.model ? result : helper.model ?? helper.request;
     const frame: HelperCard = { type: "subagentUpdate", snapshot: {
       kind: "subagent", toolCallId: helper.id, child_session_id: helper.id,
       title: `${providerDisplayName(helper.request.agent)} · ${helper.request.title}`,
@@ -508,7 +511,7 @@ export class AgentHelpers<T extends object> {
           agent: helper.request.agent, name: providerDisplayName(helper.request.agent), title: helper.request.title,
           state: helper.state, mode: helper.request.mode, project: helper.request.project ? helper.project.label : undefined,
           branch: helper.worktree?.branch,
-          ...result,
+          ...result, model, effort, modelName: model && this.host.modelName?.(helper.request.agent, model),
         },
       },
     } };
@@ -661,6 +664,8 @@ export class AgentHelpers<T extends object> {
         }
       }
       const client = helper.client;
+      helper.model = { model: client.currentModelId, effort: client.currentReasoningEffort };
+      cardChanged();
       client.on("helperRefused", refused);
       const toolStarted = () => { answer = ""; };
       client.on("messageChunk", output);

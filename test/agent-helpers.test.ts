@@ -85,6 +85,7 @@ async function setup(git = true, gitRunner: typeof runGit = runGit, codexRead = 
     identity: (owner: Session) => owner.activeSessionId,
     stillAuthorized: () => true,
     closeConsent: (owner, handle) => { owner.pendingPermissions.delete(HELPER_CONSENT_PREFIX + handle); },
+    modelName: (_agent, model) => model === "fake-model" ? "Fake Model" : model,
     releaseTerminals: () => {}, emit: (_lead, frame) => frames.push(frame), notify: notifications, activity: () => {},
     persist: (owner: Session) => {
       const offset = frames.length;
@@ -158,12 +159,14 @@ describe("helper ACP and worktrees", () => {
   }, 60_000);
 
   it("works off the lead's commit, reports its branch and keeps it after release", async () => {
-    const { cwd, sh, start, check, registry, lead, created } = await setup();
+    const { cwd, sh, start, check, registry, lead, created, frames } = await setup();
     await fs.writeFile(path.join(cwd, "base.txt"), "Lead's draft");
     const started = await start("SCENARIO_HELPER_WRITE first");
     expect(started).toMatchObject({ status: "running", warning: expect.stringContaining("uncommitted") });
     const report = await check(started.handle);
     expect(report).toMatchObject({ status: "reported", answer: '["write allowed"]', files: ["helper.txt"], model: "fake-model", effort: "high" });
+    const running = (frames as HelperCard[]).map(frame => frame.snapshot._meta.helperCard).filter(card => card.state === "running");
+    expect(running.at(-1)).toMatchObject({ model: "fake-model", effort: "high", modelName: "Fake Model" });
     expect(await sh("show", `${report.branch}:helper.txt`)).toBe("SCENARIO_HELPER_WRITE first");
     expect(await fs.readFile(path.join(created[0], "base.txt"), "utf8")).toBe("base\n");
     expect(await sh("status", "--short")).toBe("M base.txt");
@@ -590,7 +593,7 @@ it("shows only the helper card when the lead's harness reports tools and result 
   expect(doc.querySelector(".helper-card .subagent-label")?.textContent).toBe("Mistral");
   expect(doc.body.textContent).not.toMatch(/MCP call|check_helper|delegation_guide|Private guide result|helper results|See the helper card|replayedReport/);
   click(window, doc.querySelector(".helper-card .subagent-row")!);
-  expect(doc.querySelector(".helper-details")?.textContent).toContain("TaskWrite testsResultA test file was drafted.");
+  expect(doc.querySelector(".helper-details")?.textContent).toContain("ResultA test file was drafted.The tests could not run.TaskWrite tests");
   expect(doc.querySelector(".helper-details")?.textContent).toContain("Mistral 5 Flash · afk/helper-tests");
 });
 
@@ -1027,7 +1030,7 @@ it("lists this lead's helpers oldest first, including cards with no live helper"
   ] });
   expect(JSON.parse((await registry.call(new Session(), "check_helper", {})).text)).toEqual({ helpers: [] });
   expect((await registry.call(lead, "message_helper", { handle: restoredHandle, task: "Correction" })).isError).toBe(true);
-  expect(frames).toHaveLength(3);
+  expect(frames).toHaveLength(4);
 });
 
 it.each([
@@ -1089,21 +1092,43 @@ it("sends a long task file to build, read and message helper through the tool pa
   }
 }, 90_000);
 
-it("shows refused reads on a reported card and folds a long task away from the result", () => {
+it("shows refused reads and the result of a reported card before its long task", () => {
   const { doc, window } = bootWebview({ remote: true });
   const prompt = "Review prompt evidence. ".repeat(3_000);
   dispatch(window, { type: "subagentUpdate", snapshot: {
     toolCallId: "review", kind: "subagent", title: "Codex · Review", status: "completed", rawInput: { prompt },
     _meta: { afkPilotHelper: true, helperCard: { agent: "codex", name: "Codex", title: "Review", state: "reported",
+      model: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", effort: "high",
       outcome: "finished", refusals: ["read_file: subject.txt was refused."], answer: "The review result." } },
   } });
   expect(doc.querySelector(".helper-card .helper-refusal-summary")?.textContent).toBe("Declined requests");
   click(window, doc.querySelector(".helper-card .subagent-row")!);
   expect(doc.querySelector(".helper-details .helper-answer")?.textContent).toBe("The review result.");
   expect(doc.querySelector(".helper-details")?.textContent).toContain("subject.txt was refused");
-  const task = doc.querySelector(".helper-details details")!;
-  expect(task.hasAttribute("open")).toBe(false);
-  expect(task.querySelector(".helper-task")?.textContent).toBe(prompt);
+  const details = [...doc.querySelector(".helper-details")!.children];
+  expect(details[0].textContent).toBe("GPT-6.3 Astra High");
+  expect(details.at(-1)!.textContent).toBe(prompt);
+});
+
+it("names the model of a running helper and shows its task with one click", () => {
+  const { doc, window } = bootWebview({ remote: true });
+  const prompt = "Review prompt evidence. ".repeat(3_000);
+  const send = (agent: string, name: string, card: object) => dispatch(window, { type: "subagentUpdate", snapshot: {
+    toolCallId: agent, kind: "subagent", title: `${name} · Review`, status: "in_progress", stopToken: "stop", rawInput: { prompt },
+    _meta: { afkPilotHelper: true, startedAt: Date.now() - 5_000, helperCard: { agent, name, title: "Review", state: "running", ...card } },
+  } });
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
+  send("codex", "Codex", { model: "gpt-6.3-astra", modelName: "GPT-6.3 Astra", effort: "high" });
+  send("deepseek", "DeepSeek", { model: "flash", modelName: "DeepSeek V4.1 Flash" });
+  send("vibe", "Mistral Vibe", {});
+  now.mockRestore();
+  expect([...doc.querySelectorAll(".workflow-pin-task-agent")].map(el => el.textContent))
+    .toEqual(["Codex · GPT-6.3 Astra High", "DeepSeek V4.1 Flash", "Mistral"]);
+  const row = doc.querySelector(".workflow-pin-task")!;
+  click(window, row.querySelector(".workflow-pin-task-details-toggle")!);
+  expect(row.querySelector("details")).toBeNull();
+  expect(row.querySelector(".helper-details")!.hasAttribute("hidden")).toBe(false);
+  expect(row.querySelector(".helper-task")!.textContent).toBe(prompt);
 });
 
 it("releases a fake lead's tool call while consent waits and runs the fake helper after Yes", async () => {

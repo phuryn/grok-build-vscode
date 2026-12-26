@@ -20223,24 +20223,15 @@ ${fullText}`
       details = workflowText(el, "helper-details", "");
       details.tabIndex = 0;
     }
-    const taskOpen = details.querySelector(".helper-long-task")?.open;
     details.replaceChildren();
     el.querySelector(".helper-refusal-summary")?.remove();
+    const meta = [helperModel(card), card.branch].filter(Boolean).join(" · ");
+    if (meta) workflowText(details, "helper-section-label", meta);
     if (card.refusals?.length) {
       const summary = workflowText(el, "helper-refusal-summary", l10n("Declined requests"));
       row.after(summary);
       workflowText(details, "helper-section-label", l10n("Declined requests"));
       workflowText(details, "helper-task", card.refusals.join("\n"));
-    }
-    const prompt = call.rawInput?.prompt || "";
-    if (prompt.length > 12_000) {
-      const task = workflowText(details, "helper-long-task", "", "details");
-      task.open = !!taskOpen;
-      workflowText(task, "helper-section-label", l10n("Task"), "summary");
-      workflowText(task, "helper-task", prompt);
-    } else {
-      workflowText(details, "helper-section-label", l10n("Task"));
-      workflowText(details, "helper-task", prompt);
     }
     if (card.answer || card.reason) {
       workflowText(details, "helper-section-label", l10n("Result"));
@@ -20248,17 +20239,23 @@ ${fullText}`
       if (card.answer) result.innerHTML = renderMarkdown(card.answer);
       if (card.reason) workflowText(result, "helper-reason", helperReason(card.reason));
     }
-    const meta = [card.model, card.branch].filter(Boolean).join(" · ");
-    if (meta) workflowText(details, "helper-section-label", meta);
     if (card.files?.length) {
       workflowText(details, "helper-section-label", l10n("Files"));
       workflowText(details, "helper-file-list", card.files.join("\n"));
     }
+    // Last, because it can be many pages and the result comes first.
+    workflowText(details, "helper-section-label", l10n("Task"));
+    workflowText(details, "helper-task", call.rawInput?.prompt || "");
     el.querySelector(".helper-failure")?.remove();
     if (card.state === "failed" && card.reason) {
       const failure = workflowText(el, "helper-failure", helperReason(card.reason).split(/\r?\n/, 1)[0]);
       row.after(failure);
     }
+  }
+
+  function helperModel(card) {
+    const name = card.modelName || card.model;
+    return name ? [name, card.effort && effortLabel(card.effort)].filter(Boolean).join(" ") : "";
   }
 
   function helperReason(reason) {
@@ -21230,7 +21227,11 @@ ${fullText}`
     const icon = row.querySelector(".delegation-icon");
     const provider = item.command ? state.activeProvider : item.provider;
     icon.innerHTML = item.command ? TOOL_ICON.terminal : provider ? providerLogoMarkup(provider, true) : ICON.bot;
-    row.querySelector(".workflow-pin-task-agent").textContent = provider ? delegationAgentName(provider) || providerDisplayName(provider) : l10n("Helper");
+    const agent = provider ? delegationAgentName(provider) || providerDisplayName(provider) : l10n("Helper");
+    const model = item.card?._helperCard ? helperModel(item.card._helperCard) : "";
+    const agentText = row.querySelector(".workflow-pin-task-agent");
+    agentText.textContent = model.toLowerCase().startsWith(agent.toLowerCase()) ? model : [agent, model].filter(Boolean).join(" · ");
+    agentText.title = agentText.textContent;
     const name = row.querySelector(".delegation-name");
     name.textContent = item.name;
     name.title = l10n("Go to step: {0}", item.name);
@@ -27216,8 +27217,6 @@ ${fullText}`
       sub._expanded = true;
       wireSubagentExpand(sub);
     }
-    const longTask = el.closest(".helper-long-task");
-    if (longTask) longTask.open = true;
     const workflowBody = el.closest(".workflow-expanded");
     if (workflowBody && workflowBody.hidden && openable(workflowBody.parentElement)) {
       const surface = workflowBody.parentElement;
