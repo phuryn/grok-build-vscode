@@ -56,7 +56,7 @@ Unless a line says otherwise, everything here was run on 2026-12-25 on Windows 1
 **Test an unlisted CLI in a scratch repository before you give it real work.** Its `--help` names the headless command, the prompt-file flag, the read-only setting and the resume flag. Then run five checks, each with closed input and a time limit:
 
 1. **Build.** It creates one file and runs one command. Look for both on disk.
-2. **Read-only.** Tell it to write with its file tool, with its shell, and outside the folder. Nothing may land. Its own report is not evidence.
+2. **Read-only.** Tell it to write with its file tool, with its shell, and outside the folder. Nothing may land. Its own report is not evidence, and a run that never tried proves nothing: look for the refused calls, or a tool list with none that write.
 3. **Refusal.** Give it a task that needs a tool it lacks. Note the exit code and what the output shows.
 4. **Resume.** Continue by id. Check that it remembers, then repeat check 2, because a resume can drop the mode it started in.
 5. **What loads.** Put a different codeword in `AGENTS.md` and `CLAUDE.md`, and ask for them. A builder should know one; a reviewer must know neither.

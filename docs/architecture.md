@@ -822,8 +822,10 @@ and loads project instructions. The host checks that Codex accepted read-only
 with approvals off before sending a task. Each shell call uses Codex's
 standalone `command/exec` with an explicit read-only sandbox. Saved approvals
 for ordinary Codex shell tools do not apply to these commands. On Windows,
-the helper uses the configured Codex sandbox backend. If the sandbox cannot
-start, the card reports the error. A correction reuses the thread.
+the helper uses the sandbox set in Codex. With none set, Codex would run
+"read-only" commands with full access, so the helper's own process uses the
+`unelevated` sandbox, which needs no setup. If the sandbox cannot start, the
+card reports the error. A correction reuses the thread.
 
 Other read helpers use provider modes or tool allowlists. The DeepSeek ACP
 process uses `DSH_PERMISSION_MODE=read-only` for files and omits the native

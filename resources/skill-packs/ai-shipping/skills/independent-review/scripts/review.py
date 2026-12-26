@@ -97,6 +97,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -940,19 +941,29 @@ def finish_codex_round(raw: str, stderr: str, args: argparse.Namespace, elapsed:
 # Grok's own isolation, per process: its memory, its managed MCP configs and gateway tools, every Claude and
 # Cursor compatibility cell (their instructions, rules, skills, hooks, MCP servers and session reading) and
 # Codex's session reading. The environment wins over config.toml; measured with `grok inspect --json` on
-# Grok 1.0.70, 2026-10-30: all 13 compatibility cells off, and the 19 entries they gated disabled.
+# Grok 1.0.70, 2026-10-30, and 1.0.116, 2026-12-26: all 13 compatibility cells off.
 GROK_ISOLATION = {"GROK_MEMORY": "0", "GROK_MANAGED_MCPS_ENABLED": "false",
                   "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED": "false", "GROK_CODEX_SESSIONS_ENABLED": "false",
                   **{f"GROK_{tool}_{cell}_ENABLED": "false" for tool in ("CLAUDE", "CURSOR")
                      for cell in ("AGENTS", "RULES", "SKILLS", "HOOKS", "MCPS", "SESSIONS")}}
 
 
-def grok_still_on(grok_bin: str, cwd: str) -> str:
-    """What a Grok run in `cwd` still loads with GROK_ISOLATION set, read from `grok inspect --json`:
+def grok_env() -> dict[str, str]:
+    """GROK_ISOLATION and an empty home folder, with GROK_HOME kept for the sign-in. The isolation leaves the
+    user's installed Claude Code plugins on, and their hooks ran in the round; Grok finds them through the home
+    folder (observed on Grok 1.0.116, Windows 11, 2026-12-26)."""
+    home = tempfile.mkdtemp(prefix="review-home-")
+    atexit.register(shutil.rmtree, home, ignore_errors=True)
+    return {**os.environ, **GROK_ISOLATION, "HOME": home, "USERPROFILE": home,
+            "GROK_HOME": os.environ.get("GROK_HOME") or str(Path.home() / ".grok")}
+
+
+def grok_still_on(grok_bin: str, cwd: str, env: dict[str, str]) -> str:
+    """What a Grok run in `cwd` still loads with grok_env() set, read from `grok inspect --json`:
     in a folder Grok trusts that includes the project's own instruction files, CLAUDE.local.md among them."""
     try:
-        p = subprocess.run([grok_bin, "inspect", "--json"], cwd=cwd, env={**os.environ, **GROK_ISOLATION},
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        p = subprocess.run([grok_bin, "inspect", "--json"], cwd=cwd, env=env, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120)
         if p.returncode:
             sys.exit(f"[review.py] refusing to start Grok: `grok inspect` exited {p.returncode}")
         d = json.loads(p.stdout)
@@ -965,18 +976,34 @@ def grok_still_on(grok_bin: str, cwd: str) -> str:
     ):
         sys.exit("[review.py] refusing to start Grok: `grok inspect` did not confirm hook and plugin status")
 
-    def on(key):
-        return [x for x in d.get(key) or [] if isinstance(x, dict) and x.get("compatibilityStatus") != "disabled"]
+    # Grok 1.0.116 lists the hooks in Claude's and Cursor's settings with no "disabled" mark while their cell is
+    # off, and does not run them; it does run hooks from .grok folders and from plugins (observed 2026-12-26).
+    compat = d.get("externalCompat") if isinstance(d.get("externalCompat"), dict) else {}
+    hooks_off = {f".{c.get('vendor')}" for c in compat.get("cells") or []
+                 if isinstance(c, dict) and c.get("surface") == "hooks" and c.get("enabled") is False}
 
-    active = [key for key in guarded if on(key)]
-    if active:
-        sys.exit("[review.py] refusing to start Grok: `grok inspect` reports enabled " + " and ".join(active))
+    def source(x):
+        return x.get("source") if isinstance(x.get("source"), dict) else {}
+
+    def is_on(key, x):
+        if x.get("compatibilityStatus") == "disabled" or (key == "plugins" and x.get("enabled") is False):
+            return False
+        folder = re.split(r"[\\/]+", str(source(x).get("path") or "").rstrip("\\/"))[-1]
+        return not (key == "hooks" and source(x).get("type") in ("user", "project") and folder in hooks_off)
+
+    def on(key):
+        return [x for x in d.get(key) or [] if isinstance(x, dict) and is_on(key, x)]
 
     def label(x):
-        src = x.get("source") if isinstance(x.get("source"), dict) else {}
-        if "target" in x:  # a hook: its event and source only; its command or URL can carry a token
-            return f"{x.get('event') or 'hook'} ({src.get('plugin_name') or src.get('type') or '?'})"
+        src = source(x)
+        if "event" in x:  # a hook: its event and source only; its command or URL can carry a token
+            return f"{x['event']} from {src.get('plugin_name') or src.get('path') or src.get('type') or '?'}"
         return str(x.get("path") or x.get("name") or src.get("path") or src.get("plugin_name") or "?")
+
+    active = [f"{key} ({', '.join(label(x) for x in on(key))})" for key in guarded if on(key)]
+    if active:
+        sys.exit("[review.py] refusing to start Grok: `grok inspect` reports enabled " + " and ".join(active)
+                 + ". They would run during the review: turn them off, or choose another --reviewer")
 
     skills = on("skills")
     bundled = sum(1 for s in skills if (s.get("source") or {}).get("type") == "bundled")
@@ -1169,7 +1196,7 @@ def main() -> None:
             print("  command: " + shlex.join(build_codex_command(binary, args)))
         if reviewer == "grok":
             print("  memory, managed MCP servers, and Claude, Cursor and Codex compatibility off for the run; "
-                  + grok_still_on(binary, args.cwd or os.getcwd()))
+                  + grok_still_on(binary, args.cwd or os.getcwd(), grok_env()))
         wanted = (grok_flags + ["--reasoning-effort", "--sandbox", "--model"] if reviewer == "grok"
                   else claude_flags + ["--model"] if reviewer == "claude" else codex_flags)
         for flag in wanted:
@@ -1238,7 +1265,7 @@ def main() -> None:
             args.max_turns = needed
     if reviewer == "grok":
         cmd = build_command(binary, args, prompt)
-        stdin, env = "", {**os.environ, **GROK_ISOLATION}
+        stdin, env = "", grok_env()
     elif reviewer == "codex":
         cmd = build_codex_command(binary, args)
         stdin, env = prompt.read_text(encoding="utf-8"), os.environ.copy()
@@ -1260,7 +1287,7 @@ def main() -> None:
             atexit.register(f.unlink, missing_ok=True)
     sys.stderr.write(f"[review.py] {brief.name} -> {args.cwd_resolved} ({reviewer})\n")
     if reviewer == "grok":
-        sys.stderr.write(f"[review.py] {grok_still_on(binary, str(args.cwd_resolved))}\n")
+        sys.stderr.write(f"[review.py] {grok_still_on(binary, str(args.cwd_resolved), env)}\n")
     elif reviewer == "codex":
         sys.stderr.write(f"[review.py] {CODEX_ISOLATION}\n")
     started = time.time()

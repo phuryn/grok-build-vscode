@@ -80,10 +80,11 @@ Write the document when a milestone changes or a line stops being true, not on e
 1. Stop the initiative's scheduled check: its prompt names the old page.
 2. Consume its saved answers on the old page (§ The loop). Never copy an answer.
 3. Publish its own page, with its `status/<area>` as `status/current` and its open items.
-4. Check the old page's answers once more, before deleting anything there. Consume each as before and make the same change on the new page: an answered item goes, and a gate stays, with any condition added to its `what`.
-5. Delete the initiative's items from the old page. Put the new link in `STATUS.md` and in the check's prompt, start the check again, and send the owner the link.
+4. Put the new link in `STATUS.md` and in the check's prompt.
+5. Check the old page's answers once more, before deleting anything there. Consume each as before and make the same change on the new page: an answered item goes, and a gate or an undone task stays, with any condition added to its `what`. (`2026-12-26`: between the first check and the publish, an owner saved three answers, two on items already copied.) Then delete the initiative's items from the old page at once.
+6. Start the check again, and send the owner the link.
 
-Never republish the old page from this file: it stays as the record of what shipped. An `OWNER.md` that several initiatives share is split the same way.
+Never republish the old page from this file: it stays as the record of what shipped. An `OWNER.md` that several initiatives share is split the same way; the initiative whose `STATUS.md` it sits beside goes last, because its new file takes that name.
 
 ## The loop
 
@@ -92,7 +93,7 @@ Never republish the old page from this file: it stays as the record of what ship
 **For each answer, in this order:**
 
 1. **Record it.** Write the decision in the product's decision log (who chose, what, the date, the note's substance). Put whatever work it creates into `STATUS.md`'s QUEUED, and the reasoning into `LOG.md`, with the answer's id and `at`. An answer whose id and `at` `LOG.md` already holds (recorded by an earlier check whose delete didn't land) is not recorded or queued again: go to step 2.
-2. **Delete the item and its answer together**, in one batch write, each pinned to the `version` your read returned (the database tool's `if_version`). If the owner saved again after your read, the batch writes nothing, and you read again. **For a gate, delete only the answer** (below).
+2. **Delete the item and its answer together**, in one batch write, each pinned to the `version` your read returned (the database tool's `if_version`). If the owner saved again after your read, the batch writes nothing, and you read again. **Where the answer doesn't close the item, delete only the answer** (below).
 3. **Then act**, from your records, not from the page. On a gate, only once the go is in chat.
 4. **Confirm in chat** in one line: what you recorded and what happens next. The page never carries a reply.
 
@@ -100,7 +101,7 @@ Never republish the old page from this file: it stays as the record of what ship
 
 If the answer raises a new question, delete the answered item and add a new one. Don't edit the old one into a conversation.
 
-**A note on a gate doesn't close it; only a go typed in chat does.** Record the note and answer it in chat, delete only the answer (pinned the same way), and leave the gate on the page. A condition they set goes into the gate's `what`, so the go is asked against it.
+**A saved answer closes a decision, a tick closes a task, and only a go typed in chat closes a gate.** So a note on a gate, or on a task saved with `done` false, leaves the item on the page. Record the note, answer it in chat and delete only the answer (pinned the same way). A condition they set goes into the gate's `what`, so the go is asked against it.
 
 **An answer in chat closes the item too**, and a gate only when it is the go. Record it the same way and delete the item. An item left open after the owner answered it elsewhere is the most common stale line (observed 2026-10-24).
 
@@ -142,4 +143,4 @@ Options: A. Starter / Pro (recommended) · B. Free / Builder
 Your answer:
 ```
 
-A file has no viewer's clock, so write each ETA in the owner's time zone and name the zone. The owner writes under "Your answer:" and saves; you read it at the same fixed points, and the same consume rule applies: record it, delete the ask's section, act, confirm in chat (a run with no chat records and deletes only). Answered asks never stay in the file, except a gate's: it stays until the go is typed in chat, and you clear only its answer.
+A file has no viewer's clock, so write each ETA in the owner's time zone and name the zone. The owner writes under "Your answer:" and saves; you read it at the same fixed points, and the same consume rule applies: record it, delete the ask's section, act, confirm in chat (a run with no chat records and deletes only). Answered asks never stay in the file, with two exceptions where you clear only the answer: a gate stays until the go is typed in chat, and a task until it is done.

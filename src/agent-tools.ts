@@ -73,7 +73,7 @@ export function helperTools(agents: readonly AcpProvider[], reviewAvailable: boo
       task: { ...task, maxLength: REVIEW_TASK_MAX, description: "Up to 12,000 characters for build or read. Review receives the exact text." },
       task_file: taskFile,
       mode: { type: "string", enum: reviewAvailable ? ["build", "read", "review"] : ["build", "read"],
-        description: "Build uses a separate worktree. Read inspects in place." + (reviewAvailable ? " Review uses Codex and high or xhigh effort." : "") },
+        description: "Build uses a separate worktree. Read inspects in place. Only a Codex reader can run commands, so give the others the diff or output they need in the task." + (reviewAvailable ? " Review uses Codex and high or xhigh effort." : "") },
       model: { type: "string", maxLength: 200 }, effort: { type: "string", maxLength: 40 },
       project: { type: "string", maxLength: 1_000, description: "Exact name or folder of another project already open in AFK Pilot. Omit for your current project." },
     }, required: ["agent", "title", "mode"], additionalProperties: false },

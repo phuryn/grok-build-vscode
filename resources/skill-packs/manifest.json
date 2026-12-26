@@ -1,7 +1,7 @@
 {
-  "tag": "v1.60.0",
-  "commit": "bf61f64818da7ee15a573716003d2140e499d11a",
-  "contentHash": "ad62dd95fe914eed79a24848ebb7f1c435ff58c7d28101ac4d8c1d4469947a55",
+  "tag": "v1.60.1",
+  "commit": "c13c7508feb3529295614afe36f7b68888879151",
+  "contentHash": "a57ae5fcf364b9ca2f1dd37714693e22eeea01f6633a14aa2c9a80b763f94ce1",
   "packs": {
     "product": [
       "beachhead-segment",

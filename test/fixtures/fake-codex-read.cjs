@@ -8,6 +8,9 @@ if (process.argv.includes("--version")) {
 
 const scenario = fs.readFileSync("scenario.txt", "utf8");
 const threadId = "read-helper";
+// Real Codex on Windows runs "read-only" commands with full access until a sandbox is set.
+const sandbox = process.argv.some(arg => /^windows\.sandbox="?unelevated"?$/.test(arg)) ? "unelevated"
+  : scenario === "no sandbox chosen" ? undefined : "elevated";
 let count = 0;
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 const event = (method, params) => send({ method, params: { threadId, turnId: `turn-${count}`, ...params } });
@@ -25,7 +28,7 @@ createInterface({ input: process.stdin }).on("line", line => {
   switch (method) {
     case "initialize": send({ id, result: {} }); break;
     case "configRequirements/read": send({ id, result: { requirements: null } }); break;
-    case "config/read": send({ id, result: { config: { mcp_servers: { configured: {} }, windows: { sandbox: "elevated" } } } }); break;
+    case "config/read": send({ id, result: { config: { mcp_servers: { configured: {} }, windows: sandbox ? { sandbox } : null } } }); break;
     case "thread/start":
       if (params.approvalPolicy !== "never" || params.sandbox !== "read-only" || !params.ephemeral
         || params.environments.length !== 1 || params.environments[0].environmentId !== "local"
@@ -40,6 +43,7 @@ createInterface({ input: process.stdin }).on("line", line => {
       } });
       break;
     case "command/exec": {
+      if (process.platform === "win32" && !sandbox) throw new Error("This command would run with full access");
       if (params.sandboxPolicy?.type !== "readOnly" || params.sandboxPolicy.networkAccess !== false || params.cwd !== process.cwd()) {
         throw new Error("Command was not sent to the read-only sandbox");
       }

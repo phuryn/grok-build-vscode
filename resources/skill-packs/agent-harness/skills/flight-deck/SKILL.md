@@ -55,10 +55,10 @@ description: "'What's the status', 'where were we', a progress report or status 
 
 ### Reading and consuming answers
 
-**Delete the item and answer once you have read the answer.** A gate stays until the go is typed in chat; a note on it deletes only the answer. Leave no reply on the page, no "settled" list, and nothing showing their feedback was processed. Work in this order:
+**Delete the item and answer once you have read the answer.** A gate stays until the go is typed in chat, and a task until it is done; a note on either deletes only the answer. Leave no reply on the page, no "settled" list, and nothing showing their feedback was processed. Work in this order:
 
 1. **Record the decision before deleting the item and its answer.** Use the product's decision log, `STATUS.md` QUEUED for work it creates, and `LOG.md` for the why, with the answer's id and `at`. An answer whose id and `at` `LOG.md` already holds is not recorded or queued again.
-2. **Delete the item and its answer in one write.** For a gate, delete only the answer; the gate stays until the go is typed in chat.
+2. **Delete the item and its answer in one write.** For a gate or a task not done yet, delete only the answer.
 3. **Act only after recording the answer and deleting what should go.** On a gate, act only once the go is in chat.
 4. **Confirm in chat, in one line.**
 

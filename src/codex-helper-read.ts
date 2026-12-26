@@ -43,16 +43,16 @@ export class CodexReadHelper extends EventEmitter {
   async start(model?: string, effort?: string): Promise<void> {
     const cwd = await fs.realpath(this.options.cwd);
     this.signal.throwIfAborted();
-    const server = this.server = new CodexHelperServer({
-      cli: this.options.cli, cwd, env: this.options.env, exitMessage: "Codex exited before returning the helper's report.",
-      args: [...disabledFeatures.flatMap(feature => ["--disable", feature]),
-        "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-c", "notify=[]",
-        "-c", 'web_search="disabled"', "-c", "memories.use_memories=false", "-c", "memories.generate_memories=false"],
-    }, message => this.receive(server, cwd, message));
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(30_000)]);
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(60_000)]);
     try {
-      await server.request("initialize", { clientInfo: { name: "afkpilot", version: "1" }, capabilities: { experimentalApi: true } }, signal);
-      server.send({ method: "initialized" });
+      let { server, config } = await this.open(cwd, signal);
+      if (process.platform === "win32" && !config.windows?.sandbox) {
+        // Until a Windows sandbox is chosen, Codex runs "read-only" commands
+        // with full access. This one needs no setup. It is set for this
+        // process alone.
+        await server.dispose(true);
+        ({ server, config } = await this.open(cwd, signal, ["-c", 'windows.sandbox="unelevated"']));
+      }
       const { requirements } = await server.request("configRequirements/read", {}, signal);
       if (requirements?.allowedSandboxModes?.includes("read-only") === false
         || requirements?.allowedApprovalPolicies?.includes("never") === false) {
@@ -64,13 +64,11 @@ export class CodexReadHelper extends EventEmitter {
         && Object.values(requirements.hooks).some(value => Array.isArray(value) ? value.length : !!value)) {
         throw new Error("Codex managed policy requires hooks. A read helper cannot run them.");
       }
-      const { config } = await server.request("config/read", { cwd }, signal);
-      if (!config || typeof config !== "object") throw new Error("Codex did not return its effective configuration.");
       // An empty overlay merges into the configured server table. Disable the
       // named servers so their tools and local executables stay out of the helper.
       const mcpServers = Object.fromEntries(Object.keys(config.mcp_servers ?? {}).map(name => [name, { enabled: false }]));
       if (process.platform === "win32" && !["elevated", "unelevated", "mxc"].includes(config.windows?.sandbox)) {
-        throw new Error("Enable a Windows sandbox in Codex before starting a read helper.");
+        throw new Error("Codex has no Windows sandbox for this helper.");
       }
       const probe = await this.command(server, cwd, process.platform === "win32" ? "[Environment]::CurrentDirectory" : "pwd", signal);
       if (probe.exitCode !== 0) throw new Error("Codex could not start a command in the read-only sandbox.");
@@ -96,6 +94,20 @@ export class CodexReadHelper extends EventEmitter {
     } catch (error) {
       throw new Error(`${readOnlyError} ${(error as Error).message}`, { cause: error });
     }
+  }
+
+  private async open(cwd: string, signal: AbortSignal, args: string[] = []) {
+    const server: CodexHelperServer = this.server = new CodexHelperServer({
+      cli: this.options.cli, cwd, env: this.options.env, exitMessage: "Codex exited before returning the helper's report.",
+      args: [...disabledFeatures.flatMap(feature => ["--disable", feature]),
+        "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-c", "notify=[]",
+        "-c", 'web_search="disabled"', "-c", "memories.use_memories=false", "-c", "memories.generate_memories=false", ...args],
+    }, message => this.receive(server, cwd, message));
+    await server.request("initialize", { clientInfo: { name: "afkpilot", version: "1" }, capabilities: { experimentalApi: true } }, signal);
+    server.send({ method: "initialized" });
+    const { config } = await server.request("config/read", { cwd }, signal);
+    if (!config || typeof config !== "object") throw new Error("Codex did not return its effective configuration.");
+    return { server, config };
   }
 
   async prompt(text: string): Promise<void> {

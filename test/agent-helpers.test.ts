@@ -103,7 +103,7 @@ async function setup(git = true, gitRunner: typeof runGit = runGit, codexRead = 
   return { dir, cwd, project, sh, lead, start, check, registry, frames, created, prompts, notifications, history, worktrees, sidebar };
 }
 
-it.each(["safe", "unsafe", "sandbox unavailable"])("uses a private Codex 0.177.3 thread only after confirming the read-only policy (%s)", async scenario => {
+it.each(["safe", "no sandbox chosen", "unsafe", "sandbox unavailable"])("uses a private Codex 0.177.3 thread only after confirming the read-only policy (%s)", async scenario => {
   const { dir, cwd, project, sh, lead, check, registry, frames, created, sidebar } = await setup(true, runGit, true);
   const cli = path.join(dir, process.platform === "win32" ? "codex.cmd" : "codex");
   const fixture = path.join(__dirname, "fixtures/fake-codex-read.cjs");
@@ -117,7 +117,7 @@ it.each(["safe", "unsafe", "sandbox unavailable"])("uses a private Codex 0.177.3
     model: "small", effort: "low" } as const;
   const { handle } = JSON.parse((await registry.start(lead, request, project, false, () => {})).text);
   const report = await check(handle);
-  if (scenario !== "safe") {
+  if (scenario === "unsafe" || scenario === "sandbox unavailable") {
     expect(report).toMatchObject({ status: "failed", reason: expect.stringMatching(/confirm.*read-only/) });
     if (scenario === "sandbox unavailable") expect(report.reason).toContain("The sandbox could not start.");
     expect(sidebar.isHelperSession("read-helper")).toBe(false);
@@ -504,6 +504,25 @@ it("recovers a dead window's checkout without removing another window's work", a
   await expect(fs.stat(crashed.cwd)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await fs.readFile(path.join(active.cwd, "unsaved.txt"), "utf8")).toBe("still running");
 });
+
+it.runIf(process.platform === "win32")("releases a finished helper whose folder a closing process still uses", async () => {
+  const { dir, cwd, sh } = await setup();
+  const root = path.join(dir, "held");
+  const worktrees = new ManagedWorktrees(root);
+  const wt = await worktrees.create(cwd, "held", "afk/helper-", { helperBase: await sh("rev-parse", "HEAD") });
+  const holder = spawn(process.execPath, ["-e", "console.log(1); setInterval(() => {}, 1000)"], { cwd: wt.cwd, windowsHide: true });
+  cleanups.push(async () => { holder.kill(); });
+  await once(holder.stdout!, "data");
+  await worktrees.removeHelper(wt.id);
+  expect(await fs.readdir(wt.cwd)).toEqual([]);
+  expect(await sh("worktree", "list")).not.toContain(wt.id);
+  holder.kill();
+  await once(holder, "exit");
+  const record = path.join(root, wt.id, "worktree.json");
+  await fs.writeFile(record, JSON.stringify({ ...JSON.parse(await fs.readFile(record, "utf8")), helperPid: holder.pid }));
+  await new ManagedWorktrees(root).recoverHelpers(message => { throw new Error(message); });
+  await expect(fs.stat(path.join(root, wt.id))).rejects.toMatchObject({ code: "ENOENT" });
+}, 60_000);
 
 it("runs two leads independently and stops only the selected lead's helper", async () => {
   const { registry, start, lead, project, check, created } = await setup(false);

@@ -150,6 +150,12 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 - `2026-11-13`, owner: "We review till nothing > Low. Low is acceptable."
 - `2026-11-19`, an agent product's stage: two of round 7's findings were created by the fix for a Low found in round 6.
 
+## A second finding in one mechanism changes its rule, not the case.
+
+- `2026-12-26`, an agent product's release took 20 rounds. From the sixth on, most findings were narrower cases of the same two rules. The agent had "stop patching it" in context and never connected it, because each finding looked like a one-line fix with its own test, and "severe is never Low" told it to fix every case. An approval took the keyboard "except while the person types in the message box", then except in another field. It ended as "only from an empty, idle message box, or when nothing has the focus".
+- `2026-12-26`, the same release: a polled list "not redrawn while a menu is open" let an old row's Reset reach a newer machine. It became "always redrawn on a change, then the same row gets its menu and focus back".
+- `2026-12-26`, this collection's own release, the same day: a script looked for a state word anywhere in a line, and four rounds added exceptions for names, dashes and brackets.
+
 ## When one mechanism draws findings two rounds running, stop patching it.
 
 - `2026-07-31`, again `2026-08-17`: Machinery added in response to findings produced a new defect in nearly every later round, each fix creating its own inverse; four mechanisms were built and then deleted.

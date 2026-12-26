@@ -192,7 +192,8 @@ function rich(text, tag = "p", attrs = {}) {
 const paras = (text) => String(text || "").split(/\n\n+/).filter(Boolean).map((t) => rich(t));
 const when = (iso) => { try { return new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
 const groupOf = (item) => (GROUPS.some((g) => g.key === item.group) ? item.group : "later");
-const isWaiting = (item) => item.kind === "gate" || !state.answers[item.id]; // a gate waits until the go in chat
+// A saved answer closes a decision, a tick closes a task, and only the go in chat closes a gate.
+const isWaiting = (item) => item.kind === "gate" || !(item.kind === "decision" ? state.answers[item.id] : state.answers[item.id]?.done);
 const waitingCount = () => state.items.filter(isWaiting).length;
 const waitingText = (n) => n === 0 ? "Nothing needs you" : n === 1 ? "1 thing needs you" : `${n} things need you`;
 const known = () => !state.failures.items && !state.failures.answers;   // a count is a claim: none while its list couldn't load
@@ -394,7 +395,7 @@ function itemCard(item) {
   form.append(ta);
   const btn = el("button", { type: "submit", class: kind === "gate" && "secondary", text: state.saving[item.id] ? "Saving…" : kind === "gate" ? "Save note" : "Save" });
   btn.disabled = !!state.saving[item.id] || !state.db;
-  const msg = el("span", { class: "saved", role: "status", text: !state.db ? "Answers save only when this page is open on claude.ai, signed in." : state.errors[item.id] || (a ? "Saved " + when(a.at) + (kind === "gate" ? "." : ". It leaves this page once I've read it.") : "") });
+  const msg = el("span", { class: "saved", role: "status", text: !state.db ? "Answers save only when this page is open on claude.ai, signed in." : state.errors[item.id] || (a ? "Saved " + when(a.at) + (!isWaiting(item) ? ". It leaves this page once I've read it." : kind === "task" ? ". It stays here until you've done it." : ".") : "") });
   form.append(el("div", { class: "actions" }, btn, msg));
   form.addEventListener("submit", (e) => { e.preventDefault(); save(item, kind); });
   card.append(form);

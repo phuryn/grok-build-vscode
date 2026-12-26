@@ -146,7 +146,7 @@ describe("DeepSeek official ACP contract (fake subprocess only)", () => {
     expect(client.deepseekAgentMessaging).toBe(false);
     expect(received().filter(v => v.method === "session/new").map(v => v.params.mcpServers.map((s: any) => s.name))).toEqual([["late-failure", "afkpilot"], []]);
     expect(client.connectorNotice).toContain("Opened without connectors. Left out: late-failure");
-    expect(client.connectorNotice).toContain("Messages between chats");
+    expect(client.connectorNotice).toContain("Helpers and messages between chats");
     expect(client.connectorNotice?.includes("synthetic-secret-sentinel")).toBe(false);
     expect(logs.some(line => line.includes("synthetic-secret-sentinel"))).toBe(false);
     await client.prompt("hello");

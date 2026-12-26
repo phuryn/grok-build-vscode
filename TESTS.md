@@ -300,7 +300,9 @@ denial and after a permission error when the request offers no refusal option.
 Its Codex 0.177.3 fixture checks the private thread and native sandbox
 parameters, a failed write attempt, a refused approval, uncommitted reads,
 follow-up, Stop, and the card's private session marker. The fixture also
-rejects a workspace-write response before sending any task.
+rejects a workspace-write response before sending any task, and on Windows it
+refuses to run a command when no sandbox is set. A Windows test holds a
+finished helper's folder with a live process while the helper is released.
 
 ### `test/worktree.test.ts` — worktree helpers, pure (P2-8, 23 tests)
 

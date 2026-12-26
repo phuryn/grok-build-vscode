@@ -76,6 +76,17 @@ async function statIfPresent(file: string) {
   }
 }
 
+/** True once the folder is gone. A folder with anything in it stays. */
+async function removeEmptyFolder(folder: string, waitMs = 0): Promise<boolean> {
+  for (const deadline = Date.now() + waitMs; ; await new Promise(resolve => setTimeout(resolve, 100))) {
+    try { await fs.rmdir(folder); return true; }
+    catch (error) {
+      if (isMissing(error)) return true;
+      if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY" || Date.now() >= deadline) return false;
+    }
+  }
+}
+
 async function prospectiveRealpath(file: string): Promise<string> {
   try { return await fs.realpath(file); }
   catch (error) {
@@ -464,6 +475,8 @@ export class ManagedWorktrees {
   async removeHelper(id: string): Promise<void> {
     await this.withWorktree(id, async wt => {
       await this.removeCheckout(wt, undefined, undefined, true);
+      // Left for recoverHelpers when a closing process still uses the folder.
+      if (!await removeEmptyFolder(wt.cwd, 5_000)) return;
       await fs.unlink(this.metadata(id));
       await fs.rmdir(this.dir(id));
     });
@@ -520,7 +533,7 @@ export class ManagedWorktrees {
       try {
         const wt = await this.read(id);
         if (!wt?.helperPid || processAlive(wt.helperPid)) continue;
-        if (await statIfPresent(wt.cwd)) {
+        if (!await removeEmptyFolder(wt.cwd)) {
           await this.commitHelper(id, "Recover work after the app closed");
           await this.removeHelper(id);
         } else if (!(await this.staleRegistrations(wt)).length) {
@@ -573,6 +586,9 @@ export class ManagedWorktrees {
         const changed = helper ? await this.git(wt.cwd, ["-c", "core.fsmonitor=false", "status", "--short", "--no-renames", "--untracked-files=all"]) : undefined;
         throw new WorktreeRemovalError("has-changes", [result.stderr.trim(), changed?.ok ? changed.stdout.trim() : ""].filter(Boolean).join("\n"));
       }
+      // Windows keeps a folder while any process uses it. Git has then deleted
+      // the files and its registration, and only the empty folder is left.
+      if (!result.ok && helper && !(await this.staleRegistrations(wt)).length && !(await fs.readdir(wt.cwd)).length) return;
       gitOutput(result);
     } finally {
       this.removing.delete(wt.cwd);
