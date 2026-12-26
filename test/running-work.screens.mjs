@@ -23,6 +23,7 @@ for (const key of Object.keys(env)) {
   if (/^(ELECTRON_RUN_AS_NODE|CLAUDECODE|CLAUDE_CODE_.*|ANTHROPIC_.*|OPENAI_API_KEY|OPENROUTER_API_KEY|XAI_API_KEY|DEEPSEEK_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|VSCODE_.*)$/.test(key)) delete env[key];
 }
 env.GROK_HOME = path.join(fixtureRoot, "grok-home");
+env.GROK_SKILL_PACKS_TEST_HOME = path.join(fixtureRoot, "skills-home");
 fs.mkdirSync(env.GROK_HOME);
 const sessionId = "running-work-chat";
 const send = (page, frames) => page.evaluate(items => {

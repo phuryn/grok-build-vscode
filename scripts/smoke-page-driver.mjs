@@ -10,6 +10,7 @@ export function desktopLaunch(root, executablePath, workspace, profile, output, 
   delete env.GROK_DESKTOP_TEST_ALLOW_MULTIPLE;
   delete env.ACP_SMOKE_RENDER_PROFILE;
   env.ACP_SMOKE_RENDER_OUTPUT = output;
+  env.GROK_SKILL_PACKS_TEST_HOME = path.join(profile, "skills-home");
   // Playwright deletes NODE_OPTIONS. Electron's -r is a passive Node preload;
   // the next positional argument remains the real application entry.
   delete env.NODE_OPTIONS;

@@ -26,7 +26,7 @@ const workspace = qa.project;
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "grok-stick-ud-"));
 fs.writeFileSync(path.join(userData, "test-config.json"), JSON.stringify({ "grok.cliPath": fixtureCli }), "utf8");
 
-const env = { ...process.env, GROK_HOME: qa.grokHome };
+const env = { ...process.env, GROK_HOME: qa.grokHome, GROK_SKILL_PACKS_TEST_HOME: path.join(userData, "skills-home") };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const app = await electron.launch({

@@ -206,7 +206,8 @@ const BAR_ICONS = `() => {
 
 // GROK_HOME is the supported override for the session store (`resolveGrokHome`),
 // so the app reads the fixture's history instead of this machine's.
-const env = { ...process.env, GROK_HOME: qa.grokHome, GROK_DESKTOP_USER_DATA: userData };
+const env = { ...process.env, GROK_HOME: qa.grokHome, GROK_DESKTOP_USER_DATA: userData,
+  GROK_SKILL_PACKS_TEST_HOME: path.join(userData, "skills-home") };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const app = await electron.launch({

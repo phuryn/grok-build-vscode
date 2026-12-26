@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import liveCatalogs from "./fixtures/smoke-live-catalogs.json";
 // @ts-expect-error Standalone smoke helper has no declarations.
 import { desktopLaunch, parseTrace, desktopFacts, promptCompletion, modelRowIndex, deliveryChunk } from "../scripts/smoke-page-driver.mjs";
@@ -17,7 +17,8 @@ describe("page-driven desktop launch and disk facts", () => {
     const launch = desktopLaunch("root", "electron.exe", "workspace", "profile", "evidence", env);
     expect(launch.executablePath).toBe("electron.exe");
     expect(launch.args.slice(0, 3)).toEqual(["-r", expect.stringContaining("smoke-desktop-trace.cjs"), expect.stringContaining("main.js")]);
-    expect(launch.env).toEqual({ PATH: "real-path", ACP_SMOKE_RENDER_OUTPUT: "evidence" });
+    expect(launch.env).toEqual({ PATH: "real-path", ACP_SMOKE_RENDER_OUTPUT: "evidence",
+      GROK_SKILL_PACKS_TEST_HOME: join("profile", "skills-home") });
     expect(env.NODE_ENV).toBe("test");
     const driver = readFileSync(resolve(__dirname, "../scripts/smoke-render.mjs"), "utf8");
     expect(driver).not.toMatch(/app\.evaluate|__renderSmoke|sidebar\.onMessage/);

@@ -77,7 +77,7 @@ fs.writeFileSync(path.join(userData, "config.json"), JSON.stringify({ "grok.cliP
 // the machine supplies the session store. History is therefore whatever is
 // really on this machine — correct for a smoke test, whose whole point is
 // reality rather than reproducibility.
-const env = { ...process.env };
+const env = { ...process.env, GROK_SKILL_PACKS_TEST_HOME: path.join(userData, "skills-home") };
 delete env.ELECTRON_RUN_AS_NODE;
 
 let exitCode = 0;

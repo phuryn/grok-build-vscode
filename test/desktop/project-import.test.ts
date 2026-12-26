@@ -64,6 +64,7 @@ async function withProjectImportDesktop(
       ...process.env, NODE_ENV: "test", GROK_DESKTOP_TEST_ALLOW_MULTIPLE: "1",
       USERPROFILE: home, HOME: home, GIT_CEILING_DIRECTORIES: fixture,
       GROK_HOME: grok, CLAUDE_CONFIG_DIR: path.join(fixture, "claude"),
+      GROK_SKILL_PACKS_TEST_HOME: path.join(fixture, "skills-home"),
       CODEX_HOME: path.join(fixture, "codex"), GEMINI_HOME: path.join(fixture, "gemini"),
       TEMP: temp, TMP: temp, TMPDIR: temp, LOCALAPPDATA: path.join(fixture, "local"),
     };
