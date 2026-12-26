@@ -347,8 +347,8 @@ describe("New session in the rail", () => {
     dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "fresh", canChoose: true, where: "project", managed: false, remoteOptions: true });
     click(h.window, entry);
     click(h.window, [...h.doc.querySelectorAll(".project-sheet .project-choice-row")].find(el => el.textContent?.startsWith("Where"))!);
-    expect(h.doc.querySelector('.project-sheet [aria-pressed="true"]')?.textContent).toBe("Project folder✓");
-    click(h.window, [...h.doc.querySelectorAll(".project-sheet .project-choice-row")].find(el => el.textContent === "New worktree")!);
+    expect(h.doc.querySelector('.project-sheet [aria-pressed="true"]')?.textContent).toMatch(/^Project folder.+✓$/);
+    click(h.window, [...h.doc.querySelectorAll(".project-sheet .project-choice-row")].find(el => el.querySelector(".project-choice-label")?.textContent === "New worktree")!);
     expect(h.posted.filter(message => message.type === "desktopWorktree")).toEqual([{ type: "desktopWorktree", action: "where", sessionId: "fresh", where: "worktree" }]);
     expect(entry.textContent).toContain("New worktree");
     expect(sheetValues(h)).toEqual(["Beta", "New worktree"]);
@@ -400,7 +400,7 @@ describe("New session in the rail", () => {
     expect(input.value).toBe("Carry this draft");
     expect(h.doc.activeElement).toBe(sheetRows(h)[0]);
     click(h.window, sheetRows(h)[1]);
-    expect(sheetRows(h)[1].textContent).toBe("New worktree✓");
+    expect(sheetRows(h)[1].textContent).toMatch(/^New worktree.+✓$/);
     click(h.window, sheetRows(h)[0]);
     expect(sheetValues(h)).toEqual(["Alpha", "Project folder"]);
     expect(h.doc.activeElement).toBe(sheetRows(h)[1]);
@@ -866,7 +866,7 @@ describe("New session in the rail", () => {
     click(h.window, trigger(h.doc));
     click(h.window, items(h.doc)[3]);
     expect(h.doc.querySelector<HTMLFormElement>(".add-project-form")?.dataset.kind).toBe("clone");
-    expect(h.doc.querySelector(".add-project-form")?.textContent).toContain("Connect GitHub");
+    expect(h.doc.querySelector(".add-project-form")?.textContent).toContain("Sign in to list private repositories");
     press(h, "Escape");
     click(h.window, trigger(h.doc));
     click(h.window, items(h.doc)[4]);

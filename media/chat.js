@@ -22857,12 +22857,7 @@ ${fullText}`
     forceScrollToBottom();
     if (
       defaultIndex >= 0 &&
-      shouldFocusPermissionCard({
-        replaying: state.replaying,
-        composing: state.composingIME,
-        composerText: input.value,
-        defaultIndex,
-      })
+      mayFocusPermissionCard(defaultIndex)
     ) {
       focusPermissionButton(buttons, defaultIndex);
     }
@@ -23278,12 +23273,7 @@ ${fullText}`
     // composer and focus follows it.
     if (
       defaultIndex >= 0 &&
-      shouldFocusPermissionCard({
-        replaying: state.replaying,
-        composing: state.composingIME,
-        composerText: input.value,
-        defaultIndex,
-      })
+      mayFocusPermissionCard(defaultIndex)
     ) {
       focusPermissionButton(buttons, defaultIndex);
     }
@@ -23333,6 +23323,18 @@ ${fullText}`
         input.selectionStart = input.selectionEnd = pos + 1;
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }
+    });
+  }
+
+  function mayFocusPermissionCard(defaultIndex) {
+    const focused = document.activeElement;
+    return shouldFocusPermissionCard({
+      replaying: state.replaying,
+      composing: state.composingIME,
+      typingElsewhere: focused !== input
+        && !!focused?.matches("textarea, select, [contenteditable], input:not([type=checkbox], [type=radio], [type=button])"),
+      composerText: input.value,
+      defaultIndex,
     });
   }
 

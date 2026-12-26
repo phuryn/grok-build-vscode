@@ -2633,6 +2633,9 @@
       renderTabs();
       paintChangesButton();
       paintRefresh();
+      // Before drawing: the badge often has a list already, and its button
+      // would say Commit for a moment and then change its mind.
+      void loadPullRequest();
       renderChanges();
       // A snapshot older than this visit is a snapshot of somebody else's
       // moment — the agent has very likely written files since. Always re-read

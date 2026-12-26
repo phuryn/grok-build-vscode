@@ -74,7 +74,7 @@ it("chooses Where using a composer chip and preserves a cancelled first message"
   // No chevron with a mouse, like the model and mode beside it.
   expect(chip.querySelectorAll("svg")).toHaveLength(1);
   click(h.window, chip);
-  click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.textContent === "New worktree")!);
+  click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.querySelector(".where-item-label")?.textContent === "New worktree")!);
   expect(h.posted).toContainEqual({ type: "desktopWorktree", action: "where", sessionId: "chat", where: "worktree" });
   getInput().value = "Create a report";
   click(h.window, h.doc.querySelector("#send-btn")!);
@@ -237,7 +237,7 @@ it("sends and cancels using the advertised remote Where choice, and shows the mi
   dispatch(h.window, { ...options, remoteOptions: true });
   expect(where.hidden).toBe(false);
   click(h.window, where);
-  click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.textContent === "New worktree")!);
+  click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.querySelector(".where-item-label")?.textContent === "New worktree")!);
   const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
   input.value = "First worktree message";
   click(h.window, h.doc.querySelector("#send-btn")!);
@@ -262,7 +262,7 @@ it.each(["The frame was refused.", "Device offline."])("keeps the first worktree
   const h = openDesktop(true);
   dispatch(h.window, { ...options, remoteOptions: true });
   click(h.window, h.doc.querySelector("#where-btn")!);
-  click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.textContent === "New worktree")!);
+  click(h.window, [...h.doc.querySelectorAll("#where-popover button")].find(el => el.querySelector(".where-item-label")?.textContent === "New worktree")!);
   const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
   const send = h.doc.querySelector<HTMLButtonElement>("#send-btn")!;
   input.value = "First worktree message";

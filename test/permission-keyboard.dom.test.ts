@@ -93,6 +93,20 @@ describe("shouldFocusPermissionCard (#68)", () => {
     expect(shouldFocusPermissionCard({ ...base, composing: true })).toBe(false);
   });
 
+  it.each(["textarea", "input"])("leaves the keyboard in another field (%s), so its Enter approves nothing", (tag) => {
+    const { window, doc, posted } = bootWebview();
+    const field = doc.createElement(tag) as HTMLInputElement;
+    doc.body.appendChild(field);
+    field.focus();
+    dispatch(window, { type: "permissionRequest", req: { id: 71, toolCall: { toolCallId: "t", title: "npm publish", kind: "execute" }, options: [ALLOW, REJECT] } } as any);
+    expect(doc.querySelector(".card.permission")).not.toBeNull();
+    expect(doc.activeElement).toBe(field);
+    expect(posted.filter((m) => m.type === "permissionAnswer")).toEqual([]);
+    field.blur();
+    dispatch(window, { type: "permissionRequest", req: { id: 72, toolCall: { toolCallId: "u", title: "npm test", kind: "execute" }, options: [ALLOW, REJECT] } } as any);
+    expect((doc.activeElement as HTMLElement).closest(".card.permission")).not.toBeNull();
+  });
+
   it("never takes focus during replay — a re-focused session must not grab the keyboard", () => {
     expect(shouldFocusPermissionCard({ ...base, replaying: true })).toBe(false);
   });
