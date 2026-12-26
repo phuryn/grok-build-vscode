@@ -641,7 +641,7 @@ import {
 } from "./mcp-connector-auth";
 import { authorizeMcpConnectorOAuth, ownedMcpOAuthClient, writeOAuthClientInfoFile } from "./mcp-connector-oauth";
 import { writeMcpRemoteHeadlessPreload } from "./mcp-remote-headless";
-import { adapterContextCount, modelWindowKey, rememberModelWindow, withRememberedWindows, type ModelContextWindows } from "./model-context-windows";
+import { adapterContextCount, DEFAULT_MODEL_WINDOWS, modelWindowKey, rememberModelWindow, withRememberedWindows, type ModelContextWindows } from "./model-context-windows";
 
 // HostMsg (host -> webview) and WebviewMsg (webview -> host) both live in
 // src/protocol.ts now — the single source of truth for the message contract,
@@ -7560,7 +7560,7 @@ Only continue if you trust this code.`,
       this.queueSnapshot(session, localChips ? false : this.uplink?.queueDeliveryAvailable));
     if (session.provider === "claude" && session.activeSessionId) {
       const reading = this.claudeContext(session);
-      if (reading.used || reading.window) snapshot.push(reading);
+      snapshot.push(reading);
     }
     if (localChips && session.client && !session.replaying) {
       snapshot.push(...remoteDelegatedWork(session.buffer, true, session.activeSessionId)(0).after);
@@ -28730,7 +28730,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const modelId = session.client?.currentModelId;
     const model = session.client?.availableModels?.find(row => row.modelId === modelId);
     const windows = this.state.get<ModelContextWindows>(MODEL_CONTEXT_WINDOWS_KEY, {});
-    return model?.totalContextTokens ?? (modelId ? windows[modelWindowKey("claude", modelId)] : undefined);
+    return model?.totalContextTokens ?? (modelId ? windows[modelWindowKey("claude", modelId)] : undefined)
+      ?? DEFAULT_MODEL_WINDOWS.claude;
   }
 
   private claudeContext(session: Session) {
@@ -28738,7 +28739,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const id = session.activeSessionId;
     const stored = id ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id] : undefined;
     const used = Math.max(stored?.contextUsed ?? 0, session.adapterTurnCallUsed[0] ?? 0);
-    return { type: "contextUsage" as const, ...(used ? { used } : {}), ...(window ? { window } : {}) };
+    return { type: "contextUsage" as const, ...(used ? { used } : {}), window };
   }
 
   /**
@@ -28778,8 +28779,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const id = session.activeSessionId;
     if (!id) return;
     if (session.provider === "claude") {
-      const reading = this.claudeContext(session);
-      if (reading.used || reading.window) this.emit(session, reading);
+      this.emit(session, this.claudeContext(session));
       return;
     }
     if (usesAdapterHistory(session.provider)) {

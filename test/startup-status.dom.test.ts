@@ -197,6 +197,7 @@ describe("session startup composer strip", () => {
     sidebar.sessionCwd = (s: Session) => s.cwd; sidebar.authorizedSessionCwds = () => ["/repo"];
     sidebar.host = { appendLine: vi.fn() };
     sidebar.allAdapterCatalogs = () => [];
+    sidebar.state = { get: (_key: string, fallback: unknown) => fallback };
     sidebar.sendRemoteClient = (id: string, m: unknown) => dispatch((id === "phone" ? phone : otherPhone).window, m);
     sidebar.emit(b, { type: "setBusy", value: true, locked: true });
     expect(strip(desk)).toBeNull(); expect(strip(otherPhone)).toBeNull();

@@ -1172,7 +1172,7 @@ describe("context donut (token usage)", () => {
     models: [{ provider: "claude", modelId: "opus[1m]", name: "Opus", totalContextTokens: 1000000 }],
   });
 
-  it("rescales Claude's live count on a model switch and omits unknown limits", () => {
+  it("measures Claude's live count against 1M until the host reports another size", () => {
     const { window, doc } = boot();
     dispatch(window, { ...claudeSession("live"), currentModelId: "opus[1m]", models: [
       ...claudeSession("live").models, { provider: "claude", modelId: "haiku", name: "Haiku" },
@@ -1185,17 +1185,13 @@ describe("context donut (token usage)", () => {
     click(window, haiku!);
     click(window, $(doc, "gear-btn"));
     dispatch(window, { type: "modelChanged", modelId: "haiku" });
-    expect(label()).toBe("51K");
-    expect($(doc, "donut").title).not.toContain("%");
+    expect(label()).toBe("51K/1M");
     click(window, $(doc, "donut"));
-    expect($(doc, "context-popover").querySelector('[role="meter"]')).toBeNull();
     expect($(doc, "context-popover").textContent).not.toContain("end of each turn");
     dispatch(window, { type: "contextUsage", used: 62016, window: 200000 });
     expect(label()).toBe("62K/200K");
     dispatch(window, { type: "modelChanged", modelId: "opus[1m]" });
     expect(label()).toBe("62K/1M");
-    dispatch(window, { type: "modelChanged", modelId: "haiku" });
-    expect(label()).toBe("62K/200K");
   });
 
   it("a repeated session frame for the open chat keeps its stored count", () => {
@@ -1227,7 +1223,7 @@ describe("context donut (token usage)", () => {
     const { window, doc } = boot();
     dispatch(window, { type: "contextUsage", used: 44123, window: 100000 });
     dispatch(window, claudeSession("other"));
-    expect($(doc, "donut-label").textContent).toBe("0K");
+    expect($(doc, "donut-label").textContent).toBe("0K/1M");
   });
 
   it("a stripped zero keeps the donut, a later contextUsage corrects it", () => {

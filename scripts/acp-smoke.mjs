@@ -279,7 +279,7 @@ export function checkClaudeSubagentText(frames, sessionId, expectedCards) {
     if (sent.some(f => f.update?.sessionUpdate === "agent_message_chunk" && nonempty(f.update.content?.text))) continue;
     // The hand-off is a child's last act, so a child that answered only through
     // it will send no text: an unproven check, not a broken stream.
-    if (sent.some(f => f.update?._meta?.claudeCode?.toolName === "SubagentHandback")) {
+    if (sent.some(f => f.raw?._meta?.claudeCode?.toolName === "SubagentHandback")) {
       throw inconclusive("NOT_OBSERVED", `Claude card ${id}: the child answered only through SubagentHandback, so no live child text was sent`);
     }
     assert.fail(`Claude card ${id} received no child text`);

@@ -2954,7 +2954,7 @@
     const pct = contextPercent(used, state.contextWindow);
     info(
       l10n("Context used"),
-      state.contextWindow ? `${tok(used)} / ${tok(state.contextWindow)} (${pct}%)` : tok(used),
+      `${tok(used)} / ${tok(state.contextWindow)} (${pct}%)`,
       lead,
     );
 
@@ -2969,7 +2969,7 @@
     fill.style.width = pct + "%";
     fill.style.setProperty("--context-fill", contextFullnessColor(pct));
     bar.appendChild(fill);
-    if (state.contextWindow) lead.appendChild(bar);
+    lead.appendChild(bar);
     const compact = state.autoCompact;
     if (compact && compact.tokens > 0 && compact.tokens < state.contextWindow) {
       const agent = providerDisplayName(state.activeProvider);
@@ -24690,11 +24690,11 @@ ${fullText}`
   }
 
   function contextPercent(used, max) {
-    return max ? Math.min(100, Math.round((used / max) * 100)) : 0;
+    return Math.min(100, Math.round((used / max) * 100));
   }
 
   function syncDonutLabel(used = state.usedTokens || 0, max = state.contextWindow) {
-    donutLabel.textContent = !max ? toK(used) : compactComposer ? String(contextPercent(used, max)) : `${toK(used)}/${toK(max)}`;
+    donutLabel.textContent = compactComposer ? String(contextPercent(used, max)) : `${toK(used)}/${toK(max)}`;
   }
 
   function updateDonut(used) {
@@ -24711,7 +24711,7 @@ ${fullText}`
     syncDonutLabel(used, max);
     // The exact token counts and percentage remain available in the tooltip
     // and popover, including where the header displays only the percentage.
-    const reading = max ? `${used.toLocaleString()} / ${max.toLocaleString()} tokens (${pct}%)` : used.toLocaleString() + " tokens";
+    const reading = `${used.toLocaleString()} / ${max.toLocaleString()} tokens (${pct}%)`;
     donutLabel.title = reading;
     donutEl.title = `Context usage — ${reading}`;
     if (compactComposer) donutEl.setAttribute("aria-label", donutEl.title);
@@ -28872,12 +28872,12 @@ ${fullText}`
           // Same conversation: its count and the window the host reported stay.
           // Zeroing here showed 0 on an opened chat, and the 200K guess under a
           // held replay's count showed 214K/200K on a 1M Opus chat.
-          if (m?.totalContextTokens || (usageChanged && provider === "claude")) state.contextWindow = m?.totalContextTokens;
+          if (m?.totalContextTokens) state.contextWindow = m.totalContextTokens;
           updateDonut();
         } else {
           // A new chat starts from its own model's window; one that names none
           // must not keep the previous chat's (Antigravity's 1M on a Codex chat).
-          state.contextWindow = m?.totalContextTokens || (provider === "claude" ? undefined : 200000);
+          state.contextWindow = m?.totalContextTokens || (provider === "claude" ? 1000000 : 200000);
           state.contextBreakdown = null;
           state.autoCompact = null;
           updateDonut(0);
@@ -29020,7 +29020,7 @@ ${fullText}`
         // Previewing the picker already changed currentModelId. A selected
         // Claude row without a window must still clear the previous limit.
         if (m?.totalContextTokens || ((m || changed) && state.activeProvider === "claude")) {
-          state.contextWindow = m?.totalContextTokens;
+          state.contextWindow = m?.totalContextTokens || 1000000;
           updateDonut();
         }
         break;
@@ -29884,13 +29884,7 @@ ${fullText}`
         // used-only frame keeps them; currency is `contextBreakdownIsCurrent`.
         state.contextBreakdown = nextContextBreakdown(state.contextBreakdown, msg);
         if (Object.hasOwn(msg, "autoCompact")) state.autoCompact = msg.autoCompact;
-        if (msg.window) {
-          state.contextWindow = msg.window;
-          if (state.activeProvider === "claude") {
-            const model = state.availableModels.find(row => row.provider === "claude" && row.modelId === state.currentModelId);
-            if (model) model.totalContextTokens = msg.window;
-          }
-        }
+        if (msg.window) state.contextWindow = msg.window;
         if (msg.used != null) updateDonut(msg.used);
         else updateDonut();
         break;
