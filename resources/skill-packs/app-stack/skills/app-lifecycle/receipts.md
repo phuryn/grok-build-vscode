@@ -46,10 +46,11 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-11-16`, owner: "Rather than prescribing everything I’d rather trust the agent to choose best and propose the exact split that works for it considering what agents can handle and what will slow us down vs. what will improve quality." Three phases for a new product were a suggestion, not a mandated split.
 
-## Start the flight deck before the first phase of any delegated build.
+## Start a fresh flight deck before the first phase of each initiative.
 
 - `2026-12-03`, an e-signature product: a multi-phase build with background builders and review rounds went about five hours before an explicit request started its flight deck.
 - `2026-12-13`, owner: a coordinator's context fills from the review rounds alone, so even a one-phase delegated build needs the status board; "a long build" left that to the agent's judgement.
+- `2026-12-26`: the rule moved up from the end of the skill, which Claude Code cuts at 20,000 characters after a compaction, so long sessions had been losing it.
 
 ## Offer phase previews without making owner absence a coding dependency.
 

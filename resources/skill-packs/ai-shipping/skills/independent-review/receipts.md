@@ -60,6 +60,10 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 - `2026-09-08`: two such rounds were read as clean before a third, run properly, found a real defect in the commit both had "cleared".
 - `2026-11-18`, A hung round for a live Q&A product returned 123 characters with zero commands. Four other short reports had evidence of subject reads and probes. The coordinator accepted those after reading the events.
 
+## A round whose reviewer couldn't read is failed however long it is.
+
+- `2026-12-26`: an agent product's session noticed that a round which opened other files but never the subject met the old wording, "without any successful reads". In 34 saved Codex rounds of this collection every reviewer had read the subject at least twice, so the wording changed and the wrapper did not.
+
 ## A round can fail by running out of room, leaving the same short output.
 
 - `2026-09-17`, a round exhausted context across 77 files and stopped after one real finding.

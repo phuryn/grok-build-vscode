@@ -7,13 +7,13 @@ description: "'What's the status', 'where were we', a progress report or status 
 
 **Write state down where it cannot be summarized.** In a long session, tool output scrolls away and context becomes a plausible narrative with operational details sanded off. The work keeps running while your model of it goes stale. Then you re-run a paid job, report a number from memory, or forget that something is blocked.
 
-**The flight deck is `STATUS.md`, `LOG.md` and the owner's page.** When the Artifact tool exists, build the page in the first pass as an artifact with a database (`capabilities: {db: {}}`). Use `assets/owner-page.html`, following `references/owner-page.md`; use `OWNER.md` only when the tool does not exist. A test run, or one with nothing for the owner to decide yet, still builds the page. It carries status too, and a test exercises it. A scheduled pass with no chat never builds or publishes a page; it checks the one its prompt names.
+**The flight deck is `STATUS.md`, `LOG.md` and the owner's page.** When the Artifact tool exists, build the initiative its own page in the first pass, as an artifact with a database (`capabilities: {db: {}}`), and send its link before the first builder starts. Use `assets/owner-page.html`, following `references/owner-page.md`; use `OWNER.md` only when the tool does not exist. A test run, or one with nothing for the owner to decide yet, still builds the page. It carries status too, and a test exercises it. A scheduled pass with no chat never builds or publishes a page; it checks the one its prompt names.
 
-## The two files (per area, not per repo)
+## The two files (per initiative, not per repo)
 
 **Rewrite `STATUS.md` in place to describe only what is true now.** Never append to it, because a growing status file leaves the reader unsure which line is still true. Use these sections where they earn their place:
 
-- **Put RESUME first, with the work's location and how to resume.** Name the repository or folder and branch, and the coordinating session with how to reopen it; then the last few other sessions that touched it. Give each a date and one-line summary, dropping the oldest. Resume by reopening the coordinating session and having it read `STATUS.md` first, since its memory may be stale. Start a fresh agent in that folder only when that session cannot be resumed.
+- **Put RESUME first, with the work's location and how to resume.** Above it go two lines, `Initiative: <name> · running · rewritten <time>` (`shipped` once it is) and `Owner's page: <link>`; the `delegation` skill's launchers read both before a new builder starts. Name the repository or folder and branch, and the coordinating session with how to reopen it; then the last few other sessions that touched it. Give each a date and one-line summary, dropping the oldest. Resume by reopening the coordinating session and having it read `STATUS.md` first, since its memory may be stale. Start a fresh agent in that folder only when that session cannot be resumed.
 - **List RUNNING NOW with process ids, log paths and each wait.** Say what each thing is waiting on.
 - **Keep QUEUED in order so the next task needs no judgement.**
 - **Name why each BLOCKED item is blocked and what unblocks it.**
@@ -43,9 +43,9 @@ description: "'What's the status', 'where were we', a progress report or status 
 
 **Project a short status from `STATUS.md`, rather than every detail.** A status block nobody reads to the end is no status.
 
-- **Put the phase and milestones first, marking the current milestone.** For example, "3 of 5". Follow with at most three lines each of what was just built, what's in progress and what's next. Include how many things wait on the owner.
-- **Give each milestone its duration and, until it is done, an ETA.** The owner plans when to look from them. The duration is the plan's estimate, then how long the step took. Work the ETA out from the estimate and the product's estimates table (below), as a range when unsure. When a stage lands outside its range, early or late, re-estimate every step still ahead and move their ETAs.
-- **Several areas share one page with Overview and an area tab each.** Give each area a board of 5 to 10 key work items, separate from the owner's asks. See `references/owner-page.md` for the data and migration.
+- **Put the quick status, the decisions and anything to see first.** The owner reads how many things need them, the phase ("3 of 5"), when everything is built, and what they can open now. A release that waits for their go is named apart, never counted in that time. The plan, and at most three lines each of what was just built, what's in progress and what's next, open on a tap.
+- **Give each milestone its duration and, until it is done, an ETA.** The owner plans when to look from them. The duration is the plan's estimate, then how long the step took. Work the ETA out from the estimate and the product's estimates table (below), as a range when unsure, or say what it follows ("30 min after your go"). When a stage lands outside its range, early or late, re-estimate every step still ahead and move their ETAs.
+- **Each initiative has its own page and its own link.** Never put two on one page: the owner opens a link to see one piece of work. A page that still holds several is split (`references/owner-page.md`).
 - **Ask only for a decision, a go or an owner-only task.** A go is for a one-way door. Never put status, receipts, finished work, or anything you could do yourself among the asks.
 - **Ask in chat only what the next step cannot proceed without.** Everything else goes on the page, with the default the work uses until it is answered, so nothing waits on a follow-up.
 - **Each item carries everything needed to answer it.** Say what you need, where (the link, file or setting), why only they can, your preselected recommendation, and what happens after they answer. Never use a pointer to the chat, since it may be gone after a compaction.
@@ -64,13 +64,11 @@ description: "'What's the status', 'where were we', a progress report or status 
 
 **Consume answers before acting, so answered items don't remain during work.** Acting first leaves them on the page for as long as the work takes.
 
-**On a page with several areas, consume only your own area's answers.** Other areas' answers wait on the page for their own sessions.
-
 **A run with no chat does steps 1 and 2 only.** This scheduled pass does none of the work and never passes a gate. Put its confirmation in `STATUS.md` for the next session to repeat in chat.
 
 **Check at fixed points, because nothing notifies you when they save.** Check at each stage boundary, while a build or review runs, before ending a turn, after a compaction, and whenever they say they answered.
 
-**An idle session with items waiting schedules its own check.** Use a cron or loop where the harness has one, rather than waiting for the next message. For hours when no session runs, a scheduled headless pass checks instead (`references/owner-page.md` § A scheduled check without a session).
+**An idle session with items waiting schedules its own check.** Use a cron or loop where the harness has one, rather than waiting for the next message. Any check you schedule names the owner's page beside `STATUS.md`, or the page is left behind. For hours when no session runs, a scheduled headless pass checks instead (`references/owner-page.md` § A scheduled check without a session).
 
 **An answer given in chat closes its item too.** A gate closes only when the answer is the go.
 
@@ -94,9 +92,9 @@ description: "'What's the status', 'where were we', a progress report or status 
 
 ## Where to put them
 
-**Keep one pair per area of work, not per repository.** A repository with three unrelated efforts wants three pairs; three repositories serving one effort want one. The area is the unit someone would ask a status question about.
+**Keep one pair and one page per initiative, not per repository.** A repository with three unrelated efforts wants three; three repositories serving one effort want one. The initiative is the unit someone would ask a status question about.
 
-**Archive an initiative's pair when new scope arrives after it is done.** An initiative is the scope the owner asked for, with every change made on the way, until all its phases have shipped. Until then its pair grows, and that is fine. When new scope arrives after that, stop the old initiative's scheduled check and let a running pass finish. Close its items on the owner's page: record any saved answer against it, and carry forward only asks still open and work still queued. Then move `STATUS.md` and `LOG.md` into `archive/<date>-<initiative>/` beside them, never over an existing folder, and start the new pair at once. Its status replaces the old one on the owner's page, so the owner keeps one link. Decide this yourself, since the archive can restore it.
+**Archive an initiative's pair when new scope arrives after it is done.** An initiative is the scope the owner asked for, with every change made on the way, until all its phases have shipped. Until then its pair grows, and that is fine. When its last phase ships, mark it shipped in `STATUS.md` and on the owner's page. When new scope arrives after that, stop the old initiative's scheduled check and let a running pass finish. Close its items on the owner's page: record any saved answer against it, and carry forward only asks still open and work still queued. Then move `STATUS.md`, `LOG.md` and any `OWNER.md` into `archive/<date>-<initiative>/` beside them, never over an existing folder, and start the new pair and its page at once. The old page stays as the record of what shipped. Decide this yourself, since the archive can restore it.
 
 **Keep files needed after a restart outside scratchpads and system temp.** Status, logs, scripts, tools and cited evidence belong in the repository or another persistent working folder. Keep sensitive operator files uncommitted and protected there. Cross-link from the log to the status, and from long-lived docs to both, so a fresh reader can resume.
 
@@ -108,7 +106,7 @@ description: "'What's the status', 'where were we', a progress report or status 
 
 **Start a fresh builder session for each stage, never a new coordinator.** Every turn re-reads the session's whole context, so a builder thread resumed for days pays for those days on every turn; start each builder as the selected CLI's reference in the `delegation` skill says. The coordinating session runs the whole build and compacts. Rewrite `STATUS.md` when a phase closes; the coordinator reads it first after a compaction.
 
-**A coordinator that outlives a pack update reloads its skills.** A session keeps the skill text it has read through every compaction. Claude Code also keeps serving a session the pack version it started with, and `/reload-skills` rereads that same version. Before each phase or new feature starts, and before a phase's closing gate, compare the version a loaded skill's folder names with the one installed. When they differ, read each skill the work runs on from the installed folder and run its scripts from there. That folder is the `installPath` in `plugins/installed_plugins.json` under the session's config folder: `~/.claude`, unless `CLAUDE_CONFIG_DIR` names another. Or ask the owner to restart the session with `claude --resume` in its folder, on its host. Codex keeps each pack in one folder, so a Codex coordinator reads those skills again at that point instead.
+**A long-running coordinator reloads its skills.** A compaction can drop one without a word: Claude Code puts back the start of each skill, the last loaded first, until its budget is full. So load each skill the work runs on again at the start of every initiative and phase. A pack update doesn't reach the session either: Claude Code keeps serving the version it started with, and `/reload-skills` rereads that same version. Before each phase or new feature starts, and before a phase's closing gate, compare the version a loaded skill's folder names with the one installed. When they differ, read each skill the work runs on from the installed folder and run its scripts from there. That folder is the `installPath` in `plugins/installed_plugins.json` under the session's config folder: `~/.claude`, unless `CLAUDE_CONFIG_DIR` names another. Or ask the owner to restart the session with `claude --resume` in its folder, on its host. Codex keeps each pack in one folder, so a Codex coordinator reads those skills again at that point instead.
 
 ## When NOT to use this
 

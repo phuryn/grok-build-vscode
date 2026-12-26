@@ -75,6 +75,8 @@ Each stage in depth — what doing it well looks like, the owner's part, the tra
 
 **Close each stage from coordinator evidence while keeping phase checks together.** These rules apply during the build, never as a separate later task:
 
+- **Start a fresh flight deck before the first phase of each initiative.** Apply the `flight-deck` skill to set up its status, log and owner's page, and send the owner the link, before background builders or reviews start.
+- **Project the plan's status through `flight-deck` for owner progress reports.** "Where are we" and status decks use its files and the owner's page, never a separate account.
 - **Prove an untested premise live before a stage builds on it.** A wrong premise found in review costs a redesign and another round. When the design rests on something nobody has seen work, such as an id that survives a restart, prove it in a probe of a few minutes first.
 - **Tests and docs land with the change.** Each stage implements end-to-end tests of journeys it adds or changes; the gate reruns older journeys. Apply `test-harness` for suite placement, including live or operator steps costing money or needing an inbox. A bug fix lands with a test failing before the fix; correct every doc line the change made false. Exceptions need the owner's recorded choice in the plan.
 - **Core docs arrive with the first real slice by default.** Apply `shipping-artifacts` for architecture, flows, permissions, variables and the coverage map at stage 5. Start the backlog with these docs. End-to-end tests start with the first real slice: stages 0–4 owe none; stage 3 uses the owner's click-through and kit tests. Docs describe what is built now; stage deltas go in the log or release history.
@@ -144,8 +146,6 @@ Apply `shipping-artifacts` for architecture, permissions, flows, variables and t
 
 - **Stop at the decision.** A stage that offers options (two design directions, a one-page plan, open questions) stops and lets the owner pick before building on it.
 - **From the first real slice on, the working mode is a flat list.** List what is wrong or missing. Each item says what should happen, rather than how to build it.
-- **Start the flight deck before the first phase of any delegated build.** Apply the `flight-deck` skill to set up its status, log and owner's page area before background builders or reviews start.
-- **Project the plan's status through `flight-deck` for owner progress reports.** "Where are we" and status decks use its files and the owner's page, never a separate account.
 
 **Name the owner's dashboard steps at the four stages needing them.** The agent cannot make those clicks; each stage says which and why:
 

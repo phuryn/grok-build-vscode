@@ -1,7 +1,7 @@
 # Work without code
 
 A pricing study, vendor evaluation, migration plan or set of user interviews uses the same two files
-and owner's page. Set the area's `kind` to `other`. Keep RESUME first: the working folder, a branch
+and owner's page. Keep RESUME first: the working folder, a branch
 if there is one, recent sessions, and the instruction to read `STATUS.md` before resuming.
 
 RUNNING NOW lists drafts, research or other runs underway, where each lives, and what each waits on.

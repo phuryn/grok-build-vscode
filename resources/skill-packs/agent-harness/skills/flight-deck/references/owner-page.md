@@ -4,87 +4,53 @@
 
 ## The data
 
-The page (`assets/owner-page.html`) renders status documents, owner items and saved answers from its database and nothing else.
+The page (`assets/owner-page.html`) shows one initiative: its status, the owner's items and the saved answers, all from its database and nothing else.
 
 **`status/current`**: one document, written by the agent, a projection of `STATUS.md`.
 
 ```json
 {
-  "phase": "Phase 3 of 5: billing",
   "percent": 55,
   "milestones": [
     {"name": "Prototype", "state": "done", "duration": "5 h"},
     {"name": "Sign-in and data", "state": "done", "duration": "7 h"},
     {"name": "Billing", "state": "now", "duration": "4–5 h", "eta": ["2026-10-25T17:00:00Z", "2026-10-25T18:30:00Z"]},
-    {"name": "First release", "state": "next", "duration": "3 h", "eta": "2026-10-27T09:00:00Z"},
-    {"name": "Go-live", "state": "next", "eta": "after your go on the first release"}
+    {"name": "Custom domains", "state": "next", "duration": "3 h", "eta": "2026-10-27T09:00:00Z"},
+    {"name": "First release", "state": "next", "duration": "30 min", "eta": "30 min after your go", "go": true}
   ],
-  "done": ["Sign-in with Google", "The pricing page"],
-  "now": ["The checkout stage, in review"],
-  "next": ["The first release to production, once you give the go", "Custom domains"],
+  "see": [
+    {"title": "The pricing page, on dev", "link": "https://dev.example.com/pricing"},
+    {"title": "Checkout, on dev for you to try", "eta": "2026-10-25T18:30:00Z"}
+  ],
+  "done": ["Sign-in with Google works on phones too"],
+  "now": ["A failed card gets a clear message"],
+  "next": ["The choice of a domain provider"],
   "updated": "2026-10-25T14:10:00Z"
 }
 ```
 
-Only `phase` is needed. `percent` draws a bar; `milestones` are the plan's own phases, not tasks, shown as a table of Step, Duration and ETA; the page shows at most three lines each of `done` (just built), `now` (in progress) and `next` (what's next), and adds "N things wait on you" itself. `done` is what landed since the owner last looked, in their terms, not a changelog: replace its lines, never append. Write the document when a milestone changes or a line stops being true, not on every step. It needs no republish. (Field names as a monitoring product's board ran them, 2026-10-25.)
+**The owner sees the short view first**: how many things need them, the phase, when everything is built, what they can see, and their asks. The phases, the three lists and the board open under "More".
 
-**A milestone's `duration` and `eta` are all the timing you write; the page does the rest.** `duration` is plain text: the plan's estimate while the step is ahead ("1–1.5 h"), how long it took once done ("2 h"), nothing for a wait such as the owner's test. `eta` is when a step not yet done will be done: one time, or `[earliest, latest]` when unsure. Write it in ISO 8601 with an offset, as your clock gives it: `Z`, `+01:00`, `+0100` or `+01`, with a `T` or a space before the time and any fraction of a second. `updated` takes the same form. The page shows these times in the viewer's own time zone, with "today" or "tomorrow" where it fits, whatever clock the agent's machine runs on (a cloud machine's is often UTC). It shows "Done" for a finished step, the last milestone's ETA beside "% done", and "Late" once a step's latest time passes, kept current while the page stays open. Text that isn't such a time shows as written, so "after your go" works too. Move an ETA before it goes late.
+- **`milestones`** are the plan's own phases, not tasks. The page counts them itself ("Phase 3 of 4: Billing"), so never write that line. List them in the plan's order. Without any, it shows the text in `phase`, such as "Planning".
+- **`go: true`** marks a phase that starts only on the owner's go, such as a release. It isn't counted, nor in the time until everything is built, since only the owner knows when it starts. Its `state` becomes `now` once the go is given.
+- **`see`** is what the owner can look at: a preview, a before-and-after page, a proposal. With a `link` they can open it now; with an `eta` it is coming. At most three. Remove a line once they have reacted to it or it is out of date.
+- **`done`, `now` and `next`** are at most three lines each, in the owner's terms. A line says what the phases and the board don't; leave a list out rather than repeat a phase's name. `done` is what landed since the owner last looked, not a changelog: replace its lines, never append.
+- **`percent`** draws the bar.
 
-**Several areas: `status/<area>`**, one document per area. Use a short id such as `api`, `mobile-app` or `pricing-study`. Each has the fields above, plus:
+Write the document when a milestone changes or a line stops being true, not on every step. It needs no republish.
 
-| Field | Holds |
-|---|---|
-| `name` | the tab and Overview name; falls back to the area id |
-| `where` | repository or folder, and branch if it matters, as the area's RESUME block in `STATUS.md` gives it; shown as written |
-| `kind` | `code` or `other` (work without code: its `done` lines show as "Just done" rather than "Just built"); anything else shows as code |
-| `touched` | when a session last worked on it (the newest session in its RESUME block), in ISO 8601; shown in the viewer's locale, or as written if it does not parse as a date |
-| `order` | tab and Overview order, then name |
-| `board` | an array of key work items, described below |
+**A milestone's `duration` and `eta` are all the timing you write; the page does the rest.** `duration` is a length of time in plain text, never a date, a state or whom it waits on: the plan's estimate while the step is ahead ("1–1.5 h"), how long it took once done ("2 h"), nothing for a wait such as the owner's test. `eta` is when a step will be done, on every step not done yet: one time, or `[earliest, latest]` when unsure. A step without one shows "No ETA yet" to the owner. Write it in ISO 8601 with an offset, as your clock gives it: `Z`, `+01:00`, `+0100` or `+01`, with a `T` or a space before the time and any fraction of a second. `updated` takes the same form. The page shows these times in the viewer's own time zone, with "today" or "tomorrow" where it fits, whatever clock the agent's machine runs on (a cloud machine's is often UTC). It shows "Done" for a finished step and "Late" once a step's latest time passes, kept current while the page stays open. Text that isn't such a time shows as written, so "30 min after your go" works too. Move an ETA before it goes late.
 
-For example, `status/pricing-study`:
-
-```json
-{
-  "name": "Pricing study",
-  "where": "Working folder: pricing study",
-  "kind": "other",
-  "touched": "2026-11-06T14:10:00Z",
-  "order": 3,
-  "phase": "Phase 2 of 3: testing assumptions",
-  "percent": 50,
-  "milestones": [
-    {"name": "Scope", "state": "done", "duration": "2 h"},
-    {"name": "Test assumptions", "state": "now", "duration": "3–4 h", "eta": ["2026-11-06T17:00:00Z", "2026-11-06T18:00:00Z"]},
-    {"name": "Recommendation", "state": "next", "duration": "2 h", "eta": "2026-11-07T12:00:00Z"}
-  ],
-  "done": ["Compared the current plans"],
-  "now": ["Testing willingness to pay"],
-  "next": ["Recommend a plan structure"],
-  "board": [
-    {"title": "Draft the recommendation", "column": "next"},
-    {"title": "Test price assumptions", "column": "now"},
-    {"title": "Compare contract terms", "column": "blocked", "note": "Waiting on the owner for the current agreement"},
-    {"title": "Compare current plans", "column": "done", "note": "Compared all four plans against the same criteria"},
-    {"title": "Define the study", "column": "done", "note": "Scope and success measures recorded"}
-  ]
-}
-```
-
-**The mode comes from the `status` collection**, read through one subscription. With only `current` (or no documents), the page keeps its single-project layout and items need no `area`. Any other document turns on Overview and an area tab per document. A `current` beside other documents is one more area, with id `current`; nothing written there is hidden. To move a project to areas, write `status/<area>` from `status/current`, set `area` on its items, and delete `status/current`, in one batch.
-
-Overview lists each area's name, location, kind, phase, at most three lines each of done/now/next, waiting count and last touch; milestones and boards stay on the area's tab. Below it are full answerable cards for every item across areas, tagged with their area and sorted gate, now, decide, later, then `order`; an answered item stays there, showing its saved answer, until you delete it, as on its tab. Each area tab shows its status, board and items in the original groups. An item without `area`, or with an unknown area, stays on Overview tagged "No area". A gate waits until the go is in chat; any other item waits until answered. That count shows on each tab, each Overview row and the Overview's total. The page remembers each viewer's tab in their browser, opens on Overview otherwise, and falls back to it when that area is gone.
-
-**`board`** is an array on a status document: `[{"title": "…", "column": "next", "note": "…"}]`. Keep 5 to 10 key work items, not every task and not the owner's asks. `title` is required. `column` is `next`, `now`, `blocked` or `done`; an unknown value shows under Next. The page shows at most 10 cards, in the order written within each column. `note` is one line: why blocked and on whom, or the evidence it is done. A card blocked on the owner says so in its note, and the ask itself is an item in `items`, where they can answer it. Rewrite the array in place, like done/now/next; never append a history. A `status/current` with a board shows it too; without one, its layout stays the same.
+**`board`** is an array on a status document: `[{"title": "…", "column": "next", "note": "…"}]`. Keep 5 to 10 key work items, not every task and not the owner's asks. `title` is required. `column` is `next`, `now`, `blocked` or `done`; an unknown value shows under Next. The page lists at most 10 of them, grouped as Now, Blocked, Next and Done, in the order written; a group with nothing in it is left out. `note` is one line: why blocked and on whom, or the evidence it is done. A card blocked on the owner says so in its note, and the ask itself is an item in `items`, where they can answer it. Rewrite the array in place, like done/now/next; never append a history.
 
 **`items/<id>`**: one per thing that needs the owner. The agent writes it.
 
 | Field | Holds |
 |---|---|
-| `area` | the status document's area id in a page with several areas; omitted for a single project |
 | `kind` | `decision`, `task` (something only they can do) or `gate` (a go/no-go on a one-way door) |
 | `group` | `now`, `decide`, `gate` or `later` (needed before a later milestone). Anything else shows under `later`. Work that will reach the owner but needs nothing yet is not an item; it is a `next` line in the status |
 | `title` | the ask, in a few words |
-| `what` | what you need from them, in their terms. Paragraphs split on a blank line; `[label](https://…)` becomes a link |
+| `what` | what you need from them, in their terms. Paragraphs split on a blank line; `[label](https://…)`, or an address alone, becomes a link, as in a status line or a board note |
 | `steps` | for a task, exact steps: what to open, what to click, which file or setting a value goes into |
 | `link` | where: the page or dashboard it happens in |
 | `why` | why only they can do or decide it |
@@ -99,19 +65,29 @@ Overview lists each area's name, location, kind, phase, at most three lines each
 
 ## Publishing (where the Artifact tool exists)
 
-1. Copy `assets/owner-page.html`. Change the `<title>`, and the `<h1>` if you like, to the project's name ("Acme: what I need from you"). Change nothing else.
+1. Copy `assets/owner-page.html`. Change the `<title>` and the `<h1>` to the project and the initiative ("Acme: billing"), so the owner can tell its pages apart. Change nothing else.
 2. Publish it with `capabilities: {db: {}}`. By default, everyone signed in who can open the page reads every document, people with Contributor access and up write and delete, and Viewers and Commenters never write (Claude's artifact runtime docs, read `2026-10-25`). So share the page only with people who may read every item on it.
-3. Write `status/current` and the first items with the artifact's database tool in one batch, after publishing. For several areas, write `status/<area>` for each and put its id in each item's `area`; with nothing for the owner yet, write the status documents alone. Never put them in the HTML.
+3. Write `status/current` and the first items with the artifact's database tool in one batch, after publishing. With nothing for the owner yet, write the status alone. Never put them in the HTML.
 4. Send the owner the link. On first use, ask them to save one answer, then quote it back, so they know Save works.
-5. Keep the URL in `STATUS.md`. Put it in every chat message that mentions the page.
+5. Keep the URL in `STATUS.md`, as the line `Owner's page: <link>`. Put it in every chat message that mentions the page.
 
-Reuse the same artifact for the whole project, or for every area on the page, and republish to that URL when the page changes. The database survives a republish. With areas, each area's `STATUS.md` keeps the URL and its area id.
+**Each initiative has its own page**, so its link always shows the same work. Publish a new one from the current `assets/owner-page.html` when an initiative starts, and leave the shipped one's page as its record. Republish a running page to its own URL when the file here has changed; the database survives.
+
+**Update an older page's data before you republish it.** This page reads only `status/current`, so a status kept in `status/<area>` moves there first. Mark each phase that waits for the owner's go with `go: true`, or its time counts as building time.
+
+**A page that still holds several initiatives is split.** Until it is, each session takes only its own initiative's answers from it.
+
+1. Stop the initiative's scheduled check: its prompt names the old page.
+2. Consume its saved answers on the old page (§ The loop). Never copy an answer.
+3. Publish its own page, with its `status/<area>` as `status/current` and its open items.
+4. Check the old page's answers once more, before deleting anything there. Consume each as before and make the same change on the new page: an answered item goes, and a gate stays, with any condition added to its `what`.
+5. Delete the initiative's items from the old page. Put the new link in `STATUS.md` and in the check's prompt, start the check again, and send the owner the link.
+
+Never republish the old page from this file: it stays as the record of what shipped. An `OWNER.md` that several initiatives share is split the same way.
 
 ## The loop
 
-**Check for answers** at the fixed points in `SKILL.md`. Read the `answers` collection, or query `at` greater than the time of your last check, which you keep in `STATUS.md`.
-
-**On a page with several areas, consume only your own area's answers**: those to items whose `area` is the one your `STATUS.md` names (a session working on several areas, each of theirs). Leave the others on the page for their own sessions. An item with no `area`, or one naming no area, is fixed by the session that wrote it: set its `area`.
+**Check for answers** at the fixed points in `SKILL.md`. Read the whole `answers` collection. An answer leaves it once you have recorded it, so what is there still needs handling. Never filter by `at`: it comes from the owner's own clock, which may run behind yours.
 
 **For each answer, in this order:**
 
@@ -132,13 +108,13 @@ If the answer raises a new question, delete the answered item and add a new one.
 
 ## A scheduled check without a session
 
-Where the harness has a scheduler (cron, the operating system's task scheduler, or the harness's own), schedule a pass in the area's folder for the hours no session is running. Keep the page URL, the area id, the schedule and the pass's prompt and output files in `STATUS.md`, so a fresh session finds the check and can stop or replace it. One pass at a time, and none while a session is working the same area.
+Where the harness has a scheduler (cron, the operating system's task scheduler, or the harness's own), schedule a pass in the initiative's folder for the hours no session is running. Keep the page URL, the schedule and the pass's prompt and output files in `STATUS.md`, so a fresh session finds the check and can stop or replace it. One pass at a time, and none while a session is working on the same initiative.
 
-**The pass is a session with no chat.** It loads this skill and runs § The loop for its own area, as that section says for a run with no chat. Its prompt goes in a file passed on stdin, never as an argument, where a shell would expand its quotes and backticks:
+**The pass is a session with no chat.** It loads this skill and runs § The loop as that section says for a run with no chat. Its prompt goes in a file passed on stdin, never as an argument, where a shell would expand its quotes and backticks:
 
 ```text
 Apply the flight-deck skill. Read STATUS.md first. Then check the owner's page at <page URL>
-for area <area>, following its references/owner-page.md, section The loop, for a run with no
+following its references/owner-page.md, section The loop, for a run with no
 chat. Do none of the work an answer creates. Never call the Artifact tool: no page is built,
 published or republished from here.
 ```
@@ -153,7 +129,7 @@ claude -p --permission-mode auto --permission-prompts none --strict-mcp-config -
 
 ## Without the Artifact tool: the same page as a file
 
-In a session where the Artifact tool does not exist (Codex, Cursor, a plain repository), keep `OWNER.md` at the root of the working area, shaped the same way:
+In a session where the Artifact tool does not exist (Codex, Cursor, a plain repository), keep `OWNER.md` beside the initiative's `STATUS.md`, shaped the same way:
 
 ```markdown
 # What I need from you
@@ -166,4 +142,4 @@ Options: A. Starter / Pro (recommended) · B. Free / Builder
 Your answer:
 ```
 
-A file has no viewer's clock, so write each ETA in the owner's time zone and name the zone. For several areas, keep one section per area with its name, location, kind, phase, done/now/next, waiting count, last touch, board and asks. The owner writes under "Your answer:" and saves; you read it at the same fixed points, and the same consume rule applies, to your own area's section only: record it, delete the ask's section, act, confirm in chat (a run with no chat records and deletes only). Answered asks never stay in the file, except a gate's: it stays until the go is typed in chat, and you clear only its answer.
+A file has no viewer's clock, so write each ETA in the owner's time zone and name the zone. The owner writes under "Your answer:" and saves; you read it at the same fixed points, and the same consume rule applies: record it, delete the ask's section, act, confirm in chat (a run with no chat records and deletes only). Answered asks never stay in the file, except a gate's: it stays until the go is typed in chat, and you clear only its answer.

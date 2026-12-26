@@ -108,11 +108,11 @@ python3 <skill dir>/scripts/agy.py --cwd <repo> --reset
 **Give the builder its own clone or worktree and exclude operational changes.** Keep deploys, applied migrations, pushes, provider settings, secrets and production credentials with the session agent, including development operational changes. Permit development suites within the boundaries in `SKILL.md`. Read the diff and check its test evidence (`SKILL.md` § When it comes back).
 
 ```bash
-python3 <skill dir>/scripts/agy.py --new --mode build --no-sandbox --cwd <clone> --read <stage-brief> --out <scratch>/build.md
+python3 <skill dir>/scripts/agy.py --new --mode build --no-sandbox --cwd <clone> --deck <STATUS.md> --read <stage-brief> --out <scratch>/build.md
 python3 <skill dir>/scripts/agy.py --no-sandbox --cwd <clone> --read <follow-up>
 ```
 
-These are a test-running build's commands. `--no-sandbox` applies to one turn, so a follow-up without it runs sandboxed; a file-only build drops it from both. On Linux, keep it on every build (below).
+These are a test-running build's commands. A new build stops without `--deck`: its initiative's `STATUS.md`, or `none` for a single handoff. `--no-sandbox` applies to one turn, so a follow-up without it runs sandboxed; a file-only build drops it from both. On Linux, keep it on every build (below).
 
 **The sandbox permits workspace, temporary, cache and added-folder writes.** These results were observed `2026-11-14`, CLI 1.5.8, macOS:
 

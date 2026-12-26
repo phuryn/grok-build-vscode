@@ -116,7 +116,7 @@ Commands and the record are in `references/checklist.md § 4`.
 - **A deploy can change behaviour nothing in your diff touched.** Reverify hardening controls after every deploy. The local gate has no edge. An unpinned host adapter is an untracked release input. When behaviour changes without a diff, check versions before changing code. **A transient control is worse than an absent one.** Its passing run is the one you quote.
 - **The smoke runs last.** Edge limits can refuse your own address for a minute.
 - For a deploy touching sign-in, sessions, ownership or entitlements, or a release with an installed client, open `references/deployments.md` for the canary and installation checks.
-- **Tag after the checks, never before.** Record the results with the release.
+- **Tag after the checks, never before.** Record the results with the release. When it ships an initiative's last phase, mark that initiative shipped in its `STATUS.md` and on the owner's page.
 
 ## Any release, not only a web deploy
 

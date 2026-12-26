@@ -29,6 +29,8 @@ import time
 import uuid
 from pathlib import Path
 
+import deck_check
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -999,6 +1001,7 @@ def parser():
     p.add_argument("--cwd", default=".")
     p.add_argument("--add-dir", action="append", default=None)
     p.add_argument("--attach", action="append", default=[], metavar="FILE", help="Copy a named input into the prepared handoff folder (repeatable)")
+    p.add_argument("--deck", metavar="FILE", help=deck_check.HELP)
     p.add_argument("--timeout", type=float, default=3600)
     p.add_argument("--log", help="Append raw events, flushing each line")
     p.add_argument("--out", help="Answer file; raw events go to FILE.events.jsonl")
@@ -1311,6 +1314,10 @@ def run_main(args):
         raise Failure("review forbids user --add-dir; copy each required input with --attach FILE")
     if mode == "review" and args.session:
         raise Failure("review always starts fresh; --session is invalid")
+    if mode == "build" and not session and not args.dry_run:
+        waiting = deck_check.problem(args.deck)
+        if waiting:
+            raise Failure(waiting)
     if args.mcp and mode != "build":
         raise Failure("--mcp is available only in build")
     if args.no_sandbox and mode != "build":

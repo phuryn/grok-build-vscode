@@ -35,7 +35,7 @@
 
 ```bash
 python <skill dir>/scripts/claude_agent.py --new --cwd <repo> --read <brief file>
-python <skill dir>/scripts/claude_agent.py --new --mode build --cwd <worktree> --read <stage brief>
+python <skill dir>/scripts/claude_agent.py --new --mode build --cwd <worktree> --deck <STATUS.md> --read <stage brief>
 python <skill dir>/scripts/claude_agent.py --mode review --cwd <repo> --read <review brief>
 ```
 
@@ -83,6 +83,7 @@ The answer came from a session that started with only your brief. You read its e
 | `--model` | the CLI's | Alias or full id. Remembered and re-sent on every resume. |
 | `--effort` | `xhigh` | `low` … `xhigh`. Remembered and re-sent on every resume, which does not keep it. |
 | `--cwd DIR` | current directory | Where the session works; sessions are scoped to it. |
+| `--deck FILE` | — | The initiative's `STATUS.md`, or `none` for a single handoff. A new build stops without it (`scripts/deck_check.py` says what it reads). |
 | `--add-dir DIR` | — | Extra directory the tools may reach; repeatable; re-sent on resume. |
 | `--budget USD` | none | `--max-budget-usd`: stops the run at that estimated spend. |
 | `--max-turns N` | none | Stops after N agentic turns. |

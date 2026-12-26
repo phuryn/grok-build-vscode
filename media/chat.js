@@ -32024,6 +32024,7 @@ ${fullText}`
     engageComposerField();
     const clipboard = e.clipboardData;
     if (!clipboard) return;
+    state.lastPasteAt = Date.now();
     const pastedText = clipboard.getData("text/plain");
     const max = state.hostCaps?.pasteTextMaxBytes;
     // 32 KiB leaves ordinary snippets editable and keeps large logs out of
@@ -32062,7 +32063,6 @@ ${fullText}`
     }
     if (pasteId) {
       state.pendingPaste += 1;
-      state.lastPasteAt = Date.now();
       pendingTextPastes.set(pasteId, setTimeout(() => {
         settleTextPaste(pasteId);
         addError("Could not attach pasted text. Try pasting it again.");

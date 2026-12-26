@@ -78,12 +78,34 @@ class EffortCeilingTests(unittest.TestCase):
         for mode in ("consult", "review"):
             with self.subTest(mode=mode):
                 self.assertIn("--tools Read,Grep,Glob ", self.dry_run("--mode", mode) + " ")
-        self.assertNotIn("--tools", self.dry_run("--mode", "build"))
+        self.assertNotIn("--tools", self.dry_run("--mode", "build", "--deck", "none"))
+
+    def test_a_new_builder_waits_for_its_flight_deck(self):
+        # A resume whose old session is gone starts a new builder too. A preview starts nothing.
+        self.assertIn("--effort", self.dry_run("--mode", "build"))
+        saved = {"session": "synthetic", "mode": "build", "effort": "high"}
+        opened = {"init": {"session_id": "s-2"}, "result": None}
+        for state, deck, runs in (({}, (), 0), ({}, ("--deck", "none"), 1),
+                                  (saved, (), 1), (saved, ("--deck", "missing.md"), 1), (saved, ("--deck", "none"), 2)):
+            with self.subTest(state=state, deck=deck), tempfile.TemporaryDirectory() as folder, \
+                    mock.patch.object(sys, "argv", ["claude_agent.py", "--cwd", folder, "--mode", "build", *deck, "Hello"]), \
+                    mock.patch.object(claude_agent, "read_state", return_value=state), \
+                    mock.patch.object(claude_agent, "write_state", side_effect=SystemExit("started")), \
+                    mock.patch.object(claude_agent, "find_claude_bin", return_value="claude.exe"), \
+                    mock.patch.object(claude_agent, "claude_version", return_value=(2, 1, 355)), \
+                    mock.patch.object(claude_agent, "could_not_open", return_value=True), \
+                    mock.patch.object(claude_agent, "run_claude", return_value=opened) as run, \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as stopped:
+                    claude_agent.main()
+                self.assertEqual(run.call_count, runs)
+                self.assertEqual(stopped.exception.code == "started", deck == ("--deck", "none"))
+                self.assertEqual("--deck" in errors.getvalue(), deck != ("--deck", "none"))
 
     def test_every_mode_runs_at_xhigh_by_default(self):
         for mode in claude_agent.MODES:
             with self.subTest(mode=mode):
-                self.assertIn("--effort xhigh", self.dry_run("--mode", mode))
+                self.assertIn("--effort xhigh", self.dry_run("--mode", mode, "--deck", "none"))
 
     def test_a_session_saved_at_max_resumes_at_xhigh(self):
         saved = {"session": "synthetic", "mode": "consult", "effort": "max"}
@@ -98,7 +120,7 @@ class EffortCeilingTests(unittest.TestCase):
                     mock.patch.object(claude_agent, "read_state", return_value={}), \
                     mock.patch.object(claude_agent, "find_claude_bin", return_value="claude.exe"), \
                     mock.patch.object(claude_agent, "claude_version", return_value=(2, 1, 355)), \
-                    mock.patch.object(sys, "argv", ["claude_agent.py", "--mode", "build", "Hello"]), \
+                    mock.patch.object(sys, "argv", ["claude_agent.py", "--mode", "build", "--deck", "none", "Hello"]), \
                     mock.patch.dict(os.environ, {"CLAUDE_CODE_EFFORT_LEVEL": level}), \
                     contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):

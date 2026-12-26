@@ -9,7 +9,7 @@ Usage:
     python claude_agent.py --new "<message>"      # force a new session
     python claude_agent.py --session ID "<msg>"   # resume that session; no fallback
     python claude_agent.py --read FILE            # message from FILE ("-" for stdin)
-    python claude_agent.py --mode build --read brief.md
+    python claude_agent.py --new --mode build --deck STATUS.md --read brief.md
     python claude_agent.py --status               # this directory's session
     python claude_agent.py --reset                # forget it (next call starts fresh)
     python claude_agent.py --check                # binary, version, state file; runs nothing
@@ -36,6 +36,9 @@ Flags:
     --effort LEVEL   low / medium / high / xhigh. Default xhigh, which is the ceiling.
                      Remembered and re-sent on every resume: a resume does NOT keep the
                      effort (2026-10-24: a session started at low resumed at medium).
+    --deck FILE      STATUS.md of the initiative the build belongs to, or `none` for a
+                     single handoff. Required to start a build (deck_check.py says what
+                     it reads).
     --cwd DIR        directory the session works in (default: current). Sessions are
                      scoped to it.
     --add-dir DIR    extra directory the tools may reach (repeatable; re-sent on resume)
@@ -88,6 +91,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+import deck_check
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -443,6 +448,7 @@ def main() -> None:
     p.add_argument("--cwd", metavar="DIR", help="Working directory (default: current)")
     p.add_argument("--add-dir", metavar="DIR", action="append", default=None,
                    help="Extra directory the tools may reach (repeatable)")
+    p.add_argument("--deck", metavar="FILE", help=deck_check.HELP)
     p.add_argument("--budget", type=float, metavar="USD", help="Stop at this estimated spend")
     p.add_argument("--max-turns", type=int, metavar="N", help="Stop after N agentic turns")
     p.add_argument("--schema", metavar="FILE", help="JSON Schema file for structured output")
@@ -551,6 +557,11 @@ def main() -> None:
     if same and args.mode and state.get("mode") and args.mode != state.get("mode"):
         sys.stderr.write(f"{TAG} note: the session last ran as {state['mode']}; this turn runs as {mode}\n")
 
+    if mode == "build" and not resume_id and not args.dry_run:
+        waiting = deck_check.problem(args.deck)
+        if waiting:
+            die(waiting)
+
     env = dict(os.environ)
     if mode == "review":
         env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
@@ -577,6 +588,9 @@ def main() -> None:
     if resume_id and from_state and could_not_open(run):
         sys.stderr.write(f"{TAG} session {resume_id} could not be opened (no transcript for it); "
                          "starting a new session\n")
+        waiting = deck_check.problem(args.deck) if mode == "build" else None
+        if waiting:
+            die(waiting)
         cmd = build_command(binary, mode, model, effort, None, dirs, args)
         run = run_claude(cmd, msg, work_dir, env, args.timeout, args.log)
         started_new, prev_total = True, None

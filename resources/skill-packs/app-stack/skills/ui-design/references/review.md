@@ -36,6 +36,8 @@ When the owner judges what is built — "okay but not stunning", a product they 
 
 That split is what let an owner answer seven questions in one message rather than in a conversation per adjective (`2026-10-22`).
 
+**Put more than a few changed screens on one page, each before beside its after.** Let the owner switch between phone and desktop, and between light and dark where the product has both. Build it from the pictures the checks took, capture the ones it still lacks from the last version and from this build, and offer it as soon as the changes are on development, before the owner has to ask. (`2026-12-26`, an agent product: 22 fixes reached the owner as contact sheets too tall to judge, then as three pictures of 13 of them at phone size. The page took about 15 minutes once the owner asked for it. The same day an e-signature product's owner approved a set of fixes from such a page.)
+
 ## First: does every builder load the method?
 
 Check that **every agent that builds the product's screens loads the method from `app-stack` installed in it** (`SKILL.md § Where the method lives`), never from a link. An older copy inside the product (`.claude/skills/design/` or `ui-design/`, or the method pasted into its design README) is stale: what it says that the pack doesn't is sorted as `SKILL.md § Where the method lives` says, and the copy is deleted.

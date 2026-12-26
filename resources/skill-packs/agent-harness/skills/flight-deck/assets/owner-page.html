@@ -1,14 +1,13 @@
 <title>What I need from you</title>
 <style>
-/* The owner's page (flight-deck § The owner's page). Everything shown lives in the page's
-   database: `status/*` (one project or several areas, with optional key-work boards) and
-   `items/*` are written by the agent, `answers/*` by the owner. Areas share an Overview and tabs.
-   The agent deletes an item and its answer together once it has recorded the answer, so the
-   page only ever shows what still needs the owner. Replace the <title> before publishing. */
+/* The owner's page (flight-deck § The owner's page), one for each initiative. Everything shown lives in
+   the page's database: `status/current` and `items/*` are written by the agent, `answers/*` by the owner.
+   The agent deletes an item and its answer together once it has recorded the answer, so the page only ever
+   shows what still needs the owner. Name the project and the initiative in the <title> and the <h1>. */
 :root {
   --ground: #fbfbfc; --surface: #ffffff; --sunk: #f2f3f5;
   --ink: #101114; --ink-2: #3d434d; --ink-3: #5f6672;
-  --line: #e3e5ea; --line-strong: #cfd3da;
+  --line: #e3e5ea; --line-strong: #cfd3da; --edge: #828995;
   --accent: #2443d6; --accent-hover: #1c37b4; --accent-text: #2443d6; --on-accent: #ffffff; --accent-wash: #ebefff;
   --done: #13804a; --wash-done: #e7f5ed; --gate: #a35a00; --wash-gate: #fdf1df;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -19,7 +18,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --ground: #0d0e10; --surface: #15171b; --sunk: #1c1f24;
   --ink: #f1f2f4; --ink-2: #c3c8d0; --ink-3: #99a0ab;
-  --line: #272b32; --line-strong: #363b44;
+  --line: #272b32; --line-strong: #363b44; --edge: #6c7380;
   --accent: #4766ff; --accent-hover: #3a57e6; --accent-text: #93a8ff; --on-accent: #ffffff; --accent-wash: #172150;
   --done: #3cc47a; --wash-done: #12291c; --gate: #f2a43a; --wash-gate: #2e2412;
   color-scheme: dark;
@@ -27,7 +26,7 @@
 :root[data-theme="dark"] {
   --ground: #0d0e10; --surface: #15171b; --sunk: #1c1f24;
   --ink: #f1f2f4; --ink-2: #c3c8d0; --ink-3: #99a0ab;
-  --line: #272b32; --line-strong: #363b44;
+  --line: #272b32; --line-strong: #363b44; --edge: #6c7380;
   --accent: #4766ff; --accent-hover: #3a57e6; --accent-text: #93a8ff; --on-accent: #ffffff; --accent-wash: #172150;
   --done: #3cc47a; --wash-done: #12291c; --gate: #f2a43a; --wash-gate: #2e2412;
   color-scheme: dark;
@@ -36,40 +35,47 @@
 body { margin: 0; background: var(--ground); color: var(--ink); font-family: var(--font); font-size: var(--t-2); line-height: 1.55; -webkit-font-smoothing: antialiased; }
 .wrap { max-width: 720px; margin: 0 auto; padding: var(--s-6) 16px 72px; display: grid; gap: var(--s-6); }
 h1 { font-size: var(--t-4); line-height: 1.2; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
-.lede { margin: var(--s-2) 0 0; color: var(--ink-2); max-width: 60ch; }
+.summary { margin: var(--s-1) 0 0; color: var(--ink-2); }
 
 .status { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-2); padding: var(--s-4) var(--s-5); display: grid; gap: var(--s-3); }
-.phase { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-3); font-weight: 650; }
-.pct { font-weight: 500; font-size: var(--t-1); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.phase { margin: 0; font-size: var(--t-3); line-height: 1.35; font-weight: 650; }
+.built { margin: calc(-1 * var(--s-2)) 0 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.then { margin: 0; font-size: var(--t-1); color: var(--ink-3); }
 .bar { height: 6px; border-radius: var(--r-pill); background: var(--sunk); overflow: hidden; }
-.bar > span { display: block; height: 100%; background: var(--accent); }
+.bar > span { display: block; height: 100%; background: var(--done); }
 .lines-label { font-size: var(--t-1); font-weight: 600; color: var(--ink-3); margin: 0; }
-.steps { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--t-1); color: var(--ink-3); overflow-wrap: break-word; }
-.steps th { text-align: start; font-weight: 600; padding: 0 8px 4px; }
-.steps td { padding: 4px 8px; vertical-align: top; font-variant-numeric: tabular-nums; }
+.steps { width: 100%; table-layout: fixed; border-collapse: collapse; color: var(--ink-3); overflow-wrap: break-word; }
+.steps th { text-align: start; font-size: var(--t-1); font-weight: 600; padding: 0 var(--s-2) var(--s-1); }
+.steps td { padding: var(--s-1) var(--s-2); vertical-align: top; font-variant-numeric: tabular-nums; }
 .steps th.duration { width: 6.5em; }
 .steps th.eta { width: 38%; }
-.step-name::before { content: "○"; display: inline-block; width: 1.4em; }
+.steps td.step-name { padding-left: calc(var(--s-2) + 1.4em); text-indent: -1.4em; }
+.step-name::before { content: "○"; display: inline-block; width: 1.4em; text-indent: 0; }
 .step.done td { color: var(--ink-2); }
 .step.done .step-name::before { content: "✓"; color: var(--done); }
-.step.now td { background: var(--accent-wash); color: var(--accent-text); font-weight: 600; }
+.step.now td { background: var(--sunk); color: var(--ink); }
 .step.now td:first-child { border-radius: var(--r-1) 0 0 var(--r-1); }
 .step.now td:last-child { border-radius: 0 var(--r-1) var(--r-1) 0; }
 .step.now .step-name::before { content: "●"; }
-.late { color: var(--gate); font-weight: 600; }
-.inline-duration { display: none; font-weight: 400; color: var(--ink-3); padding-left: 1.4em; }
+.late { color: var(--gate); }
+.inline-duration { display: none; font-size: var(--t-1); color: var(--ink-3); text-indent: 0; }
 @media (max-width: 480px) { .steps .duration { display: none; } .inline-duration { display: block; } }   /* phones: duration under the step */
-.lines { margin: 0; padding-left: 1.2em; color: var(--ink-2); display: grid; gap: 2px; }
-.waiting { font-size: var(--t-1); color: var(--ink-3); margin: 0; }
+.lines { margin: calc(-1 * var(--s-2)) 0 0; padding-left: 1.2em; color: var(--ink-2); display: grid; gap: 2px; }
+.more > summary { display: flex; align-items: center; gap: var(--s-2); min-height: 44px; margin-bottom: calc(-1 * var(--s-2)); color: var(--accent-text); cursor: pointer; list-style: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::after { content: ""; width: 7px; height: 7px; margin-top: -4px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.more[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.more-body { display: grid; gap: var(--s-3); padding-top: var(--s-4); }
 
 section { display: grid; gap: var(--s-3); }
 section h2 { margin: 0; font-size: var(--t-3); font-weight: 650; }
+.how { margin: 0; color: var(--ink-2); }
+[id="waiting"] { scroll-margin-top: var(--s-4); }
 section .note { margin: -6px 0 0; color: var(--ink-3); font-size: var(--t-1); }
-.empty { margin: 0; padding: var(--s-4); color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--r-2); }
 
 .item { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-2); padding: var(--s-5); display: grid; gap: var(--s-3); min-width: 0; }
-.item.gate { border-color: var(--gate); }
 .kind { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; font-size: var(--t-1); color: var(--ink-3); }
+.kind:empty { display: none; }
 .tag { padding: 1px 8px; border-radius: var(--r-pill); background: var(--sunk); color: var(--ink-2); }
 .tag.gate { background: var(--wash-gate); color: var(--ink); }
 .item h3 { margin: 0; font-size: var(--t-3); line-height: 1.35; font-weight: 650; }
@@ -79,79 +85,72 @@ section .note { margin: -6px 0 0; color: var(--ink-3); font-size: var(--t-1); }
 .part ol { margin: 0; padding-left: 1.3em; display: grid; gap: 2px; }
 .rec { background: var(--sunk); border-radius: var(--r-1); padding: var(--s-3) var(--s-4); }
 .rec p { color: var(--ink); }
-.go { background: var(--wash-gate); border-radius: var(--r-1); padding: var(--s-3) var(--s-4); color: var(--ink); }
+.go { margin: 0; color: var(--ink); }
 a { color: var(--accent-text); text-underline-offset: 2px; }
 
 form { display: grid; gap: var(--s-3); padding-top: var(--s-3); border-top: 1px solid var(--line); }
 fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: var(--s-2); min-width: 0; }
 legend { font-size: var(--t-1); font-weight: 600; color: var(--ink-3); padding: 0; margin-bottom: var(--s-2); }
-.opt { display: grid; grid-template-columns: 20px 1fr; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--r-2); cursor: pointer; min-width: 0; }
+.opt { display: grid; grid-template-columns: 20px 1fr; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 1px solid var(--edge); border-radius: var(--r-2); cursor: pointer; min-width: 0; }
 .opt:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-wash); }
 .opt input { margin: 3px 0 0; accent-color: var(--accent); width: 16px; height: 16px; }
 .opt-name { font-weight: 600; }
 .opt-note { display: block; font-size: var(--t-1); color: var(--ink-2); }
-.check { display: flex; gap: var(--s-2); align-items: center; cursor: pointer; }
+.check { display: flex; gap: var(--s-2); align-items: center; min-height: 44px; cursor: pointer; }
 .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
-textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-1); padding: var(--s-2) var(--s-3); min-height: 72px; resize: vertical; width: 100%; }
+textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--edge); border-radius: var(--r-1); padding: var(--s-2) var(--s-3); min-height: 72px; resize: vertical; width: 100%; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
-button { font: inherit; font-weight: 600; height: 40px; padding: 0 var(--s-4); border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
+button { font: inherit; font-weight: 600; min-height: 44px; padding: 0 var(--s-4); border-radius: var(--r-1); border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
 button:hover { background: var(--accent-hover); }
+button.secondary { background: var(--surface); color: var(--ink); border-color: var(--edge); }
+button.secondary:hover { background: var(--sunk); }
 button:disabled { opacity: .55; cursor: default; }
-textarea:focus-visible, .opt:has(input:focus-visible), .check input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a:focus-visible, summary:focus-visible, textarea:focus-visible, .opt:has(input:focus-visible), .check input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) { textarea { font-size: 16px; } }   /* below 16px, iOS zooms the page on focus */
 .saved { font-size: var(--t-1); color: var(--ink-3); }
 .notice { padding: var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--r-2); background: var(--surface); color: var(--ink-2); margin: 0; }
-.panel { display: contents; }
-.panel[role="tabpanel"], .multi #root, .multi #status { display: grid; gap: var(--s-6); min-width: 0; }
-.multi, .board { overflow-wrap: anywhere; }
-.tabs:not([hidden]) { display: flex; gap: var(--s-2); overflow-x: auto; padding: var(--s-1); min-width: 0; }
-.tab { height: auto; min-height: 44px; background: var(--surface); color: var(--ink); border-color: var(--ink-3); }
-.tab { flex: 0 0 auto; max-width: 100%; border-bottom: var(--s-1) solid transparent; }
-.tab:hover { background: var(--sunk); }
-.tab[aria-selected="true"] { background: var(--sunk); border-bottom-color: var(--ink); }
-.area-head { display: grid; gap: var(--s-2); min-width: 0; }
-.area-head h2, .area-head h3 { margin: 0; font-size: var(--t-3); font-weight: 650; }
-.area-meta { margin: 0; color: var(--ink-3); font-size: var(--t-1); }
-.area-open { height: auto; min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent-text); font-size: var(--t-3); font-weight: 650; text-align: start; max-width: 100%; text-decoration: underline; text-underline-offset: 3px; }
-.area-open:hover { background: none; text-decoration-thickness: 2px; }
-.area-head h3 { display: flex; }
-.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); min-width: 0; }
-.board-column { display: grid; align-content: start; gap: var(--s-2); min-width: 0; }
-.board-column h3 { margin: 0; font-size: var(--t-2); font-weight: 650; }
-.board-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-1); padding: var(--s-3); min-width: 0; }
-.board-card h4 { margin: 0; font-size: var(--t-2); font-weight: 600; }
-.board-card p { margin: var(--s-2) 0 0; font-size: var(--t-1); color: var(--ink-2); }
-.board-empty { margin: 0; color: var(--ink-3); font-size: var(--t-1); }
-@media (max-width: 640px) { .board { grid-template-columns: minmax(0, 1fr); gap: var(--s-5); } }
-@media (max-width: 480px) { .item { padding: var(--s-4); } .status { padding: var(--s-4); } h1 { font-size: 22px; } }
+#root, #status { display: grid; gap: var(--s-6); min-width: 0; }
+#root:empty, #status:empty { display: none; }
+.wrap { overflow-wrap: anywhere; }
+.see { list-style: none; margin: 0; padding: 0 var(--s-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-2); }
+.see li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); min-height: 48px; }
+.see li + li { border-top: 1px solid var(--line); }
+.see a { flex: 1; padding: var(--s-3) 0; }
+.see-when { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.board { display: grid; gap: var(--s-4); min-width: 0; padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.board h3 { margin: 0; font-size: var(--t-2); font-weight: 650; }
+.board-group { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: var(--s-2) var(--s-4); }
+.board-group h4 { margin: 0; font-size: var(--t-1); line-height: 1.8; font-weight: 600; color: var(--ink-3); }
+.board-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); min-width: 0; }
+.board-title { margin: 0; color: var(--ink); }
+.board-note { margin: 0; font-size: var(--t-1); color: var(--ink-2); max-width: 64ch; }
+@media (max-width: 640px) { .board-group { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .item, .status { padding: var(--s-4); } .see { padding: 0 var(--s-4); } h1 { font-size: 22px; } }
 </style>
 
 <div class="wrap">
   <header>
-    <h1>What I need from you</h1>
-    <p class="lede">Only what needs you: a decision, a go, or a task only you can do. Save is how I hear you: I read saved answers at my next check-in, and nothing notifies me, so say so in our chat if it's urgent. Once I've read an answer, the item goes. A go/no-go stays until you type the go in our chat.</p>
+    <h1>Status</h1>
+    <p id="summary" class="summary" role="status">Loading…</p>
   </header>
-  <div id="tabs" class="tabs" role="tablist" aria-label="Areas of work" hidden></div>
-  <div id="panel" class="panel">
-    <div id="status"></div>
-    <div id="root"></div>
-  </div>
+  <div id="status"></div>
+  <div id="root"></div>
 </div>
 
 <script>
 const GROUPS = [
-  { key: "now", title: "Needs you now", note: "Small things only you can do." },
-  { key: "decide", title: "Your decisions", note: "My recommendation is preselected. Change it, or write what you'd rather do." },
-  { key: "gate", title: "Waiting for your go", note: "One-way doors. Type the go in our chat: a go saved here doesn't clear my permission check." },
-  { key: "later", title: "Before a later milestone", note: "Needed before the milestone each one names. Do it now or wait." },
+  { key: "now", title: "Needs you now", kind: "task" },
+  { key: "decide", title: "Your decisions", kind: "decision", note: "My recommendation is preselected. Save to confirm it, or change it." },
+  { key: "gate", title: "Waiting for your go", kind: "gate" },
+  { key: "later", title: "Before a later milestone", note: "Needed before the milestone each one names." },
 ];
-let rememberedTab = "overview";
-try { rememberedTab = localStorage.getItem("flight-deck-tab") || "overview"; } catch {}
-const state = { statuses: [], tab: rememberedTab, items: [], answers: {}, drafts: {}, saving: {}, errors: {}, failures: {}, db: null, pending: false };
+const HOW = "Press Save on each answer. I read it at my next check-in, and nothing notifies me, so if it's urgent, say so in our chat.";
+let more = false;   // whether this viewer keeps the details open
+try { more = localStorage.getItem("flight-deck-more") === "open"; } catch {}
+const state = { status: null, items: [], answers: {}, drafts: {}, saving: {}, errors: {}, failures: {}, db: null, pending: false };
+const summary = document.getElementById("summary");
 const statusEl = document.getElementById("status");
 const root = document.getElementById("root");
-const tabs = document.getElementById("tabs");
-const panel = document.getElementById("panel");
-const wrap = document.querySelector(".wrap");
 
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -162,15 +161,30 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids.flat()) if (k) n.append(k.nodeType ? k : document.createTextNode(k));
   return n;
 };
-// Text with [label](https://…) links; only http(s) becomes a link.
-function rich(text, tag = "p") {
-  const n = el(tag);
-  const re = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
-  let last = 0, m;
+// Text with links: [label](https://…), a bare https://… address, or a bare claude.ai/… one; nothing else becomes a link.
+function closing(s, i) {   // where the parenthesis opened just before i closes, or -1
+  for (let depth = 0; i < s.length && !/\s/.test(s[i]); i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")" && depth-- === 0) return i;
+  }
+  return -1;
+}
+function address(run, before) {   // a bare address, without the punctuation or formatting that follows it
+  const unopened = (open, close) => run.endsWith(close) && run.split(close).length > run.split(open).length;
+  while (/[.,;:!?']$/.test(run) || unopened("(", ")") || unopened("[", "]") || (before === "*" && run.endsWith("*"))) run = run.slice(0, -1);
+  return run;
+}
+function rich(text, tag = "p", attrs = {}) {
+  const n = el(tag, attrs);
   const s = String(text || "");
+  const re = /\[([^\]]+)\]\((?=https?:\/\/)|(https?:\/\/|(?<![\w.\/@-])claude\.ai\/)[^\s<>"`]+/g;
+  let last = 0, m;
   while ((m = re.exec(s))) {
-    n.append(s.slice(last, m.index), el("a", { href: m[2], target: "_blank", rel: "noopener", text: m[1] }));
-    last = re.lastIndex;
+    const stop = m[1] ? closing(s, re.lastIndex) : 0;
+    const target = m[1] ? s.slice(re.lastIndex, stop) : address(m[0], s[m.index - 1]);
+    if (m[1] ? stop < 0 : target.length <= m[2].length) continue;
+    n.append(s.slice(last, m.index), el("a", { href: target.startsWith("http") ? target : "https://" + target, target: "_blank", rel: "noopener", text: m[1] || target }));
+    last = re.lastIndex = m[1] ? stop + 1 : m.index + target.length;
   }
   n.append(s.slice(last));
   return n;
@@ -179,10 +193,9 @@ const paras = (text) => String(text || "").split(/\n\n+/).filter(Boolean).map((t
 const when = (iso) => { try { return new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
 const groupOf = (item) => (GROUPS.some((g) => g.key === item.group) ? item.group : "later");
 const isWaiting = (item) => item.kind === "gate" || !state.answers[item.id]; // a gate waits until the go in chat
-const waitingCount = (items = state.items) => items.filter(isWaiting).length;
-const waitingText = (n) => n === 1 ? "1 thing waits on you" : `${n} things wait on you`;
-const areaName = (area) => String(area.name || area.id);
-const areaItems = (area) => state.items.filter((i) => i.area === area.id);
+const waitingCount = () => state.items.filter(isWaiting).length;
+const waitingText = (n) => n === 0 ? "Nothing needs you" : n === 1 ? "1 thing needs you" : `${n} things need you`;
+const known = () => !state.failures.items && !state.failures.answers;   // a count is a claim: none while its list couldn't load
 const byOrder = (x, y) => (x.order ?? 99) - (y.order ?? 99);
 // A time in ISO 8601 with an offset shows in the viewer's own time zone; any other text, as written.
 const ISO = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)$/i;
@@ -215,82 +228,136 @@ function eta(value) {
 function paint(node) {
   if (node.dataset.stamp !== undefined) { node.textContent = stamp(instant(node.dataset.stamp)); return node; }
   const e = eta(JSON.parse(node.dataset.eta));
-  node.replaceChildren(!e ? "" : e.late ? el("span", { class: "late", text: "Late, was " + e.text }) : (node.dataset.prefix || "") + e.text);
+  node.replaceChildren(!e ? node.dataset.none || "" : e.late ? el("span", { class: "late", text: "Late, was " + e.text }) : (node.dataset.prefix || "") + e.text);
   return node;
 }
 const etaNode = (tag, value, attrs = {}) => paint(el(tag, { ...attrs, "data-eta": JSON.stringify(value ?? null) }));
 const milestonesOf = (s) => (s && Array.isArray(s.milestones) ? s.milestones : []).filter((m) => m && typeof m === "object");
-const touchedText = (value) => {
-  if (!value) return "Not recorded";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : when(value);
-};
+const updatedNode = (s) => s && s.updated ? (instant(s.updated) ? paint(el("span", { "data-stamp": s.updated })) : el("span", { text: s.updated })) : null;
 
-function statusBlock(s, items = state.items, brief = false) {
-  const kids = [];
-  const pct = s && Number.isFinite(s.percent) ? Math.max(0, Math.min(100, Math.round(s.percent))) : null;
-  const milestones = milestonesOf(s);
-  const last = milestones[milestones.length - 1];
-  const end = last && last.state !== "done" && eta(last.eta) ? last.eta : null;   // when the whole list is done
-  if (s && s.phase) kids.push(el("div", { class: "phase" }, el("span", { text: s.phase }),
-    pct !== null || end ? el("span", { class: "pct" }, pct !== null ? pct + "% done" : null, pct !== null && end ? " · " : null, end ? etaNode("span", end, { "data-prefix": "ETA " }) : null) : null));
-  if (pct !== null) { const bar = el("div", { class: "bar", role: "img", "aria-label": pct + "% done" }, el("span")); bar.firstChild.style.width = pct + "%"; kids.push(bar); }
-  if (!brief && milestones.length) {   // the Overview leaves milestones to the area's tab
-    const text = (v) => typeof v === "string" ? v : "";
-    const hasDuration = milestones.some((m) => text(m.duration).trim());
-    const hasEta = milestones.some((m) => m.state !== "done" && eta(m.eta));
-    kids.push(el("table", { class: "steps", "aria-label": "Milestones" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col", text: "Step" }), hasDuration ? el("th", { scope: "col", class: "duration", text: "Duration" }) : null, hasEta ? el("th", { scope: "col", class: "eta", text: "ETA" }) : null)),
-      el("tbody", {}, milestones.map((m) => {
-        const state = m.state === "done" || m.state === "now" ? m.state : "";
-        return el("tr", { class: "step " + state, "aria-current": state === "now" ? "step" : null },
-          el("td", { class: "step-name" }, String(m.name ?? ""), text(m.duration).trim() ? el("span", { class: "inline-duration", text: text(m.duration) }) : null),
-          hasDuration ? el("td", { class: "duration", text: text(m.duration) }) : null,
-          hasEta ? (state === "done" ? el("td", { class: "eta", text: "Done" }) : etaNode("td", m.eta, { class: "eta" })) : null);
-      }))));
-  }
-  for (const [key, label] of [["done", s && s.kind === "other" ? "Just done" : "Just built"], ["now", "In progress"], ["next", "What's next"]]) {
-    const lines = s && Array.isArray(s[key]) ? s[key].slice(0, 3) : [];
-    if (lines.length) kids.push(el("p", { class: "lines-label", text: label }), el("ul", { class: "lines" }, lines.map((x) => rich(x, "li"))));
-  }
-  const updated = s && s.updated ? (instant(s.updated) ? paint(el("span", { "data-stamp": s.updated })) : s.updated) : null;
-  kids.push(el("p", { class: "waiting" }, waitingText(waitingCount(items)), updated ? " · as of " : null, updated));
-  return el("div", { class: "status", "aria-label": "Where we are" }, kids);
+// The line under the title: what needs the owner, linked to it, and how fresh the page is.
+function renderSummary() {
+  const n = waitingCount();
+  const updated = updatedNode(state.status);
+  const parts = [known() && (n ? el("a", { href: "#waiting", text: waitingText(n) }) : waitingText(0)), updated && el("span", {}, "updated ", updated)].filter(Boolean);
+  summary.replaceChildren(...parts.flatMap((p, i) => i ? [" · ", p] : [p]));
 }
 
-function areaHeading(area, overview = false) {
-  const heading = el(overview ? "h3" : "h2");
-  if (overview) {
-    const button = el("button", { type: "button", class: "area-open", text: areaName(area), "aria-label": "Open " + areaName(area) });
-    button.addEventListener("click", () => selectTab("area:" + area.id, true));
-    heading.append(button);
-  } else heading.textContent = areaName(area);
-  return el("div", { class: "area-head" }, heading,
-    el("p", { class: "area-meta", text: area.where || "Location not recorded" }),
-    el("p", { class: "area-meta", text: (area.kind === "other" ? "Other work" : "Code") + " · Last touched: " + touchedText(area.touched) }));
+// When all of these phases are done: the last one's ETA, or later where an overlapping phase ends later.
+function lastEta(phases) {
+  const etas = phases.map((m) => [m.eta].flat().slice(0, 2));
+  const timed = (parts) => parts.every((v) => instant(v));
+  const last = etas[etas.length - 1];
+  if (!timed(last)) return last;
+  const latest = (list) => list.reduce((a, b) => instant(a) > instant(b) ? a : b);
+  const times = etas.filter(timed);
+  return [latest(times.map((t) => t[0])), latest(times.map((t) => t[t.length - 1]))];
 }
 
-function boardSection(s) {
-  const cards = s && Array.isArray(s.board) ? s.board.filter((c) => c && typeof c.title === "string" && c.title.trim()).slice(0, 10) : [];
-  if (!cards.length) return null;
-  const columns = [["next", "Next"], ["now", "Now"], ["blocked", "Blocked"], ["done", "Done"]];
-  const columnOf = (c) => columns.some(([key]) => key === c.column) ? c.column : "next";
-  return el("section", { "aria-labelledby": "board-title" }, el("h2", { id: "board-title", text: "Key work" }),
-    el("div", { class: "board" }, columns.map(([key, title]) => {
-      const list = cards.filter((c) => columnOf(c) === key);
-      return el("div", { class: "board-column" }, el("h3", { text: title }),
-        list.length ? list.map((c) => el("article", { class: "board-card" }, el("h4", { text: c.title }), c.note ? el("p", { text: c.note }) : null)) : el("p", { class: "board-empty", text: "Nothing here." }));
+// Where the work is, in the plan's order: "Phase 3 of 5: billing". A phase that waits for the owner's go isn't counted,
+// nor in the time before it, because only the owner knows when it starts. Once the go is given, its state is "now".
+function position(s) {
+  const all = milestonesOf(s);
+  const open = all.filter((m) => m.state !== "done");
+  if (!all.length) return { title: s.phase };
+  if (!open.length) return { title: "Everything is done" };
+  const name = (m) => String(m.name ?? "");
+  const waiting = (m) => m.go && m.state !== "now";
+  const at = open.find((m) => m.state === "now") || open[0];
+  const waits = open.filter(waiting).map(name).join(", ");
+  if (waiting(at)) return open.every((m) => m.go) ? { title: "Everything is built", waits: "Waiting for your go: " + waits } : { title: "Waiting for your go: " + name(at) };
+  if (at.go) return { title: "On your go: " + name(at), until: at, prefix: "ETA " };
+  const phases = all.filter((m) => !m.go);
+  const here = open.indexOf(at);
+  const gate = open.findIndex((m, i) => i > here && waiting(m));   // the next phase that waits for the owner
+  const ahead = open.slice(0, gate < 0 ? open.length : gate).filter((m) => !m.go);
+  return { title: `Phase ${phases.indexOf(at) + 1} of ${phases.length}: ${name(at)}`, until: { eta: lastEta(ahead) },
+    prefix: gate >= 0 && open.slice(gate).some((m) => !m.go) ? "Ready for your go, ETA " : "Everything built, ETA ",
+    waits: waits && (open.findIndex(waiting) < here ? "Also waits for your go: " : "Then it waits for your go: ") + waits };
+}
+
+function stepsTable(milestones) {
+  const text = (v) => typeof v === "string" ? v : "";
+  const hasDuration = milestones.some((m) => text(m.duration).trim());
+  const hasEta = milestones.some((m) => m.state !== "done");   // a phase ahead without an ETA says so
+  return el("table", { class: "steps", "aria-label": "Phases" },
+    el("thead", {}, el("tr", {}, el("th", { scope: "col", text: "Phase" }), hasDuration ? el("th", { scope: "col", class: "duration", text: "Duration" }) : null, hasEta ? el("th", { scope: "col", class: "eta", text: "ETA" }) : null)),
+    el("tbody", {}, milestones.map((m) => {
+      const at = m.state === "done" || m.state === "now" ? m.state : "";
+      return el("tr", { class: "step " + at, "aria-current": at === "now" ? "step" : null },
+        el("td", { class: "step-name" }, String(m.name ?? ""), text(m.duration).trim() ? el("span", { class: "inline-duration", text: text(m.duration) }) : null),
+        hasDuration ? el("td", { class: "duration", text: text(m.duration) }) : null,
+        hasEta ? (at === "done" ? el("td", { class: "eta", text: "Done" }) : etaNode("td", m.eta, { class: "eta", "data-none": "No ETA yet" })) : null);
     })));
 }
 
-function itemCard(item, showArea = false) {
+function boardList(s) {
+  const cards = Array.isArray(s.board) ? s.board.filter((c) => c && typeof c.title === "string" && c.title.trim()).slice(0, 10) : [];
+  if (!cards.length) return null;
+  const groups = [["now", "Now"], ["blocked", "Blocked"], ["next", "Next"], ["done", "Done"]];
+  const groupKey = (c) => groups.some(([key]) => key === c.column) ? c.column : "next";
+  return el("div", { class: "board" }, el("h3", { text: "Key work" }), groups.map(([key, title]) => {
+    const list = cards.filter((c) => groupKey(c) === key);
+    return list.length ? el("div", { class: "board-group" }, el("h4", { text: title }),
+      el("ul", { class: "board-list" }, list.map((c) => el("li", {}, el("p", { class: "board-title", text: c.title }), c.note ? rich(c.note, "p", { class: "board-note" }) : null)))) : null;
+  }));
+}
+
+// What the owner reads first: the phase, when everything is built, how far it is. The rest opens on request.
+function statusCard(s) {
+  const kids = [];
+  const { title, until, prefix, waits } = position(s);
+  const pct = Number.isFinite(s.percent) ? Math.max(0, Math.min(100, Math.round(s.percent))) : null;
+  if (title) kids.push(el("h2", { class: "phase", text: title }));
+  const built = [until && etaNode("span", until.eta, { "data-prefix": prefix, "data-none": "No ETA yet" }), pct !== null && pct + "% done"].filter(Boolean);
+  if (built.length) kids.push(el("p", { class: "built" }, built.flatMap((p, i) => i ? [" · ", p] : [p])));
+  if (pct !== null) { const bar = el("div", { class: "bar", role: "img", "aria-label": pct + "% done" }, el("span")); bar.firstChild.style.width = pct + "%"; kids.push(bar); }
+  if (waits) kids.push(el("p", { class: "then", text: waits }));
+  const body = [];
+  if (milestonesOf(s).length) body.push(stepsTable(milestonesOf(s)));
+  for (const [key, label] of [["done", "Just done"], ["now", "In progress"], ["next", "What's next"]]) {
+    const lines = Array.isArray(s[key]) ? s[key].slice(0, 3) : [];
+    if (lines.length) body.push(el("h3", { class: "lines-label", text: label }), el("ul", { class: "lines" }, lines.map((x) => rich(x, "li"))));
+  }
+  const board = boardList(s);
+  if (board) body.push(board);
+  if (body.length) {
+    const details = el("details", { class: "more", open: more }, el("summary", { text: "More: all phases, done and next" }), el("div", { class: "more-body" }, body));
+    details.addEventListener("toggle", () => { more = details.open; try { localStorage.setItem("flight-deck-more", more ? "open" : "closed"); } catch {} });
+    kids.push(details);
+  }
+  return kids.length ? el("div", { class: "status" }, kids) : null;
+}
+
+// What the owner can open now, then what comes next and when.
+function seeSection(s) {
+  const all = (Array.isArray(s.see) ? s.see : []).filter((x) => x && typeof x.title === "string" && x.title.trim());
+  const ready = all.filter((x) => /^https?:\/\//.test(x.link || ""));
+  const list = [...ready, ...all.filter((x) => !ready.includes(x))].slice(0, 3);
+  if (!list.length) return null;
+  return el("section", { "aria-labelledby": "see-title" }, el("h2", { id: "see-title", text: ready.length ? "Ready for you to see" : "Next for you to see" }),
+    el("ul", { class: "see" }, list.map((x) => el("li", {}, ready.includes(x) ? el("a", { href: x.link, target: "_blank", rel: "noopener", text: x.title })
+      : [el("span", { text: x.title }), etaNode("span", x.eta, { class: "see-when", "data-none": "No ETA yet" })]))));
+}
+
+function renderStatus() {
+  const held = document.activeElement?.closest?.(".more > summary");   // a redraw under a keyboard user keeps their place
+  const note = state.failures.status ? "The status couldn't load. Reload the page." : !state.status ? "No status yet." : "";
+  const card = note ? el("p", { class: "notice", text: note }) : statusCard(state.status);
+  statusEl.replaceChildren(...[card, state.status && seeSection(state.status)].filter(Boolean));
+  if (held) statusEl.querySelector(".more > summary")?.focus();
+  renderSummary();
+}
+
+function itemCard(item) {
   const a = state.answers[item.id];
   const d = state.drafts[item.id] || {};
   const kind = item.kind === "gate" ? "gate" : item.kind === "decision" ? "decision" : "task";
-  const card = el("article", { class: "item" + (kind === "gate" ? " gate" : ""), id: "item-" + item.id });
+  const card = el("article", { class: "item", id: "item-" + item.id });
+  const said = GROUPS.find((g) => g.key === groupOf(item)).kind === kind;   // the group's heading names the kind
   card.append(el("div", { class: "kind" },
-    showArea ? el("span", { class: "tag", text: (() => { const area = state.statuses.find((s) => s.id === item.area); return area ? areaName(area) : "No area"; })() }) : null,
-    el("span", { class: "tag" + (kind === "gate" ? " gate" : ""), text: kind === "gate" ? "Go / no-go" : kind === "decision" ? "Decision" : "Task" }),
+    item.area ? el("span", { class: "tag", text: String(item.area) }) : null,   // left from a page that held several initiatives
+    said ? null : el("span", { class: "tag" + (kind === "gate" ? " gate" : ""), text: kind === "gate" ? "Go / no-go" : kind === "decision" ? "Decision" : "Task" }),
     item.updated ? el("span", { text: "Added " + item.updated }) : null));
   card.append(el("h3", { text: item.title || "" }));
   const part = (label, kids, cls = "") => el("div", { class: "part " + cls }, el("div", { class: "label", text: label }), ...kids);
@@ -300,7 +367,7 @@ function itemCard(item, showArea = false) {
   if (item.why) card.append(part("Why only you", paras(item.why)));
   if (item.rec) card.append(part("What I recommend", paras(item.rec), "rec"));
   if (item.after) card.append(part("After you answer", paras(item.after)));
-  if (kind === "gate") card.append(el("p", { class: "go", text: "To go ahead, type the go in our chat. This card stays until you do. Use the note below for questions or conditions." }));
+  if (kind === "gate") card.append(el("p", { class: "go", text: "To go ahead, type the go in our chat; a go saved here doesn't clear my permission check. Use the note for questions or conditions." }));
 
   const form = el("form");
   if (kind === "decision" && Array.isArray(item.options) && item.options.length) {
@@ -321,13 +388,13 @@ function itemCard(item, showArea = false) {
     box.addEventListener("change", () => { (state.drafts[item.id] ||= {}).done = box.checked; });
     form.append(el("label", { class: "check" }, box, "I've done this"));
   }
-  const ta = el("textarea", { "aria-label": "Your note", placeholder: "Anything I should know: what you found, what you'd change, a question." });
+  const ta = el("textarea", { maxlength: 8000, "aria-label": "Your note", placeholder: "Anything I should know: what you found, what you'd change, a question." });
   ta.value = d.note ?? (a && a.note) ?? "";
   ta.addEventListener("input", () => { (state.drafts[item.id] ||= {}).note = ta.value; });
   form.append(ta);
-  const btn = el("button", { type: "submit", text: state.saving[item.id] ? "Saving…" : "Save" });
+  const btn = el("button", { type: "submit", class: kind === "gate" && "secondary", text: state.saving[item.id] ? "Saving…" : kind === "gate" ? "Save note" : "Save" });
   btn.disabled = !!state.saving[item.id] || !state.db;
-  const msg = el("span", { class: "saved", role: "status", text: !state.db ? "Answers save only when this page is open on claude.ai, signed in." : state.errors[item.id] || (a ? "Saved " + when(a.at) + "." : "") });
+  const msg = el("span", { class: "saved", role: "status", text: !state.db ? "Answers save only when this page is open on claude.ai, signed in." : state.errors[item.id] || (a ? "Saved " + when(a.at) + (kind === "gate" ? "." : ". It leaves this page once I've read it.") : "") });
   form.append(el("div", { class: "actions" }, btn, msg));
   form.addEventListener("submit", (e) => { e.preventDefault(); save(item, kind); });
   card.append(form);
@@ -338,7 +405,7 @@ async function save(item, kind) {
   if (!state.db || state.saving[item.id]) return;
   const a = state.answers[item.id] || {};
   const d = { ...(state.drafts[item.id] || {}) };
-  const body = { at: new Date().toISOString(), note: String(d.note ?? a.note ?? "").slice(0, 8000) };
+  const body = { at: new Date().toISOString(), note: String(d.note ?? a.note ?? "") };
   if (kind === "decision") body.choice = d.choice ?? a.choice ?? ((item.options || []).find((o) => o.recommended) || {}).id ?? "";
   if (kind === "task") body.done = d.done ?? !!a.done;
   state.saving[item.id] = true; delete state.errors[item.id]; render();
@@ -354,121 +421,45 @@ async function save(item, kind) {
   }
 }
 
-function selectTab(tab, focus = false) {
-  state.tab = tab;
-  try { localStorage.setItem("flight-deck-tab", tab); } catch {}
-  render(true);
-  if (focus) tabs.querySelector('[aria-selected="true"]')?.focus();
-}
-
-function renderTabs(areas) {
-  const choices = [{ key: "overview", name: "Overview", items: state.items }, ...areas.map((a) => ({ key: "area:" + a.id, name: areaName(a), items: areaItems(a) }))];
-  if (!choices.some((c) => c.key === state.tab)) {
-    state.tab = "overview";
-    try { localStorage.setItem("flight-deck-tab", state.tab); } catch {}
-  }
-  const focused = tabs.contains(document.activeElement);
-  tabs.replaceChildren(...choices.map((c, index) => {
-    const selected = c.key === state.tab;
-    const n = waitingCount(c.items);
-    const button = el("button", { type: "button", class: "tab", role: "tab", id: "tab-" + c.key,
-      "aria-selected": String(selected), "aria-controls": "panel", tabindex: selected ? "0" : "-1", text: c.name + " (" + n + ")" });
-    button.addEventListener("click", () => selectTab(c.key, true));
-    button.addEventListener("keydown", (e) => {
-      const offset = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-      if (!offset && e.key !== "Home" && e.key !== "End") return;
-      e.preventDefault();
-      selectTab(choices[e.key === "Home" ? 0 : e.key === "End" ? choices.length - 1 : (index + offset + choices.length) % choices.length].key, true);
-    });
-    return button;
-  }));
-  panel.setAttribute("role", "tabpanel");
-  panel.setAttribute("aria-labelledby", "tab-" + state.tab);
-  if (focused) tabs.querySelector('[aria-selected="true"]')?.focus();
-}
-
-// What #status shows for the selected tab; null when that area is gone (the next full render falls back to Overview).
-function statusNodes(multi, areas) {
-  if (state.failures.status) return [statusBlock({ phase: "The status couldn't load. Reload the page." })];
-  if (multi && state.tab === "overview") return [el("section", { "aria-labelledby": "areas-title" }, el("h2", { id: "areas-title", text: "Areas of work" }),
-    el("p", { class: "waiting", text: waitingText(waitingCount()) }), areas.map((a) => {
-      const block = statusBlock(a, areaItems(a), true);
-      block.prepend(areaHeading(a, true));
-      return block;
-    }))];
-  const area = multi ? areas.find((a) => "area:" + a.id === state.tab) : areas.find((a) => a.id === "current");
-  if (multi && !area) return null;
-  return [...(multi ? [areaHeading(area)] : []), statusBlock(area, multi ? areaItems(area) : state.items)];
-}
-
-function renderOverview() {
-  const urgency = (i) => ["gate", "now", "decide", "later"].indexOf(i.kind === "gate" ? "gate" : groupOf(i));
-  // Every item, answered ones included: a saved answer stays visible here, as on its tab, until the agent has read it.
-  const list = [...state.items].sort((x, y) => urgency(x) - urgency(y) || byOrder(x, y));
-  root.append(el("section", { "aria-labelledby": "waiting-title" }, el("h2", { id: "waiting-title", text: "Waiting on you" }),
-    el("p", { class: "note", text: "Every area, go/no-gos first, then what needs you now, your decisions, and what's needed later." }),
-    list.length ? list.map((i) => itemCard(i, true)) : el("p", { class: "empty", text: "Nothing needs you right now." })));
-}
-
-function renderGroups(items) {
-  let shown = 0;
+function renderItems() {
+  if (state.items.length) root.append(el("p", { id: "waiting", class: "how", text: HOW }));
   for (const g of GROUPS) {
-    const list = items.filter((i) => groupOf(i) === g.key).sort(byOrder);
+    const list = state.items.filter((i) => groupOf(i) === g.key).sort(byOrder);
     if (!list.length) continue;
-    shown += list.length;
     root.append(el("section", { "aria-labelledby": "g-" + g.key },
-      el("h2", { id: "g-" + g.key, text: g.title }), el("p", { class: "note", text: g.note }), list.map((i) => itemCard(i))));
+      el("h2", { id: "g-" + g.key, text: g.title }), g.note ? el("p", { class: "note", text: g.note }) : null, list.map(itemCard)));
   }
-  if (!shown) root.append(el("p", { class: "empty", text: "Nothing needs you right now." }));
 }
 
 function render(force) {
-  const multi = state.statuses.some((s) => s.id !== "current");
-  const areas = [...state.statuses].sort((a, b) => byOrder(a, b) || areaName(a).localeCompare(areaName(b)));
-  // Never redraw the answer forms under someone typing; a change there waits for the blur. The status holds no
-  // form, so it stays current meanwhile: a moved ETA or a finished step must not show as late.
+  renderStatus();
+  // Never redraw the answer forms under someone typing: a change there waits for the blur.
   const active = document.activeElement;
-  if (!force && active && root.contains(active) && (active.tagName === "TEXTAREA" || active.tagName === "INPUT")) {
-    state.pending = true;
-    const nodes = multi === wrap.classList.contains("multi") ? statusNodes(multi, areas) : null;
-    if (nodes) statusEl.replaceChildren(...nodes);
-    return;
-  }
+  if (!force && active && root.contains(active) && (active.tagName === "TEXTAREA" || active.tagName === "INPUT")) { state.pending = true; return; }
   state.pending = false;
-  wrap.classList.toggle("multi", multi);
-  tabs.hidden = !multi;
-  if (multi) renderTabs(areas);
-  else { tabs.replaceChildren(); panel.removeAttribute("role"); panel.removeAttribute("aria-labelledby"); }
-  statusEl.replaceChildren(...(statusNodes(multi, areas) || []));
   root.replaceChildren();
-  if (multi && state.tab === "overview") renderOverview();
-  else {
-    const area = multi ? areas.find((a) => "area:" + a.id === state.tab) : areas.find((a) => a.id === "current");
-    const board = boardSection(area);
-    if (board) root.append(board);
-    renderGroups(multi ? areaItems(area) : state.items);
-  }
-  if (state.failures.items || state.failures.answers) root.replaceChildren(el("p", { class: "notice", text: "The list couldn't load. Reload the page." }));
+  if (known()) renderItems();
+  else root.replaceChildren(el("p", { class: "notice", text: "The list couldn't load. Reload the page." }));
 }
 root.addEventListener("focusout", () => setTimeout(() => { if (state.pending) render(); }, 0));
 // While the page stays open, an ETA passes, the day turns or the time zone changes: repaint the times in place,
-// so "Late", "today" and "tomorrow" stay true without redrawing a form the owner is typing in.
+// so "Late", "today" and "tomorrow" stay true without a redraw.
 setInterval(() => document.querySelectorAll("[data-eta], [data-stamp]").forEach(paint), 30000);
 
-statusEl.replaceChildren(statusBlock(null));
 (async () => {
   let db;
   try { db = window.claude && typeof window.claude.use === "function" ? await window.claude.use("db") : null; }
-  catch { root.replaceChildren(el("p", { class: "notice", text: "The list couldn't load. Reload the page." })); return; }
+  catch { summary.replaceChildren(); root.replaceChildren(el("p", { class: "notice", text: "The list couldn't load. Reload the page." })); return; }
   if (!db) {
+    summary.replaceChildren();
     root.replaceChildren(el("p", { class: "notice", text: "This page's list lives in its database, which loads only on claude.ai while you're signed in." }));
     return;
   }
   state.db = db;
   const loaded = { status: false, items: false, answers: false };
   const ready = () => { if (loaded.status && loaded.items && loaded.answers) render(); };
-  const failed = (key) => () => { state.failures[key] = true; loaded[key] = true; ready(); };
-  db.collection("status").onSnapshot((snap) => { state.statuses = snap.docs.map((x) => ({ ...x.data(), id: x.id })); state.failures.status = false; loaded.status = true; ready(); }, failed("status"));
+  const failed = (key) => () => { state.failures[key] = true; if (key === "status") state.status = null; loaded[key] = true; ready(); };   // an old status would pass for a current one
+  db.collection("status").onSnapshot((snap) => { state.status = snap.docs.filter((x) => x.id === "current").map((x) => x.data())[0] || null; state.failures.status = false; loaded.status = true; ready(); }, failed("status"));
   db.collection("items").onSnapshot((snap) => { state.items = snap.docs.map((x) => ({ ...x.data(), id: x.id })); state.failures.items = false; loaded.items = true; ready(); }, failed("items"));
   db.collection("answers").onSnapshot((snap) => { const m = {}; snap.docs.forEach((x) => (m[x.id] = x.data())); state.answers = m; state.failures.answers = false; loaded.answers = true; ready(); }, failed("answers"));
 })();

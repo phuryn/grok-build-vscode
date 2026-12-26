@@ -349,8 +349,8 @@ class IntegrationTests(unittest.TestCase):
     def configure(self, **kwargs):
         self.config.write_text(json.dumps(kwargs))
 
-    def invoke(self, *args, stdin=None):
-        return subprocess.run([sys.executable, str(Path(agy.__file__).absolute()), "--cwd", str(self.cwd), *args],
+    def invoke(self, *args, stdin=None, deck=("--deck", "none")):
+        return subprocess.run([sys.executable, str(Path(agy.__file__).absolute()), "--cwd", str(self.cwd), *deck, *args],
                               input=stdin, text=True, capture_output=True, env=self.env, timeout=180)
 
     def invoke_probe(self, *args):
@@ -386,6 +386,12 @@ class IntegrationTests(unittest.TestCase):
         saved.write_text("\n".join(json.dumps(x) for x in [read(), {"event": "result", "result": {"status":"SUCCESS","response":"Replay"}}]))
         self.assertEqual(self.invoke("--replay", str(saved), "--mode", "consult").returncode, 0)
         self.assertEqual(self.invoke("--status").returncode, 0)
+        self.assertEqual(self.records(models=True), [])
+
+    def test_a_new_builder_waits_for_its_flight_deck(self):
+        result = self.invoke("--mode", "build", "Do work", deck=())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("needs --deck", result.stderr)
         self.assertEqual(self.records(models=True), [])
 
     def test_missing_execution_flag_fails_before_model(self):

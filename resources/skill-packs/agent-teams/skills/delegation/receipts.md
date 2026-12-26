@@ -314,9 +314,11 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 - `2026-11-14`, CLI 1.5.8, macOS: a scratch repository's `.agents/hooks.json` held `SessionStart` and `PreInvocation` command hooks. Consult wrote four lines each to a home file and a file beside `hooks.json`. It returned 2 only because Git status changed, without naming the hooks or the home write. Build with `--sandbox` wrote the home file and returned 0. A fresh review clone containing the committed hooks also wrote the home file and returned 0. Its change list named only the workspace file. The CLI started the hooks itself, outside the tool events, sandbox and deny rules.
 - Bundled `agy-customizations` docs, read on `2026-11-14`, CLI 1.5.8, named four workspace roots and the user root `~/.gemini/config/`. They described command hooks, plugin hooks, stdio MCP startup and plugin registrations through `plugins.json`. Only a root's own command hooks were run; plugin hooks, plugin MCP startup under `mcp(*)` and registration paths remain unestablished. The detector therefore refuses known workspace entries by presence, while naming user-level entries without refusing them.
 
-## A coordinator starts the flight deck before a build's first builder.
+## Send the owner a fresh flight deck's link before an initiative's first builder starts.
 
 - `2026-12-13`, owner: coordinators that were not asked for a status board often built without one, and the owner never saw the owner's page. The trigger had been "a long build", which left it to the agent's judgement.
+- `2026-12-14` to `2026-12-26`, after this rule shipped as "a coordinator starts the flight deck before a build's first builder": the owner still asked for a flight deck in 11 messages across three products. Five sessions checked their own records. The two files were usually on time; the page was not. On a Q&A product it came 10.5 hours after the first builder, on an agent product's mobile apps 26 hours after the go, and on the same product's extension not at all: its session saw no harm in that, and the owner asked for the page within the hour. An evals product's session, with this skill loaded, wrote one file of the three. On an e-signature product a pair from work shipped on 14 December served twelve more days of new work, because an existing pair looked like a started one, and `flight-deck` itself had dropped out of context.
+- `2026-12-26`, a test of the wording on fresh Opus sessions, each asked to list its next actions with a shipped initiative's files in place. On the old sentence none of four archived them. A first rewrite, "a pair or page that already exists belongs to older work", made all four publish a new page and drop the owner's link. On the next sentence all six archived the files, began a new pair and kept the link. Hours later the owner chose a page for each initiative instead, so the link part went and the archiving stayed. All 14 put the page in their list, so the page had been forgotten in long work, not misunderstood. That is why the launchers check it: in six coordinators' transcripts, 111 of 133 Codex launches went through `codex.py`.
 
 ## A Claude subagent
 
@@ -337,6 +339,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 ## Muse Code
 
 - `2026-12-25`, read in Meta's Muse Code documentation and its Terms of Service (updated `2026-12-02`): a subscription uses Contributor mode by default, and `--contributor-mode off` turns it off for one run.
+- `2026-12-25`, observed: a run with the reviewer's flags, in a folder it did not trust, knew a codeword kept in the repository's `.agents/memory/`. No flag that turns memory off was found in its help or documentation.
 
 ## DeepSeek Harness
 

@@ -2,9 +2,18 @@
 
 Each heading is a rule from `SKILL.md`, with the case that taught it.
 
+## Put the quick status, the decisions and anything to see first.
+
+- `2026-12-26`, the owner, reading an agent product's page on a phone: "the most important thing for a person is quick status + decisions to make + when there's something to see". The page showed every phase, three lists and eight cards before the line saying nothing was needed. The owner asked for "phase x/y + ETA till everything built", the release left out because it "needs my go", and the rest behind a "more" link.
+
+## Each initiative has its own page and its own link.
+
+- `2026-12-26`, the owner, on the tabs a page had for several pieces of work: "I never understood those tabs anyway", and "This has never worked. I'd rather keep separate artifacts for each initiative." The tabs had shipped on 2026-11-06.
+
 ## Give each milestone its duration and, until it is done, an ETA.
 
 - `2026-12-20`, a desktop-and-phone agent product: a stage estimated at 5 to 7 hours closed in 44 minutes, and the owner's page kept the next stage at 9 to 14 hours until the owner asked; it took 94 minutes.
+- `2026-12-26`, an agent product: its page listed seven steps, and none of the three still ahead had an ETA. The durations read "on dev 25 Dec 22:19" and "your go". The page then hid the whole ETA column, and the owner noticed first: "I see no eta". The page now says "No ETA yet" on each such step.
 
 ## Read each new timestamp from the clock when you write it.
 
@@ -18,11 +27,15 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-11-06`: with several areas in flight, an owner asked for this because finding where a piece of work stood meant hunting through old sessions.
 
+- `2026-12-26`, an e-signature product: its status file still gave 14 December as its time while it was appended to until the 26th, and nothing in it said the work it was named for had shipped. Hence the line with the name, the state and the time.
+
 ## Before building it, open `references/owner-page.md` (the data, publishing, the loop) and `assets/owner-page.html` (the page you copy).
 
 - `2026-10-27`: of two sessions that ran this skill the same day, one read only this file, called the page overkill for a test, and built it only when the owner asked for it as an artifact.
 
 - `2026-12-14`, the owner noticed sessions checking their artifacts' renders at several widths and themes, and polishing pages built only to report or ask. A page reporting the work's status, never a product's own status page, only has to be readable; a proposal for a new product or a larger initiative stays polished, since the owner shares those with readers and organizations share them with stakeholders. The Artifacts tool's own guide asks every page to look like a studio's work, which is the push this rule answers.
+
+- `2026-12-26`, the owner asked for the design rules on this page itself, once, since every project's page is a copy of it. Six lines about Save had stood above the status even with nothing waiting, asks sat below a half-empty board, a link in a board note couldn't be tapped, and the page claimed "0 things wait on you" while it was still loading. A page built from an older copy gets the fixes when it is republished.
 
 ## A progress report starts here.
 
@@ -60,6 +73,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 ## An idle session with items waiting schedules its own check.
 
 - `2026-11-03`: six answers saved at 17:35 were read nine hours later, when the owner asked whether the page was up to date.
+- `2026-12-23`, an agent product's mobile apps: four of a session's scheduled prompts led to a change of state. The one that named the owner's page got it updated within a minute. The three that didn't left it wrong for 33 hours, for 80 minutes, and for good. For those 33 hours the page said a store was still reviewing an app it had already approved.
 
 ## Make Save trustworthy.
 
@@ -80,7 +94,9 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 - `2026-11-20`, the same product: re-reading context was 55%, 71% and 85% of three sessions' usage. A builder's turn cost 39.5k input-token equivalents on a day at 347k tokens of context and 23.1k at 178k, and the context alone accounts for 88% of that gap (computed from the transcripts, a cache read weighted at a tenth of an input token). Whether a fresh session needs more turns for the same work was not measured.
 - `2026-12-04`, owner: the rule said only "a fresh session", and two of those three sessions were coordinators. An e-signature product's coordinator read it as itself and started a second coordinator at a phase close, the first time the owner had seen one do so. The owner keeps one coordinating session, which compacts, and starts fresh builder and review sessions.
 
-## A coordinator that outlives a pack update reloads its skills.
+## A long-running coordinator reloads its skills.
+
+- `2026-12-26`, observed in transcripts, Claude Code 2.1.357: an e-signature product's coordinator loaded this skill on `2026-12-13`, moved to a new transcript file, and compacted eleven times in two days. After each compaction four skills came back and this one did not. On this machine a long skill came back as its first 20,000 characters and a note that it was cut; two just above that, of 20,659 and 23,396 characters, came back whole. Claude Code's documentation gives 5,000 tokens a skill and 25,000 for all of them, the last invoked first (read the same day). This skill had said that a session keeps its skill text through every compaction.
 
 - `2026-12-13`, an e-signature product's coordinator, running since `2026-11-30`, applied this skill as loaded that day: "Start each phase of a long build in a fresh session", replaced on `2026-12-04`. It started a second coordinator for a new feature, and the owner stopped it. The same day this collection's maintaining session invoked the skill afresh and got a copy two days and 24 commits old, from a folder Claude Code keeps beside the installed one. In the coordinator, the owner's `/reload-skills` changed nothing: the skill still loaded from the old folder.
 - `2026-12-13`, observed: Claude Code kept serving a session the pack version it started with, and `/reload-skills` reread that same version.
@@ -88,6 +104,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 ## Archive an initiative's pair when new scope arrives after it is done.
 
 - `2026-12-13`, owner: a coordinator that runs for days takes one initiative after another, and nothing said when its status and log end, so both would grow for as long as the session lived. The owner asked that a finished initiative's files be archived and the next started fresh. An initiative ends only when its scope, changes included, is built and new scope arrives; the agent decides rather than asks, since an archive can be restored.
+- `2026-12-26`, an e-signature product: twelve days of new work ran on a shipped initiative's pair, and the page showed "Phase 1 released" throughout. Marking it shipped lets the next ask, or the launcher, see that the pair is used up.
 
 ## Refresh the owner's page at each milestone, closed stage or phase, and new ask.
 
