@@ -119,16 +119,17 @@ Occupancy is therefore `occupancyFromAdapterTurn`: the largest
 occupancy only when it does not exceed that max (Codex / a one-call
 Claude turn, where the result excludes output). The host persists that
 figure per session (`SessionMetaOverride.contextUsed`) and keeps it
-monotonic between compactions. Ordinary `usage_update.used` is not
-occupancy by itself (it includes that call's output); the adapter sends
-real occupancy only on compact (`compact_boundary`'s `post_tokens`), and
-the host adopts the first `usage_update.used` after any non-failed
+monotonic between compactions. During the turn, Claude 0.76.0 counts message starts and deltas
+only for the parent. The live peak includes the current call’s output and
+is provisional until the result arrives. A compact boundary supplies
+post_tokens. The host adopts the first usage update after any non-failed
 `adapterCompactSignal`. Measured 2026-10-13 on the pinned adapters, both
 stamping `_meta.contextCompaction: { version: 1, … }`: Claude 0.76.0 sends
 started → completed → a status-less enrichment carrying `postTokens` →
 `usage_update` (3647); codex-acp 1.11.0 sends started → `usage_update`
 (12037) → completed. Arming on both phases covers both orders. A later
-summed PromptResponse must not overwrite that adoption. `size` is the window and must ride
-`contextUsage.window` — Claude's live id is often `opus[1m]`, which does
-not match the picker model list, so stamping
+summed PromptResponse must not overwrite that adoption. The adapter can
+send a provisional 200K window until the cost-bearing result consults
+modelUsage. Only the result can update the window cache. For an unmatched
+live model alias, the host sends the window with the count because stamping
 `availableModels[].totalContextTokens` alone never updates the webview.
