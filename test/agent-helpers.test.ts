@@ -901,6 +901,25 @@ it("lists this lead's helpers oldest first, including cards with no live helper"
   expect(frames).toHaveLength(3);
 });
 
+it.each([
+  ["Claude in its own Auto", { provider: "claude", nativeAuto: true }, {}, true],
+  ["Codex in Auto-review", { provider: "codex" }, { nativeApprovalModes: true, currentModeId: "autoReview" }, true],
+  ["Agent mode", { provider: "grok" }, {}, true],
+  ["Auto accept", { provider: "grok", autoApprove: true }, {}, false],
+  ["Vibe's Auto approve", { provider: "vibe" }, { nativeApprovalModes: true, currentModeId: "auto-approve" }, false],
+] as const)("asks before the first helper unless the person said not to ask: %s", async (_name, session, client, asks) => {
+  const { dir, project, lead, registry } = await setup();
+  Object.assign(lead, session, { client: { usesClientPlanGate: false, ...client } });
+  const start = vi.spyOn(registry, "start").mockResolvedValue({ text: "{}" } as any);
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    helperRoot: path.join(dir, "markers"), appPurpose: () => "coding", usableProviders: () => ["claude", "codex", "grok", "vibe", "muse"],
+    helperProject: () => project, agentHelpers: registry,
+  });
+  const reply = await sidebar.callHelperTool(lead, "start_helper", { agent: "muse", mode: "build", title: "Tests", task: "Write tests" });
+  expect(reply.isError, reply.text).toBeUndefined();
+  expect(start.mock.calls[0][3]).toBe(asks);
+});
+
 it("sends a long task file to build, read and message helper through the tool paths", async () => {
   const { cwd, dir, lead, check, registry, frames, sh, created } = await setup();
   lead.provider = "claude";

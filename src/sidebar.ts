@@ -19650,7 +19650,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const task = helperTaskInput(input, mode);
       const plan = effectivePlanActive(client.usesClientPlanGate, client.planActive, session.planActive);
       if (plan && mode === "build") return helperError("Plan mode only allows read helpers. Ask the person before starting implementation.");
-      const auto = !plan && (session.autoApprove || session.nativeAuto || ["auto", "yolo", "autoReview", "auto-approve"].includes(this.displayMode(session)));
+      // Only a chat where the person said "don't ask" skips the question. In
+      // Claude's Auto and in Auto-review a reviewer still checks each step, and
+      // a helper has none.
+      const auto = !plan && (session.autoApprove || ["yolo", "auto-approve"].includes(this.displayMode(session)));
       const needsConsent = !auto && !fs.existsSync(this.helperMarker("consent", selected.consentKey));
       return await this.agentHelpers.start(session, { agent, mode, title, ...task, project, model, effort }, selected,
         needsConsent, (handle, target) => this.askHelperConsent(session, handle, target), {
