@@ -903,6 +903,7 @@
     // is held while > 0 so a paste-then-Enter can't race the image onto the
     // NEXT message — the pasteImage post must reach the host before send does.
     pendingPaste: 0,
+    lastPasteAt: 0,
     // Browser-owned data URLs for pasted image previews, keyed by opaque id.
     // previewId is random and globally unique; keeping one map lets a paste
     // survive the session id being assigned after the first send and survives
@@ -23330,8 +23331,9 @@ ${fullText}`
     const focused = document.activeElement;
     return shouldFocusPermissionCard({
       replaying: state.replaying,
-      // A long paste is on its way to becoming an attachment.
-      composing: state.composingIME || state.pendingPaste > 0,
+      // Whoever just pasted something means to send it, and an older host says
+      // nothing until the attachment appears.
+      composing: state.composingIME || state.pendingPaste > 0 || Date.now() - state.lastPasteAt < 30_000,
       // Enter does nothing in a command's scroll box, so a card may follow it.
       focusElsewhere: !!focused && focused !== document.body && focused !== input
         && !focused.matches(".permission-command-scroll"),
@@ -24359,6 +24361,7 @@ ${fullText}`
   const imageWaits = new Map();
   function beginImageRead() {
     state.pendingPaste++;
+    state.lastPasteAt = Date.now();
     updateSendButton();
     let done = false;
     return () => {
@@ -32059,6 +32062,7 @@ ${fullText}`
     }
     if (pasteId) {
       state.pendingPaste += 1;
+      state.lastPasteAt = Date.now();
       pendingTextPastes.set(pasteId, setTimeout(() => {
         settleTextPaste(pasteId);
         addError("Could not attach pasted text. Try pasting it again.");

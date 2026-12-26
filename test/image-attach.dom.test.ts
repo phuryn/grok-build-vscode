@@ -313,6 +313,8 @@ describe("large text paste", () => {
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;
     input.focus();
     input.dispatchEvent(pasteEvent(h.window, [], "x".repeat(32769)));
+    // An older host settles the paste before its attachment shows.
+    dispatch(h.window, { type: "pasteTextSettled", pasteId: h.posted.find(message => message.type === "pasteText")!.pasteId });
     dispatch(h.window, { type: "permissionRequest", req: { id: 5, toolCall: { toolCallId: "t", kind: "execute", title: "git push" },
       options: [{ optionId: "a", name: "Allow once", kind: "allow_once" }, { optionId: "r", name: "Reject", kind: "reject_once" }] } } as any);
     expect(h.doc.querySelector(".card.permission")).not.toBeNull();
