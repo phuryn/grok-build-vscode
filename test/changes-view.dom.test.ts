@@ -150,7 +150,7 @@ function harness(options: {
   gitEnabled?: () => boolean;
   pollChanges?: () => boolean;
   omitGit?: boolean;
-  pullRequest?: () => Promise<unknown>;
+  readPullRequest?: () => Promise<unknown>;
   askAgent?: (text: string) => void;
   openSettings?: () => void;
   presentation?: "overlay" | "dock";
@@ -206,8 +206,8 @@ function harness(options: {
     access.gitCreatePullRequest = options.createPullRequest;
   }
   if (!options.omitGit) {
-    if (options.pullRequest) {
-      access.gitPullRequest = options.pullRequest;
+    if (options.readPullRequest) {
+      access.gitPullRequest = options.readPullRequest;
       access.gitCreatePullRequest = async () => ({ ok: false });
     }
     access.gitStatus = async () => {
@@ -271,7 +271,7 @@ it.each(["answer", "timeout"] as const)("replaces the pull request lookup in pla
   let expire!: () => void;
   const h = harness({
     snapshot: snap({ branch: "feature", head: "a".repeat(40) }),
-    pullRequest: () => new Promise(resolve => { reply = resolve; }),
+    readPullRequest: () => new Promise(resolve => { reply = resolve; }),
   });
   const originalTimer = h.window.setTimeout.bind(h.window);
   vi.spyOn(h.window, "setTimeout").mockImplementation((fn, delay, ...args) => {
