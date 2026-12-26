@@ -23669,6 +23669,8 @@ ${fullText}`
             updateSubmit();
           };
           custom.onkeydown = (e) => {
+            // While an IME composes, Enter picks the candidate (#38).
+            if (e.isComposing || e.keyCode === 229) return;
             // The composer's rule, verbatim, so one convention covers both:
             // Ctrl/Cmd+Enter when the user has chosen that, otherwise Enter —
             // except on a touch composer, where Enter has to make a newline
@@ -26428,6 +26430,9 @@ ${fullText}`
   }
 
   function renderQueuedBlocks() {
+    // The queue belongs to the end of the live transcript, never to a page of
+    // earlier history that is still being built.
+    if (historyPark) return;
     if (inAtomicCommit) atomicSendButtonDirty = true;
     let wrap = state.queuedWrapEl;
     // One visual block: the flush is still one combined prompt. Text is joined
@@ -26468,7 +26473,7 @@ ${fullText}`
       state.queueCanResume, state.queuedSubmissionRejected, showSteer, steerWaitsForQuestion, state.activeProviderNamed, agentName(),
       !!state.hostCaps?.queueSubmit, showStopAndSend, pending, state.queueStopAndSendId, state.queueStopAndSendError]);
     if (wrap._renderKey === renderKey && wrap.parentNode === messagesEl && !wrap.dataset.pendingClear
-        && !historyPark && !inAtomicCommit && !pendingTranscriptClear) return;
+        && !inAtomicCommit && !pendingTranscriptClear) return;
     wrap._renderKey = renderKey;
     wrap.innerHTML = "";
     const rows = perRow

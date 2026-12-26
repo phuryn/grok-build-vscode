@@ -95,6 +95,24 @@ describe("a page of earlier history", () => {
     expect(doc.querySelector(".card.question")?.classList.contains("resolved")).toBe(true);
   });
 
+  it("leaves the queued message alone when the page holds an answered question", async () => {
+    const { window, doc } = boot(1);
+    dispatch(window, { type: "initialState", cwd: "/demo", capabilities: { steerQueuedWaitsForQuestion: true } } as any);
+    replay(window, [
+      { type: "userMessage", text: "ask me" },
+      { type: "questionRequest", req: { id: 8, questions: [] } },
+      { type: "questionResolved", requestId: 8, outcome: "accepted" },
+      { type: "userMessage", text: "later" },
+    ]);
+    dispatch(window, { type: "queuedSends", items: ["next"], queued: [{ text: "next" }] } as any);
+    await settle(window);
+    history(window).expandMore();
+    await settle(window);
+    expect(prompts(doc)).toEqual(["ask me", "later"]);
+    expect(doc.querySelectorAll(".msg.queued")).toHaveLength(1);
+    expect(doc.querySelector("#messages")!.lastElementChild!.querySelector(".msg.queued")).not.toBeNull();
+  });
+
   it("shows the prompts a rewind keeps when they were all above the window", async () => {
     const { window, doc } = boot(4);
     replay(window, acpTurns(0, 10));

@@ -593,6 +593,24 @@ describe("question card: the Other field takes more than one line (#144)", () =>
     expect(Number(openOther(window, doc).rows)).toBe(1);
   });
 
+  it.each([["isComposing", true, 13], ["keyCode 229", false, 229]] as const)("Enter that picks a Chinese candidate sends nothing (%s)", (_name, isComposing, keyCode) => {
+    const { window, doc, posted } = bootWebview();
+    dispatch(window, { type: "questionRequest", req: withOther(93) });
+    const custom = openOther(window, doc);
+    custom.value = "半角";
+    custom.dispatchEvent(new window.Event("input", { bubbles: true }));
+    const enter = (composing: boolean, code: number) => {
+      const e = new (window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, isComposing: composing });
+      Object.defineProperty(e, "keyCode", { value: code });
+      custom.dispatchEvent(e);
+    };
+    const answers = () => posted.filter(m => m.type === "questionAnswer");
+    enter(isComposing, keyCode);
+    expect(answers()).toEqual([]);
+    enter(false, 13);
+    expect(answers()).toHaveLength(1);
+  });
+
   it("carries a multi-line answer through to the host verbatim", () => {
     const { window, doc, posted } = bootWebview();
     dispatch(window, { type: "questionRequest", req: withOther(92) });
