@@ -272,7 +272,8 @@ describe("add project", () => {
     const box = githubBox(h);
     expect(box?.hidden).toBe(false);
     expect(box?.dataset.phase).toBe("choice");
-    expect(githubConnect(h)?.textContent).toBe("Connect with GitHub CLI");
+    expect(githubConnect(h)?.textContent).toBe("Sign in to list private repositories");
+    expect(githubConnect(h)?.classList.contains("onb-secondary")).toBe(true);
     expect(h.doc.querySelector(".add-project-github-advanced")?.textContent)
       .toBe("Use a token instead");
     expect(box?.textContent).not.toContain("0D15-6BD9");

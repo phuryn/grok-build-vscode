@@ -2403,6 +2403,13 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
   color: var(--vscode-foreground);
 }
 .onb-copy.copied { color: var(--vscode-charts-green, #4ec9b0); }
+@media (pointer: coarse) {
+  .onb-cmd .onb-copy {
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+  }
+}
 /* A provider mark inside a connect button. .provider-logo is sized by its
    glyph box elsewhere (100%/100%), so it needs its own size here. */
 .onb-action .provider-logo {
@@ -2444,6 +2451,9 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
   flex: 0 0 auto;
   min-height: 28px;
   padding: 4px 10px;
+}
+@media (pointer: coarse) {
+  .onb-code-entry [data-act="agySignInKey"] { min-height: 44px; }
 }
 /* The remote sign-in panel's "Open the sign-in page" is a real link, because on
    a phone it has to open a real browser tab. It still has to look like the
@@ -2532,7 +2542,7 @@ a.onb-action.onb-secondary:hover {
   row-gap: 0;
   min-width: 0;
 }
-.onb-agent-tile small { color: var(--vscode-descriptionForeground); font-size: 10px; }
+.onb-agent-tile small { color: var(--vscode-descriptionForeground); font-size: .9em; }
 /* "Already opened" — the terminal was launched, so the next press is Done, not
    this one again. Dimmed rather than disabled: re-running the login is still
    legitimate if the terminal was closed by accident. */
@@ -3617,6 +3627,33 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .helper-project svg { flex: none; }
 .helper-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .helper-card .subagent-title { flex: 0 1 auto; }
+@media (max-width: 600px) {
+  .subagent-card:is(.helper-card, .subagent-background) .subagent-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
+    gap: 2px 6px;
+  }
+  :is(.helper-card, .subagent-background) .delegation-name {
+    grid-area: 1 / 2 / 2 / 6;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* The task leads and the agent is a detail, as in the strip above the composer. */
+  :is(.helper-card, .subagent-background) .delegation-name { color: var(--vscode-foreground); font-weight: 600; }
+  :is(.helper-card, .subagent-background) .delegation-kind {
+    grid-area: 2 / 2;
+    color: var(--vscode-descriptionForeground);
+    font-size: .92em;
+    font-weight: 400;
+  }
+  .helper-card .helper-project { grid-area: 2 / 3; max-width: none; }
+  :is(.helper-card, .subagent-background) .delegation-status { grid-area: 2 / 4; }
+  :is(.helper-card, .subagent-background) .delegation-time { grid-area: 2 / 5; margin-left: 0; }
+  :is(.helper-card, .subagent-background) .delegation-chevron { grid-area: 1 / 6; }
+}
 .helper-card .subagent-status { display: inline-flex; gap: 3px; align-items: center; overflow: visible; opacity: 1; }
 .helper-card .subagent-status[data-state]::before {
   content: "";
@@ -4826,6 +4863,11 @@ body.host-wait-visible #startup-strip { display: none; }
   pointer-events: auto;
 }
 .running-work-detail { font-size: 0.92em; flex-shrink: 2; }
+#startup-strip :is(.running-work-label, .running-work-detail) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
 .running-work-clock, .running-work-actions { flex: none; }
 .running-work-clock:empty, .running-work-actions:not(:has(> button:not([hidden]))) { display: none; }
 .running-work-actions button { pointer-events: auto; }
@@ -5357,7 +5399,8 @@ textarea#input {
   color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
 }
 #where-popover button.toolbar-popover-item { justify-content: flex-start; }
-#where-popover .where-item-label { flex: 1 1 auto; }
+#where-popover .rail-menu-text { flex: 1 1 auto; white-space: normal; }
+.project-choice-row .rail-menu-text { flex: 1 1 auto; min-width: 0; white-space: normal; }
 #where-popover button.toolbar-popover-item.active .add-item-icon { color: inherit; }
 /* Every row sits in a 4px gutter with rounded corners. The selected row is
    outlined, and an edge-to-edge row put that outline on the popover's own border
@@ -6326,6 +6369,8 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   resize: none;
   line-height: 1.4;
 }
+.card.question .card-actions[hidden],
+.card .question-other-input[hidden] { display: none; }
 .card .question-other-input:focus {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: -1px;
@@ -7114,6 +7159,7 @@ mjx-container[display="true"] {
    to 600px tall and the code wrapped awkwardly. Wider, and scrollable rather
    than clipped on a short phone screen. */
 .confirm-panel.connect-wizard-panel {
+  position: relative;
   width: min(460px, 100%);
   max-height: min(88vh, 760px);
   display: flex;
@@ -7130,9 +7176,16 @@ mjx-container[display="true"] {
   max-width: none;
   margin-top: 0;
 }
-/* The panel's own actions already read as the flow's controls; the dialog's
-   footer button is the way OUT of the window, so it stays quiet and last. */
-.connect-wizard-panel .confirm-actions { margin-top: 10px; }
+.connect-wizard-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+}
+.connect-wizard-body .onb > :first-child { padding-inline-end: 40px; }
+@media (pointer: coarse) {
+  .connect-wizard-panel .connect-wizard-close { min-width: 44px; min-height: 44px; }
+}
 
 .confirm-panel {
   background: var(--vscode-editorWidget-background, var(--vscode-editor-background));

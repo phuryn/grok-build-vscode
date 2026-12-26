@@ -1270,11 +1270,11 @@ body.vscode-light {
 
 .gfp-changes-notice {
   border-radius: 6px;
-  border-left: 2px solid currentColor;
   padding: 6px 10px;
   background: var(--gfp-hover);
 }
-.gfp-changes-notice-text { margin: 0; }
+.gfp-changes-notice-text { display: flex; align-items: baseline; gap: 6px; margin: 0; }
+.gfp-changes-notice-text svg { align-self: flex-start; margin-top: 2px; width: 14px; height: 14px; flex: none; }
 .gfp-changes-notice-detail {
   margin: 6px 0 0;
   max-height: 120px;
@@ -1485,6 +1485,11 @@ body.vscode-light {
 }
 .gfp-changes-primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, #1177bb); }
 .gfp-changes-primary:disabled { opacity: 0.5; cursor: default; }
+.gfp-changes-primary[aria-busy="true"] {
+  opacity: 1;
+  background: var(--gfp-hover);
+  color: var(--vscode-descriptionForeground, currentColor);
+}
 .gfp-changes-pr-state {
   margin-inline-start: 7px;
   padding: 1px 5px;
@@ -1522,9 +1527,6 @@ body.vscode-light {
      clears, but let longer copy (or larger text) grow rather than clip. */
   min-height: 2.8em;
 }
-/* The all-or-nothing rule, under the buttons it governs. Quieter than the
-   hint above the message — the hint is about the press you are about to make, this is
-   about what that press covers, and it is true whether or not you read it. */
 .gfp-changes-rule {
   margin: 0;
   color: var(--vscode-descriptionForeground, #999);

@@ -158,6 +158,7 @@ export const HOST_CAPABILITIES = {
   // Backend steering dispatch and its per-session capability. Older hosts
   // route Codex to Grok's method, so remotes must require this field.
   remoteSteering: true,
+  steerQueuedWaitsForQuestion: true,
   // `newSession.draftId` is answered with `composerDraftSession`. OPT-IN: an
   // older host opens the conversation but never names the draft back, so a
   // client that keyed a New's text to a private token would strand it there.
@@ -294,6 +295,8 @@ export type HostUiCapabilities = {
   remoteRewind?: boolean;
   /** Backend steering is wired on this host. Absent/false hides remote Steer. */
   remoteSteering?: boolean;
+  /** The host refuses queued Steer while an agent question awaits an answer. */
+  steerQueuedWaitsForQuestion?: boolean;
   /** This remote connection can change the host's Steer by default setting. */
   remoteSteerByDefault?: boolean;
   /**

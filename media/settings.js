@@ -382,6 +382,9 @@
       return flow.message;
     }
     const provider = providerOf(s, id);
+    if (!remoteProviderIsSettled(s, id) && !canSignInFromRemote(env)) {
+      return l10n("Connect on the computer running this workspace, then return here.");
+    }
     const recommended = id === "grok" && hostIsCloud(env) && !provider.connected;
     // On a cloud machine the three agents are NOT equal offers — Grok is the
     // native one (owner, 2026-08-31).
@@ -2374,7 +2377,7 @@
   }
 
   function switchMarkup(on, disabled) {
-    return `<button type="button" class="settings-switch${on ? " on" : ""}" role="switch" aria-checked="${on ? "true" : "false"}"${disabled ? " disabled" : ""}><span class="settings-switch-knob"></span></button>`;
+    return `<span class="settings-switch-control"><input type="checkbox" class="settings-switch${on ? " on" : ""}" role="switch" aria-checked="${on}"${on ? " checked" : ""}${disabled ? " disabled" : ""}><span class="settings-switch-knob" aria-hidden="true"></span></span>`;
   }
 
   function mcpDetail(server) {
@@ -3764,12 +3767,10 @@
 
     if (row.kind === "toggle") {
       control.innerHTML = switchMarkup(!!value, !enabled);
-      if (row.id === "autoCompactEnabled") control.firstElementChild.setAttribute("aria-label", row.title);
-      if (row.id === "steerByDefault") {
-        desc.id = "settings-steer-description";
-        control.firstElementChild.setAttribute("aria-label", row.title);
-        control.firstElementChild.setAttribute("aria-describedby", desc.id);
-      }
+      const sw = control.querySelector(".settings-switch");
+      sw.setAttribute("aria-label", rowTitle(row, snapshot, env));
+      desc.id = row.id === "steerByDefault" ? "settings-steer-description" : "settings-description-" + row.id;
+      sw.setAttribute("aria-describedby", desc.id);
     } else if (row.kind === "select") {
       const select = document.createElement("select");
       select.className = "settings-select";
@@ -4563,9 +4564,14 @@
           const sw = el.querySelector(".settings-switch");
           if (!sw || sw.disabled) return;
           sw.onclick = (e) => {
+            e.preventDefault();
             e.stopPropagation();
             const pending = snapshot.pendingPreferenceValues || {};
             commit(row, !(Object.prototype.hasOwnProperty.call(pending, row.id) ? pending[row.id] : rowValue(row, snapshot)));
+          };
+          el.onclick = (e) => {
+            if (root.matchMedia?.("(pointer: coarse)").matches &&
+                !e.target.closest("a, button, input, select, textarea, label, summary, [role=button]")) sw.click();
           };
         } else if (row.kind === "select") {
           const select = el.querySelector("select");

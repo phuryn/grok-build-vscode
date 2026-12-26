@@ -291,6 +291,9 @@ body.settings-page .settings-surface {
 
 .settings-body {
   flex: 1;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 760px;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -353,6 +356,7 @@ body.settings-page .settings-surface {
   border-bottom: 1px solid color-mix(in oklab, var(--vscode-foreground) 10%, transparent);
 }
 
+.settings-row[data-kind="toggle"] { grid-template-columns: minmax(0, 1fr) max-content; }
 .settings-row-copy {
   min-width: 0;
 }
@@ -715,12 +719,15 @@ body.settings-page .settings-surface {
   }
 }
 
+.settings-switch-control { position: relative; display: inline-flex; }
 .settings-switch {
-  position: relative;
+  appearance: none;
+  box-sizing: border-box;
+  margin: 0;
   width: 34px;
   height: 18px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--vscode-foreground);
   border-radius: 999px;
   background: color-mix(in oklab, var(--vscode-foreground) 28%, transparent);
   cursor: pointer;
@@ -731,6 +738,7 @@ body.settings-page .settings-surface {
    hcDark black, which would render an on switch identical to an off one
    (#139, same class as .popover-check). */
 .settings-switch.on {
+  border-color: transparent;
   background: var(--vscode-charts-blue, var(--vscode-textLink-foreground, #3794ff));
 }
 
@@ -740,6 +748,7 @@ body.settings-page .settings-surface {
 
 .settings-switch-knob {
   position: absolute;
+  pointer-events: none;
   top: 2px;
   left: 2px;
   width: 14px;
@@ -749,20 +758,13 @@ body.settings-page .settings-surface {
   transition: transform 120ms ease;
 }
 
-.settings-switch.on .settings-switch-knob {
+.settings-switch.on + .settings-switch-knob {
   transform: translateX(16px);
 }
 
-@media (pointer: coarse) {
-  .settings-row[data-id="steerByDefault"] .settings-switch:not(:disabled)::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 44px;
-    height: 44px;
-    transform: translate(-50%, -50%);
-  }
+@media (forced-colors: active) {
+  .settings-switch { border-color: ButtonText; }
+  .settings-switch-knob { forced-color-adjust: none; background: ButtonText; }
 }
 
 .settings-text {
@@ -908,11 +910,11 @@ body.settings-page .settings-surface {
 }
 
 @media (max-width: 600px) {
-  .settings-row:not([data-kind="tags"]) {
+  .settings-row:not([data-kind="tags"], [data-kind="toggle"]) {
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
   }
-  .settings-row:not([data-kind="tags"]) .settings-row-control {
+  .settings-row:not([data-kind="tags"], [data-kind="toggle"]) .settings-row-control {
     justify-content: flex-start;
     justify-self: stretch;
     width: 100%;
@@ -929,6 +931,11 @@ body.settings-page .settings-surface {
 }
 
 @media (pointer: coarse) {
+  .settings-row[data-kind="toggle"] {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .settings-row[data-kind="toggle"]:not(.is-disabled) { cursor: pointer; }
   .settings-row[data-id^="managedWorktree-"] .settings-action {
     min-height: 44px;
   }

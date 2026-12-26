@@ -280,7 +280,7 @@ describe("managed worktree settings", () => {
     surface.update({ managedWorktreeSettings: on });
     root.querySelector(selector("managedWorktree-" + id) + " button")!.click();
     expect(posted).toContainEqual({ type: "removeManagedWorktree", id });
-    root.querySelector(selector("worktreesEnabled") + " button")!.click();
+    root.querySelector(selector("worktreesEnabled") + " .settings-switch")!.click();
     expect(posted).toContainEqual({ type: "setManagedWorktrees", key: "enabled", value: false });
     expect(root.querySelector(selector("managedWorktreeList"))).toBeNull();
     surface.dispose();
@@ -652,7 +652,7 @@ describe("dialogs above renderer layers", () => {
     click(h.window, [...h.doc.querySelectorAll(".rail-menu-item")].find((el) => el.textContent?.includes("Clone from GitHub"))!);
   };
   const closeAdd = (h: H) => click(h.window, h.doc.querySelector(".add-project-btn:not(.add-project-primary)")!);
-  const closeWizard = (h: H) => click(h.window, h.doc.querySelector(".connect-wizard-panel > .confirm-actions button")!);
+  const closeWizard = (h: H) => click(h.window, h.doc.querySelector(".connect-wizard-panel > .connect-wizard-close")!);
 
   it("Back cancels sign-in and keeps the layers underneath", () => {
     const h = bootLayers("both");
@@ -715,7 +715,13 @@ describe("dialogs above renderer layers", () => {
     blocked(h);
     expect(h.changes).toEqual([h.depth + 1]);
     if (exit === "Escape") keydown(h.window, { key: "Escape" });
-    else if (exit === "Close") closeWizard(h);
+    else if (exit === "Close") {
+      expect(h.doc.querySelector(".connect-wizard-body")?.textContent).toContain("Sign-in can finish after you close this dialog.");
+      expect(h.doc.querySelector('[data-act="cancelDeviceLogin"]')?.textContent).toBe("Cancel sign-in");
+      h.posted.length = 0;
+      closeWizard(h);
+      expect(h.posted.some(message => message.type === "cancelDeviceLogin")).toBe(false);
+    }
     else if (exit === "backdrop") click(h.window, h.doc.querySelector(".connect-wizard-overlay")!);
     else if (exit === "cancel flow") click(h.window, h.doc.querySelector('.connect-wizard-overlay [data-act="cancelDeviceLogin"]')!);
     else if (exit === "flow gone") wizardFrame(h, null);
@@ -2713,6 +2719,23 @@ function mountAt(category: string, opts: {
   return { window, root, posted, types, surface };
 }
 
+it("toggles a setting from the whole row on touch and keeps mouse clicks on the switch", () => {
+  const { window, root, posted } = mountAt("general", { snapshot: { appPurpose: "coding", showThinking: false } });
+  const row = root.querySelector('[data-id="showThinking"]')!;
+  const description = row.querySelector(".settings-row-desc") as HTMLElement;
+  const control = row.querySelector(".settings-switch") as HTMLInputElement;
+  expect(control.type).toBe("checkbox");
+  const matches = vi.spyOn(window, "matchMedia");
+  matches.mockReturnValue({ matches: false } as ReturnType<typeof window.matchMedia>);
+  posted.length = 0;
+  description.click();
+  expect(posted).toEqual([]);
+  matches.mockReturnValue({ matches: true } as ReturnType<typeof window.matchMedia>);
+  description.click();
+  expect(posted).toEqual([{ type: "setShowThinking", value: true }]);
+  window.close();
+});
+
 describe("Muse settings parity", () => {
   const museDefaults = { shellSandbox: true, sandboxNetwork: "proxy-only", trustWorkspaces: true };
   it("carries the host's Windows restriction through the chat Settings snapshot", () => {
@@ -3297,8 +3320,9 @@ describe("Providers refresh", () => {
       snapshot: { providers: [{ id: "grok", connected: false }] },
     });
     expect(old.root.querySelector('[data-id="providerGrokRemote"]')).toBeNull();
-    expect(old.root.querySelector('[data-id="providerGrokStatus"]')).toBeTruthy();
-    expect(old.root.querySelector('[data-id="providerGrokStatus"] button')).toBeNull();
+    const status = old.root.querySelector('[data-id="providerGrokStatus"]');
+    expect(status?.textContent).toContain("Connect on the computer running this workspace, then return here.");
+    expect(status?.querySelector("button")).toBeNull();
   });
 
   it("stays off a host that never reported its providers", () => {

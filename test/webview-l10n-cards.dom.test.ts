@@ -393,7 +393,8 @@ it("localizes the IDE agent grid, missing CLIs, terminal sign-in and connected p
   };
   show("connect-agent");
   expect([...panel.querySelectorAll<HTMLElement>(".onb-agent-tile")].map((tile) => tile.dataset.provider)).toEqual(providers);
-  expect(el(doc, "#welcome-version").textContent).toBe("Connect an agent");
+  expect(el(doc, "#welcome-version").hidden).toBe(true);
+  expect(el(panel, ".onb-heading").textContent).toBe(pseudo("Connect an agent"));
   click(window, el(panel, '[data-provider="grok"]'));
   expect(posted).toContainEqual({ type: "runGrokLogin", provider: "grok" });
   expectLocalized(panel, "onboarding");
@@ -439,7 +440,11 @@ it("localizes DeepSeek's key choices and the IDE's Muse and Antigravity sign-in 
   dispatch(window, { type: "initialState", capabilities: { remoteAgentSignIn: true } });
   const panel = el(doc, "#welcome-onboarding");
   const wizard = () => el(doc, ".connect-wizard-panel");
-  const closeWizard = () => click(window, el(wizard(), ".confirm-btn"));
+  const closeWizard = () => {
+    const close = el(wizard(), ".connect-wizard-close");
+    expect(close.getAttribute("aria-label")).toBe(pseudo("Close"));
+    click(window, close);
+  };
   for (const keySource of [undefined, "saved", "environment"]) {
     dispatch(window, { type: "providerState", providers: [{ id: "deepseek", connected: false, keySource }] });
     dispatch(window, { type: "onboarding", state: "deepseek-login", provider: "deepseek" });

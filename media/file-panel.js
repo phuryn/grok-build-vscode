@@ -735,6 +735,7 @@
   }
 
   const ICON = {
+    warning: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.1 2.8a1 1 0 0 1 1.8 0l5.2 9a1 1 0 0 1-.9 1.5H2.8a1 1 0 0 1-.9-1.5zM8 6v2.8m0 2v.1"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
     chevronRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
     chevronDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
@@ -2700,8 +2701,8 @@
       paintChangesButton();
       if (changesMode) {
         paintRefresh();
-        renderChanges();
         void loadPullRequest();
+        renderChanges();
       }
     }
 
@@ -2721,19 +2722,24 @@
       state.pullRequests.delete(key);
       state.pullRequests.set(key, entry);
       if (state.pullRequests.size > 32) state.pullRequests.delete(state.pullRequests.keys().next().value);
+      let timeout;
       try {
-        const answer = await access.gitPullRequest(currentScope.id, {
-          expectedBranch: snapshot.branch, expectedHead: snapshot.head,
-        });
+        const answer = await Promise.race([
+          access.gitPullRequest(currentScope.id, {
+            expectedBranch: snapshot.branch, expectedHead: snapshot.head,
+          }),
+          new Promise(resolve => { timeout = win.setTimeout(resolve, 65_000); }),
+        ]);
         if (answer?.ok) entry.result = answer.pullRequest;
       } catch (_) {
         // A dropped read keeps the last answer until a later refresh succeeds.
       } finally {
+        win.clearTimeout(timeout);
         entry.pending = false;
         entry.expires = Date.now() + (entry.result ? 60_000 : 5_000);
       }
       if (!destroyed && currentState?.changes === state && pullRequestKey(state.snapshot) === key
-        && state.pullRequests.get(key) === entry && entry.result !== old?.result) renderChanges();
+        && state.pullRequests.get(key) === entry && (!old?.result || entry.result !== old.result)) renderChanges();
     }
 
     async function createPullRequest(state, key, snapshot) {
@@ -2886,8 +2892,8 @@
       paintChangesButton();
       const moved = result && !result.ok && result.snapshot && request.expectedBranch !== undefined
         && result.snapshot.branch !== request.expectedBranch;
-      if (moved) showBranchNotice(); else renderChanges();
       if (changesMode) void loadPullRequest();
+      if (moved) showBranchNotice(); else renderChanges();
     }
 
     function leavePanelFor(run) {
@@ -3090,7 +3096,8 @@
         notice.className = "gfp-changes-notice gfp-changes-" + state.notice.tone;
         const line = doc.createElement("p");
         line.className = "gfp-changes-notice-text";
-        line.textContent = state.notice.text;
+        if (state.notice.tone === "warn") line.innerHTML = ICON.warning;
+        line.append(state.notice.text);
         notice.appendChild(line);
         if (state.notice.detail) {
           const detail = doc.createElement("pre");
@@ -3232,7 +3239,9 @@
       const wrap = doc.createElement("div");
       wrap.className = "gfp-changes-actions";
       const key = pullRequestKey(snapshot);
-      let pullRequest = key && pullRequestsAvailable() ? state.pullRequests.get(key)?.result : null;
+      const lookup = key && pullRequestsAvailable() ? state.pullRequests.get(key) : null;
+      let pullRequest = lookup?.result;
+      const checking = lookup?.pending && !pullRequest;
       if (pullRequest?.kind === "ask" && typeof ui.askAgent !== "function") pullRequest = null;
       if (pullRequest?.kind === "create" && typeof access.gitCreatePullRequest !== "function") pullRequest = null;
       const primary = changesPrimaryAction(snapshot, { message: state.message, pullRequest });
@@ -3268,7 +3277,8 @@
       const runBtn = doc.createElement("button");
       runBtn.type = "button";
       runBtn.className = "gfp-changes-primary";
-      runBtn.textContent = state.running ? "Working\u2026" : primary.label;
+      runBtn.textContent = state.running ? "Working\u2026" : checking ? l10n("Checking for a pull request…") : primary.label;
+      if (checking) runBtn.setAttribute("aria-busy", "true");
       if (primary.op === "viewPr") {
         const badge = doc.createElement("span");
         badge.className = "gfp-changes-pr-state";
@@ -3294,19 +3304,13 @@
       const actionRow = doc.createElement("div");
       actionRow.className = "gfp-changes-action-row";
       actionRow.appendChild(runBtn);
-      wrap.appendChild(actionRow);
-
-      // The rule, said under the buttons rather than in the README. The owner
-      // asked "all files or nothing? is that correct?" — which is the question
-      // a person has at exactly this moment, and the answer was nowhere on the
-      // screen where they have it. Lifted from the prototype, whose footer
-      // does the same job.
       if (files.length) {
         const rule = doc.createElement("p");
         rule.className = "gfp-changes-rule";
-        rule.textContent = "Every not-committed file goes in. To leave one out, open it and discard its changes first.";
+        rule.textContent = l10n("Commits every changed file. To commit only some of them, use your editor or Git.");
         wrap.appendChild(rule);
       }
+      wrap.appendChild(actionRow);
 
       const commitOnly = changesCommitOnlyAction(snapshot, { message: state.message });
       if (commitOnly.show) {

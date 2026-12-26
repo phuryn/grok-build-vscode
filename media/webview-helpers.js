@@ -3035,21 +3035,17 @@
 
     const githubChoice = doc.createElement("div");
     githubChoice.className = "add-project-github-choice";
-    const githubChoiceHeading = doc.createElement("div");
-    githubChoiceHeading.className = "add-project-github-heading";
-    githubChoiceHeading.textContent = l10n("Connect {0}", "GitHub");
     const githubChoiceDesc = doc.createElement("p");
     githubChoiceDesc.className = "add-project-github-desc";
     githubChoiceDesc.textContent = l10n("Sign in with the {0}. You will open a link and confirm a short code.", "GitHub CLI");
     const githubConnect = doc.createElement("button");
     githubConnect.type = "button";
-    githubConnect.className = "onb-action add-project-github-connect";
-    githubConnect.textContent = l10n("Connect with {0}", "GitHub CLI");
+    githubConnect.className = "onb-action onb-secondary add-project-github-connect";
+    githubConnect.textContent = l10n("Sign in to list private repositories");
     const githubAdvanced = doc.createElement("button");
     githubAdvanced.type = "button";
     githubAdvanced.className = "add-project-github-advanced";
     githubAdvanced.textContent = l10n("Use a token instead");
-    githubChoice.appendChild(githubChoiceHeading);
     githubChoice.appendChild(githubChoiceDesc);
     githubChoice.appendChild(githubConnect);
     githubChoice.appendChild(githubAdvanced);

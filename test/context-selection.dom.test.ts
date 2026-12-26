@@ -72,7 +72,8 @@ describe("context-window controls", () => {
     const children = [...h.doc.getElementById("context-popover")!.children];
     const at = (selector: string) => children.findIndex((el) => el.matches(selector));
     expect(children[0].textContent).toContain("Context used");
-    expect(at(".context-window-control")).toBe(at(".context-compact") + 1);
+    expect(at(".context-compact-note")).toBe(at(".context-compact") + 1);
+    expect(at(".context-window-control")).toBe(at(".context-compact-note") + 1);
     expect(at(".subscription-usage")).toBeGreaterThan(at(".context-window-control"));
     if (purpose === "coding") expect(children.findIndex((el) => el.textContent === "In this window")).toBeGreaterThan(at(".context-window-control"));
   });

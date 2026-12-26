@@ -24,7 +24,7 @@ function tap(view: Harness, item: Element) {
   item.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }));
 }
 
-function surface(name: string) {
+function surface(name: string, steerQueuedWaitsForQuestion?: true) {
   const remote = name === "phone";
   const v = bootWebview({
     remote, vscode: name === "vscode", ready: false, beforeScripts: w => {
@@ -37,7 +37,7 @@ function surface(name: string) {
   });
   views.push(v);
   const post = (frame: any) => dispatch(v.window, frame);
-  post({ type: "initialState", cwd: "/demo", steerByDefault: false, capabilities: { remoteSteering: true, queueSendChips: true } });
+  post({ type: "initialState", cwd: "/demo", steerByDefault: false, capabilities: { remoteSteering: true, queueSendChips: true, steerQueuedWaitsForQuestion } });
   post({ type: "session", provider: "codex", sessionId: "alpha", models: [] });
   post({ type: "agentStart" });
   post({ type: "setBusy", value: true, locked: false });
@@ -49,6 +49,27 @@ function surface(name: string) {
   v.posted.length = 0;
   return { v, input, queue, post, remove, undo };
 }
+
+it.each([true, undefined] as const)("uses the host's question-aware Steer capability (%s)", capability => {
+  const { v, queue, post } = surface("phone", capability);
+  post({ type: "steeringState", provider: "codex", supported: true });
+  queue("Use the example.");
+  expect(v.doc.querySelector(".queued-steer")).not.toBeNull();
+
+  post({ type: "questionRequest", req: { id: 1, questions: [{ question: "Which file?", options: [{ label: "README" }] }] } });
+  if (capability) {
+    expect(v.doc.querySelector(".queued-steer")).toBeNull();
+    expect(v.doc.querySelector(".queued-reason")?.textContent).toContain("until the question is answered");
+    expect(v.doc.querySelector(".queued-text")?.textContent).toBe("Use the example.");
+  } else {
+    expect(v.doc.querySelector(".queued-steer")).not.toBeNull();
+    expect(v.doc.querySelector(".queued-reason")).toBeNull();
+  }
+  post({ type: "questionResolved", requestId: 1, outcome: "closed" });
+  expect(v.doc.querySelector(".queued-reason")).toBeNull();
+  tap(v, v.doc.querySelector(".queued-steer")!);
+  expect(v.posted).toContainEqual({ type: "steerSend", fromQueue: true, text: "Use the example." });
+});
 
 describe.each(["vscode", "desktop", "phone"])("Queue actions on %s", name => {
   it("uses the queue text as Edit and keeps the later draft", () => {

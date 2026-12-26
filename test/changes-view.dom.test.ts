@@ -148,6 +148,7 @@ function harness(options: {
   gitEnabled?: () => boolean;
   pollChanges?: () => boolean;
   omitGit?: boolean;
+  pullRequest?: () => Promise<unknown>;
   askAgent?: (text: string) => void;
   openSettings?: () => void;
   presentation?: "overlay" | "dock";
@@ -199,6 +200,10 @@ function harness(options: {
   };
   if (options.write) access.write = options.write;
   if (!options.omitGit) {
+    if (options.pullRequest) {
+      access.gitPullRequest = options.pullRequest;
+      access.gitCreatePullRequest = async () => ({ ok: false });
+    }
     access.gitStatus = async () => {
       statusCalls += 1;
       if (options.status) return options.status();
@@ -254,6 +259,36 @@ function harness(options: {
     },
   };
 }
+
+it.each(["answer", "timeout"] as const)("replaces the pull request lookup in place after %s", async outcome => {
+  let reply!: (result: unknown) => void;
+  let expire!: () => void;
+  const h = harness({
+    snapshot: snap({ branch: "feature", head: "a".repeat(40) }),
+    pullRequest: () => new Promise(resolve => { reply = resolve; }),
+  });
+  const originalTimer = h.window.setTimeout.bind(h.window);
+  vi.spyOn(h.window, "setTimeout").mockImplementation((fn, delay, ...args) => {
+    if (delay !== 65_000) return originalTimer(fn, delay, ...args);
+    expire = () => { if (typeof fn === "function") fn(); };
+    return 0;
+  });
+  await h.open();
+  const slot = () => h.q(".gfp-changes-action-row .gfp-changes-primary")!;
+  expect(slot().textContent).toBe("Checking for a pull request…");
+  if (outcome === "answer") reply({ ok: true, pullRequest: { kind: "create" } });
+  else expire();
+  await settle();
+  expect(slot().textContent).toBe(outcome === "answer" ? "Create pull request" : "Commit");
+  expect(slot().hasAttribute("disabled")).toBe(outcome === "timeout");
+  if (outcome === "timeout") {
+    reply({ ok: true, pullRequest: { kind: "create" } });
+    await settle();
+    expect(slot().textContent).toBe("Commit");
+  }
+  h.panel.destroy();
+  await h.window.close();
+});
 
 describe("the sentence at the top", () => {
   it("names conflicts first, because they are the only state that blocks committing", () => {

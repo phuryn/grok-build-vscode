@@ -38,7 +38,7 @@ const onb = (h: Harness) =>
   ?? (h.doc.querySelector("#welcome-onboarding") as HTMLElement);
 const text = (h: Harness) => (onb(h).textContent || "").replace(/\s+/g, " ").trim();
 const actions = (h: Harness) =>
-  [...onb(h).querySelectorAll(".onb-action")].map((el) => (el.textContent || "").trim());
+  [...onb(h).querySelectorAll(".onb-action")].map((el) => (el.querySelector("strong")?.textContent || el.textContent || "").trim());
 const byAct = (h: Harness, act: string) =>
   onb(h).querySelector(`[data-act="${act}"]`) as HTMLElement | null;
 
@@ -158,7 +158,7 @@ describe("a phone with nothing connected", () => {
     dispatch(h.window, { type: "onboarding", state: "connect-agent", platform: "linux" });
     expect(text(h)).not.toMatch(/not available yet/i);
     expect(actions(h)).toEqual([
-      "Connect Grok Build (recommended)",
+      "Connect Grok Build (Recommended)",
       "Connect Codex",
       "Connect Claude Code",
     ]);
@@ -171,10 +171,21 @@ describe("a phone with nothing connected", () => {
     expect(h.posted).toEqual([{ type: "runGrokLogin", provider: "grok" }]);
   });
 
-  it("promises no password is typed here, because that is the question being asked", () => {
+  it("explains how each provider signs in beside its action", () => {
     const h = boot({ remote: true });
-    onboarding(h, {});
-    expect(text(h)).toMatch(/no password is typed here/i);
+    const deepseek = { id: "deepseek", connected: false, remoteSetup: true };
+    const antigravity = { id: "agy", connected: false, remoteSetup: true };
+    dispatch(h.window, { type: "providerState", providers: [deepseek, antigravity] });
+    onboarding(h, { state: "connect-agent", provider: undefined });
+    expect(onb(h).querySelector(".onb-heading")?.textContent).toBe("Connect an agent");
+    expect(h.doc.getElementById("welcome-version")?.textContent).toBe("");
+    expect(onb(h).querySelector('[data-provider="grok"] small')?.textContent).toBe("Open a link and confirm a short code.");
+    expect(onb(h).querySelector('[data-provider="claude"] small')?.textContent).toBe("Open a link and paste the code it gives you.");
+    expect(onb(h).querySelector('[data-provider="deepseek"] small')?.textContent).toBe("Requires a DeepSeek API key.");
+    expect(onb(h).querySelector('[data-provider="agy"] small')?.textContent).toBe("Use a Gemini API key");
+    dispatch(h.window, { type: "providerState", providers: [deepseek, { ...antigravity, googleSignInPaste: true }] });
+    onboarding(h, { state: "connect-agent", provider: undefined });
+    expect(onb(h).querySelector('[data-provider="agy"] small')?.textContent).toBe("Use your Google account or a Gemini API key.");
   });
 });
 
@@ -201,10 +212,10 @@ describe("while the flow runs", () => {
     expect(onb(h).querySelector(".onb-cmd code")?.textContent).toBe("SDCN-9XZS");
   });
 
-  it("tells the reader not to press anything else", () => {
+  it("explains that closing the dialog keeps sign-in running", () => {
     const h = boot({ remote: true });
     onboarding(h, { device: { status: "waiting", url: "https://x.test/d", code: "AAAA-BBBB" } });
-    expect(text(h)).toMatch(/finishes on its own/i);
+    expect(text(h)).toContain("Sign-in can finish after you close this dialog.");
   });
 
   it("still shows the link when the CLI printed no code", () => {
@@ -228,7 +239,7 @@ describe("while the flow runs", () => {
     });
     expect(onb(h).querySelector(".onb-code-input")).toBeTruthy();
     expect(onb(h).querySelector(".onb-cmd code")).toBeNull();
-    expect(text(h)).not.toMatch(/finishes on its own/i);
+    expect(text(h)).not.toContain("Sign-in can finish after you close this dialog.");
     const input = onb(h).querySelector(".onb-code-input") as HTMLInputElement;
     input.value = "paste-me-now";
     h.posted.length = 0;
@@ -251,7 +262,7 @@ describe("while the flow runs", () => {
     });
     expect(onb(h).querySelector(".onb-code-input")).toBeNull();
     expect(byAct(h, "submitDeviceLoginCode")).toBeNull();
-    expect(text(h)).toMatch(/finishes on its own/i);
+    expect(text(h)).toContain("Sign-in can finish after you close this dialog.");
   });
 
   it("does not submit a blank paste", () => {

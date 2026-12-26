@@ -3000,8 +3000,14 @@
         closePopovers();
       };
     }
-    if (globalThis.GrokWebviewHelpers.providerSupports(state.activeProvider, "compact")) lead.appendChild(act);
-    if (state.commands.some(cmd => cmd?.name === "compact" && cmd._meta?.["afk/compact"] === true)) lead.appendChild(act);
+    if (globalThis.GrokWebviewHelpers.providerSupports(state.activeProvider, "compact")
+      || state.commands.some(cmd => cmd?.name === "compact" && cmd._meta?.["afk/compact"] === true)) {
+      lead.appendChild(act);
+      const note = document.createElement("div");
+      note.className = "popover-fineprint context-compact-note";
+      note.textContent = l10n("Summarizes earlier messages to make room.");
+      lead.appendChild(note);
+    }
     if (state.activeProvider === "deepseek") {
       const note = document.createElement("div");
       note.className = "popover-fineprint";
@@ -4828,6 +4834,11 @@
     if (!keepMenu) input.focus();
   }
 
+  function worktreeWhereDescription(where) {
+    return where === "worktree" ? l10n("This chat works in its own copy of the project.")
+      : l10n("The agent edits files and runs commands in this project.");
+  }
+
   whereBtn.onclick = (event) => {
     event.stopPropagation();
     const options = desktopWorktreeOptions();
@@ -4847,7 +4858,7 @@
       item.setAttribute("aria-pressed", String(active));
       // The same glyphs the chip shows, and the mode menu's check on the choice.
       item.innerHTML = `<span class="add-item-icon" aria-hidden="true">${icon}</span>`
-        + `<span class="where-item-label">${escapeHtml(label)}</span>`
+        + `<span class="rail-menu-text"><span class="where-item-label">${escapeHtml(label)}</span><small class="rail-menu-desc">${escapeHtml(worktreeWhereDescription(where))}</small></span>`
         + (active ? '<span class="popover-check" aria-hidden="true">✓</span>' : "");
       item.onclick = (event) => {
         event.stopPropagation();
@@ -8311,9 +8322,6 @@
       btn.disabled = !!item.disabled || !!(item.allowed && !item.allowed());
       if (item.allowed) btn._railActionAllowed = () => !item.disabled && item.allowed();
       if (item.title) btn.title = item.title;
-      // A description is optional and only the Add project menu uses one: its
-      // three entries differ by a verb, and "New project" vs "Import a folder"
-      // is not self-explanatory until you have used both.
       btn.innerHTML = `<span class="rail-menu-icon">${item.icon || ""}</span>` +
         (item.description
           ? `<span class="rail-menu-text"><span class="rail-menu-label"></span><small class="rail-menu-desc"></small></span>`
@@ -10723,6 +10731,7 @@
         { heading: l10n("Where") },
         ...[["project", l10n("Project folder"), ICON.folder], ["worktree", l10n("New worktree"), ICON.gitBranch]].map(([id, label, icon]) => ({
           where: id, label, icon, checked: where.where === id,
+          description: worktreeWhereDescription(id),
           onSelect: () => chooseWorktreeWhere(id, desktopWorktreeOptions(), true),
         })),
         null, { heading: l10n("Project") }, ...projects,
@@ -10888,12 +10897,14 @@
     return container;
   }
 
-  function projectChoiceRow(label, icon, current, onPick, value) {
+  function projectChoiceRow(label, icon, current, onPick, value, description) {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "toolbar-popover-item project-choice-row";
     if (value === undefined) row.setAttribute("aria-pressed", String(!!current));
-    row.innerHTML = `<span class="project-choice-mark rail-twisty">${icon || ""}</span><span class="project-choice-label">${escapeHtml(label)}</span>` +
+    const copy = `<span class="project-choice-label">${escapeHtml(label)}</span>`;
+    row.innerHTML = `<span class="project-choice-mark rail-twisty">${icon || ""}</span>` +
+      (description ? `<span class="rail-menu-text">${copy}<small class="rail-menu-desc">${escapeHtml(description)}</small></span>` : copy) +
       (value !== undefined ? `<span class="picker-value">${escapeHtml(value)}</span>${ICON.chevronRight}` : current ? '<span class="popover-check">✓</span>' : "");
     row.onclick = event => { event.stopPropagation(); onPick(); };
     return row;
@@ -10978,7 +10989,7 @@
             if (!valid()) return;
             chooseWorktreeWhere(id, desktopWorktreeOptions(), true);
             rootPage("where");
-          }));
+          }, undefined, worktreeWhereDescription(id)));
         }
         show(l10n("Where"), choices);
       }, pending ? "" : where.where === "worktree" ? l10n("New worktree") : l10n("Project folder"));
@@ -12776,7 +12787,7 @@
     // Actionable onboarding and errors always stay.
     // An on-demand CLI update sets no startup stage, so its line stays unless
     // the strip is showing one right now.
-    ver.hidden = state.startupStatusSeen && (/^(Starting|Connecting|Loading conversation|Connected(?: · v.*)?)$/.test(text)
+    ver.hidden = !text || state.startupStatusSeen && (/^(Starting|Connecting|Loading conversation|Connected(?: · v.*)?)$/.test(text)
       || text === "Updating Grok Build CLI" && !!state.startupStatus);
     ver.classList.toggle("welcome-status-busy", !!busy);
     ver.dataset.status = busy ? text : "";
@@ -14857,7 +14868,8 @@
       `</div>`;
     }
     const cancel = `<button class="onb-action onb-secondary" type="button" data-act="cancelDeviceLogin" `
-      + `data-provider="${escapeHtml(provider)}">${escapeHtml(l10n("Cancel"))}</button>`;
+      + `data-provider="${escapeHtml(provider)}">${escapeHtml(l10n("Cancel sign-in"))}</button>`;
+    const canClose = `<p class="onb-desc">${escapeHtml(l10n("Sign-in can finish after you close this dialog."))}</p>`;
 
     if (device && device.status === "waiting" && device.url) {
       const paste = !!device.needsCode;
@@ -14920,13 +14932,8 @@
               .join("")}</ol>`
           : "") +
         cancel +
-        // Device-code finishes without another tap. Paste-code does not, until
-        // the code has been written back.
-        `<p class="onb-desc">${paste
-          ? (device.submitted
-            ? `${pasteAddress ? "Address" : "Code"} sent &mdash; keep this page open, it finishes on its own.`
-            : `This page stays open so you can paste the ${pasteAddress ? "address" : "code"} back.`)
-          : escapeHtml(l10n("Keep this page open — it finishes on its own."))}</p>` +
+        (device.submitted ? `<p class="onb-desc" role="status">${escapeHtml(l10n(pasteAddress ? "Address sent." : "Code sent."))}</p>` : "") +
+        (!paste || device.submitted ? canClose : "") +
       `</div>`;
     }
 
@@ -14939,7 +14946,7 @@
             ? "Starting Antigravity&hellip; the Google sign-in link will appear here."
             : escapeHtml(l10n("Starting Antigravity… Google's sign-in opens in your browser in a moment.")))
           : escapeHtml(l10n("Asking the {0} CLI for a sign-in code…", name))}</p>` +
-        cancel +
+        cancel + canClose +
       `</div>`;
     }
 
@@ -14947,7 +14954,7 @@
       status("Confirming sign-in");
       return `<div class="onb">` +
         `<p class="onb-heading">${escapeHtml(l10n("Almost there"))}</p>` +
-        `<p class="onb-desc">${escapeHtml(l10n("Signed in — confirming the credential on this machine…"))}</p>` +
+        `<p class="onb-desc">${escapeHtml(l10n("Signed in — confirming the credential on this machine…"))}</p>` + canClose +
       `</div>`;
     }
 
@@ -15006,7 +15013,7 @@
     // offer each rather than guessing which one the person wants. The client
     // does not decide which of these can work headlessly — it asks, and the host
     // answers `unavailable` with a reason for any that cannot.
-    status("Connect an agent");
+    status("");
     // A cloud machine with NOTHING connected gets the whole menu, even when the
     // frame names one provider (the session's agent needing auth). On a fresh
     // machine that narrowing hid the choice entirely: the owner saw only Grok
@@ -15022,18 +15029,23 @@
     const cloudHost = !!(state.hostCaps && state.hostCaps.remoteAgentSignOut);
     const buttons = offer
       .map((id) => {
-        const label = id === "vibe" ? l10n("Connect {0}", l10n("Mistral Vibe (experimental)")) : cloudHost && id === "grok" ? `Connect ${NAMES[id]} (recommended)` : l10n("Connect {0}", NAMES[id]);
+        const label = id === "vibe" ? l10n("Connect {0}", l10n("Mistral Vibe (experimental)"))
+          : cloudHost && id === "grok" ? l10n("{0} (Recommended)", l10n("Connect {0}", NAMES[id])) : l10n("Connect {0}", NAMES[id]);
+        const method = id === "deepseek"
+          ? (state.providers.some(p => p.id === id && p.keySource) ? l10n("Uses your existing API key.") : l10n("Requires a DeepSeek API key."))
+          : id === "agy" ? l10n(agyGoogleAvailable() ? "Use your Google account or a Gemini API key." : "Requires a Gemini API key.")
+          : id === "claude" ? l10n("Open a link and paste the code it gives you.")
+          : l10n("Open a link and confirm a short code.");
         // The mark the reader already knows from the model picker and the
         // provider rows. currentColor, so it takes the button's foreground.
-        return `<button class="onb-action" type="button" data-act="connectRemote" data-provider="${id}">`
-          + providerLogoMarkup(id)
-          + `<span>${escapeHtml(label)}</span></button>`;
+        return `<button class="onb-action onb-agent-tile" type="button" data-act="connectRemote" data-provider="${id}">`
+          + `<span class="onb-agent-mark">${providerLogoMarkup(id)}</span>`
+          + `<span><strong>${escapeHtml(label)}</strong><small>${escapeHtml(method)}</small></span></button>`;
       })
       .join("");
     return `<div class="onb">` +
-      `<p class="onb-heading">${provider ? escapeHtml(l10n("Connect {0}", name)) : "Connect an agent"}</p>` +
-      `<p class="onb-desc">${escapeHtml(l10n("Sign in with your own account. You will open a link and confirm a short code — no password is typed here, and nothing is stored on this page."))}</p>` +
-      buttons +
+      `<p class="onb-heading">${escapeHtml(l10n("Connect an agent"))}</p>` +
+      `<div class="onb-agent-grid">${buttons}</div>` +
     `</div>`;
   }
 
@@ -15090,18 +15102,16 @@
     const body = document.createElement("div");
     body.className = "connect-wizard-body";
     panel.appendChild(body);
-    const actions = document.createElement("div");
-    actions.className = "confirm-actions";
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
-    closeBtn.className = "confirm-btn";
-    closeBtn.textContent = l10n("Close");
+    closeBtn.className = "icon-btn connect-wizard-close";
+    closeBtn.setAttribute("aria-label", l10n("Close"));
+    closeBtn.innerHTML = ICON.x;
     // Closing the window never cancels the sign-in: the flow lives on the host
     // and finishes on its own, which is exactly what the card promises.
     // Cancelling is a separate, explicit button inside the panel.
     closeBtn.onclick = (e) => { e.stopPropagation(); closeConnectWizard(); };
-    actions.appendChild(closeBtn);
-    panel.appendChild(actions);
+    panel.prepend(closeBtn);
     overlay.appendChild(panel);
     overlay.onclick = (e) => { if (e.target === overlay) { e.stopPropagation(); closeConnectWizard(); } };
     const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeConnectWizard(); } };
@@ -15647,7 +15657,7 @@
       return;
     }
     if (mode === "connect-agent") {
-      if (ver) setWelcomeStatus("Connect an agent", false);
+      if (ver) setWelcomeStatus("", false);
       onb.innerHTML =
         `<div class="onb onb-connect">` +
           `<p class="onb-heading">${escapeHtml(l10n("Connect an agent"))}</p>` +
@@ -15675,7 +15685,7 @@
             // DeepSeek's tile on a remote needs the host's remoteSetup: an older
             // host drops a remote's DeepSeek connect without any reply.
             (vibeAdvertised && providerSetupAvailable("vibe") && state.providers.some(p => p.id === "vibe" && p.vibeCli) ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="vibe"><span class="onb-agent-mark">${providerLogoMarkup("vibe")}</span><span><strong>Mistral Vibe</strong><small>${escapeHtml(l10n("Experimental"))}</small></span></button>` : "") +
-            (deepseekAdvertised && providerSetupAvailable("deepseek") ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="deepseek"><span class="onb-agent-mark">${providerLogoMarkup("deepseek")}</span><span><strong>DeepSeek</strong><small>${escapeHtml(l10n("Official {0}", "dsh"))}</small></span></button>` : "") +
+            (deepseekAdvertised && providerSetupAvailable("deepseek") ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="deepseek"><span class="onb-agent-mark">${providerLogoMarkup("deepseek")}</span><span><strong>DeepSeek</strong><small>${escapeHtml(l10n("Requires a DeepSeek API key."))}</small></span></button>` : "") +
             (agyAdvertised ? `<button class="onb-agent-tile onb-action" type="button" data-act="connectProvider" data-provider="agy">` +
               `<span class="onb-agent-mark">${providerLogoMarkup("agy")}</span><span><strong>Antigravity</strong><small>Google Antigravity</small></span>` +
             `</button>` : "") +
@@ -23463,6 +23473,7 @@ ${fullText}`
     let resolution;
     const updateSubmit = () => {
       if (!submitBtn) return;
+      submitBtn.parentElement.hidden = oneClick && !otherSelected[0];
       const built = buildQuestionAnswers(questions, effectiveSelections());
       const otherComplete = otherSelected.every((selected, qi) => !selected || !!otherText[qi].trim());
       submitBtn.disabled = !built.allAnswered || !otherComplete;
@@ -23496,6 +23507,7 @@ ${fullText}`
         }
       });
       ensureActivityIndicator();
+      if (state.hostCaps?.steerQueuedWaitsForQuestion) renderQueuedBlocks();
     };
     const offerRecovery = () => {
       if (el.querySelector(".question-recover")) return;
@@ -23697,6 +23709,7 @@ ${fullText}`
 
     appendTranscriptChild(el);
     for (const autosize of sizeRestoredInputs) autosize();
+    if (state.hostCaps?.steerQueuedWaitsForQuestion) renderQueuedBlocks();
     forceScrollToBottom(); // a pending question must be visible (#16)
   }
 
@@ -24747,13 +24760,17 @@ ${fullText}`
     const slowAfter = startup.provider === "deepseek" ? 45 : 20;
     const slow = seconds >= slowAfter && startup.stage !== "updating";
     const provider = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek", vibe: "Mistral Vibe" }[startup.provider] || "Grok";
-    const count = Number.isInteger(startup.messageCount) && startup.messageCount >= 0 ? startup.messageCount + " " : "";
-    const label = { updating: "Updating the " + provider + " CLI", starting: "Starting " + provider,
-      opening: "Opening the conversation", loading: "Loading " + count + "messages" }[startup.stage];
+    const count = Number.isInteger(startup.messageCount) && startup.messageCount >= 0 ? startup.messageCount : null;
+    const label = {
+      updating: l10n("Updating the {0} CLI", provider),
+      starting: l10n("Starting {0}", provider),
+      opening: l10n("Opening the conversation"),
+      loading: count == null ? l10n("Loading messages") : l10n("Loading {0} messages", count),
+    }[startup.stage];
     strip.classList.toggle("startup-slow", slow);
-    setRunningWorkLabel(strip, label);
+    setRunningWorkLabel(strip, slow ? l10n("{0} is taking longer than usual.", label) : label);
     const detail = strip.querySelector(".startup-detail");
-    const detailText = slow ? "· taking longer than usual" : startup.detail ? "· " + startup.detail : "";
+    const detailText = !slow && startup.detail ? "· " + startup.detail : "";
     if (detail.textContent !== detailText) detail.textContent = detailText;
     detail.hidden = !detail.textContent;
     strip.querySelector(".startup-seconds").textContent = seconds >= 3 ? "· " + seconds + "s" : "";
@@ -26429,6 +26446,8 @@ ${fullText}`
       ? !!queueId && state.sendQueue.every(item => item.id && !item.legacy)
       : !state.hostCaps?.queueSubmit && !state.sendQueue.some(item => item.admitted));
     const showSteer = !paused && !rejected && canSteerQueue && state.steerSupported && steerableProvider();
+    const steerWaitsForQuestion = showSteer && state.hostCaps?.steerQueuedWaitsForQuestion === true
+      && liveTranscriptQueryAll(".card.question:not(.resolved)").length > 0;
     const showStopAndSend = !paused && !rejected && !pending && state.queueStopAndSend && !!queueId && (!IS_REMOTE || queueSubmitAvailable())
       && state.sendQueue.every(item => item.id && !item.legacy);
     // While a Stop and send is pending, keep one row per message, so the row
@@ -26437,7 +26456,7 @@ ${fullText}`
     // Replayed snapshots can arrive between touch down and up. Keep the actual
     // controls (and their pointer capture) when the displayed queue is identical.
     const renderKey = JSON.stringify([text, chips, rejected, paused, queueId, contributionIds,
-      state.queueCanResume, state.queuedSubmissionRejected, showSteer, state.activeProviderNamed, agentName(),
+      state.queueCanResume, state.queuedSubmissionRejected, showSteer, steerWaitsForQuestion, state.activeProviderNamed, agentName(),
       !!state.hostCaps?.queueSubmit, showStopAndSend, pending, state.queueStopAndSendId, state.queueStopAndSendError]);
     if (wrap._renderKey === renderKey && wrap.parentNode === messagesEl && !wrap.dataset.pendingClear
         && !historyPark && !inAtomicCommit && !pendingTranscriptClear) return;
@@ -26535,7 +26554,7 @@ ${fullText}`
       // item queued rather than a silent drop.
       // A local "Not sent" block can cover a different queue on the host.
       // Its Edit and Remove actions are local, and it has no queue to claim.
-      if (showSteer) {
+      if (showSteer && !steerWaitsForQuestion) {
         const steerBtn = document.createElement("button");
         steerBtn.className = "queued-action queued-steer";
         steerBtn.title = state.activeProviderNamed
@@ -26596,10 +26615,12 @@ ${fullText}`
         for (const chip of chips) chipsRow.appendChild(makeMsgChipTag(chip.relPath, chip));
         bubble.appendChild(chipsRow);
       }
-      if (paused && state.queueStopAndSendError) {
+      if (steerWaitsForQuestion || (paused && state.queueStopAndSendError)) {
         const reason = document.createElement("div");
         reason.className = "queued-reason";
-        reason.textContent = state.queueStopAndSendError;
+        reason.textContent = steerWaitsForQuestion
+          ? l10n("This message stays queued until the question is answered and the turn ends.")
+          : state.queueStopAndSendError;
         bubble.appendChild(reason);
       }
       msg.appendChild(bubble);

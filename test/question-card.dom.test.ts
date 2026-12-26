@@ -41,6 +41,8 @@ describe("question card (real chat.js in a DOM)", () => {
     const { window, posted, doc } = bootWebview();
     dispatch(window, { type: "questionRequest", req: SINGLE });
 
+    expect(doc.querySelector(".card.question .card-actions")?.hasAttribute("hidden")).toBe(true);
+    expect(doc.querySelector(".card.question .question-other-input")?.hasAttribute("hidden")).toBe(true);
     const optB = [...doc.querySelectorAll(".card.question .question-option")]
       .find((b) => b.textContent!.includes("Option B")) as HTMLButtonElement;
     click(window, optB);
@@ -72,6 +74,7 @@ describe("question card (real chat.js in a DOM)", () => {
     const card = doc.querySelector(".card.question")!;
     const submit = [...card.querySelectorAll(".card-actions button")]
       .find((b) => b.textContent === "Submit") as HTMLButtonElement;
+    expect(submit.parentElement?.hidden).toBe(false);
     expect(submit.disabled).toBe(true); // nothing chosen yet
 
     const opts = [...card.querySelectorAll(".question-option")] as HTMLButtonElement[];

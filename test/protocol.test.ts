@@ -147,6 +147,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
       // everyone who has not updated yet.
       remoteRewind: true,
       remoteSteering: true,
+      steerQueuedWaitsForQuestion: true,
       // A New's composer waits for this reply; an older host never sends it.
       composerDraftSession: true,
       // Only a host that answers after binding the chat may hold Send for it.
