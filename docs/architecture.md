@@ -799,8 +799,8 @@ project list shows the open helper question. The lead can keep working and the
 cloud host keeps its heartbeat while the lead works.
 
 `AgentHelpers` owns one registry per window and keeps the helper clients
-outside the live conversation pool. Each helper starts with an empty ACP MCP
-server list. A build helper starts at the project commit captured by
+outside the live conversation pool. Each ACP helper starts with an empty
+client-supplied MCP server list. A build helper starts at the project commit captured by
 `start_helper` in a private `ManagedWorktrees` checkout. It can leave work on
 the helper branch for the host to commit and the lead to review and merge.
 The host resolves the worktree and working directory independently and requires
@@ -816,8 +816,16 @@ so Git cannot follow junctions inside installed packages. A linked
 checkout, and a release refusal names the paths. Startup commits changes in
 helper checkouts whose owning process has exited before attempting removal.
 Helper checkouts are omitted from Worktrees settings. A read helper
-uses the open folder and compares its Git status before and after the turn.
-It uses a provider read-only mode or tool allowlist. The DeepSeek ACP
+uses the open folder, sees uncommitted changes, and compares its Git status
+before and after the turn. Codex uses a private, ephemeral App Server thread
+and loads project instructions. The host checks that Codex accepted read-only
+with approvals off before sending a task. Each shell call uses Codex's
+standalone `command/exec` with an explicit read-only sandbox. Saved approvals
+for ordinary Codex shell tools do not apply to these commands. On Windows,
+the helper uses the configured Codex sandbox backend. If the sandbox cannot
+start, the card reports the error. A correction reuses the thread.
+
+Other read helpers use provider modes or tool allowlists. The DeepSeek ACP
 process uses `DSH_PERMISSION_MODE=read-only` for files and omits the native
 shell tools. The Muse adapter disables workspace writes and shell execution
 on the serving process.
@@ -834,8 +842,10 @@ The lead sees them near the start of the report, and the card flags them
 while collapsed. Reviews have an hour and require a fresh thread for follow-up.
 
 The helper ACP policy answers requests for edits and commands within the
-selected mode. It declines prompts for input, a plan verdict, trust or
-sign-in and includes refusals in the report. An empty final answer or a build
+selected mode. It returns an offered one-time denial when available. With no
+such choice, it returns a permission error, or Vibe's ordinary denial envelope.
+It declines prompts for input, a plan verdict,
+trust or sign-in and includes refusals in the report. An empty final answer or a build
 with no file changes fails. A correction reuses the helper's client and
 checkout. Build and read accept inline tasks up to 12,000 characters, including
 corrections via `message_helper`. All start modes and build/read corrections

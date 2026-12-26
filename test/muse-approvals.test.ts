@@ -39,6 +39,14 @@ describe("Muse permission correlation", () => {
     ]);
   });
 
+  it("identifies abort and timeout choices for headless clients", () => {
+    const choices = ["abort", "timedOut"].map(decision => ({ ...deny, choiceId: decision, decision }));
+    expect(permissionOptions(choices)).toMatchObject([
+      { optionId: "abort", kind: "reject_once", _meta: { decision: "abort" } },
+      { optionId: "timedOut", kind: "reject_once", _meta: { decision: "timedOut" } },
+    ]);
+  });
+
   it("decides each requirement once, including a requirement delivered through approval/updated", async () => {
     const ask = vi.fn().mockResolvedValue({ outcome: { outcome: "selected", optionId: session.choiceId } });
     const decide = vi.fn().mockResolvedValue({});

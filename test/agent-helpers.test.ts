@@ -35,7 +35,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function setup(git = true, gitRunner: typeof runGit = runGit) {
+async function setup(git = true, gitRunner: typeof runGit = runGit, codexRead = false) {
   // macOS reaches its temporary folder through a link, and a worktree is matched by its real path.
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "afk-helper-test-"));
   const cwd = path.join(dir, "project");
@@ -59,11 +59,16 @@ async function setup(git = true, gitRunner: typeof runGit = runGit) {
   const worktrees = new ManagedWorktrees(path.join(dir, "worktrees"), gitRunner);
   const created: string[] = [];
   const prompts: string[] = [];
+  const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+    helperRoot: path.join(dir, "markers"), usableProviders: () => ["codex"],
+    providerRunSignal: () => new AbortController().signal,
+  });
   const registry = new AgentHelpers({
     worktrees,
     async createClient(request, folder, signal) {
       if (request.mode === "review") throw new Error("Unexpected ACP review");
       created.push(folder);
+      if (codexRead) return sidebar.createHelperClient(request, folder, signal);
       const client = new AcpClient({
         cliPath: fake, cwd: folder, signal,
         headlessHelper: { mode: request.mode, hideSession: () => {} },
@@ -95,10 +100,54 @@ async function setup(git = true, gitRunner: typeof runGit = runGit) {
   const start = async (task: string, mode: HelperRequest["mode"] = "build") =>
     JSON.parse((await registry.start(lead, { agent: "grok", title: "Test", mode, task }, project, false, () => {})).text);
   const check = async (handle: string) => JSON.parse((await registry.call(lead, "check_helper", { handle, wait_seconds: 35 })).text);
-  return { dir, cwd, project, sh, lead, start, check, registry, frames, created, prompts, notifications, history, worktrees };
+  return { dir, cwd, project, sh, lead, start, check, registry, frames, created, prompts, notifications, history, worktrees, sidebar };
 }
 
+it.each(["safe", "unsafe", "sandbox unavailable"])("uses a private Codex 0.177.3 thread only after confirming the read-only policy (%s)", async scenario => {
+  const { dir, cwd, project, sh, lead, check, registry, frames, created, sidebar } = await setup(true, runGit, true);
+  const cli = path.join(dir, process.platform === "win32" ? "codex.cmd" : "codex");
+  const fixture = path.join(__dirname, "fixtures/fake-codex-read.cjs");
+  const launch = `"${process.execPath}" "${fixture}"`;
+  await fs.writeFile(cli, process.platform === "win32" ? `@echo off\r\n${launch} %*\r\n` : `#!/bin/sh\nexec ${launch} "$@"\n`, { mode: 0o700 });
+  await fs.writeFile(path.join(cwd, "scenario.txt"), scenario);
+  await fs.writeFile(path.join(cwd, "base.txt"), "Uncommitted content");
+  const before = await sh("status", "--short");
+  sidebar.locateProvider = () => cli;
+  const request = { agent: "codex", mode: "read", title: "Inspect", task: "Read three times and attempt a write.",
+    model: "small", effort: "low" } as const;
+  const { handle } = JSON.parse((await registry.start(lead, request, project, false, () => {})).text);
+  const report = await check(handle);
+  if (scenario !== "safe") {
+    expect(report).toMatchObject({ status: "failed", reason: expect.stringMatching(/confirm.*read-only/) });
+    if (scenario === "sandbox unavailable") expect(report.reason).toContain("The sandbox could not start.");
+    expect(sidebar.isHelperSession("read-helper")).toBe(false);
+  } else {
+    expect(report).toMatchObject({ status: "reported", answer: "Three commands. Uncommitted content. Write blocked.",
+      model: "small", effort: "low", durationMs: expect.any(Number),
+      refusals: [expect.stringContaining("attempt to write"), expect.stringContaining("Write note.txt")] });
+    expect(sidebar.isHelperSession("read-helper")).toBe(true);
+    await registry.call(lead, "message_helper", { handle, task: "Follow up" });
+    expect(await check(handle)).toMatchObject({ status: "reported", answer: "Turn 2: still here" });
+    await registry.call(lead, "message_helper", { handle, task: "Wait until stopped" });
+    const token = (frames.at(-1) as HelperCard).snapshot.stopToken!;
+    expect(registry.stopCard(lead, handle, token)).toBe(true);
+    expect(await check(handle)).toMatchObject({ status: "stopped" });
+    expect(created).toEqual([cwd]);
+  }
+  expect(await sh("status", "--short")).toBe(before);
+  await expect(fs.stat(path.join(cwd, "note.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+}, 60_000);
+
 describe("helper ACP and worktrees", () => {
+  it.each([["read", "", "deny-this"], ["read", "NO_REJECT", "permission error"], ["build", "", "deny-this"]] as const)(
+    "keeps a %s helper running after a refused permission (%s)", async (mode, variant, decision) => {
+      const { start, check } = await setup();
+      const started = await start(`SCENARIO_HELPER_REFUSAL ${variant} ${mode === "build" ? "SCENARIO_HELPER_WRITE" : ""}`, mode);
+      expect(await check(started.handle)).toMatchObject({
+        status: "reported", answer: expect.stringContaining(decision), refusals: [expect.stringContaining("Ask user")],
+      });
+    }, 60_000);
+
   it("works off the lead's commit, reports its branch and keeps it after release", async () => {
     const { cwd, sh, start, check, registry, lead, created } = await setup();
     await fs.writeFile(path.join(cwd, "base.txt"), "Lead's draft");
@@ -212,7 +261,7 @@ describe("helper ACP and worktrees", () => {
     expect(report.status).toBe("reported");
     expect(report.answer).toContain("write refused");
     expect(report.answer).toContain("cancelled");
-    expect(JSON.parse(report.answer).slice(1)).toEqual([{ outcome: "cancelled" }, { outcome: "cancelled" }, true, true]);
+    expect(JSON.parse(report.answer).slice(1)).toEqual([{ outcome: "skip_interview" }, { outcome: "cancelled" }, true, true]);
     expect(report.refusals.join("\n")).toMatch(/Can I continue\?[\s\S]*Plan approval[\s\S]*folder_trust[\s\S]*Run /);
     expect(await sh("status", "--short")).toBe("");
     await expect(fs.stat(path.join(cwd, "helper.txt"))).rejects.toMatchObject({ code: "ENOENT" });

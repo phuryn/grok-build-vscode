@@ -16,12 +16,14 @@ import type { AcpBackend } from "../src/acp-backend";
 import { ClaudeBackend } from "../src/claude-backend";
 import { CodexBackend } from "../src/codex-backend";
 import { MuseBackend } from "../src/muse-backend";
+import { VibeBackend } from "../src/vibe-backend";
 
 // Unit tests for AcpClient internals that don't need a real subprocess. We
 // stand up the client with a fake writable proc and drive `request`/`onLine`
 // directly.
 function clientWithFakeProc(opts?: {
   backend?: AcpBackend;
+  headlessHelper?: ConstructorParameters<typeof AcpClient>[0]["headlessHelper"];
   effort?: "high";
   grokVersion?: string;
   grokVersionVerified?: boolean;
@@ -37,6 +39,7 @@ function clientWithFakeProc(opts?: {
     log: () => {},
     grokVersion: opts?.grokVersion,
     grokVersionVerified: opts?.grokVersionVerified,
+    headlessHelper: opts?.headlessHelper,
     ...(opts?.backend ? { backend: opts.backend } : {}),
     ...(opts?.effort ? { effort: opts.effort } : {}),
     ...(opts?.timeouts ? { timeouts: opts.timeouts } : {}),
@@ -617,6 +620,20 @@ describe("AcpClient child-stream demux", () => {
 });
 
 describe("AcpClient permission responses", () => {
+  it("uses Vibe's non-interrupting denial when no reject option was offered", async () => {
+    const { client, written } = clientWithFakeProc({
+      backend: new VibeBackend(), headlessHelper: { mode: "read", hideSession: () => {} },
+    });
+    const refused = vi.fn();
+    client.sessionId = "session";
+    client.on("helperRefused", refused);
+    await (client as any).handleServerRequest({ id: 9, method: "session/request_permission", params: {
+      sessionId: "session", toolCall: { toolCallId: "write", title: "Write note.txt", kind: "edit" }, options: [],
+    } });
+    expect(JSON.parse(written[0])).toMatchObject({ id: 9, result: { outcome: { outcome: "cancelled" } } });
+    expect(refused).toHaveBeenCalledWith(expect.stringContaining("Write note.txt"));
+  });
+
   it("can decline a request when no safe option was offered", () => {
     const { client, written } = clientWithFakeProc();
     expect(client.respondPermissionCancelled(9)).toBe(true);

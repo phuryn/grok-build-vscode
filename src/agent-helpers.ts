@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AcpProvider } from "./acp-backend";
 import type { AcpClient } from "./acp";
+import type { CodexReadHelper } from "./codex-helper-read";
 import { providerDisplayName } from "./provider-ui";
 import { HELPER_INLINE_TASK_MAX, REVIEW_TASK_MAX, type AgentToolReply } from "./agent-tools";
 import { runGit } from "./git-run";
@@ -14,6 +15,7 @@ import { pathIsInside } from "./worktree";
 
 export const MAX_RUNNING_HELPERS = 4;
 export const MAX_HELPER_STARTS = 20;
+export type HelperClient = AcpClient | CodexReadHelper;
 
 interface HelperTask {
   task: string;
@@ -78,7 +80,7 @@ interface Helper {
   stopToken: string;
   base?: string;
   worktree?: ManagedWorktree;
-  client?: AcpClient;
+  client?: HelperClient;
   abort?: AbortController;
   running?: Promise<void>;
   removing?: boolean;
@@ -102,10 +104,10 @@ interface Lead {
 interface HelperHost<T> {
   worktrees: ManagedWorktrees;
   identity?(lead: T): string | undefined;
-  createClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<AcpClient>;
+  createClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<HelperClient>;
   review?(request: HelperRequest, cwd: string, signal: AbortSignal, started: (id: string) => void): Promise<ReviewResult>;
   stillAuthorized(lead: T, project: HelperProject, request: HelperRequest): boolean;
-  releaseTerminals(client: AcpClient): void;
+  releaseTerminals(client: HelperClient): void;
   emit(lead: T, frame: HelperCard, replaceOnly?: boolean): void;
   persist?(lead: T): Helper["save"];
   history?(lead: T): HelperCard[];
@@ -639,11 +641,15 @@ export class AgentHelpers<T extends object> {
         client.on("helperRefused", refused);
         try {
           signal.throwIfAborted();
-          await client.start();
-          signal.throwIfAborted();
-          await client.newSession(request.model);
-          signal.throwIfAborted();
-          await client.prepareHeadlessHelper(request.effort);
+          if ("prepareHeadlessHelper" in client) {
+            await client.start();
+            signal.throwIfAborted();
+            await client.newSession(request.model);
+            signal.throwIfAborted();
+            await client.prepareHeadlessHelper(request.effort);
+          } else {
+            await client.start(request.model, request.effort);
+          }
         } catch (error) {
           await this.disposeClient(helper);
           if (client.isCredentialError(error)) throw new Error(`${providerDisplayName(request.agent)} is not signed in.`);

@@ -1,20 +1,14 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { grokCliNeedsShell } from "./cli-process";
+import { CodexHelperServer, codexHelperExecutable } from "./codex-helper-server";
 import { runGit } from "./git-run";
 import { pathIsInside, pathsEqual } from "./worktree";
 import { REVIEW_TASK_MAX } from "./agent-tools";
 
 export const REVIEW_TIMEOUT_MS = 60 * 60_000;
 const execFileAsync = promisify(execFile);
-
-function reviewExecutable(cli: string) {
-  const shell = grokCliNeedsShell(cli);
-  return { file: shell ? `"${cli}"` : cli, shell };
-}
 
 export interface ReviewResult {
   answer: string;
@@ -31,7 +25,7 @@ export interface ReviewResult {
 // Older servers can accept thread/start while silently ignoring isolation.
 export async function codexSupportsHelperReview(cli: string, cwd: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    const { file, shell } = reviewExecutable(cli);
+    const { file, shell } = codexHelperExecutable(cli);
     const { stdout } = await execFileAsync(file, ["--version"], { cwd, shell, signal, timeout: 5_000, windowsHide: true });
     const version = /^codex-cli (\d+)\.(\d+)\.(\d+)\s*$/.exec(stdout.trim());
     return !!version && (Number(version[1]) > 0 || Number(version[2]) >= 180);
@@ -112,39 +106,11 @@ export async function runCodexHelperReview(options: {
   const result = reviewError("");
   signal.throwIfAborted();
   const roots = await reviewRoots(cwd, signal);
-  const { file, shell } = reviewExecutable(cli);
-  const child = spawn(file, ["app-server", "--listen", "stdio://", "--disable", "hooks",
-    "--disable", "plugins", "--disable", "apps", "--disable", "shell_tool", "--disable", "shell_snapshot",
-    "-c", "notify=[]", "-c", "memories.use_memories=false", "-c", "memories.generate_memories=false", "-c", 'web_search="disabled"'], {
-    cwd, windowsHide: true, shell,
-    stdio: ["pipe", "pipe", "ignore"],
-  });
-  const lines = createInterface({ input: child.stdout });
-  let rpcId = 0;
-  let ended = false;
   let finalText = "";
   let errorInfo: unknown;
   let turnId: string | undefined;
-  const pending = new Map<number, (reply: any) => void>();
-  const stop = new Promise<never>((_, reject) => {
-    const fail = (error: unknown) => { ended = true; reject(error); };
-    child.once("error", fail);
-    child.once("exit", () => fail(new Error("Codex exited before returning the review.")));
-    child.stdin.on("error", fail);
-    signal.addEventListener("abort", () => fail(signal.reason), { once: true });
-  });
-  // The provider may exit between requests.
-  void stop.catch(() => {});
-  const send = (payload: object) => { if (!ended) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\n"); };
-  const request = async (method: string, params = {}) => {
-    const id = ++rpcId;
-    const response = new Promise<any>(resolve => pending.set(id, resolve));
-    send({ id, method, params });
-    const reply = await Promise.race([response, stop]);
-    pending.delete(id);
-    if (reply.error) throw new Error(reply.error.message || "Codex refused the request.");
-    return reply.result;
-  };
+  const send = (payload: object) => { if (!signal.aborted) server.send(payload); };
+  const request = (method: string, params?: object) => server.request(method, params, signal);
   let complete!: (turn: any) => void;
   const completion = new Promise<any>(resolve => { complete = resolve; });
   async function toolReply(message: any) {
@@ -188,13 +154,10 @@ export async function runCodexHelperReview(options: {
       }
     }
   }
-  lines.on("line", line => {
-    let message: any;
-    try { message = JSON.parse(line); } catch { return; }
-    if (typeof message?.method !== "string") {
-      pending.get(message?.id)?.(message);
-      return;
-    }
+  const server = new CodexHelperServer({ cli, cwd, exitMessage: "Codex exited before returning the review.", args: [
+    "--disable", "hooks", "--disable", "plugins", "--disable", "apps", "--disable", "shell_tool", "--disable", "shell_snapshot",
+    "-c", "notify=[]", "-c", "memories.use_memories=false", "-c", "memories.generate_memories=false", "-c", 'web_search="disabled"',
+  ] }, message => {
     if (message.id !== undefined) { void toolReply(message); return; }
     const { method, params } = message;
     if (!result.sessionId || params?.threadId !== result.sessionId) return;
@@ -234,7 +197,7 @@ export async function runCodexHelperReview(options: {
     started(thread.thread.id);
     const turnStart = await request("turn/start", { threadId: result.sessionId, input: [{ type: "text", text: prompt, text_elements: [] }] });
     turnId ??= turnStart.turn.id;
-    const turn = await Promise.race([completion, stop]);
+    const turn = await server.wait(completion, signal);
     result.answer = finalText;
     result.outcome = reviewOutcome(turn.error ? turn : { ...turn, error: errorInfo ? { codexErrorInfo: errorInfo } : undefined });
     result.reason = result.outcome !== "finished" ? turn.error?.message || "Codex did not finish the review."
@@ -245,9 +208,7 @@ export async function runCodexHelperReview(options: {
     result.reason = deadline.aborted ? "The review timed out after one hour." : (error as Error).message;
     result.answer = finalText;
   } finally {
-    lines.close();
-    child.stdin.end();
-    child.kill();
+    await server.dispose();
   }
   return result;
 }

@@ -51,6 +51,7 @@ import { AgentHelpers, helperError, helperTaskInput, isHelperCardFrame, type Hel
 import { afkPilotTool, agentAwaitsPermission, HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission } from "./agent-helper-policy";
 import { HELPER_APP_CLOSED, HelperCardHistory } from "./helper-card-history";
 import { codexSupportsHelperReview, runCodexHelperReview } from "./codex-helper-review";
+import { CodexReadHelper } from "./codex-helper-read";
 import { DELEGATION_GUIDE_TOOL, HELPER_TOOL_NAMES, helperRoster } from "./agent-tools";
 import { readDelegationGuide } from "./delegation-guide";
 import { SkillPacks } from "./skill-packs";
@@ -1088,7 +1089,7 @@ export class GrokSidebar {
       && this.usableProviders().includes(request.agent)
       && (request.mode !== "build" || !effectivePlanActive(session.client.usesClientPlanGate, session.client.planActive, session.planActive))
       && !!this.helperProject(session, request.project, project.cwd, request.mode === "review"),
-    releaseTerminals: client => { this.terminalManager.releaseOwnedBy(client); },
+    releaseTerminals: client => { if (client instanceof AcpClient) this.terminalManager.releaseOwnedBy(client); },
     emit: (session, frame, replaceOnly) => {
       if (!replaceOnly || session.buffer.some(current =>
         isHelperCardFrame(current) && current.snapshot.toolCallId === frame.snapshot.toolCallId)) this.emit(session, frame);
@@ -19691,7 +19692,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.pushDot(session);
   }
 
-  private async createHelperClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<AcpClient> {
+  private async createHelperClient(request: HelperRequest, cwd: string, signal: AbortSignal): Promise<AcpClient | CodexReadHelper> {
     if (request.mode === "review") throw new Error("Review helpers run in an isolated Codex session.");
     const provider = request.agent;
     const runSignal = AbortSignal.any([signal, this.providerRunSignal(provider)]);
@@ -19699,11 +19700,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cliPath = this.locateProvider(provider);
     if (!cliPath || !this.usableProviders().includes(provider)) throw new Error(`${providerDisplayName(provider)} is not signed in or connected.`);
     const baseEnv: NodeJS.ProcessEnv = { ...process.env, BROWSER: "none", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+    delete baseEnv.AFKPILOT_MCP_URL;
+    delete baseEnv.AFKPILOT_MCP_TOKEN_FILE;
+    if (provider === "codex" && request.mode === "read") {
+      return new CodexReadHelper({ cli: cliPath, cwd, signal: runSignal, env: baseEnv,
+        hideSession: id => this.storeHelperMarker("sessions", id) });
+    }
     const agyMethod = provider === "agy" ? this.agyMethod() : undefined;
     const agyKey = agyMethod === "api-key" ? await this.agySavedKey() : undefined;
     const env = agyMethod ? agyCredentialEnv(baseEnv, agyKey) : baseEnv;
-    delete env.AFKPILOT_MCP_URL;
-    delete env.AFKPILOT_MCP_TOKEN_FILE;
     if (provider === "grok") {
       if (env.XAI_API_KEY && !env.GROK_CODE_XAI_API_KEY) env.GROK_CODE_XAI_API_KEY = env.XAI_API_KEY;
       const shell = grokShellEnvValue(resolvedTerminalShell(), process.platform);

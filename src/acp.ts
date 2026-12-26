@@ -625,6 +625,9 @@ export class AcpClient extends EventEmitter {
   }
 
   async start(): Promise<void> {
+    if (this.provider === "codex" && this.opts.headlessHelper?.mode === "read") {
+      throw new Error("Codex read helpers require the native read-only sandbox.");
+    }
     this.opts.signal?.throwIfAborted();
     this.opts.signal?.addEventListener("abort", this.onAbort, { once: true });
     const spawnSpec = this.backend.spawn({
@@ -839,6 +842,7 @@ export class AcpClient extends EventEmitter {
       ...this.handoffSessionParams(),
       ...(this.opts.headlessHelper && this.provider === "claude" ? { _meta: { claudeCode: { options: {
         settingSources: [], strictMcpConfig: true, persistSession: false,
+        disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
         ...(this.opts.headlessHelper.mode === "read" ? { tools: ["Read", "Glob", "Grep", "AskUserQuestion"] }
           : { tools: ["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "Bash", "AskUserQuestion"] }),
       } } } } : {}),
@@ -950,7 +954,6 @@ export class AcpClient extends EventEmitter {
     }
     if (helper.mode === "read") {
       if (this.provider === "grok" || this.provider === "claude" || this.provider === "agy") await this.setMode("plan");
-      else if (this.provider === "codex") await this.setMode("askApproval");
       else if (this.provider === "vibe") await this.setMode("agent");
       // Muse and DeepSeek set their read-only posture on the serving process.
       else if (this.provider !== "muse" && this.provider !== "deepseek") {
@@ -2769,7 +2772,20 @@ export class AcpClient extends EventEmitter {
           if (option) this.respondPermission(id, option.optionId);
           else {
             this.emit("helperRefused", `${call?.title ?? "Permission"}: ${HELPER_DECLINE}`);
-            this.respondPermissionCancelled(id);
+            // ACP cancellation can interrupt the turn. Some bridges also label
+            // their Stop choice reject_once, alongside a distinct refusal.
+            const reject = req.options.find(option => option.kind === "reject_once"
+              && option.optionId !== "cancel" && option._meta?.decision !== "abort" && option._meta?.decision !== "timedOut");
+            if (reject && this.provider === "grok") {
+              // Grok's "No, and tell Grok what to do differently" ends the
+              // prompt unless the client supplies the continuation text.
+              const reply = makePermissionResponse(id, reject.optionId);
+              this.writeLine({ ...reply, result: { ...reply.result, _meta: { followup_message: HELPER_DECLINE } } });
+            } else if (reject) this.respondPermission(id, reject.optionId);
+            else if (this.provider === "vibe") {
+              // Vibe's approval callback interprets this envelope as DENY.
+              this.respondPermissionCancelled(id);
+            } else this.respondError(id, PLAN_BLOCKED_CODE, HELPER_DECLINE);
           }
           return;
         }
@@ -2818,7 +2834,7 @@ export class AcpClient extends EventEmitter {
       ) {
         if (this.opts.headlessHelper) {
           this.emit("helperRefused", `Question: ${JSON.stringify(params?.questions ?? [])}. ${HELPER_DECLINE}`);
-          this.respondQuestionCancelled(id);
+          this.respondOk(id, { outcome: "skip_interview" });
           return;
         }
         const req: QuestionRequest = {

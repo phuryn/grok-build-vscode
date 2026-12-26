@@ -46,7 +46,7 @@ export function permissionOptions(choices: Choice[]): PermissionOption[] {
       kind: choice.scope === "localPersistent"
         ? (allow ? "allow_always" : "reject_always")
         : (allow ? "allow_once" : "reject_once"),
-      _meta: { scope: choice.scope } }];
+      _meta: { scope: choice.scope, ...(["abort", "timedOut"].includes(choice.decision) ? { decision: choice.decision } : {}) } }];
   });
 }
 

@@ -402,6 +402,21 @@ async function runScenario(promptId, text, params) {
         return;
       }
       const answer = [];
+      if (text.includes("SCENARIO_HELPER_REFUSAL")) {
+        const noReject = text.includes("NO_REJECT");
+        const permission = await callClient("session/request_permission", {
+          sessionId, toolCall: { toolCallId: "question", kind: "other", title: "Ask user" },
+          options: [{ optionId: "allow", kind: "allow_once", name: "Allow" },
+            ...noReject ? [] : [{ optionId: "cancel", kind: "reject_once", name: "Stop" },
+              { optionId: "deny-this", kind: "reject_once", name: "Refuse" }]],
+        });
+        if (permission?.result?.outcome?.outcome === "cancelled" || permission?.result?.outcome?.optionId === "cancel"
+          || (permission?.result?.outcome?.optionId === "deny-this" && !permission.result._meta?.followup_message)) {
+          respondOk(promptId, { stopReason: "cancelled" });
+          return;
+        }
+        answer.push(permission?.result?.outcome?.optionId ?? (permission?.error ? "permission error" : "missing refusal"));
+      }
       if (text.includes("SCENARIO_HELPER_WRITE")) {
         const permission = await callClient("session/request_permission", {
           sessionId, toolCall: { toolCallId: "edit", kind: "edit", title: "Write helper.txt" },
