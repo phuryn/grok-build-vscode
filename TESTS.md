@@ -446,9 +446,15 @@ queue edits, and delivery status. `test/deepseek-tools.dom.test.ts` checks UUID
 and name-style receipts, ordinary result text, normal turn settlement,
 cancelled turns and later unrelated turns. These checks run in `npm test`.
 
-### `test/mention.dom.test.ts` — "@" popover + waiting indicator in a real DOM (12 tests)
+### `test/mention.dom.test.ts` — "@" popover and waiting indicator
 
 - Typing `@`/`@ch` posts `mentionQuery` per keystroke; a mid-word `@` (email) posts nothing
+- Chat suggestions appear before matching files. The DOM test selects between
+  duplicate titles by keyboard and checks the exact handle on Send and clean
+  text in Copy, replay and Edit. `test/chat-mentions.test.ts` covers stale
+  handles, legacy queue text and split replay. `test/helper-consent.test.ts`
+  checks marker scope and errors. The shared Settings row is exercised in
+  `test/settings-surface.dom.test.ts` on both mounts.
 - `mentionResults` renders name + dimmed-dir rows and shows the popover; stale replies (query moved on / popover closed) are dropped; an empty list hides the popover but keeps the token querying
 - ArrowDown + Enter picks the highlighted file (token rewritten, `addMentionFile` posted, popover hidden) without triggering send/queueSend; clicking a row picks too; Escape closes without touching the text
 - `agentStart` shows the shared waiting indicator with provider copy (Grokking / Thinking), and the composer placeholder switches live between Ask Grok and Ask Codex; before any session it says Ask the agent…
@@ -977,6 +983,8 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
 
 ### `test/question-card.dom.test.ts` — `x.ai/ask_user_question` card
 
+- Claude's indexed form fields, descriptions, custom answers, Skip, Stop and
+  immediate declines for unsupported forms are covered in `test/acp.test.ts`.
 - Rebuilds the card after reconnect and checks that picks and Other text follow the same conversation and request. Covers reused request numbers, older hosts with a turn or tool-call identity, Submit and Skip, and questions resolved while the view was away.
 
 - Renders each question's options (single-question single-select resolves on one click; multi → pick-then-Submit; Skip → cancel), replies `{outcome:"accepted", answers, annotations}` (or cancelled), collapses to the question + a green `✓ <choice>`, and rebuilds a read-only "You answered" card from the resume replay

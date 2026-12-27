@@ -6127,6 +6127,7 @@ textarea#input {
    filename + dimmed directory, ellipsized at the row edge. Unlike the slash
    list it keeps the full composer width — long paths are its whole job. */
 .mention-popover { width: auto; max-width: none; right: var(--pad); }
+.mention-popover:has(.mention-chat) { max-height: min(320px, 42dvh); }
 
 .mention-item {
   padding: 5px 10px;
@@ -6160,6 +6161,41 @@ textarea#input {
 .mention-item:hover .mention-dir, .mention-item.active .mention-dir {
   color: inherit;
   opacity: 0.75;
+}
+
+.mention-group {
+  padding: 5px 10px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+.mention-chat {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mention-chat .mention-name {
+  font-family: var(--vscode-font-family);
+  min-width: 0;
+  flex: 0 1 auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mention-chat .mention-dir {
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mention-chat:is(.active, :hover) .mention-dir { opacity: 1; }
+body.la-touch .mention-popover:has(.mention-chat) .mention-item { min-height: 44px; align-items: center; box-sizing: border-box; }
+.chat-mention-tag {
+  background: color-mix(in srgb, var(--vscode-charts-blue) 18%, transparent);
+  border-radius: 999px;
+  padding-inline: 5px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.input-highlight .chat-mention-token {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--vscode-charts-blue) 18%, transparent);
 }
 
 /* ---- drag target ---- */

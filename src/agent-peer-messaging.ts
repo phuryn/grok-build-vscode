@@ -18,7 +18,7 @@ const DEDUPE_WINDOW_MS = 10 * 60_000;
 const HISTORY_LIMIT = 4_096;
 
 type Channel = Pick<RemotePeerConnection, "peers" | "request">;
-type PeerTarget = { deviceId: string; handle: string };
+type PeerTarget = { deviceId: string; handle: string; key: string };
 type ReceiptHistory = { senderHandle: string; targets: Map<string, PeerTarget> };
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -57,6 +57,7 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
   private readonly handleForTarget = new Map<string, string>();
   private readonly receipts = new WeakMap<T, ReceiptHistory>();
   private readonly seen = new Map<string, number>();
+  private mentionPeers?: { channel: Channel; expires: number; rows: Promise<AgentSessionRow[]> };
 
   constructor(
     private readonly live: () => readonly LiveAgentSession<T>[],
@@ -71,21 +72,12 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
     const from = live.find(entry => entry.session === sender)?.row;
     if (!from) return unavailable;
     const channel = this.channel();
-    const peers = name === "list_sessions" ? channel?.peers() : undefined;
-    if (channel && peers?.length) {
-      const lists = await Promise.all(peers.map(async (peer) => ({ peer, rows: await this.listPeer(channel, peer) })));
+    if (name === "list_sessions" && channel?.peers().length) {
+      const remote = await this.peerRows(channel);
       // The tool may have crossed a client lifetime or an uplink replacement.
       const current = this.live();
       if (!current.some(entry => entry.session === sender && entry.row.handle === from.handle)) return unavailable;
-      const rows = current.map(({ row }) => row);
-      if (this.channel() === channel) {
-        const keys = new Map(channel.peers().map(peer => [peer.deviceId, peer.key]));
-        for (const { peer, rows: remote } of lists) {
-          if (keys.get(peer.deviceId) !== peer.key) continue;
-          for (const row of remote) rows.push({ ...row, handle: this.issueHandle(peer.deviceId, row.handle) });
-        }
-      }
-      return { text: JSON.stringify(rows) };
+      return { text: JSON.stringify([...current.map(({ row }) => row), ...remote]) };
     }
 
     const input = name === "send_message" ? record(args) : undefined;
@@ -114,6 +106,32 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
     return callAgentMessagingTool(live, sender, name, args, this.inboxChanged);
   }
 
+  /** Coalesce the peer round trips from typing. Local rows are read separately
+   * on each request. The tool's directory always takes a fresh peer snapshot. */
+  async chatMentionPeers(): Promise<AgentSessionRow[]> {
+    const channel = this.channel();
+    if (!channel?.peers().length) return [];
+    const now = performance.now();
+    if (this.mentionPeers?.channel !== channel || this.mentionPeers.expires <= now) {
+      this.mentionPeers = { channel, expires: now + LIST_TIMEOUT_MS, rows: this.peerRows(channel, true) };
+    }
+    const rows = await this.mentionPeers.rows;
+    if (this.channel() !== channel) return [];
+    const peers = channel.peers();
+    return rows.filter(row => {
+      const target = this.handles.get(row.handle);
+      return peers.some(peer => peer.deviceId === target?.deviceId && peer.key === target.key);
+    });
+  }
+
+  private async peerRows(channel: Channel, forMentions = false): Promise<AgentSessionRow[]> {
+    const lists = await Promise.all(channel.peers().map(async (peer) => ({ peer, rows: await this.listPeer(channel, peer, forMentions) })));
+    if (this.channel() !== channel) return [];
+    const keys = new Map(channel.peers().map(peer => [peer.deviceId, peer.key]));
+    return lists.flatMap(({ peer, rows }) => keys.get(peer.deviceId) === peer.key
+      ? rows.map(row => ({ ...row, handle: this.issueHandle(peer.deviceId, row.handle, peer.key) })) : []);
+  }
+
   /** The only ingress for decrypted peer requests. */
   receive(from: PeerHost, id: string, request: unknown): unknown {
     const input = record(request);
@@ -121,9 +139,11 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
     const live = this.live();
     switch (input.type) {
       case "list_sessions": {
-        const { after } = input;
+        const { after, forMentions } = input;
         if (after !== undefined && !isAgentMessageId(after)) return;
-        const rows = live.filter(({ row, readOnly }) => !readOnly && (!after || row.handle > after))
+        if (forMentions === true && !this.accepting()) return { rows: [], more: false };
+        const rows = live.filter(({ row, readOnly, session }) =>
+          !readOnly && (!after || row.handle > after) && (forMentions !== true || session.agentMessages.canReceive))
           .map(({ row }) => directoryRow(row))
           .sort((a, b) => a.handle < b.handle ? -1 : Number(a.handle > b.handle));
         return { rows: rows.slice(0, LIST_PAGE_SIZE), more: rows.length > LIST_PAGE_SIZE };
@@ -142,7 +162,7 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
         if (!target) return { delivery: "unavailable" };
         const delivery = target.session.agentMessages.deliver({
           id: randomUUID(), text,
-          senderHandle: this.issueHandle(from.deviceId, senderHandle),
+          senderHandle: this.issueHandle(from.deviceId, senderHandle, from.key),
           harness: cleanAgentLabel(harness, "Agent"),
           title: cleanAgentLabel(title, "New session"),
           machine: cleanAgentLabel(from.name, "Other host"),
@@ -155,14 +175,14 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
     }
   }
 
-  private async listPeer(channel: Channel, peer: PeerHost): Promise<AgentSessionRow[]> {
+  private async listPeer(channel: Channel, peer: PeerHost, forMentions: boolean): Promise<AgentSessionRow[]> {
     const deadline = performance.now() + LIST_TIMEOUT_MS;
     let after: string | undefined;
     const rows: AgentSessionRow[] = [];
     while (true) {
       const remaining = deadline - performance.now();
       if (remaining <= 0) return [];
-      const result = await channel.request(peer.deviceId, { type: "list_sessions", after }, remaining);
+      const result = await channel.request(peer.deviceId, { type: "list_sessions", after, ...(forMentions ? { forMentions: true } : {}) }, remaining);
       if (result.kind !== "reply") return [];
       const page = record(result.value);
       if (!page || typeof page.more !== "boolean" || !Array.isArray(page.rows) || page.rows.length > LIST_PAGE_SIZE) return [];
@@ -180,7 +200,7 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
   private async send(
     channel: Channel | undefined, target: PeerTarget, request: object, receipt: string, id?: string, checking = false,
   ): Promise<AgentToolReply> {
-    const peer = channel?.peers().find(host => host.deviceId === target.deviceId);
+    const peer = channel?.peers().find(host => host.deviceId === target.deviceId && host.key === target.key);
     if (!channel || !peer) return unavailable;
     const result = await channel.request(target.deviceId, request, DELIVERY_TIMEOUT_MS, id);
     if (result.kind === "unavailable") return unavailable;
@@ -200,18 +220,18 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
     return { delivery: "unavailable" };
   }
 
-  private issueHandle(deviceId: string, handle: string): string {
-    const key = JSON.stringify([deviceId, handle]);
+  private issueHandle(deviceId: string, handle: string, peerKey: string): string {
+    const key = JSON.stringify([deviceId, handle, peerKey]);
     const prior = this.handleForTarget.get(key);
     if (prior) return prior;
     if (this.handles.size >= HISTORY_LIMIT) {
       const oldest = this.handles.keys().next().value!;
       const target = this.handles.get(oldest)!;
       this.handles.delete(oldest);
-      this.handleForTarget.delete(JSON.stringify([target.deviceId, target.handle]));
+      this.handleForTarget.delete(JSON.stringify([target.deviceId, target.handle, target.key]));
     }
     const localHandle = randomUUID();
-    this.handles.set(localHandle, { deviceId, handle });
+    this.handles.set(localHandle, { deviceId, handle, key: peerKey });
     this.handleForTarget.set(key, localHandle);
     return localHandle;
   }

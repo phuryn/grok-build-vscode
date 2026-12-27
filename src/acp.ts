@@ -12,6 +12,7 @@ import { GrokHookCalls } from "./grok-hooks";
 import { appendPastedTextContext } from "./prompt-builder";
 import { HIDDEN_EFFORTS } from "./mode-prefs";
 import { isAgyHandoff, stripPromptHandoff } from "./agy-handoff";
+import { claudeElicitationContent, claudeElicitationQuestions } from "./claude-questions";
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface, Interface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -367,12 +368,14 @@ export function acpClientCapabilities(
   provider: AcpProvider,
   grokVersion?: string | null,
   versionVerified = false,
+  headless = false,
 ): AcpClientCapabilities {
   // codex-acp's bundled ACP schema strips `subagents` before its native gate.
   // AIR metadata survives that parser. asyncTasks announces detached shell calls.
   if (provider === "codex") return { ...ACP_DELEGATED_FS_CAPABILITIES, subagents: {},
     _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } };
   if (provider === "claude") return { ...ACP_DELEGATED_FS_CAPABILITIES,
+    ...(!headless ? { elicitation: { form: {} } } : {}),
     _meta: { "subagent-transcript": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } };
   if (provider === "vibe") return { ...ACP_SERVER_EXECUTED_CAPABILITIES, elicitation: { form: {} }, _meta: { "browser-auth-delegated": true } };
   if (provider === "agy" || provider === "deepseek") return ACP_SERVER_EXECUTED_CAPABILITIES;
@@ -425,6 +428,7 @@ export class AcpClient extends EventEmitter {
   private deepseekConnectorStartAttempt = false;
   connectorNotice?: string;
   deepseekAgentMessaging = false;
+  hasAgentMessaging = false;
   get acceptsImageAttachments(): boolean {
     return this.provider !== "deepseek" || (!!this.currentModelId && this.deepseekImageModels.has(this.currentModelId));
   }
@@ -734,6 +738,7 @@ export class AcpClient extends EventEmitter {
         this.provider,
         this.opts.grokVersion,
         this.opts.grokVersionVerified === true,
+        !!this.opts.headlessHelper,
       ),
     }, undefined, this.opts.initializeTimeoutMs);
     this.steering = this.backend.steeringCapabilities(init, this.opts);
@@ -761,6 +766,7 @@ export class AcpClient extends EventEmitter {
     let connectors: AcpMcpServer[] = [];
     this.connectorNotice = undefined;
     this.deepseekAgentMessaging = false;
+    this.hasAgentMessaging = false;
     let preparationFailed = false;
     try {
       if (this.opts.clientMcpServers) connectors = await this.mcpServersForSession(this.opts.clientMcpServers);
@@ -803,10 +809,12 @@ export class AcpClient extends EventEmitter {
       }
       if (leftOut.length) this.connectorNotice = `${retried ? "Opened without connectors. " : ""}Left out: ${leftOut.join(", ")}. Check your connectors in Settings.`;
       this.deepseekAgentMessaging = !retried && servers.some(server => server.name === AGENT_MCP_SERVER_NAME);
+      this.hasAgentMessaging = this.deepseekAgentMessaging;
       return raw;
     }
+    let raw: any;
     try {
-      return await this.request(method, { ...params, mcpServers: [...connectors, ...sessionServers] });
+      raw = await this.request(method, { ...params, mcpServers: [...connectors, ...sessionServers] });
     } catch (error) {
       const { code, message } = (error ?? {}) as { code?: number; message?: string };
       // Retry an explicit connector rejection, where the CLI answered the RPC.
@@ -814,8 +822,11 @@ export class AcpClient extends EventEmitter {
       if (!connectors.length || this.opts.signal?.aborted || typeof code !== "number"
         || this.backend.isCredentialError(error) || (code !== -32602 && !/\b(?:mcp|connector)\b/i.test(message ?? ""))) throw error;
       this.opts.log("[mcp] The agent refused the connector configuration. Retrying without connectors.");
-      return this.request(method, { ...params, mcpServers: sessionServers });
+      raw = await this.request(method, { ...params, mcpServers: sessionServers });
     }
+    this.hasAgentMessaging = sessionServers.some(server => server.name === AGENT_MCP_SERVER_NAME)
+      && (this.provider !== "muse" || raw?._meta?.museAgentMessaging === true);
+    return raw;
   }
 
   private readonly mcpFileDisposers = new Set<() => void>();
@@ -1900,7 +1911,9 @@ export class AcpClient extends EventEmitter {
     // ACP defines session/cancel as a notification (no id) — sending it as a
     // request causes grok-cli to ignore it. Write directly to stdin without an
     // id and don't await a response.
-    return this.writeLine({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
+    const sent = this.writeLine({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
+    for (const id of this.claudeQuestions.keys()) this.respondQuestionCancelled(id);
+    return sent;
   }
 
   /** Respond to a pending permission request (from the agent) with the chosen option id. */
@@ -1924,6 +1937,7 @@ export class AcpClient extends EventEmitter {
   }
 
   private vibeQuestions = new Map<number | string, QuestionItem[]>();
+  private claudeQuestions = new Map<number | string, QuestionItem[]>();
 
   /** Respond to a pending ask_user_question request with the user's selections. */
   respondQuestion(
@@ -1932,6 +1946,12 @@ export class AcpClient extends EventEmitter {
     annotations: Record<string, { notes?: string; preview?: string }> = {},
     vibeAnswers?: Record<string, string | string[]>,
   ): boolean {
+    if (this.provider === "claude") {
+      const questions = this.claudeQuestions.get(requestId);
+      if (!questions) return false;
+      this.claudeQuestions.delete(requestId);
+      return this.respondOk(requestId, { action: "accept", content: claudeElicitationContent(questions, answers, vibeAnswers) });
+    }
     if (this.provider === "vibe") {
       const questions = this.vibeQuestions.get(requestId);
       this.vibeQuestions.delete(requestId);
@@ -1954,7 +1974,11 @@ export class AcpClient extends EventEmitter {
   }
 
   /** Respond to a pending ask_user_question request that the user dismissed. */
-  respondQuestionCancelled(requestId: number | string): boolean {
+  respondQuestionCancelled(requestId: number | string, skipped = false): boolean {
+    if (this.provider === "claude") {
+      if (!this.claudeQuestions.delete(requestId)) return false;
+      return this.respondOk(requestId, { action: skipped ? "decline" : "cancel" });
+    }
     if (this.provider === "vibe") {
       if (!this.vibeQuestions.delete(requestId)) return false;
       return this.writeLine({ jsonrpc: "2.0", id: requestId, result: { action: "cancel" } });
@@ -2482,6 +2506,7 @@ export class AcpClient extends EventEmitter {
   /** What a backend still holds open when a turn or a replay ends. */
   private endTurn(outcome: "completed" | "cancelled" | "failed"): void {
     this.vibeQuestions.clear();
+    this.claudeQuestions.clear();
     this.liveCommandOutput.endTurn(this.provider);
     this.finishHooks(this.loadingChildSessionIds ? undefined : this.sessionId);
     for (const update of this.backend.turnEnded?.(outcome) ?? []) this.routeUpdate(update, undefined);
@@ -2825,6 +2850,17 @@ export class AcpClient extends EventEmitter {
           this.respondQuestionCancelled(id);
           return;
         }
+        this.emit("questionRequest", { id, sessionId: params.sessionId, toolCallId: params.toolCallId, questions } satisfies QuestionRequest);
+        return;
+      }
+      if (method === "elicitation/create" && this.provider === "claude") {
+        const questions = claudeElicitationQuestions(params);
+        if (!questions.length || !this.sessionId || params.sessionId !== this.sessionId
+            || !this.listenerCount("questionRequest")) {
+          this.respondOk(id, { action: "decline" });
+          return;
+        }
+        this.claudeQuestions.set(id, questions);
         this.emit("questionRequest", { id, sessionId: params.sessionId, toolCallId: params.toolCallId, questions } satisfies QuestionRequest);
         return;
       }

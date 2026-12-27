@@ -69,6 +69,41 @@ function fullEnv(overrides: Record<string, unknown> = {}) {
   };
 }
 
+it("offers one reset for saved subagent approvals in the standalone editor and linked overlay", () => {
+  for (const remote of [false, true]) {
+    const h = bootWebview({ vscode: !remote, remote });
+    const snapshot = { appPurpose: "coding", helperApprovals: { hasApprovals: true } };
+    let update: (value: unknown) => void;
+    if (remote) {
+      dispatch(h.window, { type: "initialState", ...snapshot });
+      openAppSettings(h.window, h.doc);
+      update = value => dispatch(h.window, { type: "helperApprovals", value });
+    } else {
+      const el = h.doc.createElement("div");
+      h.doc.body.appendChild(el);
+      const surface = (h.window as any).GrokSettings.mount(el, {
+        snapshot, env: fullEnv({ isDesktop: false }), standalone: true,
+        post: (msg: any) => h.posted.push(msg),
+      });
+      update = helperApprovals => surface.update({ helperApprovals });
+    }
+    const row = () => h.doc.querySelector('[data-id="helperApprovals"]')!;
+    const button = () => row().querySelector("button") as HTMLButtonElement;
+    expect(row()?.textContent).toContain("Subagent approvals");
+    expect(button().disabled).toBe(false);
+    click(h.window, button());
+    expect(h.posted).toContainEqual({ type: "resetHelperApprovals" });
+    update({ hasApprovals: true, outcome: "resetFailed" });
+    expect(row().textContent).toContain("Could not reset");
+    expect(button().disabled).toBe(false);
+    update({ hasApprovals: false, outcome: "reset" });
+    expect(row().textContent).toContain("Approvals reset. Agents ask in every project.");
+    expect(button().disabled).toBe(true);
+    update(undefined);
+    expect(row()).toBeNull();
+  }
+});
+
 it("keeps Product Engineering choices on the host in the standalone settings editor", () => {
   const h = bootWebview({ vscode: true });
   const dom = h.doc.createElement("div");

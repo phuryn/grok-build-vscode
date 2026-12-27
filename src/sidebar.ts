@@ -62,6 +62,8 @@ import { agentMessageInboxFrame, agentMessagePrompt } from "./agent-message-inbo
 import { AgentPeerMessaging } from "./agent-peer-messaging";
 import { AgentSessionDirectory, type AgentSessionCandidate } from "./agent-session-directory";
 import { isAgentMessageId, supportsAgentMessagingMcp } from "./agent-tools";
+import { helperApprovalStatus, resetHelperApprovals, type HelperApprovalStatus } from "./helper-consent";
+import { chatMentionDisplayText, matchChatMentions, presentChatMentions } from "./chat-mentions";
 import type { AcpProvider, BackendSessionListEntry } from "./acp-backend";
 import { usesAdapterHistory, isInternalProvider, INTERNAL_PROVIDERS, supportsSessionDeletion, supportsHistoryDeletion, supportsModeSwitching, supportsAutoAccept, supportsClientMcpServers, usesPerCallContextOccupancy, supportsFork, usesTextFork, supportsStopAndSend } from "./acp-backend";
 import { CODEX_ACP_ADAPTER_VERSION, CodexBackend, isCodexCredentialError } from "./codex-backend";
@@ -1331,7 +1333,7 @@ export class GrokSidebar {
     "cloudHostUpdateState", "showThinking", "appPurpose", "autoCompactSettings", "fontScale", "grokUpdateStatus", "cliUpdating",
     "onboarding", "providerState", "mcpServers", "mcpConnectors", "expandCommandOutputs", "steerByDefault", "soundNotifications",
     "mcpConnectorAuthorization",
-    "chatSetupComplete", "worktreesEnabled", "skillPacks",
+    "chatSetupComplete", "worktreesEnabled", "skillPacks", "helperApprovals",
     // Device-global, not session-scoped: a phone reading conversation B asked
     // for the routines page and must get it, even though the desk is focused on
     // conversation A. Without this, `post` routes the answer through the
@@ -1440,6 +1442,7 @@ export class GrokSidebar {
     "setAppPurpose",
     "getSkillPacks",
     "setSkillPacks",
+    "resetHelperApprovals",
     "listManagedWorktrees",
     "setManagedWorktrees",
     "removeManagedWorktree",
@@ -16132,8 +16135,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     client.on("questionRequest", (req: QuestionRequest) => {
       if (gen !== session.gen) return;
-      if (session.provider === "vibe" && session.fromRoutine) {
+      if (session.provider === "claude" && session.turnToken?.stopRequested) {
         client.respondQuestionCancelled(req.id);
+        return;
+      }
+      if (session.fromRoutine && (session.provider === "vibe" || session.provider === "claude")) {
+        // Nobody is there to answer. Claude continues after a skipped question.
+        if (session.provider === "claude") client.respondQuestionCancelled(req.id, true);
+        else client.respondQuestionCancelled(req.id);
         return;
       }
       // Questions are read-only and need a human — surface them in every mode
@@ -17029,7 +17038,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             !dispatch ||
             session.queuedSends.some(item => item.submissionId) ||
             dispatch.id !== msg.queuedSendId ||
-            dispatch.text.trim() !== msg.text.trim()
+            (dispatch.text.trim() !== msg.text.trim() && chatMentionDisplayText(dispatch.text).trim() !== msg.text.trim())
           ) {
             this.host.appendLine(`[queue] ignored stale or mismatched remote dequeue ${msg.queuedSendId}`);
             break;
@@ -17059,7 +17068,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           // A phone can take over a running turn: its send may be queued before
           // handleSend reaches the prompt commit point. Receipt is remote use.
           if (session.hasHistory) this.reportRemoteMessage(session, origin);
-          await this.handleSend(msg.text, msg.bare === true, session, origin, queuedSendCommit, msg.submissionId,
+          await this.handleSend(queuedSendCommit?.text ?? msg.text, msg.bare === true, session, origin, queuedSendCommit, msg.submissionId,
             tab ? () => { tabStarted = true; } : undefined, msg.chips, restoreSend,
             !!tab);
         } catch (error) {
@@ -17331,6 +17340,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "getSkillPacks":
         this.postSkillPacks();
         void this.skillPacks?.refresh();
+        break;
+      case "resetHelperApprovals":
+        if (this.appPurpose() === "coding" && this.skillPacks && Object.keys(msg).length === 1) {
+          this.postHelperApprovals(resetHelperApprovals(this.helperRoot));
+        }
         break;
       case "setSkillPacks": {
         const ids = parseSkillPackSelection(msg.packIds);
@@ -17756,8 +17770,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         this.syncHumanWait(session);
         if (session.client?.respondQuestion(msg.requestId, msg.answers ?? {}, msg.annotations ?? {},
-          ...(session.provider === "vibe" ? [msg.vibeAnswers] as const : [] as const))) {
-          this.emit(session, { type: "questionResolved", requestId: msg.requestId, outcome: "accepted" });
+          ...(session.provider === "vibe" || session.provider === "claude" ? [msg.vibeAnswers] as const : [] as const))) {
+          this.emit(session, { type: "questionResolved", requestId: msg.requestId, outcome: "accepted",
+            ...(session.provider === "claude" ? { answers: msg.answers ?? {} } : {}) });
           // Answering a QUESTION is not answering a permission card that is
           // also outstanding — the agent stays blocked on it, so `working`
           // would be wrong and would hold a rented machine awake indefinitely.
@@ -17772,8 +17787,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           break;
         }
         this.syncHumanWait(session);
-        if (session.client?.respondQuestionCancelled(msg.requestId)) {
-          this.emit(session, { type: "questionResolved", requestId: msg.requestId, outcome: "accepted" });
+        const client = session.client;
+        if (client && (session.provider === "claude" ? client.respondQuestionCancelled(msg.requestId, true)
+          : client.respondQuestionCancelled(msg.requestId))) {
+          this.emit(session, { type: "questionResolved", requestId: msg.requestId, outcome: "accepted",
+            ...(session.provider === "claude" ? { skipped: true } : {}) });
           this.noteAnswered(session);
         } else {
           this.emit(session, { type: "questionResolved", requestId: msg.requestId, outcome: "stale" });
@@ -18751,20 +18769,37 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "mentionQuery": {
         // Answer from the TTL-cached index; a failed build degrades to an empty
         // list (the popover just hides) rather than an error surface.
+        const chatQueryId = Number.isSafeInteger(msg.chatQueryId) ? msg.chatQueryId : undefined;
+        const owner = session.client;
+        const eligible = chatQueryId !== undefined && msg.query.length <= 100 && owner?.hasAgentMessaging
+          && (!this.cloudHostUpdate || this.cloudHostUpdate.admitting)
+          && (origin === "local" || (remoteBound && allowFromRemote("send", GrokSidebar.REMOTE_TIER)));
+        const peerRows = eligible ? this.agentMessaging().chatMentionPeers().catch(() => []) : undefined;
         let files: string[] = [];
         try {
-          const index = await this.mentionFileIndexForCwd(this.sessionCwd(session));
-          files = filterMentionFiles(index.rels, msg.query);
+          if (chatQueryId === undefined || !/\s/.test(msg.query)) {
+            const index = await this.mentionFileIndexForCwd(this.sessionCwd(session));
+            files = filterMentionFiles(index.rels, msg.query);
+          }
         } catch (e) {
           this.host.appendLine(`[mention] index failed: ${(e as Error).message}`);
         }
-        if (requester) {
-          this.sendRemoteRequester(requester, { type: "mentionResults", query: msg.query, files });
-        } else if (tab) {
-          replyLocal({ type: "mentionResults", query: msg.query, files });
-        } else {
-          this.post({ type: "mentionResults", query: msg.query, files });
-        }
+        const reply = (peers: Awaited<NonNullable<typeof peerRows>> = []) => {
+          if (attachmentOwner() !== session || session.client !== owner || (!tab && !requester && this.focused !== session)) return;
+          const live = eligible ? this.liveAgentSessions() : [];
+          const canSend = live.some(entry => entry.session === session && !entry.readOnly);
+          const chats = canSend ? matchChatMentions(
+            live.filter(entry => entry.session !== session && !entry.readOnly && entry.session.agentMessages.canReceive).map(entry => entry.row),
+            peers, msg.query,
+          ) : undefined;
+          const frame: HostMsg = { type: "mentionResults", query: msg.query, files,
+            ...(chatQueryId !== undefined ? { chatQueryId, chats } : {}) };
+          if (requester) this.sendRemoteRequester(requester, frame);
+          else replyLocal(frame);
+        };
+        reply();
+        const peers = await peerRows;
+        if (peers?.length) reply(peers);
         break;
       }
       case "addMentionFile": {
@@ -19666,7 +19701,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private rememberHelperConsent(key: string): void {
-    try { this.storeHelperMarker("consent", key); }
+    try {
+      this.storeHelperMarker("consent", key);
+      this.postHelperApprovals({ hasApprovals: true });
+    }
     catch (error) { this.host.appendLine(`[helpers] Could not remember project permission: ${errorDetail(error)}`); }
   }
 
@@ -19872,12 +19910,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const candidates: AgentSessionCandidate<Session>[] = [];
     for (const session of this.pool) {
       const id = session.activeSessionId;
-      if (!id || !sessionReadyForPrompt(session) || session.client?.sessionId !== id) continue;
+      if (!id || session.deleted || !sessionReadyForPrompt(session) || session.client?.sessionId !== id) continue;
       const cwd = this.sessionCwd(session);
       if (!cwdIsAuthorized(cwd, authorized, pathsEqual)) continue;
       const project = this.resolveLocalRepoTarget(cwd);
       candidates.push({
-        session, sessionId: id,
+        session, sessionId: id, lifetime: session.client,
         title: overrides[id]?.customName?.trim() || session.agentTitle || overrides[id]?.autoName,
         harness: providerDisplayName(session.provider),
         projectCwd: project?.cwd ?? cwd,
@@ -24861,7 +24899,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Image-only first message: leave the title source empty so grok's own
       // generated summary shows through, instead of pinning a permanent
       // "[Image #1]" customName over every screenshot-first session.
-      if (!agentMessage) session.firstUserMessageForTitle = text;
+      if (!agentMessage) session.firstUserMessageForTitle = chatMentionDisplayText(text);
       // One `session_start` per session, on the first real user message.
       this.reportSessionStart(session, origin);
     }
@@ -26239,6 +26277,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       thumbsFeedback: cfg.get("thumbsFeedback", false),
       appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
       skillPacks: this.skillPacks?.status(),
+      helperApprovals: this.skillPacks ? helperApprovalStatus(this.helperRoot) : undefined,
       ...(this.state.get(CHAT_SETUP_KEY) === undefined ? { chatSetup: {
         worktreesEnabled, worktreesAvailable, reportActivity: true,
         ...(this.defaultModeCohort === "new" ? { required: true } : {}),
@@ -26484,7 +26523,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     void wv.postMessage({ type: "historyReplay", active: false });
     for (const m of this.uiSnapshot(session, this.localPreviewChips(session, wv))) {
-      void wv.postMessage(m);
+      void wv.postMessage(presentChatMentions(m));
     }
     this.postMode();
     this.postRepoCatalog();
@@ -26562,6 +26601,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private localizeHistoryMessage(message: HostMsg, webview: HostWebview): HostMsg {
+    message = presentChatMentions(message);
     if (message.type === "media" && message.path && message.src && !message.src.startsWith("data:")) {
       return { ...message, src: webview.asWebviewUri(Uri.file(message.path)) };
     }
@@ -26707,8 +26747,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private static readonly EDITOR_CHAT_SHARED_TYPES = new Set<HostMsg["type"]>([
     "providerState", "modelPins", "fontScale", "showThinking", "expandCommandOutputs",
     "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerByDefault", "promptNav", "autoCompactSettings",
-    "museSettings", "thumbsFeedback", "appPurpose", "chatSetupComplete", "remoteStatus", "skillPacks",
+    "museSettings", "thumbsFeedback", "appPurpose", "chatSetupComplete", "remoteStatus", "skillPacks", "helperApprovals",
   ]);
+
+  private postHelperApprovals(value: HelperApprovalStatus): void {
+    const message = { type: "helperApprovals", value } satisfies HostMsg;
+    this.post(message);
+    void this.settingsEditor?.webview.postMessage(message);
+  }
 
   private postSkillPacks(): void {
     const value = this.skillPacks?.status();
@@ -26796,6 +26842,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  adding a capability has one obvious place to check, and so the stripping
    *  is testable without standing up a sidebar. */
   private messageForRemote(message: HostMsg, authorized?: string[]): HostMsg {
+    message = presentChatMentions(message);
     if (message.type === "recentSessionSearch") {
       const cwds = authorized ?? this.authorizedSessionCwds();
       const entries = filterEntriesByAuthorizedCwd(message.entries, cwds, pathsEqual)
@@ -27815,7 +27862,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       wv.postMessage({ type: "historyReplay", active: true });
       for (const m of session.buffer) wv.postMessage(this.localizeHistoryMessage(m, wv));
       wv.postMessage({ type: "historyReplay", active: false });
-      for (const m of this.uiSnapshot(session, this.localPreviewChips(session, wv))) wv.postMessage(m);
+      for (const m of this.uiSnapshot(session, this.localPreviewChips(session, wv))) wv.postMessage(presentChatMentions(m));
     }
     // Remote clients don't share the webview, so replay the same clear + buffer
     // to them over the uplink — otherwise re-focusing a session that's still
@@ -31150,7 +31197,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (!demoted && session && sessionCwdOk) snap.push({ type: "setBusy", ...rehydrateBusyChrome(session) });
     const out: HostMsg[] = [];
     for (const m of snap) {
-      const t = transformHostMsgForRemote(m, this.remoteMediaDeps);
+      const t = transformHostMsgForRemote(presentChatMentions(m), this.remoteMediaDeps);
       if (t) out.push(t);
     }
     return out;
@@ -31284,6 +31331,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       snapshot: {
         appPurpose: this.appPurpose() || DEFAULT_APP_PURPOSE,
         skillPacks: this.skillPacks?.status(),
+        helperApprovals: this.skillPacks ? helperApprovalStatus(this.helperRoot) : undefined,
         showThinking: cfg.get("showThinking", false),
         expandCommandOutputs: cfg.get("expandCommandOutputs", false),
         steerByDefault: cfg.get("steerByDefault", true),
@@ -31400,6 +31448,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (msg.type === "museSettings") surface.update({ museSettings: msg.value });
         if (msg.type === "appPurpose") surface.update({ appPurpose: msg.value });
         if (msg.type === "skillPacks") surface.update({ skillPacks: msg.value });
+        if (msg.type === "helperApprovals") surface.update({ helperApprovals: msg.value });
         if (msg.type === "managedWorktreeSettings") surface.update({ managedWorktreeSettings: msg });
         if (msg.type === "autoCompactSettings") surface.update({ autoCompactSettings: msg.value });
         if (msg.type === "expandDiffCard") surface.update({ expandDiffCard: msg.value });
@@ -31666,6 +31715,7 @@ ${closeMain}
   <script nonce="${nonce}" src="${mediaUri("settings.js")}"></script>
   <script nonce="${nonce}" src="${mediaUri("syntax-highlight.js")}"></script>
   ${filePanelScript}
+  <script nonce="${nonce}" src="${mediaUri("chat-mentions.js")}"></script>
   <script nonce="${nonce}" src="${mediaUri("chat.js")}"></script>
 </body>
 </html>`;

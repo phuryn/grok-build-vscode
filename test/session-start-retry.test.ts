@@ -1163,6 +1163,22 @@ describe("startSession bounded spawn retry", () => {
     session.turnToken = undefined;
   });
 
+  it("skips Claude's question in a scheduled run, where nobody is there to answer", async () => {
+    const sidebar = makeSidebar("/repo");
+    const session = sidebar.focused;
+    const client = await sidebar.startSession(undefined, session);
+    client.respondQuestionCancelled = vi.fn(() => true);
+    session.provider = "claude";
+    session.fromRoutine = true;
+    client.emit("questionRequest", { id: 0, questions: [{ question: "Which colour?" }] });
+    expect(client.respondQuestionCancelled).toHaveBeenCalledWith(0, true);
+    expect(sidebar.posted.some((m: HostMsg) => m.type === "questionRequest")).toBe(false);
+    session.fromRoutine = false;
+    client.emit("questionRequest", { id: 1, questions: [{ question: "Which colour?" }] });
+    expect(client.respondQuestionCancelled).toHaveBeenCalledTimes(1);
+    expect(sidebar.posted.some((m: HostMsg) => m.type === "questionRequest")).toBe(true);
+  });
+
   it("ignores a replaced client's terminal update even when tool and request ids are reused", async () => {
     const sidebar = makeSidebar("/repo");
     const session = sidebar.focused;

@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import * as path from "node:path";
 import { isPrimerText, isPrimerSummary } from "./grok-primer";
 import { REPO_ICON_IDS } from "./repo-icon-ids";
+import { chatMentionTitle } from "./chat-mentions";
 import {
   applyContextOccupancy,
   occupancyFromUsageLog,
@@ -293,7 +294,7 @@ export function capSessionMetaUsageLogs<T extends Record<string, { usageLog?: un
  *  Empty / non-string input becomes `""`. Idempotent on an already-capped value. */
 export function capAutoName(name: unknown): string {
   if (typeof name !== "string") return "";
-  const collapsed = name.replace(/\s+/g, " ").trim();
+  const collapsed = chatMentionTitle(name).replace(/\s+/g, " ").trim();
   if (collapsed.length <= AUTO_NAME_MAX_CHARS) return collapsed;
   let end = AUTO_NAME_MAX_CHARS;
   // Don't split a surrogate pair at the hard limit.
@@ -1152,7 +1153,7 @@ export function discoverRepos(deps: DiscoverReposDeps): RepoListEntry[] {
  *  ({@link isPrimerText}, which grok sometimes copies verbatim) are filtered. Pure. */
 export function cliSessionTitle(summary?: string, generatedTitle?: string): string {
   for (const candidate of [summary, generatedTitle]) {
-    const title = (candidate ?? "").trim();
+    const title = chatMentionTitle(candidate ?? "").trim();
     if (title && !isPrimerSummary(title) && !isPrimerText(title)) return title;
   }
   return "";
@@ -1160,7 +1161,7 @@ export function cliSessionTitle(summary?: string, generatedTitle?: string): stri
 
 /** Default friendly name when no `customName` or `session_summary` is available. */
 export function fallbackName(summary: string, updatedAt: number): string {
-  const s = (summary || "").trim();
+  const s = chatMentionTitle(summary || "").trim();
   if (s) return s.length > 60 ? s.slice(0, 57) + "…" : s;
   const d = new Date(updatedAt || Date.now());
   if (isNaN(d.getTime())) return "Untitled";
@@ -1199,7 +1200,7 @@ function buildEntry(
   // withheld the whole list and left the project on "Loading…" for good. Resuming finds the spelling the CLI
   // stored it under separately (findSessionCatalogCwd).
   const sessCwd = cwd;
-  const rawSummary = typeof raw?.session_summary === "string" ? raw.session_summary : "";
+  const rawSummary = typeof raw?.session_summary === "string" ? chatMentionTitle(raw.session_summary) : "";
   const fromDisk = typeof activityAt === "number" && activityAt > 0
     ? activityAt
     : parseTimestamp(raw?.updated_at, fallbackNow);

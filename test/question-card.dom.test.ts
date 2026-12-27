@@ -25,6 +25,23 @@ const SINGLE = {
 };
 
 describe("question card (real chat.js in a DOM)", () => {
+  it("replays one Claude card and keeps the accepted answer across a linked snapshot", () => {
+    const { window, doc } = bootWebview({ remote: true });
+    dispatch(window, { type: "session", sessionId: "claude", provider: "claude", models: [] });
+    const tool = { toolCallId: "ask", kind: "other", title: "Pick one?", status: "pending",
+      rawInput: { questions: SINGLE.questions }, _meta: { claudeCode: { toolName: "AskUserQuestion" } } };
+    dispatch(window, { type: "historyReplay", active: true });
+    dispatch(window, { type: "historyBatch", messages: [
+      { type: "toolCall", call: tool },
+      { type: "questionRequest", questionKey: "live", req: { ...SINGLE, toolCallId: "ask", sessionId: "claude" } },
+      { type: "questionResolved", requestId: SINGLE.id, outcome: "accepted", answers: { "Pick one?": "Option B" } },
+    ] });
+    dispatch(window, { type: "historyReplay", active: false });
+    expect(doc.querySelectorAll(".card.question")).toHaveLength(1);
+    expect(doc.querySelector(".question-answer")?.textContent).toBe("✓ Option B");
+    expect(doc.querySelector(".card.question .card-title")?.textContent).toBe("You answered");
+  });
+
   it("renders the question text and its options", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "questionRequest", req: SINGLE });

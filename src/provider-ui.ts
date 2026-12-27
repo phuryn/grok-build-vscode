@@ -2,6 +2,7 @@ import type { ModelInfo } from "./acp";
 import type { AcpProvider, BackendSessionListEntry } from "./acp-backend";
 import { INTERNAL_PROVIDERS, usesAdapterHistory } from "./acp-backend";
 import { normalizeWorkspaceFsPath } from "./host";
+import { chatMentionTitle } from "./chat-mentions";
 import type { SessionListEntry, SessionMetaOverrides } from "./sessions";
 
 export const PROVIDER_ORDER: readonly AcpProvider[] = INTERNAL_PROVIDERS;
@@ -222,7 +223,7 @@ export function adapterListEntry(
   now = Date.now(),
 ): SessionListEntry {
   const meta = overrides[raw.sessionId];
-  const title = !meta?.continuationFile && typeof raw.title === "string" ? raw.title.trim() : "";
+  const title = !meta?.continuationFile && typeof raw.title === "string" ? chatMentionTitle(raw.title).trim() : "";
   const parsed = typeof raw.updatedAt === "number"
     ? raw.updatedAt
     : Date.parse(String(raw.updatedAt ?? ""));

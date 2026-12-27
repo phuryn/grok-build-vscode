@@ -107,6 +107,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
     expect(HOST_CAPABILITIES).toEqual({
       envFiles: true,
       museNativeModes: true,
+      chatMentions: true,
       installMuse: true,
       uploadFile: true,
       pasteTextMaxBytes: 1024 * 1024,
