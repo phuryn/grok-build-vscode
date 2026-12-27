@@ -8,14 +8,14 @@ On the stack these were learned on, *the identity provider* is Clerk, *the datab
 
 ## 0 — Brief *(optional)*
 
-**Produces:** the product section of the agent instructions — short, because every session reads it — with the shape declared, and the brief behind it (segments, value propositions, jobs to be done, use cases). Whatever the idea leaves open becomes an **open entry** in the decision log. No code, no design, no `.env`.
+**Produces:** the product section of the agent instructions — short, because every session reads it — with the shape declared, and the brief behind it (segments, value propositions, personas, jobs to be done, use cases). Whatever the idea leaves open becomes an **open entry** in the decision log. No code, no design, no `.env`.
 
 **Done when:** the product section and the brief describe the product in words the owner agrees with, the shape is declared, and every question the idea left open is an open entry in the decision log.
 
 **Doing it well**
 
 - **Ask what you need first; then write, stop, and list the open entries.** The owner's idea is a few sentences: who it is for, what they do with it, what they get. When the owner has already accepted a proposal and said go on every suggestion, write instead, and list what you decided as provisional entries for one read (`decisions.md`). (`2026-10-30`, an evals product.)
-- **Where the idea does not settle something, do not guess.** Record it as an open entry with the options you see. A guess written into the brief reads as a decision.
+- **Where the idea does not settle something, do not guess.** Record it as an open entry with the options you see. A guess written into the brief reads as a decision, so a segment or value proposition the product already rests on is marked *assumed* there, with what would change it.
 - Declare the shape explicitly (`product-shapes.md`): workspace model, billing, anonymous public, embedded agents, member home. Every later stage reads it.
 - The `product` pack's skills (`market-segments`, `beachhead-segment`, `value-curve`, `value-proposition`) can sharpen a draft; what they produce is a draft the owner confirms, not a decision.
 - The strategy stays a stub until the owner has confirmed one (`strategy.md`).
@@ -71,7 +71,7 @@ On the stack these were learned on, *the identity provider* is Clerk, *the datab
 
 **Produces:** the approved design as a running app — the first screens, with realistic content and their empty states — built from the kit, with sample data behind the seams the real system will use. The member's main screen sits at its own route, the **member home**, never at `/`. No database, no sign-in.
 
-**Done when:** the rendered-screen pass, app-screen screenshot critique at 1440/768/390 (three rounds at most), and scored Impeccable-style audit passed with P0 and P1 fixed (the `ui-design` skill; its local checklists work without the collections). The newcomer pass followed with findings above Low fixed. The owner then approved the look, clicked through every screen state at phone and desktop width, and what they asked for is in. The kit tests pass, and nothing anywhere asks anyone to sign in.
+**Done when:** the rendered-screen pass, app-screen screenshot critique at 1440/768/390 (three rounds at most), and scored Impeccable-style audit passed with P0 and P1 fixed (the `ui-design` skill; its local checklists work without the collections). The newcomer check (the `newcomer-check` skill) followed with findings above Low fixed. The owner then approved the look, clicked through every screen state at phone and desktop width, and what they asked for is in. The kit tests pass, and nothing anywhere asks anyone to sign in.
 
 **Doing it well**
 
@@ -82,7 +82,7 @@ On the stack these were learned on, *the identity provider* is Clerk, *the datab
 - **Scaffold the app with Cache Components off.** `create-next-app` 16.4.3 turns `cacheComponents` and `partialPrefetching` on by default (read `2026-11-02` in the package), and the rules on this stack assume both off: the nonce CSP, `force-dynamic` on every live read, the server-read theme. Pass `--no-cache-components`, check that `next.config` has neither line, and pin it with a source guard (`test-harness`) until those rules have a Cache Components version. (`2026-10-31`, an evals product's fresh app had both on.)
 - Compose every screen from the kit; extend a primitive rather than invent one. Public screens are phone-first.
 - **A phone is a phone-sized viewport, not a resized window** — the `test-harness` skill says why.
-- **Offer an early look at the first screens once they run and their tests pass.** Plan briefly, build, commit and run it. Follow the plan's phase boundary, here by default. Apply `release-gate` § Stage and phase close for the rendered pass, critique, audit and newcomer pass. Send the closing preview with its URL and actions for the look review and record whether the owner tried it. The next phase can start as `SKILL.md` § Find the stage you are in says.
+- **Offer an early look at the first screens once they run and their tests pass.** Plan briefly, build, commit and run it. Follow the plan's phase boundary, here by default. Apply `release-gate` § Stage and phase close for the rendered pass, critique, audit and newcomer check. Send the closing preview with its URL and actions for the look review and record whether the owner tried it. The next phase can start as `SKILL.md` § Find the stage you are in says.
 - **Invite owner adjustments while sample screens are cheapest to change.** Use a flat list of what should happen. Keep the preview open if the owner is away. Feedback before review joins the phase before the series. Later feedback becomes stages of the phase in flight.
 
 **How:** the `ui-design` skill; the `test-harness` skill for the kit tests and viewports.

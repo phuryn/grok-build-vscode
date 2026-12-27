@@ -61,7 +61,7 @@ Run tests against development with dedicated test accounts. Hand back each suite
 - The jobs map rows this stage serves: the job in the user's words → its screen → that screen's one question → its primary action.
 - The data rules that stay out of the copy, each with the plain-words outcome a screen shows instead.
 - Example data that fills every screen it touches.
-- **The coordinator checks affected screens at stage end and before phase review.** Apply `ui-design` § Complete phase visual checks for the rendered check, and for critique and audit for new or materially changed journeys or kit changes. Run the newcomer pass separately for new or materially changed journeys. Apply `release-gate` § Stage and phase close for the sequence.
+- **The coordinator checks affected screens at stage end and before phase review.** Apply `ui-design` § Complete phase visual checks for the rendered check, and for critique and audit for new or materially changed journeys or kit changes. Apply the `newcomer-check` skill separately for new or materially changed journeys. Apply `release-gate` § Stage and phase close for the sequence.
 
 ## Files it will touch
 

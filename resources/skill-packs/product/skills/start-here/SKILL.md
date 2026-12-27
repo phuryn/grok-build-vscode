@@ -60,6 +60,7 @@ $product:start-here we have a bug in sign-in      Codex, plugin installed
 | Work | Route |
 |---|---|
 | A product's screens, or a mock of one | apply `ui-design` |
+| New or rewritten landing, pricing, onboarding or teaching copy, a plan or mock included; on an onboarding or teaching step, one instruction too | apply `newcomer-check` before the owner sees it |
 | A deploy-triggering push or release | apply `release-gate` |
 | A review loop | apply `independent-review` |
 | Delegating | apply `delegation` |
@@ -90,7 +91,7 @@ $product:start-here we have a bug in sign-in      Codex, plugin installed
 
 ### 2. Proposal
 
-**Review informed hypotheses, research and key journeys in one artifact.** The agent reads what you shared and researches what's missing: alternatives, the market and what people say. The artifact contains that research with sources, high-fidelity key screens, clickable journeys and open decisions with recommendations. It asks only what evidence can't decide. Accepted intent and use cases go in the brief. Apply the `propose` skill and use the `app-lifecycle` skill's brief for a SaaS.
+**Review informed hypotheses, research and key journeys in one artifact.** The agent reads what you shared and researches what's missing: alternatives, the market and what people say. The artifact contains that research with sources, high-fidelity key screens, clickable journeys and open decisions with recommendations. It asks only what evidence can't decide. The accepted segments, value proposition, personas and use cases go in the brief. Apply the `propose` skill and use the `app-lifecycle` skill's brief for a SaaS.
 
 ### 3. Plan, for a complex change only
 
@@ -131,7 +132,7 @@ Apply the `delegation`, `test-harness`, `code-review` and `independent-review` s
 
 ### 6. Click-through
 
-**Try visible phases after their checks; owner absence does not block coding.** The closing preview names the state shown after the phase checks and any closing deployment. Apply `ui-design` for the rendered check, with critique and audit for new or materially changed journeys or kit changes. For those journeys, run the newcomer pass as its own step before review. Apply `release-gate` § Stage and phase close for the order.
+**Try visible phases after their checks; owner absence does not block coding.** The closing preview names the state shown after the phase checks and any closing deployment. Apply `ui-design` for the rendered check, with critique and audit for new or materially changed journeys or kit changes. For those journeys, apply the `newcomer-check` skill as its own step before review. Apply `release-gate` § Stage and phase close for the order.
 
 **The agent gives you a link and flows to try with expected results.** Each flow is an action and what should happen. Spend fifteen to twenty minutes for a mid-size app, every time. Feedback before review joins the phase before the series. Later feedback becomes stages of the phase in flight and is reviewed like any other change. The agent may start the next phase while your preview waits. Apply `release-gate` § The owner's preview.
 

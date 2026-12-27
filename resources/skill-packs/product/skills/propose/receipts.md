@@ -83,3 +83,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 ## Publish from the HTML file and republish it each iteration.
 
 - `2026-11-07`, observed: Claude published the page as a claude.ai artifact.
+
+## After the owner accepts, copy who it is for and why into the brief.
+
+- `2026-12-27`, an e-signature product: its brief first pointed to the published proposal and a data file for segments and value proposition. Weeks later the brief held only the release's scope, the pointer was gone, and no file in the repository said who the product was for beyond one line. The owner: "This shouldn't live just in the artifact. For a startup we may not know best market segment yet / beachhead and those are all assumptions."

@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.3.1 — 2026-12-27
+
+**Codex asks for your key on a card, and a reconnecting page says so.**
+
+### Fixed
+
+- **Codex opens the key card when you offer it a key** or ask how to give it one. It didn't know it could, so it explained other ways instead.
+- **A page that is reconnecting says "Reconnecting".** The `.env` list, the key card and the row for a pasted key asked you to encrypt a chat that was already encrypted.
+
 ## 5.3.0 — 2026-12-27
 
 **Keep your keys out of the chat, and mention another chat with @.**

@@ -101,7 +101,7 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
   - Look at the render.
 
   Draw the value curve, segment scores and impact-and-effort grid. The grid weighs § 5's first-version parts and next builds by what people will see against cost. Mark "do first".
-- **Fresh eyes before the owner: a fresh session reads the page first.** It gets only the page's screenshots (a tall page cut into ordered parts) and a reader's role, never the brief or the code. Ask what the page is, what the reader would decide from it and what is unclear, then fix what they cannot explain. This checks the page itself: no app crawl or sign-in.
+- **Fresh eyes before the owner: a fresh session reads the page first.** It gets only the page's screenshots (a tall page cut into ordered parts) and a reader's role, never the brief or the code. Ask what the page is, what the reader would decide from it and what is unclear, then fix what they cannot explain. This checks the page itself: no app crawl or sign-in. For landing, pricing, onboarding or teaching screens in it, apply the `newcomer-check` skill to those screens as well, captured without the page around them.
 - **Name key screens and what to inspect before any plan.** Give the owner that preview.
 - **Define the customer experiment and what would change the recommendation.** Include hypothesis ID, participants, task, observed behaviour and the decisive result. Building the first version and putting it before paying users is often the experiment.
 
@@ -124,10 +124,10 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
 | Record | Holds |
 |---|---|
 | The proposal artifact | research with claim kinds and sources, alternatives, segment, value proposition and curve, jobs, screens, decisions, hypotheses and experiments |
-| The brief (or the product's refined idea) | the accepted intent and use cases |
+| The brief (or the product's refined idea) | the accepted segments, value propositions, personas, jobs and use cases, each segment, value proposition and persona marked chosen or assumed |
 | The decision log, if there is one | the choices made, their reasons, what would reopen them |
 
-**After the owner accepts, update the brief and link the page as evidence.** Update the decision log where needed too. Write no second brief when the accepted proposal already does that job. For a SaaS, apply the `app-lifecycle` skill with the accepted artifact.
+**After the owner accepts, copy who it is for and why into the brief.** Segments, value propositions, personas and jobs live in the repository, because a published page is out of the next agent's reach. Mark each segment, value proposition and persona chosen or assumed, with what would change it: before real use, the first segment is usually a guess. Link the page as evidence for the research and scores. Update the decision log where needed too. Keep the brief to these; the proposal holds the reasoning, so don't restate it. For a SaaS, apply the `app-lifecycle` skill with the accepted artifact.
 
 **Plan complex changes next, opening with assumptions the owner must review.** After acceptance, the next step for a complex change in any product is a plan. Explain what the ask means in this product, any wrong number or word the owner supplied, and what needs their decision.
 

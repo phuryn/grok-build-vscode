@@ -1,13 +1,14 @@
 {
-  "tag": "v1.60.1",
-  "commit": "c13c7508feb3529295614afe36f7b68888879151",
-  "contentHash": "a57ae5fcf364b9ca2f1dd37714693e22eeea01f6633a14aa2c9a80b763f94ce1",
+  "tag": "v1.61.0",
+  "commit": "7d937ece6e60934102668caab96d02931e23a5af",
+  "contentHash": "9bec6c31c21e7944fb94251e3756a4c887a8672b98587ebfd137c57d555a0216",
   "packs": {
     "product": [
       "beachhead-segment",
       "competitor-analysis",
       "growth-loops",
       "market-segments",
+      "newcomer-check",
       "propose",
       "start-here",
       "value-curve",

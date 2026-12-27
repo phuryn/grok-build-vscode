@@ -43,9 +43,18 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-11-05`, an evals product passed the walkthrough and rendered pass but ran neither critique nor audit nor owner look review: control borders measured 1.61:1 against the method's 3:1, and the loudest colour on every healthy screen said *press* three or four times.
 
-## Run the newcomer pass as its own phase-close step for new or materially changed journeys.
+## Give new landing, pricing, onboarding or teaching screens to a newcomer before the owner sees them.
 
-- `2026-12-17`, an evals product skipped the walkthrough on two consecutive phases. One checklist omitted it and one coordinator read "visual checks" as the rendered pass. The newcomer pass now has its own step.
+- `2026-12-17`, an evals product skipped the walkthrough on two consecutive phases. One checklist omitted it and one coordinator read "visual checks" as the rendered pass. It then got its own step.
+- `2026-12-27`, a monitoring product: an agent asked to review the landing and pricing pages under this skill planned new copy and mock-ups with no newcomer reading, because the rule named only phase close and stage previews. The owner had to ask for it.
+
+## Give each job the secondary jobs it needs on the way.
+
+- `2026-12-27`, owner: "There may be secondary jobs you need to perform in order to finish the task. Like defining something that doesn't exist you can select. Or going from the screen that presents some object name to the details for that object. [...] I get the impression AIs often miss those."
+
+## A secondary job is in the first version when many people meet it or the main job can't finish without it.
+
+- `2026-12-27`, owner, the same day: "I want to sign a contract but I need to correct my name, for example. [...] Just things main flows typically not consider. The question is how important they are in the first version".
 
 ## Nobody edits the installed pack and hopes it travels.
 

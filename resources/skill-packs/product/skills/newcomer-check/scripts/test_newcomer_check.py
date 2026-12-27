@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-import newcomer_pass as driver
+import newcomer_check as driver
 
 
 class NewcomerPassTest(unittest.TestCase):
@@ -121,6 +121,7 @@ class NewcomerPassTest(unittest.TestCase):
             text = " ".join(prompt.split())
             self.assertIn('Do "you", "your" or "the team" refer to the product\'s example or your own work?', text)
             self.assertIn("Quote any sentence where you can't tell.", text)
+            self.assertIn("what would you want to open, create, change or undo here?", text)
             self.assertIn("ledger of terms learned so far and the screen that taught each", text)
             self.assertIn("word or number this screen assumes you know but no earlier screen explained", text)
             self.assertIn("anything it assumes you did earlier but didn't", text)
@@ -128,6 +129,11 @@ class NewcomerPassTest(unittest.TestCase):
                                           "the next screen to show and ask of you?"))
         self.assertIn("From screen 2 on, did this screen match what you expected after the action above? Use last turn's predictions where they apply.", " ".join(second.split()))
         self.assertEqual(closing, f"{driver.CLOSING_QUESTIONS}\n\n{driver.TERMS_QUESTION}\nReservation\nWaitlist")
+        text = " ".join(closing.split())
+        self.assertIn("Answer the question you came with. Quote the words on the screens that told you, or say that nothing did.", text)
+        self.assertIn("by your own measure of success", text)
+        self.assertIn("If these screens only help you decide, can you decide now?", text)
+        self.assertNotIn("Would you continue", text)
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow is not installed")
     def test_tiles_keep_width_and_overlap_in_order(self):

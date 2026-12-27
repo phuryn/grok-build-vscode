@@ -39,7 +39,7 @@ When an external create lacks an idempotency guarantee, follow `references/exter
 
 `visual`, the live agent suite, and `smoke -- <url>` run outside it on purpose. There is no hosted CI unless wired as its own change (`release-gate`). If wired, it runs the gate minus the authenticated mile. The local gate covers that gap: never skip it silently, and name any suite that did not run.
 
-**Run touched tests at stage end; reserve full gates for phases.** The coordinator runs new and touched tests itself, or checks a builder's evidence of them (`delegation` § When it comes back), and checks changed journeys' end-to-end specs. Run the full gate on the finished phase before visual checks, any newcomer pass, the docs check and fresh review. Rerun it on the cleared state if a fix followed its last full run, before the closing push. Apply `release-gate` § Stage and phase close for the full sequence. Time one full run and write it in the plan. Phase estimates count required runs. A gate of a couple of minutes can run on every piece.
+**Run touched tests at stage end; reserve full gates for phases.** The coordinator runs new and touched tests itself, or checks a builder's evidence of them (`delegation` § When it comes back), and checks changed journeys' end-to-end specs. Run the full gate on the finished phase before visual checks, any newcomer check, the docs check and fresh review. Rerun it on the cleared state if a fix followed its last full run, before the closing push. Apply `release-gate` § Stage and phase close for the full sequence. Time one full run and write it in the plan. Phase estimates count required runs. A gate of a couple of minutes can run on every piece.
 
 ## Tests and docs are part of the change, not a later step
 

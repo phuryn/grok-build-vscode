@@ -5,12 +5,14 @@ Pass --journey with a JSON array in journey order. Each entry has an
 screen labels it, with its place where the label repeats, or saying no control
 was pressed; never a secret it shows) and "screenshots" (a path or a list of
 paths relative to the JSON file). Set "tiled": true for pre-cut images in
-reading order. Otherwise use full-page captures and install Pillow with
-`python -m pip install Pillow` to tile them.
+reading order. Otherwise use full-page captures, or the viewport alone when a
+menu, dialog or other overlay is open, since a full-page capture can close it.
+Install Pillow with `python -m pip install Pillow` to tile them.
 
-Pass the persona and goal as a text file and the key's terms as a separate
-text file; the closing turn asks the reader to explain them back. Use a mid-tier model, such as GPT-6.1 Terra at medium
-effort (observed 2026-12-17). Select your model explicitly.
+Pass the persona as a text file (who they are, the job, the question they arrive
+with, how they'd know it worked) and the key's terms as a separate text file; the
+closing turn asks the reader to explain them back. Use a mid-tier model, such as
+GPT-6.1 Terra at medium effort (observed 2026-12-17). Select your model explicitly.
 
 Codex runs with user config, execpolicy rules, apps, plugins, tool suggestions,
 image generation, memories, hooks and web search off (Codex CLI 0.177.3, help
@@ -55,24 +57,32 @@ SCREEN_QUESTIONS = """Answer in your role:
    anything that looks interactive. Describe icons by place. Use these columns:
    control | what pressing it does | confidence 0-100 | can it be undone
    Say when you expect no visible change.
-4. Quote words you can't decode or know only from outside the product.
-5. From screen 2 on, did this screen match what you expected after the action
+4. To finish your job, what would you want to open, create, change or undo
+   here? Say whether this screen offers a way.
+5. Quote words you can't decode or know only from outside the product.
+6. From screen 2 on, did this screen match what you expected after the action
    above? Use last turn's predictions where they apply. Say what differed.
-6. Why does the product ask you to do this now? Did the screen say so, or are
+7. Why does the product ask you to do this now? Did the screen say so, or are
    you inferring the reason?
-7. Do "you", "your" or "the team" refer to the product's example or your own
+8. Do "you", "your" or "the team" refer to the product's example or your own
    work? Quote any sentence where you can't tell.
-8. Keep a ledger of terms learned so far and the screen that taught each.
+9. Keep a ledger of terms learned so far and the screen that taught each.
    Flag any word or number this screen assumes you know but no earlier
    screen explained. Flag anything it assumes you did earlier but didn't.
-9. After you press the control you named in 2, what do you expect the next
+10. After you press the control you named in 2, what do you expect the next
    screen to show and ask of you?"""
 
 CLOSING_QUESTIONS = """The journey is over. Still in your role, answer:
-1. What does the product do, in your own words?
-2. What would you do first, second and third if you started on your own?
-3. Where were you most lost, and what would have helped?
-4. Would you continue? Why or why not?"""
+1. Answer the question you came with. Quote the words on the screens that told
+   you, or say that nothing did.
+2. Did you get done what you came for, by your own measure of success? If these
+   screens only help you decide, can you decide now? Name the screen where it
+   happened, or what stopped you.
+3. What does the product do, in your own words? On which screen did you first
+   see what it is worth to you, if you did?
+4. What would you do first, second and third if you started on your own?
+5. Where were you most lost, and what would have helped? What did you need on
+   the way that no screen let you do?"""
 
 TERMS_QUESTION = "Explain these terms back in your own words, or say which you don't know:"
 CODEX_DISABLED_FEATURES = ("apps", "plugins", "tool_suggest", "image_generation", "memories", "hooks")
@@ -328,7 +338,7 @@ def run_pass(args, binary, invoke=None):
     screens = load_journey(args.journey.resolve())
     persona = args.persona.read_text(encoding="utf-8-sig").strip()
     if not persona:
-        raise ValueError("The persona file needs a persona and goal.")
+        raise ValueError("The persona file needs a persona with a job and a question.")
     terms = args.terms.read_text(encoding="utf-8-sig").strip()
     if not terms:
         raise ValueError("The terms file needs the answer key's terms, one per line.")
@@ -355,7 +365,7 @@ def run_pass(args, binary, invoke=None):
         reader.mkdir()
         image_root = reader if args.agent == "claude" else base
         with transcript.open("x", encoding="utf-8") as log:
-            log.write("# Newcomer pass\n\n")
+            log.write("# Newcomer check\n\n")
             if not_walked:
                 log.write("## Screens beyond the reader cap\n\n")
                 for item in not_walked:
