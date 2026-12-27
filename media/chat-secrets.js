@@ -43,9 +43,11 @@
     const cards = new Map();
     let activeCards;
     let strip;
+    let list;
+    let status;
     let receipt;
     let notice = "";
-    let editing = false;
+    let editing;
     let rendered = "";
     let attempt = 0;
     let tempName = 0;
@@ -53,11 +55,8 @@
     const onlineNotice = () => l10n("The computer is offline. Try again when it reconnects.");
     const worktreeNotice = () => l10n("This send would create a new checkout. Choose the current folder, or open the new worktree before saving the key.");
     const unavailable = () => !encrypted() ? encryptionNotice() : !hostOnline() ? onlineNotice() : "";
-    const recipient = () => JSON.stringify([id(), draftId(), agent()]);
 
     function current() {
-      const owner = recipient();
-      for (const entry of entries.values()) if (entry.asText && entry.asText !== owner) delete entry.asText;
       return [...input.value.matchAll(visiblyHidden)].map(match => {
         const label = match[0];
         const entry = entries.get(label) ?? [...entries.values()].find(candidate => label.endsWith(candidate.mask));
@@ -78,9 +77,7 @@
     function moveDraft(from, to) {
       if (from === to) return;
       for (const entry of entries.values()) {
-        if (entry.draft !== from) continue;
-        entry.draft = to;
-        delete entry.asText;
+        if (entry.draft === from) entry.draft = to;
       }
     }
 
@@ -179,93 +176,99 @@
       return l10n("The secret details changed. Try again.");
     }
 
-    function remove(item) {
-      const { start, entry } = current().find(row => row.entry === item.entry || row.entry.mask === item.entry.mask) ?? item;
+    function remove(index) {
+      const { start, entry } = current()[index];
       input.setRangeText("", start, start + entry.mask.length, "end");
-      entries.delete(entry.mask);
       notice = "";
       onEdit();
       input.focus();
     }
 
-    function render() {
+    function edit(entry) {
+      const row = node("div", "secret-strip-fields");
+      const fields = node("div", "secret-destination-fields");
+      const name = field(fields, l10n("Name"), entry.name);
+      const file = field(fields, l10n("File"), entry.file, [defaultFile]);
+      name.oninput = () => { entry.name = name.value.trim(); };
+      file.oninput = () => { entry.file = file.value.trim().replaceAll("\\", "/"); };
+      row.append(fields, button(l10n("Done"), () => {
+        editing = undefined;
+        render(entry);
+      }));
+      // Keep the heading and the editor in place while the destination is typed.
+      editing = { entry, row, file: entry.file };
+      notice = "";
+      render();
+      row.scrollIntoView?.({ block: "nearest" });
+      name.focus({ preventScroll: true });
+    }
+
+    function render(focusEntry) {
       const active = current();
-      const condition = active.some(({ entry }) => entry.value === undefined && !entry.saved)
-        ? l10n("The hidden key is no longer available. Paste it again or remove the mask.")
-        : startWorktree() && active.some(({ entry }) => !entry.asText) ? worktreeNotice()
-          : active.every(({ entry }) => entry.asText || entry.saved) ? "" : unavailable();
-      const signature = JSON.stringify([active.map(({ entry }) => [entry.mask, entry.name, entry.file, entry.asText, entry.saved]),
-        notice, condition, editing, agent()]);
-      if (signature === rendered) return;
-      rendered = signature;
-      if (!active.length) { strip?.remove(); strip = undefined; return; }
+      const editIndex = active.findIndex(({ entry }) => entry === editing?.entry && !entry.saved);
+      if (editIndex === -1) editing = undefined;
+      if (!active.length) { strip?.remove(); strip = list = status = undefined; rendered = ""; return; }
       if (!strip) {
         strip = node("section", "secret-strip");
         strip.setAttribute("aria-label", l10n("Hidden keys"));
+        list = node("div", "secret-strip-list");
+        status = node("div", "secret-copy secret-strip-copy");
+        status.setAttribute("role", "status");
+        strip.append(list, status);
         composer.prepend(strip);
       }
-      strip.replaceChildren();
-      const line = node("div", "secret-strip-label");
-      const lock = node("span", "secret-icon");
-      lock.setAttribute("aria-hidden", "true");
-      lock.innerHTML = lockIcon;
-      line.append(lock);
-      line.append(node("strong", "", active.length === 1 ? l10n("Key hidden") : l10n("Keys hidden")));
-      for (const { entry } of active) line.append(node("span", "chat-secret-tag", entry.mask));
-      strip.append(line);
-      const controls = node("div", "secret-strip-actions");
-      const pending = active.filter(({ entry }) => entry.value !== undefined && !entry.asText);
-      if (pending.length && !condition) {
-        for (const { entry } of pending) {
-          strip.append(node("div", "secret-copy", l10n("When you send, it’s saved as {0} in {1}. {2} gets only the name.", entry.name, entry.file, agent())));
+      const pending = active.some(({ entry }) => !entry.saved);
+      const copy = active.some(({ entry }) => !entry.saved && entry.value === undefined)
+        ? l10n("The hidden key is no longer available. Paste it again or remove the mask.")
+        : (startWorktree() ? worktreeNotice() : pending && unavailable()) || notice || (pending
+          ? active.length === 1 ? l10n("Saved when you send. {0} gets only the name.", agent())
+            : l10n("Saved when you send. {0} gets only the names.", agent())
+          : "");
+      if (status.textContent !== copy) status.textContent = copy;
+      const groupFile = entry => entry === editing?.entry ? editing.file : entry.file;
+      const signature = JSON.stringify([draftId(), editIndex, active.map(({ entry }) =>
+        [entry.mask, groupFile(entry), entry === editing?.entry ? null : entry.name, entry.saved])]);
+      if (signature === rendered) return;
+      rendered = signature;
+      const scroll = list.scrollTop;
+      const focused = document.activeElement;
+      const groups = new Map();
+      let focusButton;
+      active.forEach(({ entry }, index) => {
+        const file = groupFile(entry);
+        if (!groups.has(file)) {
+          const group = node("div");
+          const heading = node("h3", "secret-strip-label");
+          const lock = node("span", "secret-icon");
+          lock.setAttribute("aria-hidden", "true");
+          lock.innerHTML = lockIcon;
+          heading.append(lock, node("span", "", file || l10n("File unavailable")));
+          group.append(heading);
+          groups.set(file, group);
         }
-      }
-      if (active.some(({ entry }) => entry.asText)) {
-        strip.append(node("div", "secret-copy", l10n("The selected keys will be sent as text.")));
-      }
-      if (condition || notice) {
-        const status = node("div", "secret-copy", condition || notice);
-        status.setAttribute("role", "status");
-        strip.append(status);
-      }
-      if (pending.length) {
-        const change = button(editing ? l10n("Done") : l10n("Change name or file"), () => {
-          editing = !editing;
-          notice = "";
-          render();
-          (editing ? strip.querySelector("input") : strip.querySelector(".secret-strip-actions button"))?.focus();
-        });
-        change.setAttribute("aria-expanded", String(editing));
-        controls.append(change, button(l10n("Send it as text"), async () => {
-          const owned = recipient();
-          if (!await confirm({
-            title: l10n("Send the key as text?"),
-            body: l10n("{0} and its provider will see the key in this conversation.", agent()),
-            confirmLabel: l10n("Send it as text"),
-          }) || recipient() !== owned) return;
-          for (const { entry } of pending) entry.asText = owned;
-          editing = false;
-          render();
-          input.focus();
-        }));
-      }
-      strip.append(controls);
-      if (editing || condition) {
-        for (const item of active) {
-          const { entry } = item;
-          const fields = node("div", "secret-strip-fields");
-          fields.setAttribute("role", "group");
-          fields.setAttribute("aria-label", entry.mask);
-          if (editing && pending.some(row => row.entry === entry)) {
-            const name = field(fields, l10n("Name"), entry.name);
-            const file = field(fields, l10n("File"), entry.file, [defaultFile]);
-            name.oninput = () => { entry.name = name.value.trim(); };
-            file.oninput = () => { entry.file = file.value.trim().replaceAll("\\", "/"); };
-          }
-          fields.append(button(active.length === 1 ? l10n("Remove key") : l10n("Remove {0}", entry.mask), () => remove(item)));
-          strip.append(fields);
+        const group = groups.get(file);
+        if (index === editIndex) { group.append(editing.row); return; }
+        const row = node("div", "secret-strip-row");
+        const key = node("div");
+        if (entry.name) key.append(node("code", "", entry.name));
+        key.append(node("code", "secret-copy", entry.mask));
+        const actions = node("div", "secret-strip-actions");
+        if (entry.value !== undefined) {
+          const change = button(l10n("Change"), () => edit(entry));
+          if (entry === focusEntry) focusButton = change;
+          actions.append(change);
         }
-      }
+        const clear = button("×", () => remove(index));
+        clear.className = "secret-strip-remove";
+        clear.setAttribute("aria-label", entry.name ? l10n("Remove key {0}", entry.name) : l10n("Remove key"));
+        actions.append(clear);
+        row.append(key, actions);
+        group.append(row);
+      });
+      list.replaceChildren(...groups.values());
+      list.scrollTop = scroll;
+      if (editing?.row.contains(focused)) focused.focus({ preventScroll: true });
+      focusButton?.focus();
     }
 
     function paste(text, long) {
@@ -302,7 +305,7 @@
         let name = suggested;
         if (!item.assignedName) for (let i = 2; selectedNames.has(name); i++) name = suggested + "_" + i;
         selectedNames.add(name);
-        const entry = { draft, mask: label, name, file: defaultFile, value: item.value, raw: item.raw };
+        const entry = { draft, mask: label, name, file: defaultFile, value: item.value };
         entries.set(label, entry);
         labels.push(label);
         safe += text.slice(pos, item.start) + label;
@@ -331,27 +334,19 @@
       const active = current();
       const draft = draftId();
       if (!active.length) return false;
-      if (active.some(({ entry }) => entry.value === undefined && !entry.saved)) { render(); return true; }
-      const protectedPaste = active.some(({ entry }) => !entry.asText);
-      if (startWorktree() && protectedPaste) { render(); return true; }
-      if (active.every(({ entry }) => entry.saved || entry.asText)) return false;
-      const blocked = unavailable();
-      if (blocked) {
-        notice = blocked;
-        render();
-        return true;
-      }
+      if (startWorktree() || active.some(({ entry }) => entry.value === undefined && !entry.saved)) { render(); return true; }
+      if (active.every(({ entry }) => entry.saved)) return false;
+      if (unavailable()) { render(); return true; }
       const session = id();
       if (draft && draft !== session) return true;
       const text = input.value;
-      const owner = recipient();
+      const selectedAgent = agent();
       const job = ++attempt;
-      const stillCurrent = () => job === attempt && owner === recipient() && text === input.value &&
-        (!protectedPaste || !startWorktree());
+      const stillCurrent = () => job === attempt && session === id() && draft === draftId() &&
+        selectedAgent === agent() && text === input.value && !startWorktree();
       void (async () => {
         const destinations = new Map();
         for (const { entry } of active) {
-          if (entry.asText) continue;
           const target = JSON.stringify([entry.file, entry.name]);
           if (destinations.has(target) && destinations.get(target) !== entry) {
             notice = l10n("Choose a different name or file for each key.");
@@ -361,30 +356,25 @@
           destinations.set(target, entry);
         }
         for (const { entry } of active) {
-          if (entry.saved || entry.asText) continue;
+          if (entry.saved) continue;
           const { name, file } = entry;
-          const unchanged = () => stillCurrent() && name === entry.name && file === entry.file && !entry.asText;
+          const unchanged = () => stillCurrent() && name === entry.name && file === entry.file;
           const error = await save(entry, session, unchanged);
           if (!unchanged()) return;
           if (error) { notice = error; render(); return; }
           entry.saved = true;
           delete entry.value;
-          delete entry.raw;
         }
         if (stillCurrent()) {
           notice = "";
           const saved = [...destinations.values()];
-          if (saved.length) {
-            receipt?.element.remove();
-            const name = saved[0].name;
-            const file = saved[0].file;
-            const element = node("div", "secret-save-receipt", saved.length === 1
-              ? l10n("{0} saved in {1}", name, file) : l10n("Keys saved in their environment files."));
-            element.setAttribute("role", "status");
-            composer.before(element);
-            receipt = { element, session };
-            setTimeout(() => element.remove(), 6000);
-          }
+          receipt?.element.remove();
+          const element = node("div", "secret-save-receipt", saved.length === 1
+            ? l10n("{0} saved in {1}", saved[0].name, saved[0].file) : l10n("Keys saved in their environment files."));
+          element.setAttribute("role", "status");
+          composer.before(element);
+          receipt = { element, session };
+          setTimeout(() => element.remove(), 6000);
           resume();
         }
       })();
@@ -395,10 +385,7 @@
       const owned = new Map(current().map(({ entry }) => [entry.mask, entry]));
       return text.replace(visiblyHidden, label => {
         const entry = owned.get(label) ?? [...owned.values()].find(candidate => label.endsWith(candidate.mask));
-        if (!entry) return label;
-        const prefix = label.slice(0, -entry.mask.length);
-        if (entry.asText) return prefix + entry.raw;
-        return entry.saved ? label + note(entry.mask, entry) : label;
+        return entry?.saved ? label + note(entry.mask, entry) : label;
       });
     }
 

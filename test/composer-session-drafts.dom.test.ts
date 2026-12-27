@@ -134,7 +134,7 @@ describe("a project's unsent first prompt", () => {
       clipboardData: { getData: () => "APP_TOKEN=" + sample },
     });
     input.dispatchEvent(event as any);
-    const change = [...doc.querySelectorAll(".secret-strip button")].find(el => el.textContent === "Change name or file")!;
+    const change = [...doc.querySelectorAll(".secret-strip button")].find(el => el.textContent === "Change")!;
     click(window, change);
     const file = doc.querySelectorAll<HTMLInputElement>(".secret-strip-fields input")[1];
     file.value = "sub/.env.local";

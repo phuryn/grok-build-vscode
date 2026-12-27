@@ -6398,16 +6398,14 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   letter-spacing: normal;
   text-transform: none;
 }
-.secret-card .card-title,
-.secret-strip-label {
+.secret-card .card-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   overflow-wrap: anywhere;
 }
-.secret-card-fields,
-.secret-strip-fields {
+.secret-card-fields {
   display: grid;
   gap: 8px;
 }
@@ -6441,25 +6439,72 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 .secret-copy:empty { display: none; }
 .secret-icon { display: inline-flex; flex: none; }
 .secret-card.resolved .secret-icon { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
+.composer-card:has(.secret-strip) {
+  --secret-viewport: calc(var(--visual-viewport-height, 100dvh) / var(--chat-zoom, 1));
+}
+.composer-card:has(.secret-strip) textarea#input {
+  /* On a short viewport, a long draft scrolls while the key form and Send fit. */
+  max-block-size: max(calc(2lh + 12px), calc(var(--secret-viewport) - 395px));
+  overflow-y: auto !important;
+}
 .secret-strip {
-  display: grid;
-  gap: 4px;
-  padding: 8px 10px;
+  --secret-row-height: 36px;
+  --secret-row-inset: 33px;
   border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
 }
+.secret-strip-list {
+  /* The last partial row signals that more keys are below the fold. Use the
+     visible viewport so the list yields space to the composer and keyboard. */
+  --secret-list-height: calc(28px + 3.5 * var(--secret-row-height));
+  max-block-size: min(var(--secret-list-height), max(8rem, calc(var(--secret-viewport) - 235px)));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.secret-strip-list:has(.secret-strip-fields) {
+  --secret-list-height: 250px;
+}
+.secret-strip-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 9px 10px 5px;
+  font: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.secret-strip-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-block-size: var(--secret-row-height);
+  padding-inline: var(--secret-row-inset) 6px;
+}
+.secret-strip-row code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  font: 12.5px/1.35 var(--vscode-editor-font-family, monospace);
+  overflow-wrap: anywhere;
+}
+.secret-strip-row code.secret-copy { font-size: 12px; }
 .secret-strip-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px;
 }
-.secret-strip-actions:empty { display: none; }
 .secret-strip-fields {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
-  align-items: end;
+  display: grid;
+  gap: 8px;
+  padding: 4px 10px 6px var(--secret-row-inset);
+}
+.secret-strip-copy {
+  padding: 4px 10px 9px var(--secret-row-inset);
+  font-size: 0.95em;
 }
 .secret-strip button {
-  justify-self: start;
   border: 0;
   border-radius: 8px;
   padding: 4px 6px;
@@ -6469,9 +6514,28 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   text-align: start;
   cursor: pointer;
 }
-.secret-strip button:hover { background: var(--vscode-list-hoverBackground); }
+@media (hover: hover) {
+  .secret-strip button:hover { background: var(--vscode-list-hoverBackground); }
+}
+.secret-strip button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.secret-strip-fields > button { justify-self: end; }
+.secret-strip button.secret-strip-remove {
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  padding: 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 20px;
+  text-align: center;
+}
+@container composer-card (max-width: 420px) {
+  .secret-strip-fields .secret-destination-fields { grid-template-columns: minmax(0, 1fr); }
+}
 @media (pointer: coarse) {
+  .secret-strip { --secret-row-height: 50px; --secret-touch-target: calc(44px / var(--chat-zoom, 1)); }
+  .secret-strip button { min-inline-size: var(--secret-touch-target); }
   .secret-strip button, .secret-card button, .secret-field input { min-height: 44px; }
+  .secret-strip button.secret-strip-remove { min-inline-size: var(--secret-touch-target); }
+  .secret-strip :is(button, .secret-field input) { min-block-size: var(--secret-touch-target); }
   .secret-field input { font-size: 16px; }
 }
 .card .question-answer {

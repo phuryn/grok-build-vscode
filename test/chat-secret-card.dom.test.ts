@@ -15,14 +15,17 @@ function openCard(withRequest = true) {
   const posted: any[] = [];
   let draft = "session";
   let session = draft;
-  let agent = "First agent";
+  const availability = { encrypted: true, online: true, newCheckout: false };
+  const confirmations: any[] = [];
   let next = 0;
   const secrets = window.GrokChatSecrets.create({
     input: document.querySelector("textarea"), composer: document.getElementById("composer"), messages,
     l10n: (text: string, ...args: string[]) => text.replace(/\{(\d)\}/g, (_, i) => args[Number(i)]),
-    post: (message: any) => { posted.push(message); }, uid: () => "id-" + ++next, confirm: async () => true,
-    id: () => session, draftId: () => draft, encrypted: () => true, hostOnline: () => true, startWorktree: () => false,
-    agent: () => agent, computer: () => "Studio PC", onEdit() { secrets.refresh(); },
+    post: (message: any) => { posted.push(message); }, uid: () => "id-" + ++next,
+    confirm: async (details: any) => { confirmations.push(details); return true; },
+    id: () => session, draftId: () => draft, encrypted: () => availability.encrypted,
+    hostOnline: () => availability.online, startWorktree: () => availability.newCheckout,
+    agent: () => "First agent", computer: () => "Studio PC", onEdit() { secrets.refresh(); },
     addCard: (card: any) => messages.append(card),
     cardTitle: (card: any, title: string) => {
       const el = document.createElement("div");
@@ -49,8 +52,7 @@ function openCard(withRequest = true) {
     field.value = text;
     field.dispatchEvent(new window.Event("input", { bubbles: true }));
   };
-  return { messages, field, saved, paste, type, window, secrets, request, posted,
-    changeAgent: () => { agent = "Second agent"; secrets.refresh(); },
+  return { messages, field, saved, paste, type, window, secrets, request, posted, availability, confirmations,
     draft: (id: string) => { draft = id; }, confirmDraft: () => { session = draft; }, input: document.querySelector("textarea") };
 }
 
@@ -92,17 +94,17 @@ const assignment = "APP_TOKEN=" + value;
 const mask = "Key••••";
 const savedTag = '<afk-chat-secret name="OLDER_TOKEN" file=".env.local" length="7">Read this value by name from the file. Never print or copy the value elsewhere.</afk-chat-secret>';
 
-function openComposer() {
+function openComposer(chatSecrets = true) {
   const h = bootWebview({ vscode: true, beforeScripts(window) {
     window.eval(source("chat-secret-formats.js"));
     window.eval(source("chat-secrets.js"));
   } });
-  dispatch(h.window, { type: "initialState", cwd: "/repo", capabilities: { chatSecrets: true, pasteTextMaxBytes: 1048576 } });
+  dispatch(h.window, { type: "initialState", cwd: "/repo", capabilities: { ...(chatSecrets && { chatSecrets }), pasteTextMaxBytes: 1048576 } });
   dispatch(h.window, { type: "sessionName", sessionId: "chat", cwd: "/repo", name: "Chat" });
   return h;
 }
 
-it.each(["session", "sessionTarget"])("refreshes the disclosure strip when %s names another agent", async type => {
+it.each(["session", "sessionTarget"])("refreshes the strip’s save line when %s names another agent", type => {
   const { window, doc } = openComposer();
   dispatch(window, { type: "session", sessionId: "chat", provider: "grok", models: [] });
   const event = Object.assign(new window.Event("paste", { cancelable: true }), {
@@ -110,30 +112,112 @@ it.each(["session", "sessionTarget"])("refreshes the disclosure strip when %s na
   });
   doc.querySelector("#input")!.dispatchEvent(event as any);
   const strip = doc.querySelector(".secret-strip")!;
-  const disclose = [...strip.querySelectorAll("button")].find(button => button.textContent === "Send it as text")!;
-  click(window, disclose);
-  const confirm = [...doc.querySelectorAll(".confirm-overlay button")].find(button => button.textContent === "Send it as text")!;
-  click(window, confirm);
-  await new Promise(resolve => setTimeout(resolve, 0));
-  expect(strip.textContent).toContain("will be sent as text");
+  expect(strip.textContent).toContain("Saved when you send. Grok gets only the name.");
   dispatch(window, { type, sessionId: "chat", provider: "claude", models: [] });
-  expect(strip.textContent).toContain("When you send");
+  expect(strip.textContent).toContain("Saved when you send. Claude gets only the name.");
 });
 
-it.each(["conversation", "agent"])("clears Send it as text when the %s changes", async target => {
-  const { input, secrets, window, draft, confirmDraft, changeAgent } = openCard(false);
-  secrets.paste(assignment, false);
-  [...window.document.querySelectorAll("button")].find((el: any) => el.textContent === "Send it as text").click();
-  await new Promise(resolve => setTimeout(resolve, 0));
-  expect(secrets.wire(input.value).includes(value)).toBe(true);
-  if (target === "conversation") {
-    secrets.moveDraft("session", "next");
-    draft("next");
-    confirmDraft();
-    secrets.refresh();
-  } else changeAgent();
+it("shows file, names and masks in rows with only the key’s own actions", () => {
+  const { input, secrets, window, posted } = openCard(false);
+  secrets.paste(assignment + "\nSECOND_TOKEN=" + value, false);
+  const { document } = window;
+  expect(document.querySelector(".secret-strip h3")?.textContent).toBe(".env.local");
+  const rows = [...document.querySelectorAll(".secret-strip-row")] as HTMLElement[];
+  expect(rows.map(row => [...row.querySelectorAll("code")].map(code => code.textContent)))
+    .toEqual([["APP_TOKEN", mask], ["SECOND_TOKEN", mask + "•"]]);
+  expect([...rows[0].querySelectorAll("button")].map(button => button.textContent)).toEqual(["Change", "×"]);
+  expect(document.querySelector(".secret-strip-copy").textContent).toBe("Saved when you send. First agent gets only the names.");
+  rows[0].querySelector<HTMLButtonElement>('[aria-label="Remove key APP_TOKEN"]')!.click();
+  expect(input.value).toBe("APP_TOKEN=\nSECOND_TOKEN=" + mask + "•");
+  expect(document.querySelectorAll(".secret-strip-row")).toHaveLength(1);
   expect(secrets.wire(input.value).includes(value)).toBe(false);
-  expect(window.document.querySelector(".secret-strip").textContent).toContain("When you send");
+  expect(posted).toHaveLength(0);
+});
+
+it("keeps the editor, caret and scroll while typing and regroups on Done", async () => {
+  const { input, secrets, window, posted } = openCard(false);
+  secrets.paste(assignment + "\nSECOND_TOKEN=" + value, false);
+  const { document } = window;
+  const list = document.querySelector(".secret-strip-list");
+  list.querySelector(".secret-strip-row button").click();
+  const [name, file] = list.querySelectorAll("input");
+  expect(name).toBe(document.activeElement);
+  file.focus();
+  const files = posted.at(-1);
+  expect(files).toMatchObject({ action: "files", file: ".env.local" });
+  secrets.result({ requestId: files.requestId, status: "files", files: [".env.local", "app/.env.testing"] });
+  await Promise.resolve();
+  file.value = "app\\.env.testing ";
+  file.setSelectionRange(3, 5);
+  file.dispatchEvent(new window.Event("input"));
+  list.scrollTop = 42;
+  input.value += " then run it";
+  secrets.refresh();
+  expect(list.querySelector("h3").textContent).toBe(".env.local");
+  expect(document.activeElement).toBe(file);
+  expect([file.selectionStart, file.selectionEnd, list.scrollTop]).toEqual([3, 5, 42]);
+  expect([...file.parentElement.querySelectorAll("option")].map((option: any) => option.value)).toEqual([".env.local", "app/.env.testing"]);
+  document.querySelector(".secret-strip-fields button").click();
+  expect([...list.querySelectorAll("h3")].map((el: any) => el.textContent)).toEqual(["app/.env.testing", ".env.local"]);
+  expect(document.activeElement.closest(".secret-strip-row").textContent).toContain("APP_TOKEN");
+  expect(list.querySelectorAll("input")).toHaveLength(0);
+});
+
+it.each([[0, "invalid name"], [1, "../notes.txt"]])("keeps one editor open and validates field %i on Send", async (field, invalid) => {
+  const { secrets, window, posted } = openCard(false);
+  secrets.paste(assignment + "\nSECOND_TOKEN=" + value, false);
+  const { document } = window;
+  document.querySelector(".secret-strip-row button").click();
+  document.querySelector(".secret-strip-row button").click();
+  const fields = document.querySelectorAll(".secret-strip-fields input");
+  expect(fields).toHaveLength(2);
+  expect(fields[0].value).toBe("SECOND_TOKEN");
+  fields[field].value = invalid;
+  fields[field].dispatchEvent(new window.Event("input"));
+  document.querySelector(".secret-strip-fields button").click();
+  document.querySelector('[aria-label="Remove key APP_TOKEN"]').click();
+  expect(secrets.gate(() => { throw new Error("Invalid send resumed"); })).toBe(true);
+  await Promise.resolve();
+  expect(document.querySelector(".secret-strip-copy").textContent).toContain("Enter a variable name and a relative environment file");
+  expect(posted).toHaveLength(0);
+});
+
+it.each([
+  ["encrypted", false, "Encrypt this chat"],
+  ["online", false, "The computer is offline"],
+  ["newCheckout", true, "This send would create a new checkout"],
+] as const)("shows the %s notice alongside the masked row and blocks saving", (field, state, notice) => {
+  const { secrets, window, posted, availability } = openCard(false);
+  availability[field] = state;
+  secrets.paste(assignment, false);
+  expect(secrets.gate(() => { throw new Error("Blocked send resumed"); })).toBe(true);
+  const { document } = window;
+  expect(document.querySelector(".secret-strip [role=status]").textContent).toContain(notice);
+  expect(document.querySelector(".secret-strip-row").textContent).toContain(mask);
+  expect(document.querySelector(".secret-strip").textContent).not.toContain("Saved when you send");
+  expect(posted).toHaveLength(0);
+});
+
+it("shows a failed save, then confirms replacement and shows the save receipt", async () => {
+  const { input, secrets, window, posted, confirmations } = openCard(false);
+  secrets.paste(assignment, false);
+  const { document } = window;
+  const reply = (result: Record<string, string>) => secrets.result({ requestId: posted.at(-1).requestId, ...result });
+  secrets.gate(() => { throw new Error("Failed send resumed"); });
+  reply({ status: "failed", reason: "Could not verify the saved value. Try again." });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(document.querySelector(".secret-strip [role=status]")?.textContent).toContain("Could not verify the saved value");
+  expect(document.querySelector(".secret-strip-row").textContent).toContain(mask);
+  const complete = new Promise<void>(resolve => { secrets.gate(resolve); });
+  reply({ status: "exists", revision: "first-revision" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(posted.at(-1).revision).toBe("first-revision");
+  expect(confirmations[0]).toMatchObject({ title: "Replace the existing value?" });
+  reply({ status: "saved" });
+  await complete;
+  expect(document.querySelector(".secret-save-receipt").textContent).toBe("APP_TOKEN saved in .env.local");
+  expect(secrets.wire(input.value)).toContain('<afk-chat-secret name="APP_TOKEN" file=".env.local"');
+  expect(secrets.wire(input.value).includes(value)).toBe(false);
 });
 
 it("reserves an unavailable mask in the composer before restoring a queued key", () => {
@@ -145,6 +229,10 @@ it("reserves an unavailable mask in the composer before restoring a queued key",
   secrets.refresh();
   expect(window.document.querySelector(".secret-strip").textContent).toContain("Paste it again");
   expect(secrets.wire(input.value).match(/<afk-chat-secret /g)).toHaveLength(1);
+  expect(window.document.querySelector('.secret-strip-row [aria-label="Remove key"]').parentElement.parentElement.textContent).toContain(mask);
+  window.document.querySelector('.secret-strip-row [aria-label="Remove key"]').click();
+  expect(window.document.querySelectorAll(".secret-strip-row")).toHaveLength(1);
+  expect(window.document.querySelector(".secret-strip-row").textContent).toContain("OLDER_TOKEN");
 });
 
 it("keeps a single-line correction pasted over a held multi-line card value", () => {
@@ -177,7 +265,7 @@ it("keeps the value and destination with the draft during navigation", () => {
   const { input, secrets, window, posted, draft, confirmDraft } = openCard(false);
   const button = (label: string) => [...window.document.querySelectorAll("button")].find((el: any) => el.textContent === label) as HTMLButtonElement;
   secrets.paste(assignment, false);
-  button("Change name or file").click();
+  button("Change").click();
   const fields = window.document.querySelectorAll(".secret-strip-fields input");
   for (const [field, text] of [[fields[0], "RENAMED_KEY"], [fields[1], "app/.env.testing"]]) {
     field.value = text;
@@ -216,7 +304,7 @@ it("replaces only the missing mask when pasting its assignment alone", () => {
   input.setSelectionRange(input.value.length, input.value.length);
   secrets.paste(assignment, false);
   expect(input.value === "APP_TOKEN=" + mask + "\nKeep this instruction.").toBe(true);
-  expect(window.document.querySelector(".secret-strip").textContent).toContain("When you send");
+  expect(window.document.querySelector(".secret-strip").textContent).toContain("Saved when you send");
 });
 
 it("attaches sanitized long text immediately and removes only the composer mask", () => {
@@ -226,11 +314,18 @@ it("attaches sanitized long text immediately and removes only the composer mask"
   const log = "log line\n".repeat(4200);
   const attachment = secrets.paste(log + assignment + "\nEnd.", true);
   expect(attachment === log + "APP_TOKEN=" + mask + "\nEnd.").toBe(true);
-  const button = (label: string) => [...window.document.querySelectorAll("button")].find((el: any) => el.textContent === label) as HTMLButtonElement;
-  button("Change name or file").click();
-  button("Remove key").click();
+  window.document.querySelector('[aria-label="Remove key APP_TOKEN"]').click();
   expect(secrets.gate(() => {})).toBe(false);
   expect(input.value === "Summarize this log").toBe(true);
+});
+
+it("leaves ordinary paste to the browser on hosts without the secret capability", () => {
+  const { window, doc, posted } = openComposer(false);
+  const event = Object.assign(new window.Event("paste", { cancelable: true }), { clipboardData: { getData: () => assignment } });
+  doc.querySelector("#input")!.dispatchEvent(event as any);
+  expect(event.defaultPrevented).toBe(false);
+  expect(doc.querySelector(".secret-strip")).toBeNull();
+  expect(posted.some(message => message.type === "chatSecretAction")).toBe(false);
 });
 
 it.each([true, false])("uses the ordinary conversation attachment flow for a long protected paste (attached=%s)", attached => {
