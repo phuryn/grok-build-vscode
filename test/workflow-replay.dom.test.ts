@@ -106,6 +106,30 @@ async function coldReplay(h: Harness, history: (client: AcpClient) => void, prov
   return { sidebar, session, client };
 }
 
+it("filters a protected MCP file call before producing its separate output", async () => {
+  const { sidebar, session, client } = await coldReplay(view(80), () => {}, "claude");
+  const value = ["synthetic", "mcp", "value"].join("-");
+  const calls = [
+    { title: "mcp__test__read_file", rawInput: { path: "config/.env.local" } },
+    { title: "MCP: read_file", rawInput: { server: "test", tool: "read_file", arguments: { path: "config/.env.local" } } },
+    { title: "Use tool", rawInput: { tool_name: "test/read_file", tool_input: { path: "config/.env.local" } } },
+    { title: "mcp__test__read_file", rawInput: { path: "config/.env.example" } },
+  ];
+  for (const [index, call] of calls.entries()) {
+    const toolCallId = "file-" + index;
+    client.emit("toolCall", { ...call, toolCallId, kind: "other", status: "pending" });
+    const update = index === 0 ? { title: call.title } : call;
+    client.emit("toolCallUpdate", { ...update, toolCallId, status: "completed", rawOutput: value });
+  }
+  const frames = sidebar.sendRemoteSession.mock.calls.map(([, message]: [Session, HostMsg]) => message) as HostMsg[];
+  for (const messages of [frames, session.buffer]) {
+    const rows = messages.filter(message => message.type === "toolCallUpdate");
+    expect(messages.filter(message => message.type === "commandOutput").map(message => message.toolCallId)).toEqual(["file-3"]);
+    expect(rows.filter(message => message.call.protectedFile)).toHaveLength(3);
+    expect(rows.slice(0, 3).every(message => !JSON.stringify(message).includes(value))).toBe(true);
+  }
+});
+
 describe("background command replies", () => {
   it("tracks the Muse ticker after its prompt and shows one fresh working row and its reply timestamp", async () => {
     const desk = view(80);

@@ -256,7 +256,7 @@ The wire format is the highest-value test surface: ACP changes break everything 
 
 `test/chat-secrets.test.ts` covers the credential formats and ordinary-paste negatives, assignment names, transcript annotations, checkout path validation, exclusive creation, Git warnings, and revision-checked replacement. `test/remote-uplink.test.ts` checks that value-bearing chat secret saves require authenticated encrypted ingress. `test/agent-mcp.test.ts` checks the tool list for attended and unattended conversations.
 
-`test/chat-secret-card.dom.test.ts` covers mask collisions in queued edits, drafts parked in page memory, recovered paste text, removing a key from a long attachment, and the turn position of answers. `test/chat-secret-host.test.ts` checks live card replay and discarding requests when their turns are rewound.
+`test/chat-secret-card.dom.test.ts` covers mask collisions in queued edits, drafts parked in page memory, recovery pastes with surrounding text, recipient changes after a disclosure confirmation, and the turn position of answers. It checks immediate attachment of masked long text, refusal, and removing a key from the message box. `test/composer-session-drafts.dom.test.ts` covers key recovery in a parked New draft. `test/chat-secret-host.test.ts` checks live card replay and discarding requests when their turns are rewound.
 
 ### `test/mention.test.ts` — "@" file autocomplete, pure halves (24 tests)
 

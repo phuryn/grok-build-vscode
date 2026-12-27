@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { bootWebview, dispatch, click } from "./webview-harness";
 
 function start(window: any, turnId?: string, cwd = "/repo") {
@@ -148,6 +149,21 @@ describe("one merged per-file turn diff inline in the card", () => {
     click(window, rows(doc)[0]);
     respond(window, posted.at(-1), { patch: "@@ -1,2 +0,0 @@\n-one\n-two\n" });
     expect(doc.querySelectorAll(".turn-file-diff .tdl-del")).toHaveLength(2);
+  });
+
+  it("never asks an older host for a protected deletion's patch", () => {
+    const { window, doc, posted } = bootWebview({ remote: true, beforeScripts(window) {
+      window.eval(readFileSync(new URL("../media/env-file.js", import.meta.url), "utf8"));
+    } });
+    start(window, "turn");
+    dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "execute", title: "Run command",
+      rawInput: { command: "rm config/.env.local config/.env.example" } } });
+    dispatch(window, { type: "agentEnd" });
+    const protectedRow = rows(doc).find(row => row.textContent?.includes(".env.local"))!;
+    click(window, protectedRow);
+    expect(posted.some(m => m.type === "turnFileDiff")).toBe(false);
+    click(window, rows(doc).find(row => row.textContent?.includes(".env.example"))!);
+    expect(posted.at(-1)).toMatchObject({ type: "turnFileDiff", path: "config/.env.example" });
   });
 
   it.each([

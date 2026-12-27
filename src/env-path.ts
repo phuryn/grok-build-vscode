@@ -3,9 +3,20 @@ import * as path from "node:path";
 
 export const ENV_FILE_PREVIEW = "Open this file in Files to manage its keys.";
 
-export function isEnvFileName(file: string): boolean {
+const sampleSuffix = /\.(?:example|sample|template|dist)$/i;
+
+function envBasename(file: string): string {
   const name = file.split(/[\\/]/).at(-1)?.split(":", 1)[0].replace(/[. ]+$/, "") ?? "";
-  return /^\.env(?:\.|$)/i.test(name) && !/\.(?:example|sample|template|dist)$/i.test(name);
+  return /^\.env(?:\.|$)/i.test(name) ? name : "";
+}
+
+export function isEnvFileName(file: string): boolean {
+  const name = envBasename(file);
+  return !!name && !sampleSuffix.test(name);
+}
+
+export function isEnvSampleName(file: string): boolean {
+  return sampleSuffix.test(envBasename(file));
 }
 
 /** Use the native realpath on Windows to resolve both links and long names. */

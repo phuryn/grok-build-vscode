@@ -30,14 +30,15 @@ async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-function remoteHost(edit = true, envFiles = false): Harness {
+function remoteHost(edit = true, envFiles = false, gitChanges = false): Harness {
   const h = bootWebview({ remote: true, beforeScripts: window => {
     window.eval(readFileSync(new URL("../media/env-file.js", import.meta.url), "utf8"));
   } });
   dispatch(h.window, {
     type: "initialState",
     cwd: CWD_A,
-    capabilities: { browseProjectFiles: true, ...(edit ? { editProjectFiles: true } : {}), ...(envFiles ? { envFiles } : {}) },
+    capabilities: { browseProjectFiles: true, ...(edit ? { editProjectFiles: true } : {}), ...(envFiles ? { envFiles } : {}), ...(gitChanges ? { gitChanges } : {}) },
+    ...(gitChanges && { appPurpose: "coding" }),
   });
   dispatch(h.window, {
     type: "repos",
@@ -77,6 +78,37 @@ describe("remote environment files", () => {
         env: { entries: [{ id: 0, name: "API_KEY", empty: false }], revision: "fixture" },
       });
       expect(viewerText(h).includes("API_KEY")).toBe(true);
+    } finally { await h.window.happyDOM.abort(); }
+  });
+
+  it("keeps an unfinished environment form on reconnect with a diff behind it", async () => {
+    const h = remoteHost(true, true, true);
+    try {
+      await openPanel(h, [".env.local"]);
+      click(h.window, h.doc.querySelector('[data-rel=".env.local"] > .files-browse-row')!);
+      await reply(h, requestAt(h, "readProjectFile", 0), {
+        type: "projectFileContent", ok: true, kind: "env",
+        env: { entries: [{ id: 0, name: "APP_TOKEN", empty: false }], editable: true, revision: "fixture" },
+      });
+      click(h.window, h.doc.querySelector(".gfp-changes-btn")!);
+      await settle();
+      await reply(h, requests(h, "gitStatus").at(-1)!, {
+        type: "gitStatusResult", ok: true, snapshot: { branch: "main", files: [{ path: "notes.txt", status: "M" }] },
+      });
+      click(h.window, h.doc.querySelector(".gfp-change-row")!);
+      await settle();
+      await reply(h, requests(h, "gitFileDiff").at(-1)!, { type: "gitFileDiffResult", ok: true, patch: "@@ -1 +1 @@\n-old\n+new\n" });
+      click(h.window, h.doc.querySelector(".gfp-tab")!);
+      (h.window as any).__grokSetRemoteE2e(true);
+      const replace = h.doc.querySelector<HTMLButtonElement>('[data-focus="replace-0"]')!;
+      // The form's edits are local state. No write request is sent.
+      click(h.window, replace);
+      const field = h.doc.querySelector<HTMLInputElement>(".gfp-env-value-input")!;
+      const draft = ["demo", "unfinished"].join("-");
+      field.value = draft;
+      dispatch(h.window, { type: "hostReachable" });
+      await settle();
+      expect(h.doc.querySelector(".gfp-env-value-input") === field && field.value === draft).toBe(true);
     } finally { await h.window.happyDOM.abort(); }
   });
 });

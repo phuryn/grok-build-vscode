@@ -862,9 +862,9 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
     expect(diff.patch).toContain("+two");
   });
 
-  it("excludes protected files below a path that was a directory in the baseline", async () => {
-    const root = await makeRepo("historical-env-dir");
-    const dir = path.join(root, "config");
+  it.each(["config", ".env.[config].sample"])("excludes protected files below a historical directory named %s", async name => {
+    const root = await makeRepo("historical-env-dir-" + name);
+    const dir = path.join(root, name);
     const fakeValue = "synthetic-diff-private-value";
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, ".ENV.test"), `TOKEN=${fakeValue}\n`);
@@ -876,13 +876,24 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
     fs.rmdirSync(dir);
     fs.writeFileSync(dir, "new file\n");
     await git(root, "add", "-A");
-    const result = await readGitFileDiff(root, "config");
+    const result = await readGitFileDiff(root, name);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.patch.includes(fakeValue)).toBe(false);
     expect(result.patch.includes("an ordinary note")).toBe(true);
     expect(result.patch.includes("new file")).toBe(true);
   });
+
+  it.each([".env.example", ".env.local.sample", ".ENV.TEMPLATE", ".env.dist"])(
+    "shows tracked changes to %s", async name => {
+      const root = await makeRepo("tracked-sample-" + name);
+      fs.writeFileSync(path.join(root, name), "PORT=8080\n");
+      await git(root, "add", "--", name);
+      await git(root, "commit", "-m", "add template");
+      fs.writeFileSync(path.join(root, name), "PORT=8081\n");
+      expect(await readGitFileDiff(root, name)).toMatchObject({ ok: true, patch: expect.stringContaining("+PORT=8081") });
+    },
+  );
 
   it("leaves environment files out of a captured turn baseline", async () => {
     const root = await makeRepo("protected-env-baseline");

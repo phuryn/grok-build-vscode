@@ -9,12 +9,16 @@ function openEnv() {
   }
   const host = window.document.createElement("main") as HTMLElement;
   window.document.body.append(host);
-  const entries = [{ id: 0, name: "FIRST", empty: false }, { id: 1, name: "SECOND", empty: false }];
+  const entries = ["FIRST", "SECOND", "THIRD"].map((name, id) => ({ id, name, empty: false }));
   const request = vi.fn(async (change: { action: string }) => change.action === "reveal"
     ? { ok: true, value: ["demo", "existing"].join("-") }
-    : { ok: true, env: { entries: [entries[0], { ...entries[1], name: "SECOND_RENAMED" }], editable: true, revision: "next" } });
+    : { ok: true, env: { entries: change.action === "remove"
+      ? entries.slice(1).map((entry, id) => ({ ...entry, id }))
+      : entries.map(entry => entry.id === 1 ? { ...entry, name: "SECOND_RENAMED" } : entry),
+      editable: true, revision: "next" } });
   window.GrokEnvFile.render(host, {
     local: true, relPath: ".env.local", listing: { entries, editable: true, revision: "first" }, request,
+    confirm: async () => "remove",
   });
   const button = (focus: string) => host.querySelector<HTMLButtonElement>(`[data-focus="${focus}"]`)!;
   const field = () => host.querySelector<HTMLInputElement>(".gfp-env-value-input")!;
@@ -49,7 +53,7 @@ it("does not submit an empty replacement over a filled row", () => {
   expect(request).not.toHaveBeenCalled();
 });
 
-it("holds a multi-line value aside and leaves a copied line break out", () => {
+it("normalizes CRLF inside a multi-line value and leaves copied edge breaks out", () => {
   const { button, field, submit, request, window } = openEnv();
   button("replace-0").click();
   const paste = (text: string) => {
@@ -59,7 +63,40 @@ it("holds a multi-line value aside and leaves a copied line break out", () => {
     return event.defaultPrevented;
   };
   expect(paste("one line\r\n")).toBe(false);
-  expect(paste("first\nsecond\n")).toBe(true);
+  expect(paste("\r\nfirst\r\nsecond\r\n")).toBe(true);
   submit(field().closest("form")!);
-  expect(request).toHaveBeenCalledWith(expect.objectContaining({ value: "first\nsecond" }));
+  expect(request.mock.calls.some(([change]) => (change as { value?: string }).value === "first\nsecond")).toBe(true);
+});
+
+it("keeps a single-line correction pasted over a held multi-line value", () => {
+  const { button, field, submit, request, window } = openEnv();
+  button("replace-0").click();
+  const paste = (text: string) => {
+    const event = new window.Event("paste", { cancelable: true });
+    event.clipboardData = { getData: () => text };
+    field().dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(paste("first\nsecond")).toBe(true);
+  field().select();
+  if (!paste("corrected\r\n")) {
+    field().value = "corrected";
+    field().dispatchEvent(new window.Event("input"));
+  }
+  submit(field().closest("form")!);
+  expect(request.mock.calls.some(([change]) => (change as { value?: string }).value === "corrected")).toBe(true);
+});
+
+it("keeps other unfinished forms when removing an earlier row", async () => {
+  const { host, button } = openEnv();
+  button("replace-2").click();
+  button("replace-1").click();
+  const forms = [...host.querySelectorAll<HTMLInputElement>(".gfp-env-value-input")];
+  forms[0].value = ["demo", "second"].join("-");
+  forms[1].value = ["demo", "third"].join("-");
+  button("more-0").click();
+  [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === "Remove")!.click();
+  await vi.waitFor(() => expect(host.textContent?.includes("FIRST")).toBe(false));
+  expect([...host.querySelectorAll(".gfp-env-value-input")].every((field, id) => field === forms[id])).toBe(true);
+  expect(host.querySelectorAll(".gfp-env-value-input")).toHaveLength(2);
 });

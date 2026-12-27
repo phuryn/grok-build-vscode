@@ -429,7 +429,7 @@ The active editor rides along automatically; add more by **typing `@` in the com
 <details>
 <summary><strong>Paste or attach images</strong> — Grok sees the pixels, not just a path</summary>
 
-**Ctrl+V a screenshot**, drag-drop an image, or attach one with the **+** picker (png/jpg/gif/webp, up to 20 MiB) — it's sent as vision input, so you can ask *"what's wrong with this UI?"* about a dialog you just captured. Disk imports keep their file path so Grok can also act on the real file, and chips restore when you reopen the session. Pasting more than 32 KiB of text, such as a long log, adds a **Pasted text.txt** attachment instead of filling the message box.
+**Ctrl+V a screenshot**, drag-drop an image, or attach one with the **+** picker (png/jpg/gif/webp, up to 20 MiB) — it's sent as vision input, so you can ask *"what's wrong with this UI?"* about a dialog you just captured. Disk imports keep their file path so Grok can also act on the real file, and chips restore when you reopen the session. Pasting more than 32 KiB of text, such as a long log, adds a **Pasted text.txt** attachment. Recognized keys are masked in the attachment and shown as masks in the message box so you can choose where to save them.
 
 <img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/paste_attach_images.webp" width="600" alt="Three pasted images attached in the message box, each with a thumbnail and a remove button">
 

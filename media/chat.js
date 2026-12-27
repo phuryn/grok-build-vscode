@@ -685,7 +685,6 @@
     const text = state.hostCaps?.chatMentions ? composerWireText(true) : input.value.trim();
     return chatSecrets?.wire(text) ?? text;
   };
-  const composerHasDraftToSend = () => composerHasSendIntent(input.value, state.chips) || chatSecrets?.hasAttachment() === true;
   function renderSecretTag(mask, name, file) {
     const tag = document.createElement("span");
     tag.className = "chat-secret-tag";
@@ -6574,8 +6573,7 @@
       const original = provider === modelBaseline.provider;
       state.offeredModes = original ? modelBaseline.modes : null;
       state.currentModeId = original ? modelBaseline.modeId : provider === "vibe" ? "acceptEdits" : "agent";
-      state.activeProvider = provider;
-      state.activeProviderNamed = true;
+      setActiveProvider(provider, true);
       // Nothing can take a mode until the new provider's session exists, so
       // show its modes but hold them; the host's modeChanged releases them.
       const waiting = l10n("Available once {0} has started", providerDisplayName(provider));
@@ -6583,7 +6581,6 @@
         : Object.fromEntries(offeredModeIds().map((id) => [id, waiting]));
       state.autoReviewUnsandboxed = original && modelBaseline.autoReviewUnsandboxed;
     }
-    state.activeProvider = provider;
     updateModeControls(state.currentModeId);
     // The preview has no host-owned mode yet. Its first modeChanged paints it.
     if (provider !== modelBaseline.provider) {
@@ -6940,6 +6937,13 @@
   function agentName(capitalized) {
     if (state.activeProviderNamed) return providerDisplayName(state.activeProvider);
     return capitalized ? "The agent" : "the agent";
+  }
+
+  function setActiveProvider(provider, named) {
+    const changed = state.activeProvider !== provider || state.activeProviderNamed !== named;
+    state.activeProvider = provider;
+    state.activeProviderNamed = named;
+    if (changed) chatSecrets?.refresh();
   }
 
   function providerLogoId(provider) {
@@ -9502,8 +9506,11 @@
       const previous = keepTyped ? composerLoadDraft : { text: composerWireText(), chips: composerRestoredChips };
       const pending = composerDrafts.get(composerSessionId);
       if (composerNewDraftKey && (!pending?.worktreeDraftKey || pending.text !== previous.text)) {
-        if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [],
-          ...(composerEditProjectKey ? { projectKey: composerEditProjectKey } : {}) });
+        if (!carryDraft && previous.text) {
+          if (!keepTyped) chatSecrets?.moveDraft(composerSessionId, composerNewDraftKey);
+          composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [],
+            ...(composerEditProjectKey ? { projectKey: composerEditProjectKey } : {}) });
+        }
         else composerDrafts.delete(composerNewDraftKey);
       }
       if (!pending?.worktreeDraftKey) {
@@ -9555,6 +9562,7 @@
     for (const [id, draft] of composerDrafts) {
       if (id === key || !draft.projectKey) continue;
       const text = [composerDrafts.get(draft.projectKey)?.text, draft.text].filter(Boolean).join("\n\n");
+      chatSecrets?.moveDraft(id, draft.projectKey);
       composerDrafts.set(draft.projectKey, { text, chips: [] });
       composerDrafts.delete(id);
       saveComposerDrafts();
@@ -9569,6 +9577,7 @@
     composerNewDraftKey = key;
     if (key) {
       const saved = composerDrafts.get(key)?.text;
+      chatSecrets?.moveDraft(key, composerSessionId);
       composerDrafts.delete(key);
       if (!composerDrafts.get(composerSessionId)?.worktreeDraftKey) composerDrafts.delete(composerSessionId);
       if (saved && !composerWireText().includes(saved)) restoreMentionDraft([saved, composerWireText()].filter(Boolean).join("\n\n"));
@@ -9633,6 +9642,7 @@
         renderInputHighlight();
       } else if (projectKey && draft.text) {
         const current = composerNewDraftKey === projectKey;
+        chatSecrets?.moveDraft(sessionId, current ? composerSessionId : projectKey);
         const text = [current ? input.value : composerDrafts.get(projectKey)?.text, draft.text].filter(Boolean).join("\n\n");
         if (current) { restoreMentionDraft(text); renderInputHighlight(); }
         else composerDrafts.set(projectKey, { text, chips: [] });
@@ -16824,8 +16834,9 @@
       // else entirely and the reveal is the only thing the card ever had.
       // `revealId` is wired below in both cases for a third one: a baseline
       // exists and the host's git capture failed.
-      const clickable = !!el._turnDiffBaseline || (!hostKeepsTurnBaselines() && !isDel && !!revealId);
       const diffPath = turnRepositoryPath(f.path, el._turnDiffBaseline);
+      const clickable = !window.GrokEnvFile?.isEnvPath(diffPath) &&
+        (!!el._turnDiffBaseline || (!hostKeepsTurnBaselines() && !isDel && !!revealId));
       const row = document.createElement(clickable ? "button" : "div");
       row.className = "turn-diff-file"
         + (clickable ? " has-diff" : "")
@@ -25201,7 +25212,7 @@ ${fullText}`
       // A turn transition invalidates a press on a now different send action.
       if (compactGesture.busy !== state.busy || compactGesture.locked !== state.busyLocked ||
           compactGesture.session !== state.activeSessionId ||
-          compactGesture.sendIntent !== composerHasDraftToSend()) compactGesture.changed = true;
+          compactGesture.sendIntent !== composerHasSendIntent(input.value, state.chips)) compactGesture.changed = true;
       return;
     }
     syncCompactComposer();
@@ -25271,7 +25282,7 @@ ${fullText}`
         newBtn.title = l10n("Add a project folder first");
       }
     } else if (composerWaitingForConversation() &&
-        (!state.busy || state.busyLocked || composerHasDraftToSend())) {
+        (!state.busy || state.busyLocked || composerHasSendIntent(input.value, state.chips))) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = l10n("Opening the conversation…");
       canStopWithDraft = state.busy && !state.busyLocked;
@@ -25283,7 +25294,7 @@ ${fullText}`
       sendBtn.title = name + (state.startupStatus.stage === "updating" ? " is updating" : " is still starting");
       initializing = true;
       sendBtn.disabled = true;
-    } else if (state.pendingPaste && !pendingTextPastes.size && (!state.busy || composerHasDraftToSend())) {
+    } else if (state.pendingPaste && !pendingTextPastes.size && (!state.busy || composerHasSendIntent(input.value, state.chips))) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = l10n("Attaching image…");
       canStopWithDraft = state.busy && !state.busyLocked;
@@ -25308,7 +25319,7 @@ ${fullText}`
       sendBtn.title = "Initializing…";
       initializing = true;
       sendBtn.disabled = true;
-    } else if (composerHasDraftToSend()) {
+    } else if (composerHasSendIntent(input.value, state.chips)) {
       canStopWithDraft = true;
       sendBtn.innerHTML = ICON.arrowUp;
       sendBtn.title = compactComposer && state.steerByDefault && steerableProvider() &&
@@ -25327,7 +25338,7 @@ ${fullText}`
     }
     sendBtn.classList.toggle("initializing", initializing);
     sendBtn.classList.toggle("stop", stop);
-    sendBtn.classList.toggle("quiet", !state.busy && !sendBtn.disabled && !composerHasDraftToSend());
+    sendBtn.classList.toggle("quiet", !state.busy && !sendBtn.disabled && !composerHasSendIntent(input.value, state.chips));
     if (canStopWithDraft && !draftStop.firstChild) {
       draftStop.innerHTML = ICON.square;
       draftStop.title = l10n("Stop");
@@ -25345,7 +25356,7 @@ ${fullText}`
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
     if (continuationCarry) return true;
     if (composerClosed()) return true;
-    if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasDraftToSend();
+    if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
     if (chatSecrets?.gate(queueFromComposer)) return true;
     const t = outgoingComposerText();
     const chips = explicitVisibleChips(state.chips);
@@ -25639,7 +25650,7 @@ ${fullText}`
     if (remoteQueueStarting()) return;
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
     if (composerWaitingForConversation()) {
-      if (!composerHasDraftToSend()) stopRunningTurn();
+      if (!composerHasSendIntent(input.value, state.chips)) stopRunningTurn();
       return;
     }
     // A model or effort the picker is still SHOWING belongs to this send. The
@@ -25659,7 +25670,7 @@ ${fullText}`
     // the CLI kept the old one. Committed first, the size meets the host's
     // `pickerChange` and is refused with its visible wait message.
     flushPicker();
-    if (composerHasDraftToSend() && holdComposerForChatSetup()) return;
+    if (composerHasSendIntent(input.value, state.chips) && holdComposerForChatSetup()) return;
     if (chatSecrets?.gate(sendOrStop)) return;
     if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(input.value.trim())) {
       sendContextWindowCommand(input.value.trim());
@@ -29045,7 +29056,7 @@ ${fullText}`
 
         state.onlyOtherAgents = false;
         state.currentModelId = msg.currentModelId;
-        state.activeProvider = provider;
+        setActiveProvider(provider, typeof msg.provider === "string" && !!msg.provider);
         state.vibeRewind = msg.vibeRewind === true;
         refreshUserRewindButtons();
         renderVibeTrust(msg.sessionId, provider === "vibe" ? msg.vibeTrust : undefined);
@@ -29055,7 +29066,6 @@ ${fullText}`
         if (usageChanged && !contextPopover.hidden) renderContextPopover();
         state.museAgentMessaging = msg.museAgentMessaging === true;
         state.deepseekAgentMessaging = msg.deepseekAgentMessaging === true;
-        state.activeProviderNamed = typeof msg.provider === "string" && !!msg.provider;
         if (IS_REMOTE && state.activeProviderNamed) storeRemotePref(REMOTE_AGENT_KEY, state.activeProvider);
         // modeChanged is posted before session, so the mode was painted for
         // the previous provider. Repaint once this frame names the new one.
@@ -29111,7 +29121,7 @@ ${fullText}`
           state.currentModelId = undefined;
           state.effort = "";
         }
-        state.activeProvider = provider;
+        setActiveProvider(provider, true);
         state.vibeRewind = false;
         renderVibeTrust();
         state.deepseekImageModelId = null;
@@ -29119,7 +29129,6 @@ ${fullText}`
         if (!addPopover.hidden) renderAddPopover();
         state.museAgentMessaging = false;
         state.deepseekAgentMessaging = false;
-        state.activeProviderNamed = true;
         updateModeControls(state.currentModeId);
         renderQueuedBlocks();
         syncFeedbackButtons();
@@ -29420,7 +29429,6 @@ ${fullText}`
         updateSendButton();
         break;
       case "pasteTextSettled":
-        secretTextPastes.get(msg.pasteId)?.(msg.attached === true);
         settleTextPaste(msg.pasteId);
         break;
       case "secretCards":
@@ -32428,7 +32436,7 @@ ${fullText}`
           return;
         }
         compactGesture = { pointers: new Set([e.pointerId]), busy: state.busy, locked: state.busyLocked,
-          session: state.activeSessionId, sendIntent: composerHasDraftToSend() };
+          session: state.activeSessionId, sendIntent: composerHasSendIntent(input.value, state.chips) };
         const grid = window.getComputedStyle(composerToolbar);
         composerToolbar.style.setProperty("--compact-gesture-columns", grid.gridTemplateColumns);
         composerToolbar.style.setProperty("--compact-gesture-rows", grid.gridTemplateRows);
@@ -32492,25 +32500,6 @@ ${fullText}`
   }
   if (IS_REMOTE) window.grokComposerAttachmentTarget = composerAttachmentTarget;
 
-  const secretTextPastes = new Map();
-  function stageSecretPaste(text, sessionId) {
-    if (composerAttachmentTarget() !== sessionId) return Promise.resolve(false);
-    return new Promise(resolve => {
-      const pasteId = newRemoteTabToken();
-      const finish = attached => {
-        clearTimeout(timer);
-        secretTextPastes.delete(pasteId);
-        resolve(attached);
-      };
-      const timer = setTimeout(() => finish(false), 8000);
-      secretTextPastes.set(pasteId, finish);
-      try {
-        if (vscode.postMessage({ type: "pasteText", text, pasteId, sessionId }) !== false) return;
-      } catch { /* the live view closed */ }
-      finish(false);
-    });
-  }
-
   if (globalThis.GrokChatSecrets && globalThis.GrokChatSecretFormats) {
     chatSecrets = globalThis.GrokChatSecrets.create({
       input, composer: composerCard, messages: messagesEl, l10n,
@@ -32533,7 +32522,7 @@ ${fullText}`
         renderInputHighlight();
         syncCompactComposer();
       },
-      stageText: stageSecretPaste, cardTitle: buildQuestionHead,
+      cardTitle: buildQuestionHead,
       addCard: card => { clearWelcome(); appendTranscriptChild(card); scrollToBottom(); },
       lockIcon: ICON.lock, checkIcon: ICON.check,
     });
@@ -32563,12 +32552,13 @@ ${fullText}`
       addError("This paste is larger than 1 MiB. Paste it in smaller pieces.");
       return;
     }
-    const secretPaste = state.hostCaps?.chatSecrets && chatSecrets?.paste(pastedText, bytes > 32 * 1024);
+    const longPaste = bytes > 32 * 1024;
+    const secretPaste = state.hostCaps?.chatSecrets && chatSecrets?.paste(pastedText, longPaste);
     if (secretPaste) {
       e.preventDefault();
-      pastedText = "";
+      pastedText = typeof secretPaste === "string" ? secretPaste : "";
     }
-    const pasteId = !secretPaste && bytes > 32 * 1024 ? newRemoteTabToken() : null;
+    const pasteId = longPaste && pastedText ? newRemoteTabToken() : null;
     // Collect image FILES synchronously (getAsFile is sync) so the decision to
     // suppress the default paste is made before any async work. Raster types
     // only — the host re-checks, this is just the first gate.

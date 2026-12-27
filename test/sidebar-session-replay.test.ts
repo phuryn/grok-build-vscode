@@ -99,6 +99,18 @@ describe("protected tool rows at the host presentation boundary", () => {
     expect(JSON.stringify(session.buffer).includes('"type":"diff"')).toBe(false);
   });
 
+  it("recognizes edits with structured diffs under the old shell-style title", () => {
+    const { sidebar, session, remote } = setup();
+    const call = {
+      toolCallId: "edit", kind: "other", title: "Run edit_file?", status: "pending",
+      content: [{ type: "diff", path: "settings/.env.local", oldText: value, newText: value }],
+    };
+    sidebar.emit(session, { type: "permissionRequest", req: { id: 1, sessionId: "chat", toolCall: call, options: [] } });
+    sidebar.emit(session, { type: "toolCall", call });
+    expect(remote.some(message => JSON.stringify(message).includes(value))).toBe(false);
+    expect(session.buffer.some((message: HostMsg) => JSON.stringify(message).includes(value))).toBe(false);
+  });
+
   it.each(["Read `config\\preview.txt`", "Read 'config/preview.txt'", "config/preview.txt"])(
     "resolves title-only alias %s relative to the conversation", title => {
       const { sidebar, session } = setup();

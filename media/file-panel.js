@@ -2943,8 +2943,8 @@
     }
 
     function renderChanges() {
-      if (envView) { envView.clear(); envView = undefined; }
       if (!changesMode) return;
+      if (envView) { envView.clear(); envView = undefined; }
       // Like renderViewer, this rebuilds textareas. Keep the caret, selection
       // direction and scroll for this scope only; input listeners already keep
       // the draft text in state. A poll must not interrupt a half-written commit

@@ -26,6 +26,8 @@
  * changed), and branch names go through {@link isValidBranchName}.
  */
 
+import { isEnvSampleName } from "./env-path";
+
 /** How a changed file differs from the last commit. `?` is untracked. */
 export type GitFileStatus = "M" | "A" | "D" | "R" | "U" | "?";
 
@@ -202,8 +204,15 @@ export function gitDiffArgs(path: string, baseline: string = "HEAD"): string[] {
 
 /** Use literal names and exclude protected paths even inside a historical directory. */
 export function gitTurnDiffArgs(path: string, baseline: string, origPath?: string): string[] {
-  return [...gitDiffArgs(`:(literal)${path}`, baseline), ...(origPath ? [`:(literal)${origPath}`] : []),
-    ":(exclude,icase,glob)**/.env", ":(exclude,icase,glob)**/.env.*", ":(exclude,icase,glob)**/.env *"];
+  const targets = origPath ? [path, origPath] : [path];
+  const envPatterns = [".env", ".env.*", ".env *"];
+  // An exact sample is ordinary text. A sample path can still stand for a
+  // directory in one revision, so exclude protected descendants of every target.
+  const prefixes = targets.some(isEnvSampleName)
+    ? targets.map(target => target.replace(/[*?\[\]\\]/g, char => char === "\\" ? "[\\\\]" : "[" + char + "]") + "/")
+    : [""];
+  return ["diff", baseline, "--", ...targets.map(target => `:(literal)${target}`),
+    ...prefixes.flatMap(prefix => envPatterns.map(pattern => `:(exclude,icase,glob)${prefix}**/${pattern}`))];
 }
 
 export const GIT_TURN_BASELINE_ARGS: readonly string[] = ["stash", "create"];

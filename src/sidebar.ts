@@ -193,7 +193,7 @@ import { readDeepSeekHistory } from "./deepseek-history";
 import { DEEPSEEK_API_KEY_SECRET, deepseekKey, validDeepSeekKey, isDeepSeekCredentialError, deepseekPromptErrorText } from "./deepseek-auth";
 import { locateDeepSeek, installManagedDeepSeek, DEEPSEEK_VERSION, deepseekRuntimePaths } from "./deepseek-managed-installer";
 import { MediaRef, adapterCompactSignal, adapterContextOccupancy, agentTimestampMsFromMeta, autoCompactStartedNote, childStreamFromRoute, commandOutputForToolCall, commandOutputFromLiveTerminal, contextUsedFromCompactNotification, enforceCompleteSessionCost, errorDetail, gateZeroTokenMeta, isAuthErrorText, isCredentialError, isIncompatibleAgentError, isResumeNotFound, isRateLimitError, isSubagentLifecycleUpdate, occupancyFromAdapterTurn, parseSessionInfoContext, permissionOutcomeFor, promptErrorText, rateLimitNoticeText, sessionInfoCacheFresh, sumUsage, summarizeBackgroundCommand, usageIsRealMeasurement, type UpdateRoute } from "./acp-dispatch";
-import { createMcpPrepareState, prepareMcpToolCall } from "./mcp-tool";
+import { createMcpPrepareState, isMcpToolCall, prepareMcpToolCall } from "./mcp-tool";
 import { HIDDEN_EFFORTS, CODEX_ASK_APPROVAL_PREF_KEY, CODEX_MODE_WAITS_FOR_PLAN, EFFORT_PREFS_KEY, MODEL_EFFORT_PREFS_KEY, MUSE_MODE_PREF_KEY, MODE_PREFS_KEY, MUSE_ON_REQUEST_UNAVAILABLE, museSandboxUnavailable, museOnRequestUnavailable, resolvedDefaultMode, configWriteTarget, hasNativeAutoMode, isModeId, isMuseModeId, modeToRemember, rememberedMode, withRememberedMode, rememberedEffort, rememberedModelEffort, withModelEffort, sessionModes, startsInNativeAuto, startsInYolo, musePosture, museShellSandboxEnabled, usesClientAutoAccept, type ModeId, type MuseSettings, type EffortPrefs, type ModelEffortPrefs, type ModePrefs } from "./mode-prefs";
 import { supportsApprovalModeSwitching } from "./acp-backend";
 import { MUSE_AUTO_REVIEW_LOCKED, MUSE_AUTO_REVIEW_NEW_CHAT,
@@ -1069,6 +1069,11 @@ function toolFilePaths(call: ToolCallPayload): string[] {
   const output = call.rawOutput as { FileContent?: unknown; file_content?: unknown } | undefined;
   for (const input of [call.rawInput, call.input, meta?.["x.ai/tool"]?.input, output?.FileContent, output?.file_content]) {
     addPaths(input);
+    if (input && typeof input === "object") {
+      const { arguments: args, tool_input } = input as Record<string, unknown>;
+      addPaths(args);
+      addPaths(tool_input);
+    }
   }
   if (Array.isArray(call.locations)) call.locations.forEach(addPaths);
   if (Array.isArray(call.content)) {
@@ -15908,7 +15913,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const payload = childStreamFromRoute(ev.childSessionId, ev.route);
       if (!payload) return;
       if (payload.event === "toolCall" || payload.event === "toolCallUpdate") {
-        const prepared = prepareMcpToolCall(payload.call, mcpState);
+        const prepared = prepareMcpToolCall(this.visibleToolCall(session, payload.call, ev.childSessionId), mcpState);
         if (prepared.action === "drop") {
           if (prepared.logLine) this.host.appendLine(prepared.logLine);
           return;
@@ -15964,7 +15969,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     };
     const emitToolCallEvent = (type: "toolCall" | "toolCallUpdate", u: unknown) => {
       if (!usesTextFork(session.provider)) session.forkPoints.interrupt();
-      const prepared = prepareMcpToolCall(u, mcpState);
+      const call = this.visibleToolCall(session, u as ToolCallPayload);
+      const prepared = prepareMcpToolCall(call, mcpState);
       if (prepared.action === "drop") {
         if (prepared.logLine) this.host.appendLine(prepared.logLine);
         return;
@@ -27684,11 +27690,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Shell input/output is free text. Only look at structured file targets
       // and the recognized file tool titles used when an adapter omits inputs.
       const title = typeof call.title === "string" ? call.title.trim() : "";
-      if (call.kind === "execute" || /^(?:run|bash|shell|execute)(?:[\s_-]|$)/i.test(title)) return call;
+      const diff = Array.isArray(call.content) && call.content.some(block => block?.type === "diff");
+      const fileKind = /^(?:read|edit|write|delete|move)$/.test(call.kind ?? "");
+      if (!diff && !fileKind && !isMcpToolCall(call) &&
+          (call.kind === "execute" || /^(?:run|bash|shell|execute)(?:[\s_-]|$)/i.test(title))) return call;
       const protectedPath = toolFilePaths(call).find(candidate => isProtectedToolPath(candidate, () => this.sessionCwd(session)));
       if (!protectedPath) return call;
       const verb = title.match(/^(read|view|edit|write|create|delete|update)(?:[\s_-]|$)/i)?.[1].toLowerCase();
-      const kind = call.kind && call.kind !== "other" ? call.kind
+      const kind = diff ? "edit" : call.kind && call.kind !== "other" ? call.kind
         : verb === "view" ? "read" : verb === "create" ? "write" : verb === "update" ? "edit" : verb ?? "other";
       file = { path: protectedPath, kind };
       if (key) {

@@ -36,10 +36,9 @@
   function create(options) {
     const { input, composer, messages, l10n, post, uid, confirm, id, draftId = id, draftReady = () => true,
       encrypted, hostOnline, startWorktree,
-      agent, computer, onEdit, stageText, addCard, cardTitle, lockIcon, checkIcon } = options;
+      agent, computer, onEdit, addCard, cardTitle, lockIcon, checkIcon } = options;
     const { scan, visiblyHidden } = globalThis.GrokChatSecretFormats;
     const entries = new Map();
-    const batches = new Set();
     const requests = new Map();
     const cards = new Map();
     let activeCards;
@@ -54,8 +53,11 @@
     const onlineNotice = () => l10n("The computer is offline. Try again when it reconnects.");
     const worktreeNotice = () => l10n("This send would create a new checkout. Choose the current folder, or open the new worktree before saving the key.");
     const unavailable = () => !encrypted() ? encryptionNotice() : !hostOnline() ? onlineNotice() : "";
+    const recipient = () => JSON.stringify([id(), draftId(), agent()]);
 
     function current() {
+      const owner = recipient();
+      for (const entry of entries.values()) if (entry.asText && entry.asText !== owner) delete entry.asText;
       return [...input.value.matchAll(visiblyHidden)].map(match => {
         const label = match[0];
         const entry = entries.get(label) ?? [...entries.values()].find(candidate => label.endsWith(candidate.mask));
@@ -71,24 +73,19 @@
       for (const [label, entry] of entries) {
         if (entry.draft === draftId() && !active.has(entry)) entries.delete(label);
       }
-      for (const batch of batches) {
-        if (batch.draft === draftId() && !batch.detached && !batch.slots.some(({ label }) => entries.has(label))) {
-          batches.delete(batch);
-        }
-      }
     }
 
     function moveDraft(from, to) {
-      for (const entry of entries.values()) if (entry.draft === from) entry.draft = to;
-      for (const batch of batches) if (batch.draft === from) batch.draft = to;
+      if (from === to) return;
+      for (const entry of entries.values()) {
+        if (entry.draft !== from) continue;
+        entry.draft = to;
+        delete entry.asText;
+      }
     }
 
-    function hasAttachment() {
-      return [...batches].some(batch => batch.draft === draftId());
-    }
-
-    function unusedLabel(label) {
-      while (entries.has(label)) label += "•";
+    function unusedLabel(label, reserved) {
+      while (entries.has(label) || reserved.has(label)) label += "•";
       return label;
     }
 
@@ -186,7 +183,6 @@
       const { start, entry } = current().find(row => row.entry === item.entry || row.entry.mask === item.entry.mask) ?? item;
       input.setRangeText("", start, start + entry.mask.length, "end");
       entries.delete(entry.mask);
-      if (entry.batch && !current().some(row => row.entry.batch === entry.batch)) entry.batch.detached = true;
       notice = "";
       onEdit();
       input.focus();
@@ -202,7 +198,7 @@
         notice, condition, editing, agent()]);
       if (signature === rendered) return;
       rendered = signature;
-      if (!active.length && !(notice && hasAttachment())) { strip?.remove(); strip = undefined; return; }
+      if (!active.length) { strip?.remove(); strip = undefined; return; }
       if (!strip) {
         strip = node("section", "secret-strip");
         strip.setAttribute("aria-label", l10n("Hidden keys"));
@@ -216,7 +212,7 @@
       line.append(lock);
       line.append(node("strong", "", active.length === 1 ? l10n("Key hidden") : l10n("Keys hidden")));
       for (const { entry } of active) line.append(node("span", "chat-secret-tag", entry.mask));
-      if (active.length) strip.append(line);
+      strip.append(line);
       const controls = node("div", "secret-strip-actions");
       const pending = active.filter(({ entry }) => entry.value !== undefined && !entry.asText);
       if (pending.length && !condition) {
@@ -241,13 +237,13 @@
         });
         change.setAttribute("aria-expanded", String(editing));
         controls.append(change, button(l10n("Send it as text"), async () => {
-          const owned = id();
+          const owned = recipient();
           if (!await confirm({
             title: l10n("Send the key as text?"),
             body: l10n("{0} and its provider will see the key in this conversation.", agent()),
             confirmLabel: l10n("Send it as text"),
-          }) || id() !== owned) return;
-          for (const { entry } of pending) entry.asText = true;
+          }) || recipient() !== owned) return;
+          for (const { entry } of pending) entry.asText = owned;
           editing = false;
           render();
           input.focus();
@@ -278,82 +274,79 @@
       receipt?.element.remove();
       receipt = undefined;
       const open = [...cards.values()].filter(card => card.open && card.element.isConnected);
-      if (open.length && found.length === 1 && text.trim() === found[0].raw) {
+      if (!long && open.length && found.length === 1 && text.trim() === found[0].raw) {
         (open.find(card => card.suggestedName() === found[0].name) ?? open.at(-1)).put(found[0].value);
         return true;
       }
       const draft = draftId();
-      const batch = long ? { draft, text: "", slots: [] } : undefined;
-      const replacing = current().filter(({ entry }) => entry.value === undefined && !entry.saved);
-      const selectedNames = new Set(current().map(({ entry }) => entry.name));
-      const recovered = [];
+      const active = current();
+      const reserved = new Set(active.map(({ entry }) => entry.mask));
+      const selectedNames = new Set(active.map(({ entry }) => entry.name));
+      const [first] = found;
+      const assignment = /^(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*(["']?)$/;
+      const before = text.slice(0, first.start);
+      const assignmentLine = before.split("\n").at(-1);
+      const prefix = first.assignedName && assignment.exec(assignmentLine.trim());
+      const onlyKey = text.trim() === first.raw ||
+        (prefix && !before.slice(0, -assignmentLine.length).trim() && text.slice(first.end).trim() === prefix[2]);
+      const recovering = !long && found.length === 1 && (onlyKey || prefix) &&
+        active.find(({ entry, start }) => entry.value === undefined && !entry.saved && entry.mask.startsWith(first.mask) &&
+          (!prefix || assignment.exec(input.value.slice(0, start).split("\n").at(-1).trim())?.[1] === first.name));
+      if (recovering) reserved.delete(recovering.entry.mask);
       let safe = "";
       let pos = 0;
       const labels = [];
       for (const item of found) {
-        const recovering = replacing.find(candidate => candidate.entry.mask.startsWith(item.mask) &&
-          !recovered.some(row => row.entry === candidate.entry));
-        const label = unusedLabel(recovering?.entry.mask ?? item.mask);
+        const label = unusedLabel(recovering ? recovering.entry.mask : item.mask, reserved);
         const suggested = item.name || "TEMP_KEY_" + ++tempName;
         let name = suggested;
         if (!item.assignedName) for (let i = 2; selectedNames.has(name); i++) name = suggested + "_" + i;
         selectedNames.add(name);
-        const entry = { draft, mask: label, name, file: defaultFile, value: item.value, raw: item.raw, batch };
+        const entry = { draft, mask: label, name, file: defaultFile, value: item.value, raw: item.raw };
         entries.set(label, entry);
         labels.push(label);
-        safe += text.slice(pos, item.start);
-        batch?.slots.push({ start: safe.length, end: safe.length + label.length, label });
-        safe += label;
+        safe += text.slice(pos, item.start) + label;
         pos = item.end;
-        if (recovering) {
-          const before = text.slice(0, item.start).split(/\r?\n/).at(-1);
-          const sameAssignment = item.assignedName && before.trimStart().startsWith(item.name) &&
-            input.value.slice(0, recovering.start).endsWith(before);
-          recovered.push({ ...recovering, assignmentLength: sameAssignment ? before.length : 0 });
+      }
+      safe += text.slice(pos);
+      if (recovering) {
+        const { start, entry } = recovering;
+        const end = start + entry.mask.length;
+        if (onlyKey) {
+          input.setRangeText(labels[0], start, end, "end");
+        } else {
+          const lineStart = input.value.lastIndexOf("\n", start - 1) + 1;
+          const quote = assignment.exec(input.value.slice(lineStart, start).trim())?.[2];
+          input.setRangeText(safe, lineStart, end + (quote === input.value[end] ? 1 : 0), "end");
         }
-      }
-      // For a long paste keep the protected attachment in memory until its keys
-      // have been saved. The draft keeps only its masks, as for a short paste.
-      if (batch) {
-        batch.text = safe + text.slice(pos);
-        batches.add(batch);
-      }
-      const onlyRecoveredKey = !batch && recovered.length === 1 && found.length === 1 &&
-        !text.slice(pos).trim() && (!text.slice(0, found[0].start).trim() || recovered[0].assignmentLength > 0);
-      if (onlyRecoveredKey) {
-        const { start, entry } = recovered[0];
-        input.setRangeText(labels[0], start, start + entry.mask.length, "end");
       } else {
-        for (const { start, entry, assignmentLength } of recovered.sort((a, b) => b.start - a.start)) {
-          input.setRangeText("", start - assignmentLength, start + entry.mask.length, "preserve");
-        }
-        input.setRangeText(batch ? labels.join(" ") : safe + text.slice(pos), input.selectionStart, input.selectionEnd, "end");
+        input.setRangeText(long ? labels.join(" ") : safe, input.selectionStart, input.selectionEnd, "end");
       }
       notice = "";
       onEdit();
-      return true;
+      return long ? safe : true;
     }
 
     function gate(resume) {
       const active = current();
       const draft = draftId();
-      const attachments = [...batches].filter(batch => batch.draft === draft);
-      if (!active.length && !attachments.length) return false;
+      if (!active.length) return false;
       if (active.some(({ entry }) => entry.value === undefined && !entry.saved)) { render(); return true; }
       const protectedPaste = active.some(({ entry }) => !entry.asText);
       if (startWorktree() && protectedPaste) { render(); return true; }
-      if (!attachments.length && active.every(({ entry }) => entry.saved || entry.asText)) return false;
-      const needsSave = active.some(({ entry }) => !entry.saved && !entry.asText);
-      if ((needsSave && unavailable()) || !hostOnline()) {
-        notice = !hostOnline() ? onlineNotice() : unavailable();
+      if (active.every(({ entry }) => entry.saved || entry.asText)) return false;
+      const blocked = unavailable();
+      if (blocked) {
+        notice = blocked;
         render();
         return true;
       }
       const session = id();
       if (draft && draft !== session) return true;
       const text = input.value;
+      const owner = recipient();
       const job = ++attempt;
-      const stillCurrent = () => job === attempt && draft === draftId() && session === id() && text === input.value &&
+      const stillCurrent = () => job === attempt && owner === recipient() && text === input.value &&
         (!protectedPaste || !startWorktree());
       void (async () => {
         const destinations = new Map();
@@ -377,22 +370,6 @@
           entry.saved = true;
           delete entry.value;
           delete entry.raw;
-        }
-        for (const batch of attachments) {
-          let body = "";
-          let pos = 0;
-          for (const { start, end, label } of batch.slots) {
-            const entry = active.find(row => row.entry.batch === batch && row.entry.mask === label)?.entry;
-            body += batch.text.slice(pos, start) + (entry ? label : "");
-            pos = end;
-          }
-          body += batch.text.slice(pos);
-          if (!body) { batches.delete(batch); continue; }
-          batch.staging ??= stageText(body, session).finally(() => { delete batch.staging; });
-          const staged = await batch.staging;
-          if (staged) batches.delete(batch);
-          if (!stillCurrent()) return;
-          if (!staged) { notice = l10n("Could not attach the pasted text. Press Send to try again."); render(); return; }
         }
         if (stillCurrent()) {
           notice = "";
@@ -426,6 +403,7 @@
     }
 
     function restore(wire) {
+      const reserved = new Set([...input.value.matchAll(visiblyHidden)].map(match => match[0]));
       let text = "";
       let pos = 0;
       for (const match of wire.matchAll(savedPattern)) {
@@ -435,8 +413,9 @@
         const draft = draftId();
         const [, name, file] = match;
         const existing = entries.get(mask);
-        const same = existing?.saved && existing.draft === draft && existing.name === name && existing.file === file;
-        const label = same ? mask : unusedLabel(mask);
+        const same = !reserved.has(mask) && existing?.saved && existing.draft === draft && existing.name === name && existing.file === file;
+        const label = same ? mask : unusedLabel(mask, reserved);
+        reserved.add(label);
         if (!same) entries.set(label, { draft, name, file, mask: label, saved: true });
         text += wire.slice(pos, start) + label + note(label, { name, file });
         pos = match.index + match[0].length;
@@ -518,7 +497,7 @@
       }
       value.addEventListener("paste", event => {
         const next = event.clipboardData?.getData("text/plain").replace(/\r\n/g, "\n").trim();
-        if (!next?.includes("\n")) return;
+        if (!next || (!multiline && !next.includes("\n"))) return;
         event.preventDefault();
         put(next);
       });
@@ -577,7 +556,7 @@
     }
 
     return {
-      paste, gate, wire, restore, sync, showOutcome, moveDraft, hasAttachment,
+      paste, gate, wire, restore, sync, showOutcome, moveDraft,
       result: message => requests.get(message.requestId)?.(message),
       refresh() {
         if (receipt && receipt.session !== id()) {

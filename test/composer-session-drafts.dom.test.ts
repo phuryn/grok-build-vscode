@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { bootWebview, click, dispatch } from "./webview-harness";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
@@ -112,6 +113,41 @@ describe("a project's unsent first prompt", () => {
     dispatch(window, { type: "sessionName", sessionId: "fresh", name: "New session", cwd: "/repo", newChat: true });
     dispatch(window, { type: "composerDraftSession", draftId, sessionId: "fresh" });
     expect(input.value).toBe("unsent first prompt");
+  });
+
+  it("recovers the key and its chosen destination when New restores a project's first prompt", () => {
+    const { window, doc, posted } = bootWebview({ vscode: true, beforeScripts(window) {
+      for (const script of ["chat-secret-formats.js", "chat-secrets.js"]) {
+        window.eval(readFileSync(new URL("../media/" + script, import.meta.url), "utf8"));
+      }
+    } });
+    const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const open = (id: string, newChat: boolean) => {
+      dispatch(window, { type: "clearMessages" });
+      dispatch(window, { type: "sessionName", sessionId: id, name: id, cwd: "/repo", newChat, hasHistory: !newChat });
+      dispatch(window, { type: "setBusy", value: false });
+    };
+    dispatch(window, { type: "initialState", cwd: "/repo", capabilities: { chatSecrets: true } });
+    open("blank", true);
+    const sample = ["K7nP4f9RvSaW2q", "rL2gK73PaE06Nv", "j9TQ"].join("");
+    const event = Object.assign(new window.Event("paste", { cancelable: true }), {
+      clipboardData: { getData: () => "APP_TOKEN=" + sample },
+    });
+    input.dispatchEvent(event as any);
+    const change = [...doc.querySelectorAll(".secret-strip button")].find(el => el.textContent === "Change name or file")!;
+    click(window, change);
+    const file = doc.querySelectorAll<HTMLInputElement>(".secret-strip-fields input")[1];
+    file.value = "sub/.env.local";
+    file.dispatchEvent(new window.Event("input") as any);
+    open("history", false);
+    dispatch(window, { type: "sessionRemoved", id: "blank", cwd: "/repo" });
+    open("fresh", true);
+    expect(input.value === "APP_TOKEN=Key••••").toBe(true);
+    click(window, doc.querySelector("#send-btn")!);
+    const save = posted.find(msg => msg.type === "chatSecretAction" && msg.action === "save");
+    expect(save?.file).toBe("sub/.env.local");
+    expect(save?.sessionId === "fresh" && save.value === sample).toBe(true);
+    dispatch(window, { type: "chatSecretResult", requestId: save?.requestId, status: "saved" });
   });
 
   it("keeps drafts for older hosts that only report a blank title by session id", () => {

@@ -91,13 +91,14 @@
       listing = result.env;
       opts.onListing?.(listing);
       if (removed !== undefined) {
-        forms.delete(removed);
-        for (const [id, form] of [...forms]) {
+        const previous = [...forms];
+        forms.clear();
+        for (const [id, form] of previous) {
+          if (id === removed) continue;
           if (id !== null && id > removed) {
-            forms.delete(id);
             form.entry = listing.entries[id - 1];
             forms.set(id - 1, form);
-          }
+          } else forms.set(id, form);
         }
       }
       hideValue();
@@ -217,8 +218,8 @@
       const enteredValue = () => multiline || value.value;
       value.addEventListener("paste", event => {
         // A copied line often brings its line break, which isn't part of the value.
-        const pasted = event.clipboardData?.getData("text/plain").replace(/^[\r\n]+|[\r\n]+$/g, "");
-        if (!pasted || !/[\r\n]/.test(pasted)) return;
+        const pasted = event.clipboardData?.getData("text/plain").replace(/\r\n/g, "\n").replace(/^[\r\n]+|[\r\n]+$/g, "");
+        if (!pasted || (!multiline && !/[\r\n]/.test(pasted))) return;
         event.preventDefault();
         const previous = enteredValue();
         const start = multiline ? 0 : value.selectionStart;
@@ -228,8 +229,8 @@
           failure({ reason: "This value cannot be saved as typed in an environment file." });
           return;
         }
-        multiline = next;
-        value.value = "•".repeat(24);
+        multiline = /[\r\n]/.test(next) ? next : "";
+        value.value = multiline ? "•".repeat(24) : next;
       });
       value.addEventListener("input", () => {
         if (multiline) { multiline = ""; value.value = ""; }
