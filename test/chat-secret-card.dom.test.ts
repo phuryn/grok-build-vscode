@@ -911,3 +911,18 @@ it("gives the pasted text back when the computer is too old to save keys", () =>
   expect(input.value === text).toBe(true);
   expect(doc.querySelector(".secret-strip")).toBeNull();
 });
+
+it("leaves a pasted key in the message box when two cards ask for its name", () => {
+  const { messages, secrets, request, window, input } = openCard(false);
+  const neon = ["napi", "_", "83ea0b62c7f1d94a".repeat(4)].join("");
+  const card = { ...request, id: "one", name: "NEON_API_KEY", file: ".env.test" };
+  const fields = () => [...messages.querySelectorAll('input[type="password"]')].map((field: any) => field.value.length);
+  secrets.sync({ sessionId: "session", cards: [card, { ...card, id: "two", file: ".env.production" }] });
+  expect(secrets.paste(neon, false)).toBe(true);
+  expect(fields()).toEqual([0, 0]);
+  expect(window.document.querySelector(".secret-strip")?.textContent).toContain("NEON_API_KEY");
+  input.value = "";
+  secrets.sync({ sessionId: "session", cards: [card] });
+  secrets.paste(neon, false);
+  expect(fields()).toEqual([neon.length]);
+});

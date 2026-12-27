@@ -391,9 +391,11 @@
       receipt = undefined;
       const open = activeCards && activeCards === cardSession()
         ? [...cards.values()].filter(card => card.open && card.empty() && card.element.isConnected && !card.element.closest("[hidden]")) : [];
-      if (!long && !range?.review && !prefix && open.length && pending.length === 1 && found.length === 1 &&
+      // Two cards for the same name ask about different files, so the person picks one.
+      const named = open.filter(card => card.suggestedName() === found[0]?.name);
+      if (!long && !range?.review && !prefix && open.length && named.length < 2 && pending.length === 1 && found.length === 1 &&
           !found[0].guessed && text.trim() === found[0].raw) {
-        (open.find(card => card.suggestedName() === found[0].name) ?? open.at(-1)).put(found[0].value);
+        (named[0] ?? open.at(-1)).put(found[0].value);
         if (range) { input.setRangeText("", range.start, range.end, "end"); onEdit(); }
         return true;
       }
