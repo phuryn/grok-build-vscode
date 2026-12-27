@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { AcpClient, type AcpClientOptions, type PermissionRequest } from "../src/acp";
 import { VibeBackend, VIBE_DEFAULT_MODEL, locateVibeCli, vibeEnvironment } from "../src/vibe-backend";
+import { CONTEXT_TAG_CLOSE, CONTEXT_TAG_OPEN } from "../src/prompt-builder";
 import { runVibeSignIn, vibeAuthStatus } from "../src/vibe-auth";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
@@ -13,6 +14,7 @@ import { supportsStopAndSend } from "../src/acp-backend";
 import { queueContributionId, queueSnapshotId } from "../src/queued-send";
 import { AGY_HANDOFF_MARKER, HANDOFF_FOOTER } from "../src/agy-handoff";
 
+const { parseAttachmentContext } = require("../media/webview-helpers.js");
 let root: string;
 const clients: AcpClient[] = [];
 const received = () => fs.readFileSync(path.join(root, "vibe-fixture-requests.jsonl"), "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
@@ -449,4 +451,35 @@ it("projects only plan usage and exposes the helper's launch marker", async () =
   const usage = await client.getSubscriptionUsage();
   expect(usage).toEqual([{ usedPercent: 100, label: "Vibe plan", periodType: "vibe", periodEnd: "2027-01-07T00:00:00.000Z", paygEnabled: true, observedAt: expect.any(String) }]);
   expect(JSON.stringify(usage)).not.toContain("PRIVATE");
+});
+
+it("tells Vibe once about the app's tools, inside the envelope that restore hides", async () => {
+  const mcpServers = [{ name: "afkpilot", command: process.execPath, args: ["agent-mcp.js"], env: [{ name: "AFKPILOT_MCP_HELPERS", value: "1" }] }];
+  const sent = () => received().filter(m => m.method === "session/prompt").map(m => m.params.prompt[0].text as string);
+  const client = open({ mcpServers }); await client.start(); await client.newSession();
+  await client.prompt("/compact");
+  await client.prompt(`Ask me for a key\n\n${CONTEXT_TAG_OPEN}\nAttached file: a.ts\n${CONTEXT_TAG_CLOSE}`);
+  await client.prompt("Next");
+  const [command, first, next] = sent();
+  expect(command).toBe("/compact");
+  expect(first).toContain("request_secret");
+  expect(first).toContain("start_helper");
+  expect(first!.split(CONTEXT_TAG_OPEN)).toHaveLength(2);
+  expect(parseAttachmentContext(first)).toEqual({ files: ["a.ts"], body: "Ask me for a key" });
+  expect(next).toBe("Next");
+});
+
+it("leaves the secret tool out of the note when nobody can answer", async () => {
+  const client = open({ mcpServers: [{ name: "afkpilot", command: process.execPath, args: [], env: [{ name: "AFKPILOT_MCP_NO_SECRET_ASK", value: "1" }] }] });
+  await client.start(); await client.newSession(); await client.prompt("Hello");
+  const text = received().find(m => m.method === "session/prompt").params.prompt[0].text;
+  expect(text).toContain("send_message");
+  expect(text).not.toMatch(/request_secret|start_helper/);
+  const plain = open(); await plain.start(); await plain.newSession(); await plain.prompt("Plain");
+  expect(received().filter(m => m.method === "session/prompt").at(-1).params.prompt[0].text).toBe("Plain");
+});
+
+it("keeps the note out of Vibe's first title", () => {
+  const title = "Ask me for a key  <vscode-context note=\"added by the editor, not typed by the user\"> The mcp_afkpilot tool\u2026";
+  expect(new VibeBackend().normalizeUpdate({ sessionUpdate: "session_info_update", title }, {}).sessionTitle).toBe("Ask me for a key");
 });

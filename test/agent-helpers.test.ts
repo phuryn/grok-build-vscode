@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AcpClient } from "../src/acp";
 import { AgentHelpers, MAX_HELPER_STARTS, type HelperCard, type HelperRequest } from "../src/agent-helpers";
 import { HELPER_APP_CLOSED, HelperCardHistory } from "../src/helper-card-history";
-import { HELPER_CONSENT_PREFIX, HELPER_REPORT_INTRO, isHelperMcpPermission } from "../src/agent-helper-policy";
+import { HELPER_CONSENT_PREFIX, HELPER_REPORT_INTRO, isHelperMcpPermission, isSecretAskPermission } from "../src/agent-helper-policy";
 import { ManagedWorktrees } from "../src/managed-worktrees";
 import { runGit } from "../src/git-run";
 import * as gitRun from "../src/git-run";
@@ -456,6 +456,11 @@ it("recognizes the platform tool's permission without matching command text", ()
   expect(isHelperMcpPermission({ title: "mcp_afkpilot.start_helper", kind: "execute" })).toBe(false);
   expect(isHelperMcpPermission({ title: "mcp__afkpilot__delegation_guide", kind: "other" })).toBe(true);
   expect(isHelperMcpPermission({ title: "mcp__elsewhere__delegation_guide", kind: "other" })).toBe(false);
+  expect(isSecretAskPermission({ title: "mcp_afkpilot.request_secret", kind: "other" })).toBe(true);
+  expect(isSecretAskPermission({ title: "mcp__afkpilot__request_secret", kind: "other" })).toBe(true);
+  expect(isSecretAskPermission({ title: "mcp_afkpilot.request_secret", kind: "execute" })).toBe(false);
+  expect(isSecretAskPermission({ title: "mcp_elsewhere.request_secret", kind: "other" })).toBe(false);
+  expect(isSecretAskPermission({ title: "mcp_afkpilot.send_message", kind: "other" })).toBe(false);
 });
 
 it("remembers a refusal for the lead and presents a project approval only once while it waits", async () => {

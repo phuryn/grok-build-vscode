@@ -594,7 +594,7 @@
   const composerToolbar = composerCard.querySelector(".composer-toolbar");
   const compactComposerMedia = IS_REMOTE && document.documentElement.hasAttribute("data-compact-composer") &&
     !document.documentElement.hasAttribute("data-browser-pane")
-    ? window.matchMedia("(max-width: 899px)") : null;
+    ? window.matchMedia("(max-width: 899px) and (hover: none), (max-width: 899px) and (pointer: coarse)") : null;
   let compactComposer = false;
   let compactOpen = false;
   let compactCloseRequested = false;

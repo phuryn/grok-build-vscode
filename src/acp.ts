@@ -9,7 +9,7 @@ import { BackgroundCommands } from "./background-commands";
 import { LiveCommandOutput } from "./live-command-output";
 import type { WebviewMsg } from "./protocol";
 import { GrokHookCalls } from "./grok-hooks";
-import { appendPastedTextContext } from "./prompt-builder";
+import { appendContextNote, appendPastedTextContext } from "./prompt-builder";
 import { HIDDEN_EFFORTS } from "./mode-prefs";
 import { isAgyHandoff, stripPromptHandoff } from "./agy-handoff";
 import { claudeElicitationContent, claudeElicitationQuestions } from "./claude-questions";
@@ -89,7 +89,7 @@ import type { AcpMcpServer } from "./mcp-connectors";
 import { VIBE_DEFAULT_MODEL, VibeBackend, vibeWorkspaceTrustOffer, type VibeTrustDecision, type VibeTrustOffer } from "./vibe-backend";
 import { leaseManagedVibe } from "./vibe-managed-installer";
 import { DEEPSEEK_IMAGE_REFUSAL } from "./deepseek-backend";
-import { AGENT_MCP_SERVER_NAME } from "./agent-tools";
+import { AGENT_MCP_SERVER_NAME, vibeToolNote } from "./agent-tools";
 import {
   FEEDBACK_RPC_METHOD,
   buildClientFeedbackParams,
@@ -429,6 +429,8 @@ export class AcpClient extends EventEmitter {
   connectorNotice?: string;
   deepseekAgentMessaging = false;
   hasAgentMessaging = false;
+  /** Sent once, with the first message that isn't a slash command. */
+  private toolNote?: string;
   get acceptsImageAttachments(): boolean {
     return this.provider !== "deepseek" || (!!this.currentModelId && this.deepseekImageModels.has(this.currentModelId));
   }
@@ -826,6 +828,9 @@ export class AcpClient extends EventEmitter {
     }
     this.hasAgentMessaging = sessionServers.some(server => server.name === AGENT_MCP_SERVER_NAME)
       && (this.provider !== "muse" || raw?._meta?.museAgentMessaging === true);
+    const agentServer = sessionServers.find(server => server.name === AGENT_MCP_SERVER_NAME);
+    this.toolNote = this.provider === "vibe" && agentServer && "env" in agentServer
+      ? vibeToolNote(!!helperServer, !agentServer.env?.some(entry => entry.name === "AFKPILOT_MCP_NO_SECRET_ASK")) : undefined;
     return raw;
   }
 
@@ -1354,6 +1359,10 @@ export class AcpClient extends EventEmitter {
         }
         return { ...block, text };
       });
+    }
+    if (this.toolNote && prompt[0]?.type === "text" && !prompt[0].text.trimStart().startsWith("/")) {
+      prompt = [{ ...prompt[0], text: appendContextNote(prompt[0].text, this.toolNote) }, ...prompt.slice(1)];
+      this.toolNote = undefined;
     }
     if (pastedText && prompt[0]?.type === "text") {
       prompt = [{ ...prompt[0], text: appendPastedTextContext(prompt[0].text, pastedText) }, ...prompt.slice(1)];

@@ -10,6 +10,7 @@ function boot(surface = "vscode", connected = true) {
   const h = bootWebview({ remote: surface === "remote" || surface === "phone" || surface === "compact", vscode: surface === "vscode",
     beforeScripts: (w) => {
       if (surface === "compact") {
+        w.happyDOM.settings.navigator.maxTouchPoints = 1;
         w.happyDOM.setViewport({ width: 320, height: 844 });
         w.document.documentElement.setAttribute("data-compact-composer", "");
       }

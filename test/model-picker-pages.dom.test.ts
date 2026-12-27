@@ -4,6 +4,7 @@ import { bootWebview, click, dispatch, pickerPage } from "./webview-harness";
 function setup(surface: "desk" | "sheet" | "pane" | "wide") {
   const h = bootWebview({ remote: surface !== "desk", vscode: surface === "desk", beforeScripts(w) {
     if (surface === "desk") return;
+    w.happyDOM.settings.navigator.maxTouchPoints = surface === "wide" ? 0 : 1;
     w.happyDOM.setViewport({ width: surface === "wide" ? 1280 : 320, height: 844 });
     w.document.documentElement.setAttribute("data-compact-composer", "");
     if (surface === "pane") w.document.documentElement.setAttribute("data-browser-pane", "");

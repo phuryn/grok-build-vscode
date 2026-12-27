@@ -12,6 +12,17 @@ export function helperRoster(agents: readonly AcpProvider[]): string {
   return `Connected agents: ${agents.map(agent => `${providerDisplayName(agent)} (${agent})`).join(", ") || "none"}.`;
 }
 
+/** Vibe's model sees the names of tool groups, but no server instructions or
+ *  tool descriptions until it searches. Without this note it asked for keys in
+ *  chat and ran other agents' CLIs in the shell. */
+export function vibeToolNote(helpers: boolean, askSecret: boolean): string {
+  return [`The mcp_${AGENT_MCP_SERVER_NAME} tool group has tools for these jobs. Search it first and use its tools for them.`,
+    askSecret ? "request_secret: get a key, token or password from the person, who enters it on a card; never ask for the value in chat." : "",
+    "list_sessions and send_message: talk to the other chats.",
+    helpers ? "start_helper: give work to another agent such as Codex or Claude; do not run its CLI in the shell." : "",
+  ].filter(Boolean).join(" ");
+}
+
 export interface AgentToolReply {
   text: string;
   isError?: boolean;
@@ -53,7 +64,7 @@ export const AGENT_TOOLS = [
 
 export const REQUEST_SECRET_TOOL = {
   name: "request_secret",
-  description: "Ask the person to save a secret in this conversation’s environment file. Give only a variable name, a short reason and optionally a relative environment file path. The value is not sent in the conversation. The answer arrives as a later turn. End your turn rather than waiting or polling.",
+  description: "Ask the person for an API key, token or password and save it in an environment file. Use this whenever you need a secret or they tell you to ask for one. A question tool or a chat message would show you the value. Call it first, without checking the project or the file: the person can change the name and file on the card, a missing file is created, and an existing value is replaced only if they agree. You learn only whether it was saved. The answer arrives as a later turn, so end your turn rather than waiting or polling.",
   inputSchema: {
     type: "object",
     properties: {

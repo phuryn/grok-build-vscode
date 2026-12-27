@@ -787,11 +787,11 @@
     "dispatchagent", "runagent", "delegate", "delegatetask", "task", "agent", "agents",
   ]);
 
-  function afkPilotTool(call) {
+  function afkPilotTool(call, only) {
     if (!call) return "";
     const raw = call.rawInput || call.input;
     const out = call.rawOutput;
-    const names = /^(list_sessions|send_message|start_helper|check_helper|message_helper|stop_helper|finish_helper|delegation_guide)$/i;
+    const names = only || /^(list_sessions|send_message|start_helper|check_helper|message_helper|stop_helper|finish_helper|delegation_guide)$/i;
     for (const [server, name] of [[raw?.server, raw?.tool], [out?.server_name, out?.tool_name]]) {
       if (server === "afkpilot" && typeof name === "string" && names.test(name)) return name.toLowerCase();
     }

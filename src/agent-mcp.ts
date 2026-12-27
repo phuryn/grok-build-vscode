@@ -100,7 +100,7 @@ export async function handleAgentMcpMessage(
       protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
       capabilities: { tools: {} },
       serverInfo: { name: AGENT_MCP_SERVER_NAME, version: "1" },
-      instructions: (helpers ? `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agyReadUnavailable ? agyReadUnavailable + " " : ""}` : "") + "Use list_sessions to find live conversations and send_message to reach them. Replies arrive in a later turn.",
+      instructions: (helpers ? `${HELPER_TOOL_ORDER} ${helperRoster(agents)} ${agyReadUnavailable ? agyReadUnavailable + " " : ""}` : "") + (askSecret ? "To get a secret from the person, call request_secret instead of asking for it in chat. " : "") + "Use list_sessions to find live conversations and send_message to reach them. Replies arrive in a later turn.",
     });
   }
   if (method === "ping") return result({});

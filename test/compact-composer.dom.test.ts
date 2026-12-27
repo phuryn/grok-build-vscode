@@ -4,8 +4,9 @@ import { bootWebview, click, dispatch, type Harness } from "./webview-harness";
 const views: Harness[] = [];
 afterEach(() => { for (const view of views.splice(0)) view.window.close(); });
 
-function setup({ remote = true, optIn = true, width = 390, pane = false, savedDraft = "" } = {}) {
+function setup({ remote = true, optIn = true, width = 390, pane = false, savedDraft = "", touch = true } = {}) {
   const h = bootWebview({ remote, beforeScripts(window) {
+    window.happyDOM.settings.navigator.maxTouchPoints = touch ? 1 : 0;
     window.happyDOM.setViewport({ width, height: 844 });
     if (optIn) window.document.documentElement.setAttribute("data-compact-composer", "");
     if (pane) window.document.documentElement.setAttribute("data-browser-pane", "");
@@ -327,7 +328,7 @@ describe("compact composer disclosure", () => {
     await vi.waitFor(() => expect(h.send.classList.contains("stop")).toBe(true));
   });
 
-  it.each([{ remote: false }, { optIn: false }, { width: 900 }, { pane: true }])(
+  it.each([{ remote: false }, { optIn: false }, { width: 900 }, { pane: true }, { touch: false }])(
     "keeps the ordinary renderer layout for %j", options => {
       const h = setup(options);
       h.tap("#input");

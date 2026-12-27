@@ -130,7 +130,9 @@ export class VibeBackend implements AcpBackend<"vibe"> {
 
   normalizeUpdate(update: any, meta: any): BackendUpdate {
     switch (update?.sessionUpdate) {
-      case "session_info_update": return normalizeSessionInfoUpdate(update);
+      // Until Vibe writes a title it uses the first message, cut short, with any envelope we added.
+      case "session_info_update": return normalizeSessionInfoUpdate(typeof update.title === "string"
+        ? { ...update, title: update.title.replace(/(\S)\s*<vscode-context[\s\S]*$/, "$1") } : update);
       case "usage_update": return {
         contextUsed: Number.isFinite(update.used) && update.used >= 0 ? update.used : undefined,
         contextWindow: Number.isFinite(update.size) && update.size > 0 ? update.size : undefined,

@@ -38,6 +38,13 @@ export const CONTEXT_TAG_OPEN =
   '<vscode-context note="added by the editor, not typed by the user">';
 export const CONTEXT_TAG_CLOSE = "</vscode-context>";
 
+/** Restore reads one envelope per message, so a note joins the one already there. */
+export function appendContextNote(text: string, note: string): string {
+  const close = text.includes(CONTEXT_TAG_OPEN) ? text.indexOf(CONTEXT_TAG_CLOSE, text.indexOf(CONTEXT_TAG_OPEN)) : -1;
+  return close < 0 ? `${text}\n\n${CONTEXT_TAG_OPEN}\n${note}\n${CONTEXT_TAG_CLOSE}`
+    : `${text.slice(0, close)}${note}\n${text.slice(close)}`;
+}
+
 export function buildPastedTextContext(chips: readonly FileChip[], readFile: (path: string) => string): string {
   return chips.filter(chip => !chip.hidden && isPastedTextChip(chip)).map(chip => {
     const text = readFile(chip.path);

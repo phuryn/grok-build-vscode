@@ -48,7 +48,7 @@ import { setImmediate as yieldToHost } from "node:timers/promises";
 import { AcpClient, advertisedModels, EffortLevel, ExitPlanRequest, PermissionRequest, QuestionRequest } from "./acp";
 import { AgentBridge } from "./agent-bridge";
 import { AgentHelpers, helperError, helperTaskInput, isHelperCardFrame, type HelperClient, type HelperProject, type HelperRequest } from "./agent-helpers";
-import { afkPilotTool, agentAwaitsPermission, HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission } from "./agent-helper-policy";
+import { afkPilotTool, agentAwaitsPermission, HELPER_CONSENT_PREFIX, isHelperConsent, isHelperMcpPermission, isSecretAskPermission } from "./agent-helper-policy";
 import { HELPER_APP_CLOSED, HelperCardHistory } from "./helper-card-history";
 import { codexSupportsHelperReview, runCodexHelperReview } from "./codex-helper-review";
 import { CodexReadHelper } from "./codex-helper-read";
@@ -7168,7 +7168,8 @@ Only continue if you trust this code.`,
       client.planActive,
       session.planActive,
     );
-    if (this.helperToolClients?.has(client) && req.toolCall && isHelperMcpPermission(req.toolCall)) {
+    if (req.toolCall && ((this.helperToolClients?.has(client) && isHelperMcpPermission(req.toolCall))
+      || (client.hasAgentMessaging && isSecretAskPermission(req.toolCall)))) {
       const option = req.options.find(option => option.kind === "allow_once");
       if (option) client.respondPermission(req.id, option.optionId);
       else client.respondPermissionCancelled(req.id);
