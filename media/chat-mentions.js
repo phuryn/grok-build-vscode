@@ -2,7 +2,7 @@
   "use strict";
 
   const markerStart = "<afk-chat-mention ";
-  const markerPattern = /<afk-chat-mention handle="([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})" length="(\d{1,3})"\/>|<afk-chat-secret name="([A-Za-z_]\w{0,255})" file="([^"<>\r\n]+)" length="(\d{1,3})">Read this value by name from the file\. Never print or copy the value elsewhere\.<\/afk-chat-secret>/g;
+  const markerPattern = /<afk-chat-mention handle="([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})" length="(\d{1,3})"\/>|<afk-chat-secret name="([A-Za-z_]\w{0,255})" file="([^"<>\r\n]+)" length="(\d{1,3})">[^<>\r\n]+<\/afk-chat-secret>/g;
   const validHandle = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
   function decodeChatMentions(source) {

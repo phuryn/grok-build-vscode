@@ -2,6 +2,7 @@ import { ENV_NAME, MAX_ENV_VALUE_LENGTH } from "./env-file-request";
 
 export const DEFAULT_SECRET_FILE = ".env.local";
 export const SECRET_REASON_MAX = 240;
+export const TEMP_SECRET_NAME = /^TEMP_KEY_([1-9]\d{0,8})$/;
 const id = (value: unknown): value is string => typeof value === "string" && /^[\w.-]{1,200}$/.test(value);
 
 /** Match a relative environment file, excluding sample files and internal temp files. */
@@ -38,12 +39,12 @@ export type SecretViewMessage = { type: "secretViewReady" } | ({
 } & (
   | { action: "files"; file?: string }
   | { action: "decline"; cardId: string }
-  | { action: "save"; cardId?: string; file: string; name: string; value: string; revision?: string; acceptGit?: boolean }
+  | { action: "save"; cardId?: string; file: string; name: string; value: string; revision?: string; acceptGit?: boolean; autoName?: true }
 ));
 
 export function parseChatSecretAction(raw: Record<string, unknown>): SecretViewMessage | null {
   if (raw.type === "secretViewReady") return { type: "secretViewReady" };
-  const { requestId, sessionId, action, cardId, file, name, value, revision, acceptGit } = raw;
+  const { requestId, sessionId, action, cardId, file, name, value, revision, acceptGit, autoName } = raw;
   if (!id(requestId) || typeof sessionId !== "string" || !sessionId || sessionId.length > 512) return null;
   const base = { type: "chatSecretAction" as const, requestId, sessionId };
   if (action === "files" && (file === undefined || isSecretEnvPath(file))) return { ...base, action, file };
@@ -52,8 +53,9 @@ export function parseChatSecretAction(raw: Record<string, unknown>): SecretViewM
       typeof name !== "string" || !ENV_NAME.test(name) || typeof value !== "string" ||
       !value || value.length > MAX_ENV_VALUE_LENGTH || (revision !== undefined &&
         (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) ||
-      (acceptGit !== undefined && typeof acceptGit !== "boolean")) return null;
-  return { ...base, action, cardId, file, name, value, revision, acceptGit };
+      (acceptGit !== undefined && typeof acceptGit !== "boolean") ||
+      (autoName !== undefined && (autoName !== true || cardId !== undefined || revision !== undefined || !TEMP_SECRET_NAME.test(name)))) return null;
+  return { ...base, action, cardId, file, name, value, revision, acceptGit, ...(autoName && { autoName }) };
 }
 
 export type SecretOutcome = {

@@ -107,6 +107,127 @@ function openComposer(chatSecrets = true) {
   return h;
 }
 
+const keyboardKey = ["sb_", "secret_", value].join("");
+const probableKey = ["token", ".", value].join("");
+
+it("hides a keyboard clipboard insertion that emits input without paste", () => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  input.value = `Use ${keyboardKey} here`;
+  input.setSelectionRange(4 + keyboardKey.length, 4 + keyboardKey.length);
+  input.dispatchEvent(new window.InputEvent("input", { inputType: "insertText", data: keyboardKey }));
+  expect(input.value.includes(keyboardKey)).toBe(false);
+  expect(input.value.endsWith(" here")).toBe(true);
+  expect(window.document.querySelector(".secret-strip")?.textContent).toContain("SUPABASE_SECRET_KEY");
+  expect(posted.some(message => message.type === "chatSecretAction")).toBe(false);
+});
+
+it("uses a keyboard clipboard insertion to recover an existing unavailable mask", () => {
+  const { window, doc } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  const recovered = ["Use sb_", "secret_K7n••••• here."].join("");
+  input.value = recovered + "\n" + keyboardKey;
+  input.setSelectionRange(input.value.length, input.value.length);
+  input.dispatchEvent(new window.InputEvent("input", { inputType: "insertText", data: keyboardKey }));
+  expect(input.value).toBe(recovered.replace("•••••", "••••") + "\n");
+  expect(doc.querySelectorAll(".secret-strip-row")).toHaveLength(1);
+  expect(doc.querySelector(".secret-strip")?.textContent).toContain("SUPABASE_SECRET_KEY");
+});
+
+it.each(["send", "queueSend", "steerSend"])("holds %s the first time a manually assembled key is sent", async (type) => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  if (type !== "send") {
+    dispatch(window, { type: "setBusy", value: true });
+    dispatch(window, { type: "steeringState", supported: true });
+    dispatch(window, { type: "steerByDefault", value: type === "steerSend" });
+  }
+  input.value = keyboardKey;
+  input.dispatchEvent(new window.InputEvent("input", { inputType: "insertText", data: keyboardKey.at(-1) }));
+  expect(input.value === keyboardKey).toBe(true);
+  click(window, doc.querySelector("#send-btn")!);
+  expect(input.value.includes(keyboardKey)).toBe(false);
+  expect(window.document.querySelector(".secret-strip")).toBeTruthy();
+  expect(posted.some(message => ["send", "queueSend", "steerSend", "chatSecretAction"].includes(message.type))).toBe(false);
+  click(window, doc.querySelector("#send-btn")!);
+  const save = posted.find(message => message.type === "chatSecretAction" && message.action === "save");
+  expect(save?.value === keyboardKey).toBe(true);
+  dispatch(window, { type: "chatSecretResult", requestId: save?.requestId, status: "saved" });
+  await vi.waitFor(() => expect(posted.some(message => message.type === type && String(message.text).includes("SUPABASE_SECRET_KEY"))).toBe(true));
+  expect(posted.some(message => message.type === type && String(message.text).includes(keyboardKey))).toBe(false);
+});
+
+it.each(["voiceTranscript", "voiceSubmit", "drop", "insertReplacementText"])("hides a whole key delivered through %s", type => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  if (type === "drop") {
+    const dataTransfer = new window.DataTransfer();
+    dataTransfer.setData("text/plain", keyboardKey);
+    const event = new window.Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    input.dispatchEvent(event);
+  } else if (type === "insertReplacementText") {
+    input.value = keyboardKey;
+    input.dispatchEvent(new window.InputEvent("input", { inputType: type, bubbles: true }));
+  } else {
+    dispatch(window, { type, text: keyboardKey, send: true });
+  }
+  expect(doc.querySelector(".secret-strip")?.textContent).toContain("SUPABASE_SECRET_KEY");
+  expect(input.value.includes(keyboardKey)).toBe(false);
+  expect(posted.some(message => ["send", "chatSecretAction"].includes(message.type))).toBe(false);
+});
+
+it("keeps known and named keys without a Not a key action", () => {
+  const { window, doc } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  pasteComposer(window, input, `APP_TOKEN=${probableKey}\n${keyboardKey}`);
+  expect(doc.querySelectorAll(".secret-strip-row")).toHaveLength(2);
+  expect(doc.querySelector(".secret-strip")?.textContent).not.toContain("Not a key");
+});
+
+it.each([true, false])("uses the allocated temporary name in the wire note (host allocation %s)", async hostAllocates => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  pasteComposer(window, input, probableKey);
+  click(window, doc.querySelector("#send-btn")!);
+  const save = posted.find(message => message.type === "chatSecretAction" && message.action === "save")!;
+  expect(save).toMatchObject({ name: "TEMP_KEY_1", autoName: true });
+  if (hostAllocates) dispatch(window, { type: "chatSecretResult", requestId: save.requestId, status: "saved", name: "TEMP_KEY_2" });
+  else {
+    dispatch(window, { type: "chatSecretResult", requestId: save.requestId, status: "exists", revision: "a".repeat(64) });
+    await vi.waitFor(() => expect(posted.filter(message => message.action === "save")).toHaveLength(2));
+    const retry = posted.filter(message => message.action === "save").at(-1)!;
+    expect(retry).toMatchObject({ name: "TEMP_KEY_2", revision: undefined });
+    dispatch(window, { type: "chatSecretResult", requestId: retry.requestId, status: "saved" });
+  }
+  await vi.waitFor(() => expect(posted.find(message => message.type === "send")?.text).toContain('name="TEMP_KEY_2"'));
+  const wire = String(posted.find(message => message.type === "send")?.text);
+  expect(wire).toContain("Rename the variable in place");
+  expect(wire).toContain("Never read, print, or copy its value");
+  expect(wire).toContain("Ask what the key is for");
+  expect(wire.includes(probableKey)).toBe(false);
+  const other = openCard(false);
+  other.input.value = other.secrets.restore(wire).replace(/<afk-chat-secret[^>]+>[^<]+<\/afk-chat-secret>/g, "");
+  other.secrets.refresh();
+  expect(other.window.document.querySelector(".secret-strip")?.textContent).toContain("TEMP_KEY_2");
+  expect(other.secrets.gate(vi.fn())).toBe(false);
+});
+
+it("restores only a guessed key and leaves it alone when sending this draft", () => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  input.value = probableKey;
+  input.setSelectionRange(probableKey.length, probableKey.length);
+  input.dispatchEvent(new window.InputEvent("input", { inputType: "insertText", data: probableKey }));
+  const action = [...window.document.querySelectorAll<HTMLButtonElement>(".secret-strip button")]
+    .find(button => button.textContent === "Not a key");
+  expect(action).toBeTruthy();
+  action!.click();
+  expect(input.value === probableKey).toBe(true);
+  click(window, doc.querySelector("#send-btn")!);
+  expect(posted.some(message => message.type === "send" && message.text === probableKey)).toBe(true);
+});
+
 it("keeps explicitly named copies of the same value independently editable and saveable", async () => {
   const { input, secrets, window, posted } = openCard(false);
   const url = ["postgres", "://user:", "R7pQ9m6C2a", "@db.example.invalid/app"].join("");

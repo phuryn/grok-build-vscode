@@ -26,6 +26,13 @@ function openEnv() {
   return { host, button, field, submit, request, window };
 }
 
+it.each([true, false])("uses the shared menu treatment on a coarse touch pointer (%s)", touch => {
+  const { host, button, window } = openEnv();
+  window.matchMedia = () => ({ matches: touch });
+  button("more-0").click();
+  expect(host.querySelector("[role=menu]")?.classList.contains("gfp-touch-menu")).toBe(touch);
+});
+
 it("keeps an unfinished replacement while another row is revealed and renamed", async () => {
   const { host, button, field, submit, window } = openEnv();
   button("replace-0").click();

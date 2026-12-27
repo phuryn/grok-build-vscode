@@ -675,6 +675,8 @@
   const chatMentions = globalThis.GrokChatMentions;
   const chatMentionDraft = chatMentions && new chatMentions.ChatMentionDraft();
   let chatSecrets;
+  const canDetectChatSecrets = () => chatSecrets && (state.hostCaps?.chatSecrets || !state.hostCapsKnown);
+  const privateDraftText = (text, id) => canDetectChatSecrets() ? chatSecrets.safeDraft(text, id) : text;
   const plainMentionText = text => chatMentions?.decodeChatMentions(text).text ?? text;
   const composerWireText = (trim = false) => chatMentionDraft?.wire(input.value, trim) ?? (trim ? input.value.trim() : input.value);
   const restoreMentionDraft = text => {
@@ -9365,7 +9367,7 @@
       all.delete(key);
       if (input.value) all.set(key, composerWireText());
     }
-    const entries = [...all].slice(-SAVED_DRAFTS_MAX);
+    const entries = [...all].slice(-SAVED_DRAFTS_MAX).map(([id, text]) => [id, privateDraftText(text, id === composerNewDraftKey ? composerSessionId : id)]);
     const next = entries.length ? Object.fromEntries(entries) : undefined;
     if (IS_REMOTE) {
       if (!remoteDraftStorageKey) return;
@@ -25346,12 +25348,12 @@ ${fullText}`
   // queued (or refused with a reason — never a cancel). The one busy-path helper
   // both Enter and the button click funnel through, so send-intent can never
   // turn into a cancel (#37). A composer holding only an attachment is send-intent.
-  function queueFromComposer() {
+  function queueFromComposer(alreadyChecked = false) {
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
     if (continuationCarry) return true;
     if (composerClosed()) return true;
     if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
-    if (chatSecrets?.gate(queueFromComposer)) return true;
+    if (!alreadyChecked && chatSecrets?.gate(queueFromComposer, canDetectChatSecrets())) return true;
     const t = outgoingComposerText();
     const chips = explicitVisibleChips(state.chips);
     if (!composerHasSendIntent(t, state.chips)) return false;
@@ -25665,7 +25667,7 @@ ${fullText}`
     // `pickerChange` and is refused with its visible wait message.
     flushPicker();
     if (composerHasSendIntent(input.value, state.chips) && holdComposerForChatSetup()) return;
-    if (chatSecrets?.gate(sendOrStop)) return;
+    if (chatSecrets?.gate(sendOrStop, canDetectChatSecrets())) return;
     if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(input.value.trim())) {
       sendContextWindowCommand(input.value.trim());
       // A bare command opens the context popup; the Send click that did it
@@ -25678,7 +25680,7 @@ ${fullText}`
     if (state.onboardingMode === "no-project") return;
     if (state.busy) {
       // Typed text signals send-intent — queue it; text present never cancels.
-      if (queueFromComposer()) return;
+      if (queueFromComposer(true)) return;
       stopRunningTurn();
       return;
     }
@@ -26348,7 +26350,9 @@ ${fullText}`
 
   // Append a transcript to whatever's typed (batch mode — one-shot result).
   function insertTranscript(text) {
-    appendComposerText(text);
+    const transcript = (text || "").trim();
+    appendComposerText(transcript);
+    return canDetectChatSecrets() && chatSecrets.detect(input.value.length - transcript.length, input.value.length, false);
   }
 
   // Voice and panel suggestions share insertion; sending remains a user action.
@@ -26419,6 +26423,7 @@ ${fullText}`
     updateSlash();
     updateMention();
     renderInputHighlight();
+    return result.caret;
   }
 
   // Mirror the composer text onto the backdrop, wrapping a trailing send command
@@ -26617,7 +26622,7 @@ ${fullText}`
         return !state.composingIME && (state.filesBrowse.component?.confirmClose() ?? true);
       },
       readDraft(id) {
-        return composerSessionId === id && !composerExpectedSessionId ? input.value : undefined;
+        return composerSessionId === id && !composerExpectedSessionId ? privateDraftText(input.value, id) : undefined;
       },
       // Every unsent draft this chat holds, as [id, text]: the ones left in
       // conversations it showed earlier, and the composer's own. While a
@@ -26630,7 +26635,7 @@ ${fullText}`
           if (input.value) all.set(composerSessionId, input.value);
           else all.delete(composerSessionId);
         }
-        return [...all];
+        return [...all].map(([id, text]) => [id, privateDraftText(text, id)]);
       },
       restoreDraft(id, text) {
         if (composerSessionId !== id || composerExpectedSessionId) return false;
@@ -29332,16 +29337,22 @@ ${fullText}`
         // In AFK Pilot this makes the spoken prompt cross the relay as the same
         // submission as typed input, including while a turn is running.
         reanchorMuseInsertion();
-        const composed = state.voiceInsertionActive
-          ? composeVoiceInsertion(state.voiceBefore, msg.text || "", state.voiceAfter).value
-          : (msg.text || "");
-        if (globalThis.GrokChatSecretFormats && [...composed.matchAll(globalThis.GrokChatSecretFormats.visiblyHidden)].length) {
+        const spoken = msg.text || "";
+        const { value: composed, caret } = state.voiceInsertionActive
+          ? composeVoiceInsertion(state.voiceBefore, spoken, state.voiceAfter)
+          : { value: spoken, caret: spoken.length };
+        if (canDetectChatSecrets()) {
+          const hadMasks = !![...composed.matchAll(globalThis.GrokChatSecretFormats.visiblyHidden)].length;
+          const previous = input.value;
           input.value = composed;
-          state.voiceLive = false;
-          clearVoiceInsertion();
-          renderInputHighlight();
-          sendOrStop();
-          break;
+          const detected = chatSecrets.detect(caret - spoken.length, caret, false) || chatSecrets.detect();
+          if (detected || hadMasks) {
+            state.voiceLive = false;
+            clearVoiceInsertion();
+            if (!detected) { renderInputHighlight(); sendOrStop(); }
+            break;
+          }
+          input.value = previous;
         }
         const t = state.hostCaps?.chatMentions && chatMentionDraft ? chatMentionDraft.wire(composed, true) : composed.trim();
         // Keep the words editable under the same startup and context locks as Enter.
@@ -29387,15 +29398,18 @@ ${fullText}`
         }
         break;
       }
-      case "voiceTranscript":
+      case "voiceTranscript": {
         if (state.voiceDiscarded) break;
         // Final result. Streaming and started dictation replace the captured
         // insertion; unsolicited transcripts retain append behavior.
         reanchorMuseInsertion();
+        let detected;
         if (state.voiceLive || state.voiceInsertionActive) {
-          renderVoiceInsertion((msg.text || "").trim(), true);
+          const spoken = (msg.text || "").trim();
+          const caret = renderVoiceInsertion(spoken, true);
+          detected = canDetectChatSecrets() && chatSecrets.detect(caret - spoken.length, caret, false);
         } else {
-          insertTranscript(msg.text);
+          detected = insertTranscript(msg.text);
         }
         state.voiceLive = false;
         clearVoiceInsertion();
@@ -29403,8 +29417,9 @@ ${fullText}`
         setMic("transcript");
         // "grok send" detected: submit hands-free — but only when idle, so it
         // never doubles as a "stop" on an in-flight turn.
-        if (msg.send && !state.busy) sendOrStop();
+        if (msg.send && !state.busy && !detected) sendOrStop();
         break;
+      }
       case "voiceError":
         // Setup/record/transcribe failed (the host already showed the reason).
         state.voiceLive = false;
@@ -32551,7 +32566,7 @@ ${fullText}`
     }
     const longPaste = bytes > 32 * 1024;
     const owner = composerAttachmentTarget();
-    const secretPaste = (!longPaste || owner !== false) && (state.hostCaps?.chatSecrets || !state.hostCapsKnown) && chatSecrets?.paste(pastedText, longPaste);
+    const secretPaste = (!longPaste || owner !== false) && canDetectChatSecrets() && chatSecrets.paste(pastedText, longPaste);
     if (secretPaste) {
       e.preventDefault();
       pastedText = typeof secretPaste === "string" ? secretPaste : "";
@@ -32662,13 +32677,19 @@ ${fullText}`
       mentionEdit.start = Math.min(mentionEdit.start, input.selectionStart);
       mentionEdit.end = Math.max(mentionEdit.end, input.selectionStart + mentionEdit.length - input.value.length);
     }
-    chatMentionDraft?.update(input.value, mentionEdit);
+    const edit = mentionEdit;
+    chatMentionDraft?.update(input.value, edit);
     mentionEdit = undefined;
     if (e.isTrusted) engageComposerField();
     if (input.value) cancelPendingStarPrompt();
     recalledPrompt = null;
     if (composerLoadDraft) composerLoadDraft.edited = true;
     composerPreferredColumn = null;
+    if (!state.composingIME && !e.isComposing && canDetectChatSecrets()) {
+      if (e.data?.length > 1 || /^(?:insertReplacementText|insertFromDrop|insertFromPaste)$/.test(e.inputType) || (!e.inputType && e.isTrusted)) {
+        if (detectComposerInsertion(edit, e.data)) return;
+      }
+    }
     updateSlash();
     updateMention();
     renderInputHighlight();
@@ -32682,8 +32703,23 @@ ${fullText}`
   // A permission card must not steal focus mid-IME-composition (#68/#38): the
   // preedit buffer holds text that `input.value` doesn't show yet, so an empty
   // composer is NOT proof the user has nothing in flight.
-  input.addEventListener("compositionstart", () => { state.composingIME = true; engageCompactComposer(); });
-  input.addEventListener("compositionend", () => { state.composingIME = false; });
+  let compositionEdit;
+  function detectComposerInsertion(edit, text) {
+    const length = edit ? input.value.length - edit.length + edit.end - edit.start : text?.length || undefined;
+    const start = edit?.start ?? (length ? Math.max(0, input.selectionEnd - length) : 0);
+    const end = length == null ? input.value.length : start + length;
+    return end - start >= 16 && chatSecrets.detect(start, end, false);
+  }
+  input.addEventListener("compositionstart", () => {
+    state.composingIME = true;
+    if (canDetectChatSecrets()) compositionEdit = { start: input.selectionStart, end: input.selectionEnd, length: input.value.length };
+    engageCompactComposer();
+  });
+  input.addEventListener("compositionend", e => {
+    state.composingIME = false;
+    if (e.data && canDetectChatSecrets()) detectComposerInsertion(compositionEdit, e.data);
+    compositionEdit = undefined;
+  });
 
   function recallComposerPrompt(e) {
     if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return false;
@@ -32878,6 +32914,8 @@ ${fullText}`
       entries.push(...accepted);
       break;
     }
+    if (!entries.length && e.target === input && !dt?.files?.length && canDetectChatSecrets() &&
+        chatSecrets.paste(dt?.getData("text/plain") || "", false)) return;
     // SHIFT IS OURS ON AN OS DRAG AND NOT OURS ON A VS CODE ONE.
     //
     // A `dragstart` anywhere in the workbench window makes VS Code set

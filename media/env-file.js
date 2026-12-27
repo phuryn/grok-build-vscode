@@ -143,6 +143,7 @@
       if (activeMenu?.anchor === anchor) { activeMenu.close(true); return; }
       activeMenu?.close(false);
       const menu = element("div", "gfp-menu gfp-env-menu");
+      if (root.matchMedia?.("(hover: none) and (pointer: coarse)").matches) menu.classList.add("gfp-touch-menu");
       menu.setAttribute("popover", "auto");
       menu.setAttribute("role", "menu");
       function close(restore) {

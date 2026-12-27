@@ -6,7 +6,7 @@ import { TextDecoder, parseEnv } from "node:util";
 import { FILE_PREVIEW_MAX_BYTES, resolveTreePath, type TreeRoot } from "./file-tree";
 import { isEnvFileName, resolveContentPath } from "./env-path";
 import { ENV_NAME, MAX_ENV_VALUE_LENGTH, type EnvChange, type EnvEntry, type EnvListing, type EnvEntryRequest } from "./env-file-request";
-import { DEFAULT_SECRET_FILE, isSecretEnvPath } from "./chat-secret-request";
+import { DEFAULT_SECRET_FILE, isSecretEnvPath, TEMP_SECRET_NAME } from "./chat-secret-request";
 import { gitEnv } from "./git-run";
 
 // The client can detect a stale version without getting a hash it can use to
@@ -287,14 +287,16 @@ function couldBeCommitted(file: string): boolean {
 }
 
 export type SaveSecretResult =
-  | { status: "saved" | "git-warning" }
+  | { status: "saved"; name?: string }
+  | { status: "git-warning" }
   | { status: "exists"; revision: string }
   | { status: "failed"; reason: string };
 
 export function saveChatSecret(cwd: string, input: {
-  file: string; name: string; value: string; revision?: string; acceptGit?: boolean;
+  file: string; name: string; value: string; revision?: string; acceptGit?: boolean; autoName?: true;
 }): SaveSecretResult {
-  const { file, name, value } = input;
+  const { file, value } = input;
+  let { name } = input;
   const failed = (reason: string): SaveSecretResult => ({ status: "failed", reason });
   try {
     const target = secretEnvTarget(cwd, file);
@@ -303,6 +305,12 @@ export function saveChatSecret(cwd: string, input: {
     }
     const before = target.exists ? snapshot(target.root, file) : undefined;
     if (target.exists && !before?.editable) return failed(UNSUPPORTED);
+    if (input.autoName) {
+      const start = TEMP_SECRET_NAME.exec(name);
+      if (!start) return failed("Check the secret name and environment file in this conversation’s folder.");
+      const used = new Set(before?.entries.map(entry => entry.name.toUpperCase()));
+      for (let i = Number(start[1]); used.has(name);) name = `TEMP_KEY_${++i}`;
+    }
     const matches = before?.entries.filter(entry => entry.name === name) ?? [];
     if (matches.length > 1) return failed("This name appears more than once in the file. Choose a different name.");
     const existing = matches[0];
@@ -339,7 +347,7 @@ export function saveChatSecret(cwd: string, input: {
     }
     const saved = secretEnvTarget(cwd, file) && snapshot(target.root, file);
     return saved && saved.entries.find(entry => entry.name === name)?.value === value && parseEnv(saved.text)[name] === value
-      ? { status: "saved" } : failed("Could not verify the saved value. Try again.");
+      ? { status: "saved", ...(name !== input.name && { name }) } : failed("Could not verify the saved value. Try again.");
   } catch {
     return failed("Could not safely save the secret. Check the file and try again.");
   }

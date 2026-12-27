@@ -8,7 +8,7 @@ import { presentChatMentions } from "../src/chat-mentions";
 import { saveChatSecret, secretEnvFiles } from "../src/env-file";
 
 const { scan } = require("../media/chat-secret-formats.js") as {
-  scan: (source: string) => { name: string; mask: string; value: string; start: number; end: number }[];
+  scan: (source: string) => { name: string; mask: string; value: string; start: number; end: number; guessed?: boolean }[];
 };
 const mixed = (length: number) => "K7nP4f9RvSaW2q".repeat(Math.ceil(length / 14)).slice(0, length);
 const hex = (length: number) => "83ea0b62c7f1".repeat(Math.ceil(length / 12)).slice(0, length);
@@ -17,6 +17,29 @@ const jwt = (role: string) => [{ alg: "HS256", typ: "JWT" }, { iss: "supabase", 
   .map(part => Buffer.from(JSON.stringify(part)).toString("base64url")).concat(mixed(43)).join(".");
 
 describe("pasted credential recognition", () => {
+  it.each(["sk-", "key_", "secret.", "token-", "pat_", "api_", "auth."])("guesses a credential after %s", prefix => {
+    expect(scan(prefix + mixed(32)).map(({ name, guessed }) => ({ name, guessed }))).toEqual([{ name: "", guessed: true }]);
+  });
+
+  it("keeps common opaque identifiers, links, filenames and integrity hashes", () => {
+    const body = mixed(40);
+    const examples = ["price_", "cus_", "req_", "msg_", "toolu_", "pk_live_", "sha512-", ".token_", "test-token_"].map(prefix => prefix + body);
+    examples.push("https://example.org/key_" + body, "key_" + body + ".json", "token_" + hex(40), "token_" + body.toLowerCase());
+    expect(scan(examples.join("\n")).length).toBe(0);
+  });
+
+  it.each([
+    ["NETLIFY_AUTH_TOKEN", "nfp_", mixed(36)], ["GROQ_API_KEY", "gsk_", mixed(52)],
+    ["PERPLEXITY_API_KEY", "pplx-", mixed(48)], ["REPLICATE_API_TOKEN", "r8_", mixed(37)],
+    ["LINEAR_API_KEY", "lin_api_", mixed(40)], ["NOTION_TOKEN", "ntn_", "12345678901" + mixed(35)],
+    ["FIGMA_ACCESS_TOKEN", "figd_", mixed(40)], ["DIGITALOCEAN_ACCESS_TOKEN", "dop_v1_", hex(64)],
+    ["SHOPIFY_ACCESS_TOKEN", "shpat_", hex(32)], ["SENTRY_AUTH_TOKEN", "sntryu_", hex(64)],
+    ["DOPPLER_TOKEN", "dp.st.stage.", mixed(43)], ["DATABRICKS_TOKEN", "dapi", hex(32)],
+    ["POSTMAN_API_KEY", "PMAK-", hex(24) + "-" + hex(34)], ["POSTHOG_PERSONAL_API_KEY", "phx_", mixed(46)],
+    ["PINECONE_API_KEY", "pcsk_", mixed(6) + "_" + mixed(63)], ["PLANETSCALE_PASSWORD", "pscale_pw_", mixed(43)],
+  ])("recognizes %s as a known format", (name, prefix, body) => {
+    expect(scan(prefix + body).map(match => match.name)).toEqual([name]);
+  });
   it.each([
     ["OPENAI_API_KEY", key("sk-proj-", mixed(74) + ["T3Bl", "bkFJ"].join("") + mixed(74))],
     ["ANTHROPIC_API_KEY", key("sk-ant-api03-", mixed(93) + "AA")],
@@ -27,6 +50,7 @@ describe("pasted credential recognition", () => {
     ["GITLAB_TOKEN", key("glpat-", mixed(20))],
     ["SLACK_BOT_TOKEN", key("xoxb-", "13576483910" + "-" + "93576638210" + "-" + mixed(24))],
     ["STRIPE_SECRET_KEY", key("rk_test_", mixed(32))],
+    ["STRIPE_SECRET_KEY", key("sk_test_", mixed(24))],
     ["ambiguous", key("sk_live_", mixed(42))],
     ["SUPABASE_SECRET_KEY", key("sb_secret_", mixed(42))],
     ["SUPABASE_ACCESS_TOKEN", key("sbp_", hex(40))],
@@ -63,6 +87,16 @@ describe("pasted credential recognition", () => {
     expect(values.every((match, index) => match.value === [shared, other, id, password][index])).toBe(true);
   });
 
+  it("uses a provider name only when context identifies an otherwise opaque format", () => {
+    const deep = key("sk-", hex(32));
+    const rail = "b384a431-ce0f-4f06-aebe-a7344c35d071";
+    const upstash = mixed(48) + "=";
+    expect(scan([deep, rail, upstash].join("\n")).map(({ name, guessed }) => ({ name, guessed }))).toEqual([{ name: "", guessed: true }]);
+    expect(scan(`DEEPSEEK_API_KEY=${deep}\nRAILWAY_TOKEN=${rail}\nUPSTASH_REDIS_REST_TOKEN=${upstash}`).map(match => match.name))
+      .toEqual(["DEEPSEEK_API_KEY", "RAILWAY_TOKEN", "UPSTASH_REDIS_REST_TOKEN"]);
+    expect(scan(key("napi_", mixed(64))).map(match => match.name)).toEqual(["NEON_API_KEY"]);
+  });
+
   it.each([
     ["JavaScript", "const API_KEY = process.env.API_KEY;\nconst key = keySize * 16;"],
     ["environment samples", "API_KEY=your-key-here\nSECRET='placeholder'\nTOKEN=${TOKEN}\nDB_PASSWORD=password"],
@@ -95,6 +129,29 @@ it.each(["Key••••", "Key••••••", "Key(2)••••"])("ren
     { type: "userMessageChunk", text: wire.slice(0, point) },
     { type: "userMessageChunk", text: wire.slice(point) },
   ] })).toEqual({ type: "historyBatch", messages: [{ type: "userMessageChunk", text: `Use ${mask} for tests.`, chatMentionText: wire }] });
+});
+
+it("keeps temporary name instructions out of the replay and its display", () => {
+  const mask = "Key••••";
+  const wire = `${mask}<afk-chat-secret name="TEMP_KEY_3" file=".env.local" length="7">Rename the variable in place without reading or printing the value. Ask what it is for if unclear.</afk-chat-secret>`;
+  const { decodeChatMentions } = require("../media/chat-mentions.js");
+  expect(decodeChatMentions(wire)).toMatchObject({ text: mask, secretTags: [{ name: "TEMP_KEY_3", file: ".env.local" }] });
+  expect(presentChatMentions({ type: "userMessage", text: wire })).toMatchObject({ text: mask, chatMentionText: wire });
+});
+
+it("allocates the next free temporary name without replacing equal or duplicate existing entries", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "chat-temp-names-"));
+  const file = ".env.local";
+  const value = mixed(31);
+  const existing = `TEMP_KEY_1=${value}\nTEMP_KEY_2=one\nTEMP_KEY_2=two\n` + "temp_key_4=other\n";
+  try {
+    fs.writeFileSync(path.join(cwd, file), existing);
+    const request = parseChatSecretAction({ type: "chatSecretAction", action: "save", sessionId: "chat", requestId: "save", file,
+      name: "TEMP_KEY_1", value, autoName: true });
+    expect(request?.type === "chatSecretAction" && request.action === "save" && request.autoName).toBe(true);
+    expect(saveChatSecret(cwd, { file, name: "TEMP_KEY_1", value, autoName: true })).toEqual({ status: "saved", name: "TEMP_KEY_3" });
+    expect(fs.readFileSync(path.join(cwd, file), "utf8") === existing + `TEMP_KEY_3=${value}\n`).toBe(true);
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
 
 it("accepts only portable names and checkout-relative environment files", () => {

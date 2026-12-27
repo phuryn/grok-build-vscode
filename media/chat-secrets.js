@@ -5,7 +5,8 @@
   const namePattern = /^[A-Za-z_]\w{0,255}$/;
   const pathPattern = /^(?:[\p{L}\p{N}_. -]+\/)*\.env(?:\.[\w-]+)*$/iu;
   const outcomePattern = /^<afk-secret-result id="([\w-]+)" name="([A-Za-z_]\w{0,255})" file="([^"<>\r\n]+)" status="(saved|declined)"\/>\r?\n/;
-  const savedPattern = /<afk-chat-secret name="([A-Za-z_]\w{0,255})" file="([^"<>\r\n]+)" length="(\d{1,3})">Read this value by name from the file\. Never print or copy the value elsewhere\.<\/afk-chat-secret>/g;
+  const savedPattern = /<afk-chat-secret name="([A-Za-z_]\w{0,255})" file="([^"<>\r\n]+)" length="(\d{1,3})">[^<>\r\n]+<\/afk-chat-secret>/g;
+  const tempNamePattern = /^TEMP_KEY_([1-9]\d*)$/;
   const parseOutcome = text => {
     const match = outcomePattern.exec(text);
     return match && { id: match[1], name: match[2], file: match[3], status: match[4] };
@@ -24,7 +25,9 @@
     l10nKey("Could not safely update the environment file."),
   ]);
   const note = (mask, { name, file }) =>
-    `<afk-chat-secret name="${name}" file="${file}" length="${mask.length}">Read this value by name from the file. Never print or copy the value elsewhere.</afk-chat-secret>`;
+    `<afk-chat-secret name="${name}" file="${file}" length="${mask.length}">` + (tempNamePattern.test(name)
+      ? "Rename the variable in place to a fitting name by editing only its name. Never read, print, or copy its value. Ask what the key is for if the conversation does not say."
+      : "Read this value by name from the file. Never print or copy the value elsewhere.") + "</afk-chat-secret>";
 
   function node(tag, className, value) {
     const element = document.createElement(tag);
@@ -39,6 +42,7 @@
       agent, computer, onEdit, addCard, cardTitle, lockIcon, checkIcon } = options;
     const { scan, visiblyHidden, maskSuffix } = globalThis.GrokChatSecretFormats;
     const entries = new Map();
+    const dismissed = new Map();
     const requests = new Map();
     const cards = new Map();
     let activeCards;
@@ -50,7 +54,6 @@
     let editing;
     let rendered = "";
     let attempt = 0;
-    let tempName = 0;
     const encryptionNotice = () => l10n("Encrypt this chat to save secrets.");
     const onlineNotice = () => l10n("The computer is offline. Try again when it reconnects.");
     const worktreeNotice = () => l10n("This send would create a new checkout. Choose the current folder, or open the new worktree before saving the key.");
@@ -77,12 +80,17 @@
       for (const [label, entry] of entries) {
         if (entry.draft === draftId() && !active.has(entry)) entries.delete(label);
       }
+      if (!input.value) dismissed.delete(draftId());
     }
 
     function moveDraft(from, to) {
       if (from === to) return;
       for (const entry of entries.values()) {
         if (entry.draft === from) entry.draft = to;
+      }
+      if (dismissed.has(from)) {
+        dismissed.set(to, new Set([...(dismissed.get(to) ?? []), ...dismissed.get(from)]));
+        dismissed.delete(from);
       }
     }
 
@@ -151,16 +159,21 @@
       return control;
     }
 
-    async function save(entry, session, stillCurrent) {
+    async function save(entry, session, stillCurrent, onSaved) {
       if (!namePattern.test(entry.name) || !pathPattern.test(entry.file)) {
         return l10n("Enter a variable name and a relative environment file, such as .env.local.");
       }
-      const { name, file, value, cardId } = entry;
+      const { file, value, cardId, automatic } = entry;
+      let { name } = entry;
       let acceptGit;
       let revision;
       while (stillCurrent()) {
-        const result = await request({ action: "save", name, file, value, cardId, acceptGit, revision }, session);
-        if (result.status === "saved") return "";
+        const result = await request({ action: "save", name, file, value, cardId, acceptGit, revision,
+          ...(automatic && { autoName: true }) }, session);
+        if (result.status === "saved") {
+          onSaved?.(automatic && tempNamePattern.test(result.name) ? result.name : name);
+          return "";
+        }
         if (!stillCurrent()) return l10n("The secret details changed. Try again.");
         if (result.status === "git-warning") {
           if (!await confirm({
@@ -170,6 +183,8 @@
           })) return l10n("The key wasn’t saved.");
           acceptGit = true;
         } else if (result.status === "exists") {
+          // An older host can ignore autoName. Never send it a replacement revision.
+          if (automatic) { name = "TEMP_KEY_" + (Number(tempNamePattern.exec(name)[1]) + 1); continue; }
           if (!await confirm({
             title: l10n("Replace the existing value?"),
             body: l10n("{0} already has a value in {1}. Saving will replace it.", name, file),
@@ -184,10 +199,15 @@
       return l10n("The secret details changed. Try again.");
     }
 
-    function remove(index) {
+    function remove(index, undoGuess = false) {
       const target = current(true)[index];
+      if (undoGuess) {
+        const values = dismissed.get(draftId()) ?? new Set();
+        values.add(target.entry.value);
+        dismissed.set(draftId(), values);
+      }
       for (const { start, entry } of current().reverse()) {
-        if (start === target.start || entry === target.entry) input.setRangeText("", start, start + entry.mask.length, "end");
+        if (start === target.start || entry === target.entry) input.setRangeText(undoGuess ? entry.raw : "", start, start + entry.mask.length, "end");
       }
       notice = "";
       onEdit();
@@ -199,7 +219,7 @@
       const fields = node("div", "secret-destination-fields");
       const name = field(fields, l10n("Name"), entry.name);
       const file = field(fields, l10n("File"), entry.file, [defaultFile]);
-      name.oninput = () => { entry.name = name.value.trim(); };
+      name.oninput = () => { entry.name = name.value.trim(); entry.automatic = false; };
       file.oninput = () => { entry.file = file.value.trim().replaceAll("\\", "/"); };
       row.append(fields, button(l10n("Done"), () => {
         editing = undefined;
@@ -267,6 +287,10 @@
           const change = button(l10n("Change"), () => edit(entry));
           if (entry === focusEntry) focusButton = change;
           actions.append(change);
+          if (entry.guessed) {
+            key.append(node("div", "secret-copy", l10n("Possible key")));
+            actions.append(button(l10n("Not a key"), () => remove(index, true)));
+          }
         }
         const clear = button("×", () => remove(index));
         clear.className = "secret-strip-remove";
@@ -281,21 +305,28 @@
       focusButton?.focus();
     }
 
-    function paste(text, long) {
-      const found = scan(text);
+    const scanDraft = (text, draft = draftId()) => scan(text).filter(item => !item.guessed || !dismissed.get(draft)?.has(item.value));
+    const safeDraft = (text, draft) => scanDraft(text, draft).sort((a, b) => b.raw.length - a.raw.length)
+      .reduce((safe, item) => safe.replaceAll(item.raw, item.mask), text);
+
+    function paste(text, long, range) {
+      const found = scanDraft(text);
       if (!found.length) return false;
       receipt?.element.remove();
       receipt = undefined;
       const open = activeCards && activeCards === cardSession()
         ? [...cards.values()].filter(card => card.open && card.empty() && card.element.isConnected && !card.element.closest("[hidden]")) : [];
-      if (!long && open.length && found.length === 1 && text.trim() === found[0].raw) {
+      if (!long && !range?.review && open.length && found.length === 1 && !found[0].guessed && text.trim() === found[0].raw) {
         (open.find(card => card.suggestedName() === found[0].name) ?? open.at(-1)).put(found[0].value);
+        if (range) { input.setRangeText("", range.start, range.end, "end"); onEdit(); }
         return true;
       }
       const draft = draftId();
       const active = current();
       const reserved = new Set(active.map(({ entry }) => entry.mask));
-      const selectedNames = new Set(active.map(({ entry }) => entry.name));
+      const selectedNames = new Set([...active.map(({ entry }) => entry.name),
+        ...found.filter(item => item.assignedName).map(item => item.name)]);
+      let tempName = 0;
       const assignment = /^(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*(["']?)$/;
       const lineStart = (source, start) => source.lastIndexOf("\n", start - 1) + 1;
       const firstName = new Map();
@@ -314,7 +345,7 @@
       const onlyKeys = items.every(({ start }, i) => !text.slice(items[i - 1]?.end ?? 0, start).trim()) &&
         !text.slice(items.at(-1).end).trim();
       const unique = [...byIdentity.values()];
-      const recovering = !long && (onlyKeys || (items.length === 1 && items[0].prefix)) ?
+      const recovering = !range?.review && !long && (onlyKeys || (items.length === 1 && items[0].prefix)) ?
         unique.map(({ item, prefix }) => {
           const matches = active.filter(({ entry, start }) => entry.value === undefined && !entry.saved &&
             entry.mask.replace(maskSuffix, "••••") === item.mask &&
@@ -329,11 +360,12 @@
         const missing = recover ? recovering[i].entry.mask : undefined;
         if (missing) reserved.delete(missing);
         const label = unusedLabel(missing?.replace(/•{4,}$/, "••••") ?? item.mask, reserved);
-        const suggested = item.name || "TEMP_KEY_" + ++tempName;
-        let name = suggested;
-        if (!item.assignedName) for (let i = 2; selectedNames.has(name); i++) name = suggested + "_" + i;
+        let name = item.name;
+        if (!name) do { name = "TEMP_KEY_" + ++tempName; } while (selectedNames.has(name));
+        else if (!item.assignedName) for (let i = 2; selectedNames.has(name); i++) name = item.name + "_" + i;
         selectedNames.add(name);
-        const entry = { draft, mask: label, name, file: defaultFile, value: item.value, raw: item.raw };
+        const entry = { draft, mask: label, name, file: defaultFile, value: item.value, raw: item.raw,
+          guessed: item.guessed, automatic: !item.name };
         entries.set(label, entry);
         labels.set(identity(item), label);
         if (missing) restored.set(missing, label);
@@ -350,30 +382,43 @@
       copies.sort((a, b) => a.start - b.start || b.end - a.end);
       let safe = "";
       let pos = 0;
+      const edits = [];
       for (const { start, end, label } of copies) {
         if (end <= pos) continue;
         safe += text.slice(pos, start) + label;
+        if (range?.review) edits.push({ start: Math.max(pos, start), end, label });
         pos = end;
       }
       safe += text.slice(pos);
+      if (recover && range) input.setRangeText("", range.start, range.end, "preserve");
+      const recoveredStart = start => range && start >= range.end ? start - text.length : start;
       if (recover && onlyKeys) {
         for (const { entry, start } of active.reverse()) {
           const label = restored.get(entry.mask);
-          if (label && label !== entry.mask) input.setRangeText(label, start, start + entry.mask.length, "preserve");
+          if (label && label !== entry.mask) input.setRangeText(label, recoveredStart(start), recoveredStart(start) + entry.mask.length, "preserve");
         }
       } else if (recover) {
-        const { start, entry } = recovering[0];
+        const { entry } = recovering[0];
+        const start = recoveredStart(recovering[0].start);
         const end = start + entry.mask.length;
         const line = lineStart(input.value, start);
         const quote = assignment.exec(input.value.slice(line, start).trim())?.[2];
         input.setRangeText(safe, line, end + (quote === input.value[end] ? 1 : 0), "end");
+      } else if (range?.review) {
+        const collapsed = input.selectionStart === input.selectionEnd;
+        for (const { start, end, label } of edits.reverse()) input.setRangeText(label, range.start + start, range.start + end, "preserve");
+        if (collapsed) input.setSelectionRange(input.selectionEnd, input.selectionEnd);
       } else {
-        input.setRangeText(long ? [...labels.values()].join(" ") : safe, input.selectionStart, input.selectionEnd, "end");
+        input.setRangeText(long ? [...labels.values()].join(" ") : safe, range?.start ?? input.selectionStart,
+          range?.end ?? input.selectionEnd, "end");
       }
       notice = "";
       onEdit();
       return long ? safe : true;
     }
+
+    const detect = (start = 0, end = input.value.length, review = true) =>
+      paste(input.value.slice(start, end), false, { start, end, review });
 
     // A paste made before the computer said what it can do is hidden at once. One
     // too old to save keys gets the text back as it was pasted.
@@ -384,7 +429,8 @@
       onEdit();
     }
 
-    function gate(resume) {
+    function gate(resume, detectDraft = true) {
+      if (detectDraft && detect()) return true;
       const active = current();
       const draft = draftId();
       if (!active.length) return false;
@@ -409,20 +455,22 @@
           }
           destinations.set(target, entry);
         }
-        for (const { entry } of active) {
+        const saved = [...destinations.values()].sort((a, b) => Number(!!a.automatic) - Number(!!b.automatic));
+        for (const entry of saved) {
           if (entry.saved) continue;
-          const { name, file } = entry;
-          const unchanged = () => stillCurrent() && name === entry.name && file === entry.file;
-          const error = await save(entry, session, unchanged);
+          const { name, file, automatic } = entry;
+          const unchanged = () => stillCurrent() && name === entry.name && file === entry.file && automatic === entry.automatic;
+          let selectedName;
+          const error = await save(entry, session, unchanged, name => { selectedName = name; });
           if (!unchanged()) return;
           if (error) { notice = error; render(); return; }
+          entry.name = selectedName;
           entry.saved = true;
           delete entry.value;
           delete entry.raw;
         }
         if (stillCurrent()) {
           notice = "";
-          const saved = [...destinations.values()];
           receipt?.element.remove();
           const element = node("div", "secret-save-receipt", saved.length === 1
             ? l10n("{0} saved in {1}", saved[0].name, saved[0].file) : l10n("Keys saved in their environment files."));
@@ -604,7 +652,7 @@
     }
 
     return {
-      paste, release, gate, wire, restore, sync, showOutcome, moveDraft,
+      paste, detect, safeDraft, release, gate, wire, restore, sync, showOutcome, moveDraft,
       result: message => requests.get(message.requestId)?.(message),
       refresh() {
         if (receipt && receipt.session !== id()) {

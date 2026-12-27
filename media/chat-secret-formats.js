@@ -17,7 +17,8 @@
     ["SLACK_USER_TOKEN", /xoxp-/, /(?:\d{10,13}-){3}[A-Za-z0-9]{28,34}/],
     ["SLACK_APP_TOKEN", /xapp-/, /\d-[A-Z0-9]{8,14}-\d{9,14}-[a-f0-9]{48,80}/],
     ["STRIPE_SECRET_KEY", /rk_(?:live|test)_/, /[A-Za-z0-9]{24,99}/],
-    ["", /sk_(?:live|test)_/, /[A-Za-z0-9]{20,99}/],
+    ["STRIPE_SECRET_KEY", /sk_(?:live|test)_/, /[A-Za-z0-9]{24,31}/],
+    ["", /sk_(?:live|test)_/, /[A-Za-z0-9]{20,247}/],
     ["SUPABASE_SECRET_KEY", /sb_secret_/, /[A-Za-z0-9_-]{20,100}/],
     ["SUPABASE_ACCESS_TOKEN", /sbp_/, /[a-f0-9]{40}/],
     ["RESEND_API_KEY", /re_/, /[1-9A-HJ-NP-Za-km-z]{8}_[1-9A-HJ-NP-Za-km-z]{24}/],
@@ -29,6 +30,30 @@
     ["VERCEL_TOKEN", /vc[pt]_/, /[A-Za-z0-9_-]{24,100}/],
     ["CLOUDFLARE_API_TOKEN", /cf[ua]t_/, /[A-Za-z0-9_-]{48,100}/],
     ["CLOUDFLARE_ORIGIN_CA_KEY", /v1\.0-/, /[a-f0-9]{24}-[a-f0-9]{146}/],
+    ["NETLIFY_AUTH_TOKEN", /nf[pcoub]_/, /[A-Za-z0-9]{36}/],
+    ["GROQ_API_KEY", /gsk_/, /[A-Za-z0-9]{52}/],
+    ["PERPLEXITY_API_KEY", /pplx-/, /[A-Za-z0-9]{48}/],
+    ["REPLICATE_API_TOKEN", /r8_/, /[A-Za-z0-9_-]{37}/],
+    ["LINEAR_API_KEY", /lin_api_/, /[A-Za-z0-9]{40}/],
+    ["NOTION_TOKEN", /ntn_/, /\d{11}[A-Za-z0-9]{35}/],
+    ["FIGMA_ACCESS_TOKEN", /figd_/, /[A-Za-z0-9_-]{40,200}/],
+    ["DIGITALOCEAN_ACCESS_TOKEN", /do[opr]_v1_/, /[a-f0-9]{64}/],
+    ["SHOPIFY_ACCESS_TOKEN", /shp(?:at|ca|pa)_/, /[A-Fa-f0-9]{32}/],
+    ["SHOPIFY_API_SECRET", /shpss_/, /[A-Fa-f0-9]{32}/],
+    ["SENTRY_AUTH_TOKEN", /sntryu_/, /[a-f0-9]{64}/],
+    ["SENTRY_AUTH_TOKEN", /sntrys_/, /eyJ[A-Za-z0-9+/]{60,450}={0,2}_[A-Za-z0-9+/]{43}(?![+/=])/],
+    ["DOPPLER_TOKEN", /dp\.(?:ct|pt|st(?:\.[a-z0-9_-]{2,35})?|sa|scim|audit)\./, /[A-Za-z0-9]{40,44}/],
+    ["DATABRICKS_TOKEN", /dapi/, /[a-f0-9]{32}(?:-\d)?/],
+    ["POSTMAN_API_KEY", /PMAK-/, /[A-Fa-f0-9]{24}-[A-Fa-f0-9]{34}/],
+    ["POSTHOG_PERSONAL_API_KEY", /phx_/, /[A-Za-z0-9_]{43,48}/],
+    ["PINECONE_API_KEY", /pcsk_/, /[A-Za-z0-9]{5,6}_[A-Za-z0-9]{63}/],
+    ["NEON_API_KEY", /napi_/, /[A-Za-z0-9_-]{64}/],
+    ["PLANETSCALE_SERVICE_TOKEN", /pscale_tkn_/, /[A-Za-z0-9_-]{32,64}/],
+    ["PLANETSCALE_OAUTH_TOKEN", /pscale_oauth_/, /[A-Za-z0-9_-]{32,64}/],
+    ["PLANETSCALE_PASSWORD", /pscale_pw_/, /[A-Za-z0-9_-]{32,64}/],
+    ["AIRTABLE_TOKEN", /pat/, /[A-Za-z0-9]{14}\.[a-f0-9]{64}/],
+    ["RUBYGEMS_API_KEY", /rubygems_/, /[a-f0-9]{48}/],
+    ["GRAFANA_SERVICE_ACCOUNT_TOKEN", /glsa_/, /[A-Za-z0-9]{32}_[A-Fa-f0-9]{8}/],
     ["TELEGRAM_BOT_TOKEN", /(?=\d)/, /\d{5,16}:A[A-Za-z0-9_-]{34}/],
   ].map(([name, prefix, body]) => ({
     name, maskPrefix: prefix.source === "(?=\\d)" ? "BotToken" : prefix.source,
@@ -40,6 +65,14 @@
   const awsId = /^(?:AKIA|ASIA|ABIA|ACCA|A3T[A-Z0-9])[A-Z2-7]{16}$/;
   const awsSecret = /^[A-Za-z0-9/+]{40}$/;
   const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+  const namedFormats = [
+    [/^POSTMARK_(?:SERVER_|ACCOUNT_)?(?:API_)?TOKEN$/, uuid],
+    [/^RAILWAY_(?:(?:PROJECT|ACCOUNT|TEAM|API)_)?TOKEN$/, uuid],
+    [/^DEEPSEEK_API_KEY$/, /^sk-[a-z0-9]{32}$/],
+    [/^UPSTASH_REDIS_REST_TOKEN$/, /^[A-Za-z0-9_-]{40,}={0,2}$/],
+    [/^TWILIO_(?:API_KEY_SECRET|API_SECRET|AUTH_TOKEN)$/, /^[a-f0-9]{32}$/i],
+    [/^CLOUDFLARE_API_KEY$/, /^[a-f0-9]{37}$/i],
+  ];
   const jwtValue = /^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{20,}$/;
   const placeholder = /^(?:example|sample|demo|dummy|fake|test|mock|placeholder|your|replace|change.?me|not.?a.?secret|redacted|password|secret|token)(?:[-_].*|\d*)$/i;
   const maskPrefixes = [...new Set(formats.map(({ maskPrefix }) => maskPrefix)),
@@ -48,6 +81,8 @@
   const visiblyHidden = new RegExp(`(?:${maskPrefixes.join("|")})[\\w.-]{0,3}${maskSuffix.source}`, "g");
   const mask = (label, sample = "") => label + sample.slice(0, 3) + "••••";
 
+  const credentialPrefix = /(?<![\w./:@%+=?&#-])(?:sk|key|secret|token|pat|api(?:[_-]key)?|auth(?:[_-]token)?|access[_-]token|whsec)[_.-](?:(?:live|test|prod)[_.-])?([A-Za-z0-9][A-Za-z0-9_-]{23,127})(?![\w/-]|\.[\w./])/gi;
+
   function looksLikeAssignedSecret(value) {
     return value.length >= 16 && /^[A-Za-z0-9_/+.\-!@%~^&]+={0,2}$/.test(value) &&
       !uuid.test(value) && !jwtValue.test(value) && !/^[a-f0-9]{7,64}$/i.test(value) && !placeholder.test(value) &&
@@ -55,6 +90,7 @@
   }
 
   function scan(text) {
+    if (text.length < 16) return [];
     const matches = [];
     const add = (start, end, name, label) => matches.push({ start, end, name, mask: label });
     for (const { name, pattern } of formats) {
@@ -117,11 +153,15 @@
       if (skip) continue;
       if ((name === "AWS_ACCESS_KEY_ID" && awsId.test(value)) ||
           (name === "AWS_SECRET_ACCESS_KEY" && awsSecret.test(value) && new Set(value).size >= 12) ||
-          (/^POSTMARK_(?:SERVER_|ACCOUNT_)?(?:API_)?TOKEN$/.test(name) && uuid.test(value)) ||
-          (/^TWILIO_(?:API_KEY_SECRET|API_SECRET|AUTH_TOKEN)$/.test(name) && /^[a-f0-9]{32}$/i.test(value)) ||
-          (name === "CLOUDFLARE_API_KEY" && /^[a-f0-9]{37}$/i.test(value)) ||
+          namedFormats.some(([field, format]) => field.test(name) && format.test(value)) ||
           (sensitiveName.test(name) && looksLikeAssignedSecret(value))) {
         add(start, end, name, mask("Key"));
+      }
+    }
+    for (const match of text.matchAll(credentialPrefix)) {
+      const body = match[1];
+      if (looksLikeAssignedSecret(body) || (/^sk-[a-z0-9]{32}$/.test(match[0]) && /[a-z]/.test(body) && /\d/.test(body) && new Set(body).size >= 12)) {
+        matches.push({ start: match.index, end: match.index + match[0].length, name: "", mask: mask("Key"), guessed: true });
       }
     }
     matches.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -136,6 +176,7 @@
         if (field.skip) continue;
         match.name = field.name;
         match.assignedName = true;
+        delete match.guessed;
       }
       const raw = text.slice(match.start, match.end);
       entries.push({ ...match, raw, value: raw.replace(/\r\n/g, "\n") });
