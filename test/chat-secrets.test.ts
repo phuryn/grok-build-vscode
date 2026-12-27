@@ -80,6 +80,7 @@ describe("pasted credential recognition", () => {
     const names = (text: string) => scan(text).map(match => [match.name, !!match.assignedName]);
     expect(names("NEXT_PUBLIC_SUPABASE_ANON_KEY=" + key("sb_secret_", mixed(42)))).toEqual([["SUPABASE_SECRET_KEY", false]]);
     expect(names("VITE_PUBLIC_KEY=" + key("sk_live_", mixed(42)))).toEqual([["", false]]);
+    expect(names("VITE_GEMINI_API_KEY=" + key("AIza", mixed(35)))).toEqual([["GOOGLE_API_KEY", false]]);
   });
 
   it("guesses an unknown key after a name that doesn't say it is one", () => {
@@ -87,6 +88,9 @@ describe("pasted credential recognition", () => {
     expect(scan("RAILWAY=" + value).map(match => [match.name, match.guessed, match.value === value])).toEqual([["RAILWAY", true, true]]);
     expect(scan("APP_TOKEN=" + value).map(match => [match.name, !!match.guessed])).toEqual([["APP_TOKEN", false]]);
     expect(scan("https://example.org/?next=" + value)).toEqual([]);
+    expect(scan("SERVICE=" + value + "==").map(match => match.value === value + "==")).toEqual([true]);
+    expect(scan("use " + value + "== here").map(match => match.value === value + "==")).toEqual([true]);
+    expect(scan("SERVICE=" + value + "+" + mixed(9))).toEqual([]);
   });
 
   it("uses the supplied assignment names and handles multiple values in one paste", () => {
