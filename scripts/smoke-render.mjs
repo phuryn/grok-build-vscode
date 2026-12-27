@@ -383,6 +383,9 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
               assert(shown.includes(String(report).trim().split("\n")[0]), `Claude card ${id} does not show what the child handed back`);
               continue;
             }
+            // Text that only repeats the result shows once, as the result.
+            const said = sent.map(e => e.message.event === "messageChunk" ? String(e.message.text || "") : "\0").join("").trim();
+            if (said && said === (scenario.opened.cards.find(c => c.childSessionId === id)?.result ?? "").trim()) continue;
             const rows = card.locator(".subagent-stream .subagent-prose:visible, .subagent-stream .subagent-tool:visible");
             assert(await rows.count(), `Claude card ${id} rendered none of its live child activity`);
             if (sent.some(e => e.message.event === "messageChunk" && String(e.message.text || "").trim())) {

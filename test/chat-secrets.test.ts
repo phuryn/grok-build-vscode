@@ -90,7 +90,12 @@ describe("pasted credential recognition", () => {
     expect(scan("https://example.org/?next=" + value)).toEqual([]);
     expect(scan("SERVICE=" + value + "==").map(match => match.value === value + "==")).toEqual([true]);
     expect(scan("use " + value + "== here").map(match => match.value === value + "==")).toEqual([true]);
-    expect(scan("SERVICE=" + value + "+" + mixed(9))).toEqual([]);
+    for (const joint of ["+", "/", "~", "!"]) expect(scan("SERVICE=" + value + joint + mixed(9))).toEqual([]);
+    for (const line of ["export RAILWAY=" + value + ";", "HEADER=\"Bearer " + value + "\"", "Use " + value + "!"]) {
+      expect(scan(line).map(match => match.value === value)).toEqual([true]);
+    }
+    const deepseek = key("sk-", hex(32));
+    expect(scan("export DEEPSEEK_API_KEY=" + deepseek + ";").map(match => match.value === deepseek)).toEqual([true]);
   });
 
   it("uses the supplied assignment names and handles multiple values in one paste", () => {
