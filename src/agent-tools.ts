@@ -1,5 +1,6 @@
 import type { AcpProvider } from "./acp-backend";
 import { providerDisplayName } from "./provider-ui";
+import { SECRET_REASON_MAX } from "./chat-secret-request";
 
 export const AGENT_MCP_SERVER_NAME = "afkpilot";
 export const AGENT_MESSAGE_TEXT_MAX = 8_000;
@@ -49,6 +50,21 @@ export const AGENT_TOOLS = [
     },
   },
 ];
+
+export const REQUEST_SECRET_TOOL = {
+  name: "request_secret",
+  description: "Ask the person to save a secret in this conversation’s environment file. Give only a variable name, a short reason and optionally a relative environment file path. The value is not sent in the conversation. The answer arrives as a later turn. End your turn rather than waiting or polling.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      name: { type: "string", description: "Environment variable name." },
+      reason: { type: "string", minLength: 1, maxLength: SECRET_REASON_MAX },
+      file: { type: "string", description: "Relative environment file, such as .env.local or packages/api/.env. Defaults to .env.local." },
+    },
+    required: ["name", "reason"],
+    additionalProperties: false,
+  },
+};
 
 const handle = { type: "string", description: "Handle returned by start_helper for this conversation." };
 export const HELPER_INLINE_TASK_MAX = 12_000;

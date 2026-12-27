@@ -9,7 +9,7 @@ import { agentMcpEntry, handleAgentMcpMessage, hostToolCaller, serveAgentMcp } f
 describe("AFK Pilot MCP protocol", () => {
   const never = async () => ({ text: "should not be called" });
 
-  it("negotiates the protocol revision and lists exactly the two local tools", async () => {
+  it("negotiates the protocol revision and lists the conversation tools", async () => {
     const initialize = (protocolVersion: string) => handleAgentMcpMessage({
       jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion },
     }, never);
@@ -18,7 +18,9 @@ describe("AFK Pilot MCP protocol", () => {
     });
     expect(await initialize("2099-01-01")).toMatchObject({ result: { protocolVersion: "2024-11-05" } });
     const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, never);
-    expect((list?.result as { tools: { name: string }[] }).tools.map(({ name }) => name)).toEqual(["list_sessions", "send_message"]);
+    expect((list?.result as { tools: { name: string }[] }).tools.map(({ name }) => name)).toEqual(["list_sessions", "send_message", "request_secret"]);
+    const unattended = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" }, never, false, false);
+    expect(JSON.stringify(unattended).includes("request_secret")).toBe(false);
     expect(await handleAgentMcpMessage({ jsonrpc: "2.0", method: "notifications/initialized" }, never)).toBeUndefined();
     expect(await handleAgentMcpMessage({ jsonrpc: "2.0", id: 4, method: "unknown" }, never)).toMatchObject({ error: { code: -32601 } });
   });
@@ -54,7 +56,7 @@ describe("AFK Pilot MCP protocol", () => {
     const list = await handleAgentMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, roster, ["grok"]);
     const tools = (list?.result as { tools: { name: string; description: string; inputSchema: { required?: string[] } }[] }).tools;
     expect(tools.map(tool => tool.name)).toEqual([
-      "list_sessions", "send_message", "delegation_guide", "start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper",
+      "list_sessions", "send_message", "request_secret", "delegation_guide", "start_helper", "check_helper", "message_helper", "stop_helper", "finish_helper",
     ]);
     const start = tools.find(tool => tool.name === "start_helper")!;
     expect(start.description).toMatch(/^AFK Pilot is the app this conversation runs in/);

@@ -461,7 +461,8 @@ function hasLiveWork(s: { status: string; client?: unknown }): boolean {
   return s.status === "working" || s.status === "needs-you";
 }
 import { thumbnailImage, thumbnailMime } from "./image-thumbnail";
-import { readEnvFilePreview, useEnvEntry } from "./env-file";
+import { canWriteSecretEnvPath, readEnvFilePreview, saveChatSecret, secretEnvFiles, useEnvEntry } from "./env-file";
+import { parseChatSecretAction, parseSecretAsk, secretOutcomePrompt, type SecretCard, type SecretOutcome } from "./chat-secret-request";
 import { isProtectedContentPath } from "./env-path";
 import { historyImagePreviews } from "./image-history";
 import {
@@ -1054,6 +1055,8 @@ export class GrokSidebar {
   /** Primary side bar projects rail — separate webview, not a second chat client. */
   public static readonly projectsViewId = "grok.projects";
   private view?: HostWebviewView;
+  private readonly secretLocalViews = new WeakSet<HostWebview>();
+  private readonly secretRemoteViews = new Set<string>();
   /** Second local consumer of catalog-shaped host messages. Absent until resolved. */
   private projectsRail?: HostWebviewView;
   private projectsRailConfigWatcher?: HostDisposable;
@@ -5393,6 +5396,7 @@ export class GrokSidebar {
   }
 
   private static readonly EDITOR_CHAT_TYPES = new Set<WebviewMsg["type"]>([
+    "secretViewReady", "chatSecretAction",
     "completeChatSetup", "chatSetupActivity",
     "desktopWorktree",
     "resumeSession", "newSession", "newWorktreeSession", "applyWorktree", "removeWorktree",
@@ -5876,7 +5880,7 @@ export class GrokSidebar {
       this.reportRequester(requester, "error", this.l10n("Could not continue this chat on the selected provider."));
     } finally {
       session.forkInFlight = false;
-      if (session.queuedSends.length || session.agentMessages.hasApproved) void this.maybeFlushQueuedSends(session);
+      if (session.queuedSends.length || this.hasAgentFollowUp(session)) void this.maybeFlushQueuedSends(session);
       if (file && !Object.values(this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})).some(meta => meta.continuationFile === file)) {
         await this.removeHandoffFile(file);
       }
@@ -7563,6 +7567,8 @@ Only continue if you trust this code.`,
   private uiSnapshot(session: Session, localChips?: FileChip[]) {
     const snapshot = sessionUiSnapshot(session, this.displayMode(session), localChips ?? session.chips,
       this.queueSnapshot(session, localChips ? false : this.uplink?.queueDeliveryAvailable));
+    const secretCards = this.secretCardFrame(session);
+    if (secretCards) snapshot.push(secretCards);
     if (session.provider === "claude" && session.activeSessionId) {
       const reading = this.claudeContext(session);
       snapshot.push(reading);
@@ -7589,7 +7595,7 @@ Only continue if you trust this code.`,
   private async maybeFlushQueuedSends(session: Session): Promise<void> {
     if (session.stopAndSend) return;
     // The person's own queued sends go first; agent messages wait behind them.
-    if ((session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session)) && !session.queuedSends.length) {
+    if (this.hasAgentFollowUp(session) && !session.queuedSends.length) {
       await this.maybeRunAgentMessage(session);
       return;
     }
@@ -7641,7 +7647,7 @@ Only continue if you trust this code.`,
     const modeChange = session.codexModeChange;
     if (picking || modeChange) {
       await Promise.allSettled([picking, modeChange]);
-      if (session.client === client && (session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session))) await this.maybeRunAgentMessage(session);
+      if (session.client === client && this.hasAgentFollowUp(session)) await this.maybeRunAgentMessage(session);
       return;
     }
     if (!this.pool.has(session) || this.continuationMeta(session.activeSessionId)?.continuedIn ||
@@ -7651,14 +7657,57 @@ Only continue if you trust this code.`,
     }
     await this.withCloudHostWork(async () => {
       if (session.forkInFlight || turnIsInFlight(session) || session.queuedSends.length || session.queuedSendCommit) return;
-      const helperReport = this.agentHelpers?.takeNotifications(session);
-      const message = !helperReport && session.agentMessages.takeReady(false);
-      const text = helperReport ?? (message ? agentMessagePrompt(message) : undefined);
+      const state = this.secretConversation(session);
+      const secret = state?.answers.shift();
+      if (secret) state?.cards.delete(secret.id);
+      const helperReport = secret ? undefined : this.agentHelpers?.takeNotifications(session);
+      const message = !secret && !helperReport && session.agentMessages.takeReady(false);
+      const text = secret ? secretOutcomePrompt(secret) : helperReport ?? (message ? agentMessagePrompt(message) : undefined);
       if (!text) return;
       await this.runPreparedPrompt(session, client, text, [{ type: "text", text }], {
         origin: "local", agentMessage: true,
       });
     });
+  }
+
+  private secretConversation(session: Session) {
+    const state = session.chatSecrets;
+    return state?.sessionId === session.activeSessionId ? state : undefined;
+  }
+
+  private secretCardFrame(session: Session): Extract<HostMsg, { type: "secretCards" }> | undefined {
+    const state = this.secretConversation(session);
+    if (!state) return;
+    return { type: "secretCards", sessionId: state.sessionId, cards: [...state.cards.values()] };
+  }
+
+  private hasAgentFollowUp(session: Session): boolean {
+    return !!(this.secretConversation(session)?.answers.length || session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session));
+  }
+
+  private askChatSecret(session: Session, args: unknown) {
+    const ask = parseSecretAsk(args);
+    const sessionId = session.activeSessionId;
+    if (!ask || !canWriteSecretEnvPath(this.sessionCwd(session), ask.file)) {
+      return { text: "Use a valid variable name, a short plain-text reason, and an environment file in this conversation’s folder.", isError: true };
+    }
+    const editor = this.editorChatFor(session);
+    const local = session === this.focused && this.view?.visible && this.secretLocalViews.has(this.view.webview);
+    const beside = editor?.ready && editor.panel.visible && this.secretLocalViews.has(editor.panel.webview);
+    const remote = this.uplink?.connected && this.remoteClients.clientsForActiveValue(session).some(id => this.secretRemoteViews.has(id));
+    if (!sessionId || session.fromRoutine || (!local && !beside && !remote)) {
+      return { text: "The person can’t be asked here. Continue without the secret or explain what is needed without asking them to paste it into chat.", isError: true };
+    }
+    const state = this.secretConversation(session) ?? { sessionId, cards: new Map<string, SecretCard>(), answers: [] };
+    const previous = [...state.cards.values()].find(card => card.status === "open" && card.name === ask.name);
+    if (!previous && [...state.cards.values()].filter(card => card.status === "open").length >= 5) {
+      return { text: "Too many secret requests are open. End your turn so the person can answer them.", isError: true };
+    }
+    const id = previous?.id ?? randomUUID();
+    state.cards.set(id, { ...ask, id, status: "open", files: secretEnvFiles(this.sessionCwd(session), ask.file) });
+    session.chatSecrets = state;
+    this.emit(session, this.secretCardFrame(session)!);
+    return { text: "Asked. The answer comes later as a message. End your turn rather than waiting or polling." };
   }
 
   private queuedSteerWaitReason(session: Session): string | undefined {
@@ -8652,7 +8701,7 @@ Only continue if you trust this code.`,
             if (copy) this.restorePersistedDraft(copy, tab ?? requester ?? "local");
           }
         }
-        if (session.queuedSends.length || session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session)) void this.maybeFlushQueuedSends(session);
+        if (session.queuedSends.length || this.hasAgentFollowUp(session)) void this.maybeFlushQueuedSends(session);
       }
     }
   }
@@ -16852,6 +16901,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           this.emit(session, { type: "chips", chips: session.chips, failedPreviewId: msg.previewId,
             attachmentWarning: "Image not attached. Try selecting it again." });
         }
+        return added;
       } finally {
         tasks.splice(tasks.indexOf(task), 1);
         if (!tasks.length) session.staging.delete(composer);
@@ -16888,6 +16938,53 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ? this.remoteClients.cwd(clientId)
       : tab ? this.sessionCwd(session) : this.workspaceRoot();
     switch (msg.type) {
+      case "secretViewReady": {
+        if (origin === "remote") {
+          if (clientId) this.secretRemoteViews.add(clientId);
+        } else {
+          const webview = tab?.panel.webview ?? this.view?.webview;
+          if (webview) this.secretLocalViews.add(webview);
+        }
+        break;
+      }
+      case "chatSecretAction": {
+        const request = parseChatSecretAction(msg);
+        if (!request || request.type !== "chatSecretAction") break;
+        const reply = (result: import("./env-file").SaveSecretResult |
+          { status: "files"; files: string[] } | { status: "declined" }) => {
+          const frame = { type: "chatSecretResult" as const, requestId: request.requestId, ...result };
+          if (requester) this.sendRemoteRequester(requester, frame);
+          else if (origin === "local") replyLocal(frame);
+        };
+        const cwd = this.sessionCwd(session);
+        if (request.sessionId !== session.activeSessionId || !attachmentOwner() ||
+            (origin === "remote" && !requester) || session.fromRoutine ||
+            !cwdIsAuthorized(cwd, this.authorizedSessionCwds(), pathsEqual)) {
+          reply({ status: "failed", reason: "This conversation changed. Check where the secret should go and try again." });
+          break;
+        }
+        if (request.action === "files") {
+          reply({ status: "files", files: secretEnvFiles(cwd, request.file) });
+          break;
+        }
+        const state = this.secretConversation(session);
+        const card = request.cardId && state?.cards.get(request.cardId);
+        if (request.cardId && (!card || card.status !== "open")) {
+          reply({ status: "failed", reason: "This request has already closed." });
+          break;
+        }
+        const result = request.action === "save" ? saveChatSecret(cwd, request) : { status: "declined" as const };
+        reply(result);
+        if (state && card && (result.status === "saved" || result.status === "declined")) {
+          const { name, file } = request.action === "save" ? request : card;
+          const outcome: SecretOutcome = { id: card.id, name, file, status: result.status };
+          state.cards.set(card.id, outcome);
+          state.answers.push(outcome);
+          this.emit(session, this.secretCardFrame(session)!);
+          void this.maybeFlushQueuedSends(session);
+        }
+        break;
+      }
       case "ready": {
         if (origin === "local") {
           this.cancelStarPrompt();
@@ -17720,10 +17817,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       case "pasteText":
         if (isPasteTextId(msg.pasteId)) {
+          let attached = false;
           try {
-            await trackAttachment(() => this.addPastedText(msg.text, attachmentOwner, requester));
+            attached = (await trackAttachment(() => this.addPastedText(msg.text, attachmentOwner, requester))).length > 0;
           } finally {
-            const reply: HostMsg = { type: "pasteTextSettled", pasteId: msg.pasteId };
+            const reply: HostMsg = { type: "pasteTextSettled", pasteId: msg.pasteId, ...(attached ? { attached: true } : {}) };
             if (requester) this.sendRemoteRequester(requester, reply);
             else replyLocal(reply);
           }
@@ -19621,6 +19719,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             return { text: JSON.stringify({ agents, review, guide, agyReadUnavailable }) };
           }
           if (HELPER_TOOL_NAMES.some(tool => tool === name)) return this.callHelperTool(owner.session, name, args);
+          if (name === "request_secret") return this.askChatSecret(owner.session, args);
           return this.agentMessaging().call(owner.session, name, args);
         },
         (line) => this.host.appendLine(line),
@@ -19634,7 +19733,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.helperToolClients?.delete(client);
         lease.revoke();
       });
-      return agentMcpEntry(url, lease.tokenFile, helpers && this.usableProviders());
+      return agentMcpEntry(url, lease.tokenFile, helpers && this.usableProviders(), !session.fromRoutine);
     } catch (error) {
       this.host.appendLine(`[agent tools] unavailable: ${errorDetail(error)}`);
       return undefined;
@@ -23932,7 +24031,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // just been queued and needs the normal flush when the operation settles.
     const ready = session.queuedSends.length
       ? session.queuedSends !== queueBeforeRewind
-      : session.agentMessages.hasApproved || this.agentHelpers?.hasNotification(session);
+      : this.hasAgentFollowUp(session);
     if (ready) {
       void this.maybeFlushQueuedSends(session);
     }
@@ -26660,6 +26759,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     "chips", // The live selection comes from sessionUiSnapshot. Warnings are one-shot.
     "steeringState",
     "agentMessageInbox",
+    "secretCards",
     // A start's guess at its model; the `session` frame that follows is the record.
     "sessionTarget",
     "sessionGoal",
@@ -28001,6 +28101,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   /** The sole remote-client release path: abandon its session before deleting ownership. */
   private releaseRemoteClient(clientId: string): void {
+    this.secretRemoteViews?.delete(clientId);
     this.forgetPostedVoiceConfigured(`remote:${clientId}`);
     const current = this.remoteClients.active(clientId);
     const preserveLogicalTab = (
@@ -30647,6 +30748,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       onConnected: () => this.cloudHostUpdate?.connected(),
       onStatusChanged: () => {
         if (this.uplink !== uplink) return;
+        if (!uplink.connected) this.secretRemoteViews.clear();
         if (uplink.deviceId && uplink.deviceId !== this.linkedDeviceId) this.rememberRemoteDeviceId(uplink.deviceId);
         void this.postRemoteStatus();
       },
@@ -31716,6 +31818,8 @@ ${closeMain}
   <script nonce="${nonce}" src="${mediaUri("syntax-highlight.js")}"></script>
   ${filePanelScript}
   <script nonce="${nonce}" src="${mediaUri("chat-mentions.js")}"></script>
+  <script nonce="${nonce}" src="${mediaUri("chat-secret-formats.js")}"></script>
+  <script nonce="${nonce}" src="${mediaUri("chat-secrets.js")}"></script>
   <script nonce="${nonce}" src="${mediaUri("chat.js")}"></script>
 </body>
 </html>`;

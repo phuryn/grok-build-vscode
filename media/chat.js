@@ -674,9 +674,28 @@
   const mentionPopover = $("mention-popover");
   const chatMentions = globalThis.GrokChatMentions;
   const chatMentionDraft = chatMentions && new chatMentions.ChatMentionDraft();
+  let chatSecrets;
   const plainMentionText = text => chatMentions?.decodeChatMentions(text).text ?? text;
   const composerWireText = (trim = false) => chatMentionDraft?.wire(input.value, trim) ?? (trim ? input.value.trim() : input.value);
-  const restoreMentionDraft = text => { input.value = chatMentionDraft?.restore(text) ?? text; };
+  const restoreMentionDraft = text => {
+    chatSecrets?.restore(text);
+    input.value = chatMentionDraft?.restore(text) ?? text;
+  };
+  const outgoingComposerText = () => {
+    const text = state.hostCaps?.chatMentions ? composerWireText(true) : input.value.trim();
+    return chatSecrets?.wire(text) ?? text;
+  };
+  function renderSecretTag(mask, name, file) {
+    const tag = document.createElement("span");
+    tag.className = "chat-secret-tag";
+    tag.title = l10n("{0} saved in {1}", name, file);
+    const icon = document.createElement("span");
+    icon.className = "secret-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = ICON.lock;
+    tag.append(icon, mask);
+    return tag.outerHTML;
+  }
   let mentionQueryId = 0;
   let mentionAnchor = -1;
   let mentionNavigated = false;
@@ -10720,6 +10739,7 @@
 
   function renderNewProjectSwitcher() {
     renderWhereChip(renderMouseProjectSwitcher());
+    chatSecrets?.refresh();
   }
 
   function renderMouseProjectSwitcher() {
@@ -13405,6 +13425,7 @@
 
   window.__grokSetRemoteE2e = (encrypted, headerHidden) => {
     remoteE2eEncrypted = encrypted === true;
+    chatSecrets?.refresh();
     remoteE2eHeaderHidden = headerHidden === true;
     state.filesBrowse.component?.envEncryptionChanged?.();
     $("preview-overlay")?._envView?.encryptionChanged();
@@ -16040,8 +16061,14 @@
     const internal = role === "user" && !opts?.steer && !opts?.optimistic && !chips?.length;
     const report = internal && globalThis.GrokWebviewHelpers.isHelperReportPrompt(text);
     const received = internal && parseAgentMessagePrompt(text);
-    if (report || received) {
+    const secretOutcome = internal && globalThis.GrokChatSecrets?.parseOutcome(text);
+    if (report || received || secretOutcome) {
       finishPreviousTurnForPrompt();
+      if (secretOutcome && chatSecrets) {
+        const row = chatSecrets.showOutcome(secretOutcome, true);
+        refreshUserRewindButtons();
+        return row;
+      }
       const row = received ? makeReceivedAgentMessageRow(received, true) : document.createElement("div");
       if (report) {
         // The adapter gets this prompt even though the person only sees the helper card.
@@ -16080,7 +16107,7 @@
     body.className = "body";
     if (text) {
       body.innerHTML = role === "user" && chatMentions
-        ? chatMentions.renderChatMentionText(text, renderMarkdown, escapeHtml) : renderMarkdown(text);
+        ? chatMentions.renderChatMentionText(text, renderMarkdown, escapeHtml, renderSecretTag) : renderMarkdown(text);
       applyAutoDir(body);
       renderMermaidIn(body);
     }
@@ -21978,7 +22005,8 @@ ${fullText}`
     text = verdict.text;
     const steer = isInterjectionText(text);
     beginPrompt(steer);
-    const internal = !steer && (parseAgentMessagePrompt(text) || globalThis.GrokWebviewHelpers.isHelperReportPrompt(text));
+    const internal = !steer && (parseAgentMessagePrompt(text) || globalThis.GrokWebviewHelpers.isHelperReportPrompt(text) ||
+      globalThis.GrokChatSecrets?.parseOutcome(text));
     const body = addMessage("user", internal ? text : "", undefined,
       { timestampMs, steer, forkBefore: steer ? undefined : forkBefore });
     if (internal) return;
@@ -21999,7 +22027,7 @@ ${fullText}`
       (images || []).map((image) => [image.imageIndex, image]),
     );
     body.innerHTML = chatMentions
-      ? chatMentions.renderChatMentionText(imageTags.body, renderMarkdown, escapeHtml) : renderMarkdown(imageTags.body);
+      ? chatMentions.renderChatMentionText(imageTags.body, renderMarkdown, escapeHtml, renderSecretTag) : renderMarkdown(imageTags.body);
     applyAutoDir(body);
     const msgEl = body.closest(".msg");
     if (msgEl) {
@@ -25291,7 +25319,8 @@ ${fullText}`
     if (continuationCarry) return true;
     if (composerClosed()) return true;
     if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
-    const t = state.hostCaps?.chatMentions ? composerWireText(true) : input.value.trim();
+    if (chatSecrets?.gate(queueFromComposer)) return true;
+    const t = outgoingComposerText();
     const chips = explicitVisibleChips(state.chips);
     if (!composerHasSendIntent(t, state.chips)) return false;
     if (!queueTargetReady()) return true;
@@ -25604,6 +25633,7 @@ ${fullText}`
     // `pickerChange` and is refused with its visible wait message.
     flushPicker();
     if ((input.value.trim() || state.chips.some((chip) => !chip.hidden)) && holdComposerForChatSetup()) return;
+    if (chatSecrets?.gate(sendOrStop)) return;
     if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(input.value.trim())) {
       sendContextWindowCommand(input.value.trim());
       // A bare command opens the context popup; the Send click that did it
@@ -25624,7 +25654,7 @@ ${fullText}`
     // reached the host yet, so sending now would detach it from this message.
     // The read settles in milliseconds; the next click/Enter goes through.
     if (state.pendingPaste > 0) return;
-    const text = state.hostCaps?.chatMentions ? composerWireText(true) : input.value.trim();
+    const text = outgoingComposerText();
     // Sendable = typed text or any visible chip (file or image alike — image
     // chips render as remove-only attachment rows, so they're never hidden).
     if (!text && state.chips.every((c) => c.hidden)) return;
@@ -26386,6 +26416,7 @@ ${fullText}`
 
   function renderInputHighlight() {
     chatMentionDraft?.update(input.value);
+    chatSecrets?.refresh();
     if (recalledPrompt && input.value !== recalledPrompt.value) recalledPrompt = null;
     // The busy button's face reads the composer too (text = queue-send arrow,
     // empty = Stop) — refresh it on every input change; this function's call
@@ -26970,7 +27001,7 @@ ${fullText}`
       body.disabled = !!pending;
       body.className = "queued-text";
       const visibleText = plainMentionText(editable);
-      if (editable !== visibleText) body.innerHTML = chatMentions.renderChatMentionText(editable, escapeHtml, escapeHtml);
+      if (editable !== visibleText) body.innerHTML = chatMentions.renderChatMentionText(editable, escapeHtml, escapeHtml, renderSecretTag);
       else body.textContent = visibleText || l10n("Edit attachments");
       body.title = visibleText || l10n("Edit — back to the composer");
       body.setAttribute("aria-label", visibleText ? l10n("Edit queued message: {0}", visibleText) : body.textContent);
@@ -28030,6 +28061,7 @@ ${fullText}`
         // any control is drawn — and a host that says nothing is a host that
         // cannot, which is the safe way round.
         state.hostCaps = (msg.capabilities && typeof msg.capabilities === "object") ? msg.capabilities : {};
+        if (chatSecrets && state.hostCaps.chatSecrets) vscode.postMessage({ type: "secretViewReady" });
         syncRecentRailSearch(true);
         if (railFilterText()) renderRail();
         renderStartupStatus();
@@ -28141,6 +28173,7 @@ ${fullText}`
         // free to receive, so the strip can say what is happening without a
         // `git status` riding on every flap of a phone's radio.
         if (!msg.link) break;
+        chatSecrets?.refresh();
         if (IS_REMOTE && msg.link.reachable && msg.link.restored && !remoteDraftStorageKey) {
           restoreRemoteComposerDrafts(remoteTabToken);
         }
@@ -29112,6 +29145,7 @@ ${fullText}`
         // Host-confirmed identity only. Optimistic rail clicks never write here.
         confirmComposerSession(msg.sessionId);
         state.activeSessionId = msg.sessionId;
+        if (chatSecrets && state.hostCaps?.chatSecrets) vscode.postMessage({ type: "secretViewReady" });
         state.turnForkSessionId = msg.turnForkSupported === true ? msg.sessionId : null;
         state.wholeForkSessionId = msg.wholeForkSupported === true ? msg.sessionId : null;
         document.body.classList.toggle("turn-fork-supported", turnForkAvailable());
@@ -29265,6 +29299,14 @@ ${fullText}`
         const composed = state.voiceInsertionActive
           ? composeVoiceInsertion(state.voiceBefore, msg.text || "", state.voiceAfter).value
           : (msg.text || "");
+        if (globalThis.GrokChatSecretFormats && [...composed.matchAll(globalThis.GrokChatSecretFormats.visiblyHidden)].length) {
+          input.value = composed;
+          state.voiceLive = false;
+          clearVoiceInsertion();
+          renderInputHighlight();
+          sendOrStop();
+          break;
+        }
         const t = state.hostCaps?.chatMentions && chatMentionDraft ? chatMentionDraft.wire(composed, true) : composed.trim();
         // Keep the words editable under the same startup and context locks as Enter.
         if (t && (composerWaitingForConversation() || remoteQueueStarting() ||
@@ -29347,7 +29389,14 @@ ${fullText}`
         updateSendButton();
         break;
       case "pasteTextSettled":
+        secretTextPastes.get(msg.pasteId)?.(msg.attached === true);
         settleTextPaste(msg.pasteId);
+        break;
+      case "secretCards":
+        if (state.hostCaps?.chatSecrets) chatSecrets?.sync(msg);
+        break;
+      case "chatSecretResult":
+        chatSecrets?.result(msg);
         break;
       case "steeringState":
         // The host scopes this frame. During focus changes activeSessionId
@@ -29415,7 +29464,8 @@ ${fullText}`
       }
       case "userMessage": {
         const wire = chatMentions ? msg.chatMentionText ?? msg.text : msg.text;
-        if (!msg.steer && !msg.chips?.length && globalThis.GrokWebviewHelpers.isHelperReportPrompt(msg.text)) {
+        if (!msg.steer && !msg.chips?.length && (globalThis.GrokWebviewHelpers.isHelperReportPrompt(msg.text) ||
+            globalThis.GrokChatSecrets?.parseOutcome(msg.text))) {
           state.skipUserBubble = false;
           beginPrompt(false);
           addMessage("user", msg.text);
@@ -32408,12 +32458,63 @@ ${fullText}`
   }
   if (IS_REMOTE) window.grokComposerAttachmentTarget = composerAttachmentTarget;
 
+  const secretTextPastes = new Map();
+  function stageSecretPaste(text, sessionId) {
+    if (composerAttachmentTarget() !== sessionId) return Promise.resolve(false);
+    return new Promise(resolve => {
+      const pasteId = newRemoteTabToken();
+      const finish = attached => {
+        clearTimeout(timer);
+        secretTextPastes.delete(pasteId);
+        resolve(attached);
+      };
+      const timer = setTimeout(() => finish(false), 8000);
+      secretTextPastes.set(pasteId, finish);
+      try {
+        if (vscode.postMessage({ type: "pasteText", text, pasteId, sessionId }) !== false) return;
+      } catch { /* the live view closed */ }
+      finish(false);
+    });
+  }
+
+  if (globalThis.GrokChatSecrets && globalThis.GrokChatSecretFormats) {
+    chatSecrets = globalThis.GrokChatSecrets.create({
+      input, composer: composerCard, messages: messagesEl, l10n,
+      post: message => vscode.postMessage(message),
+      uid: newRemoteTabToken, confirm: uiConfirm,
+      id: () => state.activeSessionId,
+      encrypted: () => !IS_REMOTE || remoteE2eEncrypted,
+      hostOnline: () => !IS_REMOTE || (navigator.onLine !== false && hostWait.available()),
+      startWorktree: () => {
+        const where = desktopWorktreeOptions();
+        return !!(where?.canChoose && where.where === "worktree" && isCodingPurpose());
+      },
+      agent: agentName, computer: () => state.hostName || l10n("this computer"),
+      onEdit: () => {
+        recalledPrompt = null;
+        updateSlash();
+        updateMention();
+        renderInputHighlight();
+        syncCompactComposer();
+      },
+      stageText: stageSecretPaste, cardTitle: buildQuestionHead,
+      addCard: card => { clearWelcome(); appendTranscriptChild(card); scrollToBottom(); },
+      lockIcon: ICON.lock, checkIcon: ICON.check,
+    });
+    window.__grokChatSecretViewReady = () => {
+      if (state.hostCaps?.chatSecrets) vscode.postMessage({ type: "secretViewReady" });
+      chatSecrets.refresh();
+    };
+    window.addEventListener("online", () => chatSecrets.refresh());
+    window.addEventListener("offline", () => chatSecrets.refresh());
+  }
+
   input.addEventListener("paste", (e) => {
     engageComposerField();
     const clipboard = e.clipboardData;
     if (!clipboard) return;
     state.lastPasteAt = Date.now();
-    const pastedText = clipboard.getData("text/plain");
+    let pastedText = clipboard.getData("text/plain");
     const max = state.hostCaps?.pasteTextMaxBytes;
     // 32 KiB leaves ordinary snippets editable and keeps large logs out of
     // the textarea. Measure the same UTF-8 bytes the host stages.
@@ -32426,7 +32527,12 @@ ${fullText}`
       addError("This paste is larger than 1 MiB. Paste it in smaller pieces.");
       return;
     }
-    const pasteId = bytes > 32 * 1024 ? newRemoteTabToken() : null;
+    const secretPaste = state.hostCaps?.chatSecrets && chatSecrets?.paste(pastedText, bytes > 32 * 1024);
+    if (secretPaste) {
+      e.preventDefault();
+      pastedText = "";
+    }
+    const pasteId = !secretPaste && bytes > 32 * 1024 ? newRemoteTabToken() : null;
     // Collect image FILES synchronously (getAsFile is sync) so the decision to
     // suppress the default paste is made before any async work. Raster types
     // only — the host re-checks, this is just the first gate.

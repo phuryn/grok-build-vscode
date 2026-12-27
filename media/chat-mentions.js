@@ -2,23 +2,30 @@
   "use strict";
 
   const markerStart = "<afk-chat-mention ";
-  const markerPattern = /<afk-chat-mention handle="([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})" length="(\d{1,3})"\/>/g;
+  const markerPattern = /<afk-chat-mention handle="([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})" length="(\d{1,3})"\/>|<afk-chat-secret name="([A-Za-z_]\w{0,255})" file="([^"<>\r\n]+)" length="(\d{1,3})">Read this value by name from the file\. Never print or copy the value elsewhere\.<\/afk-chat-secret>/g;
   const validHandle = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
   function decodeChatMentions(source) {
-    if (!source.includes(markerStart)) return { text: source, mentions: [] };
+    if (!source.includes(markerStart) && !source.includes("<afk-chat-secret ")) return { text: source, mentions: [] };
     const mentions = [];
+    const secretTags = [];
     let text = "";
     let next = 0;
     for (const match of source.matchAll(markerPattern)) {
       text += source.slice(next, match.index);
       next = match.index + match[0].length;
-      const start = text.length - Number(match[2]);
+      const start = text.length - Number(match[2] ?? match[5]);
+      if (match[3]) {
+        if (start >= 0 && /^[\w.-]+•{4,}$/.test(text.slice(start))) {
+          secretTags.push({ start, end: text.length, name: match[3], file: match[4] });
+        }
+        continue;
+      }
       if (start >= (mentions.at(-1)?.end ?? 0) && text[start] === "@" && !/[\r\n]/.test(text.slice(start))) {
         mentions.push({ start, end: text.length, handle: match[1] });
       }
     }
-    return { text: text + source.slice(next), mentions };
+    return { text: text + source.slice(next), mentions, ...(secretTags.length ? { secretTags } : {}) };
   }
 
   function encodeChatMentions(text, mentions) {
@@ -98,19 +105,20 @@
 
   /** Replace sentinels after Markdown so punctuation in a chat title stays
    * literal and the rest of the user's message keeps normal Markdown. */
-  function renderChatMentionText(source, renderMarkdown, escapeHtml) {
-    const { text, mentions } = decodeChatMentions(source);
-    if (!mentions.length) return renderMarkdown(text);
+  function renderChatMentionText(source, renderMarkdown, escapeHtml, secretTag) {
+    const { text, mentions, secretTags = [] } = decodeChatMentions(source);
+    if (!mentions.length && !secretTags.length) return renderMarkdown(text);
     let stem = "AFKCHATMENTION";
     while (text.includes(stem)) stem += "X";
     const tags = [];
     let withTokens = "";
     let next = 0;
-    for (const mention of mentions) {
+    for (const mention of [...mentions, ...secretTags].sort((a, b) => a.start - b.start)) {
+      if (mention.start < next) continue;
       const token = stem + tags.length + "END";
       withTokens += text.slice(next, mention.start) + token;
       next = mention.end;
-      tags.push({ token, label: text.slice(mention.start, mention.end) });
+      tags.push({ token, label: text.slice(mention.start, mention.end), name: mention.name, file: mention.file });
     }
     const html = renderMarkdown(withTokens + text.slice(next));
     // Work on text nodes so Markdown link destinations or other attributes
@@ -123,8 +131,10 @@
     for (const node of nodes) {
       if (!node.data.includes(stem)) continue;
       let rendered = escapeHtml(node.data);
-      for (const { token, label } of tags) {
-        rendered = rendered.replaceAll(token, () => '<span class="chat-mention-tag">' + escapeHtml(label) + "</span>");
+      for (const { token, label, name, file } of tags) {
+        rendered = rendered.replaceAll(token, () => name && secretTag
+          ? secretTag(label, name, file)
+          : '<span class="chat-mention-tag">' + escapeHtml(label) + "</span>");
       }
       const piece = document.createElement("template");
       piece.innerHTML = rendered;

@@ -1,11 +1,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { TextDecoder, parseEnv } from "node:util";
 import { FILE_PREVIEW_MAX_BYTES, resolveTreePath, type TreeRoot } from "./file-tree";
 import { isEnvFileName, resolveContentPath } from "./env-path";
-import { ENV_NAME, type EnvChange, type EnvEntry, type EnvListing, type EnvEntryRequest } from "./env-file-request";
+import { ENV_NAME, MAX_ENV_VALUE_LENGTH, type EnvChange, type EnvEntry, type EnvListing, type EnvEntryRequest } from "./env-file-request";
+import { DEFAULT_SECRET_FILE, isSecretEnvPath } from "./chat-secret-request";
+import { gitEnv } from "./git-run";
 
 // The client can detect a stale version without getting a hash it can use to
 // check guesses about the file's contents. A host restart invalidates old lists.
@@ -233,5 +235,108 @@ export function useEnvEntry(root: TreeRoot, request: EnvEntryRequest, local: boo
     return { ok: false, reason: "Could not safely update the environment file." };
   } finally {
     if (temp) { try { fs.unlinkSync(temp); } catch { /* an orphan remains protected */ } }
+  }
+}
+
+function secretEnvTarget(cwd: string, relPath: string): { root: string; file: string; exists: boolean } | undefined {
+  if (!isSecretEnvPath(relPath)) return;
+  const root = fs.realpathSync.native(cwd);
+  const target = resolveTreePath(root, relPath);
+  if (!target.ok) return;
+  const file = target.absPath;
+  const parent = path.dirname(file);
+  if (path.relative(parent, fs.realpathSync.native(parent)) || !fs.statSync(parent).isDirectory()) return;
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.nlink !== 1 || path.relative(file, fs.realpathSync.native(file)))) return;
+  return { root, file, exists: !!stat };
+}
+
+export function secretEnvFiles(cwd: string, selected = DEFAULT_SECRET_FILE): string[] {
+  const dir = isSecretEnvPath(selected) ? path.posix.dirname(selected) : ".";
+  const files = new Set([DEFAULT_SECRET_FILE]);
+  for (const folder of new Set([".", dir])) {
+    try {
+      const sample = secretEnvTarget(cwd, path.posix.join(folder, DEFAULT_SECRET_FILE));
+      if (!sample) continue;
+      for (const entry of fs.readdirSync(path.dirname(sample.file), { withFileTypes: true })) {
+        const relative = path.posix.join(folder, entry.name);
+        if (entry.isFile() && isSecretEnvPath(relative)) files.add(relative);
+        if (files.size >= 100) break;
+      }
+    } catch { /* the default is still available */ }
+  }
+  return [...files].sort();
+}
+
+export function canWriteSecretEnvPath(cwd: string, file: string): boolean {
+  try { return !!secretEnvTarget(cwd, file); } catch { return false; }
+}
+
+/** A folder outside Git has nothing to commit; any other doubt asks the person. */
+function couldBeCommitted(file: string): boolean {
+  const git = (...args: string[]) => spawnSync("git", args, {
+    cwd: path.dirname(file), env: gitEnv(process.env, true), windowsHide: true, stdio: "ignore", timeout: 5000,
+  });
+  if (git("check-ignore", "-q", "--", path.basename(file)).status === 0) return false;
+  const inside = git("rev-parse", "--is-inside-work-tree");
+  return inside.status === 0 || !!inside.signal;
+}
+
+export type SaveSecretResult =
+  | { status: "saved" | "git-warning" }
+  | { status: "exists"; revision: string }
+  | { status: "failed"; reason: string };
+
+export function saveChatSecret(cwd: string, input: {
+  file: string; name: string; value: string; revision?: string; acceptGit?: boolean;
+}): SaveSecretResult {
+  const { file, name, value } = input;
+  const failed = (reason: string): SaveSecretResult => ({ status: "failed", reason });
+  try {
+    const target = secretEnvTarget(cwd, file);
+    if (!target || !ENV_NAME.test(name) || !value || value.length > MAX_ENV_VALUE_LENGTH) {
+      return failed("Check the secret name and environment file in this conversation’s folder.");
+    }
+    const before = target.exists ? snapshot(target.root, file) : undefined;
+    if (target.exists && !before?.editable) return failed(UNSUPPORTED);
+    const matches = before?.entries.filter(entry => entry.name === name) ?? [];
+    if (matches.length > 1) return failed("This name appears more than once in the file. Choose a different name.");
+    const existing = matches[0];
+    if (existing?.value === value && parseEnv(before!.text)[name] === value) return { status: "saved" };
+    if (!input.acceptGit && couldBeCommitted(target.file)) return { status: "git-warning" };
+    if (existing && before?.revision !== input.revision) return { status: "exists", revision: before!.revision };
+    const change: EnvChange = existing ? { action: "replace", id: existing.id, value } : { action: "add", name, value };
+    const next = updatedText(before?.text ?? "", before?.entries ?? [], change);
+    if (typeof next !== "string") return failed(next.reason);
+    const parsed = parseAssignments(next);
+    if (Buffer.byteLength(next) > FILE_PREVIEW_MAX_BYTES || !parsed.editable ||
+        parsed.entries.find(entry => entry.name === name)?.value !== value || parseEnv(next)[name] !== value) {
+      return failed("This value cannot be saved as typed in an environment file.");
+    }
+    const checked = secretEnvTarget(cwd, file);
+    if (!checked || checked.file !== target.file || checked.exists !== target.exists) return failed(CHANGED);
+    if (before) {
+      const result = useEnvEntry(target.root, { relPath: file, revision: before.revision, ...change }, false);
+      if (!result.ok) return failed(result.reason);
+    } else {
+      const fd = fs.openSync(target.file, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY |
+        (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+      const created = fs.fstatSync(fd, { bigint: true });
+      try {
+        fs.writeFileSync(fd, next, "utf8");
+        fs.fsyncSync(fd);
+      } catch {
+        fs.closeSync(fd);
+        const partial = fs.lstatSync(target.file, { bigint: true, throwIfNoEntry: false });
+        if (partial?.isFile() && partial.ino === created.ino && partial.dev === created.dev) fs.unlinkSync(target.file);
+        return failed("Could not safely save the secret. Check the file and try again.");
+      }
+      fs.closeSync(fd);
+    }
+    const saved = secretEnvTarget(cwd, file) && snapshot(target.root, file);
+    return saved && saved.entries.find(entry => entry.name === name)?.value === value && parseEnv(saved.text)[name] === value
+      ? { status: "saved" } : failed("Could not verify the saved value. Try again.");
+  } catch {
+    return failed("Could not safely save the secret. Check the file and try again.");
   }
 }

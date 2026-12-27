@@ -91,6 +91,7 @@ export interface PlanHistoryItem {
 /** host -> webview */
 export const HOST_CAPABILITIES = {
   envFiles: true,
+  chatSecrets: true,
   museNativeModes: true,
   // A distinct message: old runInstallCmd hosts always install Grok.
   installMuse: true,
@@ -225,6 +226,7 @@ export type HostErrorCode =
 /** Host-kind affordances merged into `initialState.capabilities` at post time. */
 export type HostUiCapabilities = {
   envFiles?: boolean;
+  chatSecrets?: true;
   rewindConfirmation?: boolean;
   /** Older hosts can ignore keepFiles and undo files, so gate the choice explicitly. */
   rewindKeepFiles?: boolean;
@@ -826,7 +828,7 @@ export type HostMsg =
   | { type: "voiceTranscript"; text: string; send?: boolean }
   | { type: "voiceError" }
   | { type: "chips"; chips: FileChip[]; attachmentWarning?: string; failedPreviewId?: string }
-  | { type: "pasteTextSettled"; pasteId: string }
+  | { type: "pasteTextSettled"; pasteId: string; attached?: true }
   | { type: "commandsUpdate"; commands: unknown[]; steeringOwner?: "muse" | "agy" }
   // Reply to the webview's `mentionQuery` (the composer's `@` file popover):
   // workspace-relative paths (forward slashes), ranked by src/mention.ts. The
@@ -1294,6 +1296,9 @@ export type HostMsg =
   // it keeps today's text-only block.
   | { type: "queuedSends"; items: string[]; queued?: QueuedSend[]; queueId?: string; paused?: true; canResume?: true; pendingCorrections?: number; turnElapsedMs?: number; refusedClearId?: string; stopAndSend?: true; stopAndSendPending?: "stopping" | "sending"; stopAndSendId?: string; stopAndSendError?: string }
   | { type: "agentMessageInbox"; cards: AgentMessageCard[] }
+  | { type: "secretCards"; sessionId: string; cards: import("./chat-secret-request").SecretCard[] }
+  | ({ type: "chatSecretResult"; requestId: string } & (
+      import("./env-file").SaveSecretResult | { status: "files"; files: string[] } | { status: "declined" }))
   // A remote queued prompt is ready to run. The browser echoes this as an
   // ordinary send carrying the same host-issued id, so relay quota/rate metering
   // applies at dequeue time and replayed/outbox copies are recognisably one send.
@@ -1334,6 +1339,7 @@ export type RailAction = "open" | "new";
 export type ChatSetupActivity = "shown" | "send_held";
 
 export type WebviewMsg =
+  | import("./chat-secret-request").SecretViewMessage
   | { type: "setContextWindow"; sessionId: string; modelId: string; generation: number; size: number }
   | { type: "cloudHostUpdate" }
   | { type: "ready"; tabToken?: string; projectImport?: true }
@@ -1892,6 +1898,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,
   setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true, vibeRewindPreview: true,
   sessions: true, sessionRemoved: true, sessionOpening: true, projectPrompt: true, repoSessions: true, pinnedSessions: true, recentSessions: true, recentSessionSearch: true, repos: true, sessionDot: true, queuedSends: true, agentMessageInbox: true, submitQueuedSend: true,
+  secretCards: true, chatSecretResult: true,
   steerUnavailable: true, steeringState: true, feedbackAvailability: true, turnFeedbackAck: true, usage: true,
 };
 
@@ -1921,6 +1928,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   resumeSession: true, renameSession: true, deleteSession: true,
   clearAllSessions: true, pickFile: true, mentionQuery: true, addMentionFile: true,
   listProjectDir: true, readProjectFile: true, writeProjectFile: true, changeEnvEntry: true, revealEnvEntry: true,
+  secretViewReady: true, chatSecretAction: true,
   readProviderConfig: true, writeProviderConfig: true, restartProviderSession: true,
   gitStatus: true, gitPullRequestStatus: true, gitCreatePullRequest: true, gitFileDiff: true, turnFileDiff: true, turnFileOpenDiff: true, gitRun: true,
   pasteImage: true, pasteText: true, uploadFile: true, voiceStart: true,

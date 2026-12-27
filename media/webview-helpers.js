@@ -183,6 +183,7 @@
     "cliUpdating", "startupStatus", "session", "sessionTarget", "otherAgentModels", "sessionName", "sessionGoal", "composerDraftSession", "sessionRemoved", "sessionOpening", "recentSessions", "recentSessionSearch", "projectPrompt", "contextWindowSelection", "modelChanged", "modeChanged", "openModePopover",
     "voiceState", "voiceConfigured", "voicePartial", "voiceSubmit", "voiceTranscript",
     "envEntryChanged", "envEntryValue",
+    "secretCards", "chatSecretResult",
     "voiceError", "chips", "pasteTextSettled", "commandsUpdate", "mentionResults", "projectDirListing", "projectFileContent", "projectFileWriteResult", "gitStatusResult", "gitPullRequestResult", "gitFileDiffResult", "turnFileDiffResult", "turnDiffBaseline", "gitRunResult", "userMessage", "steerPreview", "agentStart", "thoughtChunk",
     "messageChunk", "forkPointsCleared", "media", "userMessageChunk", "historyReplay", "historyBatch", "permissionHistoryQueue",
     "planHistoryQueue", "toolCall", "toolCallUpdate", "permissionRequest", "permissionOptions",
@@ -219,6 +220,7 @@
     "recheckConnection", "refreshProviders", "retryProviderSession", "listSessions", "listRepoSessions", "searchRecentSessions", "selectRepo", "toggleRepoPin", "toggleModelPin", "setRepoArchived", "setRepoColor", "setRepoIcon", "toggleSessionPin", "resumeSession", "renameSession", "deleteSession",
       "changeEnvEntry", "revealEnvEntry",
       "clearAllSessions", "pickFile", "mentionQuery", "addMentionFile", "listProjectDir", "readProjectFile", "writeProjectFile", "gitStatus", "gitPullRequestStatus", "gitCreatePullRequest", "gitFileDiff", "turnFileDiff", "turnFileOpenDiff", "gitRun", "pasteImage", "pasteText", "uploadFile", "voiceStart", "voiceStop",
+      "secretViewReady", "chatSecretAction",
       "remoteVoiceStart", "remoteVoiceChunk", "remoteVoiceStop", "setVoiceBackend", "configureOpenAiVoice",
       "configureGoogleVoice",
     "queueSend", "queueSubmit", "dequeueSend", "clearQueuedSends", "steerSend", "steerQueued", "stopAndSendQueued", "clearQueuedContribution", "resumeQueuedSends", "turnFeedback", "forkSession", "forkAtReply", "setSteerByDefault", "setPromptNav", "setAutoCompact", "setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration",
@@ -2372,7 +2374,8 @@
 
     const flushUser = () => {
       if (!userText && !userChips.length && !userImages.length) return;
-      if (!userChips.length && !userImages.length && isHelperReportPrompt(userText)) {
+      if (!userChips.length && !userImages.length && (isHelperReportPrompt(userText) ||
+          /^<afk-secret-result id="[\w-]+" name="[A-Za-z_]\w*" file="[^"<>\r\n]+" status="(?:saved|declined)"\/>\r?\n/.test(userText))) {
         userText = "";
         return;
       }

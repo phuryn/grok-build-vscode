@@ -44,6 +44,7 @@ import { isModelPinId } from "../model-pins";
 import { isManagedWorktreeId } from "../managed-worktrees";
 import { parseRemoteWebviewMsg } from "../remote-frames";
 import { parseEnvEntryRequest } from "../env-file-request";
+import { parseChatSecretAction } from "../chat-secret-request";
 
 /** Generous next to {@link ROUTINE_PROMPT_MAX}: this gate rejects the absurd,
  *  and validateRoutine does the real trimming once past the boundary. */
@@ -91,6 +92,9 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
   const type = raw.type as WebviewMsg["type"];
 
   switch (type) {
+    case "secretViewReady":
+    case "chatSecretAction":
+      return parseChatSecretAction(raw);
     case "railInteraction":
       return parseRailInteraction(raw);
     case "chatSetupActivity":

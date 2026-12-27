@@ -718,6 +718,23 @@ describe("RemoteUplink E2E sessions", () => {
     } finally { uplink.dispose(); }
   });
 
+  it("only dispatches a chat secret value from a sealed request", async () => {
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ onClientMessage });
+    try {
+      const keys = await browserKeys(ready(ws, tab, vectors.client.publicKey).msgs[0]);
+      const save = { type: "chatSecretAction", action: "save", requestId: "attempt", sessionId: "chat",
+        file: ".env.local", name: "APP_TOKEN", value: ["synthetic", "private", "fixture"].join("-") };
+      relay(ws, { t: "msg", clientId: tab, msg: save });
+      expect(onClientMessage.mock.calls.length).toBe(0);
+      relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 1, { ...save, file: "../.env" }) });
+      expect(onClientMessage.mock.calls.length).toBe(0);
+      relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 2, save) });
+      expect(onClientMessage.mock.calls.length).toBe(1);
+      expect(onClientMessage.mock.lastCall?.[1].value === save.value).toBe(true);
+    } finally { uplink.dispose(); }
+  });
+
   it("drops authenticated type, submissionId and authored-comment mismatches and records their counters", async () => {
     const log = vi.fn();
     const onClientMessage = vi.fn();

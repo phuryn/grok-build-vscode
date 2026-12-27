@@ -630,7 +630,9 @@ export class RemoteUplink {
         case "msg":
           try {
             const msg = "sealed" in frame.msg ? this.openClientMessage(ws, frame.clientId, frame.msg) : frame.msg;
-            if (msg && !(msg.type === "changeEnvEntry" && envActionUsesValue(msg.action) && !("sealed" in frame.msg))) {
+            const needsEncryption = (msg?.type === "changeEnvEntry" && envActionUsesValue(msg.action)) ||
+              (msg?.type === "chatSecretAction" && msg.action === "save");
+            if (msg && (!needsEncryption || "sealed" in frame.msg)) {
               this.opts.onClientMessage(frame.clientId, msg);
             }
           } catch (e) {

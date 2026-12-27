@@ -2729,7 +2729,8 @@ body.turn-busy .queued-steer:hover, body.turn-busy .queued-stop-send:hover, .que
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.queue-undo {
+.queue-undo,
+.secret-save-receipt {
   text-align: center;
   font-size: 12px;
   color: var(--vscode-foreground);
@@ -6193,6 +6194,20 @@ body.la-touch .mention-popover:has(.mention-chat) .mention-item { min-height: 44
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+.chat-secret-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 5px;
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: var(--radius);
+  background: var(--vscode-editorWidget-background);
+  font: inherit;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.92em;
+  vertical-align: baseline;
+}
+.chat-secret-tag svg { width: 0.85em; height: 0.85em; }
 .input-highlight .chat-mention-token {
   border-radius: 3px;
   background: color-mix(in srgb, var(--vscode-charts-blue) 18%, transparent);
@@ -6376,6 +6391,89 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 }
 /* Keep submitted and recovered answers readable and copyable. */
 .card.question.resolved { opacity: 1; }
+
+.card.question.secret-card.resolved .card-title {
+  color: var(--vscode-foreground);
+  font-size: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.secret-card .card-title,
+.secret-strip-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.secret-card-fields,
+.secret-strip-fields {
+  display: grid;
+  gap: 8px;
+}
+.secret-destination-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 8px;
+}
+.secret-card-fields > .secret-copy:first-child { color: var(--vscode-foreground); }
+.secret-card-note {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.secret-field {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  color: var(--vscode-descriptionForeground);
+}
+.secret-field .confirm-input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+.secret-copy {
+  color: var(--vscode-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+.secret-copy:empty { display: none; }
+.secret-icon { display: inline-flex; flex: none; }
+.secret-card.resolved .secret-icon { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
+.secret-strip {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+}
+.secret-strip-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.secret-strip-actions:empty { display: none; }
+.secret-strip-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  align-items: end;
+}
+.secret-strip button {
+  justify-self: start;
+  border: 0;
+  border-radius: 8px;
+  padding: 4px 6px;
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.secret-strip button:hover { background: var(--vscode-list-hoverBackground); }
+@media (pointer: coarse) {
+  .secret-strip button, .secret-card button, .secret-field input { min-height: 44px; }
+  .secret-field input { font-size: 16px; }
+}
 .card .question-answer {
   font-size: 13px;
   font-weight: 600;

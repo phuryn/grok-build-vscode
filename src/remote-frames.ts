@@ -8,6 +8,7 @@ import { isManagedWorktreeId } from "./managed-worktrees";
 import { isPastedText, isPasteTextId } from "./chips";
 import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
 import { parseEnvEntryRequest } from "./env-file-request";
+import { parseChatSecretAction } from "./chat-secret-request";
 // Extension <-> relay wire contract (Phase 1, topology B — the extension dials
 // OUT to a relay; browsers connect to the same relay; the relay ferries the
 // existing HostMsg/WebviewMsg protocol between them).
@@ -289,6 +290,9 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
   const value = msg as Record<string, unknown>;
   if (typeof value.type !== "string" || !WEBVIEW_TYPE_SET.has(value.type)) return null;
   switch (value.type) {
+    case "secretViewReady":
+    case "chatSecretAction":
+      return parseChatSecretAction(value);
     case "gitPullRequestStatus":
     case "gitCreatePullRequest":
       return isPullRequestTarget(value) && isRemoteCwd(value.cwd) && typeof value.requestId === "string"

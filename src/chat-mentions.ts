@@ -35,12 +35,12 @@ export const chatMentionDisplayText = (text: string): string => decodeChatMentio
 /** Some provider catalogs derive a clipped title directly from the prompt. */
 export function chatMentionTitle(text: string): string {
   const title = chatMentionDisplayText(text);
-  const partial = title.indexOf("<afk-chat-mention");
+  const partial = title.search(/<afk-chat-(?:mention|secret)/);
   return partial < 0 ? title : title.slice(0, partial);
 }
 
 function visibleText<T extends { text: string }>(frame: T): T {
-  if (!frame.text?.includes("<afk-chat-mention ")) return frame;
+  if (!frame.text?.includes("<afk-chat-mention ") && !frame.text?.includes("<afk-chat-secret ")) return frame;
   const { text } = decodeChatMentions(frame.text);
   return text === frame.text ? frame : { ...frame, text, chatMentionText: frame.text };
 }
@@ -57,7 +57,7 @@ export function presentChatMentions(frame: HostMsg): HostMsg {
     case "steerPreview":
       return frame.remove ? frame : visibleText(frame);
     case "queuedSends":
-      if (!frame.items?.some(text => text.includes("<afk-chat-mention "))) return frame;
+      if (!frame.items?.some(text => text.includes("<afk-chat-mention ") || text.includes("<afk-chat-secret "))) return frame;
       return {
         ...frame,
         items: frame.items.map(text => decodeChatMentions(text).text),

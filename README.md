@@ -275,6 +275,8 @@ With VS Code as the host, the first time you send in a conversation whose folder
 
 Open `.env` or any `.env.*` file from **Files** to manage its keys. The desktop can show or copy one value at a time. Linked devices see the names and need an encrypted connection to add or replace a value. Removing a key asks for confirmation. [Environment files](docs/architecture.md#environment-files)
 
+An agent can ask for a secret in a chat card. When you paste a recognized key into the composer, the app hides it and offers to save it to an environment file in the chat’s folder. The chat contains a masked tag, the variable name and its file. [Secrets in chat](docs/architecture.md#secrets-in-chat)
+
 While a device is linked or a local agent turn is in flight, the extension also **keeps the machine awake** (`caffeinate` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux) so a turn you kicked off from your phone isn't cut short by idle sleep. The display still sleeps — only system sleep is blocked — and the lock is released when neither a linked device nor an active local turn needs it. Turn it off with `grok.remote.keepAwake`. A **closed laptop lid can still suspend** the machine; these wake locks do not change the operating system's lid-close policy.
 
 <img src="docs/screenshots/remote.webp" width="380" alt="AFK Pilot on a phone, going through conversations on Grok Build, Claude Code, Muse Code, Codex, Antigravity, DeepSeek and Mistral Vibe">

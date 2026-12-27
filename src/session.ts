@@ -1,5 +1,6 @@
 import { AcpClient } from "./acp";
 import { AgentMessageInbox, agentMessageInboxFrame } from "./agent-message-inbox";
+import type { SecretConversation } from "./chat-secret-request";
 import { agyWindowsForModel } from "./agy-usage";
 import type { HostMsg } from "./protocol";
 import type { FileChip } from "./chips";
@@ -520,6 +521,7 @@ export class Session {
     order?: QueuedSendEntry[];
   };
   readonly agentMessages = new AgentMessageInbox();
+  chatSecrets?: SecretConversation;
 
   /**
    * Remote-only dequeue handshake. While set, the host has asked the owning

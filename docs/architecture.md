@@ -1286,6 +1286,14 @@ The host advertises `envFiles`. For `.env` and `.env.*`, `readProjectFile` repli
 
 Only a local webview can request a value for one row. In VS Code, a project `.env` link in chat opens that key list, with an action to open the source in the native editor. Remote value changes require authenticated encrypted ingress and run against the same revision check. The response carries the updated key list. Files keeps revealed values and input fields in the current view's memory.
 
+### Secrets in chat
+
+`chatSecrets` enables the shared composer’s [paste recognition](chat-secret-formats.md) and secret cards. `request_secret` returns immediately when a compatible view is available for that conversation. An answer closes the request in its views and is delivered after the current turn by the host, without using the agent-message inbox. The result remains identifiable as host-authored on replay.
+
+Recognized pasted values live in the current page while the composer shows masks. Send first uses a dedicated write-only request bound to the conversation and waits for confirmation. The prompt carries the person’s text and the names and paths of saved keys. The shared chat annotation decoder restores the masked tags. On linked devices the request carries the value over the encrypted live transport. The opt-out explicitly releases a value to the normal message path.
+
+`saveChatSecret` uses the environment file parser and revision-checked writer. A missing file is created exclusively, with owner-only permissions on POSIX. The host checks whether Git ignores the target and asks before writing to a file that could be committed. A first send that would create a new worktree keeps the protected paste in the composer until the person chooses the current folder or opens the worktree.
+
 ## Module map
 
 The Changes view uses the checkout root for Git status, diff, commit and

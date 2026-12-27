@@ -18,7 +18,7 @@
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
-import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, helperRoster, helperTools, HELPER_TOOL_NAMES, HELPER_TOOL_ORDER, type AgentToolReply } from "./agent-tools";
+import { AGENT_MCP_SERVER_NAME, AGENT_TOOLS, helperRoster, helperTools, HELPER_TOOL_NAMES, HELPER_TOOL_ORDER, REQUEST_SECRET_TOOL, type AgentToolReply } from "./agent-tools";
 import { isInternalProvider, type AcpProvider } from "./acp-backend";
 import { HELPER_WAIT_MAX_MS } from "./agent-helper-policy";
 import type { AcpMcpStdioServer } from "./mcp-connectors";
@@ -29,7 +29,7 @@ export const AGENT_TOKEN_FILE_ENV = "AFKPILOT_MCP_TOKEN_FILE";
 export const HELPER_ROSTER_TOOL = "_helper_roster";
 export const HELPER_AGENTS_ENV = "AFKPILOT_MCP_HELPER_AGENTS";
 
-export function agentMcpEntry(url: string, tokenFile: string, helpers: boolean | readonly AcpProvider[] = false): AcpMcpStdioServer {
+export function agentMcpEntry(url: string, tokenFile: string, helpers: boolean | readonly AcpProvider[] = false, askSecret = true): AcpMcpStdioServer {
   return {
     name: AGENT_MCP_SERVER_NAME,
     command: process.execPath,
@@ -38,6 +38,7 @@ export function agentMcpEntry(url: string, tokenFile: string, helpers: boolean |
       { name: "ELECTRON_RUN_AS_NODE", value: "1" },
       { name: AGENT_URL_ENV, value: url },
       { name: AGENT_TOKEN_FILE_ENV, value: tokenFile },
+      ...(!askSecret ? [{ name: "AFKPILOT_MCP_NO_SECRET_ASK", value: "1" }] : []),
       ...(helpers ? [{ name: "AFKPILOT_MCP_HELPERS", value: "1" }] : []),
       ...(Array.isArray(helpers) ? [{ name: HELPER_AGENTS_ENV, value: helpers.join(",") }] : []),
     ],
@@ -65,6 +66,7 @@ export async function handleAgentMcpMessage(
   message: JsonRpcMessage,
   callTool: AgentToolCaller,
   helpers: boolean | readonly AcpProvider[] = false,
+  askSecret = true,
 ): Promise<Record<string, unknown> | undefined> {
   if (!message || typeof message !== "object" || Array.isArray(message) || message.jsonrpc !== "2.0") {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
@@ -102,10 +104,14 @@ export async function handleAgentMcpMessage(
     });
   }
   if (method === "ping") return result({});
-  if (method === "tools/list") return result({ tools: helpers ? [...AGENT_TOOLS, ...helperTools(agents, reviewAvailable, guide, agyReadUnavailable)] : AGENT_TOOLS });
+  if (method === "tools/list") return result({ tools: [
+    ...AGENT_TOOLS, ...(askSecret ? [REQUEST_SECRET_TOOL] : []),
+    ...(helpers ? helperTools(agents, reviewAvailable, guide, agyReadUnavailable) : []),
+  ] });
   if (method === "tools/call") {
     const name = message.params?.name;
     if (typeof name !== "string" || name === HELPER_ROSTER_TOOL) return error(-32602, "tools/call needs a tool name");
+    if (!askSecret && name === REQUEST_SECRET_TOOL.name) return error(-32602, "There is no person to ask in this conversation.");
     if (!helpers && HELPER_TOOL_NAMES.some(tool => tool === name)) return error(-32602, "Helpers are available in Coding mode");
     let reply: AgentToolReply;
     try {
@@ -168,6 +174,7 @@ export function serveAgentMcp(
   output: NodeJS.WritableStream,
   callTool: AgentToolCaller,
   helpers: boolean | readonly AcpProvider[] = false,
+  askSecret = true,
 ): Promise<void> {
   let buffer = "";
   const pending = new Set<Promise<void>>();
@@ -181,7 +188,7 @@ export function serveAgentMcp(
       output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
       return;
     }
-    const request = handleAgentMcpMessage(message, callTool, helpers).then(response => {
+    const request = handleAgentMcpMessage(message, callTool, helpers, askSecret).then(response => {
       if (response) output.write(`${JSON.stringify(response)}\n`);
     });
     pending.add(request);
@@ -220,7 +227,8 @@ if (require.main === module) {
     : async () => ({ text: "unavailable", isError: true });
   const helperAgents = process.env[HELPER_AGENTS_ENV];
   void serveAgentMcp(process.stdin, process.stdout, caller, helperAgents !== undefined
-    ? helperAgents.split(",").filter(isInternalProvider) : process.env.AFKPILOT_MCP_HELPERS === "1").then(
+    ? helperAgents.split(",").filter(isInternalProvider) : process.env.AFKPILOT_MCP_HELPERS === "1",
+    process.env.AFKPILOT_MCP_NO_SECRET_ASK !== "1").then(
     () => process.stdout.write("", () => process.exit(0)),
     () => process.exit(1),
   );

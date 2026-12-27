@@ -19,6 +19,7 @@ const SOURCES = [
   "media/settings.js",
   "media/chat.js",
   "media/chat-mentions.js",
+  "media/chat-secrets.js",
   "media/file-panel.js",
   "media/env-file.js",
   "media/projects-rail.js",

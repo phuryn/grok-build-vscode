@@ -62,7 +62,7 @@ describe("pasted text attachments", () => {
     expect(chip.path).toMatch(path.join(storage, "file-staging"));
     expect(await fs.readFile(chip.path, "utf8")).toBe(pasted);
     expect(await fs.readdir(workspace)).toEqual([]);
-    expect(sidebar.postLocal).toHaveBeenCalledWith({ type: "pasteTextSettled", pasteId });
+    expect(sidebar.postLocal).toHaveBeenCalledWith({ type: "pasteTextSettled", pasteId, attached: true });
     session.chips.push(makeExplicitChip(path.join(workspace, "notes.txt"), "notes.txt"));
 
     await sidebar.handleSend("Inspect this", false, session);
