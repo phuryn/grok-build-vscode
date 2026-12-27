@@ -3608,8 +3608,7 @@
   let previewOverlayGen = 0;
   const previewFilePending = new Map();
 
-  function fetchPreviewFile(relPath) {
-    const cwd = state.cwd || "";
+  function fetchPreviewFile(relPath, change, cwd = state.cwd || "") {
     if (!cwd || !relPath) return Promise.resolve({ ok: false, reason: "no path" });
     return new Promise((resolve) => {
       const requestId = "preview-" + (++previewFileSeq);
@@ -3619,7 +3618,8 @@
         resolve({ ok: false, reason: "timed out" });
       }, 15000);
       previewFilePending.set(requestId, { resolve, timer });
-      vscode.postMessage({ type: "readProjectFile", cwd, relPath, requestId });
+      if (change) vscode.postMessage({ ...change, type: change.action === "reveal" ? "revealEnvEntry" : "changeEnvEntry", cwd, requestId });
+      else vscode.postMessage({ type: "readProjectFile", cwd, relPath, requestId });
     });
   }
 
@@ -3784,6 +3784,14 @@
     renderPreviewExcerpt(body, excerpt, language, pathStr);
   }
 
+  function openEnvPreview(ref) {
+    if (IS_REMOTE || state.hostCaps?.envFiles !== true) return false;
+    const { path } = previewFileRef(ref);
+    if (!window.GrokEnvFile?.isEnvPath(path) || !workspaceRelPath(path)) return false;
+    openPreviewOverlay({ kind: "text", path });
+    return true;
+  }
+
   function openPreviewOverlay(opts) {
     closePreviewOverlay();
     const payload = { text: opts.kind === "diff" ? unifiedDiffText(opts) : String(opts.content ?? "") };
@@ -3853,7 +3861,34 @@
 
     const body = document.createElement("div");
     body.className = "preview-body";
-    if (opts.kind === "diff") {
+    const envPath = window.GrokEnvFile?.isEnvPath(opts.path);
+    if (envPath) {
+      copyBtn.remove();
+      saveBtn.remove();
+      if (!IS_REMOTE) {
+        const editor = document.createElement("button");
+        editor.type = "button";
+        editor.className = "preview-action-btn";
+        editor.textContent = l10n("Open in editor");
+        editor.onclick = () => vscode.postMessage({ type: "openFile", path: opts.path });
+        actions.insertBefore(editor, closeBtn);
+      }
+    }
+    function showEnv(result) {
+      payload.text = "";
+      copyBtn.remove();
+      saveBtn.remove();
+      const request = result?.env && state.hostCaps?.envFiles === true
+        ? change => IS_REMOTE ? postRemoteFileRequest("env", { ...change, type: "changeEnvEntry", cwd: result.cwd }, relPath)
+          : fetchPreviewFile(relPath, change, result.cwd)
+        : undefined;
+      overlay._envView = window.GrokEnvFile.render(body, { local: !IS_REMOTE, relPath,
+        listing: result?.env, confirm: uiChoice, request, refresh: () => openPreviewOverlay(opts),
+        encrypted: () => remoteE2eEncrypted, hostName: () => state.hostName });
+    }
+    if (envPath && (!relPath || opts.kind === "diff" || (IS_REMOTE && !state.hostCaps?.envFiles))) {
+      showEnv();
+    } else if (opts.kind === "diff") {
       const sites = (opts.sites && opts.sites.length)
         ? opts.sites
         : [{ oldText: opts.oldText || "", newText: opts.newText || "" }];
@@ -3882,6 +3917,14 @@
       overlay._previewToken = token;
       fetchPreviewFile(relPath).then((result) => {
         if (overlay._closed || overlay._previewToken !== token) return;
+        if (result?.kind === "env" || (envPath && result?.ok)) { showEnv(result); return; }
+        if (envPath || result?.reason === "Open this file in Files to manage its keys.") {
+          payload.text = "";
+          copyBtn.remove();
+          saveBtn.remove();
+          notice.textContent = l10n("Could not read the environment file safely.");
+          return;
+        }
         // `readProjectFile` PRETTY-PRINTS JSON (file-tree.ts: JSON.stringify of
         // the parsed value). That is right for the file panel, which edits and
         // writes it back, and wrong here: the numbers in our gutter would count
@@ -3944,6 +3987,7 @@
     overlay.appendChild(panel);
 
     const onKey = (e) => {
+      if (e.defaultPrevented || e.target.closest?.(".gfp-env-menu, .gfp-env-edit, .confirm-overlay")) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         e.preventDefault();
@@ -13352,6 +13396,8 @@
   window.__grokSetRemoteE2e = (encrypted, headerHidden) => {
     remoteE2eEncrypted = encrypted === true;
     remoteE2eHeaderHidden = headerHidden === true;
+    state.filesBrowse.component?.envEncryptionChanged?.();
+    $("preview-overlay")?._envView?.encryptionChanged();
     renderE2eNotice();
   };
 
@@ -16490,7 +16536,7 @@
     if (!pending) return;
     const request = pending.request;
     if (msg.turnId !== request.turnId || msg.cwd !== request.cwd || msg.path !== request.path) return;
-    pending.finish(msg);
+    pending.finish(window.GrokEnvFile?.isEnvPath(msg.path) ? { ok: false, reason: l10n("Open this file in Files to manage its keys.") } : msg);
   }
 
   /** Workspace-relative path for the summary list (falls back to the raw path). */
@@ -17514,6 +17560,7 @@
     link.title = `Open ${ref.replace(/#L(\d+)-L(\d+)$/, " at lines $1-$2")}`;
     link.onclick = (e) => {
       e.stopPropagation(); // must not toggle the row or the group
+      if (openEnvPreview(ref)) return;
       const mode = readLinkMode();
       if (mode === "file") {
         vscode.postMessage({ type: "openFile", path: ref });
@@ -30806,6 +30853,12 @@ ${fullText}`
       case "projectFileContent":
         handleProjectFileContent(msg);
         break;
+      case "envEntryChanged":
+        if (!settlePreviewFileRequest(msg)) settleRemoteFileRequest("env", msg);
+        break;
+      case "envEntryValue":
+        if (!IS_REMOTE) settlePreviewFileRequest(msg);
+        break;
       case "projectFileWriteResult":
         handleProjectFileWriteResult(msg);
         break;
@@ -31165,6 +31218,7 @@ ${fullText}`
       const pending = { kind, key, cwd: payload.provider || payload.cwd, relPath: pathKey, linked: true, read, resolve, timer: null };
       const signal = options && options.signal;
       const finish = (result) => {
+        clearTimeout(pending.timer);
         remoteFilePending.delete(pending.requestId);
         if (signal) signal.removeEventListener("abort", cancel);
         resolve(result);
@@ -31200,6 +31254,7 @@ ${fullText}`
       };
       if (signal && signal.aborted) { cancel(); return; }
       if (signal) signal.addEventListener("abort", cancel, { once: true });
+      if (kind === "env") pending.timer = setTimeout(() => finish({ ok: false, reason: remoteFileSilenceReason() }), 15000);
       pending.send();
     });
   }
@@ -31408,6 +31463,9 @@ ${fullText}`
         read: (cwd, relPath, options) => postRemoteFileRequest("read", {
           type: "readProjectFile", cwd, relPath,
         }, relPath, options),
+        envEntry: (cwd, request) => state.hostCaps?.envFiles === true
+          ? postRemoteFileRequest("env", { ...request, type: "changeEnvEntry", cwd }, request.relPath)
+          : Promise.resolve({ ok: false }),
       };
       if (remoteFilesEditAvailable()) {
         access.write = (cwd, request) => postRemoteFileRequest("write", {
@@ -31485,6 +31543,8 @@ ${fullText}`
         },
         ui: {
           confirm: uiChoice,
+          env: { remote: true, available: () => state.hostCaps?.envFiles === true,
+            encrypted: () => remoteE2eEncrypted, hostName: () => state.hostName },
           renderMarkdown,
           fileIcons: { baseUrl: iconBase },
           askAgent: appendComposerText,
@@ -31953,6 +32013,7 @@ ${fullText}`
         vscode.postMessage({ type: "openUrl", url: href });
       }
     } else if (/^[a-zA-Z]:[\\/]/.test(href) || href.startsWith("\\\\") || !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+      if (openEnvPreview(href)) return;
       if (IS_REMOTE && desktopWorktreeOptions()?.remoteFileCwd) openRemoteWorktreeFile(href);
       else {
         vscode.postMessage({ type: "openFile", path: href });

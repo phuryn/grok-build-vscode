@@ -701,6 +701,23 @@ describe("RemoteUplink E2E sessions", () => {
     uplink.dispose();
   });
 
+  it("refuses an unsealed environment value even after the client negotiated encryption", async () => {
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ onClientMessage });
+    try {
+      const keys = await browserKeys(ready(ws, tab, vectors.client.publicKey).msgs[0]);
+      ready(ws, "plain");
+      const fields = { type: "changeEnvEntry", cwd: "/work/open", relPath: ".env.local", requestId: "fixture", revision: "a".repeat(64), id: 0 };
+      const replace = { ...fields, action: "replace", value: "synthetic-env-value" };
+      for (const clientId of ["plain", tab]) relay(ws, { t: "msg", clientId, msg: replace });
+      expect(onClientMessage.mock.calls.length).toBe(0);
+      relay(ws, { t: "msg", clientId: "plain", msg: { ...fields, action: "rename", name: "NEW_NAME" } });
+      relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 1, replace) });
+      expect(onClientMessage.mock.calls.map(([, msg]) => msg.action)).toEqual(["rename", "replace"]);
+      expect(onClientMessage.mock.lastCall?.[1].value === replace.value).toBe(true);
+    } finally { uplink.dispose(); }
+  });
+
   it("drops authenticated type, submissionId and authored-comment mismatches and records their counters", async () => {
     const log = vi.fn();
     const onClientMessage = vi.fn();

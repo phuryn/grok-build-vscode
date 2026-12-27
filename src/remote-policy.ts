@@ -273,6 +273,8 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   // (writeProjectFile) at the mutation tier below.
   listProjectDir: "view",
   readProjectFile: "view",
+  changeEnvEntry: "propose",
+  revealEnvEntry: "host-local",
   readProviderConfig: "view",
   // The Changes view's two reads. Same fence as the browse above — the host
   // resolves the root through resolveRemoteFileRoot, not from the message.
@@ -626,6 +628,8 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   mentionQuery: true,
   listProjectDir: false,
   readProjectFile: false,
+  changeEnvEntry: false,
+  revealEnvEntry: false,
   readProviderConfig: false,
   writeProviderConfig: false,
   restartProviderSession: true,
@@ -905,6 +909,7 @@ export function allowRemoteRepoTarget(msg: WebviewMsg, isKnownCwd: (cwd: string)
     // the catalog — the exact trap the comment on this function exists for.
     case "listProjectDir":
     case "readProjectFile":
+    case "changeEnvEntry":
     // Write names a cwd too. Without this case the default branch returns true
     // and a remote could claim an arbitrary path — same trap as list/read.
     case "writeProjectFile":
@@ -1154,6 +1159,8 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   // edit-meta only (capability-gated host-side) and round-trips on save.
   projectDirListing: "mirror",
   projectFileContent: "mirror",
+  envEntryChanged: "mirror",
+  envEntryValue: "host-local",
   projectFileWriteResult: "mirror",
   providerConfigContent: "mirror",
   providerConfigWriteResult: "mirror",
@@ -1407,6 +1414,8 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   // closed project cannot keep answering file reads after rehome.
   projectDirListing: "message-cwd",
   projectFileContent: "message-cwd",
+  envEntryChanged: "message-cwd",
+  envEntryValue: "none",
   projectFileWriteResult: "message-cwd",
   // Machine config, sent only to the requester; no repository scope to widen.
   providerConfigContent: "none",
@@ -1513,7 +1522,7 @@ export function mayDeliverRemoteHostMsg(
   sameCwd: (a: string, b: string) => boolean,
   projectImport = false,
 ): boolean {
-  if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings") return false;
+  if (msg.type === "starPrompt" || msg.type === "managedWorktreeSettings" || msg.type === "envEntryValue") return false;
   if (msg.type === "desktopWorktreeState" && (msg.state === "files"
     || (msg.state === "options" && !msg.remoteOptions))) return false;
   if (msg.type === "desktopWorktreeState" && msg.state === "options" && msg.remoteFileCwd
@@ -1599,6 +1608,7 @@ export function mayDeliverRemoteHostMsg(
       if (
         msg.type === "projectDirListing" ||
         msg.type === "projectFileContent" ||
+        msg.type === "envEntryChanged" ||
         msg.type === "projectFileWriteResult" ||
         msg.type === "gitStatusResult" ||
         msg.type === "gitPullRequestResult" ||

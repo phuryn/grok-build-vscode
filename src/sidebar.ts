@@ -459,6 +459,8 @@ function hasLiveWork(s: { status: string; client?: unknown }): boolean {
   return s.status === "working" || s.status === "needs-you";
 }
 import { thumbnailImage, thumbnailMime } from "./image-thumbnail";
+import { readEnvFilePreview, useEnvEntry } from "./env-file";
+import { isProtectedContentPath } from "./env-path";
 import { historyImagePreviews } from "./image-history";
 import {
   SessionListEntry,
@@ -5439,7 +5441,7 @@ export class GrokSidebar {
     if (GrokSidebar.EDITOR_CHAT_PROVIDER_SETUP_TYPES.has(frame.message.type)) {
       await this.openSettingsEditor("providers");
     } else if (GrokSidebar.EDITOR_CHAT_TYPES.has(frame.message.type)
-        || (this.host.canSwitchWorkspaceFolder && frame.message.type === "readProjectFile")) {
+        || frame.message.type === "readProjectFile" || frame.message.type === "changeEnvEntry" || frame.message.type === "revealEnvEntry") {
       await this.onMessage(frame.message, "local", undefined, tab);
     }
   }
@@ -12949,7 +12951,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Provenance is mandatory before either serving or reading. In particular,
       // a failed Codex generated_images containment check must never fall through
       // to the data-URI branch and deliver arbitrary bytes to a remote.
-      if (!this.isServableFromDisk(m.path, session.provider)) {
+      if (isProtectedContentPath(m.path) || !this.isServableFromDisk(m.path, session.provider)) {
         this.host.appendLine(`[media] refused generated media path outside its trusted root`);
         return;
       }
@@ -18808,6 +18810,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             fs.promises.realpath(abs),
           ]);
           if (!isMentionPathInsideWorkspace(realRoot, realFile)) break;
+          if (origin === "remote" && isProtectedContentPath(abs)) break;
         } catch {
           // Stale/garbage catalog entries remain a no-op, as before.
           break;
@@ -18913,11 +18916,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           ? paneRoot
             ? { ok: true as const, root: paneRoot }
             : { ok: false as const, reason: "cwd is outside this conversation's roots" }
-          : this.resolveFileRoot(msg.cwd, origin, clientId);
+          : this.resolveFileRoot(msg.cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
         const replyFile = (body: Extract<HostMsg, { type: "projectFileContent" }>) => {
           if (requester) this.sendRemoteRequester(requester, body);
-          else if (pane) replyLocal(body);
-          else this.post(body);
+          else if (origin === "local") replyLocal(body);
         };
         if (!rootResult.ok) {
           this.host.appendLine(`[remote-files] read rejected: ${rootResult.reason} (${msg.cwd})`);
@@ -18929,6 +18931,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             ok: false,
             reason: rootResult.reason,
           });
+          break;
+        }
+        const env = readEnvFilePreview(rootResult.root, msg.relPath);
+        if (env) {
+          replyFile({ type: "projectFileContent", ...correlation, cwd: msg.cwd, relPath: msg.relPath, ...env });
           break;
         }
         const read = readRemoteProjectFile(rootResult.root, msg.relPath);
@@ -18961,6 +18968,25 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             ok: false,
             reason: wire.reason,
           });
+        }
+        break;
+      }
+      case "changeEnvEntry":
+      case "revealEnvEntry": {
+        if (origin === "remote" && (!requester || msg.type === "revealEnvEntry")) break;
+        const { cwd, relPath, requestId } = msg;
+        const root = this.resolveFileRoot(cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
+        const result = root.ok ? useEnvEntry(root.root, msg, origin === "local") : root;
+        const parcel = { cwd, relPath, requestId };
+        if (msg.type === "revealEnvEntry") {
+          if (!result.ok || "value" in result) {
+            const webview = tab ? this.editorChatFor(session) === tab && tab.panel.webview : this.view?.webview;
+            if (webview) void webview.postMessage({ type: "envEntryValue", ...parcel, ...result } satisfies HostMsg);
+          }
+        } else if (!result.ok || "env" in result) {
+          const response = { type: "envEntryChanged" as const, ...parcel, ...result };
+          if (requester) this.sendRemoteRequester(requester, response);
+          else replyLocal(response);
         }
         break;
       }
@@ -19148,6 +19174,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         const baselineBlob = baseline.untracked?.get(msg.path);
         let untracked = false;
+        let origPath: string | undefined;
         if (!baselineBlob) {
           // Paths absent from the host's blob map still need the live fence.
           // A mapped path is already known: staging cannot change its base,
@@ -19158,10 +19185,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             fail("That file is no longer changed. Refresh and try again.");
             break;
           }
-          untracked = status.snapshot.files.find((file) => file.path === msg.path)?.status === "?";
+          const entry = status.snapshot.files.find((file) => file.path === msg.path);
+          untracked = entry?.status === "?";
+          origPath = entry?.origPath;
         }
         const diff = await readGitFileDiff(rootResult.root, msg.path, baselineBlob
-          ? { baselineBlob } : { baseline: baseline.sha, untracked });
+          ? { baselineBlob } : { baseline: baseline.sha, untracked, protectedOrigPath: origPath });
         if (!diff.ok) { fail(diff.reason); break; }
         reply({ type: "turnFileDiffResult", ...correlation, ok: true, patch: diff.patch, truncated: diff.truncated });
         break;
@@ -19191,6 +19220,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           }
         }
         const currentPath = path.join(gitChangesRoot(rootResult.root), msg.path);
+        if (this.host.canSwitchWorkspaceFolder && isProtectedContentPath(currentPath, true)) {
+          fail(this.l10n("Open this file in Files to manage its keys."));
+          break;
+        }
         const projectPath = path.relative(rootResult.root, currentPath);
         if (path.isAbsolute(projectPath) || projectPath === ".." || projectPath.startsWith(".." + path.sep)) {
           fail(this.l10n("This file is outside the open project."));
@@ -30159,6 +30192,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   /** Fetch-time revalidation for image handles (open-set + session media). */
   private isImagePathAuthorizedNow(imagePath: string, session?: Session): boolean {
+    if (isProtectedContentPath(imagePath)) return false;
     const authorized = this.authorizedSessionCwds();
     let home: string | undefined;
     try {
@@ -30234,6 +30268,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     thumbnailCache: new Map<string, string | null>(),
     readFile: (p) => {
       try {
+        if (isProtectedContentPath(p)) return null;
         return fs.readFileSync(p);
       } catch {
         return null;
@@ -31505,7 +31540,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ? `<link rel="stylesheet" href="${mediaUri("file-panel.css")}" />`
       : "";
     const filePanelScript = this.host.canSwitchWorkspaceFolder || HOST_CAPABILITIES.editProviderConfigFiles
-      ? `<script nonce="${nonce}" src="${mediaUri("file-panel.js")}"></script>`
+      ? `<script nonce="${nonce}" src="${mediaUri("env-file.js")}"></script><script nonce="${nonce}" src="${mediaUri("file-panel.js")}"></script>`
       : "";
 
     return `<!DOCTYPE html>

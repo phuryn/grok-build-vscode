@@ -105,6 +105,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
 
   it("advertises the host protocol capabilities", () => {
     expect(HOST_CAPABILITIES).toEqual({
+      envFiles: true,
       museNativeModes: true,
       installMuse: true,
       uploadFile: true,

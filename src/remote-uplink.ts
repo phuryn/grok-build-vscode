@@ -11,6 +11,7 @@
 
 import WebSocket from "ws";
 import type { HostMsg, WebviewMsg } from "./protocol";
+import { envActionUsesValue } from "./env-file-request";
 import { createKeyPair, deriveHostSession, open, seal } from "./remote-e2e";
 import { RemotePeerConnection, type PeerIngress } from "./remote-peer";
 import {
@@ -629,7 +630,9 @@ export class RemoteUplink {
         case "msg":
           try {
             const msg = "sealed" in frame.msg ? this.openClientMessage(ws, frame.clientId, frame.msg) : frame.msg;
-            if (msg) this.opts.onClientMessage(frame.clientId, msg);
+            if (msg && !(msg.type === "changeEnvEntry" && envActionUsesValue(msg.action) && !("sealed" in frame.msg))) {
+              this.opts.onClientMessage(frame.clientId, msg);
+            }
           } catch (e) {
             this.opts.log(`[remote] dropped malformed client message: ${(e as Error)?.message ?? String(e)}`);
           }

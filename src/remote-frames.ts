@@ -7,6 +7,7 @@ import { isModeId, isMuseDefaultMode } from "./mode-prefs";
 import { isManagedWorktreeId } from "./managed-worktrees";
 import { isPastedText, isPasteTextId } from "./chips";
 import { E2E_PUBLIC_KEY_RE } from "./remote-e2e";
+import { parseEnvEntryRequest } from "./env-file-request";
 // Extension <-> relay wire contract (Phase 1, topology B — the extension dials
 // OUT to a relay; browsers connect to the same relay; the relay ferries the
 // existing HostMsg/WebviewMsg protocol between them).
@@ -531,6 +532,14 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       return isRemoteCwd(value.cwd) && isRemoteMentionPath(value.relPath)
         ? msg as WebviewMsg
         : null;
+    case "revealEnvEntry":
+      return null;
+    case "changeEnvEntry": {
+      const request = parseEnvEntryRequest(value);
+      if (!request || request.action === "reveal" || !isRemoteCwd(value.cwd) || !isRemoteMentionPath(request.relPath) ||
+          typeof value.requestId !== "string" || !value.requestId || value.requestId.length > 128) return null;
+      return { ...request, type: "changeEnvEntry", cwd: value.cwd, requestId: value.requestId };
+    }
     case "readProviderConfig":
       return ["grok", "codex", "claude"].includes(value.provider as string) ? msg as WebviewMsg : null;
     case "restartProviderSession":

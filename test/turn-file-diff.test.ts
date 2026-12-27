@@ -33,7 +33,8 @@ describe("turn baselines", () => {
   it("constructs a host-ref diff without changing the HEAD default or path operand", () => {
     expect(gitDiffArgs("dir/a b.ts")).toEqual(["diff", "HEAD", "--", "dir/a b.ts"]);
     expect(gitDiffArgs("-file.ts", STASH)).toEqual(["diff", STASH, "--", "-file.ts"]);
-    expect(gitTurnDiffArgs("a[1].ts", STASH)).toEqual(["--literal-pathspecs", "diff", STASH, "--", "a[1].ts"]);
+    expect(gitTurnDiffArgs("a[1].ts", STASH)).toEqual(["diff", STASH, "--", ":(literal)a[1].ts",
+      ":(exclude,icase,glob)**/.env", ":(exclude,icase,glob)**/.env.*", ":(exclude,icase,glob)**/.env *"]);
     expect(GIT_TURN_BASELINE_ARGS).toEqual(["stash", "create"]);
   });
 
@@ -112,7 +113,7 @@ describe("turn baselines", () => {
       .toMatchObject({ ok: true, patch: "patch" });
     expect(calls.map(c => c.args)).toEqual([
       ["-C", "/repo", "hash-object", "-w", "--", "-a[1].ts"],
-      ["-C", "/repo", "diff", STASH, BLOB],
+      ["-C", "/repo", "diff", "--no-ext-diff", "--no-textconv", "--submodule=short", STASH, BLOB],
     ]);
     expect(calls[1].opts.maxBuffer).toBe(GIT_DIFF_MAX_BYTES + 1024);
   });
@@ -130,7 +131,8 @@ describe("turn baselines", () => {
   it("passes only the chosen base to the existing capped diff reader", async () => {
     const { io, calls } = fakeGit([{ stdout: "patch" }]);
     expect(await readGitFileDiff("/repo", "a.ts", { io, baseline: STASH })).toMatchObject({ ok: true, patch: "patch" });
-    expect(calls[0].args).toEqual(["-C", "/repo", "--literal-pathspecs", "diff", STASH, "--", "a.ts"]);
+    expect(calls[0].args).toEqual(["-C", "/repo", "diff", "--no-ext-diff", "--no-textconv", "--submodule=short", STASH, "--", ":(literal)a.ts",
+      ":(exclude,icase,glob)**/.env", ":(exclude,icase,glob)**/.env.*", ":(exclude,icase,glob)**/.env *"]);
   });
   it("retains the patch cap and reports truncation", async () => {
     const { io, calls } = fakeGit([{ stdout: "+".repeat(GIT_DIFF_MAX_BYTES + 10) }]);

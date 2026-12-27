@@ -190,12 +190,13 @@
   }
 
   function makeTab(scopeId, result) {
-    const text = typeof result.text === "string" ? result.text : "";
+    const text = result.kind !== "env" && typeof result.text === "string" ? result.text : "";
     return {
       key: scopeKey(scopeId, result.relPath),
       scopeId,
       relPath: result.relPath,
       kind: result.kind,
+      env: result.kind === "env" ? result.env : undefined,
       dataUrl: result.dataUrl,
       pretty: !!result.pretty,
       baselineText: text,
@@ -844,6 +845,8 @@
     if (!options || !options.access) throw new Error("file panel requires an access adapter");
     const access = options.access;
     const ui = options.ui || {};
+    let envView;
+    let envTab;
     const confirmChoice = typeof ui.confirm === "function" ? ui.confirm : defaultConfirm;
     const renderMarkdown = typeof ui.renderMarkdown === "function"
       ? ui.renderMarkdown
@@ -1187,6 +1190,7 @@
       if (!next) {
         closeMenu();
         closeBranchSheet();
+        envView?.clear();
       }
       open = !!next;
       rootEl.hidden = !open;
@@ -1749,7 +1753,10 @@
       if (owner) owner.readController = controller;
       if (controller) pendingControllers.add(controller);
       try {
-        return await access[method](scopeId, value, controller ? { signal: controller.signal } : undefined);
+        const result = await access[method](scopeId, value, controller ? { signal: controller.signal } : undefined);
+        if (method === "read" && root.GrokEnvFile?.isEnvPath(value) && result?.kind !== "env" &&
+            (ui.env?.available?.() === false || result?.ok)) return { ok: true, kind: "env", relPath: value };
+        return result;
       } catch (error) {
         return { ok: false, reason: String(error && error.message || error || "Request failed") };
       } finally {
@@ -1895,7 +1902,7 @@
       if (changesMode) return;
       if (treeMode) { void refreshTree(); return; }
       const tab = state.activeRelPath ? state.tabs.get(state.activeRelPath) : null;
-      if (tab && !tab.dirty && !tab.saving && !tab.reloading && !tab.loading) void reloadTab(tab, false);
+      if (tab && !tab.dirty && !tab.saving && !tab.reloading && !tab.loading && !envView?.editing()) void reloadTab(tab, false);
     }
 
     async function loadRootTree() {
@@ -2798,7 +2805,10 @@
       renderChanges();
       let result;
       try {
-        result = await callAccess("gitDiff", scopeId, path, state.changes);
+        const original = state.changes.snapshot?.files.find(file => file.path === path)?.origPath;
+        result = root.GrokEnvFile?.isEnvPath(path) || root.GrokEnvFile?.isEnvPath(original)
+          ? { ok: false, reason: l10n("Open this file in Files to manage its keys.") }
+          : await callAccess("gitDiff", scopeId, path, state.changes);
       } catch (err) {
         result = { ok: false, reason: String((err && err.message) || err || "Could not read the diff.") };
       }
@@ -2933,6 +2943,7 @@
     }
 
     function renderChanges() {
+      if (envView) { envView.clear(); envView = undefined; }
       if (!changesMode) return;
       // Like renderViewer, this rebuilds textareas. Keep the caret, selection
       // direction and scroll for this scope only; input listeners already keep
@@ -3626,6 +3637,7 @@
     }
 
     function showTree() {
+      if (envView) { envView.clear(); envView = undefined; }
       if (!treeMode || changesMode) closeMenu();
       closeBranchSheet();
       treeMode = true;
@@ -3806,6 +3818,11 @@
       leaveChanges();
       const tab = currentTab();
       if (!tab) return showTree();
+      // The host can reassert this scope during reconnect. Keep the mounted
+      // form so that reassertion doesn't discard what the person is typing.
+      if (envTab === tab && envView?.editing() && !viewer.hidden) return;
+      envView = undefined;
+      envTab = undefined;
       // Where the caret was, so a repaint does not throw it away.
       //
       // This function rebuilds the viewer from scratch, textarea included, and a
@@ -3840,7 +3857,7 @@
       } else {
         renderViewerActions(head, tab);
       }
-      viewer.appendChild(head);
+      if (tab.kind !== "env" || access.openExternal) viewer.appendChild(head);
       if (typeof ui.fileNotice === "function") {
         const slot = doc.createElement("div");
         slot.className = "gfp-file-notice";
@@ -3885,6 +3902,15 @@
           row.appendChild(open);
           body.appendChild(row);
         }
+      } else if (tab.kind === "env") {
+        envTab = tab;
+        envView = root.GrokEnvFile?.render(body, {
+          ...ui.env, local: !ui.env?.remote, relPath: tab.relPath, listing: tab.env,
+          confirm: confirmChoice,
+          refresh: () => void reloadTab(tab),
+          request: access.envEntry && (request => access.envEntry(tab.scopeId, request)),
+          onListing: env => { tab.env = env; refreshChangesQuietly(); },
+        });
       } else if (tab.editing) {
         body.appendChild(buildEditor(tab));
       } else if (tab.kind === "image" && tab.dataUrl) {
@@ -4792,6 +4818,7 @@
       restoreTabs,
       clearMemory,
       destroy,
+      envEncryptionChanged: () => envView?.encryptionChanged(),
       _scopes: scopes,
       _applyStripShrink: applyStripPlan,
       _forceStripPlan: (plan) => {

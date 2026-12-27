@@ -255,7 +255,7 @@ describe("readGitFileDiff", () => {
   });
 
   it("reports a failure with no output as a failure", async () => {
-    const io = fakeIo({ "--literal-pathspecs": { code: 128, stderr: "fatal: bad revision" } });
+    const io = fakeIo({ diff: { code: 128, stderr: "fatal: bad revision" } });
     const result = await readGitFileDiff("/repo", "x.ts", { io });
     expect(result).toEqual({ ok: false, reason: "bad revision" });
   });
@@ -860,6 +860,37 @@ describe.runIf(gitAvailable !== false)("readGitStatus against real git", () => {
     expect(diff.ok).toBe(true);
     if (!diff.ok) return;
     expect(diff.patch).toContain("+two");
+  });
+
+  it("excludes protected files below a path that was a directory in the baseline", async () => {
+    const root = await makeRepo("historical-env-dir");
+    const dir = path.join(root, "config");
+    const fakeValue = "synthetic-diff-private-value";
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, ".ENV.test"), `TOKEN=${fakeValue}\n`);
+    fs.writeFileSync(path.join(dir, "notes.txt"), "an ordinary note\n");
+    await git(root, "add", "-A");
+    await git(root, "commit", "-m", "seed directory");
+    fs.unlinkSync(path.join(dir, ".ENV.test"));
+    fs.unlinkSync(path.join(dir, "notes.txt"));
+    fs.rmdirSync(dir);
+    fs.writeFileSync(dir, "new file\n");
+    await git(root, "add", "-A");
+    const result = await readGitFileDiff(root, "config");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.includes(fakeValue)).toBe(false);
+    expect(result.patch.includes("an ordinary note")).toBe(true);
+    expect(result.patch.includes("new file")).toBe(true);
+  });
+
+  it("leaves environment files out of a captured turn baseline", async () => {
+    const root = await makeRepo("protected-env-baseline");
+    const privatePath = path.join(root, ".env.test");
+    fs.writeFileSync(privatePath, "KEY=synthetic-turn-baseline-value");
+    fs.writeFileSync(path.join(root, "notes.txt"), "ordinary untracked note\n");
+    const baseline = await captureGitTurnBaseline(root);
+    expect([...baseline?.untracked?.keys() ?? []]).toEqual(["notes.txt"]);
   });
 
   it("reads an untracked file's whole contents as its diff", async () => {

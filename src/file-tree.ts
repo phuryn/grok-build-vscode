@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { TextDecoder } from "node:util";
 import { isFsPathInWorkspace } from "./host";
+import { ENV_FILE_PREVIEW, isEnvFileName, isProtectedContentPath } from "./env-path";
 
 /**
  * Walk ancestors of `dir` until an existing directory is found (or the root).
@@ -121,7 +122,7 @@ export interface WriteTreeFileOptions {
 }
 
 const defaultTreeFs: TreePathFs = {
-  realpathSync: (p) => fs.realpathSync(p),
+  realpathSync: (p) => fs.realpathSync.native(p),
   existsSync: (p) => fs.existsSync(p),
   statSync: (p) => fs.statSync(p),
   readdirSync: (p, opts) => fs.readdirSync(p, opts),
@@ -555,6 +556,10 @@ export function readTreeFile(
   if (!st.isFile()) {
     return { ok: false, reason: "not a file" };
   }
+  if (isEnvFileName(resolved.absPath) || isEnvFileName(realAtCheck) ||
+      (pathFs === defaultTreeFs && isProtectedContentPath(resolved.absPath))) {
+    return { ok: false, reason: ENV_FILE_PREVIEW };
+  }
 
   const kind = classifyFilePreview(resolved.relPath || path.basename(resolved.absPath));
   if (kind === "external") {
@@ -720,6 +725,10 @@ export function writeTreeFile(
     }
   }
   const realAtCheck = canonicalPath(resolved.absPath, pathFs);
+  if (isEnvFileName(resolved.absPath) || isEnvFileName(realAtCheck) ||
+      (pathFs === defaultTreeFs && isProtectedContentPath(resolved.absPath, true))) {
+    return { ok: false, reason: ENV_FILE_PREVIEW };
+  }
 
   let st: fs.Stats;
   try {

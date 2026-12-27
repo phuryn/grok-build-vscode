@@ -43,6 +43,7 @@ import { isInternalProvider } from "../acp-backend";
 import { isModelPinId } from "../model-pins";
 import { isManagedWorktreeId } from "../managed-worktrees";
 import { parseRemoteWebviewMsg } from "../remote-frames";
+import { parseEnvEntryRequest } from "../env-file-request";
 
 /** Generous next to {@link ROUTINE_PROMPT_MAX}: this gate rejects the absurd,
  *  and validateRoutine does the real trimming once past the boundary. */
@@ -552,6 +553,13 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
     case "readProjectFile":
       if (!isString(raw.cwd) || !isString(raw.relPath)) return null;
       break;
+    case "changeEnvEntry":
+      return parseRemoteWebviewMsg(raw);
+    case "revealEnvEntry": {
+      const request = parseEnvEntryRequest(raw);
+      if (request?.action !== "reveal" || !isString(raw.cwd) || !isString(raw.requestId) || !raw.requestId || raw.requestId.length > 128) return null;
+      return { ...request, type: "revealEnvEntry", cwd: raw.cwd, requestId: raw.requestId };
+    }
     case "writeProjectFile": {
       if (
         !isString(raw.cwd) ||

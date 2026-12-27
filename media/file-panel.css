@@ -890,6 +890,37 @@ body.vscode-light {
 .gfp-menu-item:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 .gfp-menu-item:disabled { opacity: .4; cursor: default; }
 .gfp-menu-item.danger { color: var(--vscode-errorForeground); }
+
+.gfp-viewer-body.gfp-env-body,
+.preview-body.gfp-env-body { padding: 0; }
+.gfp-env { font: 13px/1.4 var(--vscode-font-family, sans-serif); }
+.gfp-env-note, .gfp-env-status, .gfp-env-row, .gfp-env-footer {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--gfp-border, var(--vscode-editorWidget-border));
+}
+.gfp-env-note { display: flex; align-items: flex-start; gap: 8px; color: var(--vscode-foreground); }
+.gfp-env-note svg { flex: none; }
+.gfp-env-status:empty { padding: 0; border: 0; }
+.gfp-env-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; }
+.gfp-env-name { font-family: var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
+.gfp-env-value { opacity: .8; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gfp-env-actions, .gfp-env-form-actions { display: flex; align-items: center; gap: 4px; }
+.gfp-env-actions { grid-area: 1 / 2 / span 2 / 3; }
+.gfp-env-actions button { white-space: nowrap; }
+.gfp-env .gfp-icon-button[aria-expanded="true"] { background: var(--gfp-hover, var(--vscode-list-hoverBackground)); }
+.gfp-env-footer { border-bottom: 0; }
+.gfp-env-footer button { display: inline-flex; gap: 6px; align-items: center; }
+.gfp-env-edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; background: var(--gfp-hover, transparent); }
+.gfp-env-edit .confirm-input { margin: 4px 0 0; }
+.gfp-env-value-input { resize: vertical; -webkit-text-security: disc; }
+.gfp-env-form-actions { justify-content: flex-end; gap: 8px; }
+.gfp-env-menu { margin: 0; inset: auto; }
+.gfp-env-menu:not(:popover-open) { display: none; }
+@media (pointer: coarse) {
+  .gfp-env button, .gfp-env-menu .gfp-menu-item { min-height: 44px; }
+  .gfp-env .gfp-icon-button { min-width: 44px; }
+  .gfp-env-edit .confirm-input { font-size: 16px; }
+}
 .gfp-icon-button.copied,
 .gfp-more.copied { color: var(--vscode-charts-green, #4ec9b0); }
 

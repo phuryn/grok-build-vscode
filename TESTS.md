@@ -247,6 +247,10 @@ The wire format is the highest-value test surface: ACP changes break everything 
 - Prefix matches rank above substring matches; non-matches stay out; matching is case-insensitive; no-match hides the popover
 - Skills (`_meta.scope`+`_meta.path`) are offered mid-prompt; commands only at position 0 (#110)
 
+### Environment files
+
+`test/env-file.test.ts` exercises names-only previews, raw-read and write refusals, aliases, duplicate rows, stale revisions, permissions, and literal values parsed by Node and dotenv. Use synthetic values in file fixtures and assert values through boolean comparisons so failures do not print them.
+
 ### `test/mention.test.ts` — "@" file autocomplete, pure halves (24 tests)
 
 - `getMentionQuery` triggers only on `@` at text start / after whitespace (emails like `user@host` never trigger), is caret-anchored, closes on whitespace or a second `@`

@@ -26,6 +26,7 @@ import { stat } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { gitRootForPath } from "./worktree";
+import { ENV_FILE_PREVIEW, isProtectedContentPath } from "./env-path";
 import {
   GIT_NUMSTAT_ARGS,
   GIT_REMOTE_ARGS,
@@ -292,6 +293,7 @@ export async function captureGitTurnBaseline(
   const survivors: string[] = [];
   for (const path of paths) {
     try {
+      if (isProtectedContentPath(join(root, path), true)) continue;
       const info = await stat(join(root, path));
       if (!info.isFile()) continue;
       if (info.size > GIT_BASELINE_UNTRACKED_MAX_FILE_BYTES) continue;
@@ -328,9 +330,13 @@ export async function captureGitTurnBaseline(
 export async function readGitFileDiff(
   root: string,
   path: string,
-  opts?: { io?: GitIo; env?: NodeJS.ProcessEnv; untracked?: boolean; baseline?: string; baselineBlob?: string; origPath?: string },
+  opts?: { io?: GitIo; env?: NodeJS.ProcessEnv; untracked?: boolean; baseline?: string; baselineBlob?: string; origPath?: string; protectedOrigPath?: string },
 ): Promise<GitDiffRead> {
   root = gitChangesRoot(root);
+  const protectedPaths = [path, opts?.origPath, opts?.protectedOrigPath];
+  if (protectedPaths.some(file => file && isProtectedContentPath(join(root, file), true))) {
+    return { ok: false, reason: ENV_FILE_PREVIEW };
+  }
   let args: string[];
   if (opts?.baselineBlob) {
     // hash-object takes literal filenames, not pathspecs; -- only terminates
@@ -344,9 +350,9 @@ export async function readGitFileDiff(
     args = ["diff", opts.baselineBlob, blob];
   } else {
     args = opts?.untracked ? gitDiffUntrackedArgs(path)
-      : gitTurnDiffArgs(path, opts?.baseline || "HEAD");
-    if (!opts?.untracked && opts?.origPath) args.push(opts.origPath);
+      : gitTurnDiffArgs(path, opts?.baseline || "HEAD", opts?.origPath);
   }
+  args.splice(1, 0, "--no-ext-diff", "--no-textconv", "--submodule=short");
   const result = await runGit(root, args, { ...opts, maxBytes: GIT_DIFF_MAX_BYTES + 1024 });
   const hasPatch = result.stdout.length > 0;
   if (!result.ok && !hasPatch) {

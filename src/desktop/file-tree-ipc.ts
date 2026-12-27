@@ -16,6 +16,8 @@ import {
   type TreeFileStamp,
 } from "./file-tree";
 import { fileTreePanelBootSource } from "./file-tree-panel";
+import { readEnvFilePreview, useEnvEntry } from "../env-file";
+import { parseEnvEntryRequest } from "../env-file-request";
 import { GitRunGate, readGitFileDiff, readGitStatus, runGitPlan } from "../git-run";
 import { describeGitFailure, isKnownChangedPath, isPullRequestTarget, planGitOp } from "../git-status";
 import { changesPullRequests } from "../git-pull-request";
@@ -25,6 +27,7 @@ const CH_LIST = "desk-ft:list";
 const CH_OPEN = "desk-ft:open";
 const CH_REVEAL = "desk-ft:reveal";
 const CH_READ = "desk-ft:read";
+const CH_ENV_ENTRY = "desk-ft:env-entry";
 const CH_SAVE = "desk-ft:save";
 const CH_ROOT = "desk-ft:root";
 const CH_GIT_STATUS = "desk-ft:git-status";
@@ -302,7 +305,15 @@ export function registerFileTreeIpc(opts: FileTreeIpcOptions): void {
     if (typeof relPath !== "string") {
       return { ok: false as const, reason: "invalid path" };
     }
-    return readTreeFile(scope.root, relPath);
+    return readEnvFilePreview(scope.root, relPath) ?? readTreeFile(scope.root, relPath);
+  });
+
+  ipcMain.handle(CH_ENV_ENTRY, (e, payload: unknown, expectedRoot: unknown) => {
+    if (typeof expectedRoot !== "string") return { ok: false, reason: "Your project changed. Open the file again." };
+    const scope = rootFor(e, expectedRoot);
+    if (!scope.ok) return scope;
+    const request = parseEnvEntryRequest(payload);
+    return request ? useEnvEntry(scope.root, request, true) : { ok: false, reason: "Invalid key change." };
   });
 
   /**
@@ -522,7 +533,7 @@ export function registerFileTreeIpc(opts: FileTreeIpcOptions): void {
 
 export function unregisterFileTreeIpc(): void {
   if (!handlersRegistered) return;
-  for (const ch of [CH_LIST, CH_OPEN, CH_REVEAL, CH_READ, CH_SAVE, CH_ROOT, CH_GIT_STATUS, CH_GIT_DIFF, CH_GIT_RUN]) {
+  for (const ch of [CH_LIST, CH_OPEN, CH_REVEAL, CH_READ, CH_ENV_ENTRY, CH_SAVE, CH_ROOT, CH_GIT_STATUS, CH_GIT_DIFF, CH_GIT_RUN]) {
     ipcMain.removeHandler(ch);
   }
   if (closeBoundWindow && closeBoundHandler) {

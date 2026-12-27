@@ -147,6 +147,7 @@ export function fileTreePanelBootSource(_iconsDir?: string): string {
         absPath: request.expectedAbsPath,
       }, scopeId),
       openExternal: (scopeId, relPath) => api.open(relPath, scopeId),
+      envEntry: (scopeId, request) => api.envEntry(request, scopeId),
       reveal: (scopeId, relPath) => api.reveal(relPath, scopeId),
       gitStatus: scopeId => api.gitStatus(scopeId),
       gitPullRequest: (scopeId, target) => api.gitPullRequest("read", target, scopeId),

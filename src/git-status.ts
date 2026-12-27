@@ -200,9 +200,10 @@ export function gitDiffArgs(path: string, baseline: string = "HEAD"): string[] {
   return ["diff", baseline, "--", path];
 }
 
-/** A real filename such as a[1].ts must never select another file's hunks. */
-export function gitTurnDiffArgs(path: string, baseline: string): string[] {
-  return ["--literal-pathspecs", ...gitDiffArgs(path, baseline)];
+/** Use literal names and exclude protected paths even inside a historical directory. */
+export function gitTurnDiffArgs(path: string, baseline: string, origPath?: string): string[] {
+  return [...gitDiffArgs(`:(literal)${path}`, baseline), ...(origPath ? [`:(literal)${origPath}`] : []),
+    ":(exclude,icase,glob)**/.env", ":(exclude,icase,glob)**/.env.*", ":(exclude,icase,glob)**/.env *"];
 }
 
 export const GIT_TURN_BASELINE_ARGS: readonly string[] = ["stash", "create"];

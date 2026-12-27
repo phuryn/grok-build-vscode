@@ -94,6 +94,7 @@ contextBridge.exposeInMainWorld("grokDesktopFileTree", {
   open: (relPath: string, root?: string) => ipcRenderer.invoke("desk-ft:open", relPath, root),
   reveal: (relPath: string, root?: string) => ipcRenderer.invoke("desk-ft:reveal", relPath, root),
   read: (relPath: string, expectedRoot?: string) => ipcRenderer.invoke("desk-ft:read", relPath, expectedRoot),
+  envEntry: (request: unknown, expectedRoot: string) => ipcRenderer.invoke("desk-ft:env-entry", request, expectedRoot),
   save: (request: { relPath: string; text: string; stamp: { mtimeMs: number; size: number }; absPath: string }, root?: string) =>
     ipcRenderer.invoke("desk-ft:save", request, root),
   root: () => ipcRenderer.invoke("desk-ft:root"),

@@ -88,6 +88,7 @@ export interface PlanHistoryItem {
 
 /** host -> webview */
 export const HOST_CAPABILITIES = {
+  envFiles: true,
   museNativeModes: true,
   // A distinct message: old runInstallCmd hosts always install Grok.
   installMuse: true,
@@ -220,6 +221,7 @@ export type HostErrorCode =
 
 /** Host-kind affordances merged into `initialState.capabilities` at post time. */
 export type HostUiCapabilities = {
+  envFiles?: boolean;
   rewindConfirmation?: boolean;
   /** Older hosts can ignore keepFiles and undo files, so gate the choice explicitly. */
   rewindKeepFiles?: boolean;
@@ -855,7 +857,8 @@ export type HostMsg =
       cwd: string;
       relPath: string;
       ok: true;
-      kind: "markdown" | "json" | "image" | "text";
+      kind: "markdown" | "json" | "image" | "text" | "env";
+      env?: import("./env-file-request").EnvListing;
       text?: string;
       dataUrl?: string;
       pretty?: boolean;
@@ -872,6 +875,10 @@ export type HostMsg =
       absPath?: string;
     }
   | { type: "projectFileContent"; requestId?: string; cwd: string; relPath: string; ok: false; reason: string }
+  | ({ type: "envEntryChanged"; requestId: string; cwd: string; relPath: string } & (
+      { ok: true; env: import("./env-file-request").EnvListing } | { ok: false; reason: string }))
+  | ({ type: "envEntryValue"; requestId: string; cwd: string; relPath: string } & (
+      { ok: true; value: string } | { ok: false; reason: string }))
   /**
    * Answer to `writeProjectFile`. Success returns the new stamp so the client
    * can keep editing without re-reading. Failure reasons mirror `writeTreeFile`
@@ -1694,6 +1701,8 @@ export type WebviewMsg =
    * Answered by `projectFileContent`. Same fence as list.
    */
   | { type: "readProjectFile"; requestId?: string; cwd: string; relPath: string }
+  | ({ type: "changeEnvEntry"; requestId: string; cwd: string; relPath: string; revision: string } & import("./env-file-request").EnvChange)
+  | { type: "revealEnvEntry"; requestId: string; cwd: string; relPath: string; revision: string; id: number; action: "reveal" }
   /**
    * Remote save of an EXISTING text file under the tab's selected repo.
    * No create / delete / rename in this pass — only rewrite content of a file
@@ -1860,6 +1869,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   contextWindowSelection: true, initialized: true, cliUpdating: true, startupStatus: true, session: true, sessionTarget: true, otherAgentModels: true, sessionName: true, sessionGoal: true, composerDraftSession: true, modelChanged: true,
   modeChanged: true, openModePopover: true, voiceState: true, voiceConfigured: true,
   voicePartial: true, voiceSubmit: true, voiceTranscript: true, voiceError: true,
+  envEntryChanged: true, envEntryValue: true,
   chips: true, pasteTextSettled: true, commandsUpdate: true, mentionResults: true, projectDirListing: true, projectFileContent: true, projectFileWriteResult: true, gitStatusResult: true, gitPullRequestResult: true, gitFileDiffResult: true, turnFileDiffResult: true, turnDiffBaseline: true, gitRunResult: true, userMessage: true, steerPreview: true, agentStart: true,
   providerConfigContent: true, providerConfigWriteResult: true,
   thoughtChunk: true, messageChunk: true, forkPointsCleared: true, media: true, userMessageChunk: true,
@@ -1902,7 +1912,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   setRepoArchived: true, setRepoColor: true, setRepoIcon: true,
   resumeSession: true, renameSession: true, deleteSession: true,
   clearAllSessions: true, pickFile: true, mentionQuery: true, addMentionFile: true,
-  listProjectDir: true, readProjectFile: true, writeProjectFile: true,
+  listProjectDir: true, readProjectFile: true, writeProjectFile: true, changeEnvEntry: true, revealEnvEntry: true,
   readProviderConfig: true, writeProviderConfig: true, restartProviderSession: true,
   gitStatus: true, gitPullRequestStatus: true, gitCreatePullRequest: true, gitFileDiff: true, turnFileDiff: true, turnFileOpenDiff: true, gitRun: true,
   pasteImage: true, pasteText: true, uploadFile: true, voiceStart: true,

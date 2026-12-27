@@ -1265,6 +1265,14 @@ adapter initializes a fresh permission preset.
 The full pedagogical write-up lives in
 [research/understanding-plan-mode.md](../research/understanding-plan-mode.md).
 
+### Environment files
+
+The host advertises `envFiles`. For `.env` and `.env.*`, `readProjectFile` replies with `kind: "env"`, names, empty flags and a host-generated revision. Generic previews, saves, Changes and turn patches refuse protected paths, including aliases to protected files. The desktop Files panel uses the same host module over its local IPC. A linked page hides raw text for matching paths if the host predates the capability.
+
+`useEnvEntry` in `src/env-file.ts` opens one existing file under the authorized project root. A mutation selects an occurrence by the row ID from that revision. Duplicate names remain in file order and an edit changes only the selected occurrence. Adding and renaming reject a name already present on another row. The file is read as UTF-8. An ambiguous line ends discovery and disables mutations. The host writes through a same-directory temporary file, preserves permissions and checks the revision again before the atomic rename. New values are represented literally for Node and dotenv and refused if they cannot round-trip in the supported syntax.
+
+Only a local webview can request a value for one row. In VS Code, a project `.env` link in chat opens that key list, with an action to open the source in the native editor. Remote value changes require authenticated encrypted ingress and run against the same revision check. The response carries the updated key list. Files keeps revealed values and input fields in the current view's memory.
+
 ## Module map
 
 The Changes view uses the checkout root for Git status, diff, commit and
