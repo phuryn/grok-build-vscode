@@ -72,7 +72,10 @@ describe("host-owned turn baselines", () => {
     if (event === "new-turn") beginTurn(session);
     else if (event === "session-reset") session.gen++;
     else if (event === "turn-end") session.turnToken = undefined;
-    else sidebar.emit(session, { type: event });
+    else if (event === "permissionRequest") sidebar.emit(session, { type: event, req: {
+      id: 1, sessionId: "chat", toolCall: { toolCallId: "write", title: "Edit a.ts", kind: "edit" }, options: [],
+    } });
+    else sidebar.emit(session, { type: event, call: {} });
     resolve({ sha: SHA, untracked: new Map([["a.ts", BLOB]]) });
     await settle();
     expect(sidebar.turnDiffBaselines.get(identity.turnId).sha).toBeUndefined();
@@ -171,6 +174,15 @@ describe("host-local whole-file turn diff tabs", () => {
     expect(status).not.toHaveBeenCalled();
     expect(before).toHaveBeenCalledWith("/repo", "a.ts", { sha: SHA, untracked });
     expect(sidebar.host.openDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a protected path before opening the native VS Code turn diff", async () => {
+    const { sidebar, before, disk, request } = openFixture();
+    sidebar.turnDiffBaselines.get("turn").untracked = new Map([[".env.local", BLOB]]);
+    await sidebar.onMessage({ ...request, path: ".env.local" }, "local");
+    expect(before.mock.calls.length).toBe(0);
+    expect(disk.mock.calls.length).toBe(0);
+    expect(sidebar.host.openDiff.mock.calls.length).toBe(0);
   });
 
   it.each([{ turnId: "expired" }, { turnId: SHA }, { cwd: "/other" }, { path: "unknown.ts" }, { path: "../secret" }])(

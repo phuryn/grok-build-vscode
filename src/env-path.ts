@@ -5,7 +5,7 @@ export const ENV_FILE_PREVIEW = "Open this file in Files to manage its keys.";
 
 export function isEnvFileName(file: string): boolean {
   const name = file.split(/[\\/]/).at(-1)?.split(":", 1)[0].replace(/[. ]+$/, "") ?? "";
-  return /^\.env(?:\.|$)/i.test(name);
+  return /^\.env(?:\.|$)/i.test(name) && !/\.(?:example|sample|template|dist)$/i.test(name);
 }
 
 /** Use the native realpath on Windows to resolve both links and long names. */

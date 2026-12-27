@@ -1,6 +1,7 @@
 import { isImageChip, isImplicitChip, isPastedTextChip, PASTED_TEXT_NAME, type FileChip } from "./chips";
 import type { PromptContentBlock } from "./acp";
 import { STAGED_IMAGE_TAG_HINT, WORKSPACE_IMAGE_TAG_HINT } from "./image-history";
+import { isProtectedContentPath } from "./env-path";
 
 export interface PromptBuilderDeps {
   readFile: (path: string) => string;
@@ -96,6 +97,10 @@ export function buildPrompt(
   for (const chip of chips) {
     if (chip.hidden || isPastedTextChip(chip)) continue;
     if (chip.selectionStart && chip.selectionEnd) {
+      if (isImplicitChip(chip) && isProtectedContentPath(chip.path, true)) {
+        openInEditor.push(chip.relPath);
+        continue;
+      }
       // Existing restore parsers consume each path line verbatim. Keep the
       // range on a separate line so older clients can still open the file.
       const reference = `${chip.relPath}\n  Selected lines: ${chip.selectionStart}-${chip.selectionEnd}`;

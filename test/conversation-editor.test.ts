@@ -683,10 +683,10 @@ describe("VS Code conversation editor", () => {
     expect(controller.focused).toBe(sidebar);
   });
 
-  it("keeps the last file and selected lines in the editor chat for the owning project", async () => {
+  it.each(["notes.txt", ".env.local"])("keeps %s in the editor chat for the owning project", async name => {
     const { beside, panels, controller, host, first, second, sidebar } = setup();
     const cwd = mkdtempSync(join(tmpdir(), "split-chip-"));
-    const file = join(cwd, "notes.txt");
+    const file = join(cwd, name);
     try {
       first.cwd = cwd;
       sidebar.cwd = cwd;
@@ -702,7 +702,9 @@ describe("VS Code conversation editor", () => {
       await beside("two");
       panels[1].receive({ type: "ready" });
       controller.refreshImplicitChips();
-      expect(first.chips).toMatchObject([{ path: file, relPath: "notes.txt", selectionStart: 2, selectionEnd: 4 }]);
+      expect(first.chips).toMatchObject([{ path: file, relPath: name }]);
+      expect(first.chips[0].selectionStart).toBe(name === ".env.local" ? undefined : 2);
+      expect(first.chips[0].selectionEnd).toBe(name === ".env.local" ? undefined : 4);
       expect(second.chips).toEqual([]);
       expect(sidebar.chips).toEqual([]);
     } finally {

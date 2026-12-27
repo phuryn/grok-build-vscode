@@ -29,11 +29,16 @@ describe("environment files", () => {
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "afk-env-test-")); });
   afterEach(() => fs.rmSync(root, { force: true, recursive: true }));
 
-  it("routes every .env spelling to names or a refusal, leaving ordinary text files readable", async () => {
-    write(`FIRST=${dummy}\nEMPTY=`, ".env.example");
+  it("routes protected .env spellings to names or a refusal and keeps samples readable", async () => {
+    write(`FIRST=${dummy}\nEMPTY=`, file);
+    for (const sample of [".env.example", ".env.local.sample", ".env.template", ".env.dist"]) {
+      write("FIRST=\n", sample);
+      expect(readEnvFilePreview(root, sample)).toBeUndefined();
+      expect(readTreeFile(root, sample).ok).toBe(true);
+    }
     write(`FIRST=${dummy}`, ".ENV");
     write("regular text", "notes.txt");
-    for (const name of [".env.example", "./.env.example", ".ENV"]) {
+    for (const name of [file, `./${file}`, ".ENV"]) {
       expect(list(name).entries[0].name).toBe("FIRST");
       expect(readTreeFile(root, name).ok).toBe(false);
       expect(writeTreeFile(root, name, "", { size: 0, mtimeMs: 0 }, {}).ok).toBe(false);
@@ -42,7 +47,7 @@ describe("environment files", () => {
     expect(readTreeFile(root, "notes.txt").ok).toBe(true);
     const spawn = vi.fn();
     for (const [name, options] of [[".ENV", {}],
-      ["notes.txt", { origPath: ".env.example" }], [".env.deleted", { baselineBlob: "z" }]] as const) {
+      ["notes.txt", { origPath: file }], [".env.deleted", { baselineBlob: "z" }]] as const) {
       expect((await readGitFileDiff(root, name, { io: { execFile: spawn as never }, ...options })).ok).toBe(false);
     }
     expect(spawn).not.toHaveBeenCalled();

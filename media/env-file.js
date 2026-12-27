@@ -28,7 +28,8 @@
   };
 
   function isEnvPath(file) {
-    return /^\.env(?:\.|:|$)/i.test(String(file || "").split(/[\\/]/).at(-1)?.replace(/[. ]+$/, "") || "");
+    const name = String(file || "").split(/[\\/]/).at(-1)?.split(":", 1)[0].replace(/[. ]+$/, "") || "";
+    return /^\.env(?:\.|$)/i.test(name) && !/\.(?:example|sample|template|dist)$/i.test(name);
   }
 
   function paintIcon(element, icon) {
