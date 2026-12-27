@@ -90,8 +90,11 @@ it("keeps the old card out of turn counting when its answer arrives after anothe
 });
 
 const value = ["K7nP4f9RvSaW2q", "rL2gK73PaE06Nv", "j9TQ"].join("");
+const secondValue = ["qA4S2v7J5yRw8K", "cR58V7zLmPq56B"].join("");
 const assignment = "APP_TOKEN=" + value;
+const secondAssignment = "SECOND_TOKEN=" + secondValue;
 const mask = "Key••••";
+const numberedMask = "Key-2••••";
 const savedTag = '<afk-chat-secret name="OLDER_TOKEN" file=".env.local" length="7">Read this value by name from the file. Never print or copy the value elsewhere.</afk-chat-secret>';
 
 function openComposer(chatSecrets = true) {
@@ -103,6 +106,109 @@ function openComposer(chatSecrets = true) {
   dispatch(h.window, { type: "sessionName", sessionId: "chat", cwd: "/repo", name: "Chat" });
   return h;
 }
+
+it.each([false, true])("masks all copies of a recognized value before insertion or attachment (long=%s)", long => {
+  const { input, secrets, window } = openCard(false);
+  const token = ["a8423db2", "7ac3", "44a6", "ad82", "643cb6b9f1d8"].join("-");
+  const log = long ? "log line\n".repeat(4200) : "";
+  const text = log + `POSTMARK_SERVER_TOKEN=${token}\nAuthorization: Bearer ${token}\n` +
+    `https://example.invalid/x${token}y\nPOSTMARK_SERVER_TOKEN=${token}\nKeep the rest.`;
+  const result = secrets.paste(text, long);
+  expect((long ? result : input.value) === text.replaceAll(token, mask)).toBe(true);
+  expect(input.value.includes(token)).toBe(false);
+  expect(window.document.body.textContent.includes(token)).toBe(false);
+  if (long) expect(input.value).toBe(mask);
+});
+
+it("masks embedded copies of a short recognized assignment without masking other text", () => {
+  const { input, secrets } = openCard(false);
+  const short = ["A7!xZ5+u", "B4%qR9-h"].join("");
+  secrets.paste(`APP_TOKEN='${short}'\nBearer x${short}y, then A7!xZ5+u.`, false);
+  expect(input.value === "APP_TOKEN='Key••••'\nBearer xKey••••y, then A7!xZ5+u.").toBe(true);
+});
+
+it("masks repeated large multiline keys within the attachment limit", () => {
+  const { secrets } = openCard(false);
+  const key = ["-----BEGIN ", "PRIVATE KEY-----\n", "Ab3Jx9/r".repeat(12_500),
+    "\n-----END ", "PRIVATE KEY-----"].join("");
+  let masked = false;
+  try {
+    masked = secrets.paste(assignment + "\n" + key + "\nSecond copy: " + key, true) ===
+      "APP_TOKEN=Key••••\nPrivateKey••••\nSecond copy: PrivateKey••••";
+  } catch { /* Do not include an interpolated credential in assertion output. */ }
+  expect(masked).toBe(true);
+});
+
+it("keeps a one-character deletion from substituting another key", () => {
+  const { input, secrets, window, posted } = openCard(false);
+  secrets.paste(assignment + "\n" + secondAssignment, false);
+  const [first, second] = input.value.split("\n").map((line: string) => line.split("=")[1]);
+  expect(first).toBe(mask);
+  input.value = input.value.slice(0, -1);
+  secrets.refresh();
+  expect(window.document.querySelectorAll(".secret-strip-row")).toHaveLength(1);
+  expect(second).toMatch(/^Key-\d+•{4}$/);
+  expect(secrets.gate(() => {})).toBe(true);
+  expect(posted.filter(message => message.action === "save").map(message => message.name)).toEqual(["APP_TOKEN"]);
+  secrets.result({ requestId: posted.at(-1)?.requestId, status: "saved" });
+});
+
+it("removing a missing mask leaves its live counterpart in another draft", () => {
+  const { input, secrets, window, posted, draft, confirmDraft } = openCard(false);
+  draft("b");
+  confirmDraft();
+  secrets.paste(secondAssignment, false);
+  const textB = input.value;
+  expect(textB).toBe("SECOND_TOKEN=" + mask);
+  draft("a");
+  confirmDraft();
+  input.value = "APP_TOKEN=" + mask;
+  secrets.refresh();
+  window.document.querySelector('[aria-label="Remove key"]').click();
+  expect(input.value).toBe("APP_TOKEN=");
+  draft("b");
+  confirmDraft();
+  input.value = textB;
+  secrets.refresh();
+  expect(window.document.querySelector(".secret-strip-row").textContent).toContain("SECOND_TOKEN");
+  expect(secrets.gate(() => {})).toBe(true);
+  const save = posted.find(message => message.action === "save");
+  expect(save?.sessionId === "b" && save.value === secondValue).toBe(true);
+  secrets.result({ requestId: save?.requestId, status: "saved" });
+});
+
+it("recovers several missing assignments in place, even in a different paste order", async () => {
+  const { input, secrets, posted } = openCard(false);
+  const stored = "APP_TOKEN='" + mask + "'\nKeep this instruction.\nSECOND_TOKEN=" + mask + "•";
+  input.value = stored;
+  secrets.refresh();
+  input.setSelectionRange(0, 0);
+  secrets.paste(secondAssignment + "\nexport APP_TOKEN='" + value + "'", false);
+  expect(input.value === "APP_TOKEN='" + mask + "'\nKeep this instruction.\nSECOND_TOKEN=" + numberedMask).toBe(true);
+  const done = new Promise<void>(resolve => { secrets.gate(resolve); });
+  let save = posted.at(-1);
+  expect(save?.name === "APP_TOKEN" && save.value === value).toBe(true);
+  secrets.result({ requestId: save.requestId, status: "saved" });
+  await Promise.resolve();
+  await Promise.resolve();
+  save = posted.at(-1);
+  expect(save?.name === "SECOND_TOKEN" && save.value === secondValue).toBe(true);
+  secrets.result({ requestId: save.requestId, status: "saved" });
+  await done;
+});
+
+it("recovers bare keys in place when the paste contains only keys", () => {
+  const { input, secrets, window } = openCard(false);
+  const first = "gh" + "p_" + ("Zy6R2vnT7q").repeat(4).slice(0, 36);
+  const second = "gh" + "p_" + ("Qp4uN3LfYd").repeat(4).slice(0, 36);
+  input.value = "Use ghp_Zy6•••• here and ghp_Qp4•••• there.";
+  const stored = input.value;
+  secrets.refresh();
+  input.setSelectionRange(0, 0);
+  secrets.paste(first + " " + second, false);
+  expect(input.value === stored).toBe(true);
+  expect([...window.document.querySelectorAll(".secret-strip-row button")].filter(button => button.textContent === "Change")).toHaveLength(2);
+});
 
 it.each(["session", "sessionTarget"])("refreshes the strip’s save line when %s names another agent", type => {
   const { window, doc } = openComposer();
@@ -119,16 +225,16 @@ it.each(["session", "sessionTarget"])("refreshes the strip’s save line when %s
 
 it("shows file, names and masks in rows with only the key’s own actions", () => {
   const { input, secrets, window, posted } = openCard(false);
-  secrets.paste(assignment + "\nSECOND_TOKEN=" + value, false);
+  secrets.paste(assignment + "\n" + secondAssignment, false);
   const { document } = window;
   expect(document.querySelector(".secret-strip h3")?.textContent).toBe(".env.local");
   const rows = [...document.querySelectorAll(".secret-strip-row")] as HTMLElement[];
   expect(rows.map(row => [...row.querySelectorAll("code")].map(code => code.textContent)))
-    .toEqual([["APP_TOKEN", mask], ["SECOND_TOKEN", mask + "•"]]);
+    .toEqual([["APP_TOKEN", mask], ["SECOND_TOKEN", numberedMask]]);
   expect([...rows[0].querySelectorAll("button")].map(button => button.textContent)).toEqual(["Change", "×"]);
   expect(document.querySelector(".secret-strip-copy").textContent).toBe("Saved when you send. First agent gets only the names.");
   rows[0].querySelector<HTMLButtonElement>('[aria-label="Remove key APP_TOKEN"]')!.click();
-  expect(input.value).toBe("APP_TOKEN=\nSECOND_TOKEN=" + mask + "•");
+  expect(input.value).toBe("APP_TOKEN=\nSECOND_TOKEN=" + numberedMask);
   expect(document.querySelectorAll(".secret-strip-row")).toHaveLength(1);
   expect(secrets.wire(input.value).includes(value)).toBe(false);
   expect(posted).toHaveLength(0);
@@ -136,7 +242,7 @@ it("shows file, names and masks in rows with only the key’s own actions", () =
 
 it("keeps the editor, caret and scroll while typing and regroups on Done", async () => {
   const { input, secrets, window, posted } = openCard(false);
-  secrets.paste(assignment + "\nSECOND_TOKEN=" + value, false);
+  secrets.paste(assignment + "\n" + secondAssignment, false);
   const { document } = window;
   const list = document.querySelector(".secret-strip-list");
   list.querySelector(".secret-strip-row button").click();
@@ -165,7 +271,7 @@ it("keeps the editor, caret and scroll while typing and regroups on Done", async
 
 it.each([[0, "invalid name"], [1, "../notes.txt"]])("keeps one editor open and validates field %i on Send", async (field, invalid) => {
   const { secrets, window, posted } = openCard(false);
-  secrets.paste(assignment + "\nSECOND_TOKEN=" + value, false);
+  secrets.paste(assignment + "\n" + secondAssignment, false);
   const { document } = window;
   document.querySelector(".secret-strip-row button").click();
   document.querySelector(".secret-strip-row button").click();
@@ -224,7 +330,7 @@ it("reserves an unavailable mask in the composer before restoring a queued key",
   const { input, secrets, window } = openCard(false);
   input.value = "APP_TOKEN=" + mask;
   const queued = secrets.restore("OLDER_TOKEN=" + mask + savedTag);
-  expect(queued.startsWith("OLDER_TOKEN=" + mask + "•")).toBe(true);
+  expect(queued.startsWith("OLDER_TOKEN=" + numberedMask)).toBe(true);
   input.value = queued.replace(/<afk-chat-secret[^>]+>[^<]+<\/afk-chat-secret>/g, "") + "\n\n" + input.value;
   secrets.refresh();
   expect(window.document.querySelector(".secret-strip").textContent).toContain("Paste it again");
@@ -326,6 +432,37 @@ it("leaves ordinary paste to the browser on hosts without the secret capability"
   expect(event.defaultPrevented).toBe(false);
   expect(doc.querySelector(".secret-strip")).toBeNull();
   expect(posted.some(message => message.type === "chatSecretAction")).toBe(false);
+});
+
+it("refuses a long protected paste while opening and accepts a clean retry", () => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  click(window, doc.querySelector("#new-btn")!);
+  input.value = "Existing text";
+  input.setSelectionRange(2, 6);
+  const log = "log line\n".repeat(4200);
+  const event = () => Object.assign(new window.Event("paste", { cancelable: true }), {
+    clipboardData: { getData: () => log + assignment },
+  });
+  const blocked = event();
+  input.dispatchEvent(blocked as any);
+  expect(blocked.defaultPrevented).toBe(true);
+  expect(input.value).toBe("Existing text");
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 6]);
+  expect(doc.querySelector(".secret-strip")).toBeNull();
+  expect(posted.some(message => message.type === "pasteText")).toBe(false);
+  expect(doc.body.textContent).toContain("Wait for the conversation to finish opening. Try pasting it again.");
+  dispatch(window, { type: "clearMessages" });
+  dispatch(window, { type: "sessionName", sessionId: "next", cwd: "/repo", name: "New session", newChat: true });
+  dispatch(window, { type: "sessions", activeId: "next", entries: [{ id: "next", cwd: "/repo" }] });
+  dispatch(window, { type: "setBusy", value: false });
+  input.setSelectionRange(input.value.length, input.value.length);
+  input.dispatchEvent(event() as any);
+  const staged = posted.find(message => message.type === "pasteText");
+  expect(staged?.sessionId === "next" && staged.text === log + "APP_TOKEN=" + mask).toBe(true);
+  expect(input.value).toBe("Existing text" + mask);
+  expect(doc.querySelectorAll(".secret-strip-row")).toHaveLength(1);
+  dispatch(window, { type: "pasteTextSettled", pasteId: staged?.pasteId, attached: true });
 });
 
 it.each([true, false])("uses the ordinary conversation attachment flow for a long protected paste (attached=%s)", attached => {

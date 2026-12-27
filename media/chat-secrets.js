@@ -37,7 +37,7 @@
     const { input, composer, messages, l10n, post, uid, confirm, id, draftId = id, draftReady = () => true,
       encrypted, hostOnline, startWorktree,
       agent, computer, onEdit, addCard, cardTitle, lockIcon, checkIcon } = options;
-    const { scan, visiblyHidden } = globalThis.GrokChatSecretFormats;
+    const { scan, visiblyHidden, maskSuffix } = globalThis.GrokChatSecretFormats;
     const entries = new Map();
     const requests = new Map();
     const cards = new Map();
@@ -82,7 +82,10 @@
     }
 
     function unusedLabel(label, reserved) {
-      while (entries.has(label) || reserved.has(label)) label += "•";
+      const base = label.replace(maskSuffix, "");
+      for (let i = 2; entries.has(label) || reserved.has(label); i++) {
+        label = base + "-" + i + "••••";
+      }
       return label;
     }
 
@@ -242,7 +245,7 @@
           const lock = node("span", "secret-icon");
           lock.setAttribute("aria-hidden", "true");
           lock.innerHTML = lockIcon;
-          heading.append(lock, node("span", "", file || l10n("File unavailable")));
+          heading.append(lock, node("span", "", file || l10n("Key missing")));
           group.append(heading);
           groups.set(file, group);
         }
@@ -285,45 +288,73 @@
       const active = current();
       const reserved = new Set(active.map(({ entry }) => entry.mask));
       const selectedNames = new Set(active.map(({ entry }) => entry.name));
-      const [first] = found;
       const assignment = /^(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*(["']?)$/;
-      const before = text.slice(0, first.start);
-      const assignmentLine = before.split("\n").at(-1);
-      const prefix = first.assignedName && assignment.exec(assignmentLine.trim());
-      const onlyKey = text.trim() === first.raw ||
-        (prefix && !before.slice(0, -assignmentLine.length).trim() && text.slice(first.end).trim() === prefix[2]);
-      const recovering = !long && found.length === 1 && (onlyKey || prefix) &&
-        active.find(({ entry, start }) => entry.value === undefined && !entry.saved && entry.mask.startsWith(first.mask) &&
-          (!prefix || assignment.exec(input.value.slice(0, start).split("\n").at(-1).trim())?.[1] === first.name));
-      if (recovering) reserved.delete(recovering.entry.mask);
-      let safe = "";
-      let pos = 0;
-      const labels = [];
-      for (const item of found) {
-        const label = unusedLabel(recovering ? recovering.entry.mask : item.mask, reserved);
+      const lineStart = (source, start) => source.lastIndexOf("\n", start - 1) + 1;
+      const byValue = new Map();
+      const items = found.map(item => {
+        const start = lineStart(text, item.start);
+        const prefix = item.assignedName && assignment.exec(text.slice(start, item.start).trim());
+        const span = { item, prefix, start: prefix ? start : item.start,
+          end: item.end + Number(!!prefix?.[2] && text[item.end] === prefix[2]) };
+        if (!byValue.has(item.value)) byValue.set(item.value, span);
+        return span;
+      });
+      const onlyKeys = items.every(({ start }, i) => !text.slice(items[i - 1]?.end ?? 0, start).trim()) &&
+        !text.slice(items.at(-1).end).trim();
+      const unique = [...byValue.values()];
+      const recovering = !long && (onlyKeys || (items.length === 1 && items[0].prefix)) ?
+        unique.map(({ item, prefix }) => {
+          const matches = active.filter(({ entry, start }) => entry.value === undefined && !entry.saved &&
+            entry.mask.replace(maskSuffix, "••••") === item.mask &&
+            (!prefix || assignment.exec(input.value.slice(lineStart(input.value, start), start).trim())?.[1] === item.name));
+          return matches.every(({ entry }) => entry.mask === matches[0].entry.mask) ? matches[0] : undefined;
+        }) : [];
+      const recover = recovering.length > 0 && recovering.every(Boolean) &&
+        new Set(recovering.map(({ entry }) => entry.mask)).size === unique.length;
+      const labels = new Map();
+      const restored = new Map();
+      for (const [i, { item }] of unique.entries()) {
+        const missing = recover ? recovering[i].entry.mask : undefined;
+        if (missing) reserved.delete(missing);
+        const label = unusedLabel(missing?.replace(/•{4,}$/, "••••") ?? item.mask, reserved);
         const suggested = item.name || "TEMP_KEY_" + ++tempName;
         let name = suggested;
         if (!item.assignedName) for (let i = 2; selectedNames.has(name); i++) name = suggested + "_" + i;
         selectedNames.add(name);
         const entry = { draft, mask: label, name, file: defaultFile, value: item.value };
         entries.set(label, entry);
-        labels.push(label);
-        safe += text.slice(pos, item.start) + label;
-        pos = item.end;
+        labels.set(item.value, label);
+        if (missing) restored.set(missing, label);
+      }
+      const byRaw = new Map(found.map(({ raw, value }) => [raw, labels.get(value)]));
+      const copies = [];
+      for (const [raw, label] of byRaw) {
+        for (let start = text.indexOf(raw); start !== -1; start = text.indexOf(raw, start + 1)) {
+          copies.push({ start, end: start + raw.length, label });
+        }
+      }
+      copies.sort((a, b) => a.start - b.start || b.end - a.end);
+      let safe = "";
+      let pos = 0;
+      for (const { start, end, label } of copies) {
+        if (end <= pos) continue;
+        safe += text.slice(pos, start) + label;
+        pos = end;
       }
       safe += text.slice(pos);
-      if (recovering) {
-        const { start, entry } = recovering;
-        const end = start + entry.mask.length;
-        if (onlyKey) {
-          input.setRangeText(labels[0], start, end, "end");
-        } else {
-          const lineStart = input.value.lastIndexOf("\n", start - 1) + 1;
-          const quote = assignment.exec(input.value.slice(lineStart, start).trim())?.[2];
-          input.setRangeText(safe, lineStart, end + (quote === input.value[end] ? 1 : 0), "end");
+      if (recover && onlyKeys) {
+        for (const { entry, start } of active.reverse()) {
+          const label = restored.get(entry.mask);
+          if (label && label !== entry.mask) input.setRangeText(label, start, start + entry.mask.length, "preserve");
         }
+      } else if (recover) {
+        const { start, entry } = recovering[0];
+        const end = start + entry.mask.length;
+        const line = lineStart(input.value, start);
+        const quote = assignment.exec(input.value.slice(line, start).trim())?.[2];
+        input.setRangeText(safe, line, end + (quote === input.value[end] ? 1 : 0), "end");
       } else {
-        input.setRangeText(long ? labels.join(" ") : safe, input.selectionStart, input.selectionEnd, "end");
+        input.setRangeText(long ? [...labels.values()].join(" ") : safe, input.selectionStart, input.selectionEnd, "end");
       }
       notice = "";
       onEdit();

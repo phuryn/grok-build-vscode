@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
 
 const alpha = { cwd: "/work/alpha", label: "Alpha", available: true };
@@ -15,6 +16,7 @@ function boot(opts: {
   selected?: string;
   active?: string;
   caps?: Record<string, boolean>;
+  secrets?: boolean;
 } = {}) {
   const { surface = "phone", entries = [alpha, beta, offline], selected = beta.cwd, active = selected, caps = capabilities } = opts;
   const remote = surface === "phone" || surface === "browser";
@@ -23,6 +25,11 @@ function boot(opts: {
     remote,
     vscode: surface === "vscode",
     beforeScripts(window) {
+      if (opts.secrets) {
+        for (const script of ["chat-secret-formats.js", "chat-secrets.js"]) {
+          window.eval(readFileSync(new URL("../media/" + script, import.meta.url), "utf8"));
+        }
+      }
       Object.defineProperty(window, "innerWidth", { value: surface === "phone" ? 390 : 1280 });
       if (surface === "phone" || opts.coarse) Object.defineProperty(window, "matchMedia", {
         value: (query: string) => ({ matches: /hover: none|pointer: coarse/.test(query) && (surface === "phone" || !query.includes("max-width")) }),
@@ -566,6 +573,40 @@ describe("New session in the rail", () => {
     expect(where.hidden).toBe(surface === "desktop");
     expect(project.disabled).toBe(false);
     expect(where.disabled).toBe(false);
+  });
+
+  it("carries pasted instructions and a key's chosen destination through the composer project picker", () => {
+    const h = boot({ surface: "desktop", secrets: true,
+      caps: { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true, chatSecrets: true } });
+    freshProject(h);
+    const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    const value = ["K7nP4f9RvSaW2q", "rL2gK73PaE06Nv", "j9TQ"].join("");
+    const event = Object.assign(new h.window.Event("paste", { cancelable: true }), {
+      clipboardData: { getData: () => "Keep these instructions.\nAPP_TOKEN=" + value },
+    });
+    input.dispatchEvent(event as any);
+    click(h.window, h.doc.querySelector(".secret-strip-row button")!);
+    const file = h.doc.querySelectorAll<HTMLInputElement>(".secret-strip-fields input")[1];
+    file.value = "sub/.env.local";
+    file.dispatchEvent(new h.window.Event("input"));
+    click(h.window, h.doc.querySelector(".secret-strip-fields button")!);
+    click(h.window, h.doc.getElementById("new-project-btn")!);
+    click(h.window, items(h.doc).find(button => button.textContent?.includes("Alpha"))!);
+    expect(input.value).toBe("Keep these instructions.\nAPP_TOKEN=Key••••");
+    const request = controls(h).at(-1)!;
+    expect(request).toMatchObject({ type: "selectRepo", cwd: alpha.cwd, newSession: true });
+    h.catalog(alpha.cwd);
+    dispatch(h.window, { type: "clearMessages" });
+    dispatch(h.window, { type: "session", sessionId: "empty-alpha", provider: "grok", models: [] });
+    dispatch(h.window, { type: "sessionName", sessionId: "empty-alpha", cwd: alpha.cwd, newChat: true });
+    dispatch(h.window, { type: "sessions", activeId: "empty-alpha", entries: [{ id: "empty-alpha", cwd: alpha.cwd }] });
+    dispatch(h.window, { type: "composerDraftSession", sessionId: "empty-alpha", draftId: request.draftId });
+    dispatch(h.window, { type: "setBusy", value: false });
+    expect(h.doc.querySelector(".secret-strip h3")?.textContent).toBe("sub/.env.local");
+    click(h.window, h.doc.getElementById("send-btn")!);
+    const save = h.posted.find(message => message.type === "chatSecretAction" && message.action === "save");
+    expect(save?.sessionId === "empty-alpha" && save.value === value).toBe(true);
+    dispatch(h.window, { type: "chatSecretResult", requestId: save?.requestId, status: "saved" });
   });
 
   it.each(["desktop", "phone", "browser"] as const)("starts in the open project and switches before sending on %s", (surface) => {

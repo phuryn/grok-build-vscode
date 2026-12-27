@@ -9442,7 +9442,7 @@
     updateSendButton();
   }
 
-  function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false, keepOpenDraft = false) {
+  function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false, keepOpenDraft = false, projectText) {
     if (composerSessionId === sessionId) return;
     parkWorktreeDraft();
     for (const settle of imageWaits.values()) settle();
@@ -9477,6 +9477,7 @@
     const carryHandBack = IS_REMOTE && (completingLoad || returningFromClick)
       && composerSessionId !== null && handedBackFrom === composerSessionId;
     const carryDraft = (carryHandBack && !composerNewDraftKey) || keepOpenDraft;
+    const carryText = carryDraft || projectText !== undefined;
     handedBackFrom = null;
     recalledPrompt = null;
     if (continuationCarry && sessionId && continuationCarry.from === composerSessionId) {
@@ -9506,7 +9507,7 @@
       const previous = keepTyped ? composerLoadDraft : { text: composerWireText(), chips: composerRestoredChips };
       const pending = composerDrafts.get(composerSessionId);
       if (composerNewDraftKey && (!pending?.worktreeDraftKey || pending.text !== previous.text)) {
-        if (!carryDraft && previous.text) {
+        if (!carryText && previous.text) {
           if (!keepTyped) chatSecrets?.moveDraft(composerSessionId, composerNewDraftKey);
           composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [],
             ...(composerEditProjectKey ? { projectKey: composerEditProjectKey } : {}) });
@@ -9514,8 +9515,8 @@
         else composerDrafts.delete(composerNewDraftKey);
       }
       if (!pending?.worktreeDraftKey) {
-        if (!carryDraft && ((!composerNewDraftKey && previous.text) || previous.chips.length)) composerDrafts.set(composerSessionId, {
-          text: composerNewDraftKey ? "" : previous.text, chips: previous.chips,
+        if (!carryDraft && ((!carryText && !composerNewDraftKey && previous.text) || previous.chips.length)) composerDrafts.set(composerSessionId, {
+          text: carryText || composerNewDraftKey ? "" : previous.text, chips: previous.chips,
         });
         else composerDrafts.delete(composerSessionId);
       }
@@ -9523,7 +9524,7 @@
     const savedDraft = composerDrafts.get(sessionId);
     const draft = savedDraft?.worktreeDraftKey ? undefined : savedDraft;
     const previousSessionId = composerSessionId;
-    if (keepTyped || carryDraft || previousSessionId === null) chatSecrets?.moveDraft(previousSessionId, sessionId);
+    if (keepTyped || carryText || previousSessionId === null) chatSecrets?.moveDraft(previousSessionId, sessionId);
     composerSessionId = sessionId;
     if (keepTyped || carryDraft) {
       if (draft?.text && (keepOpenDraft ? composerWireText() !== draft.text : !composerWireText().includes(draft.text))) {
@@ -9531,7 +9532,7 @@
       }
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
     } else if (previousSessionId !== null || pendingComposerDrafts.has(sessionId)) {
-      restoreMentionDraft(draft?.text || "");
+      restoreMentionDraft(projectText ?? draft?.text ?? "");
       setComposerRestoredChips(draft?.chips || []);
     } else {
       // The first conversation a freshly built panel binds: put back what was
@@ -9725,21 +9726,13 @@
       pendingNewOpen = state.railTransition;
       // Attachments are held by the chat being left, so they stay parked with
       // it. Another project's chat would refuse them, or send without them.
-      const text = fields.carryDraft ? composerWireText() : "";
-      const transferredProjectDraft = fields.carryDraft && composerNewDraftKey;
+      // The composer project picker moves the text and its keys together.
+      const text = fields.carryDraft ? composerWireText() : undefined;
       // Only a bound New reply proves which chat opened. A worktree created
       // by the project sheet does not have a known checkout folder yet.
       pendingComposerDrafts.set(draftId, state.railTransition.expectsDraftReply && fields.repoCwd &&
         !(fields.fromProjectSheet && projectWherePick === "worktree") ? "new:" + cwdKey(fields.repoCwd) : undefined);
-      if (fields.carryDraft) chatSecrets?.moveDraft(composerSessionId, draftId);
-      switchComposerDraft(draftId);
-      if (text) {
-        // The composer project picker deliberately moves the in-progress
-        // prompt. Do not leave a second copy in its previous project.
-        if (transferredProjectDraft) composerDrafts.delete(transferredProjectDraft);
-        restoreMentionDraft(text);
-        renderInputHighlight();
-      }
+      switchComposerDraft(draftId, false, false, false, text);
       composerExpectedSessionId = null;
     } else {
       composerExpectedSessionId = fields.sessionId;
@@ -32553,7 +32546,8 @@ ${fullText}`
       return;
     }
     const longPaste = bytes > 32 * 1024;
-    const secretPaste = state.hostCaps?.chatSecrets && chatSecrets?.paste(pastedText, longPaste);
+    const owner = composerAttachmentTarget();
+    const secretPaste = (!longPaste || owner !== false) && state.hostCaps?.chatSecrets && chatSecrets?.paste(pastedText, longPaste);
     if (secretPaste) {
       e.preventDefault();
       pastedText = typeof secretPaste === "string" ? secretPaste : "";
@@ -32570,7 +32564,6 @@ ${fullText}`
     }
     if (!pasteId && blobs.length === 0) return;
     e.preventDefault();
-    const owner = composerAttachmentTarget();
     if (owner === false) {
       // The visible composer is already for the destination, but the host
       // may still be opening it or be bound to the conversation being left.

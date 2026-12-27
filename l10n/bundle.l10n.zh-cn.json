@@ -417,7 +417,7 @@
   "Failed": "失败",
   "Failed: {0}": "失败：{0}",
   "File": "文件",
-  "File unavailable": "文件不可用",
+  "Key missing": "密钥缺失",
   "Files": "文件",
   "Files stay as they are.": "文件保持原样。",
   "Fills in after the next reply.": "下次回复后显示。",
