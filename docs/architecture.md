@@ -923,16 +923,19 @@ local messaging.
 
 When the composing session has the messaging tools, typing `@` searches that
 directory for live chat titles before listing files. The picker omits the
-current chat and conversations that cannot receive a message. The selected
-handle travels with the authored text through queued sends and drafts. The
+current chat and conversations that cannot receive a message. Enter gives the
+current query up to 1.5 seconds to answer. An intact chat mention keeps its
+recipient when the caret is at its end. The selected handle travels with the
+authored text through queued sends, drafts and desktop pane promotion. The
 user-facing text contains only the mention's title, including in Copy and
 Edit. A handle belongs to a live client on its issuing host. Replacing the
 client or restarting the host can make a saved mention unavailable.
 
 `AgentPeerMessaging` issues opaque handles for remote rows and for the sender
 named in an incoming message. A handle resolves on its issuing host to the
-other device and that device's own live conversation handle. The receiver
-resolves the target again before enqueueing. Dedicated peer ingress admits
+other device and that device's own live conversation handle. After a reconnect,
+the original device's directory must still contain that exact live handle.
+The receiver resolves the target again before enqueueing. Dedicated peer ingress admits
 `list_sessions`, `deliver` and `receipt` through the default-deny table in
 `remote-policy.ts`. Incoming requests use a separate path from browser
 messages and take their machine label from the roster.
@@ -1284,13 +1287,13 @@ The host advertises `envFiles`. For `.env` and `.env.*`, `readProjectFile` repli
 
 `useEnvEntry` in `src/env-file.ts` opens one existing file under the authorized project root. A mutation selects an occurrence by the row ID from that revision. Duplicate names remain in file order and an edit changes only the selected occurrence. Adding and renaming reject a name already present on another row. The file is read as UTF-8. An ambiguous line ends discovery and disables mutations. The host writes through a same-directory temporary file, preserves permissions and checks the revision again before the atomic rename. New values are represented literally for Node and dotenv and refused if they cannot round-trip in the supported syntax.
 
-Only a local webview can request a value for one row. In VS Code, a project `.env` link in chat opens that key list, with an action to open the source in the native editor. Remote value changes require authenticated encrypted ingress and run against the same revision check. The response carries the updated key list. Files keeps revealed values and input fields in the current view's memory.
+Only a local webview can request a value for one row. In VS Code, a project `.env` link in chat opens the list from that conversation's folder, with an action to open the source in the native editor. Remote value changes require authenticated encrypted ingress and run against the same revision check. The response carries the updated key list. The view keeps unfinished edits while other rows change. Replacing a filled value requires a value, and a new key can be added empty.
 
 ### Secrets in chat
 
-`chatSecrets` enables the shared composer’s [paste recognition](chat-secret-formats.md) and secret cards. `request_secret` returns immediately when a compatible view is available for that conversation. An answer closes the request in its views and is delivered after the current turn by the host, without using the agent-message inbox. The result remains identifiable as host-authored on replay.
+`chatSecrets` enables the shared composer’s [paste recognition](chat-secret-formats.md) and secret cards. `request_secret` returns immediately when a compatible view is available. The host refreshes the cards for a live conversation once its view reports ready. An answer closes the request in its views and is delivered as a separate turn by the host, after the current turn. Edit and Rewind discard requests and undelivered answers from the turns they remove.
 
-Recognized pasted values live in the current page while the composer shows masks. Send first uses a dedicated write-only request bound to the conversation and waits for confirmation. The prompt carries the person’s text and the names and paths of saved keys. The shared chat annotation decoder restores the masked tags. On linked devices the request carries the value over the encrypted live transport. The opt-out explicitly releases a value to the normal message path.
+Recognized pasted values and their destinations stay with the conversation’s draft in page memory while the composer shows masks. Send first uses a dedicated write-only request bound to the conversation and waits for confirmation. The prompt carries the person’s text and the names and paths of saved keys. Removing a key from a long paste leaves its surrounding text available as an attachment. The shared chat annotation decoder restores the masked tags. On linked devices the request carries the value over the encrypted live transport. The opt-out explicitly releases a value to the normal message path.
 
 `saveChatSecret` uses the environment file parser and revision-checked writer. A missing file is created exclusively, with owner-only permissions on POSIX. The host checks whether Git ignores the target and asks before writing to a file that could be committed. A first send that would create a new worktree keeps the protected paste in the composer until the person chooses the current folder or opens the worktree.
 

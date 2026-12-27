@@ -6,6 +6,33 @@ import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 
 describe("host routing for the environment viewer", () => {
+  it("uses the conversation folder for environment links and their changes in a multi-folder window", async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "env-multi-root-"));
+    const first = path.join(cwd, "first");
+    const second = path.join(cwd, "second");
+    const relPath = ".env.local";
+    for (const [folder, name] of [[first, "FIRST_KEY"], [second, "SECOND_KEY"]]) {
+      fs.mkdirSync(folder);
+      fs.writeFileSync(path.join(folder, relPath), name + "=\n");
+    }
+    const session = new Session();
+    session.cwd = second;
+    const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+      focused: session, host: { workspaceRoot: () => first, canSwitchWorkspaceFolder: false, appendLine: vi.fn() },
+      postLocal: vi.fn(),
+    });
+    try {
+      const read = { type: "readProjectFile", cwd: second, relPath, requestId: "env-link" };
+      await sidebar.onMessage(read, "local");
+      const result = sidebar.postLocal.mock.lastCall?.[0];
+      expect(result?.env?.entries.map((entry: { name: string }) => entry.name)).toEqual(["SECOND_KEY"]);
+      await sidebar.onMessage({ ...read, type: "changeEnvEntry", action: "rename", id: 0,
+        name: "RENAMED_KEY", revision: result.env.revision }, "local");
+      expect(sidebar.postLocal.mock.lastCall?.[0].ok).toBe(true);
+      expect(fs.readFileSync(path.join(first, relPath), "utf8") === "FIRST_KEY=\n").toBe(true);
+      expect(fs.readFileSync(path.join(second, relPath), "utf8") === "RENAMED_KEY=\n").toBe(true);
+    } finally { fs.rmSync(cwd, { force: true, recursive: true }); }
+  });
   it("answers a legacy read with names, refuses its whole-file write, and reveals only to the local webview", async () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "env-host-test-"));
     const relPath = ".env.test";

@@ -100,7 +100,7 @@ describe("environment files", () => {
 
   it("round-trips literal values through Node and dotenv, with LF and CRLF files", () => {
     for (const eol of ["\n", "\r\n"]) {
-      for (const value of ["  blank edges  ", "x#y", `x'y`, `x"y`, `x'"y`, `$HOME \\path`, "x\\n\ny\n#z", ""]) {
+      for (const value of ["  blank edges  ", "x#y", `x'y`, `x"y`, `x'"y`, `$HOME \\path`, "x\\n\ny\n#z"]) {
         write(`KEY=${dummy}${eol}`);
         const request = { action: "replace", id: 0, value, relPath: file, revision: list().revision } as const;
         expect(useEnvEntry(root, request, false).ok).toBe(true);
@@ -111,6 +111,16 @@ describe("environment files", () => {
       }
     }
   }, 30_000);
+
+  it("rejects an empty replacement over a filled row and allows a new empty key", () => {
+    const before = "KEY=" + dummy;
+    write(before);
+    const parcel = { relPath: file, revision: list().revision };
+    expect(useEnvEntry(root, { ...parcel, action: "replace", id: 0, value: "" }, false).ok).toBe(false);
+    expect(read() === before).toBe(true);
+    expect(useEnvEntry(root, { ...parcel, action: "add", name: "NEW_KEY", value: "" }, false).ok).toBe(true);
+    expect(list().entries.map(({ name, empty }) => [name, empty])).toEqual([["KEY", false], ["NEW_KEY", true]]);
+  });
 
   it("renames and removes only the chosen duplicate, keeps the comment, and appends without adding an EOF newline", () => {
     write(`KEY=${dummy} # keep\nKEY=second`);

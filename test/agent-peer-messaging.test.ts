@@ -22,31 +22,65 @@ function network() {
   const peers = new Map<string, { host: PeerHost; channel: RemotePeerConnection }>();
   const writes: Array<{ from: string; to: string; envelope: string }> = [];
   let blockedSource: string | undefined;
-  const add = (deviceId: string, displayName: string, candidates: ReturnType<typeof session>[]) => {
-    const directory = new AgentSessionDirectory<Session>();
+  const add = (deviceId: string, displayName: string, candidates: ReturnType<typeof session>[],
+    directory = new AgentSessionDirectory<Session>()) => {
     const live = () => directory.list(candidates, "Local label");
     const changed = vi.fn();
     const messaging = new AgentPeerMessaging(live, () => channel, changed);
-    const channel = new RemotePeerConnection(() => deviceId, ({ to, id, envelope }) => {
-      writes.push({ from: deviceId, to, envelope });
-      if (deviceId !== blockedSource) peers.get(to)?.channel.accept({ t: "peer-message", from: deviceId, id, envelope });
-      return true;
-    }, (from, id, request) => messaging.receive(from, id, request));
-    const host = { deviceId, name: displayName, key: channel.publicKey };
-    peers.set(deviceId, { host, channel });
-    for (const [owner, { channel }] of peers) {
-      channel.accept({
-        t: "peer-roster",
-        peers: [...peers.values()].map(({ host }) => host).filter(host => host.deviceId !== owner),
-      });
-    }
-    return { messaging, channel, host, changed, live };
+    let channel: RemotePeerConnection;
+    const reconnect = () => {
+      channel?.close();
+      channel = new RemotePeerConnection(() => deviceId, ({ to, id, envelope }) => {
+        writes.push({ from: deviceId, to, envelope });
+        if (deviceId !== blockedSource) peers.get(to)?.channel.accept({ t: "peer-message", from: deviceId, id, envelope });
+        return true;
+      }, (from, id, request) => messaging.receive(from, id, request));
+      const host = { deviceId, name: displayName, key: channel.publicKey };
+      peers.set(deviceId, { host, channel });
+      for (const [owner, { channel }] of peers) {
+        channel.accept({
+          t: "peer-roster",
+          peers: [...peers.values()].map(({ host }) => host).filter(host => host.deviceId !== owner),
+        });
+      }
+    };
+    reconnect();
+    return { messaging, get channel() { return channel; }, get host() { return peers.get(deviceId)!.host; },
+      changed, live, reconnect, directory };
   };
   return { add, writes, block: (deviceId?: string) => { blockedSource = deviceId; } };
 }
 
 const receiptFrom = (text: string) => /^Receipt: (.+)$/m.exec(text)?.[1];
 const rowsFrom = (text: string) => JSON.parse(text) as AgentSessionRow[];
+
+it("reuses send, receipt and reply handles across a reconnect only for the original live conversation and device", async () => {
+  const wire = network();
+  const lead = session("Grok", "Lead");
+  const chat = session("Claude", "Review");
+  const leads = [lead];
+  const remote = [chat];
+  const desk = wire.add("desk", "Desk", leads);
+  const cloud = wire.add("cloud", "Cloud", remote);
+  const selected = rowsFrom((await desk.messaging.call(lead.session, "list_sessions", {})).text)
+    .find(row => row.machine === "Cloud")!.handle;
+  const send = () => desk.messaging.call(lead.session, "send_message", { handle: selected, text: "Review this" });
+  const receipt = receiptFrom((await send()).text);
+  expect(typeof receipt).toBe("string");
+  cloud.reconnect();
+  expect((await desk.messaging.call(lead.session, "send_message", { receipt })).text).toContain("queued");
+  expect((await send()).text).toContain("queued");
+  // The receiving host survives a desk reconnect and still holds its own opaque reply handle.
+  const reply = chat.session.agentMessages.takeReady(false)!.senderHandle;
+  desk.reconnect();
+  expect((await cloud.messaging.call(chat.session, "send_message", { handle: reply, text: "Done" })).text).toContain("queued");
+  remote.splice(0, 1, session("Claude", "Review"));
+  cloud.reconnect();
+  const other = wire.add("other", "Other", [chat], cloud.directory);
+  expect((await send()).text).toContain("unavailable");
+  expect(remote[0].session.agentMessages.snapshot()).toHaveLength(0);
+  expect(other.changed).not.toHaveBeenCalled();
+});
 
 it("admits exactly the three peer requests and blocks the complete browser vocabulary", () => {
   for (const type of ["list_sessions", "deliver", "receipt"]) expect(allowPeerRequest(type)).toBe(true);

@@ -43,11 +43,10 @@
     host.replaceChildren(main);
     const local = opts.local === true;
     let listing = opts.listing;
-    let form;
+    const forms = new Map();
     let shown;
     let revealSequence = 0;
     let notice = "";
-    let opener;
     let activeMenu;
 
     function element(tag, cls, label) {
@@ -85,12 +84,21 @@
       }
     }
 
-    function finish(result, restoreFocus) {
+    function finish(result, restoreFocus, removed) {
       if (!main.isConnected) return;
       if (!result.ok || !result.env) { failure(result); return; }
       listing = result.env;
       opts.onListing?.(listing);
-      form = undefined;
+      if (removed !== undefined) {
+        forms.delete(removed);
+        for (const [id, form] of [...forms]) {
+          if (id !== null && id > removed) {
+            forms.delete(id);
+            form.entry = listing.entries[id - 1];
+            forms.set(id - 1, form);
+          }
+        }
+      }
       hideValue();
       notice = l10n("Key change saved.");
       paint(restoreFocus);
@@ -114,6 +122,7 @@
     }
 
     async function remove(entry) {
+      const revision = listing.revision;
       const confirmed = await opts.confirm({
         title: l10n("Remove {0}?", entry.name),
         body: l10n("This removes the key from {0} and deletes any value it has. You can’t undo this.", opts.relPath.split(/[\\/]/).at(-1)),
@@ -124,7 +133,8 @@
         main.querySelector(`[data-focus="more-${entry.id}"]`)?.focus();
         return;
       }
-      finish(await request({ action: "remove", id: entry.id }), "add");
+      if (listing.revision !== revision) { failure({ reason: changed }); return; }
+      finish(await request({ action: "remove", id: entry.id }), "add", entry.id);
     }
 
     function showMenu(anchor, entry) {
@@ -181,38 +191,66 @@
 
     function startEdit(action, entry) {
       hideValue();
-      form = { action, entry };
-      opener = action === "add" ? "add" : (action === "rename" ? "more-" : "replace-") + entry.id;
+      const form = { entry };
+      form.element = editForm(action, form);
+      forms.set(entry?.id ?? null, form);
       notice = "";
-      paint("field");
+      paint();
+      form.element.querySelector("input").focus();
     }
 
-    function editForm() {
-      const { action, entry } = form;
+    function editForm(action, form) {
+      const { entry } = form;
       const editing = element("form", "gfp-env-row gfp-env-edit");
       const nameLabel = action === "replace" ? null : element("label", "", l10n("Key name"));
       const name = element("input", "confirm-input");
       const valueLabel = action === "rename" ? null : element("label", "", l10n("New value"));
-      const value = element("textarea", "confirm-input gfp-env-value-input");
-      name.autocomplete = value.autocomplete = "off";
+      const value = element("input", "confirm-input gfp-env-value-input");
+      value.type = "password";
+      name.autocomplete = "off";
+      value.autocomplete = "new-password";
       name.spellcheck = value.spellcheck = false;
       name.maxLength = 256;
       value.maxLength = 65536;
-      value.rows = 2;
+      let multiline = "";
+      const enteredValue = () => multiline || value.value;
+      value.addEventListener("paste", event => {
+        // A copied line often brings its line break, which isn't part of the value.
+        const pasted = event.clipboardData?.getData("text/plain").replace(/^[\r\n]+|[\r\n]+$/g, "");
+        if (!pasted || !/[\r\n]/.test(pasted)) return;
+        event.preventDefault();
+        const previous = enteredValue();
+        const start = multiline ? 0 : value.selectionStart;
+        const end = multiline ? previous.length : value.selectionEnd;
+        const next = previous.slice(0, start) + pasted + previous.slice(end);
+        if (next.length > value.maxLength) {
+          failure({ reason: "This value cannot be saved as typed in an environment file." });
+          return;
+        }
+        multiline = next;
+        value.value = "•".repeat(24);
+      });
+      value.addEventListener("input", () => {
+        if (multiline) { multiline = ""; value.value = ""; }
+      });
       if (entry) editing.append(element("div", "gfp-env-name", entry.name));
       if (nameLabel) {
         name.value = entry?.name ?? "";
         name.required = true;
-        name.dataset.focus = "field";
         nameLabel.append(name);
         editing.append(nameLabel);
       }
       if (valueLabel) {
-        if (!nameLabel) value.dataset.focus = "field";
+        value.required = action === "replace";
         valueLabel.append(value);
         editing.append(valueLabel);
       }
-      const cancel = () => { form = undefined; notice = ""; paint(opener); };
+      const close = () => forms.delete(form.entry?.id ?? null);
+      const cancel = () => {
+        close();
+        notice = "";
+        paint(entry ? (action === "rename" ? "more-" : "replace-") + form.entry.id : "add");
+      };
       const actions = element("div", "gfp-env-form-actions");
       const submit = button(action === "rename" ? l10n("Rename") : action === "add" ? l10n("Add a key") :
         entry.empty ? l10n("Add value") : l10n("Replace value"), "gfp-changes-primary");
@@ -230,11 +268,15 @@
           name.focus();
           return;
         }
-        const change = { action, ...(entry && { id: entry.id }), ...(nameLabel && { name: name.value }),
-          ...(valueLabel && { value: value.value }) };
+        const id = form.entry?.id;
+        const replacement = enteredValue();
+        if (action === "replace" && !replacement) { value.focus(); return; }
+        const change = { action, ...(entry && { id }), ...(nameLabel && { name: name.value }),
+          ...(valueLabel && { value: replacement }) };
         const result = await request(change);
-        if (result.ok) value.value = "";
-        if (editing.isConnected) finish(result, action === "add" ? "add" : "replace-" + entry.id);
+        if (!main.isConnected) return;
+        if (result.ok && editing.isConnected && enteredValue() === replacement && (!nameLabel || name.value === change.name)) close();
+        finish(result, action === "add" ? "add" : "replace-" + id);
       });
       return editing;
     }
@@ -258,9 +300,10 @@
       const status = element("div", "gfp-env-status", notice);
       status.setAttribute("role", "status");
       main.append(status);
-      if (!listing.entries.length && !form) main.append(element("div", "gfp-env-note", l10n("No keys yet")));
+      if (!listing.entries.length && !forms.size) main.append(element("div", "gfp-env-note", l10n("No keys yet")));
       for (const entry of listing.entries) {
-        if (form?.entry?.id === entry.id) { main.append(editForm()); continue; }
+        const form = forms.get(entry.id);
+        if (form) { main.append(form.element); continue; }
         const row = element("div", "gfp-env-row");
         const open = shown?.id === entry.id;
         row.append(element("div", "gfp-env-name", entry.name),
@@ -284,29 +327,30 @@
         row.append(actions);
         main.append(row);
       }
-      if (form?.action === "add") main.append(editForm());
+      const addForm = forms.get(null);
+      if (addForm) main.append(addForm.element);
       const footer = element("div", "gfp-env-footer");
       const add = button(l10n("Add a key"), "gfp-changes-secondary", () => startEdit("add"), "plus");
       add.disabled = !canSendValue();
       add.dataset.focus = "add";
       add.dataset.envWrite = "";
-      if (form?.action !== "add") footer.append(add);
+      if (!addForm) footer.append(add);
       main.append(footer);
       if (focus) main.querySelector(`[data-focus="${focus}"]`)?.focus();
     }
 
     paint();
     return {
-      editing: () => !!form,
+      editing: () => forms.size > 0,
       clear() {
         hideValue();
-        form = undefined;
+        forms.clear();
         paint();
       },
       encryptionChanged() {
         if (!listing || !main.isConnected || local) return;
         main.querySelector(".gfp-env-note span").textContent = privacyNote();
-        for (const control of main.querySelectorAll("[data-env-write], .gfp-env-edit:has(textarea) button[type=submit]")) {
+        for (const control of main.querySelectorAll("[data-env-write], .gfp-env-edit:has(.gfp-env-value-input) button[type=submit]")) {
           control.disabled = !canSendValue();
         }
       },

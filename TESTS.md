@@ -251,7 +251,11 @@ The wire format is the highest-value test surface: ACP changes break everything 
 
 `test/env-file.test.ts` exercises names-only previews, raw-read and write refusals, aliases, duplicate rows, stale revisions, permissions, and literal values parsed by Node and dotenv. Use synthetic values in file fixtures and assert values through boolean comparisons so failures do not print them.
 
+`test/env-file-host.test.ts` checks the conversation folder for a chat link in a multi-folder window. `test/env-file.dom.test.ts` checks that an unfinished edit survives reveal and rename on another row, and that an empty replacement stays unsent.
+
 `test/chat-secrets.test.ts` covers the credential formats and ordinary-paste negatives, assignment names, transcript annotations, checkout path validation, exclusive creation, Git warnings, and revision-checked replacement. `test/remote-uplink.test.ts` checks that value-bearing chat secret saves require authenticated encrypted ingress. `test/agent-mcp.test.ts` checks the tool list for attended and unattended conversations.
+
+`test/chat-secret-card.dom.test.ts` covers mask collisions in queued edits, drafts parked in page memory, recovered paste text, removing a key from a long attachment, and the turn position of answers. `test/chat-secret-host.test.ts` checks live card replay and discarding requests when their turns are rewound.
 
 ### `test/mention.test.ts` — "@" file autocomplete, pure halves (24 tests)
 

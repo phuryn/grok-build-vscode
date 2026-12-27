@@ -34,10 +34,12 @@
   }
 
   function create(options) {
-    const { input, composer, messages, l10n, post, uid, confirm, id, encrypted, hostOnline, startWorktree,
+    const { input, composer, messages, l10n, post, uid, confirm, id, draftId = id, draftReady = () => true,
+      encrypted, hostOnline, startWorktree,
       agent, computer, onEdit, stageText, addCard, cardTitle, lockIcon, checkIcon } = options;
     const { scan, visiblyHidden } = globalThis.GrokChatSecretFormats;
     const entries = new Map();
+    const batches = new Set();
     const requests = new Map();
     const cards = new Map();
     let activeCards;
@@ -57,17 +59,37 @@
       return [...input.value.matchAll(visiblyHidden)].map(match => {
         const label = match[0];
         const entry = entries.get(label) ?? [...entries.values()].find(candidate => label.endsWith(candidate.mask));
-        if (entry && entry.session === id()) return { entry, start: match.index + label.length - entry.mask.length };
+        if (entry && entry.draft === draftId()) return { entry, start: match.index + label.length - entry.mask.length };
         return { entry: { mask: label }, start: match.index };
       });
     }
 
     function bookkeep() {
+      if (!draftReady()) return;
       // Editing or undoing an uncommitted mask must not resurrect its value.
-      // A focused conversation change is likewise a new owner of the composer.
+      const active = new Set(current().map(({ entry }) => entry));
       for (const [label, entry] of entries) {
-        if (entry.session === id() && !input.value.includes(label)) entries.delete(label);
+        if (entry.draft === draftId() && !active.has(entry)) entries.delete(label);
       }
+      for (const batch of batches) {
+        if (batch.draft === draftId() && !batch.detached && !batch.slots.some(({ label }) => entries.has(label))) {
+          batches.delete(batch);
+        }
+      }
+    }
+
+    function moveDraft(from, to) {
+      for (const entry of entries.values()) if (entry.draft === from) entry.draft = to;
+      for (const batch of batches) if (batch.draft === from) batch.draft = to;
+    }
+
+    function hasAttachment() {
+      return [...batches].some(batch => batch.draft === draftId());
+    }
+
+    function unusedLabel(label) {
+      while (entries.has(label)) label += "•";
+      return label;
     }
 
     function request(action, sessionId = id()) {
@@ -164,6 +186,7 @@
       const { start, entry } = current().find(row => row.entry === item.entry || row.entry.mask === item.entry.mask) ?? item;
       input.setRangeText("", start, start + entry.mask.length, "end");
       entries.delete(entry.mask);
+      if (entry.batch && !current().some(row => row.entry.batch === entry.batch)) entry.batch.detached = true;
       notice = "";
       onEdit();
       input.focus();
@@ -179,7 +202,7 @@
         notice, condition, editing, agent()]);
       if (signature === rendered) return;
       rendered = signature;
-      if (!active.length) { strip?.remove(); strip = undefined; return; }
+      if (!active.length && !(notice && hasAttachment())) { strip?.remove(); strip = undefined; return; }
       if (!strip) {
         strip = node("section", "secret-strip");
         strip.setAttribute("aria-label", l10n("Hidden keys"));
@@ -193,7 +216,7 @@
       line.append(lock);
       line.append(node("strong", "", active.length === 1 ? l10n("Key hidden") : l10n("Keys hidden")));
       for (const { entry } of active) line.append(node("span", "chat-secret-tag", entry.mask));
-      strip.append(line);
+      if (active.length) strip.append(line);
       const controls = node("div", "secret-strip-actions");
       const pending = active.filter(({ entry }) => entry.value !== undefined && !entry.asText);
       if (pending.length && !condition) {
@@ -259,8 +282,8 @@
         (open.find(card => card.suggestedName() === found[0].name) ?? open.at(-1)).put(found[0].value);
         return true;
       }
-      const session = id();
-      const batch = long ? { text: "", slots: [] } : undefined;
+      const draft = draftId();
+      const batch = long ? { draft, text: "", slots: [] } : undefined;
       const replacing = current().filter(({ entry }) => entry.value === undefined && !entry.saved);
       const selectedNames = new Set(current().map(({ entry }) => entry.name));
       const recovered = [];
@@ -268,30 +291,41 @@
       let pos = 0;
       const labels = [];
       for (const item of found) {
-        const recovering = replacing.find(candidate => candidate.entry.mask.startsWith(item.mask) && !recovered.includes(candidate));
-        let label = recovering?.entry.mask ?? item.mask;
-        while (entries.has(label)) label += "•";
+        const recovering = replacing.find(candidate => candidate.entry.mask.startsWith(item.mask) &&
+          !recovered.some(row => row.entry === candidate.entry));
+        const label = unusedLabel(recovering?.entry.mask ?? item.mask);
         const suggested = item.name || "TEMP_KEY_" + ++tempName;
         let name = suggested;
         if (!item.assignedName) for (let i = 2; selectedNames.has(name); i++) name = suggested + "_" + i;
         selectedNames.add(name);
-        const entry = { session, mask: label, name, file: defaultFile, value: item.value, raw: item.raw, batch };
+        const entry = { draft, mask: label, name, file: defaultFile, value: item.value, raw: item.raw, batch };
         entries.set(label, entry);
         labels.push(label);
         safe += text.slice(pos, item.start);
         batch?.slots.push({ start: safe.length, end: safe.length + label.length, label });
         safe += label;
         pos = item.end;
-        if (recovering) recovered.push(recovering);
+        if (recovering) {
+          const before = text.slice(0, item.start).split(/\r?\n/).at(-1);
+          const sameAssignment = item.assignedName && before.trimStart().startsWith(item.name) &&
+            input.value.slice(0, recovering.start).endsWith(before);
+          recovered.push({ ...recovering, assignmentLength: sameAssignment ? before.length : 0 });
+        }
       }
       // For a long paste keep the protected attachment in memory until its keys
       // have been saved. The draft keeps only its masks, as for a short paste.
       if (batch) {
         batch.text = safe + text.slice(pos);
+        batches.add(batch);
       }
-      if (recovered.length !== found.length) {
-        for (const { start, entry } of recovered.sort((a, b) => b.start - a.start)) {
-          input.setRangeText("", start, start + entry.mask.length, "preserve");
+      const onlyRecoveredKey = !batch && recovered.length === 1 && found.length === 1 &&
+        !text.slice(pos).trim() && (!text.slice(0, found[0].start).trim() || recovered[0].assignmentLength > 0);
+      if (onlyRecoveredKey) {
+        const { start, entry } = recovered[0];
+        input.setRangeText(labels[0], start, start + entry.mask.length, "end");
+      } else {
+        for (const { start, entry, assignmentLength } of recovered.sort((a, b) => b.start - a.start)) {
+          input.setRangeText("", start - assignmentLength, start + entry.mask.length, "preserve");
         }
         input.setRangeText(batch ? labels.join(" ") : safe + text.slice(pos), input.selectionStart, input.selectionEnd, "end");
       }
@@ -302,11 +336,13 @@
 
     function gate(resume) {
       const active = current();
-      if (!active.length) return false;
+      const draft = draftId();
+      const attachments = [...batches].filter(batch => batch.draft === draft);
+      if (!active.length && !attachments.length) return false;
       if (active.some(({ entry }) => entry.value === undefined && !entry.saved)) { render(); return true; }
       const protectedPaste = active.some(({ entry }) => !entry.asText);
       if (startWorktree() && protectedPaste) { render(); return true; }
-      if (active.every(({ entry }) => (entry.saved || entry.asText) && (!entry.batch || entry.batch.staged))) return false;
+      if (!attachments.length && active.every(({ entry }) => entry.saved || entry.asText)) return false;
       const needsSave = active.some(({ entry }) => !entry.saved && !entry.asText);
       if ((needsSave && unavailable()) || !hostOnline()) {
         notice = !hostOnline() ? onlineNotice() : unavailable();
@@ -314,9 +350,11 @@
         return true;
       }
       const session = id();
+      if (draft && draft !== session) return true;
       const text = input.value;
       const job = ++attempt;
-      const stillCurrent = () => job === attempt && session === id() && text === input.value && (!protectedPaste || !startWorktree());
+      const stillCurrent = () => job === attempt && draft === draftId() && session === id() && text === input.value &&
+        (!protectedPaste || !startWorktree());
       void (async () => {
         const destinations = new Map();
         for (const { entry } of active) {
@@ -340,18 +378,19 @@
           delete entry.value;
           delete entry.raw;
         }
-        for (const batch of new Set(active.map(({ entry }) => entry.batch).filter(Boolean))) {
-          if (batch.staged) continue;
+        for (const batch of attachments) {
           let body = "";
           let pos = 0;
           for (const { start, end, label } of batch.slots) {
-            const entry = active.find(row => row.entry.mask === label)?.entry;
+            const entry = active.find(row => row.entry.batch === batch && row.entry.mask === label)?.entry;
             body += batch.text.slice(pos, start) + (entry ? label : "");
             pos = end;
           }
-          batch.staging ??= stageText(body + batch.text.slice(pos), session).finally(() => { delete batch.staging; });
+          body += batch.text.slice(pos);
+          if (!body) { batches.delete(batch); continue; }
+          batch.staging ??= stageText(body, session).finally(() => { delete batch.staging; });
           const staged = await batch.staging;
-          if (staged) batch.staged = true;
+          if (staged) batches.delete(batch);
           if (!stillCurrent()) return;
           if (!staged) { notice = l10n("Could not attach the pasted text. Press Send to try again."); render(); return; }
         }
@@ -387,18 +426,29 @@
     }
 
     function restore(wire) {
+      let text = "";
+      let pos = 0;
       for (const match of wire.matchAll(savedPattern)) {
-        const mask = wire.slice(match.index - Number(match[3]), match.index);
-        if (!mask.endsWith("••••")) continue;
-        entries.set(mask, { session: id(), name: match[1], file: match[2], mask, saved: true });
+        const start = match.index - Number(match[3]);
+        const mask = wire.slice(start, match.index);
+        if (start < pos || !/^[\w.-]+•{4,}$/.test(mask)) continue;
+        const draft = draftId();
+        const [, name, file] = match;
+        const existing = entries.get(mask);
+        const same = existing?.saved && existing.draft === draft && existing.name === name && existing.file === file;
+        const label = same ? mask : unusedLabel(mask);
+        if (!same) entries.set(label, { draft, name, file, mask: label, saved: true });
+        text += wire.slice(pos, start) + label + note(label, { name, file });
+        pos = match.index + match[0].length;
       }
+      return text + wire.slice(pos);
     }
 
     function showOutcome(outcome, asTurn = false) {
       const existing = cards.get(outcome.id);
       const el = existing?.element?.isConnected ? existing.element : node("div");
       const focus = el.contains(document.activeElement);
-      el.className = "card question resolved secret-card" + (asTurn || el.classList.contains("agent-message-turn") ? " agent-message-turn" : "");
+      el.className = "card question resolved secret-card";
       el.replaceChildren();
       const title = cardTitle(el, outcome.status === "saved"
         ? l10n("{0} saved in {1}", outcome.name, outcome.file)
@@ -411,10 +461,16 @@
       }
       el.tabIndex = -1;
       el.setAttribute("role", "status");
-      if (!el.isConnected) addCard(el);
-      cards.set(outcome.id, { element: el, open: false });
+      if (!asTurn) cards.set(outcome.id, { element: el, open: false });
+      else cards.delete(outcome.id);
+      const turn = asTurn && el.isConnected ? node("div") : el;
+      if (asTurn) {
+        turn.classList.add("agent-message-turn");
+        turn.hidden = turn !== el;
+      }
+      if (!turn.isConnected) addCard(turn);
       if (focus) el.focus();
-      return el;
+      return turn;
     }
 
     function openCard(card, session) {
@@ -508,7 +564,7 @@
       activeCards = session;
       const present = new Set(message.cards.map(card => card.id));
       for (const [key, card] of cards) {
-        if (card.open && !present.has(key)) { card.element.remove(); cards.delete(key); }
+        if (!present.has(key)) { card.element.remove(); cards.delete(key); }
       }
       for (const card of message.cards) {
         if (card.status !== "open") { showOutcome(card); continue; }
@@ -521,7 +577,7 @@
     }
 
     return {
-      paste, gate, wire, restore, sync, showOutcome,
+      paste, gate, wire, restore, sync, showOutcome, moveDraft, hasAttachment,
       result: message => requests.get(message.requestId)?.(message),
       refresh() {
         if (receipt && receipt.session !== id()) {
@@ -529,7 +585,8 @@
           receipt = undefined;
         }
         if (activeCards && activeCards !== id()) {
-          for (const [key, card] of cards) if (card.open) { card.element.remove(); cards.delete(key); }
+          for (const card of cards.values()) card.element.remove();
+          cards.clear();
         }
         bookkeep();
         render();

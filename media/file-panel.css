@@ -912,7 +912,6 @@ body.vscode-light {
 .gfp-env-footer button { display: inline-flex; gap: 6px; align-items: center; }
 .gfp-env-edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; background: var(--gfp-hover, transparent); }
 .gfp-env-edit .confirm-input { margin: 4px 0 0; }
-.gfp-env-value-input { resize: vertical; -webkit-text-security: disc; }
 .gfp-env-form-actions { justify-content: flex-end; gap: 8px; }
 .gfp-env-menu { margin: 0; inset: auto; }
 .gfp-env-menu:not(:popover-open) { display: none; }

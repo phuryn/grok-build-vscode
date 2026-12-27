@@ -170,6 +170,9 @@ function updatedText(text: string, entries: Assignment[], change: EnvChange): st
     case "rename": return text.slice(0, row!.nameStart) + change.name + text.slice(row!.nameStart + row!.name.length);
     case "add":
     case "replace": {
+      if (change.action === "replace" && !change.value && row!.value) {
+        return { ok: false, reason: "This value cannot be saved as typed in an environment file." };
+      }
       const encoded = encodeValue(change.value, eol);
       if (encoded === undefined) return { ok: false, reason: "This value cannot be saved as typed in an environment file." };
       if (change.action === "replace") return text.slice(0, row!.valueStart) + encoded + text.slice(row!.valueEnd);

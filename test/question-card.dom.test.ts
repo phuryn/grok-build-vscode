@@ -25,6 +25,24 @@ const SINGLE = {
 };
 
 describe("question card (real chat.js in a DOM)", () => {
+  it("keeps a Claude enum choice that sounds like a custom answer selectable", () => {
+    const { window, posted, doc } = bootWebview();
+    dispatch(window, { type: "session", sessionId: "claude", provider: "claude", models: [] });
+    dispatch(window, { type: "questionRequest", req: { id: 8, questions: [{
+      key: "question_0", question: "Which layer?", multiSelect: true,
+      options: [{ label: "API" }, { label: "None of the above" }],
+    }] } });
+    const [api, none, other] = doc.querySelectorAll(".question-option");
+    click(window, api);
+    click(window, none);
+    expect(api.classList.contains("selected")).toBe(true);
+    expect(none.classList.contains("selected")).toBe(true);
+    expect((doc.querySelector(".question-other-input") as HTMLElement).hidden).toBe(true);
+    expect(other.textContent).toBe("Other");
+    click(window, doc.querySelector(".card-actions .primary")!);
+    const answer = posted.find(msg => msg.type === "questionAnswer");
+    expect(answer?.vibeAnswers).toEqual({ question_0: ["API", "None of the above"] });
+  });
   it("replays one Claude card and keeps the accepted answer across a linked snapshot", () => {
     const { window, doc } = bootWebview({ remote: true });
     dispatch(window, { type: "session", sessionId: "claude", provider: "claude", models: [] });

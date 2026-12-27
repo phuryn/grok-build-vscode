@@ -462,8 +462,8 @@ function hasLiveWork(s: { status: string; client?: unknown }): boolean {
 }
 import { thumbnailImage, thumbnailMime } from "./image-thumbnail";
 import { canWriteSecretEnvPath, readEnvFilePreview, saveChatSecret, secretEnvFiles, useEnvEntry } from "./env-file";
-import { parseChatSecretAction, parseSecretAsk, secretOutcomePrompt, type SecretCard, type SecretOutcome } from "./chat-secret-request";
-import { isProtectedContentPath } from "./env-path";
+import { parseChatSecretAction, parseSecretAsk, secretOutcomePrompt, type SecretConversation, type SecretOutcome } from "./chat-secret-request";
+import { isEnvFileName, isProtectedContentPath } from "./env-path";
 import { historyImagePreviews } from "./image-history";
 import {
   SessionListEntry,
@@ -7678,7 +7678,7 @@ Only continue if you trust this code.`,
   private secretCardFrame(session: Session): Extract<HostMsg, { type: "secretCards" }> | undefined {
     const state = this.secretConversation(session);
     if (!state) return;
-    return { type: "secretCards", sessionId: state.sessionId, cards: [...state.cards.values()] };
+    return { type: "secretCards", sessionId: state.sessionId, cards: [...state.cards.values()].map(({ turn, ...card }) => card) };
   }
 
   private hasAgentFollowUp(session: Session): boolean {
@@ -7698,13 +7698,14 @@ Only continue if you trust this code.`,
     if (!sessionId || session.fromRoutine || (!local && !beside && !remote)) {
       return { text: "The person can’t be asked here. Continue without the secret or explain what is needed without asking them to paste it into chat.", isError: true };
     }
-    const state = this.secretConversation(session) ?? { sessionId, cards: new Map<string, SecretCard>(), answers: [] };
+    const state: SecretConversation = this.secretConversation(session) ?? { sessionId, cards: new Map(), answers: [] };
     const previous = [...state.cards.values()].find(card => card.status === "open" && card.name === ask.name);
     if (!previous && [...state.cards.values()].filter(card => card.status === "open").length >= 5) {
       return { text: "Too many secret requests are open. End your turn so the person can answer them.", isError: true };
     }
     const id = previous?.id ?? randomUUID();
-    state.cards.set(id, { ...ask, id, status: "open", files: secretEnvFiles(this.sessionCwd(session), ask.file) });
+    state.cards.set(id, { ...ask, id, status: "open", turn: previous?.turn ?? session.userMessageCount,
+      files: secretEnvFiles(this.sessionCwd(session), ask.file) });
     session.chatSecrets = state;
     this.emit(session, this.secretCardFrame(session)!);
     return { text: "Asked. The answer comes later as a message. End your turn rather than waiting or polling." };
@@ -16941,9 +16942,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "secretViewReady": {
         if (origin === "remote") {
           if (clientId) this.secretRemoteViews.add(clientId);
+          const frame = remoteBound && this.secretCardFrame(remoteBound);
+          if (frame && requester) this.sendRemoteRequester(requester, frame);
         } else {
           const webview = tab?.panel.webview ?? this.view?.webview;
           if (webview) this.secretLocalViews.add(webview);
+          const frame = this.secretCardFrame(session);
+          if (frame) replyLocal(frame);
         }
         break;
       }
@@ -16978,7 +16983,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (state && card && (result.status === "saved" || result.status === "declined")) {
           const { name, file } = request.action === "save" ? request : card;
           const outcome: SecretOutcome = { id: card.id, name, file, status: result.status };
-          state.cards.set(card.id, outcome);
+          state.cards.set(card.id, { ...outcome, turn: card.turn });
           state.answers.push(outcome);
           this.emit(session, this.secretCardFrame(session)!);
           void this.maybeFlushQueuedSends(session);
@@ -17436,6 +17441,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       case "getSkillPacks":
         this.postSkillPacks();
+        if (this.skillPacks) this.postHelperApprovals(helperApprovalStatus(this.helperRoot));
         void this.skillPacks?.refresh();
         break;
       case "resetHelperApprovals":
@@ -19049,7 +19055,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           ? paneRoot
             ? { ok: true as const, root: paneRoot }
             : { ok: false as const, reason: "cwd is outside this conversation's roots" }
-          : this.resolveFileRoot(msg.cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
+          : this.resolveFileRoot(msg.cwd, origin, clientId,
+            this.fileViewSessionCwd(session, origin, msg.relPath, tab));
         const replyFile = (body: Extract<HostMsg, { type: "projectFileContent" }>) => {
           if (requester) this.sendRemoteRequester(requester, body);
           else if (origin === "local") replyLocal(body);
@@ -19108,7 +19115,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "revealEnvEntry": {
         if (origin === "remote" && (!requester || msg.type === "revealEnvEntry")) break;
         const { cwd, relPath, requestId } = msg;
-        const root = this.resolveFileRoot(cwd, origin, clientId, tab ? this.sessionCwd(session) : undefined);
+        const root = this.resolveFileRoot(cwd, origin, clientId, this.fileViewSessionCwd(session, origin, relPath, tab));
         const result = root.ok ? useEnvEntry(root.root, msg, origin === "local") : root;
         const parcel = { cwd, relPath, requestId };
         if (msg.type === "revealEnvEntry") {
@@ -19505,13 +19512,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
   }
 
+  private fileViewSessionCwd(session: Session, origin: MsgOrigin, relPath: string, tab?: EditorChatTab): string | undefined {
+    if (tab || (origin === "local" && !this.host.canSwitchWorkspaceFolder && isEnvFileName(relPath))) {
+      return this.sessionCwd(session);
+    }
+  }
+
   /**
-   * Which repository a Changes request is allowed to touch.
+   * Which repository a Files or Changes request is allowed to touch.
    *
    * Deliberately the SAME fence as the file browse rather than a second root
    * concept: one place decides what a remote may reach, and a git read is not
-   * a weaker claim than a file read. A local webview resolves to the workspace
-   * root. Remotes use the tab's selected repository or its bound managed
+   * a weaker claim than a file read. A local webview uses its supplied
+   * conversation root or the workspace root. Remotes use the tab's selected repository or its bound managed
    * checkout, checked against the live catalog and registration.
    */
   private resolveFileRoot(
@@ -24007,6 +24020,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (session.activeSessionId) {
       for (const id of this.helperCards?.truncate(session.activeSessionId, surviving) ?? []) discardedHelpers.add(id);
     }
+    const secrets = this.secretConversation(session);
+    if (secrets) {
+      for (const [id, card] of secrets.cards) if (card.turn > surviving) secrets.cards.delete(id);
+      secrets.answers = secrets.answers.filter(answer => secrets.cards.has(answer.id));
+    }
     session.buffer = truncateReplayBuffer(session.buffer, surviving);
     if (discardedHelpers.size) {
       session.buffer = session.buffer.filter(frame => !isHelperCardFrame(frame)
@@ -24020,6 +24038,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // same number the webview now holds.
     this.emitLocalTransient(session, { type: "truncateMessages", surviving,
       ...(discardedHelpers.size ? { discardedHelpers: [...discardedHelpers] } : {}) });
+    const secretCards = this.secretCardFrame(session);
+    if (secretCards) this.emitLocalTransient(session, secretCards);
     // Linked viewers may have different history windows. A legacy viewer can
     // mistake the full-history survivor count for an index into its own window.
     this.sendRemoteHistorySnapshot(session, true);

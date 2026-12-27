@@ -200,8 +200,13 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
   private async send(
     channel: Channel | undefined, target: PeerTarget, request: object, receipt: string, id?: string, checking = false,
   ): Promise<AgentToolReply> {
-    const peer = channel?.peers().find(host => host.deviceId === target.deviceId && host.key === target.key);
+    const peer = channel?.peers().find(host => host.deviceId === target.deviceId);
     if (!channel || !peer) return unavailable;
+    if (peer.key !== target.key) {
+      const live = await this.listPeer(channel, peer, false);
+      if (!live.some(row => row.handle === target.handle) || this.channel() !== channel ||
+          !channel.peers().some(host => host.deviceId === peer.deviceId && host.key === peer.key)) return unavailable;
+    }
     const result = await channel.request(target.deviceId, request, DELIVERY_TIMEOUT_MS, id);
     if (result.kind === "unavailable") return unavailable;
     if (result.kind === "timeout") return deliveryUnknown(receipt);

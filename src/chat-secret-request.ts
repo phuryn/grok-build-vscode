@@ -66,7 +66,7 @@ export type SecretOutcome = {
 export type SecretCard = SecretOutcome | (SecretAsk & { id: string; status: "open"; files: string[] });
 export interface SecretConversation {
   sessionId: string;
-  cards: Map<string, SecretCard>;
+  cards: Map<string, SecretCard & { turn: number }>;
   answers: SecretOutcome[];
 }
 

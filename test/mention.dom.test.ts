@@ -2,7 +2,7 @@
 // mentionQuery, mentionResults renders the popover, keyboard picks rewrite the
 // token + attach the file (addMentionFile) — plus the waiting-indicator
 // structure the shimmer CSS animates.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { bootWebview, dispatch, click, type Harness } from "./webview-harness";
 
 type TextArea = HTMLTextAreaElement;
@@ -26,6 +26,75 @@ function key(h: Harness, k: string): void {
 }
 
 const mentionQueries = (h: Harness) => h.posted.filter((p) => p.type === "mentionQuery");
+
+it("keeps the chosen chat when Enter follows removal of the trailing space", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+  dispatch(h.window, { type: "session", sessionId: "lead", provider: "grok", models: [] });
+  dispatch(h.window, { type: "setBusy", value: false });
+  const first = "11111111-1111-4111-8111-111111111111";
+  const second = "22222222-2222-4222-8222-222222222222";
+  const rows = [first, second].map((handle, i) => ({ title: "Review", handle, project: String(i), harness: "Grok" }));
+  typeInComposer(h, "Send to @Rev");
+  dispatch(h.window, { type: "mentionResults", query: "Rev", chatQueryId: mentionQueries(h).at(-1)?.chatQueryId, chats: rows });
+  key(h, "ArrowDown");
+  key(h, "Enter");
+  typeInComposer(h, "Send to @Review");
+  dispatch(h.window, { type: "mentionResults", query: "Review", chatQueryId: mentionQueries(h).at(-1)?.chatQueryId, chats: rows });
+  key(h, "Enter");
+  key(h, "Enter");
+  const sent = h.posted.find(message => message.type === "send");
+  expect(sent?.text).toContain(second);
+  expect(sent?.text).not.toContain(first);
+});
+
+it("holds Enter for current mention results and releases it after a short timeout", () => {
+  vi.useFakeTimers();
+  try {
+    const h = bootWebview({ vscode: true, beforeScripts: window => {
+      (window as any).Date = Date;
+    } });
+    dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+    dispatch(h.window, { type: "session", sessionId: "lead", provider: "grok", models: [] });
+    dispatch(h.window, { type: "setBusy", value: false });
+    typeInComposer(h, "Update @readm");
+    const old = mentionQueries(h).at(-1)?.chatQueryId;
+    dispatch(h.window, { type: "mentionResults", query: "readm", chatQueryId: old, files: ["README.md"] });
+    typeInComposer(h, "Update @readme");
+    key(h, "Enter");
+    expect(h.posted.some(msg => msg.type === "send" || msg.type === "addMentionFile")).toBe(false);
+    dispatch(h.window, { type: "mentionResults", query: "readme", chatQueryId: mentionQueries(h).at(-1)?.chatQueryId, files: ["README.md"] });
+    key(h, "Enter");
+    expect(h.posted.at(-1)).toMatchObject({ type: "addMentionFile", relPath: "README.md" });
+    expect(h.posted.some(msg => msg.type === "send")).toBe(false);
+    typeInComposer(h, "Update @unanswered");
+    key(h, "Enter");
+    expect(h.posted.some(msg => msg.type === "send")).toBe(false);
+    vi.advanceTimersByTime(2000);
+    key(h, "Enter");
+    expect(h.posted.find(msg => msg.type === "send")?.text).toBe("Update @unanswered");
+  } finally { vi.useRealTimers(); }
+});
+
+it("includes the selected recipient in the snapshot of a promoted pane", () => {
+  const h = bootWebview({ beforeScripts: window => {
+    window.document.body.dataset.editorChat = "true";
+    (window as any).grokDesktopShell = {};
+    (window as any).grokDesktopConversations = {};
+    const close = window.document.createElement("button");
+    close.id = "desk-conversation-close";
+    window.document.body.append(close);
+  } });
+  dispatch(h.window, { type: "editorChatBinding", sessionId: "lead" });
+  dispatch(h.window, { type: "editorChatBound", binding: 1 });
+  dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+  typeInComposer(h, "Send to @Rev");
+  const handle = "11111111-1111-4111-8111-111111111111";
+  dispatch(h.window, { type: "mentionResults", query: "Rev", chatQueryId: mentionQueries(h).at(-1)?.chatQueryId,
+    chats: [{ title: "Review", handle, project: "A", harness: "Grok" }] });
+  key(h, "Enter");
+  expect((h.window as any).__grokLockPaneForPromotion()?.text).toContain(handle);
+});
 
 it("keeps the selected chat handle through Send, Copy, replay and Edit", () => {
   const h = bootWebview({ vscode: true });

@@ -1,10 +1,27 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { helperApprovalStatus, resetHelperApprovals } from "../src/helper-consent";
+import { GrokSidebar } from "../src/sidebar";
+import { Session } from "../src/session";
 
 describe("reset subagent approvals", () => {
+  it("refreshes approvals on the General settings request after another window grants one", async () => {
+    const root = mkdtempSync(join(tmpdir(), "helper-reset-"));
+    try {
+      const session = new Session();
+      const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
+        focused: session, helperRoot: root, host: { workspaceRoot: () => root },
+        skillPacks: { status: () => ({}), refresh: vi.fn() },
+        post: vi.fn(),
+      });
+      mkdirSync(join(root, "consent"));
+      writeFileSync(join(root, "consent", "a".repeat(64)), "");
+      await sidebar.onMessage({ type: "getSkillPacks" }, "local");
+      expect(sidebar.post).toHaveBeenCalledWith({ type: "helperApprovals", value: { hasApprovals: true } });
+    } finally { rmSync(root, { force: true, recursive: true }); }
+  });
   it("only removes consent markers and is safe to repeat", () => {
     const root = mkdtempSync(join(tmpdir(), "helper-reset-"));
     try {

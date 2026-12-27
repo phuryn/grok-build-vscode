@@ -678,13 +678,14 @@
   const plainMentionText = text => chatMentions?.decodeChatMentions(text).text ?? text;
   const composerWireText = (trim = false) => chatMentionDraft?.wire(input.value, trim) ?? (trim ? input.value.trim() : input.value);
   const restoreMentionDraft = text => {
-    chatSecrets?.restore(text);
+    text = chatSecrets?.restore(text) ?? text;
     input.value = chatMentionDraft?.restore(text) ?? text;
   };
   const outgoingComposerText = () => {
     const text = state.hostCaps?.chatMentions ? composerWireText(true) : input.value.trim();
     return chatSecrets?.wire(text) ?? text;
   };
+  const composerHasDraftToSend = () => composerHasSendIntent(input.value, state.chips) || chatSecrets?.hasAttachment() === true;
   function renderSecretTag(mask, name, file) {
     const tag = document.createElement("span");
     tag.className = "chat-secret-tag";
@@ -697,6 +698,7 @@
     return tag.outerHTML;
   }
   let mentionQueryId = 0;
+  let mentionPendingUntil = 0;
   let mentionAnchor = -1;
   let mentionNavigated = false;
   let mentionEdit;
@@ -3585,11 +3587,11 @@
 
   // Workspace-relative path the file panel / readProjectFile will accept, or
   // "" when the path is out of cwd scope (~/Downloads, another drive, …).
-  function workspaceRelPath(pathStr) {
+  function workspaceRelPath(pathStr, root = desktopWorktreeOptions()?.remoteFileCwd || state.cwd) {
     const raw = String(pathStr || "").replace(/\\/g, "/").trim();
     if (!raw || raw === "." || raw === "./") return "";
     if (raw === "~" || raw.startsWith("~/")) return "";
-    const cwd = String(desktopWorktreeOptions()?.remoteFileCwd || state.cwd || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const cwd = String(root || "").replace(/\\/g, "/").replace(/\/+$/, "");
     const isAbs = raw.startsWith("/") || /^[A-Za-z]:\//.test(raw);
     if (!isAbs) return raw.replace(/^\.\//, "");
     if (!cwd) return "";
@@ -3815,9 +3817,13 @@
   function openEnvPreview(ref) {
     if (IS_REMOTE || state.hostCaps?.envFiles !== true) return false;
     const { path } = previewFileRef(ref);
-    if (!window.GrokEnvFile?.isEnvPath(path) || !workspaceRelPath(path)) return false;
+    if (!window.GrokEnvFile?.isEnvPath(path) || !workspaceRelPath(path, envPreviewCwd())) return false;
     openPreviewOverlay({ kind: "text", path });
     return true;
+  }
+
+  function envPreviewCwd() {
+    return !IS_REMOTE && !IS_DESKTOP_CLIENT ? state.sessionName?.cwd || state.cwd : undefined;
   }
 
   function openPreviewOverlay(opts) {
@@ -3826,7 +3832,9 @@
     const filename = previewFilename(opts);
     const language = opts.kind === "diff" ? (opts.language || "diff") : previewLanguage(opts);
     const excerpt = String(opts.content ?? "");
-    const relPath = workspaceRelPath(opts.path || "");
+    const envPath = window.GrokEnvFile?.isEnvPath(opts.path);
+    const previewCwd = envPath ? opts.cwd ?? envPreviewCwd() : undefined;
+    const relPath = workspaceRelPath(opts.path || "", previewCwd);
 
     const overlay = document.createElement("div");
     overlay.id = "preview-overlay";
@@ -3889,7 +3897,6 @@
 
     const body = document.createElement("div");
     body.className = "preview-body";
-    const envPath = window.GrokEnvFile?.isEnvPath(opts.path);
     if (envPath) {
       copyBtn.remove();
       saveBtn.remove();
@@ -3898,7 +3905,8 @@
         editor.type = "button";
         editor.className = "preview-action-btn";
         editor.textContent = l10n("Open in editor");
-        editor.onclick = () => vscode.postMessage({ type: "openFile", path: opts.path });
+        editor.onclick = () => vscode.postMessage({ type: "openFile", path: previewCwd && relPath
+          ? previewCwd + "/" + relPath : opts.path });
         actions.insertBefore(editor, closeBtn);
       }
     }
@@ -3911,7 +3919,7 @@
           : fetchPreviewFile(relPath, change, result.cwd)
         : undefined;
       overlay._envView = window.GrokEnvFile.render(body, { local: !IS_REMOTE, relPath,
-        listing: result?.env, confirm: uiChoice, request, refresh: () => openPreviewOverlay(opts),
+        listing: result?.env, confirm: uiChoice, request, refresh: () => openPreviewOverlay({ ...opts, cwd: previewCwd }),
         encrypted: () => remoteE2eEncrypted, hostName: () => state.hostName });
     }
     if (envPath && (!relPath || opts.kind === "diff" || (IS_REMOTE && !state.hostCaps?.envFiles))) {
@@ -3943,7 +3951,7 @@
       body.appendChild(notice);
       const token = ++previewOverlayGen;
       overlay._previewToken = token;
-      fetchPreviewFile(relPath).then((result) => {
+      fetchPreviewFile(relPath, undefined, previewCwd).then((result) => {
         if (overlay._closed || overlay._previewToken !== token) return;
         if (result?.kind === "env" || (envPath && result?.ok)) { showEnv(result); return; }
         if (envPath || result?.reason === "Open this file in Files to manage its keys.") {
@@ -9475,6 +9483,7 @@
         else composerDrafts.delete(composerSessionId);
       }
       setComposerRestoredChips([]);
+      chatSecrets?.moveDraft(composerSessionId, sessionId);
       composerSessionId = sessionId;
       endContinuationCarry();
       slashPopover.hidden = true;
@@ -9506,12 +9515,15 @@
     }
     const savedDraft = composerDrafts.get(sessionId);
     const draft = savedDraft?.worktreeDraftKey ? undefined : savedDraft;
+    const previousSessionId = composerSessionId;
+    if (keepTyped || carryDraft || previousSessionId === null) chatSecrets?.moveDraft(previousSessionId, sessionId);
+    composerSessionId = sessionId;
     if (keepTyped || carryDraft) {
       if (draft?.text && (keepOpenDraft ? composerWireText() !== draft.text : !composerWireText().includes(draft.text))) {
         restoreMentionDraft([draft.text, composerWireText()].filter(Boolean).join("\n\n"));
       }
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
-    } else if (composerSessionId !== null || pendingComposerDrafts.has(sessionId)) {
+    } else if (previousSessionId !== null || pendingComposerDrafts.has(sessionId)) {
       restoreMentionDraft(draft?.text || "");
       setComposerRestoredChips(draft?.chips || []);
     } else {
@@ -9522,7 +9534,6 @@
     }
     composerNewDraftKey = null;
     composerEditProjectKey = null;
-    composerSessionId = sessionId;
     slashPopover.hidden = true;
     hideMention();
     renderInputHighlight();
@@ -9576,6 +9587,7 @@
     if (editorChat) {
       // An editor tab keeps its composer across chats, so a continuation's text is already there.
       if (continuationCarry && continuationCarry.from !== sessionId) endContinuationCarry();
+      if (composerSessionId === null) chatSecrets?.moveDraft(composerSessionId, sessionId);
       composerSessionId = sessionId;
       syncFocusedRemoteHandoff();
       return;
@@ -9602,6 +9614,7 @@
   function bindComposerDraft(draftId, sessionId) {
     const projectKey = pendingComposerDrafts.get(draftId);
     if (!sessionId || !pendingComposerDrafts.delete(draftId)) return;
+    chatSecrets?.moveDraft(draftId, sessionId);
     const settlesNew = pendingNewOpen && pendingNewOpen.draftId === draftId;
     if (settlesNew) {
       pendingNewOpen.boundSessionId = sessionId;
@@ -9708,6 +9721,7 @@
       // by the project sheet does not have a known checkout folder yet.
       pendingComposerDrafts.set(draftId, state.railTransition.expectsDraftReply && fields.repoCwd &&
         !(fields.fromProjectSheet && projectWherePick === "worktree") ? "new:" + cwdKey(fields.repoCwd) : undefined);
+      if (fields.carryDraft) chatSecrets?.moveDraft(composerSessionId, draftId);
       switchComposerDraft(draftId);
       if (text) {
         // The composer project picker deliberately moves the in-progress
@@ -23738,9 +23752,12 @@ ${fullText}`
     commitAgentTurn();
     const addedOther = { label: "Other" };
     const claude = state.activeProvider === "claude";
+    // Claude's adapter supplies a separate custom field for these questions.
+    const isOtherOption = (q, opt) => opt === addedOther ||
+      (!(claude && q.key) && isFreeTextOptionLabel(opt?.label));
     const questions = (Array.isArray(req.questions) ? req.questions : []).map((q) => {
       const options = Array.isArray(q?.options) ? q.options : [];
-      if (options.some((opt) => isFreeTextOptionLabel(opt?.label))) return q;
+      if (options.some(opt => isOtherOption(q, opt))) return q;
       // The tool contract promises every question carries a free-text "Other",
       // but grok doesn't send one — so without this the card has no way to say
       // anything the listed options don't cover (#85). The answer still travels
@@ -23774,7 +23791,7 @@ ${fullText}`
     const rememberDraft = () => { if (draftKey) questionDrafts.set(draftKey, draft); };
     const oneClick = questions.length === 1 && !questions[0].multiSelect;
     const hasOther = questions.some((q) =>
-      (q.options || []).some((opt) => isFreeTextOptionLabel(opt.label)));
+      q.options.some(opt => isOtherOption(q, opt)));
     const effectiveSelections = () => selections.map((picked, qi) => {
       const custom = otherSelected[qi] ? otherText[qi].trim() : "";
       return custom ? [...picked, custom] : [...picked];
@@ -23895,7 +23912,7 @@ ${fullText}`
       const opts = document.createElement("div");
       opts.className = "question-options";
       for (const opt of q.options || []) {
-        const isOther = isFreeTextOptionLabel(opt.label);
+        const isOther = isOtherOption(q, opt);
         const btn = document.createElement("button");
         btn.className = "question-option";
         btn.classList.toggle("selected", isOther ? otherSelected[qi] : selections[qi].includes(opt.label));
@@ -24917,12 +24934,17 @@ ${fullText}`
     input.removeAttribute("aria-activedescendant");
     state.mentionFiles = [];
     state.mentionQuery = null;
+    mentionPendingUntil = 0;
     mentionAnchor = -1;
   }
 
   function updateMention() {
     if (!mentionPopover) return;
     const caret = input.selectionStart || 0;
+    if (chatMentionDraft?.mentions.some(({ start, end }) => start < caret && caret <= end)) {
+      hideMention();
+      return;
+    }
     let q = getMentionQuery(input.value, caret);
     let anchor = q === null ? -1 : caret - q.length - 1;
     if (q === null && mentionAnchor >= 0 && state.mentionFiles.some(row => typeof row !== "string")) {
@@ -24934,13 +24956,11 @@ ${fullText}`
       }
     }
     if (q === null) { hideMention(); return; }
-    if (q !== state.mentionQuery) {
-      mentionNavigated = false;
-      if (chatMentions && state.hostCaps?.chatMentions) {
-        mentionPopover.hidden = true;
-        input.removeAttribute("aria-activedescendant");
-      }
-    }
+    if (q === state.mentionQuery && anchor === mentionAnchor) return;
+    mentionNavigated = false;
+    mentionPopover.hidden = true;
+    input.removeAttribute("aria-activedescendant");
+    mentionPendingUntil = Date.now() + 1500;
     mentionAnchor = anchor;
     state.mentionQuery = q;
     // No debounce: the host answers from an in-memory index (concurrent
@@ -25174,7 +25194,7 @@ ${fullText}`
       // A turn transition invalidates a press on a now different send action.
       if (compactGesture.busy !== state.busy || compactGesture.locked !== state.busyLocked ||
           compactGesture.session !== state.activeSessionId ||
-          compactGesture.sendIntent !== composerHasSendIntent(input.value, state.chips)) compactGesture.changed = true;
+          compactGesture.sendIntent !== composerHasDraftToSend()) compactGesture.changed = true;
       return;
     }
     syncCompactComposer();
@@ -25244,7 +25264,7 @@ ${fullText}`
         newBtn.title = l10n("Add a project folder first");
       }
     } else if (composerWaitingForConversation() &&
-        (!state.busy || state.busyLocked || composerHasSendIntent(input.value, state.chips))) {
+        (!state.busy || state.busyLocked || composerHasDraftToSend())) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = l10n("Opening the conversation…");
       canStopWithDraft = state.busy && !state.busyLocked;
@@ -25256,7 +25276,7 @@ ${fullText}`
       sendBtn.title = name + (state.startupStatus.stage === "updating" ? " is updating" : " is still starting");
       initializing = true;
       sendBtn.disabled = true;
-    } else if (state.pendingPaste && !pendingTextPastes.size && (!state.busy || composerHasSendIntent(input.value, state.chips))) {
+    } else if (state.pendingPaste && !pendingTextPastes.size && (!state.busy || composerHasDraftToSend())) {
       sendBtn.innerHTML = ICON.spinner;
       sendBtn.title = l10n("Attaching image…");
       canStopWithDraft = state.busy && !state.busyLocked;
@@ -25281,7 +25301,7 @@ ${fullText}`
       sendBtn.title = "Initializing…";
       initializing = true;
       sendBtn.disabled = true;
-    } else if (composerHasSendIntent(input.value, state.chips)) {
+    } else if (composerHasDraftToSend()) {
       canStopWithDraft = true;
       sendBtn.innerHTML = ICON.arrowUp;
       sendBtn.title = compactComposer && state.steerByDefault && steerableProvider() &&
@@ -25300,7 +25320,7 @@ ${fullText}`
     }
     sendBtn.classList.toggle("initializing", initializing);
     sendBtn.classList.toggle("stop", stop);
-    sendBtn.classList.toggle("quiet", !state.busy && !sendBtn.disabled && !composerHasSendIntent(input.value, state.chips));
+    sendBtn.classList.toggle("quiet", !state.busy && !sendBtn.disabled && !composerHasDraftToSend());
     if (canStopWithDraft && !draftStop.firstChild) {
       draftStop.innerHTML = ICON.square;
       draftStop.title = l10n("Stop");
@@ -25318,7 +25338,7 @@ ${fullText}`
     if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
     if (continuationCarry) return true;
     if (composerClosed()) return true;
-    if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
+    if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasDraftToSend();
     if (chatSecrets?.gate(queueFromComposer)) return true;
     const t = outgoingComposerText();
     const chips = explicitVisibleChips(state.chips);
@@ -25612,7 +25632,7 @@ ${fullText}`
     if (remoteQueueStarting()) return;
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
     if (composerWaitingForConversation()) {
-      if (!composerHasSendIntent(input.value, state.chips)) stopRunningTurn();
+      if (!composerHasDraftToSend()) stopRunningTurn();
       return;
     }
     // A model or effort the picker is still SHOWING belongs to this send. The
@@ -25632,7 +25652,7 @@ ${fullText}`
     // the CLI kept the old one. Committed first, the size meets the host's
     // `pickerChange` and is refused with its visible wait message.
     flushPicker();
-    if ((input.value.trim() || state.chips.some((chip) => !chip.hidden)) && holdComposerForChatSetup()) return;
+    if (composerHasDraftToSend() && holdComposerForChatSetup()) return;
     if (chatSecrets?.gate(sendOrStop)) return;
     if (state.activeProvider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(input.value.trim())) {
       sendContextWindowCommand(input.value.trim());
@@ -26490,7 +26510,7 @@ ${fullText}`
     window.__grokConversationClose = canClose => { closeDesktopChat.hidden = !canClose; };
     const draftSnapshot = () => ({
       // The host already has the confirmed draft while dictation is provisional.
-      text: state.voiceLive && state.voiceInsertionActive ? null : input.value,
+      text: state.voiceLive && state.voiceInsertionActive ? null : composerWireText(),
       chipIds: composerRestoredChips.map(chip => chip.id),
       revision: desktopDraftRevision,
     });
@@ -26762,6 +26782,7 @@ ${fullText}`
   }
 
   function editQueuedText(text) {
+    text = chatSecrets?.restore(text) ?? text;
     const draft = composerWireText();
     const { selectionStart, selectionEnd, selectionDirection } = input;
     const prefix = text && draft ? text + "\n\n" : text;
@@ -28015,6 +28036,7 @@ ${fullText}`
         if (msg.switchDraft || composerSessionId !== msg.sessionId) remoteLinkReturn = undefined;
         editorChatBinding = undefined;
         editorDraftSignature = undefined;
+        if (!msg.switchDraft) chatSecrets?.moveDraft(composerSessionId, msg.sessionId || null);
         composerSessionId = msg.sessionId || null;
         if (msg.switchDraft) {
           input.value = "";
@@ -28028,6 +28050,7 @@ ${fullText}`
       case "editorChatBound":
         if (!editorChat) break;
         editorChatBinding = msg.binding;
+        if (chatSecrets && state.hostCaps?.chatSecrets) vscode.postMessage({ type: "secretViewReady" });
         renderMic();
         renderInputHighlight();
         break;
@@ -29145,6 +29168,7 @@ ${fullText}`
         // Host-confirmed identity only. Optimistic rail clicks never write here.
         confirmComposerSession(msg.sessionId);
         state.activeSessionId = msg.sessionId;
+        chatSecrets?.refresh();
         if (chatSecrets && state.hostCaps?.chatSecrets) vscode.postMessage({ type: "secretViewReady" });
         state.turnForkSessionId = msg.turnForkSupported === true ? msg.sessionId : null;
         state.wholeForkSessionId = msg.wholeForkSupported === true ? msg.sessionId : null;
@@ -29425,6 +29449,7 @@ ${fullText}`
         // moved on) while this reply was in flight.
         if (!mentionPopover || state.mentionQuery === null || msg.query !== state.mentionQuery
             || (msg.chatQueryId !== undefined && msg.chatQueryId !== mentionQueryId)) break;
+        mentionPendingUntil = 0;
         const active = state.mentionFiles[state.mentionActive];
         state.mentionFiles = [...(chatMentions && Array.isArray(msg.chats) ? msg.chats : []), ...(msg.files || [])];
         if (!state.mentionFiles.length) {
@@ -32394,7 +32419,7 @@ ${fullText}`
           return;
         }
         compactGesture = { pointers: new Set([e.pointerId]), busy: state.busy, locked: state.busyLocked,
-          session: state.activeSessionId, sendIntent: composerHasSendIntent(input.value, state.chips) };
+          session: state.activeSessionId, sendIntent: composerHasDraftToSend() };
         const grid = window.getComputedStyle(composerToolbar);
         composerToolbar.style.setProperty("--compact-gesture-columns", grid.gridTemplateColumns);
         composerToolbar.style.setProperty("--compact-gesture-rows", grid.gridTemplateRows);
@@ -32483,6 +32508,8 @@ ${fullText}`
       post: message => vscode.postMessage(message),
       uid: newRemoteTabToken, confirm: uiConfirm,
       id: () => state.activeSessionId,
+      draftId: () => composerSessionId,
+      draftReady: () => !editorChat || editorChatBinding !== undefined,
       encrypted: () => !IS_REMOTE || remoteE2eEncrypted,
       hostOnline: () => !IS_REMOTE || (navigator.onLine !== false && hostWait.available()),
       startWorktree: () => {
@@ -32713,6 +32740,15 @@ ${fullText}`
     }
     // "@" popover nav — mutually exclusive with the slash popover (a slash token
     // can't contain whitespace, so `/cmd @file` never matches both).
+    if (state.mentionQuery !== null &&
+        input.selectionStart !== mentionAnchor + state.mentionQuery.length + 1) updateMention();
+    const sendKey = state.useCtrlEnter
+      ? e.key === "Enter" && (e.metaKey || e.ctrlKey)
+      : !remoteUsesTouchComposer() && e.key === "Enter" && !e.shiftKey;
+    if (Date.now() < mentionPendingUntil) {
+      if (e.key === "Escape") { hideMention(); return; }
+      if (e.key === "Enter" && (!e.shiftKey || sendKey)) { e.preventDefault(); return; }
+    }
     if (mentionPopover && !mentionPopover.hidden && state.mentionFiles.length) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -32733,9 +32769,6 @@ ${fullText}`
       if (e.key === "Escape") { hideMention(); return; }
     }
     if (recallComposerPrompt(e)) return;
-    const sendKey = state.useCtrlEnter
-      ? e.key === "Enter" && (e.metaKey || e.ctrlKey)
-      : !remoteUsesTouchComposer() && e.key === "Enter" && !e.shiftKey;
     if (sendKey) {
       e.preventDefault();
       if (state.busy) {
