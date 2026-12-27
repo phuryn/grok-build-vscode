@@ -81,7 +81,8 @@
   const visiblyHidden = new RegExp(`(?:${maskPrefixes.join("|")})[\\w.-]{0,3}${maskSuffix.source}`, "g");
   const mask = (label, sample = "") => label + sample.slice(0, 3) + "••••";
 
-  const credentialPrefix = /(?<![\w./:@%+=?&#-])(?:sk|key|secret|token|pat|api(?:[_-]key)?|auth(?:[_-]token)?|access[_-]token|whsec)[_.-](?:(?:live|test|prod)[_.-])?([A-Za-z0-9][A-Za-z0-9_-]{23,127})={0,2}(?![\w/+-]|[!@%~^&]\w|\.[\w./])/gi;
+  // Not inside a URL or a longer value, but right after NAME=, also within a command.
+  const credentialPrefix = /(?:(?<![\w./:@%+=?&#-])|(?<=(?<!\S)[a-z_]\w*=))(?:sk|key|secret|token|pat|api(?:[_-]key)?|auth(?:[_-]token)?|access[_-]token|whsec)[_.-](?:(?:live|test|prod)[_.-])?([A-Za-z0-9][A-Za-z0-9_-]{23,127})={0,2}(?![\w/+-]|[!@%~^]\w|=+[/+-]|\.[\w./])/gi;
 
   function looksLikeAssignedSecret(value) {
     return value.length >= 16 && /^[A-Za-z0-9_/+.\-!@%~^&]+={0,2}$/.test(value) &&
@@ -158,18 +159,12 @@
         add(start, end, name, mask("Key"));
       }
     }
-    const guess = (source, offset) => {
-      for (const match of source.matchAll(credentialPrefix)) {
-        const body = match[1];
-        if (looksLikeAssignedSecret(body) || (/^sk-[a-z0-9]{32}$/.test(match[0]) && /[a-z]/.test(body) && /\d/.test(body) && new Set(body).size >= 12)) {
-          const start = offset + match.index;
-          matches.push({ start, end: start + match[0].length, name: "", mask: mask("Key"), guessed: true });
-        }
+    for (const match of text.matchAll(credentialPrefix)) {
+      const body = match[1];
+      if (looksLikeAssignedSecret(body) || (/^sk-[a-z0-9]{32}$/.test(match[0]) && /[a-z]/.test(body) && /\d/.test(body) && new Set(body).size >= 12)) {
+        matches.push({ start: match.index, end: match.index + match[0].length, name: "", mask: mask("Key"), guessed: true });
       }
-    };
-    guess(text, 0);
-    // The general rule skips text after "=", as in a URL. A line of NAME=value isn't one.
-    for (const { start, end } of assignments) guess(text.slice(start, end), start);
+    }
     matches.sort((a, b) => a.start - b.start || b.end - a.end);
     const entries = [];
     let tail = 0;

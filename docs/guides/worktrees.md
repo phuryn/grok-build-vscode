@@ -51,7 +51,7 @@ where you click **Add Folder** and paste it.
 
 - The files from your last commit. Changes you haven't committed stay in your
   project folder.
-- Your ignored `.env` files. To copy other ignored files, list them in a file
+- Your `.env` files, if Git ignores them. To copy other ignored files, list them in a file
   called `.worktreeinclude` at the top of the project, with the same patterns as
   `.gitignore`. Once that file exists, only what it lists is copied, so add your
   `.env` files to it too.

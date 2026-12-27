@@ -90,8 +90,9 @@ describe("pasted credential recognition", () => {
     expect(scan("https://example.org/?next=" + value)).toEqual([]);
     expect(scan("SERVICE=" + value + "==").map(match => match.value === value + "==")).toEqual([true]);
     expect(scan("use " + value + "== here").map(match => match.value === value + "==")).toEqual([true]);
-    for (const joint of ["+", "/", "~", "!"]) expect(scan("SERVICE=" + value + joint + mixed(9))).toEqual([]);
-    for (const line of ["export RAILWAY=" + value + ";", "HEADER=\"Bearer " + value + "\"", "Use " + value + "!"]) {
+    for (const joint of ["+", "/", "~", "!", "==/"]) expect(scan("SERVICE=" + value + joint + mixed(9))).toEqual([]);
+    for (const line of ["export RAILWAY=" + value + ";", "HEADER=\"Bearer " + value + "\"", "Use " + value + "!",
+      "RAILWAY=" + value + " npm start", "export RAILWAY=" + value + "; npm run dev", "echo " + value + "&echo done"]) {
       expect(scan(line).map(match => match.value === value)).toEqual([true]);
     }
     const deepseek = key("sk-", hex(32));

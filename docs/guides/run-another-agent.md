@@ -115,7 +115,7 @@ ask for one too. If you ask another agent for a review, it works as a reader.
 - **The other agent doesn't see your latest changes.** A build starts from your
   last commit. Commit first, then ask again.
 - **Tests fail in the build because packages or keys are missing.** The copy has
-  only the files in Git. It has no `node_modules` and no `.env`. Tell your agent
+  only the files in Git. It has no `node_modules`, and no `.env` that Git ignores. Tell your agent
   how to install what the tests need.
 - **The card says Declined requests.** The subagent asked for something nobody
   can approve there, such as a sign-in or an answer from you. Open the card, then
@@ -125,9 +125,8 @@ ask for one too. If you ask another agent for a review, it works as a reader.
   that chat, or quit the app. What a build had done stays on its branch.
 - **Your agent says it reached a limit.** Four can run at the same time, and an
   agent can start 20 between two of your messages. Send a message to go on.
-- **You want to be asked again.** There is no button for this yet. Delete the
-  folder `.afk-pilot/helpers/consent` in your home folder, and every project asks
-  again.
+- **You want to be asked again.** In Settings → General, press **Reset all** next to
+  **Subagent approvals**. Every project asks again.
 
 How the cards work for each agent's own subagents and workflows:
 [Subagents and workflows](../subagents-and-workflows.md).
