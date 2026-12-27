@@ -184,10 +184,11 @@ function updatedText(text: string, entries: Assignment[], change: EnvChange): st
 
 function copyWindowsPermissions(from: string, to: string): void {
   const windows = process.env.SystemRoot || "C:\\Windows";
+  // PowerShell alone can take several seconds to start on a busy PC.
   execFileSync(path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
     "-NoProfile", "-NonInteractive", "-Command",
     "$ErrorActionPreference='Stop'; Set-Acl -LiteralPath $env:AFK_ENV_TEMP -AclObject (Get-Acl -LiteralPath $env:AFK_ENV_SOURCE)",
-  ], { env: { ...process.env, AFK_ENV_TEMP: to, AFK_ENV_SOURCE: from }, windowsHide: true, stdio: "ignore", timeout: 5000 });
+  ], { env: { ...process.env, AFK_ENV_TEMP: to, AFK_ENV_SOURCE: from }, windowsHide: true, stdio: "ignore", timeout: 15_000 });
 }
 
 /** Reveal is for a trusted local renderer. All mutation results contain names only. */

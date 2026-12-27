@@ -34,7 +34,7 @@
   }
 
   function create(options) {
-    const { input, composer, messages, l10n, post, uid, confirm, id, draftId = id, draftReady = () => true,
+    const { input, composer, messages, l10n, post, uid, confirm, id, draftId = id, draftReady = () => true, cardSession = draftId,
       encrypted, hostOnline, startWorktree,
       agent, computer, onEdit, addCard, cardTitle, lockIcon, checkIcon } = options;
     const { scan, visiblyHidden, maskSuffix } = globalThis.GrokChatSecretFormats;
@@ -56,12 +56,17 @@
     const worktreeNotice = () => l10n("This send would create a new checkout. Choose the current folder, or open the new worktree before saving the key.");
     const unavailable = () => !encrypted() ? encryptionNotice() : !hostOnline() ? onlineNotice() : "";
 
-    function current() {
-      return [...input.value.matchAll(visiblyHidden)].map(match => {
+    function current(distinct = false) {
+      const seen = distinct ? new Set() : null;
+      return [...input.value.matchAll(visiblyHidden)].flatMap(match => {
         const label = match[0];
         const entry = entries.get(label) ?? [...entries.values()].find(candidate => label.endsWith(candidate.mask));
-        if (entry && entry.draft === draftId()) return { entry, start: match.index + label.length - entry.mask.length };
-        return { entry: { mask: label }, start: match.index };
+        if (entry && entry.draft === draftId()) {
+          if (seen?.has(entry)) return [];
+          seen?.add(entry);
+          return [{ entry, start: match.index + label.length - entry.mask.length }];
+        }
+        return [{ entry: { mask: label }, start: match.index }];
       });
     }
 
@@ -84,7 +89,7 @@
     function unusedLabel(label, reserved) {
       const base = label.replace(maskSuffix, "");
       for (let i = 2; entries.has(label) || reserved.has(label); i++) {
-        label = base + "-" + i + "••••";
+        label = base + "(" + i + ")••••";
       }
       return label;
     }
@@ -180,8 +185,10 @@
     }
 
     function remove(index) {
-      const { start, entry } = current()[index];
-      input.setRangeText("", start, start + entry.mask.length, "end");
+      const target = current(true)[index];
+      for (const { start, entry } of current().reverse()) {
+        if (start === target.start || entry === target.entry) input.setRangeText("", start, start + entry.mask.length, "end");
+      }
       notice = "";
       onEdit();
       input.focus();
@@ -207,7 +214,7 @@
     }
 
     function render(focusEntry) {
-      const active = current();
+      const active = current(true);
       const editIndex = active.findIndex(({ entry }) => entry === editing?.entry && !entry.saved);
       if (editIndex === -1) editing = undefined;
       if (!active.length) { strip?.remove(); strip = list = status = undefined; rendered = ""; return; }
@@ -279,7 +286,8 @@
       if (!found.length) return false;
       receipt?.element.remove();
       receipt = undefined;
-      const open = [...cards.values()].filter(card => card.open && card.element.isConnected);
+      const open = activeCards && activeCards === cardSession()
+        ? [...cards.values()].filter(card => card.open && card.element.isConnected && !card.element.closest("[hidden]")) : [];
       if (!long && open.length && found.length === 1 && text.trim() === found[0].raw) {
         (open.find(card => card.suggestedName() === found[0].name) ?? open.at(-1)).put(found[0].value);
         return true;
@@ -290,18 +298,22 @@
       const selectedNames = new Set(active.map(({ entry }) => entry.name));
       const assignment = /^(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*(["']?)$/;
       const lineStart = (source, start) => source.lastIndexOf("\n", start - 1) + 1;
-      const byValue = new Map();
+      const firstName = new Map();
+      for (const item of found) if (item.assignedName && !firstName.has(item.value)) firstName.set(item.value, item.name);
+      const identity = item => JSON.stringify([item.value, item.assignedName ? item.name : firstName.get(item.value)]);
+      const byIdentity = new Map();
       const items = found.map(item => {
         const start = lineStart(text, item.start);
         const prefix = item.assignedName && assignment.exec(text.slice(start, item.start).trim());
         const span = { item, prefix, start: prefix ? start : item.start,
           end: item.end + Number(!!prefix?.[2] && text[item.end] === prefix[2]) };
-        if (!byValue.has(item.value)) byValue.set(item.value, span);
+        const key = identity(item);
+        if (!byIdentity.has(key) || (item.assignedName && !byIdentity.get(key).item.assignedName)) byIdentity.set(key, span);
         return span;
       });
       const onlyKeys = items.every(({ start }, i) => !text.slice(items[i - 1]?.end ?? 0, start).trim()) &&
         !text.slice(items.at(-1).end).trim();
-      const unique = [...byValue.values()];
+      const unique = [...byIdentity.values()];
       const recovering = !long && (onlyKeys || (items.length === 1 && items[0].prefix)) ?
         unique.map(({ item, prefix }) => {
           const matches = active.filter(({ entry, start }) => entry.value === undefined && !entry.saved &&
@@ -321,16 +333,18 @@
         let name = suggested;
         if (!item.assignedName) for (let i = 2; selectedNames.has(name); i++) name = suggested + "_" + i;
         selectedNames.add(name);
-        const entry = { draft, mask: label, name, file: defaultFile, value: item.value };
+        const entry = { draft, mask: label, name, file: defaultFile, value: item.value, raw: item.raw };
         entries.set(label, entry);
-        labels.set(item.value, label);
+        labels.set(identity(item), label);
         if (missing) restored.set(missing, label);
       }
-      const byRaw = new Map(found.map(({ raw, value }) => [raw, labels.get(value)]));
+      const byStart = new Map(found.map(item => [item.start, item]));
+      const byRaw = new Map(found.map(({ raw, value }) => [raw, labels.get(identity({ value }))]));
       const copies = [];
       for (const [raw, label] of byRaw) {
         for (let start = text.indexOf(raw); start !== -1; start = text.indexOf(raw, start + 1)) {
-          copies.push({ start, end: start + raw.length, label });
+          const item = byStart.get(start);
+          copies.push({ start, end: start + raw.length, label: item?.raw === raw ? labels.get(identity(item)) : label });
         }
       }
       copies.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -359,6 +373,15 @@
       notice = "";
       onEdit();
       return long ? safe : true;
+    }
+
+    // A paste made before the computer said what it can do is hidden at once. One
+    // too old to save keys gets the text back as it was pasted.
+    function release() {
+      for (const { entry, start } of current().reverse()) {
+        if (entry.raw !== undefined) input.setRangeText(entry.raw, start, start + entry.mask.length, "preserve");
+      }
+      onEdit();
     }
 
     function gate(resume) {
@@ -395,6 +418,7 @@
           if (error) { notice = error; render(); return; }
           entry.saved = true;
           delete entry.value;
+          delete entry.raw;
         }
         if (stillCurrent()) {
           notice = "";
@@ -422,19 +446,25 @@
 
     function restore(wire) {
       const reserved = new Set([...input.value.matchAll(visiblyHidden)].map(match => match[0]));
+      const restored = new Map();
       let text = "";
       let pos = 0;
       for (const match of wire.matchAll(savedPattern)) {
         const start = match.index - Number(match[3]);
         const mask = wire.slice(start, match.index);
-        if (start < pos || !/^[\w.-]+•{4,}$/.test(mask)) continue;
-        const draft = draftId();
+        if (start < pos || !/^[\w.-]+(?:\(\d{1,3}\))?•{4,}$/.test(mask)) continue;
         const [, name, file] = match;
-        const existing = entries.get(mask);
-        const same = !reserved.has(mask) && existing?.saved && existing.draft === draft && existing.name === name && existing.file === file;
-        const label = same ? mask : unusedLabel(mask, reserved);
-        reserved.add(label);
-        if (!same) entries.set(label, { draft, name, file, mask: label, saved: true });
+        const key = JSON.stringify([mask, name, file]);
+        let label = restored.get(key);
+        if (!label) {
+          const draft = draftId();
+          const existing = entries.get(mask);
+          const same = !reserved.has(mask) && existing?.saved && existing.draft === draft && existing.name === name && existing.file === file;
+          label = same ? mask : unusedLabel(mask, reserved);
+          if (!same) entries.set(label, { draft, name, file, mask: label, saved: true });
+          restored.set(key, label);
+          reserved.add(label);
+        }
         text += wire.slice(pos, start) + label + note(label, { name, file });
         pos = match.index + match[0].length;
       }
@@ -574,7 +604,7 @@
     }
 
     return {
-      paste, gate, wire, restore, sync, showOutcome, moveDraft,
+      paste, release, gate, wire, restore, sync, showOutcome, moveDraft,
       result: message => requests.get(message.requestId)?.(message),
       refresh() {
         if (receipt && receipt.session !== id()) {

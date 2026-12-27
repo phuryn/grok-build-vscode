@@ -16,7 +16,7 @@
       next = match.index + match[0].length;
       const start = text.length - Number(match[2] ?? match[5]);
       if (match[3]) {
-        if (start >= 0 && /^[\w.-]+•{4,}$/.test(text.slice(start))) {
+        if (start >= 0 && /^[\w.-]+(?:\(\d{1,3}\))?•{4,}$/.test(text.slice(start))) {
           secretTags.push({ start, end: text.length, name: match[3], file: match[4] });
         }
         continue;

@@ -6392,6 +6392,7 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 /* Keep submitted and recovered answers readable and copyable. */
 .card.question.resolved { opacity: 1; }
 
+.card.secret-card[hidden] { display: none; }
 .card.question.secret-card.resolved .card-title {
   color: var(--vscode-foreground);
   font-size: inherit;

@@ -44,7 +44,7 @@
   const placeholder = /^(?:example|sample|demo|dummy|fake|test|mock|placeholder|your|replace|change.?me|not.?a.?secret|redacted|password|secret|token)(?:[-_].*|\d*)$/i;
   const maskPrefixes = [...new Set(formats.map(({ maskPrefix }) => maskPrefix)),
     "DatabaseURL", "ServiceRole", "PrivateKey", "AccessSecret", "Key", "SlackWebhook", "AKIA", "ASIA", "ABIA", "ACCA", "A3T[A-Z0-9]"];
-  const maskSuffix = /(?:-\d{1,3})?•{4,}/;
+  const maskSuffix = /(?:\(\d{1,3}\))?•{4,}/;
   const visiblyHidden = new RegExp(`(?:${maskPrefixes.join("|")})[\\w.-]{0,3}${maskSuffix.source}`, "g");
   const mask = (label, sample = "") => label + sample.slice(0, 3) + "••••";
 

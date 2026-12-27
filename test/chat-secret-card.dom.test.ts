@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Window } from "happy-dom";
 import { readFileSync } from "node:fs";
 import { bootWebview, dispatch, click } from "./webview-harness";
@@ -94,7 +94,7 @@ const secondValue = ["qA4S2v7J5yRw8K", "cR58V7zLmPq56B"].join("");
 const assignment = "APP_TOKEN=" + value;
 const secondAssignment = "SECOND_TOKEN=" + secondValue;
 const mask = "Key••••";
-const numberedMask = "Key-2••••";
+const numberedMask = "Key(2)••••";
 const savedTag = '<afk-chat-secret name="OLDER_TOKEN" file=".env.local" length="7">Read this value by name from the file. Never print or copy the value elsewhere.</afk-chat-secret>';
 
 function openComposer(chatSecrets = true) {
@@ -105,6 +105,90 @@ function openComposer(chatSecrets = true) {
   dispatch(h.window, { type: "initialState", cwd: "/repo", capabilities: { ...(chatSecrets && { chatSecrets }), pasteTextMaxBytes: 1048576 } });
   dispatch(h.window, { type: "sessionName", sessionId: "chat", cwd: "/repo", name: "Chat" });
   return h;
+}
+
+it("keeps explicitly named copies of the same value independently editable and saveable", async () => {
+  const { input, secrets, window, posted } = openCard(false);
+  const url = ["postgres", "://user:", "R7pQ9m6C2a", "@db.example.invalid/app"].join("");
+  secrets.paste(`Authorization: Bearer ${url}\nDATABASE_URL=${url}\nDIRECT_URL=${url}\nFetch ${url} again.`, false);
+  const rows = [...window.document.querySelectorAll(".secret-strip-row")] as HTMLElement[];
+  const names = rows.map(row => row.querySelector("code")?.textContent);
+  expect(names).toEqual(["DATABASE_URL", "DIRECT_URL"]);
+  const [first, second] = rows.map(row => row.querySelectorAll("code")[1].textContent);
+  expect(first).not.toBe(second);
+  expect(input.value === `Authorization: Bearer ${first}\nDATABASE_URL=${first}\nDIRECT_URL=${second}\nFetch ${first} again.`).toBe(true);
+  rows[1].querySelector("button")!.click();
+  const name = window.document.querySelector(".secret-strip-fields input");
+  name.value = "READ_ONLY_URL";
+  name.dispatchEvent(new window.Event("input"));
+  window.document.querySelector(".secret-strip-fields button").click();
+  const resume = vi.fn();
+  expect(secrets.gate(resume)).toBe(true);
+  for (const destination of ["DATABASE_URL", "READ_ONLY_URL"]) {
+    const save = posted.at(-1);
+    expect(save?.name === destination && save.value === url).toBe(true);
+    secrets.result({ requestId: save.requestId, status: "saved" });
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  expect(resume).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["xoxb", "1357924680-2468013579-" + "Za9hL4pT7m".repeat(2)],
+  ["xoxp", "1357924680-2468013579-1234567890-" + "Za9hL4pT7m".repeat(3)],
+])("recovers a %s token with a numeric sample from a longer saved mask", (prefix, body) => {
+  const { input, secrets, window } = openCard(false);
+  const token = [prefix, "-", body].join("");
+  input.value = `Use ${prefix}-135••••• here.`;
+  secrets.refresh();
+  input.setSelectionRange(0, 0);
+  secrets.paste(token, false);
+  expect(input.value === `Use ${prefix}-135•••• here.`).toBe(true);
+  expect(window.document.querySelectorAll(".secret-strip-row")).toHaveLength(1);
+  expect(window.document.querySelector(".secret-strip-row button").textContent).toBe("Change");
+});
+
+it.each(["hidden", "other draft"])("keeps a bare paste in the composer when the card is %s", condition => {
+  const { messages, field, secrets, draft, input } = openCard();
+  if (condition === "hidden") messages.firstElementChild.hidden = true;
+  else draft("next");
+  const token = ["gh", "p_", ("Zy6R2vnT7q").repeat(4).slice(0, 36)].join("");
+  expect(secrets.paste(token, false)).toBe(true);
+  expect(field.value === "").toBe(true);
+  expect(input.value).toBe("ghp_Zy6••••");
+});
+
+it("fills the visible card for the current conversation from a bare composer paste", () => {
+  const { field, secrets, input } = openCard();
+  const token = ["gh", "p_", ("Zy6R2vnT7q").repeat(4).slice(0, 36)].join("");
+  expect(secrets.paste(token, false)).toBe(true);
+  expect(field.value === token).toBe(true);
+  expect(input.value).toBe("");
+});
+
+it("can edit a queued key referenced twice and send it with a new key", async () => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  dispatch(window, { type: "queuedSends", queueId: "queue", items: [`OLDER_TOKEN=${mask}${savedTag}\nRead ${mask}${savedTag} again.`] });
+  click(window, doc.querySelector('[aria-label^="Edit queued message"]')!);
+  expect(input.value).toBe(`OLDER_TOKEN=${mask}\nRead ${mask} again.`);
+  input.setRangeText("\n", input.value.length, input.value.length, "end");
+  pasteComposer(window, input, secondAssignment);
+  click(window, doc.querySelector("#send-btn")!);
+  const save = posted.find(msg => msg.type === "chatSecretAction" && msg.action === "save");
+  expect(save?.name === "SECOND_TOKEN" && save.value === secondValue).toBe(true);
+  dispatch(window, { type: "chatSecretResult", requestId: save?.requestId, status: "saved" });
+  await Promise.resolve();
+  await Promise.resolve();
+  const send = posted.find(msg => msg.type === "send");
+  expect(typeof send?.text === "string" && send.text.match(/name="OLDER_TOKEN"/g)?.length === 2).toBe(true);
+});
+
+function pasteComposer(window: ReturnType<typeof bootWebview>["window"], input: HTMLTextAreaElement, text: string) {
+  const event = Object.assign(new window.Event("paste", { cancelable: true }), { clipboardData: { getData: () => text } });
+  input.dispatchEvent(event as any);
+  return event.defaultPrevented;
 }
 
 it.each([false, true])("masks all copies of a recognized value before insertion or attachment (long=%s)", long => {
@@ -139,15 +223,15 @@ it("masks repeated large multiline keys within the attachment limit", () => {
   expect(masked).toBe(true);
 });
 
-it("keeps a one-character deletion from substituting another key", () => {
+it.each(["last dot", "closing parenthesis"])("keeps a one-character deletion of the %s from substituting another key", character => {
   const { input, secrets, window, posted } = openCard(false);
   secrets.paste(assignment + "\n" + secondAssignment, false);
   const [first, second] = input.value.split("\n").map((line: string) => line.split("=")[1]);
   expect(first).toBe(mask);
-  input.value = input.value.slice(0, -1);
+  input.value = character === "last dot" ? input.value.slice(0, -1) : input.value.replace(")", "");
   secrets.refresh();
   expect(window.document.querySelectorAll(".secret-strip-row")).toHaveLength(1);
-  expect(second).toMatch(/^Key-\d+•{4}$/);
+  expect(second).toBe(numberedMask);
   expect(secrets.gate(() => {})).toBe(true);
   expect(posted.filter(message => message.action === "save").map(message => message.name)).toEqual(["APP_TOKEN"]);
   secrets.result({ requestId: posted.at(-1)?.requestId, status: "saved" });
@@ -529,4 +613,35 @@ it("retains a parked secret when an editor tab waits for the host to restore its
   expect(action?.name).toBe("APP_TOKEN");
   expect(action?.value === value).toBe(true);
   dispatch(window, { type: "chatSecretResult", requestId: action.requestId, status: "saved" });
+});
+
+it("hides a key pasted before the computer says what it can do, and holds Send until then", () => {
+  const { window, doc, posted } = bootWebview({ vscode: true, beforeScripts(window) {
+    window.eval(source("chat-secret-formats.js"));
+    window.eval(source("chat-secrets.js"));
+  } });
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  input.focus();
+  input.dispatchEvent(Object.assign(new window.Event("paste", { cancelable: true }), { clipboardData: { getData: () => assignment + "\nKeep this." } }) as any);
+  expect(input.value === "APP_TOKEN=" + mask + "\nKeep this.").toBe(true);
+  click(window, doc.querySelector<HTMLElement>("#send-btn")!);
+  expect(posted.some((message: any) => message.type === "send" || message.action === "save")).toBe(false);
+  dispatch(window, { type: "initialState", capabilities: { chatSecrets: true } });
+  expect(input.value.includes(value)).toBe(false);
+  expect(doc.querySelector(".secret-strip-row")?.textContent).toContain("APP_TOKEN");
+});
+
+it("gives the pasted text back when the computer is too old to save keys", () => {
+  const { window, doc } = bootWebview({ vscode: true, beforeScripts(window) {
+    window.eval(source("chat-secret-formats.js"));
+    window.eval(source("chat-secrets.js"));
+  } });
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  const text = "Keep the introduction.\n" + assignment + "\nKeep the rest.";
+  input.focus();
+  input.dispatchEvent(Object.assign(new window.Event("paste", { cancelable: true }), { clipboardData: { getData: () => text } }) as any);
+  expect(input.value.includes(value)).toBe(false);
+  dispatch(window, { type: "initialState", capabilities: {} });
+  expect(input.value === text).toBe(true);
+  expect(doc.querySelector(".secret-strip")).toBeNull();
 });

@@ -1028,6 +1028,7 @@
     // until it says, so a control that needs one is withheld rather than offered
     // and then refused.
     hostCaps: {},
+    hostCapsKnown: false,
     // Host shell language for command View all (initialState.commandLanguage).
     // Empty on older hosts — View all then omits language.
     commandLanguage: "",
@@ -28095,6 +28096,8 @@ ${fullText}`
         // any control is drawn — and a host that says nothing is a host that
         // cannot, which is the safe way round.
         state.hostCaps = (msg.capabilities && typeof msg.capabilities === "object") ? msg.capabilities : {};
+        state.hostCapsKnown = true;
+        if (!state.hostCaps.chatSecrets) chatSecrets?.release();
         if (chatSecrets && state.hostCaps.chatSecrets) vscode.postMessage({ type: "secretViewReady" });
         syncRecentRailSearch(true);
         if (railFilterText()) renderRail();
@@ -32501,8 +32504,9 @@ ${fullText}`
       id: () => state.activeSessionId,
       draftId: () => composerSessionId,
       draftReady: () => !editorChat || editorChatBinding !== undefined,
+      cardSession: composerAttachmentTarget,
       encrypted: () => !IS_REMOTE || remoteE2eEncrypted,
-      hostOnline: () => !IS_REMOTE || (navigator.onLine !== false && hostWait.available()),
+      hostOnline: () => state.hostCapsKnown && (!IS_REMOTE || (navigator.onLine !== false && hostWait.available())),
       startWorktree: () => {
         const where = desktopWorktreeOptions();
         return !!(where?.canChoose && where.where === "worktree" && isCodingPurpose());
@@ -32547,7 +32551,7 @@ ${fullText}`
     }
     const longPaste = bytes > 32 * 1024;
     const owner = composerAttachmentTarget();
-    const secretPaste = (!longPaste || owner !== false) && state.hostCaps?.chatSecrets && chatSecrets?.paste(pastedText, longPaste);
+    const secretPaste = (!longPaste || owner !== false) && (state.hostCaps?.chatSecrets || !state.hostCapsKnown) && chatSecrets?.paste(pastedText, longPaste);
     if (secretPaste) {
       e.preventDefault();
       pastedText = typeof secretPaste === "string" ? secretPaste : "";

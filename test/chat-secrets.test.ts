@@ -83,9 +83,13 @@ describe("pasted credential recognition", () => {
   });
 });
 
-it("keeps the saved secret instruction outside the displayed and copied text on replay", () => {
-  const mask = "Key••••";
-  const wire = `Use ${mask}<afk-chat-secret name="APP_KEY" file="api/.env.local" length="7">Read this value by name from the file. Never print or copy the value elsewhere.</afk-chat-secret> for tests.`;
+it.each(["Key••••", "Key••••••", "Key(2)••••"])("renders and copies the saved mask %s without the instruction", mask => {
+  const { decodeChatMentions } = require("../media/chat-mentions.js");
+  const wire = `Use ${mask}<afk-chat-secret name="APP_KEY" file="api/.env.local" length="${mask.length}">Read this value by name from the file. Never print or copy the value elsewhere.</afk-chat-secret> for tests.`;
+  expect(decodeChatMentions(wire)).toMatchObject({
+    text: `Use ${mask} for tests.`,
+    secretTags: [{ start: 4, end: 4 + mask.length, name: "APP_KEY", file: "api/.env.local" }],
+  });
   const point = wire.indexOf("from the");
   expect(presentChatMentions({ type: "historyBatch", messages: [
     { type: "userMessageChunk", text: wire.slice(0, point) },
