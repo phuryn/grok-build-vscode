@@ -76,6 +76,19 @@ describe("pasted credential recognition", () => {
     expect(matches[0]?.mask.includes(value)).toBe(false);
   });
 
+  it("hides a private key under a public name without saving it there", () => {
+    const names = (text: string) => scan(text).map(match => [match.name, !!match.assignedName]);
+    expect(names("NEXT_PUBLIC_SUPABASE_ANON_KEY=" + key("sb_secret_", mixed(42)))).toEqual([["SUPABASE_SECRET_KEY", false]]);
+    expect(names("VITE_PUBLIC_KEY=" + key("sk_live_", mixed(42)))).toEqual([["", false]]);
+  });
+
+  it("guesses an unknown key after a name that doesn't say it is one", () => {
+    const value = key("token_", mixed(32));
+    expect(scan("RAILWAY=" + value).map(match => [match.name, match.guessed, match.value === value])).toEqual([["RAILWAY", true, true]]);
+    expect(scan("APP_TOKEN=" + value).map(match => [match.name, !!match.guessed])).toEqual([["APP_TOKEN", false]]);
+    expect(scan("https://example.org/?next=" + value)).toEqual([]);
+  });
+
   it("uses the supplied assignment names and handles multiple values in one paste", () => {
     const shared = key("sk_test_", mixed(42));
     const other = mixed(32);

@@ -299,6 +299,18 @@ it("restores only a guessed key and leaves it alone when sending this draft", ()
   expect(posted.some(message => message.type === "send" && message.text === probableKey)).toBe(true);
 });
 
+it("hides a value once called not a key when it is pasted under a key's name", () => {
+  const { input, secrets, window } = openCard(false);
+  secrets.paste(probableKey, false);
+  [...window.document.querySelectorAll<HTMLButtonElement>(".secret-strip button")].find(button => button.textContent === "Not a key")!.click();
+  expect(input.value === probableKey).toBe(true);
+  input.value += "\n";
+  input.setSelectionRange(input.value.length, input.value.length);
+  secrets.paste("APP_TOKEN=" + probableKey, false);
+  expect(input.value.split("\n")[1]!.includes(probableKey)).toBe(false);
+  expect(window.document.querySelector(".secret-strip")?.textContent).toContain("APP_TOKEN");
+});
+
 it("keeps explicitly named copies of the same value independently editable and saveable", async () => {
   const { input, secrets, window, posted } = openCard(false);
   const url = ["postgres", "://user:", "R7pQ9m6C2a", "@db.example.invalid/app"].join("");

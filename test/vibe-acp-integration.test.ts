@@ -467,6 +467,9 @@ it("tells Vibe once about the app's tools, inside the envelope that restore hide
   expect(first!.split(CONTEXT_TAG_OPEN)).toHaveLength(2);
   expect(parseAttachmentContext(first)).toEqual({ files: ["a.ts"], body: "Ask me for a key" });
   expect(next).toBe("Next");
+  await client.rewindVibe(client.lastVibePromptId!, false);
+  await client.prompt("Edited");
+  expect(sent().at(-1)).toContain("request_secret");
 });
 
 it("leaves the secret tool out of the note when nobody can answer", async () => {

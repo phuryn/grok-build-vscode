@@ -358,7 +358,7 @@
 
     function safeDraft(text, draft = draftId()) {
       const ignored = dismissed.get(draft);
-      const found = scan(text).filter(item => !ignored?.has(item.value));
+      const found = scan(text).filter(item => !item.guessed || !ignored?.has(item.value));
       if (!found.length && !entries.size) return text;
       const active = current(false, text, draft);
       if (!found.length && !active.length) return text;
@@ -380,8 +380,10 @@
       const draft = draftId();
       const ignored = dismissed.get(draft);
       const found = scan(prefix + text + after)
-        .filter(item => item.start >= prefix.length && item.end <= prefix.length + text.length && !ignored?.has(item.value))
+        .filter(item => item.start >= prefix.length && item.end <= prefix.length + text.length && (!item.guessed || !ignored?.has(item.value)))
         .map(item => ({ ...item, start: item.start - prefix.length, end: item.end - prefix.length }));
+      // A name that says it is a key outranks an earlier "Not a key".
+      for (const item of found) if (!item.guessed) ignored?.delete(item.value);
       const active = current();
       const { pending, edits } = maskChanges(text, found, active, ignored);
       if (!edits.length) return false;

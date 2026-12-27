@@ -431,6 +431,7 @@ export class AcpClient extends EventEmitter {
   hasAgentMessaging = false;
   /** Sent once, with the first message that isn't a slash command. */
   private toolNote?: string;
+  private toolNoteSent = false;
   get acceptsImageAttachments(): boolean {
     return this.provider !== "deepseek" || (!!this.currentModelId && this.deepseekImageModels.has(this.currentModelId));
   }
@@ -829,6 +830,7 @@ export class AcpClient extends EventEmitter {
     this.hasAgentMessaging = sessionServers.some(server => server.name === AGENT_MCP_SERVER_NAME)
       && (this.provider !== "muse" || raw?._meta?.museAgentMessaging === true);
     const agentServer = sessionServers.find(server => server.name === AGENT_MCP_SERVER_NAME);
+    this.toolNoteSent = false;
     this.toolNote = this.provider === "vibe" && agentServer && "env" in agentServer
       ? vibeToolNote(!!helperServer, !agentServer.env?.some(entry => entry.name === "AFKPILOT_MCP_NO_SECRET_ASK")) : undefined;
     return raw;
@@ -1107,6 +1109,7 @@ export class AcpClient extends EventEmitter {
     if (this.provider !== "vibe" || !this.sessionId || this.prompting || this.vibeQuestions.size)
       throw new Error("Wait for the current turn to finish.");
     const result = await this.request("_rewind/to", { sessionId: this.sessionId, messageId, restoreFiles });
+    this.toolNoteSent = false; // the message that carried it may be gone
     if (typeof result?.messageContent !== "string" || !Array.isArray(result?.restoredPaths) || !Array.isArray(result?.restoreErrors))
       throw new Error("Vibe did not return a restore result.");
     return result;
@@ -1360,9 +1363,9 @@ export class AcpClient extends EventEmitter {
         return { ...block, text };
       });
     }
-    if (this.toolNote && prompt[0]?.type === "text" && !prompt[0].text.trimStart().startsWith("/")) {
+    if (this.toolNote && !this.toolNoteSent && prompt[0]?.type === "text" && !prompt[0].text.trimStart().startsWith("/")) {
       prompt = [{ ...prompt[0], text: appendContextNote(prompt[0].text, this.toolNote) }, ...prompt.slice(1)];
-      this.toolNote = undefined;
+      this.toolNoteSent = true;
     }
     if (pastedText && prompt[0]?.type === "text") {
       prompt = [{ ...prompt[0], text: appendPastedTextContext(prompt[0].text, pastedText) }, ...prompt.slice(1)];
