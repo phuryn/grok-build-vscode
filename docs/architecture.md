@@ -782,6 +782,11 @@ retired Claude copies. The unpacked bundle also serves the delegation guide.
 
 ### Cross-agent helpers
 
+In Coding mode, **Settings → General → Subagent approvals** clears all saved
+project approvals on the host. It clears the same `consent` markers that
+**Yes, in this project** writes. Conversation refusals and running helpers
+have their own lifecycle. Both Settings mounts use the same host state.
+
 The AFK Pilot server adds the helper tools and the current connected agent
 roster in Coding mode. The lead can read the bundled `delegation_guide` and
 its allowlisted references before a handoff. The guide uses the same hidden
@@ -915,6 +920,14 @@ answered and labels their rows with their linked device names. Peer directories
 omit read-only conversations. The connected instance speaks for the device
 when multiple IDE windows share a link. An uplink with no peer roster supports
 local messaging.
+
+When the composing session has the messaging tools, typing `@` searches that
+directory for live chat titles before listing files. The picker omits the
+current chat and conversations that cannot receive a message. The selected
+handle travels with the authored text through queued sends and drafts. The
+user-facing text contains only the mention's title, including in Copy and
+Edit. A handle belongs to a live client on its issuing host. Replacing the
+client or restarting the host can make a saved mention unavailable.
 
 `AgentPeerMessaging` issues opaque handles for remote rows and for the sender
 named in an incoming message. A handle resolves on its issuing host to the

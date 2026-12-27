@@ -14,6 +14,7 @@ export interface AgentSessionCandidate<T> {
   session: T;
   /** Present only for a live conversation with a ready client. */
   sessionId?: string;
+  lifetime?: object;
   title?: string;
   harness: string;
   projectLabel?: string;
@@ -34,7 +35,7 @@ export function cleanAgentLabel(value: string | undefined, fallback: string): st
 }
 
 export class AgentSessionDirectory<T extends object> {
-  private readonly handles = new WeakMap<T, { sessionId: string; handle: string }>();
+  private readonly handles = new WeakMap<T, { sessionId: string; lifetime?: object; handle: string }>();
 
   constructor(private readonly newHandle: () => string = randomUUID) {}
 
@@ -44,8 +45,8 @@ export class AgentSessionDirectory<T extends object> {
       const { session, sessionId } = candidate;
       if (!sessionId) continue;
       let identity = this.handles.get(session);
-      if (identity?.sessionId !== sessionId) {
-        identity = { sessionId, handle: this.newHandle() };
+      if (identity?.sessionId !== sessionId || identity.lifetime !== candidate.lifetime) {
+        identity = { sessionId, lifetime: candidate.lifetime, handle: this.newHandle() };
         this.handles.set(session, identity);
       }
       const basename = win32.basename(posix.basename(candidate.projectCwd));

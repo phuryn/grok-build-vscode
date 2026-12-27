@@ -179,7 +179,7 @@
     "museSettings",
     "cloudHostUpdateState",
     "providerConfigContent", "providerConfigWriteResult",
-    "starPrompt", "initialState", "moveViewHint", "welcomeTips", "modelPins", "projectSetup", "githubState", "githubRepos", "providerState", "mcpServers", "mcpConnectors", "mcpConnectorAuthorization", "routines", "codexInstallProgress", "agyInstallProgress", "planModeAvailability", "showThinking", "appPurpose", "skillPacks", "fontScale", "grokUpdateStatus", "updateAvailable", "updateReady", "telemetryEnabled", "thumbsFeedback", "initialized",
+    "starPrompt", "initialState", "moveViewHint", "welcomeTips", "modelPins", "projectSetup", "githubState", "githubRepos", "providerState", "mcpServers", "mcpConnectors", "mcpConnectorAuthorization", "routines", "codexInstallProgress", "agyInstallProgress", "planModeAvailability", "showThinking", "appPurpose", "skillPacks", "helperApprovals", "fontScale", "grokUpdateStatus", "updateAvailable", "updateReady", "telemetryEnabled", "thumbsFeedback", "initialized",
     "cliUpdating", "startupStatus", "session", "sessionTarget", "otherAgentModels", "sessionName", "sessionGoal", "composerDraftSession", "sessionRemoved", "sessionOpening", "recentSessions", "recentSessionSearch", "projectPrompt", "contextWindowSelection", "modelChanged", "modeChanged", "openModePopover",
     "voiceState", "voiceConfigured", "voicePartial", "voiceSubmit", "voiceTranscript",
     "voiceError", "chips", "pasteTextSettled", "commandsUpdate", "mentionResults", "projectDirListing", "projectFileContent", "projectFileWriteResult", "gitStatusResult", "gitPullRequestResult", "gitFileDiffResult", "turnFileDiffResult", "turnDiffBaseline", "gitRunResult", "userMessage", "steerPreview", "agentStart", "thoughtChunk",
@@ -211,7 +211,7 @@
     "addProjectFolder", "removeProjectFolder", "createProject", "cloneProject", "setupGithubCli", "listGithubRepos", "githubSignOut", "githubLoginWithToken",
     "openGlobalConfig", "openProjectConfig", "listMcpServers", "connectMcpConnector", "disconnectMcpConnector", "showLogs", "toggleDevTools", "openSettings", "openSettingsSurface", "closeSettingsSurface", "dismissWelcomeTip", "welcomeTipShown", "starPromptAction", "moveView",
     "listRoutines", "saveRoutine", "deleteRoutine", "setRoutinePaused", "runRoutineNow",
-    "setShowThinking", "setAppPurpose", "getSkillPacks", "setSkillPacks", "setExpandCommandOutputs",
+    "setShowThinking", "setAppPurpose", "getSkillPacks", "setSkillPacks", "resetHelperApprovals", "setExpandCommandOutputs",
     "dropFile", "permissionAnswer", "exitPlanAnswer", "questionAnswer", "questionCancel", "vibeTrustDecision",
     "runAgentMessage", "dismissAgentMessage",
     "setContextWindow", "setModel", "installCodex", "cancelCodexInstall", "installAgy", "cancelAgyInstall", "agySignIn", "setExperimentalAntigravity", "setExperimentalDeepSeek", "installDeepSeek", "cancelDeepSeekInstall", "installVibe", "cancelVibeInstall", "deepseekConnect", "disconnectProvider", "setDeepSeekHarness", "runInstallCmd", "runMuseInstallCmd", "runGrokLogin", "cancelDeviceLogin", "submitDeviceLoginCode", "logout", "checkGrokUpdate", "updateGrok", "updateCodex", "updateClaude",
@@ -257,7 +257,8 @@
   function normalizeQueuedSends(msg) {
     if (msg && Array.isArray(msg.queued)) {
       return msg.queued.map((entry) => ({
-        text: typeof entry?.text === "string" ? entry.text : String(entry || ""),
+        text: globalThis.GrokChatMentions && typeof entry?.chatMentionText === "string"
+          ? entry.chatMentionText : typeof entry?.text === "string" ? entry.text : String(entry || ""),
         chips: Array.isArray(entry?.chips) ? entry.chips : [],
         ...(typeof entry?.id === "string" ? { id: entry.id } : {}),
         ...(entry?.legacy === true ? { legacy: true } : {}),

@@ -626,6 +626,77 @@ describe("AcpClient child-stream demux", () => {
   });
 });
 
+describe("Claude form questions", () => {
+  const sessionId = "claude-session";
+  const params = {
+    sessionId, toolCallId: "tool-ask", mode: "form",
+    message: "Please answer the following questions.",
+    requestedSchema: { type: "object", properties: {
+      question_0: { type: "array", title: "Location", description: "Where?", items: { anyOf: [
+        { const: "Cart, before payment", description: "Show the total early." }, { const: "Payment" },
+      ] } },
+      question_0_custom: { type: "string", _meta: { _askUserQuestionCustomAnswer: { questionId: "question_0", isCustomAnswer: true } } },
+      question_1: { type: "string", title: "Label", description: "Which label?", oneOf: [{ const: "Code" }] },
+      question_1_custom: { type: "string", _meta: { _askUserQuestionCustomAnswer: { questionId: "question_1", isCustomAnswer: true } } },
+    } },
+  };
+  const request = (client: AcpClient, id: number, form: unknown = params) =>
+    (client as any).handleServerRequest({ id, method: "elicitation/create", params: form });
+
+  it("announces only question forms for interactive Claude", () => {
+    expect(acpClientCapabilities("claude").elicitation).toEqual({ form: {} });
+    expect((acpClientCapabilities as any)("claude", undefined, false, true).elicitation).toBeUndefined();
+    expect(acpClientCapabilities("vibe").elicitation).toEqual({ form: {} });
+  });
+
+  it("routes an AskUserQuestion form, answers exact multi-select values and custom text", async () => {
+    const { client, written } = clientWithFakeProc({ backend: new ClaudeBackend() });
+    client.sessionId = sessionId;
+    const received = vi.fn();
+    client.on("questionRequest", received);
+    await request(client, 1);
+    expect(received).toHaveBeenCalledWith(expect.objectContaining({
+      id: 1, toolCallId: "tool-ask",
+      questions: [
+        expect.objectContaining({ question: "Where?", multiSelect: true, options: [
+          expect.objectContaining({ label: "Cart, before payment", description: "Show the total early." }),
+          expect.objectContaining({ label: "Payment" }),
+        ] }),
+        expect.objectContaining({ question: "Which label?", multiSelect: false }),
+      ],
+    }));
+    expect(client.respondQuestion(1, {}, {}, {
+      question_0: ["Cart, before payment", "Payment"], question_1_custom: "Discount code",
+    })).toBe(true);
+    expect(JSON.parse(written[0]).result).toEqual({ action: "accept", content: {
+      question_0: ["Cart, before payment", "Payment"], question_1_custom: "Discount code",
+    } });
+    expect(client.respondQuestion(1, {})).toBe(false);
+  });
+
+  it("declines unsupported and foreign forms immediately, skips without stopping, and cancels on Stop", async () => {
+    const { client, written } = clientWithFakeProc({ backend: new ClaudeBackend() });
+    client.sessionId = sessionId;
+    const received = vi.fn();
+    client.on("questionRequest", received);
+    await request(client, 1, { ...params, toolCallId: undefined });
+    await request(client, 2, { mode: "url", sessionId, url: "https://example.test/sign-in" });
+    await request(client, 3, { ...params, sessionId: "foreign" });
+    await request(client, 4, { ...params, requestedSchema: { type: "object", properties: { decision: { type: "boolean" } } } });
+    expect(received).not.toHaveBeenCalled();
+    expect(written.map(line => JSON.parse(line).result)).toEqual(Array(4).fill({ action: "decline" }));
+    await request(client, 5);
+    (client.respondQuestionCancelled as any)(5, true);
+    await request(client, 6);
+    await client.cancel("test Stop");
+    expect(written.slice(4).map(line => JSON.parse(line))).toEqual([
+      { jsonrpc: "2.0", id: 5, result: { action: "decline" } },
+      { jsonrpc: "2.0", method: "session/cancel", params: { sessionId } },
+      { jsonrpc: "2.0", id: 6, result: { action: "cancel" } },
+    ]);
+  });
+});
+
 describe("AcpClient permission responses", () => {
   it("uses Vibe's non-interrupting denial when no reject option was offered", async () => {
     const { client, written } = clientWithFakeProc({
@@ -1028,7 +1099,7 @@ describe("acpClientCapabilities", () => {
       _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } });
     expect(acpClientCapabilities("codex", "1.0.4", true)).toEqual({ ...ACP_DELEGATED_FS_CAPABILITIES, subagents: {},
       _meta: { jetbrains: { air: { version: 1, capabilities: ["nativeSubagentSessions", "asyncTasks"] } } } });
-    expect(acpClientCapabilities("claude")).toEqual({ ...ACP_DELEGATED_FS_CAPABILITIES,
+    expect(acpClientCapabilities("claude")).toEqual({ ...ACP_DELEGATED_FS_CAPABILITIES, elicitation: { form: {} },
       _meta: { "subagent-transcript": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } } });
     for (const provider of ["grok", "muse"] as const) {
       expect(acpClientCapabilities(provider)).toEqual(ACP_DELEGATED_FS_CAPABILITIES);

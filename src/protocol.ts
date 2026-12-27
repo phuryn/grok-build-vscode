@@ -31,6 +31,8 @@ import type { AcpProvider, SessionGoal } from "./acp-backend";
 
 import type { VibeTrustDecision, VibeTrustOffer } from "./vibe-backend";
 import type { ModelInfo, PromptResultMeta, PromptUsage, PermissionRequest, ExitPlanRequest, QuestionRequest } from "./acp";
+import type { HelperApprovalStatus } from "./helper-consent";
+import type { ChatMentionRow } from "./chat-mentions";
 import { MAX_PASTED_TEXT_BYTES, type FileChip } from "./chips";
 import type { SttPreference, VoiceBackendState } from "./voice";
 import type { RepoListEntry, SessionListEntry, WorktreeDisplayInfo } from "./sessions";
@@ -103,6 +105,7 @@ export const HOST_CAPABILITIES = {
   // webview must not post `queueSend.chips` (a v2.0.4 host would ignore them
   // and silently drop the files). Field presence, not a version check.
   queueSendChips: true,
+  chatMentions: true,
   imageReceipts: true,
   removeRestoredChip: true,
   nextTurnEffort: true,
@@ -435,6 +438,7 @@ export type HostUiCapabilities = {
    * and would ignore extra `chips` / `queued` keys.
    */
   queueSendChips?: boolean;
+  chatMentions?: true;
   queueSubmit?: true;
   /** Paste replies carry preview ids. A submission may require all requested chips. */
   imageReceipts?: boolean;
@@ -478,6 +482,7 @@ export type HostMsg =
       & ({ ok: true; stamp: { mtimeMs: number; size: number } } | { ok: false; reason: string }))
   | { type: "initialState"; effort: string; cwd: string; useCtrlEnter: boolean; extVersion: string; showThinking: boolean; expandCommandOutputs: boolean; steerByDefault: boolean; promptNav: boolean; /** Defaults to visible for Coding. */ showTurnDiffSummary?: boolean; /** Absent on older hosts means collapsed. */ expandDiffCard?: boolean; /** Present when this host sends turn durations. */ showTurnDuration?: boolean; soundNotifications: boolean; processingSound: boolean; inputNeededSound: boolean; readRepliesAloud: boolean; /** Global "Use this app for" — absent on older hosts means Knowledge work. */ appPurpose?: "knowledge" | "coding";
       skillPacks?: SkillPackStatus;
+      helperApprovals?: HelperApprovalStatus;
       /** Present while this computer still offers first-chat setup. */
       chatSetup?: { worktreesEnabled: boolean; worktreesAvailable: boolean; required?: true; reportActivity?: true };
       restoreSession?: { id: string; cwd?: string; repoCwd: string };
@@ -681,6 +686,7 @@ export type HostMsg =
   /** Live update of the global app-purpose preference (Knowledge work / Coding). */
   | { type: "appPurpose"; value: "knowledge" | "coding" }
   | { type: "skillPacks"; value: SkillPackStatus }
+  | { type: "helperApprovals"; value: HelperApprovalStatus }
   /** Device-wide dismissal. The submitting remote alone can receive its browser-local detail change. */
   | { type: "chatSetupComplete"; expandDiffCard?: boolean }
   | {
@@ -823,7 +829,7 @@ export type HostMsg =
   // Reply to the webview's `mentionQuery` (the composer's `@` file popover):
   // workspace-relative paths (forward slashes), ranked by src/mention.ts. The
   // echoed `query` lets the webview drop stale replies after further typing.
-  | { type: "mentionResults"; query: string; files: string[] }
+  | { type: "mentionResults"; query: string; files: string[]; chats?: ChatMentionRow[]; chatQueryId?: number }
   /**
    * Answer to `listProjectDir` (remote file browse). `cwd` echoes the scoped
    * root; `relPath` is the listed directory ("" = repo root). No absolute host
@@ -1009,7 +1015,8 @@ export type HostMsg =
       | { optionId: string; outcome?: never }
       | { outcome: "closed"; optionId?: never }
     ))
-  | { type: "questionResolved"; requestId: number | string; outcome: "accepted" | "stale" | "closed" }
+  | { type: "questionResolved"; requestId: number | string; outcome: "accepted" | "stale" | "closed";
+      answers?: Record<string, string>; skipped?: true }
   | { type: "subscriptionUsage"; windows: SubscriptionWindow[] }
   // The host spreads the plan-review snapshot (planPath/planName) into the bare
   // ExitPlanRequest before posting, so the wire shape is wider than acp's type.
@@ -1481,6 +1488,7 @@ export type WebviewMsg =
   | { type: "setAppPurpose"; value: "knowledge" | "coding" }
   | { type: "getSkillPacks" }
   | { type: "setSkillPacks"; packIds: string[] }
+  | { type: "resetHelperApprovals" }
   | ({ type: "completeChatSetup" } & ChatSetupAnswer)
   | { type: "chatSetupActivity"; activity: ChatSetupActivity }
   | ({ type: "railInteraction"; action: RailAction } & RailInteraction)
@@ -1665,7 +1673,7 @@ export type WebviewMsg =
   | { type: "pickFile" }
   // The composer's `@` file popover: the current token after `@`, posted on
   // every keystroke; answered by `mentionResults`.
-  | { type: "mentionQuery"; query: string }
+  | { type: "mentionQuery"; query: string; chatQueryId?: number }
   // A popover pick: attach this workspace-relative file as an explicit chip
   // (same pipeline as drop / the + picker). The `@rel/path` text stays in the
   // composer, so the prompt carries both the prose reference and the chip.
@@ -1856,7 +1864,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   desktopWorktreeState: true,
   museSettings: true,
   starPrompt: true,
-  cloudHostUpdateState: true, initialState: true, moveViewHint: true, welcomeTips: true, modelPins: true, projectSetup: true, githubState: true, githubRepos: true, providerState: true, mcpServers: true, mcpConnectors: true, mcpConnectorAuthorization: true, routines: true, codexInstallProgress: true, agyInstallProgress: true, planModeAvailability: true, showThinking: true, appPurpose: true, skillPacks: true, fontScale: true, grokUpdateStatus: true, updateAvailable: true, updateReady: true, telemetryEnabled: true, thumbsFeedback: true,
+  cloudHostUpdateState: true, initialState: true, moveViewHint: true, welcomeTips: true, modelPins: true, projectSetup: true, githubState: true, githubRepos: true, providerState: true, mcpServers: true, mcpConnectors: true, mcpConnectorAuthorization: true, routines: true, codexInstallProgress: true, agyInstallProgress: true, planModeAvailability: true, showThinking: true, appPurpose: true, skillPacks: true, helperApprovals: true, fontScale: true, grokUpdateStatus: true, updateAvailable: true, updateReady: true, telemetryEnabled: true, thumbsFeedback: true,
   contextWindowSelection: true, initialized: true, cliUpdating: true, startupStatus: true, session: true, sessionTarget: true, otherAgentModels: true, sessionName: true, sessionGoal: true, composerDraftSession: true, modelChanged: true,
   modeChanged: true, openModePopover: true, voiceState: true, voiceConfigured: true,
   voicePartial: true, voiceSubmit: true, voiceTranscript: true, voiceError: true,
@@ -1887,7 +1895,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   openProjectConfig: true, listMcpServers: true, connectMcpConnector: true, disconnectMcpConnector: true,
   starPromptAction: true,
   listRoutines: true, saveRoutine: true, deleteRoutine: true, setRoutinePaused: true, runRoutineNow: true, showLogs: true, toggleDevTools: true, openSettings: true, openSettingsSurface: true, closeSettingsSurface: true, dismissWelcomeTip: true, welcomeTipShown: true, moveView: true,
-  setShowThinking: true, setAppPurpose: true, getSkillPacks: true, setSkillPacks: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setShowTurnDiffSummary: true, setExpandDiffCard: true, setShowTurnDuration: true,
+  setShowThinking: true, setAppPurpose: true, getSkillPacks: true, setSkillPacks: true, resetHelperApprovals: true, setExpandCommandOutputs: true, setSteerByDefault: true, setPromptNav: true, setShowTurnDiffSummary: true, setExpandDiffCard: true, setShowTurnDuration: true,
   completeChatSetup: true,
   chatSetupActivity: true,
   openProjectImport: true, addImportedProjects: true, dismissProjectImport: true, cancelProjectImport: true,

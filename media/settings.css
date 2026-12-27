@@ -369,12 +369,18 @@ body.settings-page .settings-surface {
   opacity: 0.55;
 }
 
-.settings-row[data-id="steerByDefault"].is-disabled {
+.settings-row[data-id="steerByDefault"].is-disabled,
+.settings-row[data-id="helperApprovals"].is-disabled {
   opacity: 1;
 }
 
-.settings-row[data-id="steerByDefault"] .settings-switch:disabled {
+.settings-row[data-id="steerByDefault"] .settings-switch:disabled,
+.settings-row[data-id="helperApprovals"] .settings-action:disabled {
   opacity: 0.55;
+}
+
+@media (pointer: coarse) {
+  .settings-row[data-id="helperApprovals"] .settings-action { min-height: 44px; }
 }
 
 .settings-row-title {

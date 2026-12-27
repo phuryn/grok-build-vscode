@@ -669,6 +669,27 @@
       visible: (s) => purposeOf(s) === "coding" && !!s.skillPacks?.packs?.length,
     },
     {
+      id: "helperApprovals",
+      category: "general",
+      title: l10n("Subagent approvals"),
+      kind: "action",
+      actionLabel: l10n("Reset all"),
+      keepOpen: true,
+      visible: (s) => purposeOf(s) === "coding" && !!s.helperApprovals,
+      enabled: (s) => !!s.helperApprovals?.hasApprovals,
+      describe: (s) => {
+        switch (s.helperApprovals?.outcome) {
+          case "reset": return l10n("Approvals reset. Agents ask in every project.");
+          case "resetFailed": return l10n("Could not reset all subagent approvals. Try again.");
+          case "readFailed": return l10n("Could not check for saved subagent approvals.");
+          default: return s.helperApprovals?.hasApprovals
+            ? l10n("After a reset, agents ask again in every project.")
+            : l10n("Agents ask in every project.");
+        }
+      },
+      message: () => ({ type: "resetHelperApprovals" }),
+    },
+    {
       id: "chatFontScale",
       category: "general",
       title: l10n("Text size"),
@@ -2328,7 +2349,8 @@
       // 2026-12-06). The row they acted on keeps focus while it exists; when it
       // goes, the page body holds it in place.
       const row = desc.id ? container.querySelector(`.settings-row[data-id="${desc.id}"]`) : null;
-      next = row || container.querySelector(".settings-body");
+      next = (desc.id === "helperApprovals" && row?.querySelector("[role=status]"))
+        || row || container.querySelector(".settings-body");
       if (next) {
         next.setAttribute("tabindex", "-1");
         next.focus({ preventScroll: true });
@@ -3723,6 +3745,10 @@
     const desc = document.createElement("div");
     desc.className = "settings-row-desc";
     desc.textContent = rowDescription(row, snapshot, env);
+    if (row.id === "helperApprovals") {
+      desc.setAttribute("role", "status");
+      desc.tabIndex = -1;
+    }
     if (row.id === "providerAgy" && providerOf(snapshot, "agy").agyCli?.installing) {
       desc.setAttribute("role", "status");
       const progress = document.createElement("progress");
@@ -3869,6 +3895,10 @@
         if (row.actionAriaLabel) btn.setAttribute("aria-label", row.actionAriaLabel);
         if (row.id === "aboutCloudHostUpdate") {
           desc.id = "about-cloud-host-update-description";
+          btn.setAttribute("aria-describedby", desc.id);
+        }
+        if (row.id === "helperApprovals") {
+          desc.id = "helper-approvals-description";
           btn.setAttribute("aria-describedby", desc.id);
         }
         if (!enabled || pending) btn.disabled = true;
@@ -4181,7 +4211,12 @@
         // answer; this is the one where no answer ever comes.
         setTimeout(() => { reconcileProviderPending(snapshot); paint(); }, PROVIDER_PENDING_MS + 500);
       }
-      if (message) post(message);
+      if (message?.type === "resetHelperApprovals") {
+        if (post(message) === false) {
+          snapshot = { ...snapshot, helperApprovals: { ...snapshot.helperApprovals, outcome: "resetFailed" } };
+          paint();
+        }
+      } else if (message) post(message);
       // Nothing else repaints until the host answers — which is the whole
       // point: the label has to change on the click, not on the reply.
       if (marked) paint();

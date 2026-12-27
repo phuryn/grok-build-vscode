@@ -27,6 +27,45 @@ function key(h: Harness, k: string): void {
 
 const mentionQueries = (h: Harness) => h.posted.filter((p) => p.type === "mentionQuery");
 
+it("keeps the selected chat handle through Send, Copy, replay and Edit", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+  dispatch(h.window, { type: "session", sessionId: "lead", provider: "grok", models: [] });
+  dispatch(h.window, { type: "setBusy", value: false });
+  const input = typeInComposer(h, "Tell @ch");
+  const first = "11111111-1111-4111-8111-111111111111";
+  const second = "22222222-2222-4222-8222-222222222222";
+  dispatch(h.window, {
+    type: "mentionResults", query: "ch", chatQueryId: mentionQueries(h).at(-1)?.chatQueryId,
+    files: ["src/checkout.ts"],
+    chats: [
+      { title: "Checkout totals", handle: first, project: "acme", working: true, harness: "Grok" },
+      { title: "Checkout totals", handle: second, project: "web", machine: "Laptop", harness: "Claude" },
+    ],
+  });
+  expect([...h.doc.querySelectorAll(".mention-group")].map(el => el.textContent)).toEqual(["Chats", "Files"]);
+  key(h, "ArrowDown");
+  key(h, "Enter");
+  expect(input.value).toBe("Tell @Checkout totals ");
+  typeInComposer(h, input.value + "about promoCode");
+  const plain = input.value;
+  click(h.window, h.doc.getElementById("send-btn") as HTMLElement);
+  const sent = h.posted.find(message => message.type === "send");
+  expect(sent?.text).toContain(second);
+  expect(sent?.text).not.toContain(first);
+  dispatch(h.window, { type: "userMessage", text: plain, chatMentionText: sent?.text });
+  expect(h.doc.querySelector(".chat-mention-tag")?.textContent).toBe("@Checkout totals");
+  expect((h.doc.querySelector(".msg.user") as any)._copyText).toBe(plain);
+  dispatch(h.window, { type: "historyReplay", active: true });
+  dispatch(h.window, { type: "historyBatch", messages: [
+    { type: "userMessageChunk", text: plain, chatMentionText: sent?.text },
+  ] });
+  dispatch(h.window, { type: "historyReplay", active: false });
+  expect(h.doc.getElementById("messages")?.textContent).not.toContain(second);
+  dispatch(h.window, { type: "restoreComposer", text: plain, chatMentionText: sent?.text });
+  expect(input.value).toBe(plain);
+});
+
 describe("@ file mention popover", () => {
   it("typing @ posts a mentionQuery with the empty token", () => {
     const h = bootWebview();

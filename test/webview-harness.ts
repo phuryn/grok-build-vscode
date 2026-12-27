@@ -24,6 +24,7 @@ const syntaxSrc = read("../media/syntax-highlight.js");
 const marksSrc = read("../media/repo-icons.js");
 const iconPickerSrc = read("../media/repo-icon-picker.js");
 const chatSrc = read("../media/chat.js");
+const mentionSrc = read("../media/chat-mentions.js");
 
 // Mirror of getHtml()'s <body> — only the ids chat.js queries at startup matter.
 export const BODY = `
@@ -125,6 +126,7 @@ export function bootWebview(opts: {
   if (opts.strings) (window as any).__grokL10n = opts.strings;
   if (opts.beforeScripts) opts.beforeScripts(window);
   (window as any).eval(helperSrc);
+  (window as any).eval(mentionSrc);
   (window as any).eval(marksSrc);
   (window as any).eval(iconPickerSrc);
   (window as any).eval(settingsSrc);

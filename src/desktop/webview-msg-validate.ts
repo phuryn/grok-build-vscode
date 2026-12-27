@@ -347,6 +347,8 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       const packIds = parseSkillPackSelection(raw.packIds);
       return packIds ? { type: "setSkillPacks", packIds } : null;
     }
+    case "resetHelperApprovals":
+      return Object.keys(raw).length === 1 ? { type: "resetHelperApprovals" } : null;
     case "completeChatSetup":
       if (!isChatSetupAnswer(raw)) return null;
       break;
@@ -499,7 +501,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isString(raw.cwd) || (raw.vibe !== undefined && raw.vibe !== true)) return null;
       break;
     case "mentionQuery":
-      if (!isString(raw.query)) return null;
+      if (!isString(raw.query) || (raw.chatQueryId !== undefined && !Number.isSafeInteger(raw.chatQueryId))) return null;
       break;
     case "addMentionFile":
       if (!isString(raw.relPath)) return null;

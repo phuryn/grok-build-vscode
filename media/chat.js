@@ -672,6 +672,15 @@
   const donutNext = donutEl.nextSibling;
   const slashPopover = $("slash-popover");
   const mentionPopover = $("mention-popover");
+  const chatMentions = globalThis.GrokChatMentions;
+  const chatMentionDraft = chatMentions && new chatMentions.ChatMentionDraft();
+  const plainMentionText = text => chatMentions?.decodeChatMentions(text).text ?? text;
+  const composerWireText = (trim = false) => chatMentionDraft?.wire(input.value, trim) ?? (trim ? input.value.trim() : input.value);
+  const restoreMentionDraft = text => { input.value = chatMentionDraft?.restore(text) ?? text; };
+  let mentionQueryId = 0;
+  let mentionAnchor = -1;
+  let mentionNavigated = false;
+  let mentionEdit;
   const gearPopover = $("gear-popover");
   const gearHome = gearPopover.parentElement;
   const gearNext = gearPopover.nextSibling;
@@ -3996,6 +4005,7 @@
       pendingPreferenceValues: Object.fromEntries([...pendingPreferences.values()].map((p) => [p.key, p.value])),
       appPurpose: state.appPurpose === "coding" ? "coding" : "knowledge",
       skillPacks: state.skillPacks,
+      helperApprovals: state.helperApprovals,
       managedWorktreeSettings: state.managedWorktreeSettings,
       remoteManagedWorktreeList: state.remoteManagedWorktreeList,
       showThinking: !!state.showThinking,
@@ -4395,7 +4405,7 @@
           return;
         }
         if (msg && msg.type === "saveRoutine") state.routineSavePending = true;
-        if (!postPreference(msg)) vscode.postMessage(msg);
+        if (!postPreference(msg)) return vscode.postMessage(msg);
         else refreshSettingsOverlay();
       },
       apply: applySettingsChange,
@@ -9252,8 +9262,8 @@
     const key = composerNewDraftKey || composerSessionId;
     const saved = composerDrafts.get(key)?.text;
     if (composerNewDraftKey) composerDrafts.delete(key);
-    if (saved && !input.value.includes(saved)) {
-      input.value = [saved, input.value].filter(Boolean).join("\n\n");
+    if (saved && !composerWireText().includes(saved)) {
+      restoreMentionDraft([saved, composerWireText()].filter(Boolean).join("\n\n"));
       renderInputHighlight();
     }
   }
@@ -9277,7 +9287,7 @@
       const key = worktreeRequest?.sessionId === composerSessionId || composerDrafts.get(composerSessionId)?.worktreeDraftKey
         ? composerSessionId : composerNewDraftKey || composerSessionId;
       all.delete(key);
-      if (input.value) all.set(key, input.value);
+      if (input.value) all.set(key, composerWireText());
     }
     const entries = [...all].slice(-SAVED_DRAFTS_MAX);
     const next = entries.length ? Object.fromEntries(entries) : undefined;
@@ -9303,7 +9313,7 @@
   function parkWorktreeDraft() {
     if (!composerNewDraftKey || worktreeRequest?.sessionId !== composerSessionId) return;
     // A first send in flight owns its words until the request settles.
-    composerDrafts.set(composerSessionId, { text: input.value, chips: composerRestoredChips,
+    composerDrafts.set(composerSessionId, { text: composerWireText(), chips: composerRestoredChips,
       worktreeDraftKey: composerNewDraftKey, submissionId: worktreeRequest.submissionId });
     composerDrafts.delete(composerNewDraftKey);
     finishWorktreeRequest();
@@ -9316,12 +9326,12 @@
     const key = parked.worktreeDraftKey;
     if (!sent) {
       const current = composerNewDraftKey === key;
-      const previous = current ? input.value : composerDrafts.get(key)?.text;
+      const previous = current ? composerWireText() : composerDrafts.get(key)?.text;
       const text = previous === parked.text ? previous : [previous, parked.text].filter(Boolean).join("\n\n");
-      if (current) { input.value = text; renderInputHighlight(); }
+      if (current) { restoreMentionDraft(text); renderInputHighlight(); }
       else if (text) composerDrafts.set(key, { text, chips: [] });
       if (parked.chips.length) composerDrafts.set(sessionId, { text: "", chips: parked.chips });
-    } else if (composerSessionId === sessionId && input.value === parked.text) clearSentComposer();
+    } else if (composerSessionId === sessionId && composerWireText() === parked.text) clearSentComposer();
     saveComposerDrafts();
   }
 
@@ -9417,7 +9427,7 @@
     const keepTyped = completingLoad && composerLoadDraft?.edited
       && !composerLoadDraft.text && !composerLoadDraft.chips.length;
     if (composerSessionId !== null) {
-      const previous = keepTyped ? composerLoadDraft : { text: input.value, chips: composerRestoredChips };
+      const previous = keepTyped ? composerLoadDraft : { text: composerWireText(), chips: composerRestoredChips };
       const pending = composerDrafts.get(composerSessionId);
       if (composerNewDraftKey && (!pending?.worktreeDraftKey || pending.text !== previous.text)) {
         if (!carryDraft && previous.text) composerDrafts.set(composerNewDraftKey, { text: previous.text, chips: [],
@@ -9434,18 +9444,18 @@
     const savedDraft = composerDrafts.get(sessionId);
     const draft = savedDraft?.worktreeDraftKey ? undefined : savedDraft;
     if (keepTyped || carryDraft) {
-      if (draft?.text && (keepOpenDraft ? input.value !== draft.text : !input.value.includes(draft.text))) {
-        input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
+      if (draft?.text && (keepOpenDraft ? composerWireText() !== draft.text : !composerWireText().includes(draft.text))) {
+        restoreMentionDraft([draft.text, composerWireText()].filter(Boolean).join("\n\n"));
       }
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
     } else if (composerSessionId !== null || pendingComposerDrafts.has(sessionId)) {
-      input.value = draft?.text || "";
+      restoreMentionDraft(draft?.text || "");
       setComposerRestoredChips(draft?.chips || []);
     } else {
       // The first conversation a freshly built panel binds: put back what was
       // being typed in it before the rebuild, beside anything already restored.
       const saved = draft?.text;
-      if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
+      if (saved && !composerWireText().includes(saved)) restoreMentionDraft([saved, composerWireText()].filter(Boolean).join("\n\n"));
     }
     composerNewDraftKey = null;
     composerEditProjectKey = null;
@@ -9487,7 +9497,7 @@
       const saved = composerDrafts.get(key)?.text;
       composerDrafts.delete(key);
       if (!composerDrafts.get(composerSessionId)?.worktreeDraftKey) composerDrafts.delete(composerSessionId);
-      if (saved && !input.value.includes(saved)) input.value = [saved, input.value].filter(Boolean).join("\n\n");
+      if (saved && !composerWireText().includes(saved)) restoreMentionDraft([saved, composerWireText()].filter(Boolean).join("\n\n"));
     }
     renderInputHighlight();
   }
@@ -9542,13 +9552,13 @@
     } else if (composerDrafts.has(draftId)) {
       const draft = composerDrafts.get(draftId);
       if (composerSessionId === sessionId) {
-        if (!input.value.includes(draft.text)) input.value = [draft.text, input.value].filter(Boolean).join("\n\n");
+        if (!composerWireText().includes(draft.text)) restoreMentionDraft([draft.text, composerWireText()].filter(Boolean).join("\n\n"));
         setComposerRestoredChips([...draft.chips, ...composerRestoredChips]);
         renderInputHighlight();
       } else if (projectKey && draft.text) {
         const current = composerNewDraftKey === projectKey;
         const text = [current ? input.value : composerDrafts.get(projectKey)?.text, draft.text].filter(Boolean).join("\n\n");
-        if (current) { input.value = text; renderInputHighlight(); }
+        if (current) { restoreMentionDraft(text); renderInputHighlight(); }
         else composerDrafts.set(projectKey, { text, chips: [] });
         if (draft.chips.length) composerDrafts.set(sessionId, { text: "", chips: draft.chips });
       } else composerDrafts.set(sessionId, draft);
@@ -9629,7 +9639,7 @@
       pendingNewOpen = state.railTransition;
       // Attachments are held by the chat being left, so they stay parked with
       // it. Another project's chat would refuse them, or send without them.
-      const text = fields.carryDraft ? input.value : "";
+      const text = fields.carryDraft ? composerWireText() : "";
       const transferredProjectDraft = fields.carryDraft && composerNewDraftKey;
       // Only a bound New reply proves which chat opened. A worktree created
       // by the project sheet does not have a known checkout folder yet.
@@ -9640,7 +9650,7 @@
         // The composer project picker deliberately moves the in-progress
         // prompt. Do not leave a second copy in its previous project.
         if (transferredProjectDraft) composerDrafts.delete(transferredProjectDraft);
-        input.value = text;
+        restoreMentionDraft(text);
         renderInputHighlight();
       }
       composerExpectedSessionId = null;
@@ -14272,13 +14282,15 @@
         continue;
       }
       let text = first.text || "";
+      let wire = first.chatMentionText || text;
       const images = [...(first.images || [])];
       while (frames[i + 1]?.type === first.type && !frames[i + 1].startsMessage) {
         const part = frames[++i];
         text += part.text || "";
+        wire += part.chatMentionText || part.text || "";
         if (part.images) images.push(...part.images);
       }
-      handleHostMessage({ ...first, text, images });
+      handleHostMessage({ ...first, text, images, ...(wire !== text ? { chatMentionText: wire } : {}) });
     }
   }
 
@@ -15997,7 +16009,8 @@
     }
     const el = document.createElement("div");
     el.className = `msg ${role}`;
-    el._copyText = text || "";
+    el._copyText = role === "user" ? plainMentionText(text || "") : text || "";
+    if (role === "user" && text !== el._copyText) el._chatMentionText = text;
     el._chips = chips || [];
     // A steered (interjected) message rides inside the turn that was already
     // running — it is not its own prompt and has no rewind point, so it must be
@@ -16019,7 +16032,12 @@
 
     const body = document.createElement("div");
     body.className = "body";
-    if (text) { body.innerHTML = renderMarkdown(text); applyAutoDir(body); renderMermaidIn(body); }
+    if (text) {
+      body.innerHTML = role === "user" && chatMentions
+        ? chatMentions.renderChatMentionText(text, renderMarkdown, escapeHtml) : renderMarkdown(text);
+      applyAutoDir(body);
+      renderMermaidIn(body);
+    }
     contentParent.appendChild(body);
 
     if (role === "user" && chips && chips.length > 0) {
@@ -16212,7 +16230,7 @@
       : l10n("The current chat stays as it is.");
     confirmMessageAction(bubble, {
       type: "forkAtReply", sessionId: state.activeSessionId, messageId,
-      ...(edit ? { draft: bubble._copyText || "" } : {}),
+      ...(edit ? { draft: bubble._chatMentionText || bubble._copyText || "" } : {}),
     }, {
       title: edit ? l10n("Edit in a new chat?") : l10n("Open a new chat from this reply?"),
       body,
@@ -21933,10 +21951,14 @@ ${fullText}`
     const imagePreviews = new Map(
       (images || []).map((image) => [image.imageIndex, image]),
     );
-    body.innerHTML = renderMarkdown(imageTags.body);
+    body.innerHTML = chatMentions
+      ? chatMentions.renderChatMentionText(imageTags.body, renderMarkdown, escapeHtml) : renderMarkdown(imageTags.body);
     applyAutoDir(body);
     const msgEl = body.closest(".msg");
-    if (msgEl) msgEl._copyText = imageTags.body;
+    if (msgEl) {
+      msgEl._copyText = plainMentionText(imageTags.body);
+      if (msgEl._copyText !== imageTags.body) msgEl._chatMentionText = imageTags.body;
+    }
     const chipTags = [
       ...parsed.files.map((f) => makeMsgChipTag(f)),
       ...selBlocks.selections.map((s) =>
@@ -23640,6 +23662,7 @@ ${fullText}`
     hideGrokking();
     commitAgentTurn();
     const addedOther = { label: "Other" };
+    const claude = state.activeProvider === "claude";
     const questions = (Array.isArray(req.questions) ? req.questions : []).map((q) => {
       const options = Array.isArray(q?.options) ? q.options : [];
       if (options.some((opt) => isFreeTextOptionLabel(opt?.label))) return q;
@@ -23697,7 +23720,7 @@ ${fullText}`
     };
     // Collapse the card to its answered/skipped representation: drop the option
     // buttons + Submit + Skip, retitle, and append the chosen answer per block.
-    const collapse = (keepDraft = true) => {
+    const collapse = (keepDraft = true, received) => {
       if (el.classList.contains("resolved")) return;
       questionDrafts.delete(draftKey);
       // Retain even a half-written or deselected Other draft. The CLI answer
@@ -23712,9 +23735,11 @@ ${fullText}`
       [...el.querySelectorAll(".question-block")].forEach((block, qi) => {
         const opts = block.querySelector(".question-options");
         if (opts) opts.remove();
-        const labels = submitted ? effectiveSelections()[qi].join(", ") : recoveryAnswers[qi];
+        const remoteAnswer = received?.answers?.[questionText(questions[qi])];
+        const labels = typeof remoteAnswer === "string" ? remoteAnswer
+          : submitted ? effectiveSelections()[qi].join(", ") : recoveryAnswers[qi];
         const answer = answerLineEl(labels);
-        if (!labels && !skipped) answer.textContent = l10n("No answer entered");
+        if (!labels && !skipped && !received?.skipped) answer.textContent = l10n("No answer entered");
         if (skipped && labels) answer.textContent = l10n("Draft: {0}", labels);
         block.appendChild(answer);
         if (submitted && otherText[qi] && !otherSelected[qi]) {
@@ -23743,14 +23768,19 @@ ${fullText}`
       };
       el.appendChild(recover);
     };
-    el._resolveQuestion = (outcome) => {
+    el._resolveQuestion = (outcome, result) => {
       if (!["accepted", "stale", "closed"].includes(outcome)) return;
       // Once stale, a duplicate/reordered acknowledgement cannot resurrect it.
       if (resolution === "stale" || resolution === outcome) return;
       resolution = outcome;
-      collapse(!state.replaying && !state.historyHydrating);
+      const received = outcome === "accepted" && !submitted && !skipped && (result?.answers || result?.skipped) ? result : undefined;
+      collapse(!state.replaying && !state.historyHydrating, received);
+      if (received) {
+        title.textContent = l10n(received.skipped ? "Skipped" : "You answered");
+        return;
+      }
       if (outcome === "stale" || !submitted && !skipped) {
-        title.textContent = "Question is no longer open";
+        title.textContent = l10n("Question is no longer open");
         offerRecovery();
       } else if (outcome === "accepted") {
         title.textContent = l10n(skipped ? "Skipped" : "You answered");
@@ -23763,8 +23793,11 @@ ${fullText}`
       submitted = true;
       collapse();
       const picked = effectiveSelections();
-      const vibeAnswers = state.activeProvider === "vibe" && questions.every(q => typeof q.key === "string")
-        ? Object.fromEntries(questions.map((q, i) => [q.key, q.multiSelect ? picked[i] : picked[i][0]])) : undefined;
+      // The form answer payload is already supported by linked pages for Vibe.
+      // Claude keeps free text in a separate field, where it takes precedence.
+      const vibeAnswers = (claude || state.activeProvider === "vibe") && questions.every(q => typeof q.key === "string")
+        ? Object.fromEntries(questions.map((q, i) => claude && otherSelected[i]
+          ? [q.key + "_custom", otherText[i].trim()] : [q.key, q.multiSelect ? picked[i] : picked[i][0]])) : undefined;
       vscode.postMessage({ type: "questionAnswer", requestId: req.id, answers, annotations: {}, ...(vibeAnswers ? { vibeAnswers } : {}) });
     };
 
@@ -23803,7 +23836,7 @@ ${fullText}`
         }
         btn.onclick = () => {
           if (isOther) {
-            if (q.multiSelect) {
+            if (q.multiSelect && !claude) {
               otherSelected[qi] = !otherSelected[qi];
               btn.classList.toggle("selected", otherSelected[qi]);
             } else {
@@ -23828,6 +23861,14 @@ ${fullText}`
             return;
           }
           if (q.multiSelect) {
+            if (claude && otherSelected[qi]) {
+              const custom = opts.querySelector(".question-other-input");
+              otherSelected[qi] = false;
+              if (custom) {
+                custom.hidden = true;
+                custom.previousElementSibling?.classList.remove("selected");
+              }
+            }
             const i = selections[qi].indexOf(opt.label);
             if (i >= 0) { selections[qi].splice(i, 1); btn.classList.remove("selected"); }
             else { selections[qi].push(opt.label); btn.classList.add("selected"); }
@@ -23965,7 +24006,8 @@ ${fullText}`
     return null;
   }
   function isQuestionTool(call) {
-    return call?._meta?.effect_kind === "user_question" || isQuestionToolTitle(call && call.title) || questionsFromCall(call) != null;
+    return call?._meta?.effect_kind === "user_question" || call?._meta?.claudeCode?.toolName === "AskUserQuestion"
+      || isQuestionToolTitle(call && call.title) || questionsFromCall(call) != null;
   }
 
   // A question's display text (grok-build uses `question`, cursor uses `prompt`).
@@ -24023,7 +24065,8 @@ ${fullText}`
     const el = document.createElement("div");
     el.className = "card question resolved";
     el._questions = qs;
-    el._questionTitle = buildQuestionHead(el, l10n("You answered"));
+    el._questionTitle = buildQuestionHead(el, call?._meta?.claudeCode?.toolName === "AskUserQuestion"
+      ? l10n("Question is no longer open") : l10n("You answered"));
     qs.forEach((q) => {
       const block = document.createElement("div");
       block.className = "question-block";
@@ -24048,6 +24091,15 @@ ${fullText}`
   function fillRestoredAnswer(el, answerText, call) {
     if (!el || el._answered) return;
     const qs = el._questions || [];
+    const claude = call?._meta?.claudeCode?.toolName === "AskUserQuestion";
+    if (claude) {
+      if (call.status !== "completed" && call.status !== "failed") return;
+      if (call.status === "failed") {
+        el._answered = true;
+        return;
+      }
+      el._questionTitle.textContent = cleanAnswerText(answerText) ? l10n("You answered") : l10n("Skipped");
+    }
     const vibe = state.activeProvider === "vibe" && call?._meta?.effect_kind === "user_question";
     const result = vibe ? call.rawOutput : undefined;
     if (result?.cancelled === true) {
@@ -24787,22 +24839,54 @@ ${fullText}`
 
   function hideMention() {
     if (mentionPopover) mentionPopover.hidden = true;
+    input.removeAttribute("aria-activedescendant");
     state.mentionFiles = [];
     state.mentionQuery = null;
+    mentionAnchor = -1;
   }
 
   function updateMention() {
     if (!mentionPopover) return;
-    const q = getMentionQuery(input.value, input.selectionStart || 0);
+    const caret = input.selectionStart || 0;
+    let q = getMentionQuery(input.value, caret);
+    let anchor = q === null ? -1 : caret - q.length - 1;
+    if (q === null && mentionAnchor >= 0 && state.mentionFiles.some(row => typeof row !== "string")) {
+      const phrase = input.value.slice(mentionAnchor, caret);
+      if (/^@[^@\r\n\t]{1,100}$/.test(phrase)
+          && (phrase.slice(1).startsWith(state.mentionQuery) || state.mentionQuery?.startsWith(phrase.slice(1)))) {
+        anchor = mentionAnchor;
+        q = phrase.slice(1);
+      }
+    }
     if (q === null) { hideMention(); return; }
+    if (q !== state.mentionQuery) {
+      mentionNavigated = false;
+      if (chatMentions && state.hostCaps?.chatMentions) {
+        mentionPopover.hidden = true;
+        input.removeAttribute("aria-activedescendant");
+      }
+    }
+    mentionAnchor = anchor;
     state.mentionQuery = q;
     // No debounce: the host answers from an in-memory index (concurrent
     // keystrokes during a cold build share one findFiles pass), so a reply per
     // keystroke is cheap and keeps the popover snappy.
-    vscode.postMessage({ type: "mentionQuery", query: q });
+    const chatQuery = chatMentions && state.hostCaps?.chatMentions;
+    vscode.postMessage({ type: "mentionQuery", query: q, ...(chatQuery ? { chatQueryId: ++mentionQueryId } : {}) });
   }
 
   function renderMention() {
+    if (chatMentions) {
+      mentionPopover.setAttribute("role", "listbox");
+      mentionPopover.setAttribute("aria-label", l10n("Mentions"));
+      input.setAttribute("aria-controls", mentionPopover.id);
+      const active = chatMentions.renderMentionRows(mentionPopover, state.mentionFiles, state.mentionActive, pickMention, harness => {
+        const provider = Object.keys(PROVIDER_LOGO_PATHS).find(id => providerDisplayName(id) === harness);
+        return provider ? providerLogoMarkup(provider, true) : ICON.bot;
+      }, l10n);
+      if (active) input.setAttribute("aria-activedescendant", active);
+      return;
+    }
     mentionPopover.innerHTML = "";
     let activeEl = null;
     state.mentionFiles.forEach((rel, i) => {
@@ -24827,12 +24911,19 @@ ${fullText}`
     if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
   }
 
-  function pickMention(rel) {
-    const r = applyMentionPick(input.value, input.selectionStart || 0, rel);
+  function pickMention(row) {
+    const chat = typeof row !== "string";
+    const caret = input.selectionStart || 0;
+    const start = mentionAnchor;
+    if (start < 0 || input.value.slice(start, caret) !== "@" + state.mentionQuery) { hideMention(); return; }
+    const r = chat
+      ? { text: input.value.slice(0, start) + "@" + row.title + " " + input.value.slice(caret), caret: start + row.title.length + 2 }
+      : applyMentionPick(input.value, caret, row);
     input.value = r.text;
+    if (chat) chatMentionDraft.pick(r.text, start, caret, r.caret - 1, row.handle);
     if (input.setSelectionRange) input.setSelectionRange(r.caret, r.caret);
     hideMention();
-    vscode.postMessage({ type: "addMentionFile", relPath: rel });
+    if (!chat) vscode.postMessage({ type: "addMentionFile", relPath: row });
     input.focus();
     renderInputHighlight();
   }
@@ -25153,7 +25244,7 @@ ${fullText}`
     if (continuationCarry) return true;
     if (composerClosed()) return true;
     if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
-    const t = input.value.trim();
+    const t = state.hostCaps?.chatMentions ? composerWireText(true) : input.value.trim();
     const chips = explicitVisibleChips(state.chips);
     if (!composerHasSendIntent(t, state.chips)) return false;
     if (!queueTargetReady()) return true;
@@ -25428,7 +25519,7 @@ ${fullText}`
     if (!state.busy || state.busyLocked || composerClosed()) return;
     // Older hosts clear on Stop. Copy their block ahead of any newer draft.
     if (state.sendQueue.length && !state.queueId) {
-      input.value = [queuedSendsText(state.sendQueue), input.value].filter(Boolean).join("\n\n");
+      restoreMentionDraft([queuedSendsText(state.sendQueue), composerWireText()].filter(Boolean).join("\n\n"));
       state.sendQueue = [];
       state.queuedSubmissionPending = false;
       state.queuedSubmissionRejected = false;
@@ -25486,7 +25577,7 @@ ${fullText}`
     // reached the host yet, so sending now would detach it from this message.
     // The read settles in milliseconds; the next click/Enter goes through.
     if (state.pendingPaste > 0) return;
-    const text = input.value.trim();
+    const text = state.hostCaps?.chatMentions ? composerWireText(true) : input.value.trim();
     // Sendable = typed text or any visible chip (file or image alike — image
     // chips render as remove-only attachment rows, so they're never hidden).
     if (!text && state.chips.every((c) => c.hidden)) return;
@@ -26247,6 +26338,7 @@ ${fullText}`
   }
 
   function renderInputHighlight() {
+    chatMentionDraft?.update(input.value);
     if (recalledPrompt && input.value !== recalledPrompt.value) recalledPrompt = null;
     // The busy button's face reads the composer too (text = queue-send arrow,
     // empty = Stop) — refresh it on every input change; this function's call
@@ -26257,10 +26349,11 @@ ${fullText}`
     saveComposerDrafts();
     if (editorChat && editorChatBinding !== undefined && !(desktopChatPane && state.voiceLive && state.voiceInsertionActive)) {
       const chipIds = composerRestoredChips.map(chip => chip.id);
-      const signature = JSON.stringify([input.value, chipIds]);
+      const wire = composerWireText();
+      const signature = JSON.stringify([wire, chipIds]);
       if (signature !== editorDraftSignature) {
         editorDraftSignature = signature;
-        hostApi.postMessage({ type: "editorChatDraft", binding: editorChatBinding, text: input.value, chipIds });
+        hostApi.postMessage({ type: "editorChatDraft", binding: editorChatBinding, text: wire, chipIds });
       }
     }
     if (!inputHighlight) return;
@@ -26286,7 +26379,7 @@ ${fullText}`
     const liveEndVisible = Math.min(liveEnd, cmdStart);
 
     if (!range && liveStart >= liveEnd) {
-      inputHighlight.textContent = "";
+      inputHighlight.innerHTML = chatMentionDraft?.highlight(escapeHtml) || "";
     } else {
       const span = (cls, s) => (s ? '<span class="' + cls + '">' + escapeHtml(s) + "</span>" : "");
       inputHighlight.innerHTML =
@@ -26305,10 +26398,11 @@ ${fullText}`
         composerSessionId !== desktopMainDraftScope || composerExpectedSessionId ||
         pendingComposerDrafts.has(composerSessionId) || (state.voiceLive && state.voiceInsertionActive)) return;
     const chipIds = composerRestoredChips.map(chip => chip.id);
-    const signature = JSON.stringify([composerSessionId, input.value, chipIds]);
+    const wire = composerWireText();
+    const signature = JSON.stringify([composerSessionId, wire, chipIds]);
     if (signature === desktopMainDraftSignature) return;
     desktopMainDraftSignature = signature;
-    desktopConversations.saveMainDraft(composerSessionId, input.value, chipIds);
+    desktopConversations.saveMainDraft(composerSessionId, wire, chipIds);
   }
 
   const closeDesktopChat = document.getElementById("desk-conversation-close");
@@ -26590,14 +26684,15 @@ ${fullText}`
   }
 
   function editQueuedText(text) {
-    const draft = input.value;
+    const draft = composerWireText();
     const { selectionStart, selectionEnd, selectionDirection } = input;
     const prefix = text && draft ? text + "\n\n" : text;
-    input.value = prefix + draft;
+    restoreMentionDraft(prefix + draft);
     renderInputHighlight();
     input.focus();
-    if (draft) input.setSelectionRange(prefix.length + selectionStart, prefix.length + selectionEnd, selectionDirection);
-    else input.setSelectionRange(text.length, text.length);
+    const length = plainMentionText(prefix).length;
+    if (draft) input.setSelectionRange(length + selectionStart, length + selectionEnd, selectionDirection);
+    else input.setSelectionRange(length, length);
   }
 
   let queueUndo;
@@ -26827,9 +26922,11 @@ ${fullText}`
       body.type = "button";
       body.disabled = !!pending;
       body.className = "queued-text";
-      body.textContent = editable || l10n("Edit attachments");
-      body.title = editable || l10n("Edit — back to the composer");
-      body.setAttribute("aria-label", editable ? l10n("Edit queued message: {0}", editable) : body.textContent);
+      const visibleText = plainMentionText(editable);
+      if (editable !== visibleText) body.innerHTML = chatMentions.renderChatMentionText(editable, escapeHtml, escapeHtml);
+      else body.textContent = visibleText || l10n("Edit attachments");
+      body.title = visibleText || l10n("Edit — back to the composer");
+      body.setAttribute("aria-label", visibleText ? l10n("Edit queued message: {0}", visibleText) : body.textContent);
       queueAction(body, () => take(true));
       bubble.appendChild(body);
       if (chips.length) {
@@ -27769,7 +27866,7 @@ ${fullText}`
     "managedWorktreeSettings", "remoteManagedWorktreeList", "worktreesEnabled", "repos", "hostLink",
     "museSettings",
     "autoCompactSettings",
-    "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "skillPacks", "expandCommandOutputs",
+    "cloudHostUpdateState", "initialState", "showThinking", "appPurpose", "skillPacks", "helperApprovals", "expandCommandOutputs",
     "steerByDefault", "steeringState", "promptNav", "showTurnDiffSummary", "expandDiffCard", "showTurnDuration", "steerUnavailable", "soundNotifications", "processingSound", "inputNeededSound", "deskAlerts",
     "readRepliesAloud", "summarizeRepliesAloud", "fontScale", "voiceConfigured",
     "providerState", "githubState", "mcpServers", "mcpConnectors", "remoteStatus", "telemetryEnabled", "thumbsFeedback", "grokUpdateStatus", "initialized",
@@ -27938,6 +28035,7 @@ ${fullText}`
         // Absent appPurpose (older host) → Knowledge work — smaller surface.
         state.appPurpose = msg.appPurpose === "coding" ? "coding" : "knowledge";
         state.skillPacks = msg.skillPacks;
+        state.helperApprovals = msg.helperApprovals;
         chatSetupOffer = !chatSetupFinished && msg.chatSetup || null;
         if (typeof msg.readRepliesAloud === "boolean") {
           state.readRepliesAloud = msg.readRepliesAloud;
@@ -28423,6 +28521,9 @@ ${fullText}`
         state.skillPacks = msg.value;
         renderWelcomeTip(); // Adding the packs withdraws their tip.
         break;
+      case "helperApprovals":
+        state.helperApprovals = msg.value;
+        break;
       case "remoteManagedWorktreeList":
         if (IS_REMOTE && state.hostCaps?.remoteWorktreeManagement === true
           && state.remoteWorktreeRequestId !== undefined && msg.requestId === state.remoteWorktreeRequestId) {
@@ -28624,6 +28725,7 @@ ${fullText}`
         break;
       }
       case "restoreComposer": {
+        if (chatMentions && typeof msg.chatMentionText === "string") msg = { ...msg, text: msg.chatMentionText };
         const returningWaitingSend = IS_REMOTE && msg.waitingSend;
         if (IS_REMOTE && !returningWaitingSend && !msg.draft) {
           // A direct steer can leave after session but before sessionName
@@ -28688,11 +28790,11 @@ ${fullText}`
         // typed is the user's, and silently destroying it would be the same
         // class of bug as the one Edit exists to fix. A hand-back keeps what is
         // there byte for byte (trailing spaces can be a Markdown line break).
-        const existing = input.value;
+        const existing = composerWireText();
         // A parked draft (`draft`) is skipped only when the composer already
         // holds it; anything else typed during the load is kept beside it.
         if (msg.text && (!msg.draft || !existing.includes(msg.text))) {
-          input.value = existing ? existing + "\n\n" + msg.text : msg.text;
+          restoreMentionDraft(existing ? existing + "\n\n" + msg.text : msg.text);
         }
         if (msg.chips) {
           const merged = new Map(composerRestoredChips.map((chip) => [chip.id, chip]));
@@ -29116,7 +29218,7 @@ ${fullText}`
         const composed = state.voiceInsertionActive
           ? composeVoiceInsertion(state.voiceBefore, msg.text || "", state.voiceAfter).value
           : (msg.text || "");
-        const t = composed.trim();
+        const t = state.hostCaps?.chatMentions && chatMentionDraft ? chatMentionDraft.wire(composed, true) : composed.trim();
         // Keep the words editable under the same startup and context locks as Enter.
         if (t && (composerWaitingForConversation() || remoteQueueStarting() ||
             (!state.busy && state.contextWindowSelection?.changing))) {
@@ -29225,17 +29327,21 @@ ${fullText}`
         // Only render rows that answer the token still under the caret — the
         // popover may have closed (query null) or the user typed further (query
         // moved on) while this reply was in flight.
-        if (!mentionPopover || state.mentionQuery === null || msg.query !== state.mentionQuery) break;
-        state.mentionFiles = msg.files || [];
+        if (!mentionPopover || state.mentionQuery === null || msg.query !== state.mentionQuery
+            || (msg.chatQueryId !== undefined && msg.chatQueryId !== mentionQueryId)) break;
+        const active = state.mentionFiles[state.mentionActive];
+        state.mentionFiles = [...(chatMentions && Array.isArray(msg.chats) ? msg.chats : []), ...(msg.files || [])];
         if (!state.mentionFiles.length) {
           // Keep the query: the token is still active, so more typing (or a
           // backspace) re-queries — only the empty row-list hides.
           mentionPopover.hidden = true;
           break;
         }
-        state.mentionActive = 0;
-        renderMention();
+        const sameRow = mentionNavigated
+          ? state.mentionFiles.findIndex(row => row === active || (row?.handle && row.handle === active?.handle)) : -1;
+        state.mentionActive = Math.max(0, sameRow);
         mentionPopover.hidden = false;
+        renderMention();
         break;
       }
       case "steerPreview": {
@@ -29252,7 +29358,7 @@ ${fullText}`
           settleMirroredQueueSend(msg, "steerSend", true);
           state.skipUserBubble = false;
           splitAgentSegment();
-          const body = addMessage("user", msg.text, msg.chips, { steer: true });
+          const body = addMessage("user", chatMentions ? msg.chatMentionText ?? msg.text : msg.text, msg.chips, { steer: true });
           body.closest(".msg").dataset.correctionId = msg.correctionId;
           if (!state.historyHydrating) state.exportEvents.push({ ...msg, type: "userMessage", steer: true });
           if (find.open) scheduleFindSearch();
@@ -29261,6 +29367,7 @@ ${fullText}`
         break;
       }
       case "userMessage": {
+        const wire = chatMentions ? msg.chatMentionText ?? msg.text : msg.text;
         if (!msg.steer && !msg.chips?.length && globalThis.GrokWebviewHelpers.isHelperReportPrompt(msg.text)) {
           state.skipUserBubble = false;
           beginPrompt(false);
@@ -29274,9 +29381,9 @@ ${fullText}`
         // a reset in between did to the pending-submission fields.
         if (!msg.stopAndSend && IS_REMOTE && sendWait && !msg.steer && (msg.submissionId
           ? msg.submissionId === sendWait.submissionId
-          : msg.text === sendWait.text && sameChipIds(msg.chips, sendWait.chipIds))) {
+          : wire === sendWait.text && sameChipIds(msg.chips, sendWait.chipIds))) {
           finishRemoteSendWait(sendWait, true);
-        } else if (!msg.stopAndSend) settleMirroredQueueSend(msg, msg.steer ? "steerSend" : "queueSend", msg.steerUncertain);
+        } else if (!msg.stopAndSend) settleMirroredQueueSend(wire === msg.text ? msg : { ...msg, text: wire }, msg.steer ? "steerSend" : "queueSend", msg.steerUncertain);
         // Live send, including a buffer rebuild inside historyReplay. A prior
         // hidden turn's skip ends here — this event is never hidden.
         state.skipUserBubble = false;
@@ -29288,7 +29395,7 @@ ${fullText}`
           state.pendingSubmissionId &&
           (msg.submissionId !== undefined
             ? msg.submissionId === state.pendingSubmissionId
-            : msg.text === state.pendingSubmissionText &&
+            : wire === state.pendingSubmissionText &&
               sameChipIds(msg.chips, state.pendingSubmissionChipIds))
         )) {
           if (!IS_REMOTE && sendWait) { sendWait.succeed(); sendWait = null; }
@@ -29303,7 +29410,7 @@ ${fullText}`
           if (!bubble.dataset.steerSettled) state.interjectionCount += 1;
         } else {
           beginPrompt(msg.steer);
-          const prompt = addMessage("user", msg.text, msg.chips || [], { steer: msg.steer, forkBefore: msg.forkBefore });
+          const prompt = addMessage("user", wire, msg.chips || [], { steer: msg.steer, forkBefore: msg.forkBefore });
           bubble = prompt.closest(".msg");
           if (!prompt.classList.contains("agent-message-turn")) forceScrollToBottom(); // the person's own send (#16)
         }
@@ -29311,7 +29418,7 @@ ${fullText}`
           bubble.dataset.correctionId = msg.correctionId;
           bubble.dataset.steerSettled = "1";
         }
-        if (msg.steerUncertain) showUncertainSteer(bubble, msg.text);
+        if (msg.steerUncertain) showUncertainSteer(bubble, wire);
         if (msg.stopAndSend === true) {
           const note = document.createElement("div");
           note.className = "queued-reason";
@@ -29377,7 +29484,7 @@ ${fullText}`
         else addGeneratedMedia(msg);
         break;
       case "userMessageChunk":
-        appendUserChunk(msg.text, msg.timestampMs, msg.images, msg.forkBefore);
+        appendUserChunk(chatMentions ? msg.chatMentionText ?? msg.text : msg.text, msg.timestampMs, msg.images, msg.forkBefore);
         break;
       case "imageFull": {
         // Ignore an answer for a picture the overlay has moved on from, so a
@@ -29819,11 +29926,15 @@ ${fullText}`
           ? [...historyPark.querySelectorAll(".card.question")]
           : liveTranscriptQueryAll(".card.question"))
           .findLast((c) => c.dataset.questionReqId === String(msg.requestId));
-        if (el) el._resolveQuestion(msg.outcome);
+        if (el) el._resolveQuestion(msg.outcome, msg);
         break;
       }
       case "questionRequest":
         cancelPendingStarPrompt();
+        if (state.activeProvider === "claude" && msg.req?.toolCallId) {
+          state.restoredCardsByToolCallId.get(msg.req.toolCallId)?.remove();
+          state.restoredCardsByToolCallId.delete(msg.req.toolCallId);
+        }
         addQuestionCard(msg.req, msg.questionKey);
         if (!state.replaying) {
           const questions = (msg.req?.questions || [])
@@ -30207,7 +30318,7 @@ ${fullText}`
           state.queuedSubmissionRejected = false;
           state.queuedSubmissionId = msg.id;
           renderQueuedBlocks();
-          if (vscode.postMessage({ type: "send", text: msg.text.trim(), queuedSendId: msg.id }) === false) {
+          if (vscode.postMessage({ type: "send", text: (chatMentions ? msg.chatMentionText ?? msg.text : msg.text).trim(), queuedSendId: msg.id }) === false) {
             state.submittedQueuedSendIds.delete(msg.id);
             state.queuedSubmissionPending = false;
             state.queuedSubmissionId = null;
@@ -31874,7 +31985,7 @@ ${fullText}`
       requestMessageRewind(msgEl, {
         type: "rewindSession",
         userBubbleIndex: idx,
-        text: (msgEl && msgEl._copyText) || "",
+        text: msgEl?._chatMentionText || msgEl?._copyText || "",
         totalUserBubbles: visibleUserBubbleCount(),
       });
       return;
@@ -31908,7 +32019,7 @@ ${fullText}`
       const editMsg = {
         type: "editLastMessage",
         userBubbleIndex: idx,
-        text: (msgEl && msgEl._copyText) || "",
+        text: msgEl?._chatMentionText || msgEl?._copyText || "",
         totalUserBubbles: visibleUserBubbleCount(),
       };
       if (msgEl && msgEl._chips && msgEl._chips.length) {
@@ -32353,9 +32464,16 @@ ${fullText}`
     if (compactComposer) engageComposerField(); else engageCompactComposer();
   });
   input.addEventListener("beforeinput", () => {
+    mentionEdit = { start: input.selectionStart, end: input.selectionEnd, length: input.value.length };
     if (compactComposer) engageComposerField(); else engageCompactComposer();
   });
   input.addEventListener("input", (e) => {
+    if (mentionEdit && e.inputType?.startsWith("delete") && mentionEdit.start === mentionEdit.end) {
+      mentionEdit.start = Math.min(mentionEdit.start, input.selectionStart);
+      mentionEdit.end = Math.max(mentionEdit.end, input.selectionStart + mentionEdit.length - input.value.length);
+    }
+    chatMentionDraft?.update(input.value, mentionEdit);
+    mentionEdit = undefined;
     if (e.isTrusted) engageComposerField();
     if (input.value) cancelPendingStarPrompt();
     recalledPrompt = null;
@@ -32389,7 +32507,7 @@ ${fullText}`
     e.preventDefault();
     const next = Math.max(0, current + (e.key === "ArrowUp" ? -1 : 1));
     const el = prompts[next];
-    input.value = el?._copyText || "";
+    restoreMentionDraft(el?._chatMentionText || el?._copyText || "");
     recalledPrompt = el ? { el, value: input.value } : null;
     input.setSelectionRange(input.value.length, input.value.length);
     slashPopover.hidden = true;
@@ -32431,11 +32549,13 @@ ${fullText}`
     if (mentionPopover && !mentionPopover.hidden && state.mentionFiles.length) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
+        mentionNavigated = true;
         state.mentionActive = (state.mentionActive + 1) % state.mentionFiles.length;
         renderMention(); return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
+        mentionNavigated = true;
         state.mentionActive = (state.mentionActive - 1 + state.mentionFiles.length) % state.mentionFiles.length;
         renderMention(); return;
       }

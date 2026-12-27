@@ -133,3 +133,19 @@ send a provisional 200K window until the cost-bearing result consults
 modelUsage. Only the result can update the window cache. For an unmatched
 live model alias, the host sends the window with the count because stamping
 `availableModels[].totalContextTokens` alone never updates the webview.
+
+## Question forms
+
+The pinned 0.76.0 adapter enables `AskUserQuestion` when the client announces
+`elicitation.form`. Interactive Claude sessions route its tool-linked
+`elicitation/create` request to the shared question card. The adapter supplies
+option descriptions and a separate custom field for each question. Skip
+returns `decline` so Claude can continue with no answers. Stop returns
+`cancel` and sends the ordinary session cancellation notification.
+
+The same capability enables MCP forms and the model refusal fallback dialog.
+The host declines both on receipt. URL elicitation stays disabled, including
+the adapter's startup MCP browser flow. Headless helpers keep form support off.
+
+For the owner-run Haiku smoke check, build with `npm run compile` and run
+`node research/claude-question-smoke.cjs` with a signed-in Claude CLI.

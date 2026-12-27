@@ -108,6 +108,10 @@ export class AgentMessageInbox {
     return this.approved.length > 0;
   }
 
+  get canReceive(): boolean {
+    return this.approved.length < AGENT_MESSAGE_INBOX_MAX;
+  }
+
   takeReady(blocked: boolean): AgentMessage | undefined {
     if (blocked) return undefined;
     return this.approved.shift();
