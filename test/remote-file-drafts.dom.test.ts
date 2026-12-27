@@ -12,6 +12,7 @@
  * page unload still warns while any scope owns dirty text.
  */
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
 
 const CWD_A = "/work/app";
@@ -29,12 +30,14 @@ async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-function remoteHost(edit = true): Harness {
-  const h = bootWebview({ remote: true });
+function remoteHost(edit = true, envFiles = false): Harness {
+  const h = bootWebview({ remote: true, beforeScripts: window => {
+    window.eval(readFileSync(new URL("../media/env-file.js", import.meta.url), "utf8"));
+  } });
   dispatch(h.window, {
     type: "initialState",
     cwd: CWD_A,
-    capabilities: { browseProjectFiles: true, ...(edit ? { editProjectFiles: true } : {}) },
+    capabilities: { browseProjectFiles: true, ...(edit ? { editProjectFiles: true } : {}), ...(envFiles ? { envFiles } : {}) },
   });
   dispatch(h.window, {
     type: "repos",
@@ -47,6 +50,36 @@ function remoteHost(edit = true): Harness {
   });
   return h;
 }
+
+describe("remote environment files", () => {
+  it("shows the upgrade notice before sending any read to an older host", async () => {
+    const h = remoteHost();
+    try {
+      await openPanel(h, [".env", ".env.example"]);
+      click(h.window, h.doc.querySelector('[data-rel=".env"] > .files-browse-row')!);
+      await settle();
+      expect(requests(h, "readProjectFile").length).toBe(0);
+      expect(viewerText(h).includes("Update the app on your computer to manage this file here.")).toBe(true);
+      await openFile(h, ".env.example", ["API_KEY", "example"].join("="));
+      expect(requests(h, "readProjectFile").at(-1)?.relPath).toBe(".env.example");
+      expect(viewerText(h).includes("API_KEY")).toBe(true);
+    } finally { await h.window.happyDOM.abort(); }
+  });
+
+  it("requests a names-only listing from a host that advertises it", async () => {
+    const h = remoteHost(true, true);
+    try {
+      await openPanel(h, [".env"]);
+      click(h.window, h.doc.querySelector('[data-rel=".env"] > .files-browse-row')!);
+      const read = requestAt(h, "readProjectFile", 0);
+      await reply(h, read, {
+        type: "projectFileContent", ok: true, kind: "env",
+        env: { entries: [{ id: 0, name: "API_KEY", empty: false }], revision: "fixture" },
+      });
+      expect(viewerText(h).includes("API_KEY")).toBe(true);
+    } finally { await h.window.happyDOM.abort(); }
+  });
+});
 
 function requests(h: Harness, type: string): FileRequest[] {
   return h.posted.filter((message) => message.type === type) as FileRequest[];

@@ -91,6 +91,23 @@ describe("buildPrompt", () => {
     expect(buildPrompt("q", [visible, hidden], deps)).toBe(ctx("Attached file: a.ts") + "\n\nq");
   });
 
+  it("names a protected editor selection without reading it and preserves explicit attachments", () => {
+    const value = ["synthetic", "selection", "value"].join("-");
+    let reads = 0;
+    const fixture = { ...deps, readFile: () => { reads++; return value; } };
+    const file = "/project/.env.local";
+    const implicit = makeImplicitChip(file, ".env.local", 1, 1);
+    const queued = buildQueuedPromptWithImages([{ text: "q", chips: [], images: [] }], [implicit], fixture);
+    expect(queued.text.includes("Currently open in the editor (for context): .env.local")).toBe(true);
+    expect(queued.text.includes(value)).toBe(false);
+    expect(reads).toBe(0);
+    const explicit = makeExplicitChip(file, ".env.local");
+    const pathOnly = buildPrompt("q", [explicit], fixture);
+    expect(pathOnly.includes("Attached file: .env.local")).toBe(true);
+    expect(reads).toBe(0);
+    expect(buildPrompt("q", [{ ...explicit, selectionStart: 1, selectionEnd: 1 }], fixture).includes(value)).toBe(true);
+  });
+
   for (const [origin, makeChip, label] of [
     ["explicit", makeExplicitChip, "Attached file"],
     ["implicit", makeImplicitChip, "Currently open in the editor (for context)"],

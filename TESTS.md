@@ -221,13 +221,14 @@ The wire format is the highest-value test surface: ACP changes break everything 
 - `removeChip` / `toggleChip` are pure (don't mutate inputs)
 - `clearImplicitChips` leaves explicit chips intact
 
-### `test/prompt-builder.test.ts` — final prompt assembly (7 tests)
+### `test/prompt-builder.test.ts` — final prompt assembly
 
 - Bare text passes through
-- File-only chip → `@relPath` reference
+- File-only chip → path reference
 - Selection chip → fenced code block with the right language tag and line range
 - Hidden chips are skipped
-- Falls back to `@ref` when the file can't be read
+- Falls back to a path when the file can't be read
+- Implicit selections in protected environment files supply only the path, including on queued delivery. Explicit attachments retain their usual behavior.
 - Multiple chips concatenate cleanly
 - Files without extensions get an empty fence language
 
@@ -568,7 +569,7 @@ The two live `autoName` writers (`sessionTitle` and adapter history refresh) plu
 
 `test/effort-next.dom.test.ts`, `test/effort-queue.test.ts` and `test/effort-phone.test.ts` drive the shared picker and host using controlled ACP responses for all six adapters. They check preference scope, an unresolved first prompt, rapid choices, delayed saves, stale targets, refusal and the effective level at manual and automatic prompts, including duplicated phone dispatches and echoes.
 
-`test/sidebar-session-replay.test.ts` checks that desk and linked views get the active provider and steering state on replay. `test/restore-scroll-atomic.dom.test.ts` checks that a confirmed transcript, busy state and scroll position appear together, including during touch scrolling.
+`test/sidebar-session-replay.test.ts` checks that desk and linked views get the active provider and steering state on replay. It checks that protected tool payloads stay out of live and replayed transcripts for Claude and Grok, and that ordinary tool rows retain their payloads. `test/turn-file-diff-host.test.ts` covers refusal of protected native turn diffs. `test/remote-file-drafts.dom.test.ts` checks the upgrade notice and zero read requests for a protected path on an older host. `test/restore-scroll-atomic.dom.test.ts` checks that a confirmed transcript, busy state and scroll position appear together, including during touch scrolling.
 
 ### Continuing a chat with another agent
 

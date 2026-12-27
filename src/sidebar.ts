@@ -407,7 +407,7 @@ import {
 } from "./plan-review";
 import { isPrimerText } from "./grok-primer";
 import { AsyncSerialQueue } from "./async-serial";
-import { HOST_CAPABILITIES, HostMsg, INTERRUPTED_SEND_CODE, SESSION_SUPERSEDED_CODE, WebviewMsg, isWorktreeWhere, parseChatSetupActivity, parseRailInteraction, parseRecentSessionSearch, type GithubState, type ProjectSetupGithub } from "./protocol";
+import { HOST_CAPABILITIES, HostMsg, INTERRUPTED_SEND_CODE, SESSION_SUPERSEDED_CODE, WebviewMsg, isWorktreeWhere, parseChatSetupActivity, parseRailInteraction, parseRecentSessionSearch, type GithubState, type ProjectSetupGithub, type ToolCallPayload } from "./protocol";
 import { withoutArchiveFields } from "./project-discovery";
 import { RemoteUplink } from "./remote-uplink";
 import { RemoteClientState, serializesRemoteSessionTransition } from "./remote-client-state";
@@ -1048,6 +1048,55 @@ type StartSessionOptions = {
   effort?: string;
   textFork?: NewChatSpawn["textFork"];
 };
+
+const protectedToolFiles = new WeakMap<Session, Map<string, { path: string; kind: string }>>();
+
+function toolFilePaths(call: ToolCallPayload): string[] {
+  const paths = new Set<string>();
+  const add = (value: unknown) => {
+    if (typeof value === "string" && value.trim()) paths.add(value);
+  };
+  const addPaths = (value: unknown) => {
+    if (!value || typeof value !== "object") return;
+    const fields = value as Record<string, unknown>;
+    for (const key of ["path", "file_path", "filePath", "target_file", "file", "filename",
+      "absolute_path", "old_path", "new_path", "oldPath", "newPath", "old_file", "new_file", "from", "to"]) add(fields[key]);
+    for (const list of [fields.paths, fields.files]) {
+      if (Array.isArray(list)) for (const item of list) add(typeof item === "string" ? item : item?.path);
+    }
+  };
+  const meta = call._meta as { "x.ai/tool"?: { input?: unknown } } | undefined;
+  const output = call.rawOutput as { FileContent?: unknown; file_content?: unknown } | undefined;
+  for (const input of [call.rawInput, call.input, meta?.["x.ai/tool"]?.input, output?.FileContent, output?.file_content]) {
+    addPaths(input);
+  }
+  if (Array.isArray(call.locations)) call.locations.forEach(addPaths);
+  if (Array.isArray(call.content)) {
+    for (const block of call.content) if (block?.type === "diff") addPaths(block);
+  }
+  if (!paths.size && typeof call.title === "string") {
+    const title = call.title.trim();
+    const target = title.match(/^(?:read(?:ing)?|view(?:ing)?|edit(?:ing)?|writ(?:e|ing)|delet(?:e|ing)|creat(?:e|ing)|updat(?:e|ing))\s+(.+)$/i)?.[1]
+      ?? (/^(?:read|edit|write|delete|move)$/.test(call.kind ?? "") && /^\S+$/.test(title) ? title : "");
+    if (target) {
+      const quoted = [...target.matchAll(/`([^`]+)`/g)];
+      if (quoted.length) quoted.forEach(match => add(match[1]));
+      else if (/[/\\.]/.test(target)) add(target.replace(/^(["'])(.*)\1$/, "$2"));
+    }
+  }
+  return [...paths];
+}
+
+function isProtectedToolPath(value: string, cwd: () => string): boolean {
+  const file = parseFileRef(value).path;
+  let native: string;
+  try { native = (/^file:\/\//i.test(file) ? fileUriToPath(file) : file).replace(/[\\/]/g, path.sep); }
+  catch { return false; }
+  // Keep the relative segments for realpath: a link followed by ".." can
+  // resolve differently from a lexical normalization.
+  const root = path.isAbsolute(native) ? "" : cwd();
+  return isProtectedContentPath(root ? root + path.sep + native : native, true);
+}
 
 export class GrokSidebar {
   public static readonly viewId = "grok.chat";
@@ -19342,6 +19391,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           break;
         }
         const baselineBlob = baseline.untracked?.get(msg.path);
+        let origPath: string | undefined;
         if (!baselineBlob) {
           // Keep turnFileDiff's mapped-blob-or-live fence: staging a mapped
           // file cannot revoke its baseline; other paths need fresh status.
@@ -19351,9 +19401,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             fail("That file is no longer changed. Refresh and try again.");
             break;
           }
+          origPath = status.snapshot.files.find(file => file.path === msg.path)?.origPath;
         }
-        const currentPath = path.join(gitChangesRoot(rootResult.root), msg.path);
-        if (this.host.canSwitchWorkspaceFolder && isProtectedContentPath(currentPath, true)) {
+        const gitRoot = gitChangesRoot(rootResult.root);
+        const currentPath = path.join(gitRoot, msg.path);
+        if (isProtectedContentPath(currentPath, true) ||
+            (origPath && isProtectedContentPath(path.join(gitRoot, origPath), true))) {
           fail(this.l10n("Open this file in Files to manage its keys."));
           break;
         }
@@ -23673,6 +23726,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     sites?: { oldText: string; newText: string; oldLine?: number; newLine?: number }[],
     sourceWebview?: HostWebview,
   ): Promise<void> {
+    if (isProtectedToolPath(filePath, () => this.sessionCwd(session))) return;
     // grok's diff block carries only the replaced region, which opens as a
     // context-free two-line tab. Expand it against the file on disk so the tab
     // shows the whole file and lands on the change (#66); a pending permission
@@ -27501,6 +27555,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * focused one, so this is behaviorally identical to `post`.)
    */
   private emit(session: Session, message: HostMsg): void {
+    // Both live ACP events and cold replay enter here, before any transcript
+    // buffer or surface sees the tool payload. Keep the provider's object intact.
+    if (message.type === "toolCall" || message.type === "toolCallUpdate" ||
+        (message.type === "childStream" && "call" in message)) {
+      const call = this.visibleToolCall(session, message.call, message.type === "childStream" ? message.childSessionId : "");
+      if (call !== message.call) message = { ...message, call };
+    } else if (message.type === "permissionRequest") {
+      const original = message.req.toolCall;
+      const call = this.visibleToolCall(session, original);
+      if (call !== original) message = { ...message, req: { ...message.req, toolCall: {
+        ...call, toolCallId: original.toolCallId, kind: call.kind ?? original.kind, title: call.title ?? original.title,
+      } } };
+    }
     const helperCards = this.replayHelperCards?.get(session);
     if (helperCards?.length && (message.type === "userMessage" || message.type === "userMessageChunk")) {
       for (let index = 0; index < helperCards.length;) {
@@ -27538,7 +27605,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (session.turnToken && (message.type === "toolCall" || message.type === "toolCallUpdate"
       || message.type === "permissionRequest")) this.pendingTurnDiffCaptures.delete(session.turnToken);
     if (session.suppressContent && GrokSidebar.SUPPRESS_TYPES.has(message.type)) return;
-    if (message.type === "clearMessages") session.buffer = [];
+    if (message.type === "clearMessages") {
+      protectedToolFiles.delete(session);
+      session.buffer = [];
+    }
     else if (message.type === "subagentUpdate" && isHelperCardFrame(message)) {
       const index = session.buffer.findIndex(frame => isHelperCardFrame(frame)
         && frame.snapshot.toolCallId === message.snapshot.toolCallId);
@@ -27583,6 +27653,36 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const index = helperCards.findIndex(card => card.tool === message.call.toolCallId && card.turn <= session.userMessageCount);
       if (index >= 0) this.emit(session, helperCards.splice(index, 1)[0].frame);
     }
+  }
+
+  private visibleToolCall(session: Session, call: ToolCallPayload, childId = ""): ToolCallPayload {
+    if (!call) return call;
+    const key = call.toolCallId && JSON.stringify([session.gen, childId, call.toolCallId]);
+    let files = protectedToolFiles.get(session);
+    let file = key ? files?.get(key) : undefined;
+    if (!file) {
+      // Shell input/output is free text. Only look at structured file targets
+      // and the recognized file tool titles used when an adapter omits inputs.
+      const title = typeof call.title === "string" ? call.title.trim() : "";
+      if (call.kind === "execute" || /^(?:run|bash|shell|execute)(?:[\s_-]|$)/i.test(title)) return call;
+      const protectedPath = toolFilePaths(call).find(candidate => isProtectedToolPath(candidate, () => this.sessionCwd(session)));
+      if (!protectedPath) return call;
+      const verb = title.match(/^(read|view|edit|write|create|delete|update)(?:[\s_-]|$)/i)?.[1].toLowerCase();
+      const kind = call.kind && call.kind !== "other" ? call.kind
+        : verb === "view" ? "read" : verb === "create" ? "write" : verb === "update" ? "edit" : verb ?? "other";
+      file = { path: protectedPath, kind };
+      if (key) {
+        if (!files) protectedToolFiles.set(session, files = new Map());
+        files.set(key, file);
+      }
+    }
+    const name = file.path.split(/[\\/]/).at(-1);
+    return {
+      toolCallId: call.toolCallId, kind: file.kind, status: call.status,
+      title: file.kind === "other" ? name : `${file.kind} ${name}`,
+      locations: [{ path: file.path }],
+      protectedFile: true,
+    };
   }
 
   private setStartupStage(session: Session, stage: NonNullable<Session["startup"]>["stage"] | null, detail?: string): void {
@@ -30213,7 +30313,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     let selStart: number | undefined;
     let selEnd: number | undefined;
-    if (!editor.selection.isEmpty) {
+    if (!editor.selection.isEmpty && !isProtectedContentPath(absPath)) {
       const range = selectionLineRange(editor.selection.start, editor.selection.end);
       selStart = range.startLine;
       selEnd = range.endLine;

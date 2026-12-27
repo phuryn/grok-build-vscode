@@ -400,6 +400,7 @@
   "Enjoying AFK Pilot? A star on GitHub helps other developers find it.": "喜欢 AFK Pilot 吗？在 GitHub 上点个星，能让更多开发者发现它。",
   "Enter": "回车",
   "Enter a variable name and a relative environment file, such as .env.local.": "请输入变量名和环境文件的相对路径，例如 .env.local。",
+  "Environment file contents are hidden.": "环境文件内容已隐藏。",
   "Error": "错误",
   "Every": "每",
   "Every conversation in this project is deleted. This cannot be undone.": "此项目中的所有对话都会被删除。此操作无法撤销。",

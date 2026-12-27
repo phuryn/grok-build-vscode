@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { HostMsg } from "../src/protocol";
+import fs from "node:fs";
+import path from "node:path";
+import type { HostMsg, ToolCallPayload } from "../src/protocol";
 import { REMOTE_HISTORY_USER_LIMIT } from "../src/remote-policy";
 import { historyEventCount, truncateReplayBuffer } from "../src/rewind";
 import { Session } from "../src/session";
@@ -28,6 +30,103 @@ function setup() {
     ({ type: "userMessage", text: String(i) }));
   return replayHost(session);
 }
+
+describe("protected tool rows at the host presentation boundary", () => {
+  const value = ["synthetic", "tool", "value"].join("-");
+  const text = [{ type: "content", content: { type: "text", text: value } }];
+
+  it.each([
+    ["claude", false], ["claude", true], ["grok", false], ["grok", true],
+  ] as const)("withholds %s file content (cold replay=%s) before buffering or delivery", async (provider, replaying) => {
+    const { sidebar, session, local, editor, remote } = setup();
+    session.provider = provider;
+    session.replaying = replaying;
+    // Claude splits the generic call, arguments and tool response. Grok's
+    // live completion carries FileContent, and its replay folds it into the call.
+    const file = provider === "claude" ? path.join(process.cwd(), ".env.local") : "config\\.env.local";
+    const id = { toolCallId: "read-fixture" };
+    const claude = [
+      { ...id, kind: "read", title: "Read File", rawInput: {} },
+      { ...id, title: "Read .env.local", rawInput: { file_path: file } },
+      { ...id, status: "completed", rawOutput: value, content: text, _meta: { claudeCode: { toolResponse: value } } },
+    ];
+    const grokInput = { ...id, title: "read_file", rawInput: { target_file: file } };
+    const grokResult = { ...id, status: "completed", content: text,
+      rawOutput: { type: "ReadFile", FileContent: { absolute_path: file, raw_output: value } } };
+    const calls = provider === "claude" ? claude : replaying
+      ? [{ ...grokInput, ...grokResult, kind: "read", title: "Read `config\\.env.local`" }]
+      : [grokInput, { ...id, kind: "read", title: "Read `config\\.env.local`" }, grokResult];
+    for (const [i, call] of calls.entries()) {
+      sidebar.emit(session, { type: i === 0 ? "toolCall" : "toolCallUpdate", call });
+    }
+    session.replaying = false;
+    expect(JSON.stringify(calls).includes(value)).toBe(true);
+    expect(JSON.stringify(session.buffer).includes(value)).toBe(false);
+    for (const frames of [local, editor, remote]) expect(JSON.stringify(frames).includes(value)).toBe(false);
+    const snapshot: HostMsg[] = sidebar.buildRemoteSnapshot("viewer");
+    expect(JSON.stringify(snapshot).includes(value)).toBe(false);
+    const batch = snapshot.find(frame => frame.type === "historyBatch");
+    expect(batch?.messages.some(frame =>
+      (frame.type === "toolCall" || frame.type === "toolCallUpdate") && frame.call.status === "completed")).toBe(true);
+
+    const { window, doc } = bootWebview({ remote: true });
+    try {
+      for (const frame of snapshot) dispatch(window, frame);
+      expect(doc.getElementById("messages")?.textContent?.includes(".env.local")).toBe(true);
+      expect(doc.getElementById("messages")?.textContent?.includes("Environment file contents are hidden.")).toBe(true);
+      expect(doc.getElementById("messages")?.textContent?.includes(value)).toBe(false);
+    } finally { await window.happyDOM.abort(); }
+  });
+
+  it("uses every location and protects edit arguments, diffs, child calls and permission cards", () => {
+    const { sidebar, session, remote } = setup();
+    const ordinary = "src/env-notes.ts";
+    const protectedPath = "settings/.env";
+    const call = {
+      toolCallId: "edit-fixture", kind: "edit", title: "Edit files", status: "in_progress",
+      locations: [{ path: ordinary }, { path: protectedPath }],
+      rawInput: { path: ordinary, old_string: value, new_string: value },
+      content: [{ type: "diff", path: protectedPath, oldText: value, newText: value }],
+    };
+    sidebar.emit(session, { type: "permissionRequest", req: { id: 1, sessionId: "chat", toolCall: call, options: [] } });
+    sidebar.emit(session, { type: "toolCall", call });
+    sidebar.emit(session, { type: "childStream", childSessionId: "child", event: "toolCall",
+      call: { ...call, locations: [], title: "Edit `.env`" } });
+    sidebar.emit(session, { type: "childStream", childSessionId: "child", event: "toolCallUpdate",
+      call: { toolCallId: call.toolCallId, status: "completed", rawOutput: value } });
+    expect(JSON.stringify(remote).includes(value)).toBe(false);
+    expect(JSON.stringify(session.buffer).includes(value)).toBe(false);
+    expect(JSON.stringify(session.buffer).includes('"type":"diff"')).toBe(false);
+  });
+
+  it.each(["Read `config\\preview.txt`", "Read 'config/preview.txt'", "config/preview.txt"])(
+    "resolves title-only alias %s relative to the conversation", title => {
+      const { sidebar, session } = setup();
+      const alias = path.join(process.cwd(), "config", "preview.txt");
+      const realpath = fs.realpathSync.native;
+      const resolve = vi.spyOn(fs.realpathSync, "native").mockImplementation((p, options) =>
+        p === alias ? path.join(process.cwd(), ".env.local") : realpath(p, options));
+      try {
+        sidebar.emit(session, { type: "toolCall", call: {
+          toolCallId: "alias", kind: "read", title,
+          status: "completed", content: text,
+        } });
+        expect(JSON.stringify(session.buffer).includes(value)).toBe(false);
+      } finally { resolve.mockRestore(); }
+    });
+
+  it.each(["env-notes.txt", ".env.example", ".env.local.sample", "shell"])("leaves a %s row untouched", file => {
+    const { sidebar, session, local, remote } = setup();
+    const call: ToolCallPayload = file === "shell"
+      ? { toolCallId: "fixture", kind: "execute", title: "Shell", rawInput: { command: "cat .env" }, content: text }
+      : { toolCallId: "fixture", kind: "read", title: "Read", rawInput: { path: file }, content: text };
+    const frame = { type: "toolCall", call };
+    sidebar.emit(session, frame);
+    expect(session.buffer.at(-1) === frame).toBe(true);
+    expect(local.at(-1) === frame).toBe(true);
+    expect(remote.some(message => JSON.stringify(message) === JSON.stringify(frame))).toBe(true);
+  });
+});
 
 function reopenedGrokWithSavedCards() {
   const host = setup();

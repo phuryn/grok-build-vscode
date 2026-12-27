@@ -67,6 +67,8 @@ export interface ToolCallPayload {
   kind?: string;
   rawInput?: unknown;
   content?: unknown;
+  /** File content and arguments were omitted before the transcript was buffered. */
+  protectedFile?: true;
   /**
    * Host-normalized MCP argument text (`prepareMcpToolCall`). Always stated
    * on recognized MCP rows: a string shows IN (`{}` is a no-argument call);

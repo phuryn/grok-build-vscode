@@ -17214,7 +17214,7 @@
   // space. The ROW LOOKS THE SAME on every host; only what the link does
   // differs, because the hosts can do different things.
   function readLinkRef(call) {
-    if (!isReadTool(call)) return "";
+    if (call?.protectedFile || !isReadTool(call)) return "";
     return readOpenFileRef(call);
   }
   // What that link can do here, decided by what the host proved it can do —
@@ -17581,6 +17581,12 @@
     // repaints that call it — it drops any link node an earlier pass appended.
     el.textContent = full;
     el.classList.remove("tool-label-split");
+    if (call.protectedFile) {
+      const notice = l10n("Environment file contents are hidden.");
+      el.textContent += ` · ${notice}`;
+      el.title += ` · ${notice}`;
+      return;
+    }
     const ref = readLinkRef(call);
     const target = ref ? readTargetLabel(call) : "";
     // Split only when the rendered label really ends with the target: a row that
@@ -17804,7 +17810,7 @@
     // shell via host-normalized `detailInput` (never an empty pending block).
     const cmd = commandDetailText(call);
     if (cmd) attachCommandDetails(item, cmd, call.toolCallId, hasShellCommand(call));
-    else if (isReadTool(call) && !item.querySelector(".cmd-block")) {
+    else if (!call.protectedFile && isReadTool(call) && !item.querySelector(".cmd-block")) {
       const path = String(toolFilePath(call) || "");
       const ref = readLinkRef(call);
       if (ref && readLinkMode() !== "file") attachReadCarrier(item, path, call.toolCallId);
@@ -18372,7 +18378,7 @@ ${fullText}`
 
   function mergeToolCall(call, update) {
     const merged = { ...call };
-    for (const key of ["title", "kind", "status", "locations", "rawOutput", "content"]) {
+    for (const key of ["title", "kind", "status", "locations", "rawOutput", "content", "protectedFile"]) {
       if (update[key] !== undefined && update[key] !== null) merged[key] = update[key];
     }
     // Arguments accumulate across updates (`{}` → `{file_path}` → `{file_path,
@@ -18439,7 +18445,7 @@ ${fullText}`
     // MCP args that arrive after a pending row use the same attach.
     const cmd = commandDetailText(merged);
     if (cmd && !item.querySelector(".cmd-block")) attachCommandDetails(item, cmd, id, hasShellCommand(merged));
-    else if (isReadTool(merged) && !item.querySelector(".cmd-block")) {
+    else if (!merged.protectedFile && isReadTool(merged) && !item.querySelector(".cmd-block")) {
       const path = String(toolFilePath(merged) || "");
       const ref = readLinkRef(merged);
       if (ref && readLinkMode() !== "file") attachReadCarrier(item, path, id);
@@ -23503,6 +23509,7 @@ ${fullText}`
     // categorize()'s "command" bucket without being one.
     appendCommandPreview(el, cardTitle, "card-title command-card-title",
       isCommandCard ? state.commandLanguage : undefined, PERMISSION_COMMAND_PREVIEW_LINES, undefined, isCommandCard, isCommandCard);
+    if (call.protectedFile) workflowText(el, "card-subtitle", l10n("Environment file contents are hidden."));
     if (helperConsent) {
       workflowText(el, "card-subtitle", l10n("They make changes in their own copy of {0} and won't ask you about each step. {1} checks the result before anything reaches your files.", helperConsent.project, helperConsent.lead));
     } else if (typeof req._meta?.afkPilotHelperConsent === "string") {
@@ -31621,9 +31628,11 @@ ${fullText}`
         list: (cwd, relPath, options) => postRemoteFileRequest("list", {
           type: "listProjectDir", cwd, relPath: relPath || "",
         }, relPath || "", options),
-        read: (cwd, relPath, options) => postRemoteFileRequest("read", {
-          type: "readProjectFile", cwd, relPath,
-        }, relPath, options),
+        read: (cwd, relPath, options) => state.hostCaps?.envFiles !== true && window.GrokEnvFile?.isEnvPath(relPath)
+          ? Promise.resolve({ ok: true, kind: "env", relPath })
+          : postRemoteFileRequest("read", {
+              type: "readProjectFile", cwd, relPath,
+            }, relPath, options),
         envEntry: (cwd, request) => state.hostCaps?.envFiles === true
           ? postRemoteFileRequest("env", { ...request, type: "changeEnvEntry", cwd }, request.relPath)
           : Promise.resolve({ ok: false }),
