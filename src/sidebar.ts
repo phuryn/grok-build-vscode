@@ -11,6 +11,7 @@ import { parseContextWindowSize, type ContextWindowSelection } from "./context-s
 import { remoteHandoffUrl, remoteHandoffQr, type HandoffSession } from "./remote-handoff";
 import type { RemoteHandoffSource } from "./protocol";
 import type { DesktopChatDraftSnapshot, DesktopMainCloseSnapshot, DesktopPaneCloseSnapshot } from "./desktop/conversation-layout";
+import { removeGatewayInstructions } from "./cloud-image-instructions";
 import { CloudHostUpdate, cloudHostBusyReason, cloudHostBootSupportsUpdate, cloudLiveWorkflowRuns, installedCloudHostVersion, parseCloudHostUpdateAttempt, removeCloudHostUpdateStamps, CLOUD_UPDATE_REFUSAL } from "./cloud-host-update";
 import { MuseBackend, withMuseCredentialBackend } from "./muse-backend";
 import { locateMuseCli, parseMuseVersionOutput } from "./muse-cli-locator";
@@ -1803,6 +1804,7 @@ export class GrokSidebar {
     });
     void this.sweepImageStaging();
     void this.sweepFileStaging();
+    if (isCloudEnvironment()) removeGatewayInstructions(os.homedir(), line => this.host.appendLine(line));
     this.startCloudHostUpdate();
     this.startRoutineScheduler();
     this.startWorkflowCompletionPolling();
