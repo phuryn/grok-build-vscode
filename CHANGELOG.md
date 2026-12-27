@@ -1,5 +1,28 @@
 # Changelog
 
+## 5.3.0 — 2026-12-27
+
+**Keep your keys out of the chat, and mention another chat with @.**
+
+### Added
+
+- **Your agent can ask you for a key.** A card opens in the chat. You type the key there, it goes to the environment file, and the agent is told only its name and file.
+- **A key you paste into a message is hidden before you send it,** when the app recognises it. You see its name, its file and a masked value, and you can change the name or the file. Send saves the key to `.env.local` or the file you chose, and the agent gets its name and file, not the value. This works for [many known key formats](docs/chat-secret-formats.md). Anything that only looks like a key is marked **Possible key**, and **Not a key** puts your text back.
+- **`.env` files open as a list of keys.** At your computer you can show or copy one value at a time. From a phone or browser you see only the names, and you can add or replace a value over an encrypted connection.
+- **Mention another chat.** Type `@` and pick a chat by its title, so your agent knows which one to write to.
+- **Reset subagent approvals.** One button in Settings → General clears every "Yes, in this project", in Coding.
+
+### Changed
+
+- **Claude's questions are cards,** with the options to choose from, like the questions of Grok and Mistral Vibe.
+- **An agent's reads and edits of an environment file no longer show its values in the chat.** The output of a command it runs, such as `cat .env`, or of a search over a whole folder can still show them.
+- **Changes warns you when a commit would include a `.env` file,** and shows no diff for it.
+
+### Fixed
+
+- **Mistral Vibe finds the app's own tools.** It asked for keys in the chat, and started other agents in the shell.
+- **A narrow browser window with a mouse keeps desktop sizes.** Phone and desktop sizes were mixed.
+
 ## 5.2.2 — 2026-12-27
 
 **Reviewers on Antigravity can't change your files, and Claude's context meter counts from the first step.**

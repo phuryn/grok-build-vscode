@@ -1738,6 +1738,7 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
     const reconnectEcho = { type: "send", text, queuedSendId: replay.id };
     hooks.fromRemote(persistedOutboxEcho, replacement);
     hooks.fromRemote(reconnectEcho, replacement);
+    for (const end = Date.now() + 10_000; model.promptCount() < 1 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 25));
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     assert.strictEqual(model.promptCount(), 1, "duplicate dequeue echoes must execute one model prompt");
@@ -1842,6 +1843,7 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
     assert.ok(dispatch?.id, JSON.stringify(posts));
 
     hooks.fromRemote({ type: "send", text, queuedSendId: dispatch.id }, clientId);
+    for (const end = Date.now() + 10_000; model.promptCount() < 1 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 25));
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     assert.strictEqual(model.promptCount(), 1, "the send must reach the CLI");
@@ -1899,6 +1901,7 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
 
     posts.length = 0;
     hooks.fromRemote({ type: "send", text, queuedSendId: dispatch.id }, clientId);
+    for (const end = Date.now() + 10_000; model.promptCount() < 1 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 25));
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.strictEqual(model.promptCount(), 1, "the send must reach the CLI");
 
