@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.2.2 — 2026-12-27
+
+**Reviewers on Antigravity can't change your files, and Claude's context meter counts from the first step.**
+
+### Added
+
+- **Two tips on the empty screen, in Coding.** One says that your agent can run another one as a subagent, and names the agents you connected. With one agent, it offers to connect another. The other one leads to the Product Engineering skills until you add some.
+- **[Guides](docs/README.md)** to running another agent, the Product Engineering skills, messages between chats, worktrees, routines and your phone.
+
+### Fixed
+
+- **An Antigravity helper that only reads can't change files, run commands or use the network.** In a folder Antigravity trusts, only its instructions stopped it. This needs Antigravity 1.6.4 or later. With an older version it can still build.
+- **Claude's context meter works during the first turn.** It showed 0 of 200K until the turn ended. It now shows how full the context is after each step, against the model's real size.
+- **The card of a Claude subagent shows its answer,** not an internal note about where the answer went.
+- **An exported chat includes what the helpers reported,** with their agent, model and declined requests.
+- **Less work in the background with a long Codex history.** While the list of chats was open, the app had Codex read all of it every 45 seconds. With 1,200 chats that was several seconds of work each time. It now waits longer after a slow refresh: with that history, about 90 seconds.
+
 ## 5.2.1 — 2026-12-26
 
 **Helpers, repaired after their first day.**
