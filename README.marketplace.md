@@ -116,7 +116,8 @@ _Click an agent to expand._
 - **Setup.** Connect in **Settings → Providers** on your computer, phone or browser. AFK Pilot installs Vibe and guides sign-in. An existing `vibe-acp` on PATH or in the uv tool bin directory takes precedence. Set `grok.vibeCliPath` for another executable.
 - **Folder trust.** When Vibe discovers project instruction or configuration files, the chat asks whether to trust the folder. Trust allows those files to steer the agent in a new session, and the project's worktrees follow the same answer. Decline to continue without them.
 - **Model and mode.** New chats prefer Mistral 5 Flash when offered. Vibe chooses the initial approval mode and owns the conversation's model, thinking, and mode. It offers Ask for approval, Accept edits and Auto approve.
-- **Questions, helpers and history.** Answer questions in the chat. Helper cards show the launch and the parent turn's settlement. Reopen or fork a conversation, and edit or rewind in the same chat. File restoration requires the process that made the edits.
+- **Questions, helpers and history.** Answer questions from Grok, Claude and Mistral Vibe in the chat. Helper cards show the launch and the parent turn's settlement. In Coding mode, clear saved project approvals under **Settings → General → Subagent approvals**. Reopen or fork a conversation, and edit or rewind in the same chat. File restoration requires the process that made the edits.
+- **Mention a chat.** Type `@` and select a live chat by title to give your agent its exact destination. Chats are listed above file suggestions when the composing agent can send messages to other conversations.
 - **Context and usage.** Vibe controls its own compaction schedule and supports manual Compact. The context popup shows reported plan usage and whether further use is billed after the included usage is exhausted. Vibe supports Stop and send.
 
 </details>
