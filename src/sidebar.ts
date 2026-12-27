@@ -12408,6 +12408,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private recentSends?: Map<string, SessionListEntry>;
   private recentSearches?: Map<string | undefined, symbol>;
   private recentHistoryStopped = false;
+  /** When the background poll may list a provider's history again. */
+  private adapterHistoryRestUntil?: Map<AcpProvider, number>;
   private static readonly RECENT_REFRESH_MS = 10_000;
   private static readonly RECENT_POLL_MS = 45_000;
 
@@ -12810,6 +12812,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const cwd = authorized[0];
       // One request per provider refreshes all the folders already registered by Projects.
       for (const provider of providers) {
+        if (Date.now() < (this.adapterHistoryRestUntil?.get(provider) ?? 0)) continue;
         this.scheduleAdapterHistoryRefresh(provider, cwd, authorized, true);
       }
       this.requestRecentHistory(authorized, providers, resolveGrokHome(process.env), Date.now());
@@ -20575,7 +20578,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private trackAdapterHistoryRun(provider: AcpProvider, run: Promise<void>): void {
     const runs = this.adapterHistoryRuns ??= new Map();
     runs.set(provider, run);
-    void run.then(() => { if (runs.get(provider) === run) runs.delete(provider); });
+    const started = Date.now();
+    void run.then(() => {
+      // Codex reads its whole history for one listing: 8 seconds with 1,200
+      // chats. The poll rests 20 times as long as the listing took.
+      const now = Date.now();
+      (this.adapterHistoryRestUntil ??= new Map()).set(provider, now + (now - started) * 20);
+      if (runs.get(provider) === run) runs.delete(provider);
+    });
   }
 
   private adapterHistoryFolderMap(provider: AcpProvider): Map<string, string> {

@@ -337,6 +337,29 @@ describe("buildRecentSessions", () => {
     }
   });
 
+  it("rests longer after a listing that took long", async () => {
+    const sidebar = makeSidebar({}, { "/repo": [] });
+    sidebar.connectedProviders = () => ["codex", "claude"];
+    sidebar.adapterHistoryProviders = () => ["codex", "claude"];
+    sidebar.postRecentSessions = (GrokSidebar.prototype as any).postRecentSessions;
+    sidebar.requestRecentHistory = () => {};
+    const listed: string[] = [];
+    sidebar.scheduleAdapterHistoryRefresh = (provider: string) => { listed.push(provider); };
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const run = (provider: string, ms: number) =>
+        sidebar.trackAdapterHistoryRun(provider, new Promise<void>(resolve => { setTimeout(resolve, ms); }));
+      run("claude", 100); run("codex", 8_000);
+      await vi.advanceTimersByTimeAsync(8_000);
+      await vi.advanceTimersByTimeAsync(45_000);
+      sidebar.postRecentSessions(true);
+      expect(listed).toEqual(["claude"]);
+      await vi.advanceTimersByTimeAsync(115_000);
+      sidebar.postRecentSessions(true);
+      expect(listed).toEqual(["claude", "codex", "claude"]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("publishes a terminal chat after the refresh interval with an idle rail", async () => {
     const grokHome = fs.mkdtempSync(path.join(os.tmpdir(), "recent-poll-"));
     const cwd = path.join(grokHome, "project");
