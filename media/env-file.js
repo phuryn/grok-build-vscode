@@ -6,7 +6,8 @@
   const changed = l10nKey("This file changed. Refresh it before trying again.");
   const badName = l10nKey("Use letters, digits and underscores, starting with a letter or underscore.");
   const needsEncryption = l10nKey("Encrypt this chat to add or replace values.");
-  const errorKeys = [changed, badName, needsEncryption,
+  const reconnecting = l10nKey("Reconnecting. Try again in a moment.");
+  const errorKeys = [changed, badName, needsEncryption, reconnecting,
     l10nKey("A key with that name already exists."),
     l10nKey("This value cannot be saved as typed in an environment file."),
     l10nKey("This change would make the environment file unreadable."),
@@ -265,7 +266,7 @@
       });
       editing.addEventListener("submit", async event => {
         event.preventDefault();
-        if (!canWrite() || (valueLabel && !canSendValue())) { failure({ reason: needsEncryption }); return; }
+        if (!canWrite() || (valueLabel && !canSendValue())) { failure({ reason: opts.connecting?.() ? reconnecting : needsEncryption }); return; }
         if (nameLabel && !namePattern.test(name.value)) {
           failure({ reason: badName });
           name.focus();
@@ -288,6 +289,7 @@
       const desk = opts.hostName?.() || l10n("your computer");
       if (local) return l10n("Values are hidden. Only this computer can show one.");
       return opts.encrypted?.() ? l10n("Values stay on {0}. From here you can replace one, not read it.", desk)
+        : opts.connecting?.() ? l10n("Values stay on {0}. Reconnecting. You can add or replace values once connected.", desk)
         : l10n("Values stay on {0}. Encrypt this chat to add or replace values.", desk);
     }
 

@@ -40,7 +40,7 @@
 
   function create(options) {
     const { input, composer, messages, l10n, post, uid, confirm, id, draftId = id, draftReady = () => true, cardSession = draftId,
-      encrypted, hostOnline, startWorktree,
+      encrypted, connecting, hostOnline, startWorktree,
       agent, computer, onEdit, addCard, cardTitle, lockIcon, checkIcon } = options;
     const { scan, visiblyHidden, maskSuffix } = globalThis.GrokChatSecretFormats;
     const entries = new Map();
@@ -56,7 +56,7 @@
     let editing;
     let rendered = "";
     let attempt = 0;
-    const encryptionNotice = () => l10n("Encrypt this chat to save secrets.");
+    const encryptionNotice = () => connecting?.() ? l10n("Reconnecting. You can save this once connected.") : l10n("Encrypt this chat to save secrets.");
     const onlineNotice = () => l10n("The computer is offline. Try again when it reconnects.");
     const worktreeNotice = () => l10n("This send would create a new checkout. Choose the current folder, or open the new worktree before saving the key.");
     const unavailable = () => !encrypted() ? encryptionNotice() : !hostOnline() ? onlineNotice() : "";

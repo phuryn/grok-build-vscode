@@ -99,8 +99,17 @@ describe("remote environment files", () => {
       await settle();
       await reply(h, requests(h, "gitFileDiff").at(-1)!, { type: "gitFileDiffResult", ok: true, patch: "@@ -1 +1 @@\n-old\n+new\n" });
       click(h.window, h.doc.querySelector(".gfp-tab")!);
-      (h.window as any).__grokSetRemoteE2e(true);
       const replace = h.doc.querySelector<HTMLButtonElement>('[data-focus="replace-0"]')!;
+      const note = () => h.doc.querySelector(".gfp-env-note")!.textContent;
+      // Switching apps drops the connection: that is not an unencrypted chat.
+      (h.window as any).__grokSetRemoteE2e(false, false, true);
+      expect(note()).toMatch(/Reconnecting\. You can add or replace values once connected\.$/);
+      expect(replace.disabled).toBe(true);
+      (h.window as any).__grokSetRemoteE2e(false, false, false);
+      expect(note()).toContain("Encrypt this chat");
+      (h.window as any).__grokSetRemoteE2e(true);
+      expect(note()).toContain("From here you can replace one");
+      expect(replace.disabled).toBe(false);
       // The form's edits are local state. No write request is sent.
       click(h.window, replace);
       const field = h.doc.querySelector<HTMLInputElement>(".gfp-env-value-input")!;

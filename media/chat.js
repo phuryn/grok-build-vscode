@@ -3923,7 +3923,7 @@
         : undefined;
       overlay._envView = window.GrokEnvFile.render(body, { local: !IS_REMOTE, relPath,
         listing: result?.env, confirm: uiChoice, request, refresh: () => openPreviewOverlay({ ...opts, cwd: previewCwd }),
-        encrypted: () => remoteE2eEncrypted, hostName: () => state.hostName });
+        encrypted: () => remoteE2eEncrypted, connecting: () => remoteE2eUndecided, hostName: () => state.hostName });
     }
     if (envPath && (!relPath || opts.kind === "diff" || (IS_REMOTE && !state.hostCaps?.envFiles))) {
       showEnv();
@@ -13417,9 +13417,11 @@
   // One-time end-to-end encryption announcement in the empty chat (not a tip).
   // Hard-expires on 2027-01-01 (local date) — delete in the first release of 2027.
   // Remote/cloud contract: the relay page calls
-  // `window.__grokSetRemoteE2e(encrypted, headerHidden)`; until called, both
+  // `window.__grokSetRemoteE2e(encrypted, headerHidden, undecided)`; until called, both
   // stay false and the remote notice stays hidden.
   let remoteE2eEncrypted = false;
+  /** Not connected yet, so neither encrypted nor known to be unencrypted. */
+  let remoteE2eUndecided = false;
   let remoteE2eHeaderHidden = false;
   let remoteE2eDismissedHere = false;
 
@@ -13444,8 +13446,9 @@
     retireWelcomeTip(id);
   }
 
-  window.__grokSetRemoteE2e = (encrypted, headerHidden) => {
+  window.__grokSetRemoteE2e = (encrypted, headerHidden, undecided) => {
     remoteE2eEncrypted = encrypted === true;
+    remoteE2eUndecided = undecided === true;
     chatSecrets?.refresh();
     remoteE2eHeaderHidden = headerHidden === true;
     state.filesBrowse.component?.envEncryptionChanged?.();
@@ -31759,7 +31762,7 @@ ${fullText}`
         ui: {
           confirm: uiChoice,
           env: { remote: true, available: () => state.hostCaps?.envFiles === true,
-            encrypted: () => remoteE2eEncrypted, hostName: () => state.hostName },
+            encrypted: () => remoteE2eEncrypted, connecting: () => remoteE2eUndecided, hostName: () => state.hostName },
           renderMarkdown,
           fileIcons: { baseUrl: iconBase },
           askAgent: appendComposerText,
@@ -32522,6 +32525,7 @@ ${fullText}`
       draftReady: () => !editorChat || editorChatBinding !== undefined,
       cardSession: composerAttachmentTarget,
       encrypted: () => !IS_REMOTE || remoteE2eEncrypted,
+      connecting: () => remoteE2eUndecided,
       hostOnline: () => state.hostCapsKnown && (!IS_REMOTE || (navigator.onLine !== false && hostWait.available())),
       startWorktree: () => {
         const where = desktopWorktreeOptions();

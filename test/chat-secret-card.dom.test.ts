@@ -15,7 +15,7 @@ function openCard(withRequest = true) {
   const posted: any[] = [];
   let draft = "session";
   let session = draft;
-  const availability = { encrypted: true, online: true, newCheckout: false };
+  const availability = { encrypted: true, connecting: false, online: true, newCheckout: false };
   const confirmations: any[] = [];
   let next = 0;
   const secrets = window.GrokChatSecrets.create({
@@ -23,7 +23,7 @@ function openCard(withRequest = true) {
     l10n: (text: string, ...args: string[]) => text.replace(/\{(\d)\}/g, (_, i) => args[Number(i)]),
     post: (message: any) => { posted.push(message); }, uid: () => "id-" + ++next,
     confirm: async (details: any) => { confirmations.push(details); return true; },
-    id: () => session, draftId: () => draft, encrypted: () => availability.encrypted,
+    id: () => session, draftId: () => draft, encrypted: () => availability.encrypted, connecting: () => availability.connecting,
     hostOnline: () => availability.online, startWorktree: () => availability.newCheckout,
     agent: () => "First agent", computer: () => "Studio PC", onEdit() { secrets.refresh(); },
     addCard: (card: any) => messages.append(card),
@@ -596,6 +596,11 @@ it.each([
   expect(secrets.gate(() => { throw new Error("Blocked send resumed"); })).toBe(true);
   const { document } = window;
   expect(document.querySelector(".secret-strip [role=status]").textContent).toContain(notice);
+  if (field === "encrypted") {
+    availability.connecting = true;
+    secrets.refresh();
+    expect(document.querySelector(".secret-strip [role=status]").textContent).toContain("Reconnecting. You can save this once connected.");
+  }
   expect(document.querySelector(".secret-strip-row").textContent).toContain(mask);
   expect(document.querySelector(".secret-strip").textContent).not.toContain("Saved when you send");
   expect(posted).toHaveLength(0);
