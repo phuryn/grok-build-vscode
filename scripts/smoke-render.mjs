@@ -372,7 +372,17 @@ export async function runRenderSmoke(provider, evidenceParent, cliOverride, sele
           for (const card of await cards.all()) {
             const id = await card.getAttribute("data-child-session-id");
             const sent = child.filter(e => e.message.childSessionId === id);
-            assert(sent.length, `Claude card ${id} received no live child activity`);
+            if (!sent.length) {
+              // The host turns the hand-back call into the card's result, so a
+              // child that did nothing else has no activity row, only that text.
+              const report = readEvents().map(e => e.direction === "receive" ? e.message.params?.update : undefined)
+                .find(u => u?._meta?.claudeCode?.toolName === "SubagentHandback"
+                  && u._meta.claudeCode.parentToolUseId === id && u.rawInput?.message)?.rawInput.message;
+              assert(report, `Claude card ${id} received no live child activity`);
+              const shown = scenario.opened.cards.find(c => c.childSessionId === id)?.result ?? "";
+              assert(shown.includes(String(report).trim().split("\n")[0]), `Claude card ${id} does not show what the child handed back`);
+              continue;
+            }
             const rows = card.locator(".subagent-stream .subagent-prose:visible, .subagent-stream .subagent-tool:visible");
             assert(await rows.count(), `Claude card ${id} rendered none of its live child activity`);
             if (sent.some(e => e.message.event === "messageChunk" && String(e.message.text || "").trim())) {
