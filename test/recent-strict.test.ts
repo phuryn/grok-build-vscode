@@ -337,26 +337,43 @@ describe("buildRecentSessions", () => {
     }
   });
 
-  it("rests longer after a listing that took long", async () => {
+  it("rests longer after a listing that took long, whatever asks for it in the background", async () => {
     const sidebar = makeSidebar({}, { "/repo": [] });
     sidebar.connectedProviders = () => ["codex", "claude"];
     sidebar.adapterHistoryProviders = () => ["codex", "claude"];
     sidebar.postRecentSessions = (GrokSidebar.prototype as any).postRecentSessions;
+    sidebar.scheduleAdapterHistoryRefresh = (GrokSidebar.prototype as any).scheduleAdapterHistoryRefresh;
     sidebar.requestRecentHistory = () => {};
     const listed: string[] = [];
-    sidebar.scheduleAdapterHistoryRefresh = (provider: string) => { listed.push(provider); };
+    let took: Record<string, number> = { codex: 8_000, claude: 100 };
+    const list = (provider: string) => {
+      listed.push(provider);
+      sidebar.adapterHistory(provider).cache.set(projectProviderKey("/repo"), []);
+      return new Promise<void>(resolve => { setTimeout(resolve, took[provider]); });
+    };
+    sidebar.refreshAdapterHistory = list;
+    sidebar.refreshCodexHistory = () => list("codex");
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
-      const run = (provider: string, ms: number) =>
-        sidebar.trackAdapterHistoryRun(provider, new Promise<void>(resolve => { setTimeout(resolve, ms); }));
-      run("claude", 100); run("codex", 8_000);
-      await vi.advanceTimersByTimeAsync(8_000);
-      await vi.advanceTimersByTimeAsync(45_000);
-      sidebar.postRecentSessions(true);
-      expect(listed).toEqual(["claude"]);
-      await vi.advanceTimersByTimeAsync(115_000);
-      sidebar.postRecentSessions(true);
-      expect(listed).toEqual(["claude", "codex", "claude"]);
+      const poll = async (wait: number) => {
+        listed.length = 0;
+        sidebar.postRecentSessions(true);
+        // What a repaint of the projects asks for after another agent's change.
+        sidebar.scheduleAdapterHistoryRefresh("codex", "/repo", undefined, true);
+        await vi.advanceTimersByTimeAsync(wait);
+        return [...listed];
+      };
+      expect(await poll(8_000 + 45_000)).toEqual(["codex", "claude"]);
+      expect(await poll(120_000)).toEqual(["claude"]);
+      // The person opens the project: listed at once.
+      listed.length = 0;
+      sidebar.scheduleAdapterHistoryRefresh("codex", "/repo", undefined, false);
+      expect(listed).toEqual(["codex"]);
+      took = { codex: 120_000, claude: 100 };
+      await vi.advanceTimersByTimeAsync(8_000 + 161_000);
+      expect(await poll(120_000 + 599_000)).toEqual(["codex", "claude"]);
+      expect(await poll(2_000)).toEqual(["claude"]);
+      expect(await poll(120_000)).toContain("codex");
     } finally { vi.useRealTimers(); }
   });
 

@@ -1485,7 +1485,8 @@ the adapter history caches and the live pool. The background scan reads catalog
 directories and activity timestamps asynchronously and yields while ranking
 entries. While a rail has a viewer, Recent polls every 45 seconds for
 terminal chats, plus the time needed to list the provider's history. After a
-listing that poll leaves the provider alone for 20 times as long as it took. A
+listing the background leaves that provider alone for 20 times as long as it
+took, at most 10 minutes. A
 Recent-only listing reuses an existing history process or closes its own when
 the listing ends. Desktop background refreshes resolve the Git roots for
 worktree authorization with asynchronous filesystem reads and reuse the Grok
