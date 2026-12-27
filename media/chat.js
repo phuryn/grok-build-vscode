@@ -26876,7 +26876,7 @@ ${fullText}`
       : !state.hostCaps?.queueSubmit && !state.sendQueue.some(item => item.admitted));
     const showSteer = !paused && !rejected && canSteerQueue && state.steerSupported && steerableProvider();
     const steerWaitsForQuestion = showSteer && state.hostCaps?.steerQueuedWaitsForQuestion === true
-      && liveTranscriptQueryAll(".card.question:not(.resolved)").length > 0;
+      && liveTranscriptQueryAll(".card.question:not(.resolved):not(.secret-card)").length > 0;
     const showStopAndSend = !paused && !rejected && !pending && state.queueStopAndSend && !!queueId && (!IS_REMOTE || queueSubmitAvailable())
       && state.sendQueue.every(item => item.id && !item.legacy);
     // While a Stop and send is pending, keep one row per message, so the row

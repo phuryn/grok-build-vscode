@@ -71,6 +71,16 @@ it.each([true, undefined] as const)("uses the host's question-aware Steer capabi
   expect(v.posted).toContainEqual({ type: "steerSend", fromQueue: true, text: "Use the example." });
 });
 
+it("keeps Steer while the agent only waits for a secret", () => {
+  const { v, queue, post } = surface("phone", true);
+  post({ type: "steeringState", provider: "codex", supported: true });
+  const card = v.doc.createElement("form");
+  card.className = "card question secret-card";
+  v.doc.getElementById("messages")!.append(card);
+  queue("Use the example.");
+  expect(v.doc.querySelector(".queued-steer")).not.toBeNull();
+});
+
 describe.each(["vscode", "desktop", "phone"])("Queue actions on %s", name => {
   it("uses the queue text as Edit and keeps the later draft", () => {
     const { v, input, queue } = surface(name);

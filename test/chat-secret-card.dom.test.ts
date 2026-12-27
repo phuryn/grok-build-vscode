@@ -167,6 +167,15 @@ it("fills the visible card for the current conversation from a bare composer pas
   expect(input.value).toBe("");
 });
 
+it("leaves an answer being typed in the card alone and hides the pasted key in the composer", () => {
+  const { field, secrets, input, type } = openCard();
+  type("half an answer");
+  const token = ["gh", "p_", ("Zy6R2vnT7q").repeat(4).slice(0, 36)].join("");
+  expect(secrets.paste(token, false)).toBe(true);
+  expect(field.value).toBe("half an answer");
+  expect(input.value).toBe("ghp_Zy6••••");
+});
+
 it("can edit a queued key referenced twice and send it with a new key", async () => {
   const { window, doc, posted } = openComposer();
   const input = doc.querySelector<HTMLTextAreaElement>("#input")!;

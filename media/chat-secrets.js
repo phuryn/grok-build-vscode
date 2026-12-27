@@ -101,7 +101,7 @@
         const timeout = setTimeout(() => {
           requests.delete(requestId);
           resolve({ status: "failed", reason: l10n("The computer didn’t confirm the save. Try again.") });
-        }, 8000);
+        }, 20_000); // Longer than the host's own limit for a save.
         const finish = message => {
           clearTimeout(timeout);
           requests.delete(requestId);
@@ -287,7 +287,7 @@
       receipt?.element.remove();
       receipt = undefined;
       const open = activeCards && activeCards === cardSession()
-        ? [...cards.values()].filter(card => card.open && card.element.isConnected && !card.element.closest("[hidden]")) : [];
+        ? [...cards.values()].filter(card => card.open && card.empty() && card.element.isConnected && !card.element.closest("[hidden]")) : [];
       if (!long && open.length && found.length === 1 && text.trim() === found[0].raw) {
         (open.find(card => card.suggestedName() === found[0].name) ?? open.at(-1)).put(found[0].value);
         return true;
@@ -578,7 +578,7 @@
         if (el.isConnected && error) refresh(error);
       };
       refresh();
-      return { element: el, open: true, put, refresh, suggestedName: () => name.value, set(next) {
+      return { element: el, open: true, put, refresh, empty: () => !secret(), suggestedName: () => name.value, set(next) {
         if (card.reason !== next.reason) body.firstChild.textContent = l10n("{0} says: {1}", agent(), next.reason);
         if (file.value === card.file) file.value = next.file;
         card = next;
