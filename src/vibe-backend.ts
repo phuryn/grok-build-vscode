@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import * as path from "node:path";
 import { findCliOnPath, isCliFile } from "./cli-path";
-import { normalizeSessionInfoUpdate, type AcpBackend, type BackendConfigState, type BackendSpawnOptions, type BackendUpdate, type BackendSessionListEntry } from "./acp-backend";
+import { normalizeSessionInfoUpdate, titleWithoutContext, type AcpBackend, type BackendConfigState, type BackendSpawnOptions, type BackendUpdate, type BackendSessionListEntry } from "./acp-backend";
 import { normalizeWorkspaceFsPath } from "./host";
 import { normalizeAdapterPromptResult } from "./acp-dispatch";
 import type { ModeId } from "./mode-prefs";
@@ -130,9 +130,8 @@ export class VibeBackend implements AcpBackend<"vibe"> {
 
   normalizeUpdate(update: any, meta: any): BackendUpdate {
     switch (update?.sessionUpdate) {
-      // Until Vibe writes a title it uses the first message, cut short, with any envelope we added.
       case "session_info_update": return normalizeSessionInfoUpdate(typeof update.title === "string"
-        ? { ...update, title: update.title.replace(/(\S)\s*<vscode-context[\s\S]*$/, "$1") } : update);
+        ? { ...update, title: titleWithoutContext(update.title) } : update);
       case "usage_update": return {
         contextUsed: Number.isFinite(update.used) && update.used >= 0 ? update.used : undefined,
         contextWindow: Number.isFinite(update.size) && update.size > 0 ? update.size : undefined,

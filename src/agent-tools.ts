@@ -12,12 +12,14 @@ export function helperRoster(agents: readonly AcpProvider[]): string {
   return `Connected agents: ${agents.map(agent => `${providerDisplayName(agent)} (${agent})`).join(", ") || "none"}.`;
 }
 
-/** Vibe's model sees the names of tool groups, but no server instructions or
- *  tool descriptions until it searches. Without this note it asked for keys in
- *  chat and ran other agents' CLIs in the shell. */
-export function vibeToolNote(helpers: boolean, askSecret: boolean): string {
-  return [`The mcp_${AGENT_MCP_SERVER_NAME} tool group has tools for these jobs. Search it first and use its tools for them.`,
-    askSecret ? "request_secret: get a key, token or password from the person, who enters it on a card; never ask for the value in chat." : "",
+/** Vibe and Codex keep our tools out of the model's sight until it searches for
+ *  them. Vibe shows it only the group's name; Codex adds about the first 250
+ *  characters of our server's instructions. Without this note both told a person
+ *  offering a key to put it in a file by hand, and never opened the card. */
+export function hiddenToolsNote(provider: AcpProvider, helpers: boolean, askSecret: boolean): string | undefined {
+  if (provider !== "vibe" && provider !== "codex") return undefined;
+  return [`The ${provider === "codex" ? "mcp__" : "mcp_"}${AGENT_MCP_SERVER_NAME} tool group has tools for these jobs. Search it first and use its tools for them.`,
+    askSecret ? "request_secret: get a key, token or password from the person, who enters it on a card. Call it right away when they offer one, ask how to give you one, or you need one; never ask for the value in chat." : "",
     "list_sessions and send_message: talk to the other chats.",
     helpers ? "start_helper: give work to another agent such as Codex or Claude; do not run its CLI in the shell." : "",
   ].filter(Boolean).join(" ");
@@ -64,7 +66,7 @@ export const AGENT_TOOLS = [
 
 export const REQUEST_SECRET_TOOL = {
   name: "request_secret",
-  description: "Ask the person for an API key, token or password and save it in an environment file. Use this whenever you need a secret or they tell you to ask for one. A question tool or a chat message would show you the value. Call it first, without checking the project or the file: the person can change the name and file on the card, a missing file is created, and an existing value is replaced only if they agree. You learn only whether it was saved. The answer arrives as a later turn, so end your turn rather than waiting or polling.",
+  description: "Ask the person for an API key, token or password and save it in an environment file. Use this whenever you need a secret, they tell you to ask for one, or they want to give you one or ask how to do that safely. A question tool or a chat message would show you the value. Call it first, without checking the project or the file: the person can change the name and file on the card, a missing file is created, and an existing value is replaced only if they agree. You learn only whether it was saved. The answer arrives as a later turn, so end your turn rather than waiting or polling.",
   inputSchema: {
     type: "object",
     properties: {

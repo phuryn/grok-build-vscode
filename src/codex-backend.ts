@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import packageManifest from "../package.json";
 import { grokCliNeedsShell } from "./cli-process";
 import type { PromptContentBlock } from "./acp";
-import { acpForkRequest, normalizeSessionInfoUpdate } from "./acp-backend";
+import { acpForkRequest, normalizeSessionInfoUpdate, titleWithoutContext } from "./acp-backend";
 import type {
   AcpBackend,
   BackendConfigState,
@@ -170,7 +170,8 @@ export function normalizeCodexUpdate(update: any, meta?: any): BackendUpdate {
     } };
   }
   if (update.sessionUpdate === "session_info_update") {
-    return normalizeSessionInfoUpdate(update);
+    return normalizeSessionInfoUpdate(typeof update.title === "string"
+      ? { ...update, title: titleWithoutContext(update.title) } : update);
   }
   if (update.sessionUpdate === "usage_update") {
     const used = finiteNumber(update.used);
@@ -299,7 +300,7 @@ export async function listCodexCatalog(
     const result = await fetchPage(cursor);
     for (const entry of Array.isArray(result?.sessions) ? result.sessions : []) {
       if (!entry || typeof entry.sessionId !== "string" || typeof entry.cwd !== "string") continue;
-      sessions.push(entry);
+      sessions.push(typeof entry.title === "string" ? { ...entry, title: titleWithoutContext(entry.title) } : entry);
     }
     const next = typeof result?.nextCursor === "string" && result.nextCursor ? result.nextCursor : undefined;
     if (!next || cursors.has(next)) return sessions;

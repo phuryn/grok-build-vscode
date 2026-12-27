@@ -89,7 +89,7 @@ import type { AcpMcpServer } from "./mcp-connectors";
 import { VIBE_DEFAULT_MODEL, VibeBackend, vibeWorkspaceTrustOffer, type VibeTrustDecision, type VibeTrustOffer } from "./vibe-backend";
 import { leaseManagedVibe } from "./vibe-managed-installer";
 import { DEEPSEEK_IMAGE_REFUSAL } from "./deepseek-backend";
-import { AGENT_MCP_SERVER_NAME, vibeToolNote } from "./agent-tools";
+import { AGENT_MCP_SERVER_NAME, hiddenToolsNote } from "./agent-tools";
 import {
   FEEDBACK_RPC_METHOD,
   buildClientFeedbackParams,
@@ -831,8 +831,8 @@ export class AcpClient extends EventEmitter {
       && (this.provider !== "muse" || raw?._meta?.museAgentMessaging === true);
     const agentServer = sessionServers.find(server => server.name === AGENT_MCP_SERVER_NAME);
     this.toolNoteSent = false;
-    this.toolNote = this.provider === "vibe" && agentServer && "env" in agentServer
-      ? vibeToolNote(!!helperServer, !agentServer.env?.some(entry => entry.name === "AFKPILOT_MCP_NO_SECRET_ASK")) : undefined;
+    this.toolNote = agentServer && "env" in agentServer
+      ? hiddenToolsNote(this.provider, !!helperServer, !agentServer.env?.some(entry => entry.name === "AFKPILOT_MCP_NO_SECRET_ASK")) : undefined;
     return raw;
   }
 

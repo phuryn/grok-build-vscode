@@ -191,6 +191,12 @@ export interface BackendUpdate {
   precede?: any[];
 }
 
+/** Vibe and Codex title a chat with its first message until they write a title,
+ *  cut short and with any envelope we added to that message. */
+export function titleWithoutContext(title: string): string {
+  return title.replace(/(\S)\s*<vscode-context[\s\S]*$/, "$1");
+}
+
 export function normalizeSessionInfoUpdate(update: any): BackendUpdate {
   const title = [update.title, update.sessionTitle, update.name, update.sessionInfo?.title, update._meta?.title]
     .find((value) => typeof value === "string" && value.trim()) as string | undefined;

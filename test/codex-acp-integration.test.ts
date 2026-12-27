@@ -3,7 +3,8 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { AcpClient, type PermissionRequest, type PromptContentBlock } from "../src/acp";
-import { CodexBackend } from "../src/codex-backend";
+import { CodexBackend, listCodexCatalog } from "../src/codex-backend";
+import { hiddenToolsNote } from "../src/agent-tools";
 import { warmCodexModelCache } from "../src/codex-model-cache";
 
 function waitFor<T>(client: AcpClient, event: string, timeoutMs = 3000): Promise<T> {
@@ -23,6 +24,21 @@ function caseDriftedCwd(cwd: string): string {
   }
   return parts.join("");
 }
+
+it("keeps the tools note out of Codex's titles, live and in the chat list", async () => {
+  const note = "Give you a key\n\n<vscode-context note=\"added by the editor, not typed by the user\">\nThe mcp__afkpilot tool\u2026";
+  expect(new CodexBackend().normalizeUpdate({ sessionUpdate: "session_info_update", title: note }, {}).sessionTitle).toBe("Give you a key");
+  const rows = await listCodexCatalog(async () => ({ sessions: [{ sessionId: "a", cwd: "/p", title: note }, { sessionId: "b", cwd: "/p" }] }));
+  expect(rows.map(row => row.title)).toEqual(["Give you a key", undefined]);
+});
+
+it.each([["codex", "mcp__afkpilot"], ["vibe", "mcp_afkpilot"]] as const)("tells %s to open the key card when the person offers a key", (provider, group) => {
+  const note = hiddenToolsNote(provider, true, true)!;
+  expect(note).toContain(`The ${group} tool group`);
+  expect(note).toMatch(/request_secret:.*right away when they offer one, ask how to give you one, or you need one/);
+  expect(hiddenToolsNote(provider, false, false)).not.toMatch(/request_secret|start_helper/);
+  expect(hiddenToolsNote("claude", true, true)).toBeUndefined();
+});
 
 describe("Codex ACP integration (real subprocess, fake adapter)", () => {
   let client: AcpClient;
@@ -44,6 +60,25 @@ describe("Codex ACP integration (real subprocess, fake adapter)", () => {
     client.removeAllListeners();
     await client.dispose();
     fs.rmSync(codexHome, { recursive: true, force: true });
+  });
+
+  it("sends the tools note once, with the first message", async () => {
+    const noted = new AcpClient({ cliPath: "C:\\Tools\\codex.exe", cwd: process.cwd(), log: () => {},
+      backend: new CodexBackend({ adapterPath: path.join(__dirname, "fixtures", "fake-codex-acp.cjs") }),
+      mcpServers: [{ name: "afkpilot", command: process.execPath, args: [], env: [] }],
+      env: { ...process.env, CODEX_HOME: codexHome } });
+    try {
+      await noted.start(); await noted.newSession();
+      const sent: string[] = [];
+      const request = (noted as any).request.bind(noted);
+      (noted as any).request = (method: string, params: any, ...rest: unknown[]) => {
+        if (method === "session/prompt") sent.push(params.prompt[0].text);
+        return request(method, params, ...rest);
+      };
+      await noted.prompt("SCENARIO_IMAGE_GENERATION one"); await noted.prompt("SCENARIO_IMAGE_GENERATION two");
+      expect(sent[0]).toMatch(/^SCENARIO_IMAGE_GENERATION one\n\n<vscode-context[\s\S]*request_secret/);
+      expect(sent[1]).toBe("SCENARIO_IMAGE_GENERATION two");
+    } finally { noted.removeAllListeners(); await noted.dispose(); }
   });
 
   it("runs the lifecycle and normalizes models plus config-option responses", async () => {
