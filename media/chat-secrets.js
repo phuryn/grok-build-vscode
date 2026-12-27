@@ -7,6 +7,8 @@
   const outcomePattern = /^<afk-secret-result id="([\w-]+)" name="([A-Za-z_]\w{0,255})" file="([^"<>\r\n]+)" status="(saved|declined)"\/>\r?\n/;
   const savedPattern = /<afk-chat-secret name="([A-Za-z_]\w{0,255})" file="([^"<>\r\n]+)" length="(\d{1,3})">[^<>\r\n]+<\/afk-chat-secret>/g;
   const tempNamePattern = /^TEMP_KEY_([1-9]\d*)$/;
+  const assignment = /^(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*(["']?)$/;
+  const lineStart = (text, start) => start ? text.lastIndexOf("\n", start - 1) + 1 : 0;
   const parseOutcome = text => {
     const match = outcomePattern.exec(text);
     return match && { id: match[1], name: match[2], file: match[3], status: match[4] };
@@ -59,12 +61,12 @@
     const worktreeNotice = () => l10n("This send would create a new checkout. Choose the current folder, or open the new worktree before saving the key.");
     const unavailable = () => !encrypted() ? encryptionNotice() : !hostOnline() ? onlineNotice() : "";
 
-    function current(distinct = false) {
+    function current(distinct = false, text = input.value, draft = draftId()) {
       const seen = distinct ? new Set() : null;
-      return [...input.value.matchAll(visiblyHidden)].flatMap(match => {
+      return [...text.matchAll(visiblyHidden)].flatMap(match => {
         const label = match[0];
         const entry = entries.get(label) ?? [...entries.values()].find(candidate => label.endsWith(candidate.mask));
-        if (entry && entry.draft === draftId()) {
+        if (entry && entry.draft === draft) {
           if (seen?.has(entry)) return [];
           seen?.add(entry);
           return [{ entry, start: match.index + label.length - entry.mask.length }];
@@ -283,7 +285,7 @@
         if (entry.name) key.append(node("code", "", entry.name));
         key.append(node("code", "secret-copy", entry.mask));
         const actions = node("div", "secret-strip-actions");
-        if (entry.value !== undefined) {
+        if (!entry.saved && entry.value !== undefined) {
           const change = button(l10n("Change"), () => edit(entry));
           if (entry === focusEntry) focusButton = change;
           actions.append(change);
@@ -305,47 +307,110 @@
       focusButton?.focus();
     }
 
-    const scanDraft = (text, draft = draftId()) => scan(text).filter(item => !item.guessed || !dismissed.get(draft)?.has(item.value));
-    const safeDraft = (text, draft) => scanDraft(text, draft).sort((a, b) => b.raw.length - a.raw.length)
-      .reduce((safe, item) => safe.replaceAll(item.raw, item.mask), text);
+    // Named assignments keep separate destinations. All other copies use the
+    // first destination for their value, including entries from earlier edits.
+    function maskChanges(text, found, active, ignored) {
+      const byValue = new Map();
+      const byRaw = new Map();
+      const byStart = new Map();
+      function register(item, name) {
+        if (!byValue.has(item.value)) byValue.set(item.value, new Map());
+        const destinations = byValue.get(item.value);
+        const key = name ?? destinations.keys().next().value;
+        if (!destinations.has(key)) destinations.set(key, item);
+        byRaw.set(item.raw, destinations);
+        byRaw.set(item.value, destinations);
+        return destinations.get(key);
+      }
+      for (const { entry } of active) {
+        if (entry.value !== undefined && !ignored?.has(entry.value)) register(entry, entry.assignedName ?? entry.name);
+      }
+      for (const item of found) if (item.assignedName) byStart.set(item.start, register(item, item.name));
+      for (const item of found) if (!item.assignedName) byStart.set(item.start, register(item));
+      const pending = [...new Set(found.map(item => byStart.get(item.start)))].filter(item => item.start !== undefined);
+      const copies = [];
+      for (const [raw, destinations] of byRaw) {
+        const first = destinations.values().next().value;
+        for (let start = text.indexOf(raw); start !== -1; start = text.indexOf(raw, start + 1)) {
+          const item = byStart.get(start);
+          copies.push({ start, end: start + raw.length, item: item?.value === first.value ? item : first });
+        }
+      }
+      let end = 0;
+      const edits = copies.sort((a, b) => a.start - b.start || b.end - a.end).flatMap(copy => {
+        if (copy.end <= end) return [];
+        const edit = { ...copy, start: Math.max(end, copy.start) };
+        end = copy.end;
+        return [edit];
+      });
+      return { pending, edits };
+    }
+
+    function maskedText(text, edits) {
+      let safe = "";
+      let pos = 0;
+      for (const { start, end, item } of edits) {
+        safe += text.slice(pos, start) + item.mask;
+        pos = end;
+      }
+      return safe + text.slice(pos);
+    }
+
+    function safeDraft(text, draft = draftId()) {
+      const ignored = dismissed.get(draft);
+      const found = scan(text).filter(item => !ignored?.has(item.value));
+      if (!found.length && !entries.size) return text;
+      const active = current(false, text, draft);
+      if (!found.length && !active.length) return text;
+      const { pending, edits } = maskChanges(text, found, active, ignored);
+      const reserved = new Set(active.map(({ entry }) => entry.mask));
+      for (const item of pending) {
+        item.mask = unusedLabel(item.mask, reserved);
+        reserved.add(item.mask);
+      }
+      return maskedText(text, edits);
+    }
 
     function paste(text, long, range) {
-      const found = scanDraft(text);
-      if (!found.length) return false;
+      const start = range?.start ?? input.selectionStart;
+      const end = range?.end ?? input.selectionEnd;
+      const before = !long && input.value.slice(lineStart(input.value, start), start);
+      const prefix = before && assignment.test(before.trim()) ? before : "";
+      const after = prefix ? input.value.slice(end).split("\n", 1)[0] : "";
+      const draft = draftId();
+      const ignored = dismissed.get(draft);
+      const found = scan(prefix + text + after)
+        .filter(item => item.start >= prefix.length && item.end <= prefix.length + text.length && !ignored?.has(item.value))
+        .map(item => ({ ...item, start: item.start - prefix.length, end: item.end - prefix.length }));
+      const active = current();
+      const { pending, edits } = maskChanges(text, found, active, ignored);
+      if (!edits.length) return false;
       receipt?.element.remove();
       receipt = undefined;
       const open = activeCards && activeCards === cardSession()
         ? [...cards.values()].filter(card => card.open && card.empty() && card.element.isConnected && !card.element.closest("[hidden]")) : [];
-      if (!long && !range?.review && open.length && found.length === 1 && !found[0].guessed && text.trim() === found[0].raw) {
+      if (!long && !range?.review && !prefix && open.length && pending.length === 1 && found.length === 1 &&
+          !found[0].guessed && text.trim() === found[0].raw) {
         (open.find(card => card.suggestedName() === found[0].name) ?? open.at(-1)).put(found[0].value);
         if (range) { input.setRangeText("", range.start, range.end, "end"); onEdit(); }
         return true;
       }
-      const draft = draftId();
-      const active = current();
       const reserved = new Set(active.map(({ entry }) => entry.mask));
       const selectedNames = new Set([...active.map(({ entry }) => entry.name),
         ...found.filter(item => item.assignedName).map(item => item.name)]);
       let tempName = 0;
-      const assignment = /^(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*(["']?)$/;
-      const lineStart = (source, start) => source.lastIndexOf("\n", start - 1) + 1;
-      const firstName = new Map();
-      for (const item of found) if (item.assignedName && !firstName.has(item.value)) firstName.set(item.value, item.name);
-      const identity = item => JSON.stringify([item.value, item.assignedName ? item.name : firstName.get(item.value)]);
-      const byIdentity = new Map();
       const items = found.map(item => {
         const start = lineStart(text, item.start);
         const prefix = item.assignedName && assignment.exec(text.slice(start, item.start).trim());
-        const span = { item, prefix, start: prefix ? start : item.start,
+        return { item, prefix, start: prefix ? start : item.start,
           end: item.end + Number(!!prefix?.[2] && text[item.end] === prefix[2]) };
-        const key = identity(item);
-        if (!byIdentity.has(key) || (item.assignedName && !byIdentity.get(key).item.assignedName)) byIdentity.set(key, span);
-        return span;
       });
-      const onlyKeys = items.every(({ start }, i) => !text.slice(items[i - 1]?.end ?? 0, start).trim()) &&
+      const onlyKeys = items.length > 0 && items.every(({ start }, i) => !text.slice(items[i - 1]?.end ?? 0, start).trim()) &&
         !text.slice(items.at(-1).end).trim();
-      const unique = [...byIdentity.values()];
-      const recovering = !range?.review && !long && (onlyKeys || (items.length === 1 && items[0].prefix)) ?
+      const byItem = new Map(items.map(span => [span.item, span]));
+      const unique = pending.map(item => byItem.get(item));
+      const recovering = !range?.review && !long && !prefix && edits.every(({ item }) => pending.includes(item)) &&
+        (onlyKeys || (items.length === 1 && items[0].prefix)) ?
         unique.map(({ item, prefix }) => {
           const matches = active.filter(({ entry, start }) => entry.value === undefined && !entry.saved &&
             entry.mask.replace(maskSuffix, "••••") === item.mask &&
@@ -354,9 +419,8 @@
         }) : [];
       const recover = recovering.length > 0 && recovering.every(Boolean) &&
         new Set(recovering.map(({ entry }) => entry.mask)).size === unique.length;
-      const labels = new Map();
       const restored = new Map();
-      for (const [i, { item }] of unique.entries()) {
+      for (const [i, item] of pending.entries()) {
         const missing = recover ? recovering[i].entry.mask : undefined;
         if (missing) reserved.delete(missing);
         const label = unusedLabel(missing?.replace(/•{4,}$/, "••••") ?? item.mask, reserved);
@@ -365,31 +429,12 @@
         else if (!item.assignedName) for (let i = 2; selectedNames.has(name); i++) name = item.name + "_" + i;
         selectedNames.add(name);
         const entry = { draft, mask: label, name, file: defaultFile, value: item.value, raw: item.raw,
-          guessed: item.guessed, automatic: !item.name };
+          assignedName: item.assignedName ? item.name : undefined, guessed: item.guessed, automatic: !item.name };
         entries.set(label, entry);
-        labels.set(identity(item), label);
+        item.mask = label;
         if (missing) restored.set(missing, label);
       }
-      const byStart = new Map(found.map(item => [item.start, item]));
-      const byRaw = new Map(found.map(({ raw, value }) => [raw, labels.get(identity({ value }))]));
-      const copies = [];
-      for (const [raw, label] of byRaw) {
-        for (let start = text.indexOf(raw); start !== -1; start = text.indexOf(raw, start + 1)) {
-          const item = byStart.get(start);
-          copies.push({ start, end: start + raw.length, label: item?.raw === raw ? labels.get(identity(item)) : label });
-        }
-      }
-      copies.sort((a, b) => a.start - b.start || b.end - a.end);
-      let safe = "";
-      let pos = 0;
-      const edits = [];
-      for (const { start, end, label } of copies) {
-        if (end <= pos) continue;
-        safe += text.slice(pos, start) + label;
-        if (range?.review) edits.push({ start: Math.max(pos, start), end, label });
-        pos = end;
-      }
-      safe += text.slice(pos);
+      const safe = maskedText(text, edits);
       if (recover && range) input.setRangeText("", range.start, range.end, "preserve");
       const recoveredStart = start => range && start >= range.end ? start - text.length : start;
       if (recover && onlyKeys) {
@@ -406,11 +451,10 @@
         input.setRangeText(safe, line, end + (quote === input.value[end] ? 1 : 0), "end");
       } else if (range?.review) {
         const collapsed = input.selectionStart === input.selectionEnd;
-        for (const { start, end, label } of edits.reverse()) input.setRangeText(label, range.start + start, range.start + end, "preserve");
+        for (const { start, end, item } of edits.reverse()) input.setRangeText(item.mask, range.start + start, range.start + end, "preserve");
         if (collapsed) input.setSelectionRange(input.selectionEnd, input.selectionEnd);
       } else {
-        input.setRangeText(long ? [...labels.values()].join(" ") : safe, range?.start ?? input.selectionStart,
-          range?.end ?? input.selectionEnd, "end");
+        input.setRangeText(long ? [...new Set(edits.map(({ item }) => item.mask))].join(" ") : safe, start, end, "end");
       }
       notice = "";
       onEdit();
@@ -424,7 +468,7 @@
     // too old to save keys gets the text back as it was pasted.
     function release() {
       for (const { entry, start } of current().reverse()) {
-        if (entry.raw !== undefined) input.setRangeText(entry.raw, start, start + entry.mask.length, "preserve");
+        if (!entry.saved && entry.raw !== undefined) input.setRangeText(entry.raw, start, start + entry.mask.length, "preserve");
       }
       onEdit();
     }
@@ -465,9 +509,8 @@
           if (!unchanged()) return;
           if (error) { notice = error; render(); return; }
           entry.name = selectedName;
+          // A later save or submission can fail while this mask is still in the draft.
           entry.saved = true;
-          delete entry.value;
-          delete entry.raw;
         }
         if (stillCurrent()) {
           notice = "";

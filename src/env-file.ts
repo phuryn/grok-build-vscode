@@ -308,7 +308,19 @@ export function saveChatSecret(cwd: string, input: {
     if (input.autoName) {
       const start = TEMP_SECRET_NAME.exec(name);
       if (!start) return failed("Check the secret name and environment file in this conversation’s folder.");
-      const used = new Set(before?.entries.map(entry => entry.name.toUpperCase()));
+      const used = new Map<string, Assignment | undefined>();
+      for (const entry of before?.entries ?? []) {
+        const key = entry.name.toUpperCase();
+        used.set(key, used.has(key) ? undefined : entry);
+      }
+      if (before) {
+        const effective = parseEnv(before.text);
+        for (const entry of used.values()) {
+          if (entry?.value === value && TEMP_SECRET_NAME.test(entry.name) && effective[entry.name] === value) {
+            return { status: "saved", name: entry.name };
+          }
+        }
+      }
       for (let i = Number(start[1]); used.has(name);) name = `TEMP_KEY_${++i}`;
     }
     const matches = before?.entries.filter(entry => entry.name === name) ?? [];

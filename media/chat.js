@@ -679,6 +679,7 @@
   const privateDraftText = (text, id) => canDetectChatSecrets() ? chatSecrets.safeDraft(text, id) : text;
   const plainMentionText = text => chatMentions?.decodeChatMentions(text).text ?? text;
   const composerWireText = (trim = false) => chatMentionDraft?.wire(input.value, trim) ?? (trim ? input.value.trim() : input.value);
+  const savedComposerWireText = () => privateDraftText(composerWireText(), composerSessionId);
   const restoreMentionDraft = text => {
     text = chatSecrets?.restore(text) ?? text;
     input.value = chatMentionDraft?.restore(text) ?? text;
@@ -26464,7 +26465,7 @@ ${fullText}`
     saveComposerDrafts();
     if (editorChat && editorChatBinding !== undefined && !(desktopChatPane && state.voiceLive && state.voiceInsertionActive)) {
       const chipIds = composerRestoredChips.map(chip => chip.id);
-      const wire = composerWireText();
+      const wire = savedComposerWireText();
       const signature = JSON.stringify([wire, chipIds]);
       if (signature !== editorDraftSignature) {
         editorDraftSignature = signature;
@@ -26513,7 +26514,7 @@ ${fullText}`
         composerSessionId !== desktopMainDraftScope || composerExpectedSessionId ||
         pendingComposerDrafts.has(composerSessionId) || (state.voiceLive && state.voiceInsertionActive)) return;
     const chipIds = composerRestoredChips.map(chip => chip.id);
-    const wire = composerWireText();
+    const wire = savedComposerWireText();
     const signature = JSON.stringify([composerSessionId, wire, chipIds]);
     if (signature === desktopMainDraftSignature) return;
     desktopMainDraftSignature = signature;
@@ -26527,7 +26528,7 @@ ${fullText}`
     window.__grokConversationClose = canClose => { closeDesktopChat.hidden = !canClose; };
     const draftSnapshot = () => ({
       // The host already has the confirmed draft while dictation is provisional.
-      text: state.voiceLive && state.voiceInsertionActive ? null : composerWireText(),
+      text: state.voiceLive && state.voiceInsertionActive ? null : savedComposerWireText(),
       chipIds: composerRestoredChips.map(chip => chip.id),
       revision: desktopDraftRevision,
     });

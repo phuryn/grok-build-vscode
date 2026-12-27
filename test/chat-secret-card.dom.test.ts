@@ -109,6 +109,76 @@ function openComposer(chatSecrets = true) {
 
 const keyboardKey = ["sb_", "secret_", value].join("");
 const probableKey = ["token", ".", value].join("");
+const railwayKey = ["a8423db2", "7ac3", "44a6", "ad82", "643cb6b9f1d8"].join("-");
+
+it.each(["paste", "keyboard", "typing"])("reuses the hidden key for a later copy from %s", async method => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  expect(pasteComposer(window, input, "RAILWAY_TOKEN=" + railwayKey)).toBe(true);
+  const line = "\nAuthorization: Bearer " + railwayKey;
+  if (method === "paste") expect(pasteComposer(window, input, line)).toBe(true);
+  else {
+    input.value += line;
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.dispatchEvent(new window.InputEvent("input", { inputType: "insertText", data: method === "typing" ? line.at(-1) : line }));
+    if (method === "typing") {
+      expect(input.value.includes(railwayKey)).toBe(true);
+      click(window, doc.querySelector("#send-btn")!);
+      expect(posted.some(message => message.type === "chatSecretAction" || message.type === "send")).toBe(false);
+    }
+  }
+  expect(input.value.includes(railwayKey)).toBe(false);
+  expect(input.value).toBe("RAILWAY_TOKEN=" + mask + "\nAuthorization: Bearer " + mask);
+  expect(doc.querySelectorAll(".secret-strip-row")).toHaveLength(1);
+  click(window, doc.querySelector("#send-btn")!);
+  const saves = posted.filter(message => message.type === "chatSecretAction" && message.action === "save");
+  expect(saves).toHaveLength(1);
+  expect(saves[0]?.name === "RAILWAY_TOKEN" && saves[0]?.value === railwayKey).toBe(true);
+  dispatch(window, { type: "chatSecretResult", requestId: saves[0].requestId, status: "saved" });
+  await vi.waitFor(() => expect(posted.some(message => message.type === "send")).toBe(true));
+  const prompt = String(posted.find(message => message.type === "send")?.text);
+  expect(prompt.includes(railwayKey)).toBe(false);
+  expect(prompt.match(/name="RAILWAY_TOKEN"/g)).toHaveLength(2);
+});
+
+it("keeps a repeated value private in the stored draft and scoped to that draft", () => {
+  const { input, secrets, draft, confirmDraft } = openCard(false);
+  secrets.paste("RAILWAY_TOKEN=" + railwayKey, false);
+  const repeat = "\nAuthorization: Bearer " + railwayKey;
+  expect(secrets.safeDraft(input.value + repeat).includes(railwayKey)).toBe(false);
+  draft("next");
+  confirmDraft();
+  input.value = "";
+  secrets.refresh();
+  expect(secrets.paste(repeat, false)).toBe(false);
+});
+
+it.each([
+  ["paste", "STAGING_GROQ_API_KEY", ["gsk_", value, value.slice(0, 20)].join("")],
+  ["keyboard", "STAGING_GROQ_API_KEY", ["gsk_", value, value.slice(0, 20)].join("")],
+  ["paste", "RAILWAY_TOKEN", railwayKey],
+  ["keyboard", "RAILWAY_TOKEN", railwayKey],
+])("uses the typed assignment name for %s into %s", (method, name, key) => {
+  const { window, doc, posted } = openComposer();
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  const prefix = "A note\nexport " + name + " = '";
+  input.value = prefix + "'\nKeep this.";
+  input.setSelectionRange(prefix.length, prefix.length);
+  if (method === "paste") expect(pasteComposer(window, input, key)).toBe(true);
+  else {
+    input.dispatchEvent(new window.InputEvent("beforeinput", { inputType: "insertText", data: key }));
+    input.value = prefix + key + "'\nKeep this.";
+    input.setSelectionRange(prefix.length + key.length, prefix.length + key.length);
+    input.dispatchEvent(new window.InputEvent("input", { inputType: "insertText", data: key }));
+  }
+  expect(doc.querySelector(".secret-strip-row code")?.textContent).toBe(name);
+  expect(input.value.includes(key)).toBe(false);
+  expect(input.value.endsWith("'\nKeep this.")).toBe(true);
+  click(window, doc.querySelector("#send-btn")!);
+  const save = posted.find(message => message.type === "chatSecretAction" && message.action === "save");
+  expect(save?.name === name && save?.value === key).toBe(true);
+  dispatch(window, { type: "chatSecretResult", requestId: save?.requestId, status: "saved" });
+});
 
 it("hides a keyboard clipboard insertion that emits input without paste", () => {
   const { window, doc, posted } = openComposer();
@@ -224,6 +294,7 @@ it("restores only a guessed key and leaves it alone when sending this draft", ()
   expect(action).toBeTruthy();
   action!.click();
   expect(input.value === probableKey).toBe(true);
+  expect(pasteComposer(window, input, probableKey)).toBe(false);
   click(window, doc.querySelector("#send-btn")!);
   expect(posted.some(message => message.type === "send" && message.text === probableKey)).toBe(true);
 });
@@ -712,6 +783,59 @@ it("announces secret view readiness after an editor tab can send bound actions",
   dispatch(window, { type: "sessionName", sessionId: "a", cwd: "/repo" });
   dispatch(window, { type: "editorChatBound", binding: 1 });
   expect(posted).toContainEqual({ type: "editorChatAction", binding: 1, message: { type: "secretViewReady" } });
+});
+
+it.each(["editor", "desktop main", "desktop close", "desktop pane"])("hands the host a masked copy from %s", surface => {
+  const desktop = surface !== "editor";
+  const editor = !desktop || surface === "desktop pane";
+  const saveMainDraft = vi.fn();
+  const close = vi.fn().mockResolvedValue(true);
+  const { window, doc, posted } = bootWebview({ vscode: !desktop, beforeScripts(window) {
+    if (editor) window.document.body.dataset.editorChat = "true";
+    if (desktop) {
+      Object.assign(window, { grokDesktopShell: true, grokDesktopConversations: { close, saveMainDraft } });
+      const button = window.document.createElement("button");
+      button.id = "desk-conversation-close";
+      window.document.body.append(button);
+    }
+    window.eval(source("chat-secret-formats.js"));
+    window.eval(source("chat-secrets.js"));
+  } });
+  dispatch(window, { type: "initialState", capabilities: { chatSecrets: true } });
+  if (editor) dispatch(window, { type: "editorChatBinding", sessionId: "chat" });
+  dispatch(window, { type: "sessionName", sessionId: "chat", cwd: "/repo" });
+  if (editor) dispatch(window, { type: "editorChatBound", binding: 1 });
+  if (surface === "desktop main") dispatch(window, { type: "desktopMainDraftScope", sessionId: "chat" });
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  input.value = assignment;
+  input.setSelectionRange(3, 3);
+  input.dispatchEvent(new window.InputEvent("input", { inputType: "insertText", data: value.at(-1) }));
+  if (surface === "desktop close") click(window, doc.querySelector("#desk-conversation-close")!);
+  const snapshot = surface === "desktop pane" ? (window as any).__grokLockPaneForPromotion() : undefined;
+  const stored = surface === "editor" ? posted.findLast(message => message.type === "editorChatDraft")?.text
+    : surface === "desktop main" ? saveMainDraft.mock.lastCall?.[1]
+    : surface === "desktop close" ? close.mock.lastCall?.[0]?.text
+    : snapshot?.text;
+  expect(stored === "APP_TOKEN=" + mask).toBe(true);
+  expect(input.value === assignment).toBe(true);
+  expect(input.selectionStart).toBe(3);
+});
+
+it("recovers one saved draft mask without binding it to a different hidden value", () => {
+  const { input, secrets } = openCard(false);
+  secrets.paste(assignment, false);
+  input.value += "\n" + secondAssignment;
+  const stored = secrets.safeDraft(input.value);
+  const restored = openCard(false);
+  restored.input.value = stored;
+  restored.input.setSelectionRange(0, 0);
+  restored.secrets.paste(assignment, false);
+  expect(restored.input.value).toBe("APP_TOKEN=" + mask + "\nSECOND_TOKEN=" + numberedMask);
+  expect(restored.window.document.querySelectorAll(".secret-strip-row")).toHaveLength(2);
+  const resume = vi.fn();
+  expect(restored.secrets.gate(resume)).toBe(true);
+  expect(restored.posted).toHaveLength(0);
+  expect(resume).not.toHaveBeenCalled();
 });
 
 it("retains a parked secret when an editor tab waits for the host to restore its draft", () => {

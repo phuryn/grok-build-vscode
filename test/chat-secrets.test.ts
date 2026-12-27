@@ -139,7 +139,7 @@ it("keeps temporary name instructions out of the replay and its display", () => 
   expect(presentChatMentions({ type: "userMessage", text: wire })).toMatchObject({ text: mask, chatMentionText: wire });
 });
 
-it("allocates the next free temporary name without replacing equal or duplicate existing entries", () => {
+it("reuses the temporary name on retry and allocates around occupied names for a different value", () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "chat-temp-names-"));
   const file = ".env.local";
   const value = mixed(31);
@@ -149,8 +149,13 @@ it("allocates the next free temporary name without replacing equal or duplicate 
     const request = parseChatSecretAction({ type: "chatSecretAction", action: "save", sessionId: "chat", requestId: "save", file,
       name: "TEMP_KEY_1", value, autoName: true });
     expect(request?.type === "chatSecretAction" && request.action === "save" && request.autoName).toBe(true);
-    expect(saveChatSecret(cwd, { file, name: "TEMP_KEY_1", value, autoName: true })).toEqual({ status: "saved", name: "TEMP_KEY_3" });
-    expect(fs.readFileSync(path.join(cwd, file), "utf8") === existing + `TEMP_KEY_3=${value}\n`).toBe(true);
+    expect(saveChatSecret(cwd, { file, name: "TEMP_KEY_3", value, autoName: true })).toEqual({ status: "saved", name: "TEMP_KEY_1" });
+    expect(fs.readFileSync(path.join(cwd, file), "utf8") === existing).toBe(true);
+    const different = ["Ab3F9m7R", "xX4z6P2L", "bK1w3J5Q"].join("");
+    const newSave = { file, name: "TEMP_KEY_1", value: different, autoName: true } as const;
+    expect(saveChatSecret(cwd, newSave)).toEqual({ status: "saved", name: "TEMP_KEY_3" });
+    expect(saveChatSecret(cwd, newSave)).toEqual({ status: "saved", name: "TEMP_KEY_3" });
+    expect(fs.readFileSync(path.join(cwd, file), "utf8") === existing + `TEMP_KEY_3=${different}\n`).toBe(true);
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
 
