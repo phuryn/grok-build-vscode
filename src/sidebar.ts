@@ -7754,7 +7754,7 @@ Only continue if you trust this code.`,
       return { text: "The person can’t be asked here. Continue without the secret or explain what is needed without asking them to paste it into chat.", isError: true };
     }
     const state: SecretConversation = this.secretConversation(session) ?? { sessionId, cards: new Map(), answers: [] };
-    const previous = [...state.cards.values()].find(card => card.status === "open" && card.name === ask.name);
+    const previous = [...state.cards.values()].find(card => card.status === "open" && card.name === ask.name && card.file === ask.file);
     if (!previous && [...state.cards.values()].filter(card => card.status === "open").length >= 5) {
       return { text: "Too many secret requests are open. End your turn so the person can answer them.", isError: true };
     }

@@ -49,6 +49,7 @@ your computer.
 - **Check the work.** The button at the top right opens **Files** and, in Coding,
   **Changes**. In Changes you can read each diff, then press
   **Commit and push**. A `.env` file shows no diff, so that its values stay hidden.
+  A line above the button says when the commit would include one.
 
 The page doesn't send notifications. Open it to see if something waits for you.
 

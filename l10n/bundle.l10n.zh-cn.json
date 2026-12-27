@@ -217,6 +217,7 @@
   "Command": "命令",
   "Commit or move the uncommitted changes before removing this worktree.": "请先提交或移走未提交的更改，再删除此工作树。",
   "Commits every changed file. To commit only some of them, use your editor or Git.": "将提交所有已更改的文件。若只想提交部分文件，请使用编辑器或 Git。",
+  "This includes {0}. Its keys would be saved in Git, and a push shares them.": "其中包含 {0}。其密钥会保存到 Git 中，推送后他人也能看到。",
   "Compact at": "压缩阈值",
   "Compact at a token limit": "达到 token 上限时压缩",
   "Compact conversation": "压缩对话",

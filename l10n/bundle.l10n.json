@@ -217,6 +217,7 @@
   "Command": "Command",
   "Commit or move the uncommitted changes before removing this worktree.": "Commit or move the uncommitted changes before removing this worktree.",
   "Commits every changed file. To commit only some of them, use your editor or Git.": "Commits every changed file. To commit only some of them, use your editor or Git.",
+  "This includes {0}. Its keys would be saved in Git, and a push shares them.": "This includes {0}. Its keys would be saved in Git, and a push shares them.",
   "Compact at": "Compact at",
   "Compact at a token limit": "Compact at a token limit",
   "Compact conversation": "Compact conversation",

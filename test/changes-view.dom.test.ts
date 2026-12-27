@@ -29,6 +29,8 @@ import {
   createFilePanel,
   parseUnifiedDiff,
 } from "../media/file-panel.js";
+// @ts-expect-error Plain-JS webview module intentionally has no TS build step.
+import "../media/env-file.js";
 
 type Snapshot = Record<string, unknown>;
 
@@ -294,6 +296,18 @@ it.each(["answer", "timeout"] as const)("replaces the pull request lookup in pla
   }
   h.panel.destroy();
   await h.window.close();
+});
+
+it("says when a commit would include an environment file", async () => {
+  const files = [file("src/a.ts", "M"), file("web/.env.local", "?"), file(".env.example", "M"), file(".env", "D")];
+  for (const [changed, text] of [[files, "This includes web/.env.local."], [files.slice(0, 1), undefined]] as const) {
+    const h = harness({ snapshot: snap({ files: changed }) });
+    await h.open();
+    const note = h.q(".gfp-changes-env")?.textContent;
+    if (text) expect(note).toContain(text); else expect(note).toBeUndefined();
+    h.panel.destroy();
+    await h.window.close();
+  }
 });
 
 describe("the sentence at the top", () => {

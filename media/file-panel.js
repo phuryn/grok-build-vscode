@@ -3327,6 +3327,14 @@
         rule.className = "gfp-changes-rule";
         rule.textContent = l10n("Commits every changed file. To commit only some of them, use your editor or Git.");
         wrap.appendChild(rule);
+        // Their diff is hidden, so say it here: a pushed key can't be taken back.
+        const env = files.filter(file => file.status !== "D" && root.GrokEnvFile?.isEnvPath(file.path)).map(file => file.path);
+        if (env.length) {
+          const warning = doc.createElement("p");
+          warning.className = "gfp-changes-rule gfp-changes-env";
+          warning.textContent = l10n("This includes {0}. Its keys would be saved in Git, and a push shares them.", env.join(", "));
+          wrap.appendChild(warning);
+        }
       }
       wrap.appendChild(actionRow);
 

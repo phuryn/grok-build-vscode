@@ -1564,6 +1564,11 @@ body.vscode-light {
   line-height: 1.45;
   opacity: 0.85;
 }
+.gfp-changes-env {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+  opacity: 1;
+  overflow-wrap: anywhere;
+}
 
 /* One file's diff. The header is the way back and the file's name; the diff
    below it is the product's own `.tool-diff-region`. */

@@ -82,7 +82,7 @@
   const mask = (label, sample = "") => label + sample.slice(0, 3) + "••••";
 
   // Not inside a URL or a longer value, but right after NAME=, also within a command.
-  const credentialPrefix = /(?:(?<![\w./:@%+=?&#-])|(?<=(?<!\S)[a-z_]\w*=))(?:sk|key|secret|token|pat|api(?:[_-]key)?|auth(?:[_-]token)?|access[_-]token|whsec)[_.-](?:(?:live|test|prod)[_.-])?([A-Za-z0-9][A-Za-z0-9_-]{23,127})={0,2}(?![\w/+-]|[!@%~^]\w|=+[/+-]|\.[\w./])/gi;
+  const credentialPrefix = /(?:(?<![\w./:@%+=?&#-])|(?<=(?<!\S)[a-z_]\w*[ \t]*=))(?:sk|key|secret|token|pat|api(?:[_-]key)?|auth(?:[_-]token)?|access[_-]token|whsec)[_.-](?:(?:live|test|prod)[_.-])?([A-Za-z0-9][A-Za-z0-9_-]{23,127})={0,2}(?![\w/+-]|[!@%~^&]\w|=+[/+-]|\.[\w./])/gi;
 
   function looksLikeAssignedSecret(value) {
     return value.length >= 16 && /^[A-Za-z0-9_/+.\-!@%~^&]+={0,2}$/.test(value) &&

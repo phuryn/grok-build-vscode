@@ -42,6 +42,11 @@ it("updates one request, resolves it in the conversation, and delivers a host-au
     const cards = sidebar.emit.mock.lastCall?.[1].cards;
     expect(cards?.length).toBe(1);
     expect(cards?.[0]).toMatchObject({ id: first?.id, reason: "Verify the mail job" });
+    // The same name for another file is another question.
+    const before = new Map(session.chatSecrets!.cards);
+    expect(sidebar.askChatSecret(session, { ...ask, file: ".env.test" }).isError).toBeFalsy();
+    expect(sidebar.emit.mock.lastCall?.[1].cards).toHaveLength(2);
+    session.chatSecrets!.cards = before;
     const save = { type: "chatSecretAction", action: "save", requestId: "test-request", sessionId: session.activeSessionId,
       cardId: first.id, name: "RENAMED_KEY", value: ["faux", "token", "31Zk"].join("-"), file: ".env.local", acceptGit: true };
     expect(parseWebviewMsg({ ...save, file: "api/../.env" })).toBeNull();
