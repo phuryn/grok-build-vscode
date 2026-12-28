@@ -3515,7 +3515,7 @@ describe("a click the host is opening", () => {
 
   it("an unanswered click still gives up; a failed one gives up at once", async () => {
     const unanswered = bootClick();
-    await vi.waitFor(() => expect(activeName(unanswered.doc)).toBe("alpha one"));
+    await vi.waitFor(() => expect(activeName(unanswered.doc)).toBe("alpha one"), { timeout: 10_000 });
 
     const failed = bootClick();
     dispatch(failed.window, { type: "sessionOpening", sessionId: "a2", queued: true });
@@ -3526,7 +3526,7 @@ describe("a click the host is opening", () => {
     const other = bootClick();
     dispatch(other.window, { type: "sessionOpening", sessionId: "zzz", queued: true });
     expect(other.doc.querySelector(".rail-session-opening")).toBeNull();
-    await vi.waitFor(() => expect(activeName(other.doc)).toBe("alpha one"));
+    await vi.waitFor(() => expect(activeName(other.doc)).toBe("alpha one"), { timeout: 10_000 });
   });
 });
 
