@@ -51,7 +51,9 @@ your computer.
   **Commit and push**. A `.env` file shows no diff, so that its values stay hidden.
   A line above the button says when the commit would include one.
 
-The page doesn't send notifications. Open it to see if something waits for you.
+The Android app can alert you when an agent needs you, finishes or fails. Alerts are
+off until you turn them on in the app, in **Settings → Notifications**. A page open in
+a browser sends no alerts: open it to see if something waits for you.
 
 ## Correct the agent while it works
 
