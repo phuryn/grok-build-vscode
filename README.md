@@ -2,7 +2,7 @@
 
 [![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](LICENSE) ![Agents](https://img.shields.io/badge/Agents-Grok%20Build%20%C2%B7%20Mistral%20Vibe%20%C2%B7%20Muse%20Code%20%C2%B7%20Antigravity%20%C2%B7%20Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20DeepSeek-000000) [![VS Code](https://img.shields.io/badge/VS%20Code-Extension-007ACC?logo=visualstudiocode&logoColor=white)](https://code.visualstudio.com) [![Cursor](https://badgen.net/badge/Cursor/Extension/007ACC)](https://cursor.com) [![The Product Compass](https://img.shields.io/badge/The%20Product%20Compass-productcompass.pm-FF6B35)](https://www.productcompass.pm)
 
-**Seven coding agents in one window: Grok Build (Grok 4.7), Mistral Vibe (Mistral 5 Flash, experimental), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.5), Codex (GPT-6.2 Sol), and DeepSeek (V4 Pro).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and send to any of them from your phone or any browser.
+**Seven coding agents in one window: Grok Build (Grok 4.7), Mistral Vibe (Mistral 5 Flash, experimental), Muse Code (Muse Wonder), Google Antigravity (Gemini 4 Neon), Claude Code (Opus 5.6), Codex (GPT-6.2 Sol), and DeepSeek (V4 Pro).** AFK Pilot is the graphical workflow on top of each agent's own CLI, and **Remote Control** is built in: pair your phone at **[afkpilot.com](https://afkpilot.com)** once, then watch, approve and send to any of them from your phone or any browser.
 
 Two ways to use it:
 
@@ -204,7 +204,7 @@ How it works, and the choices behind it: [research/antigravity-acp.md](research/
 </details>
 
 <details>
-<summary><strong>Claude Code</strong> (Anthropic): Opus 5.5 with Claude's Auto mode, branching, and Stop for one subagent or workflow</summary>
+<summary><strong>Claude Code</strong> (Anthropic): Opus 5.6 with Claude's Auto mode, branching, and Stop for one subagent or workflow</summary>
 
 - **Setup.** Uses the `claude` CLI you have installed. **Settings → Providers** connects it and offers to update it in place when it is older than the version AFK Pilot is built against. On a cloud machine it brings itself up to that version when AFK Pilot starts there, as it does after each AFK Pilot update; it never stops a running Claude Code turn to do it. From a phone: open the link, sign in, and paste the code Anthropic shows you back into the page.
 - **Modes.** Agent, Plan, **Bypass permissions** (Auto accept, named as Claude Code names it so it is never mistaken for Auto), and Claude's own **Auto mode**, where Claude decides which actions are safe and asks you about the rest. New conversations start in Auto unless you picked another mode (see Modes below); Auto accept picked in another agent never starts one in Bypass permissions. A model without Auto keeps it in Agent mode. Bypass permissions answers "Yes" once and never saves an allow rule.
@@ -276,6 +276,8 @@ With VS Code as the host, the first time you send in a conversation whose folder
 Open `.env` or an environment variant such as `.env.local` from **Files** to manage its keys. Samples such as `.env.example` open as ordinary text. The desktop can show or copy one value at a time. Linked devices see the names and need an encrypted connection to add or replace a value. Removing a key asks for confirmation. [Environment files](docs/architecture.md#environment-files)
 
 An agent can ask for a secret in a chat card. When you insert a recognized key into the composer, the strip shows its destination file, variable name and masked value. If you type a key by hand, the first Send shows the strip so you can review it. Each named assignment has its own destination, even when two names use the same value. Use **Change** to edit the destination or **×** to remove the key. A **Possible key** row offers **Not a key** to restore the text. Sending saves the key to the file in the chat’s folder. The chat contains a masked tag, the variable name and its file. [Secrets in chat](docs/architecture.md#secrets-in-chat)
+
+<img src="docs/screenshots/secret_request.webp" width="600" alt="Claude asking for a secret in a card: the variable name, the file it goes to and a field for the value">
 
 While a device is linked or a local agent turn is in flight, the extension also **keeps the machine awake** (`caffeinate` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux) so a turn you kicked off from your phone isn't cut short by idle sleep. The display still sleeps — only system sleep is blocked — and the lock is released when neither a linked device nor an active local turn needs it. Turn it off with `grok.remote.keepAwake`. A **closed laptop lid can still suspend** the machine; these wake locks do not change the operating system's lid-close policy.
 
@@ -355,6 +357,8 @@ Open the model pill and choose Mode — even mid-turn, so you can flip to **Auto
 <summary><strong>Subagents</strong>: an agent's own, or another agent you connected</summary>
 
 **Another agent.** In Coding, ask the agent you are talking to for help from another one: "Let Codex review this", "Have Mistral write the tests". The chat asks you once per project. A subagent that builds works in its own copy of the project on a separate Git branch, starting from your last commit. One that reads can't change your project. A current Codex can also do an independent review that never saw your chat. [How to do it, and what each one may do](docs/guides/run-another-agent.md).
+
+<img src="docs/screenshots/subagents_running.webp" width="600" alt="Two subagents running: Codex reviewing and Mistral writing tests, each with its model, time and a Stop button">
 
 **The agent's own.** While a subagent runs, the chat has one line where it started, and the panel above the message box shows its name and time. Open the row for its activity where the agent streams it: Grok, Codex, Claude Code, Muse Code, and Antigravity's tool calls. When it ends, the line becomes a card with the result, a copy button and the tokens it used where the agent reports them. Codex, Claude Code and Muse Code bring the activity back when you reopen the conversation. When Claude Code reports only a background subagent's launch, the card says **in background**, without a result. Antigravity, DeepSeek and Mistral Vibe report no result of their own, so their cards settle when the turn ends and the result is in the reply. A Claude Code subagent in the background, and one that Muse Code starts outside a workflow, have **Stop**: it ends that subagent and the main turn keeps going.
 
@@ -522,7 +526,7 @@ Settings → Providers → **Provider config files** opens the file each CLI act
 
 LaTeX in answers — inline `\(…\)`, display `\[…\]`, matrices, integrals, Greek — renders as real typeset math via [MathJax](https://www.mathjax.org), bundled so it works **offline**. Hover a display equation to copy its source or export it as PNG or SVG. (Bare `$…$` is deliberately not a delimiter — it would mangle "it costs $5".)
 
-![LaTeX expressions rendered as typeset math](docs/screenshots/v1.4.5%20LaTeX%20expressions.png)
+<img src="docs/screenshots/latex.webp" width="600" alt="An answer with two formulas for forecast error, rendered as typeset math">
 
 </details>
 
@@ -531,7 +535,7 @@ LaTeX in answers — inline `\(…\)`, display `\[…\]`, matrices, integrals, G
 
 A ` ```mermaid ` block renders as a real diagram via [Mermaid](https://mermaid.js.org) — bundled, offline, themed to your light/dark mode. Hover to copy the source or export it as PNG or SVG; while it's still streaming, or if it's malformed, the readable source is shown instead.
 
-![Mermaid diagram rendered inline in the chat](docs/screenshots/v1.4.6%20Mermaid%20diagrams.png)
+<img src="docs/screenshots/mermaid.webp" width="600" alt="A sequence diagram of a shop checkout, drawn in the chat">
 
 </details>
 
