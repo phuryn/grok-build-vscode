@@ -1,10 +1,16 @@
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AcpClient, type PermissionOption, type PermissionRequest } from "../src/acp";
 import { createElectronHost } from "../src/desktop/electron-host";
 import type { Host } from "../src/host";
 import { providerDisplayName } from "../src/provider-ui";
 import { RemoteClientState } from "../src/remote-client-state";
-import { CLOUD_ENVIRONMENT_ENV } from "../src/remote-frames";
+import { CLOUD_ENVIRONMENT_ENV, parseRemoteWebviewMsg } from "../src/remote-frames";
+import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
+import { DISK_KEYS, PersistedState } from "../src/persisted-state";
+import commands from "./fixtures/background-commands.json";
 import { beginTurn, endTurn, Session } from "../src/session";
 import { GrokSidebar } from "../src/sidebar";
 import { createVsCodeHost } from "../src/vscode-host";
@@ -207,6 +213,269 @@ describe("when to show a live desk alert", () => {
     const h = harness();
     await h.sidebar.onMessage({ type: "setDeskAlerts", value: false }, "local");
     expect(h.configUpdate.mock.calls).toEqual([["deskAlerts", false, "global"]]);
+  });
+});
+
+describe("linked alerts", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const settle = () => vi.advanceTimersByTimeAsync(2000);
+  const ref = expect.stringMatching(/^[0-9a-f]{32}$/);
+  function linked() {
+    const h = harness();
+    h.config.enabled = false;
+    const send = vi.fn();
+    Object.assign(h.sidebar, {
+      uplink: { connected: true, deviceId: "desk", alerts: true, sendAlert: send },
+      secretRemoteViews: new Set(["phone"]), secretLocalViews: new WeakSet(),
+      visibleAlertViews: new Set(),
+      sessionMetaWrites: Promise.resolve(), authorizedSessionCwds: () => ["/workspace"],
+      resolveLocalRepoTarget: () => ({ cwd: "/workspace" }),
+      firstBootScanCompleted: true, sendRemoteClient: vi.fn(),
+      createPlanReviewSnapshot: vi.fn(),
+    });
+    h.sidebar.host.appendLine = vi.fn();
+    const view = (visible: boolean) => h.sidebar.handleRemoteMessage("phone", { type: "alertView", visible });
+    const question = (sessionId = h.session.activeSessionId) =>
+      h.sidebar.postQuestionRequest(h.session, { id: 2, sessionId, questions: [{ question: "Private?" }] });
+    const finish = (kind = "done") => h.sidebar.noteLiveTurnEnded(h.session, {}, kind);
+    return { ...h, send, view, question, finish };
+  }
+
+  it.each(["approval", "plan", "question", "secret", "review", "helpers"])("reports %s on a cloud host, without desktop alerts or content", async kind => {
+    const h = linked();
+    vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "1");
+    h.sidebar.host.deskAlerts = undefined;
+    h.sidebar.view.visible = true;
+    if (kind === "question") h.question();
+    if (kind === "approval") h.request();
+    if (kind === "review") h.request({ kind: "switch_mode" });
+    if (kind === "helpers") {
+      h.sidebar.pushDot = vi.fn();
+      h.sidebar.askHelperConsent(h.session, "opaque", { label: "Private" });
+    }
+    if (kind === "plan") await h.sidebar.postExitPlanRequest({ id: 1, plan: "private" }, h.session, h.session.gen);
+    if (kind === "secret") {
+      const ask = { name: "APP_TOKEN", reason: "Private" };
+      h.session.cwd = fs.mkdtempSync(join(tmpdir(), "secret-ask-"));
+      h.sidebar.authorizedSessionCwds = () => [h.session.cwd];
+      try {
+        expect(h.sidebar.askChatSecret(h.session, ask).isError).toBeFalsy();
+        h.sidebar.askChatSecret(h.session, ask);
+      } finally { fs.rmdirSync(h.session.cwd); }
+      h.finish();
+    }
+    await settle();
+    expect(h.send.mock.calls).toEqual([[{ t: "alert", agent: "grok", kind: "needs", ref,
+      reason: kind === "review" ? "plan" : kind === "helpers" ? "approval" : kind }]]);
+  });
+
+  it.each(["grok", "codex", "claude", "muse", "agy", "deepseek", "vibe"] as const)("sends only %s and a stable, opaque target for both outcomes", async agent => {
+    const h = linked();
+    h.session.provider = agent;
+    h.finish();
+    await settle();
+    h.finish("error");
+    await settle();
+    expect(h.send.mock.calls).toEqual([[{ t: "alert", agent, kind: "finished", ref }],
+      [{ t: "alert", agent, kind: "failed", ref: h.send.mock.calls[0]?.[0].ref }]]);
+  });
+
+  it.each(["replay", "warmup", "hidden", "stop", "queued", "child", "helper", "shown", "split", "linked", "seen later", "answered", "old relay", "deleted", "new turn"])("suppresses %s and still reports the next event", async kind => {
+    const h = linked();
+    const { sidebar, session } = h;
+    if (kind === "replay") session.replaying = true;
+    if (kind === "warmup") session.priming = true;
+    if (kind === "hidden") session.suppressContent = true;
+    if (kind === "helper") sidebar.isHelperSession = () => true;
+    if (kind === "shown") sidebar.view.visible = true;
+    if (kind === "split") sidebar.editorChats = new Set([{ panel: { visible: true }, session }]);
+    if (kind === "linked") h.view(true);
+    if (kind === "old relay") sidebar.uplink.alerts = false;
+    if (kind === "queued") session.queuedSends = [{ text: "Later" } as any];
+    if (kind === "child") h.question("other-child");
+    else if (kind === "stop") sidebar.noteLiveTurnEnded(session, { stopRequested: true }, "error");
+    else if (kind === "answered") { h.request(); await h.answer(); }
+    else h.finish();
+    if (kind === "seen later") h.view(true);
+    if (kind === "deleted") session.deleted = true;
+    if (kind === "new turn") beginTurn(session);
+    await settle();
+    expect(h.send).not.toHaveBeenCalled();
+    sidebar.view.visible = false;
+    sidebar.editorChats = new Set();
+    sidebar.isHelperSession = () => false;
+    sidebar.uplink.alerts = true;
+    Object.assign(session, { deleted: false, priming: false, replaying: false, suppressContent: false, queuedSends: [], turnToken: undefined });
+    h.view(false);
+    h.finish();
+    await settle();
+    expect(h.send.mock.calls).toEqual([[{ t: "alert", agent: "grok", kind: "finished", ref }]]);
+  });
+
+  it("reports an endTurn when the sidebar is shown but its window has lost focus", async () => {
+    const h = linked();
+    h.sidebar.view.visible = true;
+    vscode.state.focused = false;
+    const turn = beginTurn(h.session);
+    endTurn(h.session, turn);
+    h.sidebar.noteLiveTurnEnded(h.session, turn, "done");
+    await settle();
+    expect(h.send.mock.calls).toEqual([[{ t: "alert", agent: "grok", kind: "finished", ref }]]);
+  });
+
+  it("waits across a slow command follow-up and reports only the final reply", async () => {
+    const h = linked();
+    h.session.provider = "claude";
+    const registry = (h.session.client as any).backgroundCommands;
+    const token = () => undefined;
+    for (const frame of commands.claude.launch) registry.acceptClaude(frame, token);
+    h.finish();
+    await settle();
+    expect(h.send).not.toHaveBeenCalled();
+    registry.acceptClaude(commands.claude.end[0], token);
+    h.sidebar.emit(h.session, registry.snapshot());
+    await settle();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(registry.beginFollowUp()).toBe(true);
+    const turn = beginTurn(h.session);
+    h.sidebar.emit(h.session, { type: "agentStart" });
+    expect(registry.endFollowUp()).toBe(true);
+    endTurn(h.session, turn);
+    h.sidebar.noteLiveTurnEnded(h.session, turn, "done");
+    await settle();
+    expect(h.send.mock.calls).toEqual([[{ t: "alert", agent: "claude", kind: "finished", ref }]]);
+  });
+
+  it("rechecks who is watching when the last child finishes", async () => {
+    const h = linked();
+    h.view(true);
+    let running = true;
+    h.session.client!.hasRunningBackgroundCommand = () => running;
+    h.finish();
+    await settle();
+    h.view(false);
+    running = false;
+    h.sidebar.emit(h.session, { type: "backgroundCommands", commands: [] });
+    await settle();
+    expect(h.send.mock.calls).toEqual([[{ t: "alert", agent: "grok", kind: "finished", ref }]]);
+  });
+
+  it("only a visible page attached to this chat counts, and a disconnected page no longer counts", async () => {
+    const h = linked();
+    h.view(true);
+    h.sidebar.remoteClients.setActive("phone", new Session());
+    h.finish();
+    await settle();
+    h.sidebar.remoteClients.setActive("phone", h.session);
+    h.sidebar.remoteClients.deleteClient("phone");
+    h.finish();
+    await settle();
+    expect(h.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("an overlapping child cannot keep an answered parent request alive", async () => {
+    const h = linked();
+    h.request();
+    h.question("other-child");
+    await h.answer();
+    await settle();
+    expect(h.send).not.toHaveBeenCalled();
+    h.request();
+    await settle();
+    expect(h.send.mock.calls).toEqual([[{ t: "alert", agent: "grok", kind: "needs", reason: "approval", ref }]]);
+  });
+
+  it("coalesces overlapping requests until the last answer and rearms for a later wait", async () => {
+    const h = linked();
+    h.request();
+    h.question();
+    await h.answer();
+    await settle();
+    expect(h.send).toHaveBeenCalledWith({ t: "alert", agent: "grok", kind: "needs", reason: "question", ref });
+    h.request();
+    await settle();
+    expect(h.send).toHaveBeenCalledTimes(1);
+    h.sidebar.clearPendingHumanRequests(h.session);
+    h.request();
+    await settle();
+    expect(h.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for the last observed child, workflow and background command", async () => {
+    const h = linked();
+    let running = true;
+    h.session.client!.hasRunningBackgroundCommand = () => running;
+    const step = (frame: any) => h.sidebar.emit(h.session, frame);
+    step({ type: "toolCall", call: { toolCallId: "a", kind: "subagent", title: "Agent" } });
+    step({ type: "subagentUpdate", update: { sessionUpdate: "subagent_spawned", subagent_id: "a" } });
+    h.finish();
+    await settle();
+    running = false;
+    step({ type: "backgroundCommands", commands: [] });
+    await settle();
+    expect(h.send).not.toHaveBeenCalled();
+    h.sidebar.workflowCompletion = () => undefined;
+    step({ type: "runProgress", update: { kind: "workflow", id: "w" } });
+    step({ type: "subagentUpdate", update: { sessionUpdate: "subagent_finished", subagent_id: "a" } });
+    await settle();
+    expect(h.send).not.toHaveBeenCalled();
+    step({ type: "runProgress", update: { kind: "workflow", id: "w", done: true } });
+    await settle();
+    step({ type: "backgroundCommands", commands: [] });
+    await settle();
+    expect(h.send.mock.calls).toEqual([[{ t: "alert", agent: "grok", kind: "finished", ref }]]);
+  });
+
+  it("resolves against persisted host state after restart without opening anything, and refuses stale projects and other links", async ({ onTestFinished }) => {
+    const h = linked();
+    const dir = fs.mkdtempSync(join(tmpdir(), "alert-ref-"));
+    onTestFinished(() => {
+      fs.rmSync(join(dir, DISK_KEYS["grok.sessionMeta"]), { force: true });
+      fs.rmdirSync(dir);
+    });
+    const state = () => new PersistedState({ get: vi.fn(), update: vi.fn() }, dir, fs);
+    h.sidebar.state = state();
+    h.finish();
+    await settle();
+    const target = h.send.mock.calls[0]?.[0].ref;
+    expect(target).toEqual(ref);
+    const restarted = linked();
+    restarted.sidebar.state = state();
+    const { sidebar } = restarted;
+    const resolve = async (value: string) => {
+      sidebar.handleRemoteMessage("phone", { type: "resolveAlert", ref: value });
+      await settle();
+      expect(sidebar.sendRemoteClient).toHaveBeenCalledTimes(1);
+      const [to, result] = sidebar.sendRemoteClient.mock.calls[0];
+      sidebar.sendRemoteClient.mockClear();
+      expect(to).toBe("phone");
+      return result;
+    };
+    expect(await resolve(target)).toEqual({ type: "alertResolved", ref: target, sessionId: "conversation-id", cwd: "/workspace", repoCwd: "/workspace" });
+    expect(await resolve("f".repeat(32))).toEqual({ type: "alertResolved", ref: "f".repeat(32) });
+    sidebar.uplink.deviceId = "other";
+    expect(await resolve(target)).toEqual({ type: "alertResolved", ref: target });
+    sidebar.uplink.deviceId = "desk";
+    sidebar.authorizedSessionCwds = () => [];
+    expect(await resolve(target)).toEqual({ type: "alertResolved", ref: target });
+    sidebar.authorizedSessionCwds = () => ["/workspace"];
+    await sidebar.removeSessionContinuationMeta(["conversation-id"]);
+    expect(await resolve(target)).toEqual({ type: "alertResolved", ref: target });
+    expect(sidebar.openSession).not.toHaveBeenCalled();
+  });
+
+  it("advertises host support and accepts only a boolean or opaque reference", () => {
+    const h = linked();
+    expect(h.sidebar.messageForRemote({ type: "initialState", capabilities: {} }).capabilities.remoteAlerts).toBe(true);
+    for (const parse of [parseRemoteWebviewMsg, parseWebviewMsg]) {
+      for (const msg of [{ type: "alertView", visible: false }, { type: "resolveAlert", ref: "a".repeat(32) }]) {
+        expect(parse(msg)).toEqual(msg);
+        expect(parse({ ...msg, cwd: "/other" })).toBeNull();
+      }
+      expect(parse({ type: "alertView", visible: 1 })).toBeNull();
+      expect(parse({ type: "resolveAlert", ref: "conversation-id" })).toBeNull();
+    }
   });
 });
 

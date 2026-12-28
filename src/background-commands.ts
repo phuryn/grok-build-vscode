@@ -84,6 +84,10 @@ export class BackgroundCommands {
     return false;
   }
 
+  hasPendingReply(): boolean {
+    return this.awaitingReply.size > 0;
+  }
+
   taskToStop(toolCallId: string): string | undefined {
     return [...this.tasks].find(([, task]) => task.toolCallId === toolCallId
       && task.status === "running" && task.canStop)?.[0];
@@ -270,6 +274,7 @@ export class BackgroundCommands {
   }
 
   endFollowUp(taskId?: string): boolean {
+    const pending = this.hasPendingReply();
     if (taskId !== undefined) {
       if (!this.awaitingReply.delete(taskId)) return false;
     } else {
@@ -277,6 +282,8 @@ export class BackgroundCommands {
     }
     const started = this.followingUp;
     this.followingUp = false;
+    // A reply can end without a message chunk or a separate follow-up turn.
+    if (pending && !started && !this.hasPendingReply()) this.changed();
     return started;
   }
 

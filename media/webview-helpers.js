@@ -183,7 +183,7 @@
     "cliUpdating", "startupStatus", "session", "sessionTarget", "otherAgentModels", "sessionName", "sessionGoal", "composerDraftSession", "sessionRemoved", "sessionOpening", "recentSessions", "recentSessionSearch", "projectPrompt", "contextWindowSelection", "modelChanged", "modeChanged", "openModePopover",
     "voiceState", "voiceConfigured", "voicePartial", "voiceSubmit", "voiceTranscript",
     "envEntryChanged", "envEntryValue",
-    "secretCards", "chatSecretResult",
+    "secretCards", "chatSecretResult", "alertResolved",
     "voiceError", "chips", "pasteTextSettled", "commandsUpdate", "mentionResults", "projectDirListing", "projectFileContent", "projectFileWriteResult", "gitStatusResult", "gitPullRequestResult", "gitFileDiffResult", "turnFileDiffResult", "turnDiffBaseline", "gitRunResult", "userMessage", "steerPreview", "agentStart", "thoughtChunk",
     "messageChunk", "forkPointsCleared", "media", "userMessageChunk", "historyReplay", "historyBatch", "permissionHistoryQueue",
     "planHistoryQueue", "toolCall", "toolCallUpdate", "permissionRequest", "permissionOptions",
@@ -220,7 +220,7 @@
     "recheckConnection", "refreshProviders", "retryProviderSession", "listSessions", "listRepoSessions", "searchRecentSessions", "selectRepo", "toggleRepoPin", "toggleModelPin", "setRepoArchived", "setRepoColor", "setRepoIcon", "toggleSessionPin", "resumeSession", "renameSession", "deleteSession",
       "changeEnvEntry", "revealEnvEntry",
       "clearAllSessions", "pickFile", "mentionQuery", "addMentionFile", "listProjectDir", "readProjectFile", "writeProjectFile", "gitStatus", "gitPullRequestStatus", "gitCreatePullRequest", "gitFileDiff", "turnFileDiff", "turnFileOpenDiff", "gitRun", "pasteImage", "pasteText", "uploadFile", "voiceStart", "voiceStop",
-      "secretViewReady", "chatSecretAction",
+      "secretViewReady", "chatSecretAction", "alertView", "resolveAlert",
       "remoteVoiceStart", "remoteVoiceChunk", "remoteVoiceStop", "setVoiceBackend", "configureOpenAiVoice",
       "configureGoogleVoice",
     "queueSend", "queueSubmit", "dequeueSend", "clearQueuedSends", "steerSend", "steerQueued", "stopAndSendQueued", "clearQueuedContribution", "resumeQueuedSends", "turnFeedback", "forkSession", "forkAtReply", "setSteerByDefault", "setPromptNav", "setAutoCompact", "setShowTurnDiffSummary", "setExpandDiffCard", "setShowTurnDuration",
@@ -2738,6 +2738,12 @@
       eligible: (f) => (!f.isRemote || f.canSplitView) && !f.coarsePointer,
     },
     {
+      id: "screenAlerts",
+      copy: l10n("Putting your phone away? {Turn on alerts} for when an agent needs you."),
+      target: "settings:notifications",
+      eligible: (f) => f.isRemote && f.canEnableAlerts,
+    },
+    {
       id: "dragShift",
       // Scoped to a VS Code-internal drag deliberately. A `dragstart` in the
       // workbench makes the editor set pointer-events:none on every webview and
@@ -2832,6 +2838,7 @@
       routineCount: typeof f.routineCount === "number" ? f.routineCount : -1,
       readRepliesAloud: !!f.readRepliesAloud,
       voiceConfigured: !!f.voiceConfigured,
+      canEnableAlerts: f.canEnableAlerts === true,
       canChooseWorktree: f.canChooseWorktree === true,
       canEnableWorktree: f.canEnableWorktree === true,
       canSplitView: f.canSplitView === true,

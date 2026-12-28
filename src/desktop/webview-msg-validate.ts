@@ -30,6 +30,7 @@ import {
   WEBVIEW_MESSAGE_TYPES,
   isWorktreeWhere,
   parseChatSetupActivity,
+  parseAlertAction,
   parseProjectImportAction,
   parseRailInteraction,
   parseRecentSessionSearch,
@@ -92,6 +93,9 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
   const type = raw.type as WebviewMsg["type"];
 
   switch (type) {
+    case "alertView":
+    case "resolveAlert":
+      return parseAlertAction(raw);
     case "secretViewReady":
     case "chatSecretAction":
       return parseChatSecretAction(raw);

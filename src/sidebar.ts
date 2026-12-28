@@ -136,6 +136,7 @@ import {
 import { RoutineRunStore } from "./routine-store";
 import { routinesMessageForRemote } from "./remote-policy";
 import { hasLiveDelegatedWork, remoteDelegatedWork } from "./remote-delegated-work";
+import { alertAnswerChanged, alertWorkChanged, offerAlert, retireAlert } from "./remote-alerts";
 import { INSTALL_MILESTONE_KEYS, PersistedState, mementoWithout } from "./persisted-state";
 import { MODEL_PINS_KEY, orderedModelPins, parseModelPins, toggleModelPin } from "./model-pins";
 import { DESK_ALERT_TITLES, deskApprovalCommand, type DeskAlert, type DeskAlertKind } from "./desk-alerts";
@@ -297,7 +298,7 @@ import {
   type SystemProps,
   type TelemetrySession,
 } from "./telemetry";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { SubscriptionUsageBinding, SubscriptionUsageCache, subscriptionCredentialContext, type SubscriptionWindow } from "./subscription-usage";
 import { execGrokCli } from "./cli-process";
 import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix, WorktreeRemovalError, type ManagedWorktree } from "./managed-worktrees";
@@ -1112,6 +1113,7 @@ export class GrokSidebar {
   private view?: HostWebviewView;
   private readonly secretLocalViews = new WeakSet<HostWebview>();
   private readonly secretRemoteViews = new Set<string>();
+  private readonly visibleAlertViews = new Set<string>();
   /** Second local consumer of catalog-shaped host messages. Absent until resolved. */
   private projectsRail?: HostWebviewView;
   private projectsRailConfigWatcher?: HostDisposable;
@@ -1165,6 +1167,7 @@ export class GrokSidebar {
     closeConsent: (session, handle) => {
       const requestId = HELPER_CONSENT_PREFIX + handle;
       if (!session.pendingPermissions.delete(requestId)) return;
+      alertAnswerChanged(session);
       this.emit(session, { type: "permissionResolved", requestId, outcome: "closed" });
       this.pushDot(session);
     },
@@ -7317,7 +7320,7 @@ Only continue if you trust this code.`,
           && !effectivePlanActive(client.usesClientPlanGate, client.planActive, session.planActive)
           && this.answerPermission(session, req.id, optionId),
       };
-    });
+    }, req);
   }
 
   private answerPermission(session: Session, requestId: number | string, optionId: string): boolean {
@@ -7357,16 +7360,54 @@ Only continue if you trust this code.`,
     return true;
   }
 
-  private showDeskAlert(session: Session, kind: DeskAlertKind, approval?: () => DeskAlert["approval"]): void {
+  private showingConversation(session: Session): boolean {
+    return (session === this.focused && this.view?.visible === true)
+      || this.editorChatFor(session)?.panel.visible === true;
+  }
+
+  private offerRemoteAlert(session: Session, kind: DeskAlertKind | "secret", request?: { id: string | number; sessionId?: string }): void {
+    const uplink = this.uplink;
+    const deviceId = uplink?.deviceId;
+    const id = session.activeSessionId;
+    if (!deviceId || !uplink?.alerts || !id || (request?.sessionId && request.sessionId !== id)
+      || this.isHelperSession(id)) return;
+    const cwd = this.sessionCwd(session);
+    const visible = () => !!this.shutdown || this.uplink !== uplink || deviceId !== uplink.deviceId
+      || (!isCloudEnvironment() && this.showingConversation(session)
+        && !(this.host.deskAlerts?.isAway(true) ?? this.host.isChatWindowAway?.()))
+      || this.remoteClients.clientsForActiveValue(session).some(client => this.visibleAlertViews.has(client));
+    const offer = kind === "done" ? "finished" : kind === "error" ? "failed"
+      : request && { id: request.id, reason: kind === "permission" ? "approval" as const : kind };
+    if (!offer) return;
+    offerAlert(session, offer,
+      visible, () => this.hasAgentFollowUp(session), async () => {
+        if (!this.remoteTargetableCwd(cwd)) return;
+        // Reuse the same random target so later events replace earlier ones.
+        // The usual metadata writer rebases changes from other editor windows.
+        let ref: string | undefined;
+        await this.updateSessionMeta(current => {
+          if (session.deleted || session.activeSessionId !== id) return null;
+          const known = current[id]?.remoteAlert;
+          if (known?.deviceId === deviceId && known.cwd === cwd && /^[0-9a-f]{32}$/.test(known.ref)) {
+            ref = known.ref;
+            return null;
+          }
+          ref = randomBytes(16).toString("hex");
+          return { ...current, [id]: { ...current[id], remoteAlert: { deviceId, cwd, ref } } };
+        });
+        return ref;
+      }, frame => uplink.sendAlert(frame));
+  }
+
+  private showDeskAlert(session: Session, kind: DeskAlertKind, approval?: () => DeskAlert["approval"], request?: Pick<QuestionRequest, "sessionId" | "id">): void {
+    this.offerRemoteAlert(session, kind, request);
     const alerts = this.host?.deskAlerts;
     const id = session.activeSessionId;
     if (!alerts || !id || session.replaying || session.suppressContent || session.priming
       || session.turnToken?.stopRequested || isCloudEnvironment()) return;
     try {
-      const showingConversation = (session === this.focused && this.view?.visible === true)
-        || this.editorChatFor(session)?.panel.visible === true;
       if (!this.host.getConfiguration("grok").get("deskAlerts", true)
-        || !alerts.isAway(showingConversation)) return;
+        || !alerts.isAway(this.showingConversation(session))) return;
       const cwd = this.sessionCwd(session);
       const label = (text: string) => text.replace(/[\p{Cc}\p{Cf}\[\]]/gu, " ").trim().slice(0, 90);
       const project = label(this.resolveLocalRepoTarget(cwd)?.label || path.basename(cwd)) || "No project";
@@ -7506,7 +7547,7 @@ Only continue if you trust this code.`,
     // once per request and travels with the buffered frame on every replay.
     this.emit(session, { type: "questionRequest", req, questionKey: randomUUID() });
     this.setStatus(session, "needs-you");
-    this.showDeskAlert(session, "question");
+    this.showDeskAlert(session, "question", undefined, req);
   }
 
   /** Auto-approve routine permission cards currently awaiting the user (#64).
@@ -7765,6 +7806,7 @@ Only continue if you trust this code.`,
       files: secretEnvFiles(this.sessionCwd(session), ask.file) });
     session.chatSecrets = state;
     this.emit(session, this.secretCardFrame(session)!);
+    if (!previous) this.offerRemoteAlert(session, "secret", { id });
     return { text: "Asked. The answer comes later as a message. End your turn rather than waiting or polling." };
   }
 
@@ -15776,7 +15818,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       followUpTurn = undefined;
       if (gen !== session.gen || !turn || !endTurn(session, turn)) return;
       this.emit(session, { type: "agentEnd", durationMs: turn.durationMs, stopped: stopped || turn.stopRequested });
-      this.noteLiveTurnEnded(session, turn, "done");
+      this.noteLiveTurnEnded(session, turn, stopped ? undefined : "done");
       this.setStatus(session, "done");
       this.noteSessionActivity(session);
       void this.maybeFlushQueuedSends(session);
@@ -17043,6 +17085,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           const outcome: SecretOutcome = { id: card.id, name, file, status: result.status };
           state.cards.set(card.id, { ...outcome, turn: card.turn });
           state.answers.push(outcome);
+          alertAnswerChanged(session);
           this.emit(session, this.secretCardFrame(session)!);
           void this.maybeFlushQueuedSends(session);
         }
@@ -17255,6 +17298,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       }
       case "cancel": {
+        retireAlert(session);
         void this.agentHelpers?.stopAll(session);
         if (session.stopAndSend) session.stopAndSend.aborted = true;
         const cancelled = session.turnToken;
@@ -17648,6 +17692,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.controlWorkflow(msg.action, msg.displayName, session);
         break;
       case "stopDelegatedWork":
+        retireAlert(session);
         if (!session.replaying && !(msg.kind === "subagent" && this.agentHelpers?.stopCard(session, msg.id, msg.stopToken))) {
           await session.client?.stopDelegatedWork(msg);
         }
@@ -19966,6 +20011,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       _meta: { afkPilotHelperConsent: details, helperConsent: { lead, project: project.label } },
       toolCall: { toolCallId: id, title, kind: "other" },
     } });
+    this.offerRemoteAlert(session, "permission", { id });
     this.pushDot(session);
   }
 
@@ -23922,7 +23968,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       req: { ...req, plan, planPath: snapshot?.path, planName: snapshot?.name },
     });
     this.setStatus(session, "needs-you");
-    this.showDeskAlert(session, "plan");
+    this.showDeskAlert(session, "plan", undefined, req);
   }
 
   private async withPlanReviewPaths<T extends { text: string }>(
@@ -27041,7 +27087,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       );
     }
     if (message.type !== "initialState") return message;
-    return { ...message, capabilities: capabilitiesForRemote(message.capabilities) };
+    return { ...message, capabilities: { ...capabilitiesForRemote(message.capabilities), remoteAlerts: true } };
   }
 
   /** Target one opaque relay clientId. */
@@ -27564,6 +27610,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // Hydration may keep the first frame it sees. Repair every replay position
       // from the newest observation, with independent nested data for each frame.
       for (const message of frames) message.update = structuredClone(completed);
+      alertWorkChanged(session);
       this.cloudHostUpdate?.considerApply();
       if (session.suppressContent) continue;
       const frame: HostMsg = { type: "runProgress", update: completed, replaceOnly: true };
@@ -27650,6 +27697,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         else session.buffer.push(message);
       } else if (index >= 0) session.buffer.splice(index, 1);
     } else if (!GrokSidebar.TRANSIENT_TYPES.has(message.type)) session.buffer.push(message);
+    if (message.type === "agentStart" || message.type === "clearMessages") retireAlert(session);
+    if (message.type === "runProgress" || message.type === "subagentUpdate" || message.type === "toolCallUpdate"
+      || message.type === "backgroundCommands" || message.type === "toolCall") alertWorkChanged(session);
     if (message.type === "runProgress") this.cloudHostUpdate?.considerApply();
     // Muse's command list is replayed from the session snapshot (museCommandSnapshot), not from the buffer.
     if (session.provider === "muse" && message.type === "commandsUpdate" && session.buffer.at(-1) === message) session.buffer.pop();
@@ -28233,6 +28283,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   /** The sole remote-client release path: abandon its session before deleting ownership. */
   private releaseRemoteClient(clientId: string): void {
+    this.visibleAlertViews?.delete(clientId);
     this.secretRemoteViews?.delete(clientId);
     this.forgetPostedVoiceConfigured(`remote:${clientId}`);
     const current = this.remoteClients.active(clientId);
@@ -28668,6 +28719,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private turnOrderTimers = new Set<ReturnType<typeof setTimeout>>();
 
   private syncHumanWait(session: Session): void {
+    alertAnswerChanged(session);
     const waiting = session.pendingQuestions.size > 0
       || agentAwaitsPermission(session)
       || session.pendingExitPlans.size > 0;
@@ -30568,6 +30620,25 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     },
   };
 
+  /** Resolve only. The page must still request an ordinary authorized resume. */
+  private resolveAlert(clientId: string, ref: string): void {
+    const reply = { type: "alertResolved", ref } as const;
+    const deviceId = this.uplink?.deviceId;
+    if (deviceId) {
+      const current = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+      for (const [sessionId, meta] of Object.entries(current)) {
+        const target = meta.remoteAlert;
+        if (!target || target.ref !== ref || target.deviceId !== deviceId) continue;
+        const { cwd } = target;
+        const repoCwd = this.resolveLocalRepoTarget(cwd)?.cwd;
+        if (!repoCwd || !this.remoteTargetableCwd(cwd) || this.isHelperSession(sessionId)) break;
+        this.sendRemoteClient(clientId, { ...reply, sessionId, cwd, repoCwd });
+        return;
+      }
+    }
+    this.sendRemoteClient(clientId, reply);
+  }
+
   /** The single inbound choke point for remote clients: capability-gate, then
    *  route into the normal onMessage switch. */
   private handleRemoteMessage(clientId: string, m: WebviewMsg): void {
@@ -30584,6 +30655,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       if (!allowFromRemote(m.type, GrokSidebar.REMOTE_TIER, { isCloud: isCloudEnvironment() })) {
         this.host.appendLine(`[remote] dropped ${m.type} (not allowed from a remote client)`);
+        return;
+      }
+      if (m.type === "alertView" || m.type === "resolveAlert") {
+        if (!this.remoteClients.isCurrent(clientId) || this.remoteClients.cwdIfPresent(clientId) === undefined) return;
+        if (m.type === "resolveAlert") this.resolveAlert(clientId, m.ref);
+        else if (m.visible) this.visibleAlertViews.add(clientId);
+        else this.visibleAlertViews.delete(clientId);
         return;
       }
       if (!allowRemoteNewInProject(m, GrokSidebar.REMOTE_TIER)) {
@@ -30880,7 +30958,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       onConnected: () => this.cloudHostUpdate?.connected(),
       onStatusChanged: () => {
         if (this.uplink !== uplink) return;
-        if (!uplink.connected) this.secretRemoteViews.clear();
+        if (!uplink.connected) {
+          this.secretRemoteViews.clear();
+          this.visibleAlertViews.clear();
+        }
         if (uplink.deviceId && uplink.deviceId !== this.linkedDeviceId) this.rememberRemoteDeviceId(uplink.deviceId);
         void this.postRemoteStatus();
       },

@@ -227,6 +227,7 @@ export type HostErrorCode =
 
 /** Host-kind affordances merged into `initialState.capabilities` at post time. */
 export type HostUiCapabilities = {
+  remoteAlerts?: true;
   envFiles?: boolean;
   chatSecrets?: true;
   rewindConfirmation?: boolean;
@@ -476,6 +477,7 @@ export interface BackgroundCommand {
 }
 
 export type HostMsg =
+  | { type: "alertResolved"; ref: string; sessionId?: string; cwd?: string; repoCwd?: string }
   | { type: "cloudHostUpdateState"; installed: string | null; latest: string | null;
       state: "current" | "available" | "queued" | "updating" | "failed"; mandatory?: true; error?: string;
       /** Presence advertises immediate restart on request. When actionable, null means idle. */
@@ -1340,7 +1342,19 @@ export type RailInteraction = { view: "projects" } | { view: "recent"; recentFil
 export type RailAction = "open" | "new";
 export type ChatSetupActivity = "shown" | "send_held";
 
+type AlertAction = { type: "alertView"; visible: boolean } | { type: "resolveAlert"; ref: string };
+
+export function parseAlertAction(value: Record<string, unknown>): AlertAction | null {
+  if (Object.keys(value).length !== 2) return null;
+  if (value.type === "alertView" && typeof value.visible === "boolean") return { type: value.type, visible: value.visible };
+  if (value.type === "resolveAlert" && typeof value.ref === "string" && /^[0-9a-f]{32}$/.test(value.ref)) {
+    return { type: value.type, ref: value.ref };
+  }
+  return null;
+}
+
 export type WebviewMsg =
+  | AlertAction
   | import("./chat-secret-request").SecretViewMessage
   | { type: "setContextWindow"; sessionId: string; modelId: string; generation: number; size: number }
   | { type: "cloudHostUpdate" }
@@ -1900,7 +1914,7 @@ const HOST_MESSAGE_TYPE_MAP: Record<HostMsg["type"], true> = {
   soundNotifications: true, processingSound: true, inputNeededSound: true, deskAlerts: true, readRepliesAloud: true, summarizeRepliesAloud: true, speechSummary: true, imageFull: true, imageOriginal: true, moveComposerCaret: true, remoteStatus: true, showRemoteHandoff: true, remoteHandoff: true, hostReachable: true, hostLink: true,
   setAllToolDetails: true, focusInput: true, findInSession: true, restoreComposer: true, truncateMessages: true, uiConfirmRequest: true, uiConfirmResolved: true, vibeRewindPreview: true,
   sessions: true, sessionRemoved: true, sessionOpening: true, projectPrompt: true, repoSessions: true, pinnedSessions: true, recentSessions: true, recentSessionSearch: true, repos: true, sessionDot: true, queuedSends: true, agentMessageInbox: true, submitQueuedSend: true,
-  secretCards: true, chatSecretResult: true,
+  secretCards: true, chatSecretResult: true, alertResolved: true,
   steerUnavailable: true, steeringState: true, feedbackAvailability: true, turnFeedbackAck: true, usage: true,
 };
 
@@ -1930,7 +1944,7 @@ const WEBVIEW_MESSAGE_TYPE_MAP: Record<WebviewMsg["type"], true> = {
   resumeSession: true, renameSession: true, deleteSession: true,
   clearAllSessions: true, pickFile: true, mentionQuery: true, addMentionFile: true,
   listProjectDir: true, readProjectFile: true, writeProjectFile: true, changeEnvEntry: true, revealEnvEntry: true,
-  secretViewReady: true, chatSecretAction: true,
+  secretViewReady: true, chatSecretAction: true, alertView: true, resolveAlert: true,
   readProviderConfig: true, writeProviderConfig: true, restartProviderSession: true,
   gitStatus: true, gitPullRequestStatus: true, gitCreatePullRequest: true, gitFileDiff: true, turnFileDiff: true, turnFileOpenDiff: true, gitRun: true,
   pasteImage: true, pasteText: true, uploadFile: true, voiceStart: true,

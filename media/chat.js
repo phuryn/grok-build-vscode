@@ -4073,8 +4073,14 @@
     };
   }
 
+  window.addEventListener("grok-screen-alerts", () => {
+    refreshSettingsOverlay();
+    renderWelcomeTip();
+  });
+
   function settingsSnapshot() {
     return {
+      screenAlerts: IS_REMOTE && window.grokScreenAlerts,
       pendingPreferences: Object.fromEntries([...pendingPreferences.values()].map((p) => [p.key, p.op.label])),
       pendingPreferenceValues: Object.fromEntries([...pendingPreferences.values()].map((p) => [p.key, p.value])),
       appPurpose: state.appPurpose === "coding" ? "coding" : "knowledge",
@@ -4464,6 +4470,7 @@
     overlay.id = "settings-overlay";
     overlay.className = "settings-overlay";
     document.body.appendChild(overlay);
+    if (IS_REMOTE) window.grokScreenAlerts?.refresh();
     settingsSurface = api.mount(overlay, {
       snapshot: settingsSnapshot(),
       env: settingsEnv(),
@@ -13084,6 +13091,8 @@
           return !!(window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches);
         } catch { return false; }
       })(),
+      canEnableAlerts: state.hostCaps?.remoteAlerts === true && window.grokScreenAlerts?.enabled === false &&
+        !window.grokScreenAlerts.error,
       canChooseWorktree: !!worktreeOpts?.canChoose && !worktreeRequest,
       canEnableWorktree: !!worktreeOpts?.canEnable && !worktreeRequest,
       canSplitView: IS_REMOTE
@@ -29446,6 +29455,8 @@ ${fullText}`
       case "pasteTextSettled":
         settleTextPaste(msg.pasteId);
         break;
+      case "alertResolved":
+        break; // Consumed by the linked page before renderer dispatch.
       case "secretCards":
         if (state.hostCaps?.chatSecrets) chatSecrets?.sync(msg);
         break;

@@ -1,4 +1,4 @@
-import { isInternalProvider } from "./acp-backend";
+import { isInternalProvider, type AcpProvider } from "./acp-backend";
 import { createHash } from "node:crypto";
 import { isAgentMessageId } from "./agent-tools";
 import { parseSkillPackSelection } from "./skill-pack-wire";
@@ -19,7 +19,7 @@ import { parseChatSecretAction } from "./chat-secret-request";
 // speak HostMsg/WebviewMsg JSON or the E2E envelopes below. The extension<->relay
 // leg wraps them in frames so the relay can route per client.
 
-import { WEBVIEW_MESSAGE_TYPES, isWorktreeWhere, parseChatSetupActivity, parseProjectImportAction, parseRailInteraction, parseRecentSessionSearch, type HostMsg, type WebviewMsg } from "./protocol";
+import { WEBVIEW_MESSAGE_TYPES, isWorktreeWhere, parseAlertAction, parseChatSetupActivity, parseProjectImportAction, parseRailInteraction, parseRecentSessionSearch, type HostMsg, type WebviewMsg } from "./protocol";
 import { isPullRequestTarget } from "./git-status";
 
 /** Bump when a frame shape changes incompatibly. The relay refuses a mismatched
@@ -81,7 +81,14 @@ export interface PeerHost {
 }
 
 /** extension -> relay */
+export type AlertReason = "approval" | "question" | "plan" | "secret";
+export type AlertFrame = { t: "alert"; agent: AcpProvider; ref: string } & (
+  | { kind: "needs"; reason: AlertReason }
+  | { kind: "finished" | "failed" }
+);
+
 export type UplinkFrame =
+  | AlertFrame
   | { t: "hello"; proto: number; device?: { name?: string }; client?: RelayClientMeta; peerKey?: string }
   | { t: "peer-send"; to: string; id: string; envelope: string }
   | { t: "host"; msg: HostMsg }
@@ -112,7 +119,7 @@ export type RelayFrame =
   | { t: "peer-roster"; peers: PeerHost[] }
   | { t: "peer-message"; from: string; id: string; envelope: string }
   | { t: "peer-unavailable"; id: string }
-  | { t: "self"; deviceId: string }
+  | { t: "self"; deviceId: string; alerts?: true }
   | { t: "client-ready"; clientId: string; tabToken?: string; e2e?: E2eOffer; projectImport?: true; queueSubmit?: boolean }
   | { t: "client-left"; clientId: string }
   | { t: "msg"; clientId: string; msg: WebviewMsg | SealedWebviewMsg }
@@ -168,7 +175,7 @@ export function parseRelayFrame(raw: string): RelayFrame | null {
       return isAgentMessageId(f.id) ? { t: "peer-unavailable", id: f.id } : null;
     case "self":
       return isDeviceId(f.deviceId)
-        ? { t: "self", deviceId: f.deviceId } : null;
+        ? { t: "self", deviceId: f.deviceId, ...(f.alerts === true ? { alerts: true } : {}) } : null;
     case "client-ready": {
       if (typeof f.clientId !== "string") return null;
       if (
@@ -290,6 +297,9 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
   const value = msg as Record<string, unknown>;
   if (typeof value.type !== "string" || !WEBVIEW_TYPE_SET.has(value.type)) return null;
   switch (value.type) {
+    case "alertView":
+    case "resolveAlert":
+      return parseAlertAction(value);
     case "secretViewReady":
     case "chatSecretAction":
       return parseChatSecretAction(value);

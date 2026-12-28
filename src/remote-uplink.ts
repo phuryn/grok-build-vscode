@@ -31,6 +31,7 @@ import {
   connectionWasHealthy,
   redactRelayUrl,
   type E2eOffer,
+  type AlertFrame,
   type RelayClientSource,
   type SealedHostMsg,
   type SealedWebviewMsg,
@@ -204,6 +205,7 @@ export class RemoteUplink {
   private reconnectRoster?: { expected: number; clientIds: Set<string> };
   private readonly clientTransports = new Map<string, ClientTransport>();
   queueDeliveryAvailable = false;
+  alerts = false;
   private peer?: RemotePeerConnection;
 
   get peerConnection(): RemotePeerConnection | undefined { return this.peer; }
@@ -281,6 +283,12 @@ export class RemoteUplink {
         reject(error);
       }
     });
+  }
+
+  /** Never queue an alert across disconnects. Its question could already be answered. */
+  sendAlert(frame: AlertFrame): void {
+    if (!this.alerts || this.ws?.readyState !== WebSocket.OPEN) return;
+    try { this.ws.send(JSON.stringify(frame)); } catch { /* disconnected during delivery */ }
   }
 
   /** Best-effort: a heartbeat is worth nothing if losing one can throw. */
@@ -411,7 +419,7 @@ export class RemoteUplink {
       const client = this.clientTransports.get(id);
       const delivery = this.queueClientMessage(id, msg);
       if (client?.mode === "encrypted") frames.push(hostToFrame([id], sealForClient(client.session, delivery)));
-      else if (!client || client.mode === "legacy") {
+      else if (msg.type !== "alertResolved" && (!client || client.mode === "legacy")) {
         if (delivery === msg) legacy.push(id);
         else frames.push(hostToFrame([id], delivery));
       }
@@ -615,6 +623,7 @@ export class RemoteUplink {
           return;
         case "self":
           this.deviceId = frame.deviceId;
+          this.alerts = frame.alerts === true;
           this.heldElsewhere = false;
           this.refusedSince = 0;
           this.opts.onStatusChanged?.();
@@ -630,7 +639,7 @@ export class RemoteUplink {
         case "msg":
           try {
             const msg = "sealed" in frame.msg ? this.openClientMessage(ws, frame.clientId, frame.msg) : frame.msg;
-            const needsEncryption = (msg?.type === "changeEnvEntry" && envActionUsesValue(msg.action)) ||
+            const needsEncryption = msg?.type === "resolveAlert" || (msg?.type === "changeEnvEntry" && envActionUsesValue(msg.action)) ||
               (msg?.type === "chatSecretAction" && msg.action === "save");
             if (msg && (!needsEncryption || "sealed" in frame.msg)) {
               this.opts.onClientMessage(frame.clientId, msg);
@@ -671,6 +680,7 @@ export class RemoteUplink {
         else this.clientTransports.set(id, { mode: "blocked" });
       }
       this.deviceId = undefined;
+      this.alerts = false;
       this.viewerCount = 0;
       this.opts.onStatusChanged?.();
       // 4001 = relay rejected the token — retrying with the same token is

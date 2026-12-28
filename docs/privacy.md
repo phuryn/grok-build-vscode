@@ -167,6 +167,8 @@ When the browser, relay, and host support end-to-end encryption, each browser ta
 
 The relay can see when a browser connects and disconnects, message sizes and timing, browser-to-host message types and submission IDs, and whether a plan answer includes a non-blank comment. Encrypted host-to-browser messages show the envelope type `sealed` and conceal the underlying message type. The browser's `ready`, `presence`, `transportProbe`, and `wakeDemand` frames go to the relay in plaintext, as do routing metadata, key exchange messages, and stale-session replies.
 
+When the relay supports alerts, the linked computer can also tell it which agent needs you, finished or failed. A request says whether it needs an approval, an answer, a plan review or a secret. The relay sees a random reference that lets it group alerts for the same conversation. An alert contains no conversation ID, title, project, path, command or message text. Only the computer keeps the mapping and it answers a request to open that reference over an encrypted connection.
+
 Messages that your agents send to [chats on your other linked computers](guides/agent-messages.md) are encrypted in the same way, from one computer to the other. A computer accepts three requests from another one on your account: list the live chats, deliver a message, and check a receipt.
 
 This first phase protects message contents if the relay reads, logs, or stores the traffic. The relay serves the browser page, and the exchanged keys have no device verification. A relay that actively substitutes a key could read the messages.

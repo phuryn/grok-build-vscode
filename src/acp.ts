@@ -407,6 +407,7 @@ export class AcpClient extends EventEmitter {
   liveCommandOutputSnapshot() { return this.liveCommandOutput.snapshot(); }
 
   hasRunningBackgroundCommand(): boolean { return this.backgroundCommands.hasRunningCommand(); }
+  hasPendingBackgroundReply(): boolean { return this.backgroundCommands.hasPendingReply(); }
 
   disconnectBackgroundCommands(): void {
     this.liveCommandOutput.reset();

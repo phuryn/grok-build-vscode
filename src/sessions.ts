@@ -71,6 +71,8 @@ export interface SessionListEntry {
 }
 
 export interface SessionMetaOverride {
+  /** Host-only, minted once for a linked conversation. Never put its id on the alert wire. */
+  remoteAlert?: { ref: string; deviceId: string; cwd: string };
   codexAskApproval?: boolean;
   /** Agent that owns the session. Existing records omit it and therefore mean Grok. */
   provider?: AcpProvider;

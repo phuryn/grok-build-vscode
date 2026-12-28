@@ -701,7 +701,11 @@ happy-dom test locking in the native-Windows regressions this build fixed (plus 
   separate native editor groups, checks their replay and live sessions, and
   verifies reveal and file and diff placement while both chats remain visible.
 - `test/desk-alerts.test.ts` checks visible splits, covered tabs, and unfocused
-  windows. `test/conversation-editor.test.ts` checks that alert Open reveals and
+  windows. Its linked cases cover the cloud host, overlapping and answered
+  requests, deferred completion, Stop, visible pages, reference persistence and
+  removal. `test/remote-uplink.test.ts` verifies that the relay must offer alerts
+  and that target resolution stays encrypted and project-scoped.
+  `test/conversation-editor.test.ts` checks that alert Open reveals and
   focuses the existing tab, and that only one local surface can play a turn
   tone. `test/sound-notifications.dom.test.ts` exercises those tones and silent
   replays through the shared renderer. `test/input-needed-sound.dom.test.ts`

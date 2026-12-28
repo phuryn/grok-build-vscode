@@ -1056,6 +1056,31 @@
       visible: (s, env) => !!(env && env.ttsAvailable === false),
     },
     {
+      id: "screenAlerts", category: "notifications", kind: "toggle",
+      title: l10n("Alerts on this phone"),
+      description: l10n("Sent while AFK Pilot is closed or in the background."),
+      describe(s, env) {
+        if (s.screenAlerts.error === "permission") return l10n("Allow notifications for AFK Pilot in Android settings.");
+        if (s.screenAlerts.error === "save") return l10n("Couldn’t save your alerts. Check your connection and try again.");
+        if (s.screenAlerts.error === "read") return l10n("Couldn’t check your alerts. Reopen settings to try again.");
+        if (!env.hostCaps?.remoteAlerts) return l10n("Update AFK Pilot on this computer so it can send alerts.");
+        return this.description;
+      },
+      visible: (s, env) => !!(env?.isRemote && s.screenAlerts),
+      get: s => !!s.screenAlerts?.enabled,
+      screenAlert: "enabled",
+    },
+    ...[
+      ["screenAlertNeeds", "needs", l10n("An agent needs you"), l10n("An approval, a question, a plan to read or a secret to provide.")],
+      ["screenAlertFinished", "finished", l10n("A chat finishes"), l10n("One alert when everything is done, subagents included.")],
+      ["screenAlertFailed", "failed", l10n("A chat fails"), l10n("The agent stopped with an error.")],
+    ].map(([id, key, title, description]) => ({
+      id, title, description, category: "notifications", kind: "toggle",
+      visible: (s, env) => !!(env?.isRemote && s.screenAlerts?.enabled),
+      get: s => !!s.screenAlerts?.[key],
+      screenAlert: key,
+    })),
+    {
       id: "deskAlerts",
       category: "notifications",
       title: l10n("Desk alerts"),
@@ -3745,6 +3770,7 @@
     const desc = document.createElement("div");
     desc.className = "settings-row-desc";
     desc.textContent = rowDescription(row, snapshot, env);
+    if (row.id === "screenAlerts") desc.setAttribute("role", "status");
     if (row.id === "helperApprovals") {
       desc.setAttribute("role", "status");
       desc.tabIndex = -1;
@@ -4012,6 +4038,12 @@
     }
 
     function commit(row, value) {
+      // These switches reflect the linked screen’s confirmed settings. A host
+      // preference or Restore defaults must never opt someone in or out.
+      if (row.screenAlert) {
+        snapshot.screenAlerts.change(row.screenAlert, value);
+        return;
+      }
       const next = applyValue(row, value, snapshot);
       const message = rowMessage(row, value, next);
       const localOnly = isLocalOnly(row, snapshot, env);

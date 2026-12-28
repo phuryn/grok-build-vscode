@@ -275,6 +275,8 @@ export const INBOUND_DISPOSITION: Record<WebviewMsg["type"], InboundDisposition>
   readProjectFile: "view",
   changeEnvEntry: "propose",
   secretViewReady: "view",
+  alertView: "view",
+  resolveAlert: "view",
   chatSecretAction: "propose",
   revealEnvEntry: "host-local",
   readProviderConfig: "view",
@@ -633,6 +635,8 @@ export const REMOTE_REQUIRES_BOUND_SESSION: Record<WebviewMsg["type"], boolean> 
   readProjectFile: false,
   changeEnvEntry: false,
   secretViewReady: false,
+  alertView: false,
+  resolveAlert: false,
   chatSecretAction: true,
   revealEnvEntry: false,
   readProviderConfig: false,
@@ -1168,6 +1172,7 @@ export const OUTBOUND_DISPOSITION: Record<HostMsg["type"], OutboundDisposition> 
   projectFileContent: "mirror",
   envEntryChanged: "mirror",
   secretCards: "mirror",
+  alertResolved: "mirror",
   chatSecretResult: "mirror",
   envEntryValue: "host-local",
   projectFileWriteResult: "mirror",
@@ -1426,6 +1431,7 @@ export const OUTBOUND_PROJECT_AUTH: Record<HostMsg["type"], OutboundProjectAuth>
   projectFileContent: "message-cwd",
   envEntryChanged: "message-cwd",
   secretCards: "scope",
+  alertResolved: "message-cwd",
   chatSecretResult: "scope",
   envEntryValue: "none",
   projectFileWriteResult: "message-cwd",
@@ -1592,6 +1598,12 @@ export function mayDeliverRemoteHostMsg(
       return !msg.cwd || cwdIsAuthorized(msg.cwd, authorizedCwds, sameCwd);
     }
     case "message-cwd": {
+      if (msg.type === "alertResolved") {
+        return msg.sessionId === undefined
+          ? msg.cwd === undefined && msg.repoCwd === undefined
+          : !!msg.cwd && !!msg.repoCwd && cwdIsAuthorized(msg.cwd, authorizedCwds, sameCwd)
+            && cwdIsAuthorized(msg.repoCwd, authorizedCwds, sameCwd);
+      }
       if (msg.type === "repoSessions") {
         // A refusal only echoes the cwd the requester supplied and carries no
         // host data. Let it return even when that cwd is not authorized so an

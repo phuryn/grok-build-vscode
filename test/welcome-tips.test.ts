@@ -38,6 +38,15 @@ import {
   welcomeTipsFor,
 } from "../media/webview-helpers.js";
 
+it("offers the alerts tip only on a linked screen that can turn it on", () => {
+  const offered = (isRemote: boolean, canEnableAlerts: boolean) =>
+    welcomeTipsFor({ isRemote, canEnableAlerts }).some((tip: { id: string }) => tip.id === "screenAlerts");
+  expect(offered(false, true)).toBe(false);
+  expect(offered(true, false)).toBe(false);
+  expect(offered(true, true)).toBe(true);
+  expect(welcomeTipById("screenAlerts")?.target).toBe("settings:notifications");
+});
+
 /** A fully set-up desk user: every tip that CAN retire itself, has. */
 const SETTLED = {
   appPurpose: "knowledge",

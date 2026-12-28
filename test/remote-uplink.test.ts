@@ -569,6 +569,32 @@ describe("RemoteUplink E2E sessions", () => {
     return { type: inner.type, submissionId: inner.submissionId, k: keys.k, n, sealed: seal(keys.c2h, n, inner) };
   }
 
+  it("sends an alert only to a capable relay, and resolves a reference only through a sealed conversation", async () => {
+    const onClientMessage = vi.fn();
+    const { uplink, ws } = start({ onClientMessage });
+    const ref = "a".repeat(32);
+    const ask = { type: "resolveAlert", ref };
+    const result = { type: "alertResolved", ref, sessionId: "private", cwd: "/work/open", repoCwd: "/work/open" } as const;
+    const alert = { t: "alert", agent: "grok", kind: "finished", ref } as const;
+    relay(ws, { t: "self", deviceId: "desk" });
+    uplink.sendAlert(alert);
+    expect(ws.sent).toHaveLength(0);
+    relay(ws, { t: "self", deviceId: "desk", alerts: true });
+    uplink.sendAlert(alert);
+    expect(ws.sent.map(raw => JSON.parse(raw))).toEqual([alert]);
+    ready(ws, "legacy");
+    const keys = await browserKeys(ready(ws, tab, vectors.client.publicKey).msgs[0]);
+    ws.sent.length = 0;
+    relay(ws, { t: "msg", clientId: "legacy", msg: ask });
+    relay(ws, { t: "msg", clientId: tab, msg: envelope(keys, 1, ask) });
+    expect(onClientMessage.mock.calls).toEqual([[tab, ask]]);
+    uplink.broadcastTo([tab, "legacy"], result);
+    uplink.broadcastTo([tab], { ...result, repoCwd: "/closed" });
+    expect(ws.sent).toHaveLength(1);
+    expectSealed(JSON.parse(ws.sent[0]).msg, keys, 1, result);
+    uplink.dispose();
+  });
+
   it("sends e2eAccept first, seals only authorized snapshot content, then flushes ready-time deliveries", async () => {
     const { uplink, ws } = start({
       snapshot: () => [deviceMsg, { type: "sessionName", cwd: "/closed", name: "secret", sessionId: "id" }, chunk],

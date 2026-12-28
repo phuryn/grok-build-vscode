@@ -55,6 +55,18 @@ function loadSettings() {
   } }).GrokSettings;
 }
 
+it("keeps the linked screen’s alerts out of host preferences and restore defaults", () => {
+  const api = loadSettings();
+  const env = fullEnv({ isRemote: true });
+  const alerts = (enabled: boolean) => ({ screenAlerts: { enabled, needs: true, finished: true, failed: false } });
+  const ids = (s: object, e = env) => api.visibleRows(s, e).filter(r => r.id.startsWith("screenAlert")).map(r => r.id);
+  expect(ids({})).toEqual([]);
+  expect(ids(alerts(true), fullEnv())).toEqual([]);
+  expect(ids(alerts(false))).toEqual(["screenAlerts"]);
+  expect(ids(alerts(true))).toEqual(["screenAlerts", "screenAlertNeeds", "screenAlertFinished", "screenAlertFailed"]);
+  expect(api.restoreTargets("notifications", alerts(true), env).some(r => r.id.startsWith("screenAlert"))).toBe(false);
+});
+
 function fullEnv(overrides: Record<string, unknown> = {}) {
   return {
     isRemote: false,
