@@ -53,6 +53,15 @@ describe("shared markdown renderer (window.__grokRenderMarkdown)", () => {
     expect(html).toContain("fenced");
   });
 
+  it("shows an image as a plain link, without its exclamation mark", () => {
+    const named = render("Done: ![Launch banner](images/launch-banner.jpg)\n");
+    expect(named).toContain('Done: <a href="images/launch-banner.jpg">Launch banner</a>');
+    const remote = render("![](https://example.com/a.png)\n");
+    expect(remote).toContain('<a href="https://example.com/a.png">image</a>');
+    expect(named + remote).not.toMatch(/!<a|<img/);
+    expect(render("Great! [Docs](a.md) and `![x](y)`\n")).toMatch(/Great! <a href="a.md">Docs<\/a> and <code>!\[x\]\(y\)<\/code>/);
+  });
+
   it("escapes raw HTML in the source — repo files are not trusted markup", () => {
     // The panel previews files from whatever repository is open. If a README
     // could inject live markup it would run inside the Electron renderer, which

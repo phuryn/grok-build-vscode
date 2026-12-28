@@ -2508,7 +2508,10 @@
         // placeholder. Angle brackets are the CommonMark spelling; this pass
         // already escaped them to `&lt;`/`&gt;`, and the brackets are not part
         // of the path. Titles are not parsed: a `"` ends the special case.
-        .replace(/\[([^\]]+)\]\((?:&lt;((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))(?:[^()\n\x00"]|\([^()\n\x00"]*\))*)&gt;|((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))(?:[^()\n\x00"]|\([^()\n\x00"]*\))+)|([^)\s]+))\)/g, (_, text, angled, absolute, plain) => {
+        // An image becomes the same link without its `!`: the agent chose the
+        // address, so the page never loads it by itself.
+        .replace(/!\[\]\(/g, "![image](")
+        .replace(/!?\[([^\]]+)\]\((?:&lt;((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))(?:[^()\n\x00"]|\([^()\n\x00"]*\))*)&gt;|((?:[A-Za-z]:[\\/]|\\\\|\/(?!\/))(?:[^()\n\x00"]|\([^()\n\x00"]*\))+)|([^)\s]+))\)/g, (_, text, angled, absolute, plain) => {
           const url = angled ?? absolute ?? plain;
           const pr = parseGitHubPullUrl(unescapeHtml(url));
           // The visible text is the address itself: show the chip, not the raw URL.
