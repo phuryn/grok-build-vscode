@@ -6,13 +6,9 @@
 
 **Examples:**
 
-<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/grok_chat.webp" width="600" alt="A Grok Build conversation: subagents, edits and a test run, with the model picker open on Grok 4.7 at High and models from the other agents pinned">
+![AFK Pilot in VS Code: the file the agent changed, and beside it the chat with its subagents, the result and two last checks still running](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/vscode_chat.webp)
 
-*Grok 4.7 in VS Code*
-
-![AFK Pilot in VS Code with the Projects rail: Antigravity on Gemini 4 Neon in Plan mode, its context and subscription usage open, beside Codex on GPT-6.2 Sol running tests with a message queued](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/gemini_codex.webp)
-
-*Split view with Gemini 4 Neon and GPT-6.2 Sol in VS Code*
+*One Claude Code chat in VS Code. Grok Build, Codex and the others look the same.*
 
 ---
 
@@ -92,6 +88,10 @@ AFK Pilot runs each agent through its vendor's own program, signed in with your 
 - **One compaction limit, set once.** Choose 200K to 750K tokens in Settings, and Grok Build, Muse Code, Claude Code, Codex and DeepSeek each compact by that point through their own settings.
 - **Voice for every agent.** Dictate with xAI, OpenAI, Google, or Muse. Say *"grok send"* to submit. Muse transcribes and checks the phrase after you stop recording.
 - **One answer to "is my work safe to walk away from?"** The Changes view says whether anything is uncommitted or unpushed, with one button to commit and push.
+
+![A Claude Code chat asks a Codex chat for a review, Codex reports one bug, and Claude Code fixes it](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/agents_message.webp)
+
+*Claude Code asks Codex for a review and fixes the bug it finds*
 
 #### Each agent in AFK Pilot
 
@@ -316,8 +316,6 @@ Open the model pill and choose Mode — even mid-turn, so you can flip to **Auto
 
 **The agent's own.** While a subagent runs, the chat has one line where it started, and the panel above the message box shows its name and time. Open the row for its activity where the agent streams it: Grok, Codex, Claude Code, Muse Code, and Antigravity's tool calls. When it ends, the line becomes a card with the result, a copy button and the tokens it used where the agent reports them. Codex, Claude Code and Muse Code bring the activity back when you reopen the conversation. When Claude Code reports only a background subagent's launch, the card says **in background**, without a result. Antigravity, DeepSeek and Mistral Vibe report no result of their own, so their cards settle when the turn ends and the result is in the reply. A Claude Code subagent in the background, and one that Muse Code starts outside a workflow, have **Stop**: it ends that subagent and the main turn keeps going.
 
-<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/subagent_card.webp" width="440" alt="Muse Code sending two subagents in parallel, one card open with its activity, result and tokens">
-
 </details>
 
 <details>
@@ -372,8 +370,6 @@ The conversation's ⋯ menu → *Continue in a new chat* opens a new session nam
 
 On **Claude Code**, **Codex**, **Muse Code**, **Antigravity** and **DeepSeek** you can also branch from a point. The latest reply and last prompt keep their action rows visible. For earlier messages, hover, tap on a touch screen, or use Tab to reveal the actions. Choose the branch icon beside Copy to continue from a reply in a new chat, or the pencil on a prompt to edit it in a new chat with its text in the message box. The new chat receives the turns before that prompt. Confirm either action before the new chat opens. On the first prompt, the pencil opens a fresh chat on the same agent and model, with the prompt in the message box. Reply actions work once the running turn has finished. Grok keeps its own **Rewind** and **Edit**. Mistral Vibe branches from a reply and uses Rewind and Edit in the current conversation. On Muse Code these need a Muse Code CLI that offers forking. Antigravity and DeepSeek carry the turns before the selected point as text with your first message, up to 64,000 characters, and a notice says so. Your prompts and the agent's replies come first. The shell commands fill the room that is left, newest first, with their exit code or how they ended and the last 2,000 characters of their output. Commands a subagent ran and other tool output stay behind. Images are represented by placeholders. DeepSeek keeps the selected harness and model. On a phone or browser, the controls are available when the connected host offers them.
 
-<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/fork.webp" width="600" alt="The conversation’s ⋯ menu open on Continue in a new chat">
-
 </details>
 
 <details>
@@ -417,8 +413,6 @@ On Grok Build, Codex and Muse Code, open the command step while it runs to watch
 
 When Claude Code, Grok, Codex or Muse leaves a shell command running, its conversation step says **Running in background · live below**. Open the background work strip above the composer for names, elapsed times and Stop where supported. Grok offers Stop when AFK Pilot can identify the command's running terminal. A Codex command you stopped reads as failed with exit -1 when the conversation reloads from disk. Select a command name to jump to its step. The step shows the final outcome, duration and any exit code the agent reports. An agent's follow-up appears live in the chat with the working indicator and a timestamp when the reply ends.
 
-<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/tool_batch.webp" width="440" alt="A Codex turn: a failed typecheck expanded to its IN/OUT block, a batch of reads and edits, and the Changed 2 files card">
-
 </details>
 
 <details>
@@ -434,8 +428,6 @@ The active editor rides along automatically; add more by **typing `@` in the com
 <summary><strong>Paste or attach images</strong> — Grok sees the pixels, not just a path</summary>
 
 **Ctrl+V a screenshot**, drag-drop an image, or attach one with the **+** picker (png/jpg/gif/webp, up to 20 MiB) — it's sent as vision input, so you can ask *"what's wrong with this UI?"* about a dialog you just captured. Disk imports keep their file path so Grok can also act on the real file, and chips restore when you reopen the session. Pasting more than 32 KiB of text, such as a long log, adds a **Pasted text.txt** attachment, up to 1 MiB. Recognized keys are masked in the attachment and shown as masks in the message box so you can choose where to save them.
-
-<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/paste_attach_images.webp" width="600" alt="Three pasted images attached in the message box, each with a thumbnail and a remove button">
 
 </details>
 

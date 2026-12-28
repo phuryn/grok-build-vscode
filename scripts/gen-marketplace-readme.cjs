@@ -25,13 +25,9 @@ const header = `# AFK Pilot: Grok Build, Mistral Vibe, Muse Code, Antigravity, C
 
 **Examples:**
 
-<img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/grok_chat.webp" width="600" alt="A Grok Build conversation: subagents, edits and a test run, with the model picker open on Grok 4.7 at High and models from the other agents pinned">
+![AFK Pilot in VS Code: the file the agent changed, and beside it the chat with its subagents, the result and two last checks still running](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/vscode_chat.webp)
 
-*Grok 4.7 in VS Code*
-
-![AFK Pilot in VS Code with the Projects rail: Antigravity on Gemini 4 Neon in Plan mode, its context and subscription usage open, beside Codex on GPT-6.2 Sol running tests with a message queued](https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/gemini_codex.webp)
-
-*Split view with Gemini 4 Neon and GPT-6.2 Sol in VS Code*
+*One Claude Code chat in VS Code. Grok Build, Codex and the others look the same.*
 
 ---
 
