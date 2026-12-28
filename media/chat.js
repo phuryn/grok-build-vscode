@@ -9537,19 +9537,16 @@
     const previousSessionId = composerSessionId;
     if (keepTyped || carryText || previousSessionId === null) chatSecrets?.moveDraft(previousSessionId, sessionId);
     composerSessionId = sessionId;
-    if (keepTyped || carryDraft) {
+    // On the first binding merge a parked draft, including attachments,
+    // with anything already restored or typed during the load.
+    if (keepTyped || carryDraft || (previousSessionId === null && !pendingComposerDrafts.has(sessionId))) {
       if (draft?.text && (keepOpenDraft ? composerWireText() !== draft.text : !composerWireText().includes(draft.text))) {
         restoreMentionDraft([draft.text, composerWireText()].filter(Boolean).join("\n\n"));
       }
       if (draft?.chips?.length) setComposerRestoredChips([...new Map([...draft.chips, ...composerRestoredChips].map((chip) => [chip.id, chip])).values()]);
-    } else if (previousSessionId !== null || pendingComposerDrafts.has(sessionId)) {
+    } else {
       restoreMentionDraft(projectText ?? draft?.text ?? "");
       setComposerRestoredChips(draft?.chips || []);
-    } else {
-      // The first conversation a freshly built panel binds: put back what was
-      // being typed in it before the rebuild, beside anything already restored.
-      const saved = draft?.text;
-      if (saved && !composerWireText().includes(saved)) restoreMentionDraft([saved, composerWireText()].filter(Boolean).join("\n\n"));
     }
     composerNewDraftKey = null;
     composerEditProjectKey = null;
@@ -28885,7 +28882,10 @@ ${fullText}`
         }
         // The renderer's navigation gesture can precede the host's focus move.
         // Keep a reply for the old conversation with that conversation's draft.
-        if (!editorChat && msg.sessionId && composerSessionId && msg.sessionId !== composerSessionId) {
+        // A linked restore can receive a parked draft before the first
+        // binding. The incoming snapshot may belong to a different chat.
+        const unboundRestore = IS_REMOTE && msg.draft && identityRestoring();
+        if (!editorChat && msg.sessionId && (composerSessionId || unboundRestore) && msg.sessionId !== composerSessionId) {
           const draft = composerDrafts.get(msg.sessionId);
           const chips = new Map((draft?.chips || []).map((chip) => [chip.id, chip]));
           for (const chip of msg.chips || []) chips.set(chip.id, chip);
@@ -28894,6 +28894,7 @@ ${fullText}`
               : [draft?.text, msg.text].filter(Boolean).join("\n\n"),
             chips: [...chips.values()],
           });
+          if (unboundRestore) saveComposerDrafts();
           break;
         }
         // The host handed back the send this view is still painting: the turn

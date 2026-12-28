@@ -705,6 +705,10 @@ happy-dom test locking in the native-Windows regressions this build fixed (plus 
   requests, deferred completion, Stop, visible pages, reference persistence and
   removal. `test/remote-uplink.test.ts` verifies that the relay must offer alerts
   and that target resolution stays encrypted and project-scoped.
+  `test/composer-session-drafts.dom.test.ts` checks that a parked draft and
+  its attachments reach only their named chat during a linked restore.
+  `test/question-card.dom.test.ts` checks that unfinished answers survive
+  replay for the same conversation and question request.
   `test/conversation-editor.test.ts` checks that alert Open reveals and
   focuses the existing tab, and that only one local surface can play a turn
   tone. `test/sound-notifications.dom.test.ts` exercises those tones and silent

@@ -4,6 +4,25 @@ import { bootWebview, click, dispatch } from "./webview-harness";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 
+it.each(["a", "b"])("keeps a parked draft scoped to A when a linked restore opens %s first", first => {
+  const { window, doc } = bootWebview({ remote: true });
+  const input = doc.querySelector<HTMLTextAreaElement>("#input")!;
+  doc.body.classList.add("identity-restoring");
+  dispatch(window, { type: "restoreComposer", sessionId: "a", text: "parked", draft: true, chips: [
+    { id: "file", path: "/repo/file.txt", relPath: "file.txt", kind: "file", hidden: false },
+  ] });
+  expect(input.value).toBe("");
+  dispatch(window, { type: "sessionName", sessionId: first, name: first });
+  doc.body.classList.remove("identity-restoring");
+  if (first === "b") {
+    expect(input.value).toBe("");
+    expect(doc.getElementById("attachments")!.textContent).not.toContain("file.txt");
+    dispatch(window, { type: "sessionName", sessionId: "a", name: "A" });
+  }
+  expect(input.value).toBe("parked");
+  expect(doc.getElementById("attachments")!.textContent).toContain("file.txt");
+});
+
 describe("a project's unsent first prompt", () => {
   it.each(["new", "fork"])("keeps a named Antigravity fork's edit separate from New, starting with %s", first => {
     const h = bootWebview({ vscode: true });
