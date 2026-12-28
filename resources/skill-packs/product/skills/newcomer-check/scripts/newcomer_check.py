@@ -7,11 +7,15 @@ was pressed; never a secret it shows) and "screenshots" (a path or a list of
 paths relative to the JSON file). Set "tiled": true for pre-cut images in
 reading order. Otherwise use full-page captures, or the viewport alone when a
 menu, dialog or other overlay is open, since a full-page capture can close it.
-Install Pillow with `python -m pip install Pillow` to tile them.
+Install Pillow with `python -m pip install Pillow` to tile them. The images the
+reader saw stay in the output folder's "tiles", for the scorer.
 
-Pass the persona as a text file (who they are, the job, the question they arrive
-with, how they'd know it worked) and the key's terms as a separate text file; the
-closing turn asks the reader to explain them back. Use a mid-tier model, such as
+Pass the persona as a text file (who they are, the job, how they'd know it
+worked) and the key's terms as a separate text file; the last turn asks the
+reader to explain them back. For a page check, or a flow whose job is a
+decision, pass the persona's objections as --objections, one per line without
+their marks. The reader sees both only in that last turn, after saying
+unprompted what would stop them, so keep them out of the persona file. Use a mid-tier model, such as
 GPT-6.1 Terra at medium effort (observed 2026-12-17). Select your model explicitly.
 
 Codex runs with user config, execpolicy rules, apps, plugins, tool suggestions,
@@ -73,16 +77,22 @@ SCREEN_QUESTIONS = """Answer in your role:
    screen to show and ask of you?"""
 
 CLOSING_QUESTIONS = """The journey is over. Still in your role, answer:
-1. Answer the question you came with. Quote the words on the screens that told
-   you, or say that nothing did.
-2. Did you get done what you came for, by your own measure of success? If these
-   screens only help you decide, can you decide now? Name the screen where it
-   happened, or what stopped you.
+1. Did you get done what you came for, by your own measure of success? If these
+   screens only help you decide, can you decide now, and what do you decide?
+   Name the screen where it happened, or what stopped you.
+2. What would still stop you or make you hesitate? For each doubt, quote the
+   words on the screens that came nearest to settling it, or say that nothing
+   did.
 3. What does the product do, in your own words? On which screen did you first
    see what it is worth to you, if you did?
 4. What would you do first, second and third if you started on your own?
 5. Where were you most lost, and what would have helped? What did you need on
    the way that no screen let you do?"""
+
+OBJECTIONS_QUESTIONS = """These were on your mind before you came. Answer each one from the screens you
+saw. Quote the words that told you and name the screen. If nothing told you, say
+so, and name the control you would press to find out, if you saw one. Don't
+guess. Then say which of them would stop you if it stayed open."""
 
 TERMS_QUESTION = "Explain these terms back in your own words, or say which you don't know:"
 CODEX_DISABLED_FEATURES = ("apps", "plugins", "tool_suggest", "image_generation", "memories", "hooks")
@@ -338,17 +348,24 @@ def run_pass(args, binary, invoke=None):
     screens = load_journey(args.journey.resolve())
     persona = args.persona.read_text(encoding="utf-8-sig").strip()
     if not persona:
-        raise ValueError("The persona file needs a persona with a job and a question.")
+        raise ValueError("The persona file needs a persona with a job and a measure of success.")
     terms = args.terms.read_text(encoding="utf-8-sig").strip()
     if not terms:
         raise ValueError("The terms file needs the answer key's terms, one per line.")
-    closing = f"{CLOSING_QUESTIONS}\n\n{TERMS_QUESTION}\n{terms}"
+    last = f"{TERMS_QUESTION}\n{terms}"
+    if args.objections:
+        objections = args.objections.read_text(encoding="utf-8-sig").strip()
+        if not objections:
+            raise ValueError("The objections file needs the persona's objections, one per line.")
+        last = f"{OBJECTIONS_QUESTIONS}\n\n{objections}\n\n{last}"
+    # Terms and objections name subjects, so they follow the reader's own doubts.
+    last_turns = [("Closing turn", CLOSING_QUESTIONS), ("Last turn", last)]
 
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     transcript = out / "transcript.md"
     record = out / "run.json"
-    if transcript.exists() or record.exists() or any(out.glob("turn-*.md")):
+    if transcript.exists() or record.exists() or any(out.glob("turn-*.md")) or (out / "tiles").exists():
         raise ValueError("Choose an output directory without a previous newcomer run.")
 
     walked = screens[:MAX_SCREENS]
@@ -371,11 +388,12 @@ def run_pass(args, binary, invoke=None):
                 for item in not_walked:
                     log.write(f"- Screen {item['screen']}. {item['action']}\n")
                 log.write("\n")
-            for number, screen in enumerate([*walked, None], 1):
+            turns = [(f"Screen {number} of {len(walked)}", screen.action, screen)
+                     for number, screen in enumerate(walked, 1)]
+            turns += [(title, note, None) for title, note in last_turns]
+            for number, (title, note, screen) in enumerate(turns, 1):
                 answer = out / f"turn-{number:02d}.md"
-                title = f"Screen {number} of {len(walked)}" if screen else "Closing turn"
-                note = screen.action if screen else closing
-                prompt = f"{title}\n\n{note}\n\n{SCREEN_QUESTIONS}" if screen else closing
+                prompt = f"{title}\n\n{note}\n\n{SCREEN_QUESTIONS}" if screen else note
                 if number == 1:
                     prompt = f"{READER_ROLE}\n\n{persona}\n\n{prompt}"
                 started = time.monotonic()
@@ -385,6 +403,10 @@ def run_pass(args, binary, invoke=None):
                         run["session_id"], problem = run_turn(
                             args, binary, reader, images, prompt, answer, run["session_id"], invoke,
                         )
+                        for image in images if problem is None else []:
+                            tiles = out / "tiles"
+                            tiles.mkdir(exist_ok=True)
+                            shutil.copyfile(image, tiles / f"screen-{number:02d}-{image.name}")
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     problem = str(error)
                 run["seconds_per_turn"].append(round(time.monotonic() - started, 3))
@@ -408,6 +430,8 @@ def main(argv: Optional[list[str]] = None):
     parser.add_argument("--journey", required=True, type=Path)
     parser.add_argument("--persona", required=True, type=Path)
     parser.add_argument("--terms", required=True, type=Path)
+    parser.add_argument("--objections", type=Path,
+                        help="the persona's objections, one per line, shown only in a last turn")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--agent", required=True, choices=("codex", "claude"))
     parser.add_argument("--model", required=True)

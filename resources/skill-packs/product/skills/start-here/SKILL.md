@@ -60,7 +60,7 @@ $product:start-here we have a bug in sign-in      Codex, plugin installed
 | Work | Route |
 |---|---|
 | A product's screens, or a mock of one | apply `ui-design` |
-| New or rewritten landing, pricing, onboarding or teaching copy, a plan or mock included; on an onboarding or teaching step, one instruction too | apply `newcomer-check` before the owner sees it |
+| New or rewritten landing, pricing, onboarding or teaching screens or copy, a plan or mock included; on an onboarding or teaching step, one instruction too | apply `newcomer-check` before the owner sees it |
 | A deploy-triggering push or release | apply `release-gate` |
 | A review loop | apply `independent-review` |
 | Delegating | apply `delegation` |
@@ -91,7 +91,7 @@ $product:start-here we have a bug in sign-in      Codex, plugin installed
 
 ### 2. Proposal
 
-**Review informed hypotheses, research and key journeys in one artifact.** The agent reads what you shared and researches what's missing: alternatives, the market and what people say. The artifact contains that research with sources, high-fidelity key screens, clickable journeys and open decisions with recommendations. It asks only what evidence can't decide. The accepted segments, value proposition, personas and use cases go in the brief. Apply the `propose` skill and use the `app-lifecycle` skill's brief for a SaaS.
+**Review informed hypotheses, research and key journeys in one artifact.** The agent reads what you shared, may ask up to three questions only you can answer, and researches what's missing: alternatives, the market and what people say. The artifact contains that research with sources, high-fidelity key screens, clickable journeys and open decisions with recommendations. Those hold only what evidence can't decide. The accepted segments, value proposition, personas and use cases go in the brief. Apply the `propose` skill and use the `app-lifecycle` skill's brief for a SaaS.
 
 ### 3. Plan, for a complex change only
 

@@ -17,7 +17,21 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-12-27`, owner: "That experience is not a persona dimension. But we're always most interested in new users and how easily they can understand the value / perform their job." The same message asked for flows to name the job to be done and how the person measures success.
 
-## Write the personas before anyone reads the page, and never from its known faults.
+## Write three to five objections for each persona on a page, and mark one or two as deal-breakers.
+
+- `2026-12-28`, owner, of the rule that each persona brings one question: "Isn't one and always only one question too rigid? [...] For landings, that could be a list of objections. For jobs inside the product, we could rethink that." The day before, an attendee of a live Q&A product had asked one question, whether they needed an account, and read the right answer. They still couldn't find where to enter their event code, and one question alone would have scored the page as answered.
+- The same day, inside two products, all six readers answered the question they were given, and the problems above Low came from elsewhere, such as a pinned topic with 3 votes standing above one with 5. So a flow carries no question.
+- `2026-12-28`, nine readers of three products' saved home and pricing pages, five objections each, written by a session that saw neither product nor pages and was free to mark any number as deal-breakers. It marked 30 of 45, among them "Will people actually use it?", which no page can answer. No page then passed for any persona, though five of the nine readers could decide to try the product or take their next step. Asked again with this rule's limit, it marked 15 of 35.
+
+## Whether the product can do the job they came for is always a deal-breaker
+
+- `2026-12-28`, a monitoring product, the rule's first use after its release: the objection writer took "a doubt they would settle by trying the product is minor" at its word, so for three personas the only deal-breaker was the price, and "How can I tell whether it checks that a booking actually saves?" was minor. By the written marks the pages passed. All six readers, two models on three personas, named that doubt unprompted as what they still couldn't settle. With this rule, eight fresh writings of the objections marked the job for all 24 personas.
+
+## The reader sees the objections only after the last screen.
+
+- `2026-12-28`, the same nine readings. A separate session merged the problems above Low into 43. Of the 14 it called High, ten came up both unprompted and through the objections, and four only through the objections: for example, when a second signer is invited if the first hasn't signed. Of the 29 Medium ones, 13 came up only unprompted, 9 only through the objections and 7 both ways. One model scored them and no person has confirmed them. The objections turn took 11 to 18 seconds a reader.
+
+## Write the personas and their objections before anyone reads the page, and never from its known faults.
 
 - `2026-12-27`, the monitoring product's session wrote both personas after reading the pages and, for the first, the code of the check in question. The persona's incident closely followed a line on the landing page. Later that day a persona written blind from the value proposition arrived with the same question and couldn't answer it either, so the gap was real, but "0 of 4, then 2 of 2" after a fix written for that question says nothing about how often blind personas find one.
 
@@ -25,7 +39,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-12-27`, owner: "There may be secondary jobs you need to perform in order to finish the task. Like defining something that doesn't exist you can select. Or going from the screen that presents some object name to the details for that object. [...] I get the impression AIs often miss those."
 
-## Judge a page by the persona's own question, never by "would you continue?"
+## Judge a page by the persona's deal-breakers, never by "would you continue?"
 
 - `2026-12-27`, the monitoring product: all 12 readings, by two models and two personas over three versions of the pages, said they would continue. Only the personas' own questions separated the versions.
 

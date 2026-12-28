@@ -7,7 +7,7 @@
 **Rules**
 
 - **Only what every session needs.** The depth behind it — segments, value propositions, jobs, use cases — is the brief, and the product section restates none of it. The phases and the full status are the plan. Decisions and their options are the decision log.
-- **Link the backlog when stage 5 creates it.** Read it before planning each phase and record deferred build, review and audit work there (`backlog.md`).
+- **Link the backlog when it is created, at stage 5 at the latest.** Read it before planning each phase and record deferred build, review and audit work there (`backlog.md`).
 - **The shape is declared here** and read by every stage (`product-shapes.md`).
 - **The data constraints are stated here and nowhere else**; other documents point here. Each is a sentence a migration can be checked against.
 - **Status is at most three lines** — the current stage, what is in production, what is waiting on whom — never the story of how it got there. Receipt: a live Q&A product's status section grew until it was most of the file every session reads, and had to be moved out at least four times in four days.

@@ -6,7 +6,7 @@
 
 - **Every claim has a kind and source** (`SKILL.md` § 3). A claim with no source is labelled as the agent's inference or an assumption.
 - **Hypotheses keep their IDs for life.** Observations attach to an ID; a refuted hypothesis stays in the record.
-- **One current recommendation.** Rewrite it when evidence changes; history lives in the observation log on the page.
+- **One current recommendation.** Rewrite it when the proposal is run again; between reruns only dated observations are added (`SKILL.md` § Running it again), and history lives in the observation log on the page.
 - **Each key screen labels its realistic sample data** and displays its matching job number.
 - **Estimate work in agent-builder hours from measured turns on comparable work.** Label the unit and say when the estimate is an assumption. Take the measured turns from the product's estimates table where it has one (the `flight-deck` skill records it). A delegate's or a research note's hours are used as given only when they say how they came from the table; otherwise their unit is unknown, often a person's, so scale them by the table's ratio of actual hours to unscaled estimates, or call them an assumption. Show any wall-clock estimate separately, including review rounds, coordinator checks and owner waits. Apply the `app-lifecycle` skill to calibrate a SaaS plan after its first phase. (`2026-12-03`, an e-signature product's first phase took about 2.5 hours of builder turns against 18 to 28 hours estimated.)
 
@@ -21,7 +21,7 @@ Updated <YYYY-MM-DD>. Status: <draft | reviewed by the owner on <date> | accepte
 
 ## Research
 
-<What the owner shared and what research found, each claim with kind, source and date read.>
+<What the owner shared, their answers to the opening questions included, and what research found, each claim with kind, source and date read.>
 
 | # | Claim | Kind | Source, date read |
 |---|---|---|---|
@@ -43,7 +43,7 @@ Updated <YYYY-MM-DD>. Status: <draft | reviewed by the owner on <date> | accepte
 
 ## Recommendation
 
-<One direction, or two or three when the choice is real: who it is for, the value proposition, what the first version does and deliberately doesn't do, the trade-off, its rough size in builder hours and what it adds to run. Then the one recommended, and why. Rewritten, never appended to.>
+<One direction, or two or three when the choice is real: who it is for, the value proposition, what the first version does and deliberately doesn't do, the trade-off, its rough size in builder hours and what it adds to run, with the services it needs, their monthly cost and whatever is slow to get. Then the one recommended, and why. Rewritten, never appended to.>
 
 <For each agent in the recommended direction, its card: the job, who talks to it, what it sees; its tools, each marked reads, shows, writes or proposes; what it must never do; what code enforces, what its instructions ask and what is left to it; what waits for a person's click, and for how long; its limits. Leave this out when there is no agent.>
 

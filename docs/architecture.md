@@ -1650,7 +1650,7 @@ The browser holds foreign transcript frames and outbound sends until the host co
 
 A waiting first message is also tied to the selected agent. A held picker choice can be replayed into its original chat. After a switch to another agent, the linked page waits for the new `session` and the startup unlock, then sends once on the selected agent. A refusal or a different confirmed agent puts the prompt back in the composer. The page uses the existing folder and blank-chat match when the host omits the agent.
 
-Question cards keep unsent picks and Other text in the renderer's memory until the question settles. The host mints an optional `questionKey` for each live request and retains it in the replay buffer. This distinguishes repeated adapter request numbers, even within one conversation. Older hosts use the available turn and tool-call identities.
+Question cards keep unsent picks and Other text in the renderer's memory until the person answers or skips, or an answer is accepted elsewhere. A question that closed by itself keeps unsent text until it is moved to the composer. The host mints an optional `questionKey` for each live request and retains it in the replay buffer. This distinguishes repeated adapter request numbers, even within one conversation. Older hosts use the available turn and tool-call identities.
 Same-token handoff therefore works even when replacement `ready` precedes the old
 `client-left`. An explicit `resumeSession.claim` transfers an existing remote-owned conversation
 and can co-attach to the desk-visible session; a non-claim resume of another tab’s

@@ -40,8 +40,9 @@ class NewcomerPassTest(unittest.TestCase):
                    for number in range(1, count + 1)]
         self.journey.write_text(json.dumps(screens), encoding="utf-8")
 
-    def options(self, agent="codex"):
+    def options(self, agent="codex", objections=None):
         return argparse.Namespace(journey=self.journey, persona=self.persona, terms=self.terms,
+                                  objections=objections,
                                   out=self.out, agent=agent, model="test-model", effort="medium")
 
     def fake_codex(self, command, *, cwd, input, **kwargs):
@@ -78,7 +79,7 @@ class NewcomerPassTest(unittest.TestCase):
     def test_codex_cap_first_turn_resumes_and_closing_prompt(self):
         self.write_journey(32)
         driver.run_pass(self.options(), "codex", self.fake_codex)
-        self.assertEqual(len(self.calls), 31)
+        self.assertEqual(len(self.calls), 32)  # 30 screens, the closing turn, the last turn
         first, reader, first_prompt = self.calls[0]
         self.assertEqual(first[:6], ["codex", "exec", "-s", "read-only", "-C", str(reader)])
         for flag in ("--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "web_search=disabled"):
@@ -100,23 +101,24 @@ class NewcomerPassTest(unittest.TestCase):
             self.assertIn("--ignore-user-config", command)
             self.assertEqual(command[-3:], ["--", "fake-thread", "-"])
             self.assertEqual(cwd, reader)
-        self.assertIn("You opened screen 30.", self.calls[-2][2])
+        self.assertIn("You opened screen 30.", self.calls[-3][2])
         self.assertIn("Reservation\nWaitlist", self.calls[-1][2])
-        self.assertNotIn("-i", self.calls[-1][0])
+        for command, _, _ in self.calls[-2:]:
+            self.assertNotIn("-i", command)
         self.assertEqual(self.metadata()["session_id"], "fake-thread")
-        self.assertEqual(len(self.metadata()["seconds_per_turn"]), 31)
+        self.assertEqual(len(self.metadata()["seconds_per_turn"]), 32)
         self.assertEqual(self.metadata()["screens_not_walked"], [
             {"screen": 31, "action": "You opened screen 31."},
             {"screen": 32, "action": "You opened screen 32."},
         ])
         transcript = (self.out / "transcript.md").read_text(encoding="utf-8")
         self.assertIn("## Screen 30 of 30\n\nYou opened screen 30.\n\nAnswer 30", transcript)
-        self.assertIn("Answer 31", transcript)
+        self.assertIn("Answer 32", transcript)
 
     def test_screen_questions_and_predictions(self):
         self.write_journey(2)
         driver.run_pass(self.options(), "codex", self.fake_codex)
-        first, second, closing = (prompt for _, _, prompt in self.calls)
+        first, second, closing, last = (prompt for _, _, prompt in self.calls)
         for prompt in (first, second):
             text = " ".join(prompt.split())
             self.assertIn('Do "you", "your" or "the team" refer to the product\'s example or your own work?', text)
@@ -128,12 +130,59 @@ class NewcomerPassTest(unittest.TestCase):
             self.assertTrue(text.endswith("After you press the control you named in 2, what do you expect "
                                           "the next screen to show and ask of you?"))
         self.assertIn("From screen 2 on, did this screen match what you expected after the action above? Use last turn's predictions where they apply.", " ".join(second.split()))
-        self.assertEqual(closing, f"{driver.CLOSING_QUESTIONS}\n\n{driver.TERMS_QUESTION}\nReservation\nWaitlist")
+        self.assertEqual(closing, driver.CLOSING_QUESTIONS)
+        self.assertEqual(last, f"{driver.TERMS_QUESTION}\nReservation\nWaitlist")
         text = " ".join(closing.split())
-        self.assertIn("Answer the question you came with. Quote the words on the screens that told you, or say that nothing did.", text)
+        self.assertIn("What would still stop you or make you hesitate?", text)
         self.assertIn("by your own measure of success", text)
-        self.assertIn("If these screens only help you decide, can you decide now?", text)
+        self.assertIn("If these screens only help you decide, can you decide now, and what do you decide?", text)
         self.assertNotIn("Would you continue", text)
+
+    def test_objections_come_only_in_a_last_turn(self):
+        self.write_journey(2)
+        objections = self.root / "objections.txt"
+        objections.write_text("Can I cancel the seat?\nWhat does it cost?", encoding="utf-8")
+        driver.run_pass(self.options(objections=objections), "codex", self.fake_codex)
+        prompts = [prompt for _, _, prompt in self.calls]
+        self.assertEqual(len(prompts), 4)  # two screens, the closing turn, the last turn
+        for prompt in prompts[:3]:
+            self.assertNotIn("cancel the seat", prompt)
+            self.assertNotIn("Waitlist", prompt)
+        self.assertEqual(prompts[3], f"{driver.OBJECTIONS_QUESTIONS}\n\nCan I cancel the seat?\nWhat does it cost?"
+                                     f"\n\n{driver.TERMS_QUESTION}\nReservation\nWaitlist")
+        self.assertNotIn("-i", self.calls[3][0])
+        transcript = (self.out / "transcript.md").read_text(encoding="utf-8")
+        self.assertLess(transcript.index("## Closing turn"), transcript.index("## Last turn"))
+        self.assertIn("Answer 4", transcript)
+
+    def test_the_readers_images_stay_for_the_scorer(self):
+        self.journey.write_text(json.dumps([
+            {"action": "You opened a page.", "screenshots": ["screen.png", "detail.png"], "tiled": True},
+            {"action": "You opened settings.", "screenshots": "detail.png", "tiled": True},
+        ]), encoding="utf-8")
+        driver.run_pass(self.options(), "codex", self.fake_codex)
+        kept = sorted((self.out / "tiles").iterdir())
+        self.assertEqual([path.name for path in kept],
+                         ["screen-01-tile-01.png", "screen-01-tile-02.png", "screen-02-tile-01.png"])
+        self.assertEqual([path.read_bytes() for path in kept], [b"stub image", b"stub detail", b"stub detail"])
+
+    def test_a_failed_turn_leaves_no_images_for_the_scorer(self):
+        self.write_journey(1)
+
+        def failing(command, **kwargs):
+            return subprocess.CompletedProcess(command, 0, json.dumps({"type": "turn.failed"}), "")
+
+        with self.assertRaisesRegex(ValueError, "Turn 1"):
+            driver.run_pass(self.options(), "codex", failing)
+        self.assertFalse((self.out / "tiles").exists())
+
+    def test_empty_objections_are_refused_before_any_turn(self):
+        self.write_journey(1)
+        objections = self.root / "objections.txt"
+        objections.write_text(" \n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "objections file"):
+            driver.run_pass(self.options(objections=objections), "codex", self.fake_codex)
+        self.assertEqual(self.calls, [])
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow is not installed")
     def test_tiles_keep_width_and_overlap_in_order(self):
@@ -267,7 +316,7 @@ class NewcomerPassTest(unittest.TestCase):
         def fake_claude(command, *, cwd, input, **kwargs):
             self.calls.append((command, cwd, input))
             children = list(cwd.rglob("*.png"))
-            if len(self.calls) == 3:
+            if len(self.calls) > 2:
                 self.assertEqual(children, [])
             else:
                 self.assertEqual(len(children), 1)

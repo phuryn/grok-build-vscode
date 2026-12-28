@@ -10,6 +10,10 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-11-14`, an evals product: browser proof stayed "not started" through stages 0–5 and six later stages, item four of seven behind product work. No owner decision deferred it; a broad "create everything and go with full implementation" was treated as a waiver. On `2026-11-03`, an agent's recorded call had similarly moved past design without bringing it back; that story remains in `references/stages.md`.
 
+## Each document has one job, one moment it is created and named moments it is updated.
+
+- `2026-12-28`, an e-signature product: its competitor scores and known gaps lived only in the proposal, so a release changed them and no document said so. The brief said what would change its segment and first persona, and nobody had looked; one read of production totals showed that every workspace sending regularly had one member, the case the persona's line named. The owner asked for a structure later sessions keep, "not just fixes done once here".
+
 ## Tests and docs land with the change.
 
 - `2026-11-14`, an evals product: 77 reviews and nine development deploys ran without a browser test of the running app. The owner required implemented end-to-end tests at every phase's end; exploratory screen checks alone did not meet that need.

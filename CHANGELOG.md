@@ -1,5 +1,21 @@
 # Changelog
 
+## 5.4.0 — 2026-12-28
+
+**Your phone can tell you when an agent needs you.**
+
+### Added
+
+- **Alerts on your Android phone.** The AFK Pilot [phone app](https://afkpilot.com/mobile) can tell you when an agent waits for your answer or approval, when a chat has finished, background work it tracks included, and when it fails. Alerts are off until you turn them on in Settings → Notifications in the app, and each kind has its own switch. An alert names the agent and what it needs, never your project, your chat or your code. Tap it to open the chat. This needs the next update of the Android app, and 5.4.0 on your computer.
+
+### Fixed
+
+- **A question shows once when you reopen its chat,** with the answer you gave. With Grok and Mistral Vibe it could show twice.
+- **Text you typed for a question isn't lost** when the question closes while your phone is away, as long as the page stays open. You can move it to the message box.
+- **The first-run screen has more room,** and its buttons no longer cover the choices when a phone keyboard is open.
+- **Agents on a cloud machine are no longer told to avoid your API key.** The machine's own instructions sent them to a gateway you have no access to. That text is removed at start, and instructions you wrote yourself stay.
+- **A prompt you were editing isn't lost** when the page reconnects while another chat is open.
+
 ## 5.3.1 — 2026-12-27
 
 **Codex asks for your key on a card, and a reconnecting page says so.**

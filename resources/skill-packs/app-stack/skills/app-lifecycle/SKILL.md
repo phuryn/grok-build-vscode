@@ -35,7 +35,7 @@ description: "Planning a SaaS stage, 'what's next', 'where are we', calling a st
 | 10 | Every release after | the checklist, the review, the audits proposed on the release's changes, promotion, the checks after it | the post-promotion checks pass |
 | 11 | What comes next | the agent proposes the next capability when its trigger fires; once people use the product, the `propose` skill runs again with what they did; the next phases go into the plan | — |
 
-**Skip stages 0–1 when the accepted proposal settled brief and options.** The brief still gets the accepted segments, value propositions, personas, jobs and use cases, each segment, value proposition and persona marked chosen or assumed. Link the artifact as evidence for the research and scores. Every other stage applies to any product through its shape: **a part of a stage the shape does not have is skipped; skipping the stage itself is the owner's recorded call.** Later phases depend on the product, so nothing after the front door has a default stage.
+**Skip stages 0–1 when the accepted proposal settled brief and options.** The brief still gets the accepted segments, value propositions, personas, competitive position, jobs and use cases; all but the jobs and use cases marked chosen or assumed. Point to the artifact as `references/brief.md` says. Every other stage applies to any product through its shape: **a part of a stage the shape does not have is skipped; skipping the stage itself is the owner's recorded call.** Later phases depend on the product, so nothing after the front door has a default stage.
 
 **Find the first stage whose done-when does not hold, leaving out what finishes beside the next stage.** The plan keeps those open until they finish:
 
@@ -79,7 +79,7 @@ Each stage in depth — what doing it well looks like, the owner's part, the tra
 - **Project the plan's status through `flight-deck` for owner progress reports.** "Where are we" and status decks use its files and the owner's page, never a separate account.
 - **Prove an untested premise live before a stage builds on it.** A wrong premise found in review costs a redesign and another round. When the design rests on something nobody has seen work, such as an id that survives a restart, prove it in a probe of a few minutes first.
 - **Tests and docs land with the change.** Each stage implements end-to-end tests of journeys it adds or changes; the gate reruns older journeys. Apply `test-harness` for suite placement, including live or operator steps costing money or needing an inbox. A bug fix lands with a test failing before the fix; correct every doc line the change made false. Exceptions need the owner's recorded choice in the plan.
-- **Core docs arrive with the first real slice by default.** Apply `shipping-artifacts` for architecture, flows, permissions, variables and the coverage map at stage 5. Start the backlog with these docs. End-to-end tests start with the first real slice: stages 0–4 owe none; stage 3 uses the owner's click-through and kit tests. Docs describe what is built now; stage deltas go in the log or release history.
+- **Core docs arrive with the first real slice by default.** Apply `shipping-artifacts` for architecture, flows, permissions, variables and the coverage map at stage 5. Start the backlog with these docs if no deferral has started it. End-to-end tests start with the first real slice: stages 0–4 owe none; stage 3 uses the owner's click-through and kit tests. Docs describe what is built now; stage deltas go in the log or release history.
 - **A stage closes when its done-when holds on the coordinator's evidence.** Record evidence from a light stage check or say what keeps the plan line open. Apply `release-gate` § Stage and phase close for the checks.
 - **Complete phase checks before closing with a push and preview.** The coordinator runs the full gate, visual checks, any newcomer check, docs check and review in order. Apply `release-gate` § Stage and phase close, and its full release checklist for production promotion.
 - **Offer phase previews without making owner absence a coding dependency.** Offer the owner a look as soon as a phase's screens run and its tests pass, and the closing preview of the cleared state (`release-gate` § The owner's preview). Send key flows as actions and expected results, missing suites with their blockers, and unbuilt work with its stage. Record whether the owner tried each visible phase. Feedback before review joins the phase before the series. Later feedback becomes stages of the phase in flight. Keep building while the owner decides whether to look. Only exclusive owner decisions wait: design direction and artboards, options, legal text and release go. Stage 3 keeps its explicit sample-data click-through done-when. The release go message names every visible phase not tried.
@@ -121,19 +121,23 @@ Check hosting against the product's needs at the shape stage. Open `references/d
 
 ## The documents a product keeps
 
-| Document | What it is for | Template |
-|---|---|---|
-| Product section of the agent instructions | what every session needs about the product: what it is, users, the shape, who can do what, scope, data constraints, three status lines | `references/product-section.md` |
-| Brief | segments, value propositions, personas, jobs, use cases: the depth behind the product section | `references/brief.md` |
-| Plan | the phases and stages, each with its done-when; the status lives here | `references/plan.md` |
-| Backlog | deferred build, review and audit work, each with its reopening trigger | `references/backlog.md` |
-| Decision log | dated decisions that had real options; open questions as open entries | `references/decisions.md` |
-| Strategy *(optional)* | direction, only once the owner has confirmed it | `references/strategy.md` |
-| Stage brief | what a builder is handed for one stage, the tests it runs and its boundaries, and what the stage is judged against | `references/stage-brief.md` |
+**Each document has one job, one moment it is created and named moments it is updated.** A document that no step of the work updates goes stale unseen.
+
+| Document | What it is for | Created | Updated | Template |
+|---|---|---|---|---|
+| Proposal | the research with sources and dates, named competitors, scores, alternatives, hypotheses | with the idea | until accepted, then when it is run again; dated observations at any time | the `propose` skill |
+| Product section of the agent instructions | what every session needs about the product: what it is, users, the shape, who can do what, scope, data constraints, three status lines | stage 0 | when a decision or the brief changes what it says | `references/product-section.md` |
+| Brief | segments, value propositions, personas, how we compete, jobs, use cases: the depth behind the product section | stage 0, or when the proposal is accepted | with the owner's answer, in the same turn; at each phase's planning and close | `references/brief.md` |
+| Plan | the phases and stages, each with its done-when; the status lives here | with the first phase | at each stage and phase close | `references/plan.md` |
+| Backlog | deferred build, review and audit work, each with its reopening trigger | with the first deferral, at stage 5 at the latest | when work is deferred or done, and swept at each release | `references/backlog.md` |
+| Decision log | dated decisions that had real options; open questions as open entries | stage 0 | with each pick, in the same turn; its reopening triggers are checked when a phase is planned | `references/decisions.md` |
+| Strategy *(optional)* | direction, only once the owner has confirmed it | when they confirm one | when they change it | `references/strategy.md` |
+| Stage brief | what a builder is handed for one stage, the tests it runs and its boundaries, and what the stage is judged against | before the stage | archived when the stage is done | `references/stage-brief.md` |
+| Newcomer findings | what new users couldn't tell from the screens, and who confirmed it | at the first newcomer check | after each run | the `newcomer-check` skill |
 
 **Let the product choose where its documents live.** One layout that works:
 
-- `docs/product/` for brief, plan, decision log and strategy.
+- `docs/product/` for proposal, brief, plan, decision log, strategy and newcomer findings.
 - `docs/work/<stage>.md` for a stage brief in flight, moved to an archive folder when done.
 - Release history and backlog beside them; each deferred backlog item has its reopen trigger.
 - The product section as its own section in the agent instructions file.

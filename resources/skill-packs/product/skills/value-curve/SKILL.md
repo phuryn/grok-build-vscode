@@ -47,6 +47,8 @@ description: "Comparing a product with competitors or choosing what to be best a
 - The reading (step 6), and the Alternatives line it gives the value proposition: our unique value against each competitor and substitute, and the relative price.
 - The weakest assumptions behind it, as what to test next.
 
+**Once the owner accepts the curve, keep its result in the product's brief.** One row per factor: our position (lead, parity or not competing), the scores by kind of alternative, the date they were read, and what would change them. Names and sources stay in the proposal, or in the research record the curve came from when there is no proposal.
+
 ## Example
 
 A streaming service for one segment: people who care about live sports events and concerts, and whose needs today's services underserve. The scores are illustrative, on a 0–100 scale.

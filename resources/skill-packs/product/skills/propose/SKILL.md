@@ -9,7 +9,7 @@ description: "'I have an idea', 'is this worth building', 'what next': research 
 
 **Every claim is a hypothesis with a source until people use and pay.** What comes out is informed hypotheses, never findings.
 
-**This is not an interview.** Questions come last, and only the ones the evidence cannot decide. An interview sharpens what the owner already thinks; this brings in what the owner doesn't know yet.
+**Understand the owner first, research second, ask for decisions last.** A few opening questions keep the research from answering the wrong idea (§ 1). They never replace it: questions sharpen what the owner already thinks, and research brings in what the owner doesn't know yet.
 
 **Not for an agreed change, a bug or a small UI change.** Those go straight to a plan or a build, as does anything the owner has already decided and asks to have built.
 
@@ -24,6 +24,14 @@ description: "'I have an idea', 'is this worth building', 'what next': research 
 **Use the repository's existing equivalent of a proposal.** Duplicated proposals lose decisions between them. Rewrite an existing Markdown proposal once as HTML in the same place, removing the Markdown in that change while git keeps its history. On a rerun, start from the existing proposal (§ Running it again).
 
 **When the product implements a published method, write its steps before the use cases.** Put those steps in the brief, above its use cases. Use the `app-lifecycle` skill's brief or the product's equivalent. Give each step a source, have the owner identify the authority and any simplification, then order the use cases accordingly. Check the first use case against the authoritative document as the first thing a new user does.
+
+**Before researching a new idea, ask up to three questions about what only the owner knows.** Research and screens built on a wrong guess about them are wasted.
+
+- **Ask only what changes the research and what nothing shared already answers.** Often that is one question, or none. Good ones: "Is this for yourself, for people you work with, or for people who will pay?" and "Who has this problem, and what happened the last time?" The first sets how much to do: for something only the owner will use, leave the segment, the value proposition, the value curve and pricing out of the research, the page and the brief.
+- **Leave out anything that needs options compared.** A segment, a price or a design is a decision, and it waits for the evidence (§ 7).
+- **Send them in one message, in plain words, and say they can skip any.** A question skipped, or a run with nobody to answer, becomes a stated assumption, and the work goes on.
+- **Record the answers as the owner's view, by the kinds in § 3.** They open the proposal's research, so the owner can correct them.
+- **Interview at length only when the owner asks for it.** Then ask one question at a time, each following from the last answer, and stop when they say so.
 
 ### 2. Research what is missing
 
@@ -66,6 +74,7 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
 
 - **One direction when the evidence clearly favours it; two or three, with their trade-offs, when the choice is real.** Inventing alternatives hides the recommendation.
 - **Show rough builder-hour size and lasting obligations beside every option.** Label size as an estimate; lines of code can help when useful. Name what it adds to run: each service, store, job or vendor the product keeps. Put this beside directions and open decisions, so the owner sees the cost while choosing. Use the measured-turn guidance in `references/proposal.md`.
+- **List the services the first version needs, with the monthly cost and whatever is slow to get.** A domain, a payment account's checks or a store's review can take days. Name them here and ask for no account yet: screens on sample data need none.
 - **Explain each direction's audience, value proposition, scope and advantage over alternatives.** State what its first version does and deliberately leaves out.
 - **For a new product, optimize the time to learn, not completeness.** A first user stays for a few key jobs done well, not for fifty features. Build the fewest jobs that make the value proposition true, polish their common path, and put them in front of real users as soon as they work. Everything else waits for what those users do.
 - **A product charges its first real users unless the owner makes it free.** Whether people pay is part of what the first version learns, and a free product is an exception the owner names.
@@ -109,7 +118,7 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
 
 **Keep questions in the artifact and record every answer durably.** Ask only the few questions evidence cannot decide, about the owner's values, segment or scope. Put each in open decisions with options, a recommendation and its reason. Each option shows its rough builder-hour estimate and what it adds to run (§ 5).
 
-**Support both saved page picks and choices copied into chat.** Where the host saves viewer picks, let the person pick on the page and read those picks next iteration. Claude.ai artifacts can save picks. For local files and other hosts without saved picks, provide a button copying choices as text for chat; direct chat answers also work. The same file supports both paths.
+**Support both saved page picks and choices copied into chat.** Where the host saves viewer picks, let the person pick on the page and read those picks next iteration. Claude.ai artifacts can save picks. For local files and other hosts without saved picks, provide a button copying choices as text for chat; direct chat answers also work. The same file supports both paths. When the owner can't open the page, for example on a phone, send its open decisions in one chat message: numbered, options lettered, the recommended one marked, so "1 yes, 2b" answers them.
 
 **Write each pick into HTML and the decision log immediately.** Do this in the same turn whichever way it arrives, then republish. Host-only page storage loses choices to the next session and other agents.
 
@@ -117,17 +126,19 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
 
 ### 8. Write the record
 
-**Keep the HTML file as the one durable proposal record.** Use the repository's existing location, else `docs/product/proposal.html`, and read `references/proposal.md` for its sections. Keep key screens in the record and link any large journey prototype beside it. Create no Markdown duplicate, since restating the record elsewhere loses decisions.
+**Keep the HTML file as the one durable proposal record.** Use the repository's existing location, else `docs/product/proposal.html`. Read `references/proposal.md` for its sections. Keep key screens in the record and link any large journey prototype beside it. Create no Markdown duplicate, since restating the record elsewhere loses decisions.
+
+**In a public repository, or one that may become public, the proposal stays private.** It names competitors and prices, so this overrides the lines here on where it is kept, converted, published and linked. Keep the file outside the repository and any published page restricted to the owner. The brief says only that a proposal exists, with its date, and carries no link. Moving a committed proposal out leaves it in git's history, so settle before the first commit whether the code may ever become public. A new product's repository starts private either way; making it public is a later step of its own, on the owner's word. A repository whose history holds a proposal isn't made public, or pushed to a public one, until the owner has decided what to do about it.
 
 **Publish from the HTML file and republish it each iteration.** Where the host publishes pages, keep the published page aligned with this file; in Claude, publish a claude.ai artifact.
 
 | Record | Holds |
 |---|---|
 | The proposal artifact | research with claim kinds and sources, alternatives, segment, value proposition and curve, jobs, screens, decisions, hypotheses and experiments |
-| The brief (or the product's refined idea) | the accepted segments, value propositions, personas, jobs and use cases, each segment, value proposition and persona marked chosen or assumed |
+| The brief (or the product's refined idea) | the accepted segments, value propositions, personas, competitive position, jobs and use cases; all but the jobs and use cases marked chosen or assumed |
 | The decision log, if there is one | the choices made, their reasons, what would reopen them |
 
-**After the owner accepts, copy who it is for and why into the brief.** Segments, value propositions, personas and jobs live in the repository, because a published page is out of the next agent's reach. Mark each segment, value proposition and persona chosen or assumed, with what would change it: before real use, the first segment is usually a guess. Link the page as evidence for the research and scores. Update the decision log where needed too. Keep the brief to these; the proposal holds the reasoning, so don't restate it. For a SaaS, apply the `app-lifecycle` skill with the accepted artifact.
+**After the owner accepts, copy who it is for and why into the brief.** Segments, value propositions, personas, jobs and the value curve's result (each factor's position and scores) live in the repository, because a published page is out of the next agent's reach. Mark each segment, value proposition, persona and position chosen or assumed, with what would change it: before real use, the first segment is usually a guess. Link the page as evidence for the research and scores. From then on, where the two differ, the brief is current. Update the decision log where needed too. Keep the brief to these; the proposal holds the reasoning, so don't restate it. For a SaaS, apply the `app-lifecycle` skill with the accepted artifact.
 
 **Plan complex changes next, opening with assumptions the owner must review.** After acceptance, the next step for a complex change in any product is a plan. Explain what the ask means in this product, any wrong number or word the owner supplied, and what needs their decision.
 
@@ -140,13 +151,14 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
 **Rerun the proposal using what real users did and paid for.** Collect what they used, returned to and abandoned, and record its origin: analytics, payments, support or interviews.
 
 - **Update and republish the same HTML file.** Append evidence, update conclusions, and place each dated observation under the hypothesis it bears on, by ID. Update each hypothesis's status: supported, weakened, refuted or untested. Replace the recommendation; keeping old and new together leaves the builder choosing between them.
+- **Between reruns, only add dated observations.** A competitor's new price or a customer's remark goes in when it is seen, under its hypothesis or claim. Conclusions and the recommendation change at the next rerun.
 - **What people say they did counts; what they say they would do is a hypothesis again.** Test what people say they would do.
 
 Each rule's origin, the case that taught it, is in `receipts.md` beside this file; read it when a rule's edge is unclear.
 
 ## How you can tell it worked
 
-The owner can trace every claim, saw key screens before planning, made decisions on the page or in chat, and answered only questions requiring their judgement. They know which hypothesis the first users will test and what result changes the plan.
+The owner can trace every claim, saw key screens before planning, made decisions on the page or in chat, and answered only questions that needed them: a few at most before the research, the rest after it. They know which hypothesis the first users will test and what result changes the plan.
 
 ## Files
 
