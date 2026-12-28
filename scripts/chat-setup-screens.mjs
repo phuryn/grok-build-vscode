@@ -148,7 +148,29 @@ try {
         assert.equal(await card.locator("#chat-setup-coding").innerText(), "Coding (Recommended)");
         assert.ok(await action.isDisabled());
         await checkLayout(1);
+        assert.equal(await card.evaluate((card) => {
+          const sizes = new Set();
+          const text = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+          while (text.nextNode()) {
+            const el = text.currentNode.parentElement;
+            if (text.currentNode.data.trim() && el.getClientRects().length) sizes.add(getComputedStyle(el).fontSize);
+          }
+          return sizes.size;
+        }), 2, `${width} ${theme}: the first step uses one main and one secondary text size`);
         await page.screenshot({ path: join(out, `${width}-${theme}-step-1.png`) });
+
+        if (phone) {
+          // A phone keyboard leaves little room: the footer must follow the choices, not cover them.
+          await page.setViewportSize({ width, height: 450 });
+          await page.waitForFunction(() => document.getElementById("messages").classList.contains("is-short"));
+          assert.ok(await card.evaluate((card) => {
+            const last = [...card.querySelectorAll(".chat-setup-purpose .question-option")].at(-1).getBoundingClientRect();
+            return card.querySelector(".chat-setup-footer").getBoundingClientRect().top >= last.bottom;
+          }), `${width} ${theme}: the footer covers a choice while the keyboard is open`);
+          await page.screenshot({ path: join(out, `${width}-${theme}-keyboard.png`) });
+          await page.setViewportSize({ width, height: 800 });
+          await page.waitForFunction(() => !document.getElementById("messages").classList.contains("is-short"));
+        }
 
         await draft.fill("Write a test for this project.");
         await activate(send);

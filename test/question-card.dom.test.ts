@@ -60,6 +60,41 @@ describe("question card (real chat.js in a DOM)", () => {
     expect(doc.querySelector(".card.question .card-title")?.textContent).toBe("You answered");
   });
 
+  // Opening a Grok chat from an alert replays the tool call and the open request.
+  const grokAsk = () => {
+    const h = bootWebview({ remote: true });
+    dispatch(h.window, { type: "session", sessionId: "grok", provider: "grok", models: [] });
+    const tool = { toolCallId: "ask", title: "ask_user_question", status: "pending", rawInput: { questions: SINGLE.questions } };
+    const request = { type: "questionRequest", questionKey: "live", req: { ...SINGLE, toolCallId: "ask", sessionId: "grok" } };
+    const accepted = { type: "questionResolved", requestId: SINGLE.id, outcome: "accepted" };
+    const result = { type: "toolCallUpdate", call: { toolCallId: "ask", status: "completed", content: [{ type: "content",
+      content: { type: "text", text: 'User has answered your questions: "Pick one?"="Option B". You can now continue.' } }] } };
+    const replay = (...messages: unknown[]) => {
+      dispatch(h.window, { type: "historyReplay", active: true });
+      dispatch(h.window, { type: "historyBatch", messages: [{ type: "toolCall", call: tool }, ...messages] });
+      dispatch(h.window, { type: "historyReplay", active: false });
+    };
+    const cards = () => [...h.doc.querySelectorAll(".card.question")].map((card) => [
+      card.querySelector(".card-title")!.textContent, card.querySelector(".question-answer")?.textContent]);
+    return { ...h, request, accepted, result, replay, cards };
+  };
+
+  it("replays an open Grok question as one card, and answering it keeps one", () => {
+    const h = grokAsk();
+    h.replay(h.request);
+    expect(h.cards()).toEqual([["Grok is asking", undefined]]);
+    click(h.window, h.doc.querySelectorAll(".question-option")[1]);
+    dispatch(h.window, h.accepted);
+    dispatch(h.window, h.result);
+    expect(h.cards()).toEqual([["You answered", "✓ Option B"]]);
+  });
+
+  it.each([["before", true], ["after", false]])("replays an answered Grok question as one card with its answer, result %s the acknowledgement", (_, first) => {
+    const h = grokAsk();
+    h.replay(h.request, ...(first ? [h.result, h.accepted] : [h.accepted, h.result]));
+    expect(h.cards()).toEqual([["You answered", "✓ Option B"]]);
+  });
+
   it("renders the question text and its options", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "questionRequest", req: SINGLE });

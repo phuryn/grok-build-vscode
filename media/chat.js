@@ -22732,7 +22732,11 @@ ${fullText}`
     lastScrollportHeight = h;
     scrollToBottom();
   }
-  if (typeof ResizeObserver === "function") new ResizeObserver(onScrollportResize).observe(messagesEl);
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(onScrollportResize).observe(messagesEl);
+    // Chosen as less than the first-run card needs; a phone keyboard leaves about 250 px.
+    new ResizeObserver(() => messagesEl.classList.toggle("is-short", messagesEl.clientHeight < 360)).observe(messagesEl);
+  }
   else window.addEventListener("resize", onScrollportResize);
 
   // The scrollport's own border-box does not resize when content inside an
@@ -23889,6 +23893,7 @@ ${fullText}`
       // Once stale, a duplicate/reordered acknowledgement cannot resurrect it.
       if (resolution === "stale" || resolution === outcome) return;
       resolution = outcome;
+      if (submitted || skipped || result?.answers || result?.skipped) el._showsAnswer = true;
       const received = outcome === "accepted" && !submitted && !skipped && (result?.answers || result?.skipped) ? result : undefined;
       collapse(!state.replaying && !state.historyHydrating, received);
       if (received) {
@@ -23907,6 +23912,7 @@ ${fullText}`
       const { answers, allAnswered } = buildQuestionAnswers(questions, effectiveSelections());
       if (!allAnswered || otherSelected.some((selected, qi) => selected && !otherText[qi].trim())) return;
       submitted = true;
+      el._showsAnswer = true;
       collapse();
       const picked = effectiveSelections();
       // The form answer payload is already supported by linked pages for Vibe.
@@ -24078,6 +24084,7 @@ ${fullText}`
     skip.onclick = () => {
       if (el.classList.contains("resolved")) return;
       skipped = true;
+      el._showsAnswer = true;
       collapse();
       vscode.postMessage({ type: "questionCancel", requestId: req.id });
     };
@@ -24087,6 +24094,7 @@ ${fullText}`
     for (const autosize of sizeRestoredInputs) autosize();
     if (state.hostCaps?.steerQueuedWaitsForQuestion) renderQueuedBlocks();
     forceScrollToBottom(); // a pending question must be visible (#16)
+    return el;
   }
 
   // Extract the text payload from a tool_call_update's content array
@@ -29851,6 +29859,13 @@ ${fullText}`
         const restoredEl = state.restoredCardsByToolCallId.get(msg.call?.toolCallId);
         if (restoredEl) {
           fillRestoredAnswer(restoredEl, toolUpdateText(msg.call), msg.call);
+          // Only Claude's host repeats the answer when a question resolves. For
+          // the others this result is where a replay learns it.
+          const live = restoredEl._replacedBy;
+          if (live && !live._showsAnswer && restoredEl.querySelector(".question-answer")) {
+            live.replaceWith(restoredEl);
+            restoredEl._replacedBy = undefined;
+          }
           break;
         }
         // Live: the host resolves the interactive card. Drop the stash so the
@@ -30095,11 +30110,15 @@ ${fullText}`
       }
       case "questionRequest":
         cancelPendingStarPrompt();
-        if (state.activeProvider === "claude" && msg.req?.toolCallId) {
-          state.restoredCardsByToolCallId.get(msg.req.toolCallId)?.remove();
-          state.restoredCardsByToolCallId.delete(msg.req.toolCallId);
+        {
+          // A replay draws the tool call's read-only card first; the request is
+          // the same question, so only the card that can be answered stays.
+          const restored = state.restoredCardsByToolCallId.get(msg.req?.toolCallId);
+          if (restored && restored._answered) break;
+          restored?.remove();
+          const card = addQuestionCard(msg.req, msg.questionKey);
+          if (restored) restored._replacedBy = card;
         }
-        addQuestionCard(msg.req, msg.questionKey);
         if (!state.replaying) {
           const questions = (msg.req?.questions || [])
             .map((question) => questionText(question))

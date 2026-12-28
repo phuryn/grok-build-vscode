@@ -1971,7 +1971,8 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   margin: 0;
   padding: 0;
 }
-:is(.chat-setup, .project-import) legend { padding: 0 0 var(--gap); }
+/* This screen uses two text sizes under the title: main and secondary. */
+.card:is(.chat-setup, .project-import) legend { padding: 0 0 calc(var(--pad) * 1.5); font-size: inherit; }
 #chat-setup-required { margin: 0 0 var(--gap); }
 .card:is(.chat-setup, .project-import) .question-options { gap: var(--gap); }
 /* One weight for every option label in both steps; selection is shown by the row. */
@@ -2016,7 +2017,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 }
 .card:is(.chat-setup, .project-import) .question-option-desc {
   display: block;
-  font-size: 0.95em;
+  font-size: max(12px, 0.875em);
   line-height: 1.35;
 }
 .card:is(.chat-setup, .project-import) [hidden],
@@ -2060,8 +2061,11 @@ body.hide-turn-diff-summary .chat-setup-preview .turn-diff-summary { display: bl
   gap: var(--pad);
   background: var(--vscode-editorWidget-background);
 }
+/* With a phone keyboard open there is room for about one choice, and a pinned
+   footer covered it. */
+.messages.is-short .chat-setup-footer { position: static; }
 .chat-setup-actions { display: flex; flex: 0 0 auto; gap: var(--gap); }
-.chat-setup-footer button { flex: 0 0 auto; padding-inline: calc(var(--pad) * 1.5); }
+.chat-setup-footer button { flex: 0 0 auto; font-size: inherit; padding-inline: calc(var(--pad) * 1.5); }
 :is(.chat-setup, .project-import) .chat-setup-action:disabled { opacity: .6; cursor: default; background: var(--vscode-button-background); }
 /* In the empty chat the floating scroll button can cover the sticky setup actions. */
 body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
@@ -2213,7 +2217,7 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
   max-width: 46ch;
   margin: 14px auto 0;
   padding: 9px 12px;
-  font-size: 12px;
+  font-size: max(12px, 0.875em);
   line-height: 1.5;
   text-align: left;
   opacity: 1;
@@ -2221,6 +2225,14 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
   background: var(--vscode-editorWidget-background, color-mix(in srgb, currentColor 8%, transparent));
   border: 1px solid var(--vscode-editorWidget-border, color-mix(in srgb, currentColor 18%, transparent));
   border-radius: 6px;
+}
+/* Under the first-run card the notice lines up with it. */
+.welcome:has(> .chat-setup) .welcome-announcement {
+  box-sizing: border-box;
+  width: min(100%, 720px);
+  max-width: none;
+  margin-top: var(--gap);
+  padding-inline: calc(var(--pad) * 1.5);
 }
 .welcome-announcement-icon {
   flex: none;
