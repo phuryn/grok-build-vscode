@@ -89,10 +89,49 @@ describe("question card (real chat.js in a DOM)", () => {
     expect(h.cards()).toEqual([["You answered", "✓ Option B"]]);
   });
 
-  it.each([["before", true], ["after", false]])("replays an answered Grok question as one card with its answer, result %s the acknowledgement", (_, first) => {
+  it("replays an answered Grok question as one card with its answer", () => {
     const h = grokAsk();
-    h.replay(h.request, ...(first ? [h.result, h.accepted] : [h.accepted, h.result]));
+    h.replay(h.request, h.accepted, h.result);
     expect(h.cards()).toEqual([["You answered", "✓ Option B"]]);
+  });
+
+  const declined = { type: "toolCallUpdate", call: { toolCallId: "ask", status: "completed", content: [{ type: "content",
+    content: { type: "text", text: "User declined to answer the questions. Continue with the task" } }] } };
+
+  it("replays a skipped Grok question as one skipped card", () => {
+    const h = grokAsk();
+    h.replay(h.request, h.accepted, declined);
+    expect(h.cards()).toEqual([["Skipped", undefined]]);
+  });
+
+  it.each([["before", true], ["after", false]])("keeps a typed answer when Grok times out, result %s the closure", (_, first) => {
+    const h = grokAsk();
+    h.replay(h.request);
+    const options = h.doc.querySelectorAll(".question-option");
+    click(h.window, options[options.length - 1]);
+    const field = h.doc.querySelector(".card.question textarea") as HTMLTextAreaElement;
+    field.value = "my typed answer";
+    field.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    const closed = { type: "questionResolved", requestId: SINGLE.id, outcome: "closed" };
+    for (const msg of first ? [declined, closed] : [closed, declined]) dispatch(h.window, msg);
+    click(h.window, h.doc.querySelector(".question-recover")!);
+    expect((h.doc.querySelector("#input") as HTMLTextAreaElement).value).toContain("my typed answer");
+  });
+
+  it("replays a skipped Vibe question as one skipped card", () => {
+    const { window, doc } = bootWebview({ remote: true });
+    dispatch(window, { type: "providerState", providers: [{ id: "vibe", connected: true }] });
+    dispatch(window, { type: "session", sessionId: "vibe", provider: "vibe", currentModelId: "m", models: [{ modelId: "m", name: "M", provider: "vibe" }] });
+    const call = { toolCallId: "ask", title: "Ask", rawInput: { questions: SINGLE.questions }, _meta: { effect_kind: "user_question" } };
+    dispatch(window, { type: "historyReplay", active: true });
+    dispatch(window, { type: "historyBatch", messages: [
+      { type: "toolCall", call },
+      { type: "questionRequest", questionKey: "live", req: { ...SINGLE, toolCallId: "ask", sessionId: "vibe" } },
+      { type: "questionResolved", requestId: SINGLE.id, outcome: "accepted" },
+      { type: "toolCallUpdate", call: { ...call, status: "completed", rawOutput: { answers: [], cancelled: true } } },
+    ] });
+    dispatch(window, { type: "historyReplay", active: false });
+    expect([...doc.querySelectorAll(".card.question .card-title")].map((el) => el.textContent)).toEqual(["Skipped"]);
   });
 
   it("renders the question text and its options", () => {

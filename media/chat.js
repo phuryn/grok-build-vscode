@@ -22729,14 +22729,12 @@ ${fullText}`
     }
     const h = messagesEl.clientHeight;
     if (h === lastScrollportHeight) return;
+    // Less than the first-run card needs; a phone keyboard leaves about 250 px.
+    messagesEl.classList.toggle("is-short", h > 0 && h < 360);
     lastScrollportHeight = h;
     scrollToBottom();
   }
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver(onScrollportResize).observe(messagesEl);
-    // Chosen as less than the first-run card needs; a phone keyboard leaves about 250 px.
-    new ResizeObserver(() => messagesEl.classList.toggle("is-short", messagesEl.clientHeight < 360)).observe(messagesEl);
-  }
+  if (typeof ResizeObserver === "function") new ResizeObserver(onScrollportResize).observe(messagesEl);
   else window.addEventListener("resize", onScrollportResize);
 
   // The scrollport's own border-box does not resize when content inside an
@@ -23893,6 +23891,7 @@ ${fullText}`
       // Once stale, a duplicate/reordered acknowledgement cannot resurrect it.
       if (resolution === "stale" || resolution === outcome) return;
       resolution = outcome;
+      el._outcome = outcome;
       if (submitted || skipped || result?.answers || result?.skipped) el._showsAnswer = true;
       const received = outcome === "accepted" && !submitted && !skipped && (result?.answers || result?.skipped) ? result : undefined;
       collapse(!state.replaying && !state.historyHydrating, received);
@@ -29862,7 +29861,12 @@ ${fullText}`
           // Only Claude's host repeats the answer when a question resolves. For
           // the others this result is where a replay learns it.
           const live = restoredEl._replacedBy;
-          if (live && !live._showsAnswer && restoredEl.querySelector(".question-answer")) {
+          // A timeout ends the call the same way; its card keeps what was typed.
+          if (live?._outcome === "accepted" && !live._showsAnswer && restoredEl._answered) {
+            if (/declined to answer/i.test(toolUpdateText(msg.call))) {
+              restoredEl._questionTitle.textContent = l10n("Skipped");
+              restoredEl.querySelector(".question-answer")?.remove();
+            }
             live.replaceWith(restoredEl);
             restoredEl._replacedBy = undefined;
           }
