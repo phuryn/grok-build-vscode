@@ -27,7 +27,7 @@ export function removeGatewayInstructions(home: string, log: (line: string) => v
     try {
       const file = path.join(home, name);
       // A linked file or folder is the person's own, kept somewhere else.
-      if (fs.realpathSync(file) !== path.join(fs.realpathSync(home), name)) return;
+      if (fs.realpathSync(file) !== path.join(fs.realpathSync(home), name) || fs.statSync(file).nlink > 1) return;
       if (change(file)) log(`[cloud] removed the image's gateway instructions from ${name}`);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") log(`[cloud] could not clean ${name}: ${(error as Error).message}`);

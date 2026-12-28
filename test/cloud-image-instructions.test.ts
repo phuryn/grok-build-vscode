@@ -50,6 +50,8 @@ it("leaves a skill the person changed and anything linked from elsewhere", () =>
   const lines: string[] = [];
   put(".codex/skills/sprite-api-gateway/SKILL.md", skill + "\nMine.");
   put("dotfiles/AGENTS.md", kept + section);
+  fs.mkdirSync(path.join(home, ".gemini"), { recursive: true });
+  fs.linkSync(path.join(home, "dotfiles/AGENTS.md"), path.join(home, ".gemini/GEMINI.md"));
   put("dotfiles/gateway/SKILL.md", skill);
   fs.mkdirSync(path.join(home, ".gemini/skills"), { recursive: true });
   fs.symlinkSync(path.join(home, "dotfiles/gateway"), path.join(home, ".gemini/skills/sprite-api-gateway"), "junction");
