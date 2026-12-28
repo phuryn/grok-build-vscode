@@ -95,6 +95,13 @@ describe("question card (real chat.js in a DOM)", () => {
     expect(h.cards()).toEqual([["You answered", "✓ Option B"]]);
   });
 
+  it("shows an answer that happens to say declined to answer", () => {
+    const h = grokAsk();
+    h.replay(h.request, h.accepted, { type: "toolCallUpdate", call: { toolCallId: "ask", status: "completed", content: [{ type: "content",
+      content: { type: "text", text: 'User has answered your questions: "Pick one?"="They declined to answer". You can now continue.' } }] } });
+    expect(h.cards()).toEqual([["You answered", "✓ They declined to answer"]]);
+  });
+
   const declined = { type: "toolCallUpdate", call: { toolCallId: "ask", status: "completed", content: [{ type: "content",
     content: { type: "text", text: "User declined to answer the questions. Continue with the task" } }] } };
 
@@ -502,15 +509,27 @@ describe("question drafts across transcript replay", () => {
     expect(h.field().value).toBe("");
   });
 
-  it.each(["submit", "skip", "live resolution", "replayed resolution", "omitted from replay"])(
+  it("keeps unsent text when the question closed while the page was away, until it is used", () => {
+    const h = prepare();
+    const closed = { type: "questionResolved", requestId: request.req.id, outcome: "closed" };
+    for (let i = 0; i < 2; i++) {
+      h.replay("chat", request, closed);
+      expect(h.card().querySelector(".question-option")).toBeNull();
+      expect((h.card().querySelector(".question-recover") as HTMLButtonElement).disabled).toBe(false);
+    }
+    click(h.window, h.card().querySelector(".question-recover")!);
+    expect((h.doc.querySelector("#input") as HTMLTextAreaElement).value).toContain(text);
+    h.replay("chat", request, closed);
+    expect((h.card().querySelector(".question-recover") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each(["submit", "skip", "accepted elsewhere", "omitted from replay"])(
     "clears the draft after %s", (action) => {
       const h = prepare();
-      const resolved = { type: "questionResolved", requestId: request.req.id, outcome: "closed" };
+      const resolved = { type: "questionResolved", requestId: request.req.id, outcome: "accepted" };
       if (action === "submit" || action === "skip") {
         click(h.window, h.card().querySelector(action === "submit" ? ".primary" : ".question-skip")!);
-      } else if (action === "live resolution") {
-        dispatch(h.window, resolved);
-      } else if (action === "replayed resolution") {
+      } else if (action === "accepted elsewhere") {
         h.replay("chat", request, resolved);
         expect(h.card().textContent).not.toContain("unfinished answer");
       } else {

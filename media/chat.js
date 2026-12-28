@@ -22728,9 +22728,9 @@ ${fullText}`
       if (w > 0) syncAllUserMessagesCollapsible();
     }
     const h = messagesEl.clientHeight;
-    if (h === lastScrollportHeight) return;
     // Less than the first-run card needs; a phone keyboard leaves about 250 px.
     messagesEl.classList.toggle("is-short", h > 0 && h < 360);
+    if (h === lastScrollportHeight) return;
     lastScrollportHeight = h;
     scrollToBottom();
   }
@@ -23766,9 +23766,9 @@ ${fullText}`
 
   function pruneReplayedQuestionDrafts() {
     if (!renderedSessionId || !questionDrafts.size) return;
-    const open = new Set(liveTranscriptQueryAll(".card.question:not(.resolved)").map(card => card._questionDraftKey));
+    const shown = new Set(liveTranscriptQueryAll(".card.question").map(card => card._questionDraftKey));
     for (const [key, draft] of questionDrafts) {
-      if (draft.sessionId === renderedSessionId && !open.has(key)) questionDrafts.delete(key);
+      if (draft.sessionId === renderedSessionId && !shown.has(key)) questionDrafts.delete(key);
     }
   }
 
@@ -23879,6 +23879,7 @@ ${fullText}`
         const block = questions.map((q, qi) => recoveryAnswers[qi]
           ? questionText(q) + "\n" + recoveryAnswers[qi] : "").filter(Boolean).join("\n\n");
         if (!block) return;
+        questionDrafts.delete(draftKey);
         input.value = input.value ? input.value + "\n\n" + block : block;
         input.dispatchEvent(new Event("input", { bubbles: true }));
         input.focus();
@@ -23894,7 +23895,10 @@ ${fullText}`
       el._outcome = outcome;
       if (submitted || skipped || result?.answers || result?.skipped) el._showsAnswer = true;
       const received = outcome === "accepted" && !submitted && !skipped && (result?.answers || result?.skipped) ? result : undefined;
-      collapse(!state.replaying && !state.historyHydrating, received);
+      // Unsent text outlives a question that closed while this page was away.
+      const unsent = outcome !== "accepted" && !submitted && !skipped;
+      collapse(unsent || !state.replaying && !state.historyHydrating, received);
+      if (unsent && recoveryAnswers.some(Boolean)) rememberDraft();
       if (received) {
         title.textContent = l10n(received.skipped ? "Skipped" : "You answered");
         return;
@@ -29863,7 +29867,7 @@ ${fullText}`
           const live = restoredEl._replacedBy;
           // A timeout ends the call the same way; its card keeps what was typed.
           if (live?._outcome === "accepted" && !live._showsAnswer && restoredEl._answered) {
-            if (/declined to answer/i.test(toolUpdateText(msg.call))) {
+            if (/^\s*User declined to answer the questions/.test(toolUpdateText(msg.call))) {
               restoredEl._questionTitle.textContent = l10n("Skipped");
               restoredEl.querySelector(".question-answer")?.remove();
             }
