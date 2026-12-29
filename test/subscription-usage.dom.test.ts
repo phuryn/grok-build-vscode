@@ -29,6 +29,15 @@ const started = (h: ReturnType<typeof bootWebview>, provider: string) => {
 };
 
 describe("subscription usage in the context popover", () => {
+  it("measures the room above the ring from the top of this chat at the current zoom", () => {
+    const h = bootWebview();
+    h.doc.body.style.setProperty("--chat-zoom", "1.25");
+    h.doc.getElementById("messages")!.getBoundingClientRect = () => new h.window.DOMRect(0, 420, 500, 140);
+    h.doc.getElementById("donut")!.getBoundingClientRect = () => new h.window.DOMRect(20, 670, 20, 20);
+    const pop = open(h);
+    expect(pop.style.getPropertyValue("--context-panel-height")).toBe("190px");
+  });
+
   it("keeps a connect snapshot through a model catalog refresh for the same conversation", () => {
     const h = bootWebview({ remote: true });
     const identity = { type: "session", sessionId: "first", provider: "agy", currentModelId: "gemini-4-neon", models: [] };

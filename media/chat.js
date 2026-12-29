@@ -2332,7 +2332,7 @@
 
   // Keep balanced delimiters (including IPv6 hosts) inside the URL. Count
   // each kind at most once, even for a long run of closing punctuation.
-  function splitUrlTrailing(raw) {
+  function splitUrlTrailing(raw, markdown = true) {
     let end = raw.length;
     const opening = { ")": "(", "]": "[", "}": "{" };
     const extra = {};
@@ -2349,7 +2349,7 @@
         }
         if (extra[ch] <= 0) break;
         extra[ch]--;
-      } else if (!/[.,;:!?*_]/.test(ch)) break;
+      } else if (!/[.,;:!?]/.test(ch) && !(markdown && (ch === "*" || ch === "_"))) break;
       end--;
     }
     return { url: raw.slice(0, end), trailing: raw.slice(end) };
@@ -3294,7 +3294,14 @@
       const widest = Math.min(room, window.matchMedia?.("(hover: none), (pointer: coarse)")?.matches ? 420 : 350);
       const ringLeft = unzoomClientPx(btnRect.left - composerRect.left, z);
       popover.style.left = Math.max(6, Math.min(ringLeft, room + 6 - widest)) + "px";
-      if (compactComposer && donutEl.parentElement === popover.parentElement) {
+      const below = compactComposer && donutEl.parentElement === popover.parentElement;
+      // Stacked chats share a viewport. Keep the popup within this chat,
+      // leaving 4px at the ring and 6px at the far edge.
+      const height = below
+        ? Math.min(window.innerHeight, contextHome.getBoundingClientRect().bottom) - btnRect.bottom
+        : btnRect.top - Math.max(0, messagesEl.getBoundingClientRect().top);
+      popover.style.setProperty("--context-panel-height", Math.max(0, unzoomClientPx(height, z) - 10) + "px");
+      if (below) {
         // The phone's ring is in the header, so the popup hangs from its right.
         popover.style.left = "auto";
         popover.style.right = "6px";
@@ -3784,6 +3791,7 @@
   function closePreviewOverlay() {
     const existing = document.getElementById("preview-overlay");
     if (!existing) return;
+    if (railMenuEl && existing.contains(railMenuEl)) closeRailMenu();
     if (existing._onKey) document.removeEventListener("keydown", existing._onKey, true);
     existing._closed = true;
     existing.remove();
@@ -4044,6 +4052,12 @@
       if (e.key === "Escape") {
         e.stopPropagation();
         e.preventDefault();
+        if (railMenuEl && overlay.contains(railMenuEl)) {
+          const anchor = railMenuAnchorEl;
+          closeRailMenu();
+          anchor?.focus({ preventScroll: true });
+          return;
+        }
         closePreviewOverlay();
       }
     };
@@ -8519,7 +8533,8 @@
       document.body.appendChild(touchMenuBackdrop);
       anchor.setAttribute("aria-expanded", "true");
     }
-    document.body.appendChild(menu);
+    // Keep a preview link's menu in the dialog's stacking context.
+    (anchor.closest?.(".preview-overlay") || document.body).appendChild(menu);
     railMenuEl = menu;
 
     // Flip up / pull left rather than run off the viewport — the rail sits at the
@@ -18199,21 +18214,27 @@
 
   function renderToolOutput(container, text) {
     // Reuse the unchanged prefix of a live snapshot so selection, focus and
-    // a long press on a link survive subsequent writes.
+    // a long press on a link survive subsequent writes. Only a URL still at
+    // the end of an append-only stream can grow under the pointer.
+    const growing = container.lastChild?.localName === "a" && text.startsWith(container.textContent);
     let next = container.firstChild;
-    function write(value, link = false) {
+    function write(value, href) {
       if (!value) return;
-      if (next && (link ? next.localName === "a" : next.nodeType === 3)) {
-        const node = link ? next.firstChild : next;
+      const previous = href && next?.getAttribute?.("href");
+      const reuse = href
+        ? previous === href || (previous && growing && !next.nextSibling && href.startsWith(previous))
+        : next?.nodeType === 3;
+      if (reuse) {
+        const node = href ? next.firstChild : next;
         if (node.data !== value) {
           if (value.startsWith(node.data)) node.appendData(value.slice(node.length));
           else node.data = value;
-          if (link) next.setAttribute("href", value);
         }
+        if (href && previous !== href) next.setAttribute("href", href);
         next = next.nextSibling;
-      } else if (link) {
+      } else if (href) {
         const a = document.createElement("a");
-        a.setAttribute("href", value);
+        a.setAttribute("href", href);
         a.textContent = value;
         container.insertBefore(a, next);
       } else {
@@ -18221,18 +18242,40 @@
       }
     }
 
-    // A terminal colour code can touch the first letter. Control characters,
-    // whitespace and quotes end the address and stay in the surrounding text.
-    const addresses = /(?:^|[^\w+./\\:-]|\x1b\[[\d;:]*m)(https?:\/\/[^\s\x00-\x1f\x7f-\x9f<>"'`“”‘’\\]+)/gi;
+    // Only SGR changes presentation without changing the address. Map visible
+    // character positions back to the original text in a single forward pass.
+    const sgr = /(?:\x1b\[|\x9b)[\d;:]*m/g;
+    const visible = text.replace(sgr, "");
+    const codes = text.matchAll(sgr);
+    let code = codes.next().value, skipped = 0;
+    function sourceIndex(i) {
+      while (code && code.index <= i + skipped) {
+        skipped += code[0].length;
+        code = codes.next().value;
+      }
+      return i + skipped;
+    }
+
+    // Match whole tokens. If output is clipped, escaped or contains other
+    // controls, never turn just its plausible-looking prefix into a link.
+    const addresses = /(^|[^\w+./\\:-])(https?:\/\/[^\s<>"'`“”‘’]+)/gi;
     let offset = 0, links = 0;
-    for (const match of text.matchAll(addresses)) {
-      const { url } = splitUrlTrailing(match[1]);
-      try { new URL(url); } catch { continue; }
-      const start = match.index + match[0].length - match[1].length;
-      write(text.slice(offset, start));
-      write(url, true);
-      offset = start + url.length;
-      if (++links === MAX_TOOL_OUTPUT_LINKS) break;
+    lines: for (const line of visible.matchAll(/[^\n]+/g)) {
+      // Direction overrides anywhere on this line can reorder its labels.
+      if (!line[0].includes("://") || /\p{Bidi_Control}/u.test(line[0])) continue;
+      for (const match of line[0].matchAll(addresses)) {
+        const [, prefix, token] = match;
+        if (/[\\…\x00-\x1f\x7f-\x9f]/.test(token)) continue;
+        const { url } = splitUrlTrailing(token, false);
+        try { new URL(url); } catch { continue; }
+        const index = line.index + match.index + prefix.length;
+        const start = sourceIndex(index);
+        const end = sourceIndex(index + url.length - 1) + 1;
+        write(text.slice(offset, start));
+        write(text.slice(start, end), url);
+        offset = end;
+        if (++links === MAX_TOOL_OUTPUT_LINKS) break lines;
+      }
     }
     write(text.slice(offset));
     while (next) {
@@ -22787,6 +22830,7 @@ ${fullText}`
   let lastScrollportWidth = messagesEl.clientWidth;
   let lastScrollportHeight = messagesEl.clientHeight;
   function onScrollportResize() {
+    if (!contextPopover.hidden) positionPopover(contextPopover, donutEl);
     const w = messagesEl.clientWidth;
     if (w !== lastScrollportWidth) {
       lastScrollportWidth = w;

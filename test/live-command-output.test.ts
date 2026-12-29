@@ -112,6 +112,26 @@ describe("live output at the ACP boundary", () => {
 
 describe("live command OUT in the renderer", () => {
   const call = { toolCallId: "cmd", kind: "execute", title: "Run tests", status: "in_progress", rawInput: { command: "npm test" } };
+  it("never retargets a focused link when a new live tail replaces it", () => {
+    const { window, doc, posted } = bootWebview();
+    dispatch(window, { type: "toolCall", call });
+    dispatch(window, { type: "setAllToolDetails", open: true });
+    const live = (seq: number, output: string) => dispatch(window, { type: "liveCommandOutput", toolCallId: "cmd", seq, output });
+    const first = "https://example.test/one";
+    live(1, "old " + first + "\n");
+    const original = doc.querySelector<HTMLAnchorElement>(".cmd-live-pre a")!;
+    original.focus();
+    live(2, "new " + first + "-more\n");
+    expect(original.isConnected).toBe(false);
+    expect(original.getAttribute("href")).toBe(first);
+    click(window, original);
+    expect(posted.some(m => m.type === "openUrl")).toBe(false);
+    const replacement = doc.querySelector(".cmd-live-pre a")!;
+    live(3, "new https://other.test/\n");
+    expect(replacement.isConnected).toBe(false);
+    expect(doc.querySelector(".cmd-live-pre a")?.getAttribute("href")).toBe("https://other.test/");
+  });
+
   it("keeps live links and selected text in place as the output grows", () => {
     const { window, doc } = bootWebview({ remote: true });
     const live = (seq: number, output: string) => dispatch(window, { type: "liveCommandOutput", toolCallId: "cmd", seq, output });
@@ -120,8 +140,10 @@ describe("live command OUT in the renderer", () => {
     const url = "https://example.test/login";
     live(1, "Open https://example.test/log");
     const pre = doc.querySelector<HTMLElement>(".cmd-live-pre")!;
+    const partial = pre.querySelector("a")!;
     live(2, `Open ${url}\n`);
     const link = pre.querySelector("a")!;
+    expect(link).toBe(partial);
     expect(link.getAttribute("href")).toBe(url);
     const selection = window.getSelection()!;
     const range = doc.createRange();

@@ -38,6 +38,24 @@ function copyLinkItem(doc: Document): HTMLButtonElement | undefined {
 }
 
 describe("Copy Link on the chat context menu", () => {
+  it("copies both Vite addresses without the terminal's colour or weight changes", () => {
+    const { window, doc } = bootWebview();
+    const copied = mockClipboard(window);
+    const output = "\x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m\n" +
+      "Network: \x1b[36mhttp://192.168.1.23:\x1b[1m5173\x1b[22m/\x1b[39m";
+    dispatch(window, { type: "commandOutput", command: "vite --host", output, exitCode: 0 });
+    const pre = doc.querySelector(".cmd-out pre")!;
+    expect(pre.textContent).toBe(output);
+    const links = [...pre.querySelectorAll("a")];
+    const urls = ["http://localhost:5173/", "http://192.168.1.23:5173/"];
+    expect(links.map(a => a.getAttribute("href"))).toEqual(urls);
+    links.forEach((a, i) => {
+      contextmenu(window, a);
+      click(window, copyLinkItem(doc)!);
+      expect(copied.value).toBe(urls[i]);
+    });
+  });
+
   it.each([false, true])("opens and copies only the command OUT address without toggling the row (remote=%s)", remote => {
     const opened: unknown[][] = [];
     const { window, doc, posted } = bootWebview({ remote });

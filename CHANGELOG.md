@@ -6,12 +6,12 @@
 
 ### Added
 
-- **Open or copy a web link from a command's output.** Tap or click it in the command's card, while the command runs or after it ends. Long-press or right-click it to copy only the link. The first 128 links in one output work this way.
+- **Open or copy a web link from a command's output.** Tap or click it in the command's card. Long-press or right-click it to copy only the link. With Grok, Codex and Muse Code it also works while the command runs. An address AFK Pilot can't read in full stays plain text, and so do links after the first 128 in one output.
 
 ### Fixed
 
 - **An image an agent puts in its answer shows as a clean link.** It had a stray "!" in front. AFK Pilot doesn't load the image by itself.
-- **The usage popup shows both limits** without scrolling.
+- **The usage popup shows both limits** without scrolling when the chat is tall enough, and it stays inside its own chat.
 
 ## 5.4.0 — 2026-12-28
 

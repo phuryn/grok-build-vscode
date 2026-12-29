@@ -61,6 +61,27 @@ function viewAllButtons(doc: Document): HTMLButtonElement[] {
 }
 
 describe("preview overlay — View all", () => {
+  it("dismisses Copy Link before the output preview on Escape", () => {
+    const { window, doc } = bootPreview();
+    dispatch(window, exec("preview", "login"));
+    dispatch(window, out("login", LONG_OUT + "\nhttps://example.test/"));
+    click(window, doc.querySelector(".cmd-out .command-view-all")!);
+    const overlay = doc.getElementById("preview-overlay")!;
+    const link = overlay.querySelector("a")!;
+    link.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const item = doc.querySelector(".rail-menu-item")!;
+    expect(item.textContent).toBe("Copy Link");
+    const escape = () => doc.activeElement!.dispatchEvent(new window.KeyboardEvent("keydown", {
+      key: "Escape", bubbles: true, cancelable: true,
+    }));
+    escape();
+    expect(item.isConnected).toBe(false);
+    expect(overlay.isConnected).toBe(true);
+    expect(doc.activeElement).toBe(link);
+    escape();
+    expect(overlay.isConnected).toBe(false);
+  });
+
   it("copies the authoritative finished OUT after watching a running command", async () => {
     const h = bootPreview();
     try {

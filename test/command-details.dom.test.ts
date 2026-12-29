@@ -43,6 +43,50 @@ const explore = (id: string, path: string) => ({
 const close = (window: Window) => dispatch(window, { type: "messageChunk", text: "done" });
 
 describe("command details (#41)", () => {
+  it("keeps literal trailing underscores and stars in output addresses", () => {
+    const { window, doc } = bootWebview();
+    const urls = ["https://example.test/?token=ab12_", "https://example.test/files/*"];
+    dispatch(window, exec("a", "login"));
+    dispatch(window, out("login", "(" + urls[0] + ") " + urls[1]));
+    expect([...doc.querySelectorAll(".cmd-out a")].map(a => a.getAttribute("href"))).toEqual(urls);
+  });
+
+  it("leaves escaped JSON addresses whole and unlinked", () => {
+    const { window, doc } = bootWebview();
+    const output = '{"url":"https://example.test/?a=1\\u0026b=2"}';
+    dispatch(window, exec("a", "login"));
+    dispatch(window, out("login", output));
+    const pre = doc.querySelector(".cmd-out pre")!;
+    expect(pre.textContent).toBe(output);
+    expect(pre.querySelector("a")).toBeNull();
+  });
+
+  it("links the complete address in OUT but never its clipped failure summary", () => {
+    const { window, doc } = bootWebview();
+    const url = "https://example.test/login?token=" + "a".repeat(180);
+    dispatch(window, exec("a", "login"));
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "a", status: "failed",
+      content: [{ type: "content", content: { type: "text", text: url } }] } });
+    expect(doc.querySelector(".cmd-out a")?.getAttribute("href")).toBe(url);
+    const reason = doc.querySelector(".tool-error")!;
+    expect(reason.textContent).toBe(url.slice(0, 159) + "…");
+    expect(reason.querySelector("a")).toBeNull();
+  });
+
+  it("leaves lines with direction controls inert, including controls outside the link", () => {
+    const { window, doc } = bootWebview();
+    const controls = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c";
+    const url = "https://example.test/path";
+    const output = [...controls].flatMap(c => [
+      c + url, url + c, url + c + "suffix", c + " label " + url, url + " label " + c,
+    ]).concat("https://safe.test/").join("\r\n");
+    dispatch(window, exec("a", "login"));
+    dispatch(window, out("login", output));
+    const pre = doc.querySelector(".cmd-out pre")!;
+    expect(pre.textContent).toBe(output);
+    expect([...pre.querySelectorAll("a")].map(a => a.getAttribute("href"))).toEqual(["https://safe.test/"]);
+  });
+
   it("links only web addresses in failed OUT and keeps delimiters and markup literal", () => {
     const { window, doc } = bootWebview();
     const urls = ["https://example.test/a_(b)", "http://[::1]:8080", "HTTPS://example.test/path?a=1&b=2"];

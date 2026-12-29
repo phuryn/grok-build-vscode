@@ -1672,7 +1672,7 @@ a.pr-open:hover {
    "Last prompt" copy is long). 350px still reads on the phone profile. */
 #context-popover {
   /* Tall enough for the context, Compact and two usage windows without a scroll. */
-  max-height: min(440px, 70vh);
+  max-height: min(440px, 70vh, var(--context-panel-height, 100vh));
   /* Shrink-to-fit plus `overflow-wrap: anywhere` on the rows sizes this box
      toward MIN-content, which is what split 10,284 into "10,28" and "4" on a
      phone: the cap was never the binding constraint, the intrinsic width was.
@@ -4118,6 +4118,10 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 }
 .tool-cmd-output {
   color: var(--vscode-foreground);
+}
+:is(.tool-cmd-output, .tool-error, .tool-missing-message, .preview-code) a {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 :is(.tool-cmd-output, .tool-error, .tool-missing-message, .preview-code) a:focus-visible {
   outline: 2px solid var(--vscode-focusBorder, currentColor);
