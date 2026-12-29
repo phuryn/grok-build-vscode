@@ -112,6 +112,43 @@ describe("live output at the ACP boundary", () => {
 
 describe("live command OUT in the renderer", () => {
   const call = { toolCallId: "cmd", kind: "execute", title: "Run tests", status: "in_progress", rawInput: { command: "npm test" } };
+  it("keeps live links and selected text in place as the output grows", () => {
+    const { window, doc } = bootWebview({ remote: true });
+    const live = (seq: number, output: string) => dispatch(window, { type: "liveCommandOutput", toolCallId: "cmd", seq, output });
+    dispatch(window, { type: "toolCall", call });
+    click(window, doc.querySelector(".tool-group-header")!);
+    const url = "https://example.test/login";
+    live(1, "Open https://example.test/log");
+    const pre = doc.querySelector<HTMLElement>(".cmd-live-pre")!;
+    live(2, `Open ${url}\n`);
+    const link = pre.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe(url);
+    const selection = window.getSelection()!;
+    const range = doc.createRange();
+    range.selectNodeContents(link);
+    selection.addRange(range);
+    Object.defineProperties(pre, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+    pre.scrollTop = 42;
+    pre.dispatchEvent(new window.Event("scroll"));
+    const output = `Open ${url}\n<script>bad()</script> http://localhost:3000/\n`;
+    live(3, output);
+    live(2, "stale https://other.test");
+    expect(doc.querySelector(".cmd-live-pre")).toBe(pre);
+    expect(pre.textContent).toBe(output);
+    expect(pre.querySelector("script")).toBeNull();
+    expect(pre.querySelector("a")).toBe(link);
+    expect(selection.toString()).toBe(url);
+    expect(pre.scrollTop).toBe(42);
+    expect([...pre.querySelectorAll("a")].map(a => a.getAttribute("href"))).toEqual([url, "http://localhost:3000/"]);
+    selection.removeAllRanges();
+    pre.scrollTop = 400;
+    pre.dispatchEvent(new window.Event("scroll"));
+    live(4, "tail replaced");
+    expect(pre.scrollTop).toBe(500);
+    expect(pre.querySelector("a")).toBeNull();
+    expect(pre.textContent).toBe("tail replaced");
+  });
+
   it.each([false, true])("fills and replaces only the OUT row (remote=%s)", remote => {
     const h = bootWebview({ remote });
     try {

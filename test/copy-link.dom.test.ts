@@ -38,6 +38,36 @@ function copyLinkItem(doc: Document): HTMLButtonElement | undefined {
 }
 
 describe("Copy Link on the chat context menu", () => {
+  it.each([false, true])("opens and copies only the command OUT address without toggling the row (remote=%s)", remote => {
+    const opened: unknown[][] = [];
+    const { window, doc, posted } = bootWebview({ remote });
+    window.open = (...args) => { opened.push(args); return null; };
+    const copied = mockClipboard(window);
+    const url = "https://example.test/sign-in?code=ab_cd&next=%2F";
+    const command = "login https://example.test";
+    const output = `Sign in at \x1b[34m${url}\x1b[0m.\r\n`;
+    dispatch(window, { type: "toolCall", call: { toolCallId: "login", kind: "execute", title: "Run login", rawInput: { command } } });
+    dispatch(window, { type: "commandOutput", command, output, exitCode: 0 });
+    dispatch(window, { type: "messageChunk", text: "done" });
+    const row = doc.querySelector(".tool-flat")!;
+    click(window, row);
+    const details = row.querySelector<HTMLElement>(".tool-item-details")!;
+    expect(details.hidden).toBe(false);
+    expect(details.querySelector(".tool-cmd a")).toBeNull();
+    const pre = details.querySelector(".tool-cmd-output")!;
+    expect(pre.textContent).toBe(output);
+    const link = pre.querySelector("a")!;
+    expect(link.textContent).toBe(url);
+    click(window, link);
+    expect(opened).toEqual(remote ? [[url, "_blank", "noopener"]] : []);
+    expect(posted.filter(m => m.type === "openUrl" || m.type === "openFile")).toEqual(remote ? [] : [{ type: "openUrl", url }]);
+    expect(contextmenu(window, link).defaultPrevented).toBe(true);
+    click(window, copyLinkItem(doc)!);
+    expect(copied.value).toBe(url);
+    expect(details.hidden).toBe(false);
+    expect(row.classList.contains("expanded")).toBe(true);
+  });
+
   it("right-click on a markdown link offers Copy Link and writes the href", () => {
     const { window, doc } = bootWebview();
     const copied = mockClipboard(window);

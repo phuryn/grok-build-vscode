@@ -2330,19 +2330,29 @@
       .replace(/&amp;/g, "&");
   }
 
-  // Leave sentence punctuation and closing emphasis outside the held URL.
+  // Keep balanced delimiters (including IPv6 hosts) inside the URL. Count
+  // each kind at most once, even for a long run of closing punctuation.
   function splitUrlTrailing(raw) {
-    let url = raw;
-    let trailing = "";
-    while (url && /[.,;:!?*_]$/.test(url)) {
-      trailing = url.slice(-1) + trailing;
-      url = url.slice(0, -1);
+    let end = raw.length;
+    const opening = { ")": "(", "]": "[", "}": "{" };
+    const extra = {};
+    while (end) {
+      const ch = raw[end - 1];
+      if (opening[ch]) {
+        if (extra[ch] === undefined) {
+          let count = 0;
+          for (const c of raw) {
+            if (c === ch) count++;
+            if (c === opening[ch]) count--;
+          }
+          extra[ch] = count;
+        }
+        if (extra[ch] <= 0) break;
+        extra[ch]--;
+      } else if (!/[.,;:!?*_]/.test(ch)) break;
+      end--;
     }
-    if (url.endsWith(")") && !url.includes("(")) {
-      trailing = ")" + trailing;
-      url = url.slice(0, -1);
-    }
-    return { url, trailing };
+    return { url: raw.slice(0, end), trailing: raw.slice(end) };
   }
 
   function renderCodeBlock(lang, code, syntax) {
@@ -3798,11 +3808,12 @@
     return btn;
   }
 
-  function renderPreviewExcerpt(body, text, language, pathStr) {
+  function renderPreviewExcerpt(body, text, language, pathStr, toolOutput = false) {
     const pre = document.createElement("pre");
     pre.className = "preview-code";
     const code = document.createElement("code");
-    code.innerHTML = highlightPreviewHtml(String(text ?? ""), language, pathStr);
+    if (toolOutput) renderToolOutput(code, text);
+    else code.innerHTML = highlightPreviewHtml(String(text ?? ""), language, pathStr);
     pre.appendChild(code);
     body.appendChild(pre);
   }
@@ -3941,7 +3952,7 @@
       body.appendChild(buildInlineDiffRegion(hunks, { full: true }));
       insertPreviewPanelButton(actions, saveBtn, relPath);
     } else if (!opts.path) {
-      renderPreviewExcerpt(body, excerpt, language, opts.path);
+      renderPreviewExcerpt(body, excerpt, language, opts.path, opts.toolOutput);
     } else if (!relPath) {
       renderPreviewFallback(
         body,
@@ -18183,6 +18194,54 @@
     return toggle;
   }
 
+  // Bound DOM work on URL-heavy logs. The rest remains one verbatim text node.
+  const MAX_TOOL_OUTPUT_LINKS = 128;
+
+  function renderToolOutput(container, text) {
+    // Reuse the unchanged prefix of a live snapshot so selection, focus and
+    // a long press on a link survive subsequent writes.
+    let next = container.firstChild;
+    function write(value, link = false) {
+      if (!value) return;
+      if (next && (link ? next.localName === "a" : next.nodeType === 3)) {
+        const node = link ? next.firstChild : next;
+        if (node.data !== value) {
+          if (value.startsWith(node.data)) node.appendData(value.slice(node.length));
+          else node.data = value;
+          if (link) next.setAttribute("href", value);
+        }
+        next = next.nextSibling;
+      } else if (link) {
+        const a = document.createElement("a");
+        a.setAttribute("href", value);
+        a.textContent = value;
+        container.insertBefore(a, next);
+      } else {
+        container.insertBefore(document.createTextNode(value), next);
+      }
+    }
+
+    // A terminal colour code can touch the first letter. Control characters,
+    // whitespace and quotes end the address and stay in the surrounding text.
+    const addresses = /(?:^|[^\w+./\\:-]|\x1b\[[\d;:]*m)(https?:\/\/[^\s\x00-\x1f\x7f-\x9f<>"'`“”‘’\\]+)/gi;
+    let offset = 0, links = 0;
+    for (const match of text.matchAll(addresses)) {
+      const { url } = splitUrlTrailing(match[1]);
+      try { new URL(url); } catch { continue; }
+      const start = match.index + match[0].length - match[1].length;
+      write(text.slice(offset, start));
+      write(url, true);
+      offset = start + url.length;
+      if (++links === MAX_TOOL_OUTPUT_LINKS) break;
+    }
+    write(text.slice(offset));
+    while (next) {
+      const stale = next;
+      next = next.nextSibling;
+      stale.remove();
+    }
+  }
+
   function appendCommandPreview(container, text, className, language, maxLines = MAX_COMMAND_PREVIEW_LINES, openRef, isCommand = false, scrollable = false) {
     const fullText = text == null ? "" : String(text);
     const logicalPreview = commandTextPreview(fullText, maxLines);
@@ -18193,7 +18252,9 @@
     // clientHeight without cloning the text or guessing a line-height.
     pre.classList.add("command-preview-capped");
     if (scrollable) pre.classList.add("permission-command-preview");
-    pre.textContent = fullText;
+    const toolOutput = className === "tool-cmd-output";
+    if (toolOutput) renderToolOutput(pre, fullText);
+    else pre.textContent = fullText;
     pre.style.setProperty("--command-preview-lines", String(maxLines));
     pre.title = fullText;
     container.appendChild(pre);
@@ -18237,6 +18298,7 @@
             openPreviewOverlay({
               kind: "text",
               content: fullText,
+              toolOutput,
               language: openLanguage,
               path: parsed.path || undefined,
               range: parsed.range,
@@ -18549,7 +18611,7 @@ ${fullText}`
       block.appendChild(out);
     }
     if (pre._liveSeq !== frame.seq) {
-      pre.textContent = frame.output;
+      renderToolOutput(pre, frame.output);
       pre._liveSeq = frame.seq;
     }
     if (pre._followLive) pre.scrollTop = pre.scrollHeight;
@@ -19145,7 +19207,7 @@ ${fullText}`
       details.hidden = !detailShouldExpand();
       const reason = document.createElement("pre");
       reason.className = "tool-missing-message";
-      reason.textContent = message;
+      renderToolOutput(reason, message);
       details.replaceChildren(reason);
       if (!rowEl.classList.contains("has-details")) {
         const chevron = document.createElement("span");
@@ -19175,7 +19237,7 @@ ${fullText}`
     flagToolFailure(rowEl);
     const err = document.createElement("div");
     err.className = "tool-error";
-    err.textContent = message;
+    renderToolOutput(err, message);
     if (!details.querySelector(".tool-error-label")) details.appendChild(toolErrorLabel());
     details.appendChild(err);
   }
@@ -20095,7 +20157,7 @@ ${fullText}`
     if (failure) {
       const error = document.createElement("div");
       error.className = "tool-error";
-      error.textContent = failure;
+      renderToolOutput(error, failure);
       row.appendChild(error);
     }
   }

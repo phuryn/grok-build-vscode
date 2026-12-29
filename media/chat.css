@@ -4119,6 +4119,11 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .tool-cmd-output {
   color: var(--vscode-foreground);
 }
+:is(.tool-cmd-output, .tool-error, .tool-missing-message, .preview-code) a:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, currentColor);
+  outline-offset: -1px;
+  text-decoration: underline;
+}
 .cmd-io pre.cmd-live-pre {
   max-height: 8.7em;
   overflow: auto;

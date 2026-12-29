@@ -70,12 +70,15 @@ describe("preview overlay — View all", () => {
       dispatch(h.window, exec("watched", cmd));
       dispatch(h.window, { type: "liveCommandOutput", toolCallId: "watched", seq: 1, output: "partial" });
       expect(h.doc.querySelector(".cmd-out-live pre")?.textContent).toBe("partial");
-      dispatch(h.window, { ...out(cmd, LONG_OUT), terminalToolCallId: "watched" });
+      const url = "https://example.test/sign-in";
+      const output = LONG_OUT + "\n" + url;
+      dispatch(h.window, { ...out(cmd, output), terminalToolCallId: "watched" });
       click(h.window, h.doc.querySelector(".cmd-out .command-view-all")!);
       const overlay = h.doc.getElementById("preview-overlay")!;
+      expect(overlay.querySelector(".preview-code a")?.getAttribute("href")).toBe(url);
       click(h.window, [...overlay.querySelectorAll(".preview-action-btn")].find(el => el.textContent === "Copy")!);
       await Promise.resolve();
-      expect(clip.value).toBe(LONG_OUT);
+      expect(clip.value).toBe(output);
     } finally { h.window.close(); }
   });
   it("leaves Settings' existing Escape path intact because the preview is below it", () => {

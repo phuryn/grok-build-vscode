@@ -43,6 +43,44 @@ const explore = (id: string, path: string) => ({
 const close = (window: Window) => dispatch(window, { type: "messageChunk", text: "done" });
 
 describe("command details (#41)", () => {
+  it("links only web addresses in failed OUT and keeps delimiters and markup literal", () => {
+    const { window, doc } = bootWebview();
+    const urls = ["https://example.test/a_(b)", "http://[::1]:8080", "HTTPS://example.test/path?a=1&b=2"];
+    const output = [
+      `See (${urls[0]}), [${urls[1]}] and <"${urls[2]}">.`,
+      '<img src=x onerror="bad()"><a href="javascript:bad()">bad</a>',
+      "javascript:alert(1) ftp://example.test mailto:a@example.test file:///tmp/a /tmp/b C:\\project\\c src/a.ts",
+      "https://\tmissing-host",
+    ].join("\r\n");
+    dispatch(window, exec("a", "login"));
+    dispatch(window, out("login", output, 1));
+    const pre = doc.querySelector(".cmd-out.failed pre")!;
+    expect(pre.textContent).toBe(output);
+    expect([...pre.children].map(el => el.tagName)).toEqual(["A", "A", "A"]);
+    expect([...pre.children].map(el => el.getAttribute("href"))).toEqual(urls);
+  });
+
+  it("links a tool failure even when it has no separate OUT box", () => {
+    const { window, doc } = bootWebview();
+    const url = "https://example.test/help";
+    const message = `See '${url}'.`;
+    dispatch(window, { type: "toolCall", call: { toolCallId: "a", kind: "other", title: "Check" } });
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "a", status: "failed", rawOutput: { message } } });
+    const error = doc.querySelector(".tool-error")!;
+    expect(error.textContent).toBe(message);
+    expect(error.querySelector("a")?.getAttribute("href")).toBe(url);
+  });
+
+  it("bounds link nodes without shortening a busy log", () => {
+    const { window, doc } = bootWebview();
+    const output = "x".repeat(30000) + "\n" + "https://example.test/\n".repeat(3000);
+    dispatch(window, exec("a", "log"));
+    dispatch(window, out("log", output));
+    const pre = doc.querySelector(".cmd-out pre")!;
+    expect(pre.textContent).toBe(output);
+    expect(pre.querySelectorAll("a")).toHaveLength(128);
+  });
+
   it("a lone command flattens WITH its trailing chevron + expandable IN/OUT block", () => {
     const { window, doc } = bootWebview();
     const longCmd = "node -e \"const fs=require('fs');const paths=fs.readdirSync('.').filter(p=>p.endsWith('.md'));console.log(paths.join('\\n'))\"";

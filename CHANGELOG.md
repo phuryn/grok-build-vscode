@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.4.1 — 2026-12-29
+
+**Links in a command's output work.**
+
+### Added
+
+- **Open or copy a web link from a command's output.** Tap or click it in the command's card, while the command runs or after it ends. Long-press or right-click it to copy only the link. The first 128 links in one output work this way.
+
+### Fixed
+
+- **An image an agent puts in its answer shows as a clean link.** It had a stray "!" in front. AFK Pilot doesn't load the image by itself.
+- **The usage popup shows both limits** without scrolling.
+
 ## 5.4.0 — 2026-12-28
 
 **Your phone can tell you when an agent needs you.**
