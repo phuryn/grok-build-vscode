@@ -31564,6 +31564,7 @@ ${fullText}`
       }
       if (e.key === "Enter" && (inField || row)) {
         e.preventDefault();
+        if (inField && !filter.value.trim()) return;
         const match = row || gearPopover.querySelector(".model-picker-row:not(:disabled)");
         if (match && !match.disabled) {
           match.click();

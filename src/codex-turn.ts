@@ -16,7 +16,7 @@ function rolloutFor(id: string): string | undefined {
 // long tool result (including a single huge JSON line) can follow the turn.
 export async function lastCodexTurn(id: string, knownPath?: string) {
   const chunk = 128 * 1024;
-  const limit = 8 * 1024 * 1024;
+  const limit = 64 * 1024 * 1024;
   try {
     const file = knownPath ?? rolloutFor(id);
     if (!file) return;

@@ -77,9 +77,10 @@ describe("turn-level file change summary", () => {
     ["one\n", "one", 1, 1],
     ["one\n", "one\n\n", 1, 0],
     ["one\r\n", "one\r\n\r\n", 1, 0],
-    ["one", "one\ntwo", 2, 1],
+    ["one", "one\ntwo", 1, 0],
+    ["one\ntwo", "one", 0, 1],
     ["", "\n", 1, 0],
-  ] as const)("matches numstat from %j to %j on the tool, card and expanded diff", (before, after, plus, minus) => {
+  ] as const)("counts lines from %j to %j on the tool, card and expanded diff", (before, after, plus, minus) => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "agentStart" });
     dispatch(window, editCall("edit", "file.txt"));
@@ -593,9 +594,9 @@ describe("turn-level file change summary", () => {
     dispatch(window, { type: "historyReplay", active: false });
 
     const row = rowByPath(doc, /multi\.txt/)!;
-    // The second edit also terminates "one", so it contributes +2 −1.
-    expect(row.querySelector(".diff-stat-add")!.textContent).toBe("+3");
-    expect(row.querySelector(".diff-stat-del")!.textContent).toBe("−1");
+    // Both regions add a single line.
+    expect(row.querySelector(".diff-stat-add")!.textContent).toBe("+2");
+    expect(row.querySelector(".diff-stat-del")!.textContent).toBe("−0");
     click(window, row);
     // The row reveals that file's own tool row — there is no honest
     // turn-level diff to post (see webview-helpers.js § aggregateTurnEdits).

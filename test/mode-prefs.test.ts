@@ -262,6 +262,7 @@ describe("effort picker persistence", () => {
 
   it.each(["grok", "claude", "codex", "muse"] as const)("remembers a successful live %s change without changing another provider", async (provider) => {
     const { sidebar, session, cfg, values } = picker(provider);
+    session.client!.currentModelId = "selected";
     await sidebar.onMessage({ type: "setEffort", level: "low" }, "local");
     expect(session.client!.setReasoningEffort).toHaveBeenCalledWith("low");
     if (provider === "grok") {
@@ -271,12 +272,9 @@ describe("effort picker persistence", () => {
       expect(values["grok.defaultEffortByProvider"]).toEqual({ [provider]: "low" });
     }
     expect(sidebar.restartSession).not.toHaveBeenCalled();
-    // Nothing is emitted back. `emit` buffers into the session replay and fans
-    // to every remote holder, and `initialState` is action-shaped there — a
-    // phone reads it as "restore the remembered conversation" and reloads its
-    // own transcript. The chip is optimistic and reconciles on the next real
-    // `initialState`, which is what the effort dots did before it.
-    expect(sidebar.emit).not.toHaveBeenCalled();
+    // An initialState would tell the phone to reload its conversation.
+    expect(sidebar.emit).toHaveBeenCalledOnce();
+    expect(sidebar.emit).toHaveBeenCalledWith(session, expect.objectContaining({ type: "modelChanged", modelId: "selected", effort: "low" }));
   });
 
   it("applies a Muse picker change live and reads back its own saved effort", async () => {

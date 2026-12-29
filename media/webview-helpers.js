@@ -1916,6 +1916,12 @@
     const maxProduct = opts?.maxProduct ?? 4_000_000;
     const oldLines = diffLines(oldText);
     const newLines = diffLines(newText);
+    // Grok and Claude can omit both terminators at a region boundary.
+    // A one-sided terminator still represents a real change.
+    if (oldLines.length && newLines.length && !oldLines.at(-1).endsWith("\n") && !newLines.at(-1).endsWith("\n")) {
+      oldLines[oldLines.length - 1] += "\n";
+      newLines[newLines.length - 1] += "\n";
+    }
     const lines = [];
     let prefix = 0;
     let oldEnd = oldLines.length;

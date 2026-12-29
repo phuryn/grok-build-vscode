@@ -326,7 +326,7 @@ describe("sidebar close-revocation wiring (source)", () => {
     // Fan-out helpers must route through deliverRemote, not open their own uplink.
     for (const name of [
       "private sendRemoteClient(",
-      "private sendRemoteRepo(",
+      "private pushDot(",
       "private sendRemoteSession(",
       "private sendRemoteHistorySnapshot(",
       "private broadcastRemoteDevice(",
@@ -384,7 +384,6 @@ describe("sidebar close-revocation wiring (source)", () => {
       src.slice(src.indexOf("private postSessionsList("), src.indexOf("private buildSessionsList(")),
       src.slice(src.indexOf("private buildRemoteReposMsg("), src.indexOf("private sendRemoteRepoCatalog(")),
       src.slice(src.indexOf("private refreshRemoteRepoPreview("), src.indexOf("private sessionHasLiveOwner(")),
-      src.slice(src.indexOf("private pushDot("), src.indexOf("private dotForId(")),
     ];
     for (const body of slices) {
       expect(body.length).toBeGreaterThan(40);

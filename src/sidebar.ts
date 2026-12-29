@@ -5992,6 +5992,12 @@ export class GrokSidebar {
     }
   }
 
+  private emitEffort(session: Session, client: AcpClient): void {
+    if (!client.currentModelId) return;
+    this.emit(session, { type: "modelChanged", modelId: client.currentModelId, effort: client.currentReasoningEffort ?? "", nextEffort: "",
+      ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}) });
+  }
+
   private async applyNextEffort(session: Session, choice: NonNullable<Session["nextEffort"]>): Promise<void> {
     await choice.saved;
     if (session.nextEffort !== choice) return;
@@ -6011,27 +6017,18 @@ export class GrokSidebar {
     if (session.nextEffort !== choice) return;
     session.nextEffort = undefined;
     if (!effortTargetMatches(session, choice)) return;
-    this.emit(session, { type: "modelChanged", modelId, effort: client.currentReasoningEffort ?? "", nextEffort: "",
-      ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}) });
+    this.emitEffort(session, client);
     if (!accepted || level !== client.currentReasoningEffort) {
       this.emit(session, { type: "hostNotice", level: "warning",
         text: this.l10n("The agent did not confirm the requested effort for this message.") });
+      if (choice.provider === "codex") await this.clearCodexPick(choice.sessionId, modelId, level);
     } else if (choice.provider === "codex") {
       await this.saveCodexPick(session, client, choice.sessionId, modelId);
     }
   }
 
-  /** Idle changes apply live where supported and retain their restart flow.
-   *  Deliberately NOT acknowledged back to the renderer. The chip sets the
-   *  level optimistically and reconciles on the next `initialState` —
-   *  exactly as the effort dots did before it. Emitting `initialState` as
-   *  an acknowledgement looks free and is not: `emit` buffers it into the
-   *  session replay AND fans it to every remote holding the conversation,
-   *  and that frame is action-shaped (`restoreRememberedRemoteSession`
-   *  posts `resumeSession` from it), so a phone changing effort would clear
-   *  and replay its own transcript and drop an in-flight recording. The
-   *  residue we accept instead: dismiss the restart prompt and the chip
-   *  shows the level you picked until the conversation next reloads. */
+  /** Confirm live changes with modelChanged. An initialState acknowledgement
+   *  would cause a linked view to reload its conversation. */
   private async applyEffort(
     newLevel: string,
     session: Session,
@@ -6050,13 +6047,17 @@ export class GrokSidebar {
         || !client.availableModels.find(m => m.modelId === modelId)?.reasoningEfforts?.includes(newLevel)) return;
       // Register before yielding. The preference maps are read/modify/write,
       // and a slower earlier save must not overwrite a later choice.
-      const saved = (this.effortWrites ?? Promise.resolve())
+      const preference = (this.effortWrites ?? Promise.resolve())
         .then(() => this.rememberProviderEffort(provider, newLevel, modelId))
         .catch(() => {
           if (session.client !== client || session.activeSessionId !== sessionId || session.gen !== gen) return;
           this.emit(session, { type: "hostNotice", level: "warning", text: this.l10n("Could not save the effort preference.") });
         });
-      this.effortWrites = saved;
+      this.effortWrites = preference;
+      // Queue the chat write immediately, in pick order, even if a preference write stalls.
+      const saved = provider === "codex"
+        ? Promise.all([preference, this.saveCodexPick(session, client, sessionId, modelId, newLevel)]).then(() => {})
+        : preference;
       session.nextEffort = { client, gen, sessionId, provider, modelId, level: newLevel, saved };
       await saved;
       return;
@@ -6079,10 +6080,13 @@ export class GrokSidebar {
     // Persist the preference ONLY after the switch actually lands (live-applied,
     // or restart accepted) — a persist-before that fails + dismissed restart
     // would leave the saved default changed while the session ran at the old effort.
-    if (newLevel && session.client?.currentModelSupportsEffort()) {
-      const applied = await session.client.setReasoningEffort(newLevel).catch(() => false);
+    if (newLevel && client?.currentModelSupportsEffort()) {
+      const applied = await client.setReasoningEffort(newLevel).catch(() => false);
+      if (session.client !== client || session.gen !== gen || session.activeSessionId !== sessionId) return;
       if (applied) {
-        if (provider === "codex" && client?.currentReasoningEffort === newLevel) {
+        // Grok's model_changed updates the ACP client but stays on the xaiNotification channel.
+        this.emitEffort(session, client);
+        if (provider === "codex" && client.currentReasoningEffort === newLevel) {
           await this.saveCodexPick(session, client, sessionId, modelId);
         }
         await this.rememberProviderEffort(session.provider, newLevel, session.client?.currentModelId);
@@ -6091,6 +6095,13 @@ export class GrokSidebar {
     }
 
     if (this.pendingPromptHandoff(session)) {
+      if (provider === "codex" && sessionId && !newLevel) {
+        await this.updateSessionMeta(current => {
+          const pick = this.pendingCodexPick(sessionId, current);
+          if (!pick?.effort) return null;
+          return { ...current, [sessionId]: { ...current[sessionId], pendingCodexModel: { modelId: pick.modelId } } };
+        });
+      }
       await this.rememberProviderEffort(session.provider, newLevel, session.client?.currentModelId);
       await this.startSession(session.activeSessionId, session);
       return;
@@ -6337,10 +6348,10 @@ See design doc for the full state machine diagram.`;
     if (client?.currentModelId) return { modelId: client.currentModelId, effort: client.currentReasoningEffort };
   }
 
-  private async saveCodexPick(session: Session, client: AcpClient, id?: string, modelId?: string): Promise<void> {
+  private async saveCodexPick(session: Session, client: AcpClient, id?: string, modelId?: string, effort = client.currentReasoningEffort): Promise<void> {
     if (!id || !modelId || session.fromRoutine || session.client !== client
         || session.activeSessionId !== id || client.currentModelId !== modelId) return;
-    const pendingCodexModel = this.currentCodexPick(client);
+    const pendingCodexModel = { modelId, effort };
     await this.updateSessionMeta(current => ({ ...current, [id]: { ...current[id], pendingCodexModel } }))
       .catch(() => this.host.appendLine("[codex] could not save the pending model pick"));
   }
@@ -6353,7 +6364,11 @@ See design doc for the full state machine diagram.`;
   private async restoreCodexPick(session: Session, client: AcpClient, id: string): Promise<void> {
     const pending = this.pendingCodexPick(id);
     const pick = pending ?? await lastCodexTurn(id, this.recentCatalog?.codexRollouts.get(id));
-    if (!pick?.modelId || session.client !== client) return;
+    if (session.client !== client) return;
+    if (!pick?.modelId) {
+      this.host.appendLine("[codex] no last turn found, keeping the adapter settings");
+      return;
+    }
     const { modelId, effort } = pick;
     try {
       if (client.currentModelId !== modelId) await client.setModel(modelId, effort);
@@ -6369,13 +6384,15 @@ See design doc for the full state machine diagram.`;
     this.host.appendLine(modelId === actual
       ? `[codex] Could not restore ${effort} effort for ${modelId}. Kept the chat's current effort.`
       : `[codex] Could not restore ${modelId}. Opened this chat on ${actual}.`);
-    if (pending) await this.clearCodexPick(id, modelId);
+    if (pending) await this.clearCodexPick(id, modelId, effort);
   }
 
-  private async clearCodexPick(id: string, modelId: string): Promise<void> {
-    await this.updateSessionMeta(current => this.pendingCodexPick(id, current)?.modelId !== modelId ? null : ({
-      ...current, [id]: { ...current[id], pendingCodexModel: undefined },
-    })).catch(() => this.host.appendLine("[codex] could not clear the pending model pick"));
+  private async clearCodexPick(id: string, modelId: string, effort: string | undefined): Promise<void> {
+    await this.updateSessionMeta(current => {
+      const pick = this.pendingCodexPick(id, current);
+      if (pick?.modelId !== modelId || (pick.effort && pick.effort !== effort)) return null;
+      return { ...current, [id]: { ...current[id], pendingCodexModel: undefined } };
+    }).catch(() => this.host.appendLine("[codex] could not clear the pending model pick"));
   }
 
   private async restoreCodexApproval(session: Session, client: AcpClient, resumeId?: string): Promise<void> {
@@ -8630,13 +8647,13 @@ Only continue if you trust this code.`,
   ): Promise<PromptResultMeta> {
     const id = client.sessionId;
     const handoff = client.replayedAgyHandoff ? undefined : this.pendingPromptHandoff(session, client);
-    const sentModel = session.provider === "codex" && id ? client.currentModelId : undefined;
+    const sent = session.provider === "codex" && id ? this.currentCodexPick(client) : undefined;
     const result = handoff || session.provider === "agy" ? await client.prompt(blocks, authored, pastedText, handoff)
       : pastedText ? await client.prompt(blocks, authored, pastedText)
       : authored ? await client.prompt(blocks, authored) : await client.prompt(blocks);
-    if (id && sentModel && client.lastPromptStopReason !== "cancelled"
-        && this.pendingCodexPick(id)?.modelId === sentModel) {
-      await this.clearCodexPick(id, sentModel);
+    if (id && sent && client.lastPromptStopReason !== "cancelled"
+        && this.pendingCodexPick(id)?.modelId === sent.modelId) {
+      await this.clearCodexPick(id, sent.modelId, sent.effort);
     }
     // A stopped turn spends a continuation's handoff only once the agent showed it working: Stop during a
     // CLI's warm-up (Codex refreshes its skills first) returns before the agent took the prompt.
@@ -27295,11 +27312,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.deliverRemote([clientId], message, scope);
   }
 
-  private sendRemoteRepo(cwd: string, message: HostMsg): void {
-    // Repo-scoped fan-out (dots, etc.): the named cwd is the authorization scope.
-    this.deliverRemote(this.remoteClients.clientsForCwd(cwd), message, cwd);
-  }
-
   private sendRemoteSession(session: Session, message: HostMsg): void {
     const scope = this.sessionCwd(session);
     // Belt: refuse before iterating so a disposed/closed-folder session cannot
@@ -29088,17 +29100,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (tab?.ready) this.emitEditorSession(session, editorOwnsSound ? message : quiet);
     this.view?.webview.postMessage(editorOwnsSound ? quiet : message);
     this.mirrorToProjectsRail(message);
-    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
-    const sent = new Set<string>();
-    for (const clientId of this.remoteClients.clients()) {
-      const repoCwd = this.remoteClients.cwdIfPresent(clientId);
-      if (!repoCwd) continue;
-      const key = normalizeRepoPath(repoCwd);
-      if (sent.has(key)) continue;
-      if (!this.sessionCwdsForRepo(repoCwd, overrides).some((cwd) => pathsEqual(cwd, this.sessionCwd(session)))) continue;
-      sent.add(key);
-      this.sendRemoteRepo(repoCwd, message);
-    }
+    // Recent spans projects. Authorize the chat's cwd once for all viewers,
+    // including tabs that also show this dot in their selected project.
+    const clients = this.remoteClients.clients();
+    if (clients.length) this.deliverRemote(clients, message, this.sessionCwd(session));
   }
 
   private editorOwnsSound(tab: EditorChatTab): boolean {

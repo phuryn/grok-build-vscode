@@ -394,7 +394,7 @@ In **Recent**, **Projects** and **History**, look beside the project name or at 
 | **Failed** | The agent hit an error you haven't seen. |
 | Ring beside the time | The agent is working. The ring stays still with reduced motion. |
 | **Done** | A result is ready that you haven't seen. |
-| Pencil and **Draft** | You left unsent text in this view on this device. |
+| Pencil and **Draft** | You left unsent text in this view on this device. In VS Code, only **History** shows it. |
 | Time alone | No update is waiting. |
 
 **Done** and **Failed** survive a restart and clear when you open the chat. Each view keeps its own drafts.

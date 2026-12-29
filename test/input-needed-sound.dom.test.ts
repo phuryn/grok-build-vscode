@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { bootWebview, dispatch, press } from "./webview-harness";
+import { replayHost } from "./sidebar-replay-harness";
 import { GrokSidebar } from "../src/sidebar";
 import { Session } from "../src/session";
 import type { HostMsg } from "../src/protocol";
@@ -59,6 +60,34 @@ function waiting(h: ReturnType<typeof boot>, id = "conversation") {
 const inputTone = [784, 659, 784];
 
 describe("sound when input is needed (#228)", () => {
+  it("sends one live dot to each Recent viewer, scoped to the chat even from another project", () => {
+    const phone = boot({ remote: true });
+    const session = Object.assign(new Session(), { activeSessionId: "chat" });
+    const { sidebar, clients } = replayHost(session);
+    const project = process.cwd(), other = project + "/other";
+    clients.ready("phone");
+    clients.select("phone", other);
+    sidebar.authorizedSessionCwds = () => [project, other];
+    sidebar.sessionCwdsForRepo = (cwd: string) => [cwd];
+    const received: string[] = [];
+    sidebar.uplink.broadcastTo = (ids: string[], frame: HostMsg, scope: string) => {
+      expect(scope).toBe(project);
+      if (frame.type !== "sessionDot") throw Error("expected a session dot");
+      for (const id of ids) {
+        received.push(id + ":" + frame.dot);
+        if (id === "phone") dispatch(phone.window, frame);
+      }
+    };
+    for (const dot of ["working", "needs-you"]) {
+      sidebar.dotForId = () => dot;
+      sidebar.pushDot(session);
+    }
+    sidebar.authorizedSessionCwds = () => [other];
+    sidebar.pushDot(session);
+    expect(received.sort()).toEqual(["phone:needs-you", "phone:working", "viewer:needs-you", "viewer:working"]);
+    expect(phone.notes).toEqual(inputTone);
+  });
+
   it.each(["editor-only", "shared with editor last used", "shared with sidebar last used"])(
     "plays once for %s while the sidebar still receives its dot", scenario => {
     const editor = boot({ vscode: true, editor: true });

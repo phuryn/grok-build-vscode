@@ -266,9 +266,9 @@ describe("single-edit tool group stays expandable + reviewable (#30, #45)", () =
 
     const label = doc.querySelector(".tool-group-label")!;
     expect(label.textContent).toContain("Edited 1 file"); // de-duped, not "2 files"
-    // The first edit terminates "1" and adds "2" (+2 −1), the second replaces "x".
-    expect(label.querySelector(".diff-stat-add")!.textContent).toBe("+3");
-    expect(label.querySelector(".diff-stat-del")!.textContent).toBe("−2");
+    // The first region adds "2", the second replaces "x".
+    expect(label.querySelector(".diff-stat-add")!.textContent).toBe("+2");
+    expect(label.querySelector(".diff-stat-del")!.textContent).toBe("−1");
   });
 });
 

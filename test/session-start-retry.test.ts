@@ -881,6 +881,47 @@ describe("startSession bounded spawn retry", () => {
     }
   });
 
+  it("logs one generic line when Codex has no last turn to restore", async () => {
+    const sidebar = codexSidebar();
+    await sidebar.startSession("chat", sidebar.focused);
+    expect(sidebar.host.appendLine.mock.calls.filter(([line]: string[]) => line.includes("no last turn")))
+      .toEqual([["[codex] no last turn found, keeping the adapter settings"]]);
+  });
+
+  it("restores High picked during a Low turn after that turn finishes and the chat restarts", async () => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    await sidebar.startSession("chat", session);
+    const first = session.client;
+    first.availableModels = [{ modelId: "fake-model", reasoningEfforts: ["low", "high"] }];
+    const token = beginTurn(session);
+    first.prompt = async () => {
+      await sidebar.applyEffort("high", session, "local");
+      expect(first.currentReasoningEffort).toBe("low");
+      return {};
+    };
+    await sidebar.promptWithHandoff(session, first, "first");
+    endTurn(session, token);
+    await sidebar.startSession("chat", session, "replace");
+    expect(session.client.currentReasoningEffort).toBe("high");
+  });
+
+  it("resets a Claude continuation's Codex effort before reopening and keeps its model", async () => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    await sidebar.startSession(undefined, session);
+    const id = session.activeSessionId;
+    Object.assign(session.client, { continuation: true, currentModelId: "chosen", currentReasoningEffort: "high" });
+    await sidebar.recordProviderContinuation(session, {
+      parent: { id: "parent", title: "Original" }, name: "Original 2", prompt: "From Claude",
+    }, "chosen");
+    await sidebar.applyEffort("", session, "local");
+    expect(sidebar.state.get("grok.sessionMeta")[id].pendingCodexModel).toEqual({ modelId: "chosen" });
+    await sidebar.startSession(id, session, "replace");
+    expect(session.client.currentModelId).toBe("chosen");
+    expect(session.client.currentReasoningEffort).not.toBe("high");
+  });
+
   it("restores an effort-only Codex pick after a completed Low turn and restart before Send", async () => {
     const sidebar = codexSidebar();
     const session = sidebar.focused;

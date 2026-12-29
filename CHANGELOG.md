@@ -4,13 +4,14 @@
 
 ### Added
 
-- Recent, Projects and History show which chats need you, failed, finished or have a draft. A small ring beside the time means the agent is working.
+- Recent, Projects and History show which chats need you, failed, finished or have a draft. A small ring beside the time means the agent is working. In VS Code, drafts show in History only. A linked phone sees these changes at once for every project in Recent.
 - Filter **More models** by model or agent. Pinned models appear once. The first screen tells you which agents it found on your computer.
 - Plain files show line numbers. In the desktop app, use Ctrl/Cmd+N for a new chat and Ctrl/Cmd+K to search chats.
 
 ### Fixed
 
-- Codex chats reopen on the last turn’s model and effort, or your newer choice even if you changed only the effort.
+- Codex chats reopen on the last turn’s model and effort, or on your newer choice. Before, a reopened chat could switch to the default model in your Codex settings.
+- Change a chat’s effort in one place and every open view of that chat shows it.
 - **Changed files** marks deletions in mixed Codex patches with D and includes their removed lines. A final newline no longer adds a phantom line to a diff.
 
 ## 5.5.0 — 2026-12-29

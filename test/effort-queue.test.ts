@@ -147,6 +147,17 @@ it.each([["local", "pasteText"], ["local", "uploadFile"], ["remote", "pasteText"
   });
 
 for (const backend of backends) {
+  it(backend.provider + " announces an accepted phone effort once to each view of the chat", async () => {
+    const h = effortHost(backend, false);
+    await h.receive({ type: "setEffort", level: "low" });
+    for (const frames of [h.local, h.editor, h.remote]) {
+      expect(frames.filter(m => m.type === "modelChanged")).toEqual([
+        expect.objectContaining({ modelId: h.modelId, effort: "low" }),
+      ]);
+      expect(frames.some(m => m.type === "initialState")).toBe(false);
+    }
+  });
+
   it.each([false, true])(backend.provider + " saves immediately and applies before the next prompt (busy=%s)", async busy => {
     const h = effortHost(backend, busy);
     const { session, modelId, sessionId, events, request } = h;
@@ -176,12 +187,29 @@ for (const backend of backends) {
 it("keeps an accepted Codex effort when the queued turn is cancelled", async () => {
   const h = effortHost();
   await h.receive({ type: "setEffort", level: "low" });
-  expect(h.values["grok.sessionMeta"]).toBeUndefined();
+  expect(h.values["grok.sessionMeta"]?.[h.sessionId]?.pendingCodexModel).toEqual({ modelId: h.modelId, effort: "low" });
   h.finish();
   h.client.lastPromptStopReason = "cancelled";
   await h.receive({ type: "send", text: "next" });
   expect(h.prompts).toEqual(["low"]);
   expect(h.values["grok.sessionMeta"][h.sessionId].pendingCodexModel).toEqual({ modelId: h.modelId, effort: "low" });
+});
+
+it("keeps the newest busy Codex pick across a slow chat save before the next send", async () => {
+  const h = effortHost();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const update = h.sidebar.state.update;
+  h.sidebar.state.update = async (key: string, value: any) => {
+    if (key === "grok.sessionMeta" && value[h.sessionId].pendingCodexModel.effort === "low") await gate;
+    await update(key, value);
+  };
+  const low = h.receive({ type: "setEffort", level: "low" });
+  const high = h.receive({ type: "setEffort", level: "high" });
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  await Promise.all([low, high]);
+  expect(h.values["grok.sessionMeta"]?.[h.sessionId]?.pendingCodexModel).toEqual({ modelId: h.modelId, effort: "high" });
 });
 
 it("still sends at the accepted effort when the Codex pick cannot be saved", async () => {
@@ -331,6 +359,7 @@ it("keeps a late busy choice saved when the adapter refuses, without a restart",
   expect(h.request).toHaveBeenCalledTimes(1);
   expect(h.prompts).toEqual(["high"]);
   expect(h.remote).toContainEqual(expect.objectContaining({ type: "hostNotice", level: "warning" }));
+  expect(h.values["grok.sessionMeta"]?.[h.sessionId]?.pendingCodexModel).toBeUndefined();
   expect(rememberedModelEffort(h.values[MODEL_EFFORT_PREFS_KEY], "codex", h.modelId)).toBe("low");
   h.uninterrupted();
 });

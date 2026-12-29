@@ -1560,6 +1560,18 @@ describe("commandOutputTruncationNote", () => {
 describe("computeLineDiff", () => {
   const types = (r: { lines: { type: string; text: string }[] }) => r.lines.map((l) => l.type + ":" + l.text);
 
+  it("counts appended and removed region lines without changing their text", () => {
+    const before = "foo();", after = "foo();\nbar();";
+    const append = computeLineDiff(before, after);
+    expect(append).toMatchObject({ added: 1, removed: 0 });
+    expect(types(append)).toEqual(["ctx:foo();", "add:bar();"]);
+    expect(computeLineDiff(after, before)).toMatchObject({ added: 0, removed: 1 });
+    expect(computeLineDiff("a\r\nb", "a\r\nb\r\nc")).toMatchObject({ added: 1, removed: 0 });
+    expect(computeLineDiff("a", "a\nb\n")).toMatchObject({ added: 2, removed: 1 });
+    expect(computeLineDiff("", "a\nb\n")).toMatchObject({ added: 2, removed: 0 });
+    expect(computeLineDiff("a\nb\n", "a\nb\nc\n")).toMatchObject({ added: 1, removed: 0 });
+  });
+
   it("counts only 18 inserted lines in a 21,024-line full-file edit", () => {
     const before = Array.from({ length: 21_024 }, (_, i) => "line " + (i + 1));
     const after = before.slice();
@@ -1627,12 +1639,15 @@ describe("computeLineDiff", () => {
           const symbol = !terminated && index === rows.length - 1 ? row.toUpperCase() : row;
           subsequences.push(...subsequences.map(s => s + symbol));
         });
-        return { rows, text: rows.join("\n") + (terminated ? "\n" : ""), subsequences };
+        return { rows, terminated, text: rows.join("\n") + (terminated ? "\n" : ""), subsequences };
       });
     }).flat();
     for (const a of samples) for (const b of samples) {
       const r = computeLineDiff(a.text, b.text);
-      const common = Math.max(...a.subsequences.filter((s) => b.subsequences.includes(s)).map((s) => s.length));
+      const region = !a.terminated && !b.terminated;
+      const left = region ? a.subsequences.map(s => s.toLowerCase()) : a.subsequences;
+      const right = region ? b.subsequences.map(s => s.toLowerCase()) : b.subsequences;
+      const common = Math.max(...left.filter(s => right.includes(s)).map(s => s.length));
       expect([r.added, r.removed, r.truncated]).toEqual([b.rows.length - common, a.rows.length - common, false]);
       expect(r.lines.filter((l) => l.type !== "add").map((l) => l.text)).toEqual(a.rows);
       expect(r.lines.filter((l) => l.type !== "del").map((l) => l.text)).toEqual(b.rows);

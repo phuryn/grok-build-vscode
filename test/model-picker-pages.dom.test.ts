@@ -380,6 +380,24 @@ it.each(["desk", "sheet"] as const)("filters models and agents, with keyboard na
   expect(h.node("#gear-popover").hidden).toBe(true);
 });
 
+it.each(["", "   "])("ignores Enter in a blank filter (%j) until a row has focus", value => {
+  const h = setup("desk");
+  h.go("more");
+  const field = h.node(".model-filter input") as HTMLInputElement;
+  field.value = value;
+  field.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+  const key = (key: string) => h.doc.activeElement!.dispatchEvent(new h.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  expect(h.doc.activeElement).toBe(field);
+  key("Enter");
+  expect(h.posted.filter(m => m.type === "setModel")).toEqual([]);
+  expect(h.node("#gear-popover").hidden).toBe(false);
+  key("ArrowDown");
+  expect(h.doc.activeElement).toBe(h.node(".model-picker-row"));
+  key("Enter");
+  expect(h.posted.filter(m => m.type === "setModel")).toHaveLength(1);
+  h.window.close();
+});
+
 it("types from a focused row, retains the query through pinning and commits the first match on Enter", () => {
   const h = setup("desk");
   h.go("more");
