@@ -3978,9 +3978,9 @@ export class GrokSidebar {
           ...((this.vibeSignOutAvailable === false || process.env.MISTRAL_API_KEY) && connected.vibe && !needsLogin.vibe
             ? { signOutAvailable: false, ...(process.env.MISTRAL_API_KEY ? { keySource: "environment" as const } : {}) } : {}),
           ...(needsLogin.vibe ? { needsLogin: true } : {}) },
-        { id: "deepseek", connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true, clientMcp: true,
+        { id: "deepseek", ...(located.deepseek ? { cliFound: true } : {}), connected: connected.deepseek === true && located.deepseek === true, ...button, remoteSetup: true, clientMcp: true,
           keySource: this.deepseekKeySource, ...(needsLogin.deepseek ? { needsLogin: true } : {}), ...(located.deepseek ? { cliVersion: DEEPSEEK_VERSION } : {}) },
-        { id: "muse", connected: museConnected, ...button, clientMcp: true,
+        { id: "muse", ...(located.muse ? { cliFound: true } : {}), connected: museConnected, ...button, clientMcp: true,
           ...(museConnected ? { museApproval: this.museApprovalSettings() } : {}),
           ...(museConnected && versions.muse ? { cliVersion: versions.muse } : {}),
           ...(needsLogin.muse ? { needsLogin: true } : {}) },
@@ -4000,14 +4000,14 @@ export class GrokSidebar {
             savedSignIns: [...(this.agySaved.google ? ["google" as const] : []), ...(this.agySaved.apiKey ? ["api-key" as const] : [])],
           } : {}) },
         {
-          id: "grok",
+          id: "grok", ...(located.grok ? { cliFound: true } : {}),
           connected: grokConnected,
           ...button,
           ...(grokConnected && versions.grok ? { cliVersion: versions.grok } : {}),
           ...(grokConnected && needsLogin.grok ? { needsLogin: true } : {}),
         },
         {
-          id: "codex",
+          id: "codex", ...(located.codex ? { cliFound: true } : {}),
           connected: codexConnected,
           ...button,
           ...(this.providerCliUpdates?.codex ? { cliUpdate: this.providerCliUpdates.codex } : {}),
@@ -4021,7 +4021,7 @@ export class GrokSidebar {
           } : {}),
         },
         {
-          id: "claude",
+          id: "claude", ...(located.claude ? { cliFound: true } : {}),
           connected: claudeConnected,
           ...button,
           ...(this.providerCliUpdates?.claude ? { cliUpdate: this.providerCliUpdates.claude } : {}),

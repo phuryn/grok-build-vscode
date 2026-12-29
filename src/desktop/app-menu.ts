@@ -5,6 +5,7 @@
  * on Developer Tools can be unit-tested without spawning Electron.
  */
 import type { BaseWindow, MenuItemConstructorOptions } from "electron";
+import { webviewText, type WebviewStrings } from "../webview-l10n";
 import { DESKTOP_APP_NAME } from "./host-dialogs";
 
 /** Env var set by `scripts/run-desktop.cjs --open-devtools` (desktop-dev). */
@@ -37,6 +38,8 @@ export function shouldOpenDevToolsAtStartup(opts: {
 }
 
 export interface DesktopAppMenuActions {
+  newChat?: () => void;
+  searchChats?: () => void;
   addProjectFolder?: () => void;
   removeProjectFolder?: () => void;
   /** CSS `--chat-zoom` (same path as Cmd+= / the Text size slider). */
@@ -103,6 +106,7 @@ export function secondInstanceShouldOpenDevTools(opts: {
 export function desktopAppMenuTemplate(opts: {
   isPackaged: boolean;
   platform?: NodeJS.Platform;
+  strings?: WebviewStrings;
   actions?: DesktopAppMenuActions;
   openPublicRepo?: () => void;
 }): MenuItemConstructorOptions[] {
@@ -113,6 +117,7 @@ export function desktopAppMenuTemplate(opts: {
       /* wired by main */
     });
   const actions = opts.actions;
+  const l10n = (key: string) => webviewText(opts.strings, key);
   const allowDevTools = desktopDevToolsAllowed(opts.isPackaged);
 
   const viewSubmenu: MenuItemConstructorOptions[] = [
@@ -201,6 +206,9 @@ export function desktopAppMenuTemplate(opts: {
     {
       label: "File",
       submenu: [
+        { id: "desktop-new-chat", label: l10n("New Chat"), accelerator: "CmdOrCtrl+N", click: () => actions?.newChat?.() },
+        { id: "desktop-search-chats", label: l10n("Search Chats"), accelerator: "CmdOrCtrl+K", click: () => actions?.searchChats?.() },
+        { type: "separator" },
         {
           label: "Add Project Folder…",
           click: () => {

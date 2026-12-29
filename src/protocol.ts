@@ -635,7 +635,7 @@ export type HostMsg =
    * agent CLI signed in, so the button reads Disconnect. Absent = the host
    * clears the CLI's credentials (a cloud environment, or a host older than
    * #203), and the button keeps reading Sign out. */
-  | { type: "providerState"; providers: { id: AcpProvider; connected: boolean; unavailableReason?: string; needsLogin?: boolean; keepsCliSignIn?: boolean; cliVersion?: string; adapterVersion?: string; latestCliVersion?: string; updateAvailable?: boolean; cliUpdate?: { status: "idle" | "running" | "succeeded" | "failed"; message?: string };
+  | { type: "providerState"; providers: { id: AcpProvider; connected: boolean; unavailableReason?: string; needsLogin?: boolean; keepsCliSignIn?: boolean; cliFound?: boolean; cliVersion?: string; adapterVersion?: string; latestCliVersion?: string; updateAvailable?: boolean; cliUpdate?: { status: "idle" | "running" | "succeeded" | "failed"; message?: string };
       /** Antigravity only: how it is signed in, and which ways have something
        *  stored on the machine. Never the key itself. Additive. */
       keySource?: "environment" | "saved"; signInMethod?: "google" | "api-key"; savedSignIns?: ("google" | "api-key")[];

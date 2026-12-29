@@ -1873,6 +1873,20 @@ describe("desktop quick pick (continued)", () => {
   });
 });
 
+it.each(["darwin", "win32", "linux"] as const)("registers desktop chat actions in File on %s", platform => {
+  const seen: string[] = [];
+  const menu = desktopAppMenuTemplate({ platform, isPackaged: true, actions: {
+    newChat: () => seen.push("new"), searchChats: () => seen.push("search"),
+  } });
+  const file = menu.find(item => item.label === "File")!.submenu as Array<{ label: string; accelerator: string; click: () => void }>;
+  for (const [label, accelerator] of [["New Chat", "CmdOrCtrl+N"], ["Search Chats", "CmdOrCtrl+K"]]) {
+    const item = file.find(item => item.label === label)!;
+    expect(item.accelerator).toBe(accelerator);
+    item.click();
+  }
+  expect(seen).toEqual(["new", "search"]);
+});
+
 describe("desktop DevTools gate (non-production only)", () => {
   function viewRoles(isPackaged: boolean): Array<string | undefined> {
     const template = desktopAppMenuTemplate({ isPackaged, platform: "win32" });

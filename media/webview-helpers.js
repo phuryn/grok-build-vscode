@@ -615,9 +615,51 @@
     }
   }
 
+  function syncSessionMotion() {
+    document.documentElement.classList.toggle("session-page-hidden", document.hidden);
+  }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("visibilitychange", syncSessionMotion);
+    syncSessionMotion();
+  }
+
+  // Keep the host's sessionDot wire vocabulary. Draft is a page-local fallback.
+  function paintSessionState(slot, dot, draft = false) {
+    const status = ["needs-you", "error", "working", "unread"].includes(dot) ? dot : draft ? "draft" : "none";
+    if (slot.dataset.dot === status) return;
+    slot.dataset.dot = status;
+    slot.className = "session-row-state dot-" + status;
+    slot.title = status === "needs-you" ? l10n("Needs you") : status === "error" ? l10n("Failed")
+      : status === "working" ? l10n("Working") : status === "unread" ? l10n("Done") : draft ? l10n("Draft") : "";
+    slot.replaceChildren();
+    if (status === "working") {
+      const ring = document.createElement("span");
+      ring.className = "session-working";
+      ring.setAttribute("role", "img");
+      ring.setAttribute("aria-label", slot.title);
+      slot.appendChild(ring);
+      // A detached list owns no global observer or animation loop.
+      if (typeof IntersectionObserver === "function") {
+        const observer = new IntersectionObserver(([entry]) => {
+          ring.classList.toggle("visible", entry.isIntersecting);
+        });
+        observer.observe(ring);
+      }
+    }
+    if (status === "none" || status === "working") {
+      if (slot._time) slot.appendChild(slot._time);
+    } else {
+      if (status === "draft") {
+        slot.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+      }
+      slot.append(slot.title);
+    }
+    if (slot._separator) slot._separator.data = slot.hasChildNodes() ? " · " : "";
+  }
+
   // Recent, Pinned, History and the project tree share the same identity.
   // An omitted project means the containing project heading already names it.
-  function appendSessionIdentity(row, { mark, label, branch, project, time, agent, history = false }) {
+  function appendSessionIdentity(row, { mark, label, branch, project, time, agent, dot, draft, history = false }) {
     const inProject = project === undefined;
     row.classList.add("session-identity");
     if (!history) row.classList.add(inProject ? "rail-session-in-project" : "rail-session-recent");
@@ -641,17 +683,24 @@
       name.title = project;
       subtitle.appendChild(name);
     }
+    const slot = document.createElement("span");
+    slot.dataset.sessionDot = row.dataset.sessionId;
+    if (project) {
+      slot._separator = document.createTextNode("");
+      subtitle.appendChild(slot._separator);
+    }
     const age = railSessionAge(time);
     if (age) {
-      if (project) subtitle.appendChild(document.createTextNode(" · "));
       const when = document.createElement("time");
       when.className = "session-row-time";
       when.textContent = age;
       const date = new Date(time);
       when.dateTime = date.toISOString();
       when.title = date.toLocaleString();
-      subtitle.appendChild(when);
+      slot._time = when;
     }
+    paintSessionState(slot, dot, draft);
+    subtitle.appendChild(slot);
     text.append(title, subtitle);
     row.append(agent, text);
     return subtitle;
@@ -3929,7 +3978,7 @@
     return !event.isTrusted && event.source === null;
   }
 
-  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, projectIconLabel, railProjectCwd, recentRailGroups, paintRailTabs, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage });
+  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, projectIconLabel, railProjectCwd, recentRailGroups, paintRailTabs, paintSessionState, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage });
 
   Object.assign(api, { USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage });
 

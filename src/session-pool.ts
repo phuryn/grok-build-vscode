@@ -7,8 +7,8 @@ import { SessionStatus } from "./session";
  * `grok agent stdio` process per session isn't free — so the pool is bounded two
  * ways: an idle TTL (a session untouched for `idleTtlMs` is torn down) and an LRU
  * cap (`maxLive` live processes; the least-recently-used eligible sessions are
- * reaped to stay under it). Reaping is **silent** — the user just sees the dot go
- * cold; re-clicking the row re-loads it from grok's on-disk history.
+ * reaped to stay under it). Reaping is silent. Opening the row again reloads
+ * the conversation from disk.
  *
  * What's NEVER reaped: the focused session, and any `working`/`needs-you` session
  * (tearing down mid-turn or mid-approval would lose work the user can't see). The
@@ -110,16 +110,9 @@ export function selectReapable<T extends ReapCandidate>(candidates: T[], policy:
 }
 
 /**
- * The visible dot for one history row (Agent Dashboard). Pure so the policy can be
- * unit-tested without a process pool. Precedence:
- *   working → needs-you → unread (error? → error) → none (gray default).
- *
- * `working`/`needs-you` come from the live session's `status`; `unread`/`error`
- * come from a *persisted* flag set when a turn finishes while no local or remote
- * view owns the session, and cleared when any view opens it — so green/red survive
- * both reaping and a reload (they aren't tied to the live process). Everything
- * else — idle, already seen, cold, loaded-from-disk — collapses to `none`, a single
- * gray "at rest".
+ * The wire still calls the chat state a dot. An unanswered request comes
+ * first, then an unseen error, a running turn and an unseen result. The
+ * persisted flags survive reaping and reload until a viewer opens the chat.
  */
 export type Dot = "working" | "needs-you" | "unread" | "error" | "none";
 
@@ -128,8 +121,9 @@ export function computeDot(opts: {
   unread?: boolean;
   unreadError?: boolean;
 }): Dot {
-  if (opts.liveStatus === "working") return "working";
   if (opts.liveStatus === "needs-you") return "needs-you";
-  if (opts.unread) return opts.unreadError ? "error" : "unread";
+  if (opts.unread && opts.unreadError) return "error";
+  if (opts.liveStatus === "working") return "working";
+  if (opts.unread) return "unread";
   return "none";
 }

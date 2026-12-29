@@ -63,12 +63,13 @@ describe("provider logo assets", () => {
     }
   });
 
-  it.each(["media/chat.css", "media/projects-rail.css"])("maps every badge state and draws the one-pixel row-color ring in %s", (file) => {
+  it.each(["media/chat.css", "media/projects-rail.css"])("uses words and a visible-only rotating ring in %s", (file) => {
     const css = read(file);
-    for (const state of ["working", "needs-you", "unread", "error"]) {
-      expect(css).toContain(`provider-status-badge${file.endsWith("chat.css") ? `.dot-${state}` : `[data-dot="${state}"]`}`);
-    }
-    expect(css).toMatch(/\.provider-status-badge\s*\{[\s\S]*?width:\s*4px;[\s\S]*?height:\s*4px;/);
-    expect(css).toContain("box-shadow: 0 0 0 1px var(--provider-badge-ring");
+    expect(css).not.toMatch(/provider-status-badge|history-row-dot/);
+    for (const state of ["needs-you", "unread", "error", "draft"]) expect(css).toContain(".session-row-state.dot-" + state);
+    expect(css).toContain("var(--vscode-charts-yellow) 62%");
+    expect(css).toContain("var(--vscode-charts-green) 80%");
+    expect(css).toMatch(/prefers-reduced-motion: no-preference[\s\S]*?\.session-working\.visible\s*\{\s*animation: session-spin/);
+    expect(css).toMatch(/@keyframes session-spin\s*\{\s*to\s*\{\s*transform: rotate\(1turn\);\s*\}\s*\}/);
   });
 });

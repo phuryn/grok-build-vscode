@@ -381,7 +381,8 @@ describe("session rows (regression: only the label was clickable)", () => {
     const h = openWithSessions(true);
     expect(h.doc.querySelectorAll(".history-row .provider-glyph.provider-grok")).toHaveLength(2);
     expect(h.doc.querySelectorAll(".history-row > .history-row-dot")).toHaveLength(0);
-    expect(h.doc.querySelectorAll(".history-row .provider-status-badge")).toHaveLength(2);
+    expect(h.doc.querySelectorAll(".history-row .provider-status-badge")).toHaveLength(0);
+    expect(h.doc.querySelectorAll(".history-row .session-row-state")).toHaveLength(2);
 
     dispatch(h.window, {
       type: "sessions",
@@ -414,19 +415,14 @@ describe("session rows (regression: only the label was clickable)", () => {
     expect(glyphs.map((el) => el.querySelector("svg.provider-logo path")?.getAttribute("d")?.length > 100))
       .toEqual([true, true]);
     expect(h.doc.querySelectorAll(".history-row > .history-row-dot")).toHaveLength(0);
-    const badges = [...h.doc.querySelectorAll(".history-row .provider-status-badge")];
-    expect(badges.map((el) => el.className)).toEqual([
-      "provider-status-badge dot-working",
-      "provider-status-badge dot-error",
-    ]);
+    const states = [...h.doc.querySelectorAll(".history-row .session-row-state")];
+    expect(states[0].querySelector('.session-working[aria-label="Working"]')).toBeTruthy();
+    expect(states[1].textContent).toBe("Failed");
     dispatch(h.window, { type: "sessionDot", id: "s1", dot: "unread" });
-    expect(h.doc.querySelector('[data-session-dot="s1"]')!.className).toBe("provider-status-badge dot-unread");
-
+    expect(states[0].textContent).toBe("Done");
     dispatch(h.window, { type: "sessionDot", id: "s1", dot: "none" });
     dispatch(h.window, { type: "sessionDot", id: "s2", dot: "none" });
-    expect([...h.doc.querySelectorAll(".history-row .provider-status-badge")].every((el) =>
-      el.classList.contains("dot-none"),
-    )).toBe(true);
+    expect(states.map(el => el.querySelector("time") !== null)).toEqual([true, true]);
   });
 
   it("renders a legacy entry without agent or timestamp as Grok, with its project and no age", () => {
@@ -838,7 +834,22 @@ describe("session history pagination", () => {
   });
 });
 
-describe("session status dots (Agent Dashboard)", () => {
+it.each([false, true])("shows only confirmed programs on local agent cards (remote=%s)", remote => {
+  const { window, doc } = bootWebview({ remote });
+  const providers = [{ id: "grok", connected: false }, { id: "codex", connected: false, cliFound: true }];
+  dispatch(window, { type: "providerState", providers });
+  dispatch(window, { type: "onboarding", state: "connect-agent" });
+  const cards = doc.getElementById("welcome-onboarding")!;
+  expect(cards.textContent).toContain(remote ? "Sign in at the desk" : "Codex");
+  expect(cards.textContent?.match(/Found on this computer/g) ?? []).toHaveLength(remote ? 0 : 1);
+  if (!remote) {
+    expect(cards.querySelector('[data-provider="codex"]')?.textContent).toContain("Found on this computer");
+    dispatch(window, { type: "providerState", providers: providers.map(({ id, connected }) => ({ id, connected })) });
+    expect(cards.textContent).not.toContain("Found on this computer");
+  }
+});
+
+describe("session row states (Agent Dashboard)", () => {
   const entries = [
     { id: "s1", displayName: "Working one", numMessages: 4, updatedAt: Date.now() },
     { id: "s2", displayName: "Resting one", numMessages: 2, updatedAt: Date.now() },
@@ -856,19 +867,23 @@ describe("session status dots (Agent Dashboard)", () => {
   const dotOf = (doc: Document, id: string) =>
     doc.querySelector(`[data-session-dot="${id}"]`) as HTMLElement;
 
-  it("colors each row's dot from the dots map; rows with no entry render gray (dot-none)", () => {
+  it("shows Working beside the time, Done instead of the time and only time at rest", () => {
     const { doc } = openWithDots({ s1: "working", s2: "unread" });
     expect(dotOf(doc, "s1").className).toContain("dot-working");
     expect(dotOf(doc, "s2").className).toContain("dot-unread");
-    // s3 is absent from the map → at rest → gray default.
+    expect(dotOf(doc, "s1").querySelector('[aria-label="Working"]')).toBeTruthy();
+    expect(dotOf(doc, "s1").querySelector("time")).toBeTruthy();
+    expect(dotOf(doc, "s2").textContent).toBe("Done");
+    expect(dotOf(doc, "s2").querySelector("time")).toBeNull();
+    expect(dotOf(doc, "s3").querySelector("time")).toBeTruthy();
     expect(dotOf(doc, "s3").className).toContain("dot-none");
   });
 
-  it("renders each dot value with its class (working/needs-you/unread/error)", () => {
+  it("renders each state in words (working/needs-you/unread/error)", () => {
     const { doc } = openWithDots({ s1: "needs-you", s2: "unread", s3: "error" });
     expect(dotOf(doc, "s1").className).toContain("dot-needs-you");
     expect(dotOf(doc, "s2").className).toContain("dot-unread");
-    expect(dotOf(doc, "s3").className).toContain("dot-error");
+    expect(["s1", "s2", "s3"].map(id => dotOf(doc, id).textContent)).toEqual(["Needs you", "Done", "Failed"]);
   });
 
   it("patches a single dot incrementally on a sessionDot message (no re-render)", () => {
@@ -882,24 +897,47 @@ describe("session status dots (Agent Dashboard)", () => {
     expect(dotOf(doc, "s2").className).toContain("dot-unread");
   });
 
-  it("drops a dot to gray when sessionDot clears it to none (opened / reaped+read)", () => {
+  it("restores the time when sessionDot clears it to none (opened / reaped+read)", () => {
     const { window, doc } = openWithDots({ s1: "unread" });
     dispatch(window, { type: "sessionDot", id: "s1", dot: "none" });
     expect(dotOf(doc, "s1").className).toContain("dot-none");
   });
 
-  it("keeps a green unread dot when the session is reaped but still unopened", () => {
+  it("keeps Done when the session is reaped but still unopened", () => {
     // disposeSession recomputes the dot; an unread reaped session stays green.
     const { window, doc } = openWithDots({ s1: "working" });
     dispatch(window, { type: "sessionDot", id: "s1", dot: "unread" });
     expect(dotOf(doc, "s1").className).toContain("dot-unread");
   });
 
-  it("keeps the dot's tooltip in sync with its state", () => {
+  it("keeps text drafts local, behind host states, and off the open chat", () => {
+    const { window, doc, posted } = bootWebview();
+    const bind = (sessionId: string) => dispatch(window, { type: "sessionName", sessionId, name: sessionId, cwd: "/repo" });
+    bind("s1");
+    const box = doc.getElementById("input") as HTMLTextAreaElement;
+    box.value = "private unfinished idea";
+    box.dispatchEvent(new window.Event("input"));
+    bind("s2");
+    click(window, $(doc, "history-btn"));
+    dispatch(window, { type: "sessions", entries, activeId: "s2", dots: {} });
+    const slot = dotOf(doc, "s1");
+    expect(slot.textContent).toBe("Draft");
+    expect(slot.querySelector("svg")).toBeTruthy();
+    for (const dot of ["needs-you", "error", "working", "unread", "none"]) {
+      dispatch(window, { type: "sessionDot", id: "s1", dot });
+      expect(slot.textContent === "Draft").toBe(dot === "none");
+    }
+    expect(JSON.stringify(posted)).not.toMatch(/private unfinished idea|hasDraft|composerDrafts/);
+    bind("s1");
+    expect(box.value).toBe("private unfinished idea");
+    expect(dotOf(doc, "s1").querySelector("time")).toBeTruthy();
+  });
+
+  it("keeps the state tooltip in sync with its state", () => {
     const { doc } = openWithDots({ s1: "working", s2: "unread", s3: "error" });
     expect(dotOf(doc, "s1").title).toBe("Working");
-    expect(dotOf(doc, "s2").title).toBe("Finished while no view was watching");
-    expect(dotOf(doc, "s3").title).toBe("Errored while no view was watching");
+    expect(dotOf(doc, "s2").title).toBe("Done");
+    expect(dotOf(doc, "s3").title).toBe("Failed");
   });
 });
 

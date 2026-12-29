@@ -1,5 +1,13 @@
 # Changelog
 
+## Next
+
+### Added
+
+- Recent, Projects and History show which chats need you, failed, finished or have a draft. A small ring beside the time means the agent is working.
+- Filter **More models** by model or agent. Pinned models appear once. The first screen tells you which agents it found on your computer.
+- Plain files show line numbers. In the desktop app, use Ctrl/Cmd+N for a new chat and Ctrl/Cmd+K to search chats.
+
 ## Unreleased
 
 ### Changed

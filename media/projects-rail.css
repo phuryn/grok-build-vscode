@@ -386,7 +386,49 @@ html, body {
   height: var(--rail-agent-size);
   flex-basis: var(--rail-agent-size);
 }
-.session-identity > .history-row-dot { margin-inline: calc((var(--rail-agent-size) - 7px) / 2); }
+.session-agent-placeholder { flex: 0 0 var(--rail-agent-size); }
+.session-row-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.session-row-state:empty { display: none; }
+.session-row-state.dot-needs-you { color: color-mix(in srgb, var(--vscode-charts-yellow) 62%, var(--vscode-foreground)); }
+/* The light hover surface needs a little more foreground to stay above 4.5:1. */
+.vscode-light .session-identity:is(:hover, .rail-hover-hold):not(.active, .open) .session-row-state.dot-needs-you {
+  color: color-mix(in srgb, var(--vscode-charts-yellow) 55%, var(--vscode-foreground));
+}
+.session-row-state.dot-unread { color: color-mix(in srgb, var(--vscode-charts-green) 80%, var(--vscode-foreground)); }
+.session-row-state.dot-error { color: var(--vscode-errorForeground); }
+.session-row-state.dot-draft, .session-row-state.dot-working {
+  color: color-mix(in srgb, var(--vscode-descriptionForeground) 80%, var(--vscode-foreground));
+}
+.session-row-state svg { width: 1em; height: 1em; }
+.session-working {
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  color: var(--vscode-charts-blue);
+  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+}
+.session-identity:is(.active, .open) :is(.session-row-state, .session-working),
+:is(.vscode-high-contrast, .vscode-high-contrast-light) .session-identity :is(.session-row-state, .session-working) {
+  color: inherit;
+}
+@media (forced-colors: active) {
+  .session-working { border-bottom-color: transparent; border-left-color: transparent; }
+}
+@keyframes session-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .session-working.visible { animation: session-spin 1.2s steps(8) infinite; }
+  .session-page-hidden .session-working.visible { animation: none; }
+}
 .session-identity .session-project-mark {
   display: inline-flex;
   width: var(--rail-project-mark-size);
@@ -561,9 +603,8 @@ html, body {
    was describing. */
 .rail-sessions .rail-session { padding-left: var(--rail-indent-nested); }
 
-.rail-session { --provider-badge-ring: var(--rail-bg, var(--vscode-sideBar-background)); }
 .rail-session:hover,
-.rail-session.rail-hover-hold { color: var(--vscode-foreground); background: var(--rail-hover-bg); --provider-badge-ring: var(--rail-hover-bg); }
+.rail-session.rail-hover-hold { color: var(--vscode-foreground); background: var(--rail-hover-bg); }
 .rail-session.open {
   --rail-selection-bg: color-mix(
     in srgb,
@@ -579,20 +620,7 @@ html, body {
 .rail-session.active,
 .rail-session.open {
   background: var(--rail-selection-bg);
-  --provider-badge-ring: var(--rail-selection-bg);
 }
-
-.rail-session .history-row-dot {
-  flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--vscode-descriptionForeground);
-}
-.rail-session .history-row-dot[data-dot="working"] { background: var(--vscode-charts-blue); }
-.rail-session .history-row-dot[data-dot="needs-you"] { background: var(--vscode-charts-yellow); }
-.rail-session .history-row-dot[data-dot="unread"] { background: var(--vscode-charts-green); }
-.rail-session .history-row-dot[data-dot="error"] { background: var(--vscode-errorForeground); }
 
 .provider-glyph {
   width: 14px;
@@ -605,24 +633,6 @@ html, body {
   color: var(--vscode-descriptionForeground);
 }
 .provider-logo { display: block; width: 100%; height: 100%; }
-.provider-status-badge {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 4px;
-  height: 4px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  background: var(--vscode-descriptionForeground);
-  box-shadow: 0 0 0 1px var(--provider-badge-ring, var(--vscode-sideBar-background));
-}
-.provider-status-badge:not([data-dot]),
-.provider-status-badge[data-dot=""] { display: none; }
-.provider-status-badge[data-dot="working"] { background: var(--vscode-charts-blue); }
-.provider-status-badge[data-dot="needs-you"] { background: var(--vscode-charts-yellow); }
-.provider-status-badge[data-dot="unread"] { background: var(--vscode-charts-green); }
-.provider-status-badge[data-dot="error"] { background: var(--vscode-errorForeground); }
-
 .rail-session-name {
   flex: 1 1 auto;
   min-width: 0;

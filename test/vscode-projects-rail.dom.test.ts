@@ -904,7 +904,7 @@ describe("VS Code projects rail renderer", () => {
       }
       const unknown = doc.querySelector('[data-session-id="legacy"]')!;
       expect(unknown.firstElementChild?.classList.contains("provider-grok")).toBe(true);
-      expect(doc.querySelector('[data-session-id="newer"]')!.firstElementChild?.matches(".history-row-dot")).toBe(true);
+      expect(doc.querySelector('[data-session-id="newer"]')!.firstElementChild?.matches(".session-agent-placeholder")).toBe(true);
       expect(unknown.querySelector(".session-row-time")).toBeNull();
       const before = doc.querySelector('[data-session-id="grok"]')!;
       api.onMessage({ type: "sessionDot", id: "grok", dot: "working" });
@@ -977,7 +977,7 @@ describe("VS Code projects rail renderer", () => {
       expect(first.querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBe("blue");
       expect(first.querySelector(".rail-recent-title")?.firstElementChild?.className).toBe("rail-session-branch");
       expect(first.querySelector(".rail-recent-meta")?.textContent).toBe("beta · 1m");
-      expect(first.querySelector(".provider-claude .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
+      expect(first.querySelector(".rail-recent-meta .session-row-state")?.getAttribute("data-dot")).toBe("working");
       const search = doc.querySelector("#rail-search") as HTMLInputElement;
       expect(search.placeholder).toBe("Filter chats…");
       search.value = "beta";
@@ -1570,7 +1570,7 @@ describe("worktree markers and tooltips in the VS Code Projects rail", () => {
     managed: true,
   };
 
-  it("marks managed worktree rows beside the title without hiding status dots or provider badges, with surface-true tooltips", () => {
+  it("marks managed worktree rows beside the title without hiding states or provider logos, with surface-true tooltips", () => {
     const { window, doc } = bootRail();
     const api = railApi(window);
     loadCatalog(api);
@@ -1593,7 +1593,7 @@ describe("worktree markers and tooltips in the VS Code Projects rail", () => {
     (doc.querySelector(".rail-more") as HTMLElement)?.click();
 
     const otherRow = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-other"]')!;
-    expect(otherRow.querySelector(".provider-status-badge")?.getAttribute("data-dot")).toBe("working");
+    expect(otherRow.querySelector(".session-row-state")?.getAttribute("data-dot")).toBe("working");
     expect(otherRow.querySelector(".rail-session-branch svg")).not.toBeNull();
     expect(otherRow.querySelector(".rail-session-name")?.textContent).toBe("Fix login");
     expect(otherRow.title).toBe([
@@ -1606,7 +1606,7 @@ describe("worktree markers and tooltips in the VS Code Projects rail", () => {
     expect(otherRow.title).not.toContain("Explorer, Source Control");
 
     const hereRow = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-here"]')!;
-    expect(hereRow.querySelector(".provider-grok .provider-status-badge")?.getAttribute("data-dot")).toBe("needs-you");
+    expect(hereRow.querySelector(".rail-recent-meta .session-row-state")?.getAttribute("data-dot")).toBe("needs-you");
     expect(hereRow.querySelector(".rail-session-branch svg")).not.toBeNull();
     expect(hereRow.title).not.toContain("Click to open it in its own VS Code window");
 
@@ -1619,13 +1619,13 @@ describe("worktree markers and tooltips in the VS Code Projects rail", () => {
     expect(plainRow.querySelector(".rail-session-branch")).toBeNull();
     expect(plainRow.title).toBe("Normal chat");
 
-    // Multi-provider mode keeps provider glyph + status badge alongside the branch marker.
+    // Multi-provider mode keeps provider glyph + status alongside the branch marker.
     api.onMessage({
       type: "providerState",
       providers: [{ id: "grok", connected: true }, { id: "codex", connected: true }],
     });
     const otherMulti = doc.querySelector<HTMLElement>('.rail-session[data-session-id="wt-other"]')!;
-    expect(otherMulti.querySelector(".provider-glyph .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
+    expect(otherMulti.querySelector(".rail-recent-meta .session-row-state")?.getAttribute("data-dot")).toBe("working");
     expect(otherMulti.querySelector(".rail-session-branch svg")).not.toBeNull();
     expect(doc.querySelector('[data-session-id="wt-here"] .provider-glyph.provider-grok')).not.toBeNull();
     expect(otherMulti.querySelector(".session-row-time")?.getAttribute("title")).toBe(new Date(10).toLocaleString());

@@ -282,7 +282,7 @@ describe("multi-provider review regressions", () => {
         { id: "deepseek", connected: false, keepsCliSignIn: true, remoteSetup: true, clientMcp: true, keySource: undefined },
         { id: "muse", connected: false, keepsCliSignIn: true, clientMcp: true },
         { id: "agy", connected: false, keepsCliSignIn: true, clientMcp: true, remoteSetup: true, googleSignIn: true, agyCli: { installed: false } },
-        { id: "grok", connected: true, keepsCliSignIn: true },
+        { id: "grok", cliFound: true, connected: true, keepsCliSignIn: true },
         { id: "codex", connected: false, keepsCliSignIn: true },
         { id: "claude", connected: false, keepsCliSignIn: true },
       ],

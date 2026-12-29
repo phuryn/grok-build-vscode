@@ -26,6 +26,7 @@ const SOURCES = [
   "media/repo-icon-picker.js",
   "src/sidebar.ts",
   "src/desktop/conversation-layout.ts",
+  "src/desktop/app-menu.ts",
 ];
 const CALLS = new Set(["l10n", "l10nKey"]);
 

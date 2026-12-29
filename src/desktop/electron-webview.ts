@@ -251,7 +251,6 @@ body.desk #projects-rail .rail-session.open {
     var(--vscode-list-inactiveSelectionBackground, var(--rail-hover-bg)),
     var(--vscode-sideBar-background) 40%);
   background: var(--rail-selection-bg);
-  --provider-badge-ring: var(--rail-selection-bg);
   color: var(--vscode-list-inactiveSelectionForeground, var(--vscode-foreground));
 }
 body.desk #projects-rail .rail-session.open .rail-session-actions {

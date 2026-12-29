@@ -704,7 +704,49 @@ body.rail-resizing * {
   height: var(--rail-agent-size);
   flex-basis: var(--rail-agent-size);
 }
-.session-identity > .history-row-dot { margin-inline: calc((var(--rail-agent-size) - 7px) / 2); }
+.session-agent-placeholder { flex: 0 0 var(--rail-agent-size); }
+.session-row-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.session-row-state:empty { display: none; }
+.session-row-state.dot-needs-you { color: color-mix(in srgb, var(--vscode-charts-yellow) 62%, var(--vscode-foreground)); }
+/* The light hover surface needs a little more foreground to stay above 4.5:1. */
+.vscode-light .session-identity:is(:hover, .rail-hover-hold):not(.active, .open) .session-row-state.dot-needs-you {
+  color: color-mix(in srgb, var(--vscode-charts-yellow) 55%, var(--vscode-foreground));
+}
+.session-row-state.dot-unread { color: color-mix(in srgb, var(--vscode-charts-green) 80%, var(--vscode-foreground)); }
+.session-row-state.dot-error { color: var(--vscode-errorForeground); }
+.session-row-state.dot-draft, .session-row-state.dot-working {
+  color: color-mix(in srgb, var(--vscode-descriptionForeground) 80%, var(--vscode-foreground));
+}
+.session-row-state svg { width: 1em; height: 1em; }
+.session-working {
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  color: var(--vscode-charts-blue);
+  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+}
+.session-identity:is(.active, .open) :is(.session-row-state, .session-working),
+:is(.vscode-high-contrast, .vscode-high-contrast-light) .session-identity :is(.session-row-state, .session-working) {
+  color: inherit;
+}
+@media (forced-colors: active) {
+  .session-working { border-bottom-color: transparent; border-left-color: transparent; }
+}
+@keyframes session-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .session-working.visible { animation: session-spin 1.2s steps(8) infinite; }
+  .session-page-hidden .session-working.visible { animation: none; }
+}
 .session-identity .session-project-mark {
   display: inline-flex;
   width: var(--rail-project-mark-size);
@@ -1011,11 +1053,9 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   width: 100%;
   font: inherit;
 }
-.rail-session { --provider-badge-ring: var(--rail-bg, var(--vscode-sideBar-background)); }
 .rail-session:hover,
-.rail-session.rail-hover-hold { color: var(--vscode-foreground); background: var(--rail-hover-bg); --provider-badge-ring: var(--rail-hover-bg); }
-.rail-session.active { color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); background: var(--vscode-list-activeSelectionBackground); --provider-badge-ring: var(--vscode-list-activeSelectionBackground); }
-.rail-session .history-row-dot { flex: 0 0 auto; width: 7px; height: 7px; }
+.rail-session.rail-hover-hold { color: var(--vscode-foreground); background: var(--rail-hover-bg); }
+.rail-session.active { color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); background: var(--vscode-list-activeSelectionBackground); }
 .rail-session-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -2556,6 +2596,7 @@ a.onb-action.onb-secondary:hover {
   row-gap: 0;
   min-width: 0;
 }
+.onb-agent-tile .onb-found { flex-basis: 100%; color: var(--vscode-foreground); }
 .onb-agent-tile small { color: var(--vscode-descriptionForeground); font-size: .9em; }
 /* "Already opened" — the terminal was launched, so the next press is Done, not
    this one again. Dimmed rather than disabled: re-running the login is still
@@ -2598,22 +2639,6 @@ a.onb-action.onb-secondary:hover {
   box-sizing: border-box;
 }
 .provider-logo { display: block; width: 100%; height: 100%; }
-.provider-status-badge {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 4px;
-  height: 4px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  background: var(--vscode-descriptionForeground);
-  box-shadow: 0 0 0 1px var(--provider-badge-ring, var(--vscode-sideBar-background));
-}
-.provider-status-badge.dot-none { display: none; }
-.provider-status-badge.dot-working { background: var(--vscode-charts-blue); }
-.provider-status-badge.dot-needs-you { background: var(--vscode-charts-yellow); }
-.provider-status-badge.dot-unread { background: var(--vscode-charts-green); }
-.provider-status-badge.dot-error { background: var(--vscode-errorForeground); }
 .gear-lead .provider-glyph { margin-right: 1px; }
 .model-picker-row .gear-lead { min-width: 0; }
 .model-picker-row .model-picker-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -5470,7 +5495,6 @@ textarea#input {
   background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer;
 }
 .model-picker-pin svg { width: 14px; height: 14px; }
-.model-pin-separator { margin-inline: 4px; }
 @media (hover: hover) and (pointer: fine) {
   .model-picker-pin[aria-pressed="false"] { opacity: 0; }
   .model-picker-option:is(:hover, :focus-within) > .model-picker-pin { opacity: 1; }
@@ -5480,6 +5504,36 @@ textarea#input {
   }
 }
 .model-picker-list { padding-block: 4px; }
+.model-filter { position: relative; padding: 8px 8px 4px; }
+.model-filter svg {
+  position: absolute;
+  inset-inline-start: 17px;
+  top: 16px;
+  width: 14px;
+  height: 14px;
+  color: var(--vscode-descriptionForeground);
+  pointer-events: none;
+}
+.model-filter input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+  padding-inline: 30px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-editorWidget-border));
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground, var(--vscode-foreground));
+  font: inherit;
+}
+.model-filter input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.model-filter input::placeholder { color: var(--vscode-descriptionForeground); }
+.model-filter-empty { padding: 8px 12px; }
+.model-picker:has(.model-filter input:focus:not(:placeholder-shown)) .model-picker-option:nth-child(1 of .model-picker-option) {
+  background: var(--vscode-list-hoverBackground);
+}
+.model-sheet .model-filter { padding: 0 0 12px; }
+.model-sheet .model-filter input { height: 44px; padding-inline-start: 40px; border-radius: 12px; font-size: 16px; }
+.model-sheet .model-filter svg { inset-inline-start: 13px; top: 14px; width: 16px; height: 16px; }
 /* Locked is not faded. `opacity` here made the whole picker look half-erased
    over the transcript for the length of a turn (owner, 2026-09-13: "this should
    never be semi-transparent. Like during a round. It just looks bad") -- and it
@@ -7166,24 +7220,9 @@ body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
   padding: 6px 8px;
   border-radius: 4px;
   cursor: pointer;
-  --provider-badge-ring: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
 }
-.history-row:hover { background: var(--vscode-list-hoverBackground); --provider-badge-ring: var(--vscode-list-hoverBackground); }
-.history-row.active { background: var(--vscode-list-activeSelectionBackground); --provider-badge-ring: var(--vscode-list-activeSelectionBackground); }
-.history-row-dot {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  /* Gray "at rest" is the default ÔÇö idle, already-read, cold, and loaded-from-disk
-     all look the same; only the states worth knowing about light up. */
-  background: var(--vscode-descriptionForeground);
-}
-.history-row-dot.dot-none { background: var(--vscode-descriptionForeground); }
-.history-row-dot.dot-working { background: var(--vscode-charts-blue); }
-.history-row-dot.dot-needs-you { background: var(--vscode-charts-yellow); }
-.history-row-dot.dot-unread { background: var(--vscode-charts-green); }
-.history-row-dot.dot-error { background: var(--vscode-errorForeground); }
+.history-row:hover { background: var(--vscode-list-hoverBackground); }
+.history-row.active { background: var(--vscode-list-activeSelectionBackground); }
 .history-row-main { flex: 1; min-width: 0; }
 .history-row-name {
   font-size: 13px;
@@ -7203,7 +7242,7 @@ body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
 }
 /* Worktree marker ÔÇö a git-branch icon in muted gray (the same color as the
    gear-menu worktree icons), vertically centered with the title. A TYPE marker,
-   kept off the status-dot palette so it can't be mistaken for a session state. */
+   kept off the status palette so it can't be mistaken for a session state. */
 .history-row-branch {
   display: inline-flex;
   align-items: center;

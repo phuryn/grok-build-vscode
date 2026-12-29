@@ -348,3 +348,52 @@ it("cycles Tab within the sheet and restores the pill on close", () => {
   expect(h.doc.activeElement).toBe(h.node("#gear-btn"));
   h.window.close();
 });
+
+it.each(["desk", "sheet"] as const)("filters models and agents, with keyboard navigation on %s", surface => {
+  const h = setup(surface);
+  h.open();
+  h.go("more");
+  const field = h.node(".model-filter input") as HTMLInputElement;
+  expect(field.placeholder).toBe("Find a model");
+  expect(h.doc.activeElement === field).toBe(surface === "desk");
+  const type = (text: string) => {
+    field.focus();
+    field.value = text;
+    field.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+  };
+  const key = (key: string) => h.doc.activeElement!.dispatchEvent(new h.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  type(" ClAuDe ");
+  expect(h.doc.querySelectorAll(".model-picker-row")).toHaveLength(8);
+  expect(h.doc.querySelectorAll(".model-provider-heading")).toHaveLength(1);
+  key("ArrowDown");
+  expect(h.doc.activeElement).toBe(h.node(".model-picker-row"));
+  key("ArrowUp");
+  expect(h.doc.activeElement).toBe(field);
+  type("nothing here");
+  expect(h.node(".model-picker-list").textContent).toBe("No matching models");
+  key("Enter");
+  expect(h.node("#gear-popover").hidden).toBe(false);
+  key("Escape");
+  expect(field.value).toBe("");
+  expect(h.doc.querySelectorAll(".model-picker-row")).toHaveLength(9);
+  key("Escape");
+  expect(h.node("#gear-popover").hidden).toBe(true);
+});
+
+it("types from a focused row, retains the query through pinning and commits the first match on Enter", () => {
+  const h = setup("desk");
+  h.go("more");
+  h.node(".model-picker-row").focus();
+  const key = (key: string) => h.doc.activeElement!.dispatchEvent(new h.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  key("3");
+  const field = h.node(".model-filter input") as HTMLInputElement;
+  expect(h.doc.activeElement).toBe(field);
+  expect(field.value).toBe("3");
+  h.tap(".model-picker-pin");
+  expect(h.doc.querySelectorAll(".model-picker-option")).toHaveLength(1);
+  expect(h.node(".model-pinned-heading").textContent).toBe("Pinned");
+  field.focus();
+  key("Enter");
+  expect(h.posted).toContainEqual({ type: "setModel", provider: "claude", modelId: "m3" });
+  expect(h.node("#gear-popover").hidden).toBe(true);
+});

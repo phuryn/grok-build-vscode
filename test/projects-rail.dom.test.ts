@@ -696,8 +696,10 @@ describe("projects rail", () => {
     ]), dots: { g1: "working", c1: "needs-you" } });
     expect(h.doc.querySelectorAll(".rail-session .provider-glyph")).toHaveLength(2);
     expect(h.doc.querySelectorAll(".rail-session > .history-row-dot")).toHaveLength(0);
-    expect(h.doc.querySelectorAll(".rail-session .provider-status-badge")).toHaveLength(2);
-    expect(h.doc.querySelectorAll(".rail-session-in-project .session-row-time")).toHaveLength(2);
+    expect(h.doc.querySelectorAll(".rail-session .provider-status-badge")).toHaveLength(0);
+    expect(h.doc.querySelectorAll(".rail-session .session-row-state")).toHaveLength(2);
+    expect(h.doc.querySelectorAll(".rail-session-in-project .session-row-time")).toHaveLength(1);
+    expect(h.doc.querySelector('[data-session-id="c1"] .session-row-state')?.textContent).toBe("Needs you");;
     expect(h.doc.querySelector(".rail-session-in-project .rail-twisty")).toBeNull();
 
     dispatch(h.window, {
@@ -711,7 +713,7 @@ describe("projects rail", () => {
     expect(glyphs).toHaveLength(2); // One rendered row per globally unique session id.
     expect(glyphs.every((el) => !!el.querySelector("svg.provider-logo path"))).toBe(true);
     expect(h.doc.querySelectorAll(".rail-session > .history-row-dot")).toHaveLength(0);
-    expect([...h.doc.querySelectorAll(".rail-session .provider-status-badge")].map((el) => (el as HTMLElement).dataset.dot))
+    expect([...h.doc.querySelectorAll(".rail-session .session-row-state")].map((el) => (el as HTMLElement).dataset.dot))
       .toEqual(["working", "needs-you"]);
 
     dispatch(h.window, { type: "sessionDot", id: "g1", dot: "error" });
@@ -719,8 +721,8 @@ describe("projects rail", () => {
 
     dispatch(h.window, { type: "sessionDot", id: "g1", dot: "none" });
     dispatch(h.window, { type: "sessionDot", id: "c1", dot: "none" });
-    expect([...h.doc.querySelectorAll(".rail-session .provider-status-badge")].map((el) => el.className))
-      .toEqual(["provider-status-badge dot-none", "provider-status-badge dot-none"]);
+    expect([...h.doc.querySelectorAll(".rail-session .session-row-state")].map((el) => el.className))
+      .toEqual(["session-row-state dot-none", "session-row-state dot-none"]);
   });
 
   it("names the advertised DeepSeek glyph in its tooltip and accessible label", () => {
@@ -2224,8 +2226,8 @@ describe("projects rail", () => {
       ]));
       const lead = (id: string) => h.doc.querySelector(`.rail-session[data-session-id="${id}"]`)!.firstElementChild!;
       expect(lead("saved").classList.contains("provider-grok")).toBe(true);
-      expect(lead("newer").matches(".history-row-dot")).toBe(true);
-      expect(lead("pending-new:1").matches(".history-row-dot")).toBe(true);
+      expect(lead("newer").matches(".session-agent-placeholder")).toBe(true);
+      expect(lead("pending-new:1").matches(".session-agent-placeholder")).toBe(true);
     });
 
     it("hover action buttons sit flat on the row hover surface (no darker chip)", () => {
@@ -3670,7 +3672,7 @@ describe("Recent from the host", () => {
     expect(active.querySelector(".rail-twisty")?.getAttribute("data-repo-color")).toBe("blue");
     expect(active.querySelector(".rail-recent-title")?.firstElementChild?.className).toBe("rail-session-branch");
     expect(active.querySelector(".rail-recent-meta")?.textContent).toBe("alpha · 2m");
-    expect(active.querySelector(".provider-claude .provider-status-badge")?.getAttribute("data-dot")).toBe("working");
+    expect(active.querySelector(".rail-recent-meta .session-row-state")?.getAttribute("data-dot")).toBe("working");
     expect(active.firstElementChild?.classList.contains("provider-claude")).toBe(true);
     expect(active.querySelector(".rail-recent-meta .rail-twisty")).not.toBeNull();
     dispatch(window, { type: "sessionDot", id: "wt", dot: "needs-you" });

@@ -656,6 +656,16 @@ body.desk-ft-maximized .gfp-panel {
   padding: 10px 12px;
 }
 .gfp-viewer-body:has(.gfp-editor) { padding: 0; }
+.gfp-source {
+  position: relative;
+  padding-inline-start: calc(var(--tdl-num-w) + 8px);
+  flex: none;
+  font: 12px/1.45 var(--vscode-editor-font-family, Consolas, monospace);
+}
+.gfp-source-part { display: block; }
+.gfp-line-numbers { position: absolute; inset-block: 0; inset-inline-start: 0; user-select: none; pointer-events: none; }
+.gfp-line-numbers span { position: absolute; inset-inline: 0; }
+.gfp-line-numbers span::before { content: attr(data-line); }
 .gfp-viewer-body pre {
   margin: 0;
   white-space: pre-wrap;

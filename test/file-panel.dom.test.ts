@@ -1167,6 +1167,20 @@ describe("file panel syntax highlighting", () => {
     }),
   });
 
+  it("keeps numbers outside the source and bounds the gutter for large files", async () => {
+    const text = "one\r\n\r\n<script>\r\n" + "line\n".repeat(50000);
+    const h = harness({ read: async () => ({ ok: true, kind: "text", text, stamp: { mtimeMs: 1, size: text.length } }) });
+    await settle();
+    await h.panel.openPath("notes.txt");
+    const pre = h.document.querySelector(".gfp-viewer-body pre")!;
+    expect(pre.textContent).toBe(text);
+    expect(pre.querySelector("script")).toBeNull();
+    expect(pre.childElementCount).toBeLessThan(100);
+    const gutter = h.document.querySelector(".gfp-line-numbers")!;
+    expect(gutter.getAttribute("aria-hidden")).toBe("true");
+    expect(gutter.style.width).toBe("6ch");
+  });
+
   it("paints tokens in read mode", async () => {
     const h = sourceHarness();
     await settle();

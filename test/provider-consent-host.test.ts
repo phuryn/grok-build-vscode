@@ -131,6 +131,7 @@ describe("stored connection consent at the host boundary (#171)", () => {
     await s.onProjectsRailMessage({ type: "ready" }); // visibility handshake
     await idle();
     expect(s.locatedProviders().claude).toBe(true);
+    expect(s.providerStateMessage().providers).toContainEqual(expect.objectContaining({ id: "claude", connected: false, cliFound: true }));
     expect(s.providerConnections().claude).toBe(false);
     noAgentWork();
     expect(execGrokCli).not.toHaveBeenCalled();

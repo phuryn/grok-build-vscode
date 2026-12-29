@@ -435,6 +435,14 @@ function announceTrayOnce(): void {
   }
 }
 
+/** Both commands use the main window's rail, even with focus in a split chat. */
+function desktopChatAction(action: "new" | "search"): void {
+  const win = mainWindow;
+  if (!win?.isFocused() || win.webContents.isDestroyed()) return;
+  void win.webContents.executeJavaScript(`window.__grokDesktopChatAction?.("${action}")`, true)
+    .catch(() => { /* renderer not ready */ });
+}
+
 /** View-menu zoom → renderer `window.__grokFontScale` (CSS path). */
 function applyDesktopCssZoom(kind: "in" | "out" | "reset"): void {
   const win = mainWindow;
@@ -768,6 +776,8 @@ async function createApp(): Promise<void> {
   Menu.setApplicationMenu(
     buildDesktopAppMenu(
       {
+        newChat: () => desktopChatAction("new"),
+        searchChats: () => desktopChatAction("search"),
         addProjectFolder: () => {
           void sidebar?.addProjectFolder();
         },

@@ -3825,7 +3825,110 @@
       void loadChanges({});
     }
 
+    let stopLineNumbers;
+
+    // Keep the highlighted source intact for selection and multiline tokens.
+    // Index offsets once, then measure only a viewport of line starts.
+    function numberSource(body, pre) {
+      const starts = [0];
+      const runs = [];
+      const walker = doc.createTreeWalker(pre, 4 /* SHOW_TEXT */);
+      let offset = 0;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.data;
+        if (!text) continue;
+        runs.push({ node, offset });
+        const newline = /\r\n?|\n/g;
+        while (newline.exec(text)) starts.push(offset + newline.lastIndex);
+        offset += text.length;
+      }
+      if (starts.length > 1 && starts.at(-1) === offset) starts.pop();
+      // Chromium scans a text node's layout fragments for each range. Bound
+      // that scan on large unhighlighted files without adding line elements.
+      if (runs.length === 1 && !pre.childElementCount && starts.length > 1024) {
+        const text = runs[0].node.data;
+        const chunk = 512;
+        const pieces = doc.createDocumentFragment();
+        runs.length = 0;
+        for (let i = 0; i < starts.length; i += chunk) {
+          const node = doc.createTextNode(text.slice(starts[i], starts[i + chunk]));
+          runs.push({ node, offset: starts[i] });
+          const part = doc.createElement("span");
+          part.className = "gfp-source-part";
+          part.appendChild(node);
+          pieces.appendChild(part);
+        }
+        pre.replaceChildren(pieces);
+      }
+      const gutter = doc.createElement("div");
+      gutter.className = "gfp-line-numbers tdl-num";
+      gutter.setAttribute("aria-hidden", "true");
+      gutter.style.width = Math.max(4, String(starts.length).length + 1) + "ch";
+      const source = doc.createElement("div");
+      source.className = "gfp-source";
+      source.style.setProperty("--tdl-num-w", gutter.style.width);
+      source.append(gutter, pre);
+      body.appendChild(source);
+      if (!runs.length || !win.ResizeObserver) return;
+
+      const range = doc.createRange();
+      function lineTop(index) {
+        const position = starts[index];
+        let lo = 0, hi = runs.length;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (runs[mid].offset <= position) lo = mid;
+          else hi = mid;
+        }
+        const { node, offset } = runs[lo];
+        range.setStart(node, position - offset);
+        // A collapsed range at a newline can return the previous line or
+        // an empty rectangle. Measure the first character, including a blank line.
+        range.setEnd(node, position - offset + 1);
+        return range.getBoundingClientRect().top;
+      }
+      let frame = 0;
+      function paint() {
+        frame = 0;
+        if (!body.clientHeight) return;
+        const bounds = body.getBoundingClientRect();
+        const origin = lineTop(0);
+        const zoom = pre.currentCSSZoom || 1;
+        let lo = 0, hi = starts.length;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (lineTop(mid) < bounds.top) lo = mid;
+          else hi = mid;
+        }
+        const rows = doc.createDocumentFragment();
+        for (let i = lo; i < starts.length; ++i) {
+          const top = lineTop(i);
+          if (top > bounds.bottom) break;
+          const number = doc.createElement("span");
+          number.dataset.line = String(i + 1);
+          number.style.top = (top - origin) / zoom + "px";
+          rows.appendChild(number);
+        }
+        gutter.replaceChildren(rows);
+      }
+      function schedule() {
+        if (!frame) frame = win.requestAnimationFrame(paint);
+      }
+      const resize = new win.ResizeObserver(schedule);
+      resize.observe(body);
+      resize.observe(pre);
+      body.addEventListener("scroll", schedule);
+      stopLineNumbers = () => {
+        resize.disconnect();
+        win.cancelAnimationFrame(frame);
+        body.removeEventListener("scroll", schedule);
+        stopLineNumbers = undefined;
+      };
+      schedule();
+    }
+
     function renderViewer() {
+      stopLineNumbers?.();
       leaveChanges();
       const tab = currentTab();
       if (!tab) return showTree();
@@ -3951,7 +4054,7 @@
       } else {
         const pre = doc.createElement("pre");
         paintCode(pre, tab.draftText, tab.relPath);
-        body.appendChild(pre);
+        numberSource(body, pre);
       }
       viewer.appendChild(body);
       // Put the caret back where the repaint found it.
@@ -4649,6 +4752,7 @@
     }
 
     function destroy() {
+      stopLineNumbers?.();
       destroyed = true;
       if (mount.desktopResize) doc.body.classList.remove("desk-ft-resizing");
       cancelOperations();

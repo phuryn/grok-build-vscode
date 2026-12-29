@@ -156,6 +156,13 @@ The goal of layers (1)+(2) is to make the protocol surface and UI logic regressi
 
 ## What we test
 
+### Scanning chats, picking models and reading files
+
+- `session-pool`, `webview-ui`, `projects-rail`, `vscode-projects-rail` and `provider-logo` cover priority, incremental state changes, agent marks, local draft text, missing timestamps, the accessible Working label and motion rules. `provider-consent-host` and `webview-ui` cover discovery without starting an agent and the local-only installation hint.
+- `model-picker`, `model-picker-pages` and `picker-pin-live` check model and agent filtering, phone focus, Enter, arrows, both Escape steps, no matches and keeping one row per pin through host corrections.
+- `file-panel` checks source preservation, escaping and bounded markup on a 50,000-line file. `desktop-host-pure` checks File menu accelerators and dispatch on all three platforms.
+- Outside `npm test`, run `node scripts/chat-list-screens.mjs` after compilation. The isolated Electron window and touch Chromium use invented conversations. They check state height and contrast, motion, picker focus, selection across wrapped file lines and blank-line numbering. Electron also drives the application menu. Touch Chromium mounts shared components without the linked site's outer shell. Pass an output directory and optionally `--cpu` for two ten-second idle samples each with zero and five working chats.
+
 ### First-chat setup
 
 `test/chat-setup.test.ts` covers the disk claim, old-page skips, cohort-specific
@@ -672,7 +679,7 @@ happy-dom test locking in the native-Windows regressions this build fixed (plus 
 - **Composer visual states** — `composer-visual-states.dom.test.ts` drives the real renderer through empty Send, text, attachments alone, Queue and Stop, keeping the idle empty button enabled. It tests neutral programmatic focus and interaction-driven focus. The screens gates measure the painted round Send and touch bar targets, and the browser client's screens gate verifies the focus border and quiet, accent and Stop colors in both themes.
 - **Effort per model** — `effort-per-model.test.ts` checks the per-model store with the provider fallback, Opus High then Sonnet Low then Opus running at High, a new chat starting at its model's own level, Grok carrying the level inside `set_model`, no extra call when the level is already live or not offered, and a routine's model switch writing no project default or effort memory.
 - **Claude plan limits** — `subscription-usage.test.ts` reads every window from a measured `get_usage` reply and merges it with the per-reply window by period; `subscription-usage.dom.test.ts` checks the popover rows.
-- **Remote provider parity** — no `providerState` keeps legacy history rows dot-only; the minimal frame enables glyph+badge overlays only with two connected providers, groups the empty-session picker Grok-first, permits an empty cross-provider pick, scopes a non-empty Codex picker to Codex, withholds host-local account actions on the phone while device-login suites cover headless sign-in for all four providers
+- **Remote provider parity** — legacy history rows retain their agent and any available state. The minimal frame groups the empty-session picker Grok-first, permits an empty cross-provider pick, scopes a non-empty Codex picker to Codex, withholds host-local account actions on the phone while device-login suites cover headless sign-in for all four providers
 - **User-message dedup** — a `user_message_chunk` echoed live (grok ≥0.2.33) never doubles the optimistic bubble; only a `session/load` replay drives user bubbles
 - **Welcome version lifecycle** — flips to "Connected · v<version>" only when session start finishes, not at the bare ACP handshake; later busy toggles don't overwrite it
 - **Settings → About / Providers** — host-reported CLI versions include Muse; Grok, Codex and Claude have CLI update actions while Muse does not. `test/settings-surface.dom.test.ts`, `test/provider-cli-update.test.ts` and `test/muse-cli-version.test.ts` pin those surfaces and probes
@@ -688,7 +695,7 @@ happy-dom test locking in the native-Windows regressions this build fixed (plus 
   delete protection, and handoff session ownership.
 - The same suite checks all three plain-click destinations, live setting
   changes, and the rail target snapshot after replacing or closing tabs. It
-  covers green and red unread dots on covered tabs, clearing on visibility
+  covers unseen results and errors on covered tabs, clearing on visibility
   without focus, and idle protection for a covered tab.
 - The restore tests pass the first host's serialized panel state to a second
   host with the same workspace storage. They check reuse of the native panel,
@@ -697,7 +704,7 @@ happy-dom test locking in the native-Windows regressions this build fixed (plus 
   parked by navigation or close. The composer DOM suite checks that the panel
   saves the host key and keeps draft text when sending is blocked.
 - The separate Projects rail DOM tests cover the conversation and project
-  menus, mouse gestures, destination selection, open markers, unread dot
+  menus, mouse gestures, destination selection, open markers, unread state
   coexistence, and the capability check for older hosts. The
   composer, handoff, and star-card DOM tests exercise the shared chat script.
 - The VS Code integration suite opens two fake-provider conversations into
@@ -716,7 +723,7 @@ happy-dom test locking in the native-Windows regressions this build fixed (plus 
   focuses the existing tab, and that only one local surface can play a turn
   tone. `test/sound-notifications.dom.test.ts` exercises those tones and silent
   replays through the shared renderer. `test/input-needed-sound.dom.test.ts`
-  covers input-needed routing to one local surface while both receive the dot.
+  covers input-needed routing to one local surface while both receive the state.
 - The composer draft tests cover accepted and refused navigation, typing during
   a load, and provider identity changes. The host tests check that a rail open
   keeps a tab with a never-sent draft. Conversation editor and rewind tests check

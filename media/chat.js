@@ -2,7 +2,7 @@
   if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
   const { l10n, l10nHostDialog, formatWorktreeTooltip, railProjectCwd, recentRailGroups,
     USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage,
-    paintRailTabs, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage } = globalThis.GrokWebviewHelpers;
+    paintRailTabs, paintSessionState, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
   const editorChat = document.body.dataset.editorChat === "true";
   const canTrackLocalChatFocus = document.body.dataset.localChatFocus === "true";
@@ -1092,7 +1092,7 @@
     // also the compatibility gate for the new inline rename affordance.
     sessionName: null,
     sessionNameEditing: null,
-    // Dashboard dot per grok-session id (id → "working"|"needs-you"|"unread"|
+    // Chat state per session id (id → "working"|"needs-you"|"unread"|
     // "error"|"none"). The host computes the value (live status + persisted unread
     // badge); the webview just paints it. Sent in full on each `sessions` message
     // and patched incrementally by `sessionDot`.
@@ -5485,7 +5485,8 @@
     }
     pickerPage = page;
     renderModelPicker();
-    const target = returnTo ? gearPopover.querySelector(`[data-picker-page="${returnTo}"]`) : gearPopover.querySelector(".picker-page-back");
+    const filter = !compactComposer && !remoteUsesTouchComposer() && gearPopover.querySelector(".model-filter input");
+    const target = filter || (returnTo ? gearPopover.querySelector(`[data-picker-page="${returnTo}"]`) : gearPopover.querySelector(".picker-page-back"));
     target?.focus({ preventScroll: true });
   }
 
@@ -5506,7 +5507,7 @@
     const focused = samePage && gearPopover.contains(document.activeElement) ? document.activeElement : null;
     const focusedOption = focused?.closest(".model-picker-option");
     const focusedKey = focusedOption?.dataset.modelKey;
-    const focusedCopy = focusedOption?.hasAttribute("data-pinned");
+    const oldFilter = samePage && gearPopover.querySelector(".model-filter input");
     if ((pickerPage === "mode" && !modeAvailable) || (pickerPage === "effort" && (!currentModel() || !modelOffersEffort(currentModel())))) pickerPage = "main";
     state.gearView = "model";
     gearPopover.replaceChildren();
@@ -5639,7 +5640,6 @@
       const row = document.createElement("div");
       row.className = "model-picker-option";
       row.dataset.modelKey = keyFor(m);
-      if (parent !== list) row.dataset.pinned = "";
       row.classList.toggle("active", active);
       row.appendChild(el);
       if (pickerPage === "more" && modelPins && pinnable(m)) {
@@ -5655,12 +5655,13 @@
           const pinned = !modelPins.has(key);
           if (pinned) modelPins.add(key);
           else modelPins.delete(key);
-          refreshPickerPins();
+          refreshPickerPins(pinned ? undefined : key);
           vscode.postMessage({ type: "toggleModelPin", provider: modelProvider, modelId: m.modelId, pinned });
         };
         row.appendChild(pin);
       }
       parent.appendChild(row);
+      return row;
     };
     const addManageProvidersRow = () => {
       // Worktree actions keep their existing home, outside the model scroller.
@@ -5725,71 +5726,86 @@
       restorePickerFocus(focused);
       return;
     }
-    const refocus = (key, copy, control) => {
-      const options = [...list.querySelectorAll(".model-picker-option")].filter(row => row.dataset.modelKey === key);
-      const row = options.find(row => row.hasAttribute("data-pinned") === copy) || options.at(-1);
-      const button = row?.querySelector(control.dataset.modelPin ? ".model-picker-pin" : ".model-picker-row");
-      if (button && !button.disabled) {
-        button.focus({ preventScroll: true });
-        button.scrollIntoView?.({ block: "nearest" });
-      } else restorePickerFocus(control);
-    };
-    // Keep the full catalog and its focus targets mounted. Only the shortcuts
-    // change when a pin is toggled or a host corrects our optimistic order.
-    refreshPickerPins = () => {
-      const active = document.activeElement;
-      const previous = active?.closest(".model-picker-option[data-pinned]");
-      const pinnedRows = () => [...list.querySelectorAll(".model-picker-option[data-pinned]")];
-      const previousIndex = previous ? pinnedRows().indexOf(previous) : -1;
-      const top = scroller.scrollTop;
-      const anchor = list.querySelector(".model-picker-option:not([data-pinned])");
-      const before = anchor?.offsetTop;
-      list.querySelectorAll("[data-pinned], .model-pinned-heading, .model-pin-separator").forEach(el => el.remove());
-      list.querySelectorAll(".model-picker-pin").forEach(paintModelPin);
-      const pinned = [...(modelPins || [])].map(key => byKey.get(key)).filter(Boolean);
-      if (pinned.length) {
-        const shortcuts = document.createDocumentFragment();
-        if (grouped) addHeading(l10n("Pinned"), "model-pinned-heading", shortcuts);
-        pinned.forEach(m => renderModelRow(m, shortcuts));
-        if (!grouped) {
-          const separator = document.createElement("div");
-          separator.className = "popover-sep model-pin-separator";
-          separator.setAttribute("aria-hidden", "true");
-          shortcuts.appendChild(separator);
-        }
-        list.prepend(shortcuts);
-      }
-      // A toggle from the Pinned section keeps that section where it is, so
-      // the next pinned row slides under the finger; one from the catalog keeps
-      // the catalog row still instead.
-      if (top && anchor && !previous) scroller.scrollTop = top + anchor.offsetTop - before;
-      const key = previous?.dataset.modelKey;
-      if (key && pinnedRows().some(row => row.dataset.modelKey === key)) refocus(key, true, active);
-      else if (previous) {
-        // Unpinned from the Pinned section: stay there, on the row that took
-        // its place, and never scroll down to the model's catalog row.
-        const rows = pinnedRows();
-        const row = rows[Math.min(previousIndex, rows.length - 1)];
-        const sameKind = active.dataset.modelPin ? ".model-picker-pin" : ".model-picker-row";
-        const target = row?.querySelector(sameKind) ||
-          [...list.querySelectorAll(`.model-picker-option ${sameKind}`)].find(button => button.closest(".model-picker-option").dataset.modelKey === key);
-        target?.focus({ preventScroll: true });
-      } else if (list.contains(active)) active.scrollIntoView?.({ block: "nearest" });
-    };
-    let group = "";
-    for (const m of models) {
+    const field = document.createElement("div");
+    field.className = "model-filter";
+    field.innerHTML = ICON.search;
+    field.firstElementChild.setAttribute("aria-hidden", "true");
+    const filter = document.createElement("input");
+    filter.type = "text";
+    filter.autocomplete = "off";
+    filter.spellcheck = false;
+    filter.enterKeyHint = "go";
+    filter.placeholder = l10n("Find a model");
+    filter.setAttribute("aria-label", filter.placeholder);
+    filter.value = oldFilter?.value || "";
+    field.appendChild(filter);
+    scroller.before(field);
+
+    // Keep one button pair per model through filtering, pin moves and host corrections.
+    const options = models.map(m => {
       const provider = m.provider || state.activeProvider;
-      if (grouped && provider !== group) {
-        addHeading(provider === "vibe" ? l10n("Mistral Vibe (experimental)") : providerDisplayName(provider), "model-provider-heading");
-        group = provider;
+      return { provider, key: keyFor(m), row: renderModelRow(m),
+        search: [modelPickerLabel(m), m.modelId, providerDisplayName(provider), provider].join(" ").toLowerCase() };
+    });
+    const pinOptions = new Map(options.filter(o => byKey.has(o.key)).map(o => [o.key, o]));
+    refreshPickerPins = unpinned => {
+      const query = filter.value.trim().toLowerCase();
+      const matches = option => option?.search.includes(query);
+      const active = list.contains(document.activeElement) ? document.activeElement : null;
+      const prior = active?.closest(".model-picker-option");
+      const index = [...list.querySelectorAll("[data-pinned]")].indexOf(prior);
+      const top = list.scrollTop;
+      const pins = [...(modelPins || [])].map(key => pinOptions.get(key)).filter(matches);
+      const rows = document.createDocumentFragment();
+      if (pins.length) addHeading(l10n("Pinned"), "model-pinned-heading", rows);
+      for (const { row } of pins) {
+        row.dataset.pinned = "";
+        rows.appendChild(row);
       }
-      renderModelRow(m);
-    }
+      let group = "";
+      for (const option of options) {
+        const { provider, key, row } = option;
+        if (!matches(option) || (pinOptions.has(key) && modelPins?.has(key))) continue;
+        if (grouped && provider !== group) {
+          addHeading(provider === "vibe" ? l10n("Mistral Vibe (experimental)") : providerDisplayName(provider), "model-provider-heading", rows);
+          group = provider;
+        }
+        delete row.dataset.pinned;
+        rows.appendChild(row);
+      }
+      if (!rows.childElementCount && query) {
+        const empty = document.createElement("div");
+        empty.className = "model-filter-empty";
+        empty.setAttribute("role", "status");
+        empty.textContent = l10n("No matching models");
+        rows.appendChild(empty);
+      }
+      list.replaceChildren(rows);
+      list.querySelectorAll(".model-picker-pin").forEach(paintModelPin);
+      list.scrollTop = top;
+      if (active) {
+        const replacement = unpinned === prior?.dataset.modelKey && index >= 0
+          ? pins[Math.min(index, pins.length - 1)]?.row.querySelector(".model-picker-pin") : null;
+        (replacement || active).focus({ preventScroll: true });
+        if (!unpinned) active.scrollIntoView?.({ block: "nearest" });
+      }
+    };
+    filter.oninput = () => {
+      refreshPickerPins();
+      list.scrollTop = 0;
+    };
     refreshPickerPins();
     addManageProvidersRow();
     scroller.scrollTop = scroll;
-    if (focusedKey) refocus(focusedKey, focusedCopy, focused);
-    else restorePickerFocus(focused);
+    if (oldFilter && focused === oldFilter) {
+      filter.focus({ preventScroll: true });
+      filter.setSelectionRange(oldFilter.selectionStart, oldFilter.selectionEnd);
+    } else if (focusedKey) {
+      const row = options.find(o => o.key === focusedKey)?.row;
+      const button = row?.querySelector(focused.dataset.modelPin ? ".model-picker-pin" : ".model-picker-row");
+      if (button?.isConnected && !button.disabled) button.focus({ preventScroll: true });
+      else restorePickerFocus(focused);
+    } else restorePickerFocus(focused);
   }
 
   function restorePickerFocus(focused) {
@@ -6705,7 +6721,7 @@
       effortBaseline = null;
     }
     syncModelChip();
-    // The picker restores the exact focused row, including its catalog copy.
+    // Keep focus on the same model through the preview.
     renderModelPicker();
   }
 
@@ -6950,23 +6966,6 @@
     if (ownsApp) renderGearApp(addPopover);
   }
 
-  // Dashboard dot in the history dropdown. Gray (the `none` default) at rest; the
-  // labels double as the dot's tooltip (none → no tooltip).
-  const DOT_LABEL = {
-    working: "Working",
-    "needs-you": "Needs you",
-    unread: "Finished while no view was watching",
-    error: "Errored while no view was watching",
-  };
-
-  function applySessionDot(dot, value) {
-    const v = DOT_LABEL[value] ? value : "none";
-    const base = dot.classList.contains("provider-status-badge") ? "provider-status-badge" : "history-row-dot";
-    dot.className = base + " dot-" + v;
-    dot.dataset.dot = v;
-    dot.title = DOT_LABEL[value] || "";
-  }
-
   function showProviderGlyphs() {
     return state.providersKnown && state.providers.filter((provider) => provider.connected).length > 1;
   }
@@ -7063,12 +7062,11 @@
     return `<svg class="provider-logo" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="${PROVIDER_LOGO_PATHS[id]}"></path></svg>`;
   }
 
-  function makeProviderGlyph(provider, dotValue, sessionId) {
+  function makeProviderGlyph(provider) {
     if (!Object.hasOwn(PROVIDER_LOGO_PATHS, provider)) {
-      const dot = document.createElement("span");
-      dot.setAttribute("data-session-dot", sessionId);
-      applySessionDot(dot, dotValue);
-      return dot;
+      const placeholder = document.createElement("span");
+      placeholder.className = "session-agent-placeholder";
+      return placeholder;
     }
     const id = provider;
     const glyph = document.createElement("span");
@@ -7076,26 +7074,20 @@
     glyph.innerHTML = providerLogoMarkup(id, true);
     glyph.title = providerDisplayName(id);
     glyph.setAttribute("aria-label", glyph.title);
-    if (sessionId) {
-      const badge = document.createElement("span");
-      badge.className = "provider-status-badge";
-      badge.setAttribute("data-session-dot", sessionId);
-      applySessionDot(badge, dotValue);
-      glyph.appendChild(badge);
-    }
     return glyph;
   }
 
-  // Cheap incremental update for a single dot when a `sessionDot` arrives while the
-  // popover is open — no full re-render.
-  // `root` defaults to the popover. The projects rail carries the same
-  // `data-session-dot` attribute, and one id can be on screen in both at once,
-  // so callers patch each surface they have rather than assuming one home.
-  function patchSessionDot(id, root) {
-    const host = root || historyPopover;
-    if (!host) return;
-    const sel = "[data-session-dot=\"" + (window.CSS && CSS.escape ? CSS.escape(id) : id) + "\"]";
-    for (const dot of host.querySelectorAll(sel)) applySessionDot(dot, state.dots[id]);
+  function hasLocalDraft(id) {
+    const draft = composerDrafts.get(id);
+    return id !== composerSessionId && !pendingComposerDrafts.has(id) && !draft?.worktreeDraftKey && !!draft?.text?.trim();
+  }
+
+  function patchSessionState(id) {
+    if (!id) return;
+    const selector = '[data-session-dot="' + CSS.escape(id) + '"]';
+    for (const root of [historyPopover, rail()]) {
+      if (root) for (const slot of root.querySelectorAll(selector)) paintSessionState(slot, state.dots[id], hasLocalDraft(id));
+    }
   }
 
   // Repo identity, mirroring the host's own `normalizeRepoPath`: trailing
@@ -7603,7 +7595,7 @@
       row.className = "history-row" + (active ? " active" : "");
       row.dataset.sessionId = s.id || "";
 
-      const agent = makeProviderGlyph(sessionAgentId(s), state.dots[s.id], s.id);
+      const agent = makeProviderGlyph(sessionAgentId(s));
 
       if (state.renamingSessionId === s.id) {
         const main = document.createElement("div");
@@ -7671,7 +7663,7 @@
         const cwd = recentProjectCwd(s) || state.selectedRepoCwd;
         const mark = cwd ? railSessionProjectMark(cwd) : undefined;
         const meta = appendSessionIdentity(row, { mark, label, branch, project: cwd ? railRepoLabelFor(cwd) : "",
-          time: s.updatedAt, agent, history: true });
+          time: s.updatedAt, agent, dot: state.dots[s.id], draft: hasLocalDraft(s.id), history: true });
         if (s.numMessages) meta.title = l10n("{0} msg", s.numMessages);
 
         // Whole row is the click target; the rename/delete buttons below
@@ -9649,6 +9641,8 @@
       restoreMentionDraft(projectText ?? draft?.text ?? "");
       setComposerRestoredChips(draft?.chips || []);
     }
+    patchSessionState(previousSessionId);
+    patchSessionState(sessionId);
     composerNewDraftKey = null;
     composerEditProjectKey = null;
     slashPopover.hidden = true;
@@ -12535,7 +12529,7 @@
       row.click();
     };
 
-    const agent = makeProviderGlyph(sessionAgentId(s), state.dots[s.id], s.id);
+    const agent = makeProviderGlyph(sessionAgentId(s));
 
     const label = document.createElement("span");
     label.className = "rail-session-name";
@@ -12555,7 +12549,7 @@
     const cwd = showProject ? recentProjectCwd(s) || repo.cwd : repo.cwd;
     const project = showProject ? railRepoLabelFor(cwd) : undefined;
     const mark = showProject ? railSessionProjectMark(cwd) : undefined;
-    appendSessionIdentity(row, { mark, label, branch, project, time: s.updatedAt, agent });
+    appendSessionIdentity(row, { mark, label, branch, project, time: s.updatedAt, agent, dot: state.dots[s.id], draft: hasLocalDraft(s.id) });
     // The click is waiting for a load another view started (sessionOpening).
     const opening = state.railTransition;
     if (mainActive && opening && opening.kind === "resume" && opening.queued && opening.sessionId === s.id) {
@@ -15811,6 +15805,22 @@
     return true;
   }
 
+  function paintFoundAgents() {
+    if (IS_REMOTE || state.onboardingMode !== "connect-agent") return;
+    for (const card of document.querySelectorAll("#welcome-onboarding .onb-agent-tile")) {
+      const agent = state.providers.find(p => p.id === card.dataset.provider);
+      const found = agent?.cliFound || agent?.agyCli?.installed || agent?.vibeCli?.installed;
+      const note = card.querySelector(".onb-found");
+      if (!found) note?.remove();
+      else if (!note) {
+        const hint = document.createElement("small");
+        hint.className = "onb-found";
+        hint.textContent = l10n("Found on this computer");
+        card.querySelector("small").after(hint);
+      }
+    }
+  }
+
   function showOnboarding(mode, info, beforeRender) {
     info = info || {};
     if (!onboardingAdvertised(mode, info)) return;
@@ -15934,6 +15944,7 @@
             `</button>` : "") +
           `</div>` +
         `</div>`;
+      paintFoundAgents();
     } else if (mode === "missing-cli") {
       if (ver) setWelcomeStatus("CLI not installed", false);
       if (IS_REMOTE) {
@@ -28672,6 +28683,7 @@ ${fullText}`
         // sends no frame at all, and a locally-set flag would spin forever.
         // Absent means idle, which is also what every pre-refresh host means.
         state.providersChecking = msg.checking === true;
+        paintFoundAgents();
         if (connectWizard?.provider === "vibe") renderConnectWizard();
         if (state.onboardingMode === "missing-vibe" || state.onboardingMode === "vibe-login") {
           paintVibeCard(state.onboardingMode, $("welcome-onboarding"));
@@ -29197,6 +29209,7 @@ ${fullText}`
               : [draft?.text, msg.text].filter(Boolean).join("\n\n"),
             chips: [...chips.values()],
           });
+          patchSessionState(msg.sessionId);
           if (unboundRestore) saveComposerDrafts();
           break;
         }
@@ -31403,8 +31416,7 @@ ${fullText}`
       case "sessionDot":
         if (msg.dot && msg.dot !== "none") state.dots[msg.id] = msg.dot;
         else delete state.dots[msg.id];
-        if (!historyPopover.hidden) patchSessionDot(msg.id);
-        patchSessionDot(msg.id, rail());
+        patchSessionState(msg.id);
         break;
       case "projectDirListing":
         handleProjectDirListing(msg);
@@ -31510,6 +31522,29 @@ ${fullText}`
     renderMic();
   }
   newBtn.onclick = () => beginNewSession();
+  if (IS_DESKTOP_CLIENT && !IS_REMOTE && !editorChat) {
+    window.__grokDesktopChatAction = action => {
+      if (document.body.dataset.modalAbove || $("settings-overlay") || $("preview-overlay") ||
+          document.querySelector("dialog[open]:not(.model-sheet)")) return;
+      closePopovers();
+      const start = document.querySelector(".rail-new-session");
+      if (action === "new" && !start?.hasAttribute("aria-haspopup")) {
+        (start || newBtn).click();
+        return;
+      }
+      const compact = document.body.classList.contains("desk-split-compact");
+      if (compact ? document.body.dataset.splitDrawer !== "projects" : document.body.classList.contains("desk-rail-collapsed")) {
+        $("desk-rail-open-btn")?.click();
+      }
+      if (action === "new") start?.click();
+      else if (action === "search") {
+        const search = $("rail-search");
+        if (search?.closest(".rail-search-wrap")?.hidden) $("rail-search-toggle")?.click();
+        search?.focus();
+        search?.select();
+      }
+    };
+  }
   fillSessionHeadActions();
   // Desktop and cloud ship the rail mount in the first HTML frame. Paint the
   // skeleton before catalog frames arrive so the window never starts
@@ -31531,6 +31566,44 @@ ${fullText}`
     }
   };
   gearPopover.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.defaultPrevented) return;
+    const filter = gearPopover.querySelector(".model-filter input");
+    if (filter && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const inField = e.target === filter;
+      const row = e.target.closest(".model-picker-row");
+      if (e.key === "Escape" && filter.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        filter.value = "";
+        filter.oninput();
+        if (!compactComposer || inField) filter.focus();
+        else gearPopover.querySelector(".picker-page-back").focus();
+        return;
+      }
+      if (e.key === "Enter" && (inField || row)) {
+        e.preventDefault();
+        const match = row || gearPopover.querySelector(".model-picker-row:not(:disabled)");
+        if (match && !match.disabled) {
+          match.click();
+          if (!gearPopover.hidden) closePopovers();
+        }
+        return;
+      }
+      if ((inField || row) && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        const choices = [filter, ...gearPopover.querySelectorAll(".model-picker-row:not(:disabled)")];
+        const next = choices.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1);
+        choices[(next + choices.length) % choices.length].focus();
+        return;
+      }
+      if (!inField && e.key.length === 1 && e.key !== " " && !compactComposer && !remoteUsesTouchComposer()) {
+        e.preventDefault();
+        filter.focus();
+        filter.value += e.key;
+        filter.oninput();
+        return;
+      }
+    }
     if (pickerSheet.open && e.key === "Tab") {
       const buttons = [...gearPopover.querySelectorAll("button:not(:disabled)")].filter(button => button.tabIndex >= 0);
       if (e.shiftKey && document.activeElement === buttons[0] || !e.shiftKey && document.activeElement === buttons.at(-1)) {

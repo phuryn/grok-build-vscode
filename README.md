@@ -51,6 +51,8 @@ AFK Pilot defaults to the **Secondary Side Bar** (right side, next to other AI t
 
 The desktop app is called **AFK Pilot**. Until November 2026 it was Grok Build Desktop, and the installer files and the macOS app bundle keep that name so updates find them. A standalone app for **macOS** (Apple Silicon + Intel), **Windows** (x64) and **Linux** (x86_64 AppImage, or a Debian package). Same agent UI as the extension; no VS Code required. The macOS app needs macOS 13 Ventura or later; Macs on older versions keep the version they have; 4.17.37 is the last release that runs there.
 
+In the desktop app, the **File** menu lists **New Chat** (Ctrl+N or Cmd+N) and **Search Chats** (Ctrl+K or Cmd+K).
+
 **1. Download** the installer from **[afkpilot.com/desktop](https://afkpilot.com/desktop)** — it detects your platform and offers the right build. Asset names:
 
 | Platform | File |
@@ -351,7 +353,7 @@ For Grok, Codex and Claude, a card for a **command** offers a third answer: **Ye
 <details>
 <summary><strong>Modes — Agent, Plan & Auto accept</strong></summary>
 
-Open the model pill and choose Mode — even mid-turn, so you can flip to **Auto accept** to stop approving cards without stopping Grok. Plan mode and the approve-everything mode (Auto accept, or Bypass permissions and Allow all where the agent calls it that) also have a label above the composer that opens Mode directly. The picker shows your pinned models and the current one (before you pin any, each connected agent's default and a few of the current agent's models), then Effort, Mode, and More models for the full catalog and pinning. Each agent's own modes, such as Claude's and Antigravity's **Auto mode**, Codex's **Ask for approval** and Muse Code's approval modes, are in its section above. **Grok Plan** combines the CLI's own edit refusal with the extension's gate on delegated writes and non-read-only commands until you approve the plan (see [How it works](#how-it-works)); Codex and Claude enforce planning in their adapter/CLI. **Auto accept** approves actions automatically: on Claude and on Antigravity it answers once and never saves an allow rule, and on Codex it is Codex's own full access. Approving a Grok plan turns Auto accept back on only when your remembered mode is Auto accept, or when you have none remembered and the default is; otherwise it lands in Agent. Cancelling a plan lands in Agent and leaves the remembered mode alone. With no remembered choice, Muse starts in Auto-review on Windows and cloud machines where Muse offers the profile, and Antigravity starts in Auto mode where the CLI offers it. Muse otherwise starts in Allow all on a new install and Prompt unmatched on an existing install. Antigravity otherwise starts in its Default (Agent mode), which asks before running commands. Grok starts in Auto accept on a new install and Agent on an existing install. Claude starts in Auto and Codex in Agent (its auto-review mode). Your remembered choice wins for a new conversation wherever that mode is offered; Claude and Antigravity start in Bypass permissions (their name for Auto accept) only when you picked it in them; reopening a conversation does not apply it. A Muse conversation reopens in its own approval mode where that mode is offered (On request becomes Prompt unmatched on Windows).
+Open the model pill and choose Mode — even mid-turn, so you can flip to **Auto accept** to stop approving cards without stopping Grok. Plan mode and the approve-everything mode (Auto accept, or Bypass permissions and Allow all where the agent calls it that) also have a label above the composer that opens Mode directly. The picker shows your pinned models and the current one (before you pin any, each connected agent's default and a few of the current agent's models), then Effort, Mode, and More models for the full catalog, filtering and pinning. Each agent's own modes, such as Claude's and Antigravity's **Auto mode**, Codex's **Ask for approval** and Muse Code's approval modes, are in its section above. **Grok Plan** combines the CLI's own edit refusal with the extension's gate on delegated writes and non-read-only commands until you approve the plan (see [How it works](#how-it-works)); Codex and Claude enforce planning in their adapter/CLI. **Auto accept** approves actions automatically: on Claude and on Antigravity it answers once and never saves an allow rule, and on Codex it is Codex's own full access. Approving a Grok plan turns Auto accept back on only when your remembered mode is Auto accept, or when you have none remembered and the default is; otherwise it lands in Agent. Cancelling a plan lands in Agent and leaves the remembered mode alone. With no remembered choice, Muse starts in Auto-review on Windows and cloud machines where Muse offers the profile, and Antigravity starts in Auto mode where the CLI offers it. Muse otherwise starts in Allow all on a new install and Prompt unmatched on an existing install. Antigravity otherwise starts in its Default (Agent mode), which asks before running commands. Grok starts in Auto accept on a new install and Agent on an existing install. Claude starts in Auto and Codex in Agent (its auto-review mode). Your remembered choice wins for a new conversation wherever that mode is offered; Claude and Antigravity start in Bypass permissions (their name for Auto accept) only when you picked it in them; reopening a conversation does not apply it. A Muse conversation reopens in its own approval mode where that mode is offered (On request becomes Prompt unmatched on Windows).
 
 ![The model picker's Mode page: Agent, Plan and Auto accept](docs/screenshots/agent_modes.png)
 
@@ -378,32 +380,35 @@ Each workflow row shows its icon, name, a dot per step (per agent on Muse; past 
 </details>
 
 <details>
-<summary><strong>Session history</strong> — parallel sessions with status dots; resume, rename, search & clear</summary>
+<summary><strong>Session history</strong> — see which chats need you; resume, rename, search & clear</summary>
 
 **History** lists this project's sessions from the last 30 days, newest first (older ones stay on disk, unlisted). Open it from the clock icon at the desk or from the header's **⋯** on a touch screen in a narrow window, where it opens as a page. Click a row to resume with its transcript intact. The row actions let you rename it or, where supported, delete it. The **search box** filters that whole list, older sessions load as you scroll, and **Clear all history** clears this project's supported provider histories while keeping open conversations. Muse history cannot be deleted here and is kept.
 
-Sessions run in **parallel**: start a new one from the header while another is mid-turn and switch between them from this list — the one you leave keeps working in the background, and switching back is instant, with no reload. A **status dot** on each row's agent logo tells you what it's doing:
+Sessions run in **parallel**: start a new one from the header while another is mid-turn and switch between them from this list — the one you leave keeps working in the background, and switching back is instant, with no reload.
 
-| Dot | Meaning |
+In **Recent**, **Projects** and **History**, look beside the project name or at the end of the row.
+
+| What you see | What it means |
 |---|---|
-| 🔵 Blue | Working |
-| 🟡 Yellow | Needs you — a permission, question, or plan is waiting |
-| 🟢 Green | Finished, with results you haven't opened yet |
-| 🔴 Red | Finished with an error you haven't opened |
-| No dot | At rest |
+| **Needs you** | A permission, question or plan is waiting for your answer. |
+| **Failed** | The agent hit an error you haven't seen. |
+| Ring beside the time | The agent is working. The ring stays still with reduced motion. |
+| **Done** | A result is ready that you haven't seen. |
+| Pencil and **Draft** | You left unsent text in this view on this device. |
+| Time alone | No update is waiting. |
 
-The green/red dot is an **unread badge** — it survives a VS Code restart and clears when you open the session, so after firing off a few agents the green dots are exactly the results waiting for you.
+**Done** and **Failed** survive a restart and clear when you open the chat. Each view keeps its own drafts.
 
 **Desk alerts** tell you when a turn finishes, fails or waits for you while you are not looking at it: a toast in VS Code when its window is in the background or no open chat shows that conversation, or a system notification on Windows and macOS when the standalone app's window is in the background. Click one to open that conversation.
 
-<img src="docs/screenshots/session_history.webp" width="600" alt="The history list open over a chat: conversations with their agent’s mark, a blue dot on a working one and a green dot on an unread one">
+<img src="docs/screenshots/session_history.webp" width="280" alt="History showing Needs you, a working ring, Failed, Done and Draft alongside the agent for each chat">
 
 </details>
 
 <details>
 <summary><strong>Split view</strong> — several conversations on screen at once</summary>
 
-**In VS Code and its forks**, open a conversation in an editor tab beside your files: **Open to the side** in a Projects row's menu, Ctrl/Cmd-click the row, or middle-click it. Each tab is a full chat with its own draft; drag tabs into editor groups to see two or more side by side. A plain click opens a conversation in the chat you used last, and when that is a tab, brings forward the tab already showing the conversation if there is one, and opens a new tab rather than reuse one holding the unsent draft of a new conversation; `grok.openConversationIn` makes that always the sidebar, or always a tab. In Projects, the conversation in that chat has the stronger highlight, and conversations open in other chats a lighter one. While tabs are open, a reply that finishes in a conversation that no chat here is showing and no connected phone or browser has open gets the green dot. Tabs come back after a window reload. Closing one doesn't stop its agent, but it does stop [other agents that this chat started as subagents](docs/guides/run-another-agent.md).
+**In VS Code and its forks**, open a conversation in an editor tab beside your files: **Open to the side** in a Projects row's menu, Ctrl/Cmd-click the row, or middle-click it. Each tab is a full chat with its own draft; drag tabs into editor groups to see two or more side by side. A plain click opens a conversation in the chat you used last, and when that is a tab, brings forward the tab already showing the conversation if there is one, and opens a new tab rather than reuse one holding the unsent draft of a new conversation; `grok.openConversationIn` makes that always the sidebar, or always a tab. In Projects, the conversation in that chat has the stronger highlight, and conversations open in other chats a lighter one. While tabs are open, a reply that finishes in a conversation that no chat here is showing and no connected phone or browser has open shows **Done**. Tabs come back after a window reload. Closing one doesn't stop its agent, but it does stop [other agents that this chat started as subagents](docs/guides/run-another-agent.md).
 
 **In the standalone app**, open a chat beside the others the same ways. Every open chat shares the window: chats fill columns from left to right, up to three rows per column, each with its own Files panel. Drag the lines between columns, between stacked chats, and between a chat and its Files to resize them. Double-click a line between columns to reset the column widths, a line between stacked chats to reset that column's heights, or the line beside Files to set Files to 280 px, or less where the chat is narrow. The layout comes back with the window's chats after a restart.
 
@@ -493,7 +498,7 @@ Type `/imagine <prompt>` (or `/imagine-video <prompt>`) and the result renders *
 
 Click the model chip in the composer once the models have loaded. Most model changes within a provider apply live. Pick another connected provider in an idle conversation and confirm to open a linked chat in the same worktree. The earlier chat becomes read-only. Your next message gives the new provider the earlier transcript and a short excerpt. Use **Continued from** and **Continued in** to move between the chats. Opening the earlier chat from history shows it read-only with a card that opens the new chat. Picking another provider in an empty chat switches it in place.
 
-Open **More models** and pin a favorite from its row. It then has a shortcut on the picker's first page. The model stays in its original list too. Unpin it from either row under **More models**.
+Open **More models** and type a model or agent name, such as **codex**. On a phone, tap **Find a model** to type. Enter picks the first match. Escape clears the filter, then closes the picker. Pin a favorite for a shortcut on the first page. Under **More models** it appears once, in **Pinned**, where you can unpin it.
 
 </details>
 

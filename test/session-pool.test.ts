@@ -164,11 +164,12 @@ describe("selectReapable — LRU cap", () => {
   });
 });
 
-describe("computeDot — the dashboard dot color", () => {
-  it("live status wins: working → working, needs-you → needs-you", () => {
+describe("computeDot — chat row priority", () => {
+  it("shows an unanswered request first, then an unseen error, then work", () => {
     expect(computeDot({ liveStatus: "working" })).toBe("working");
     expect(computeDot({ liveStatus: "needs-you" })).toBe("needs-you");
     // ...even if the session is also flagged unread.
+    expect(computeDot({ liveStatus: "working", unread: true, unreadError: true })).toBe("error");
     expect(computeDot({ liveStatus: "working", unread: true })).toBe("working");
     expect(computeDot({ liveStatus: "needs-you", unread: true, unreadError: true })).toBe("needs-you");
   });
