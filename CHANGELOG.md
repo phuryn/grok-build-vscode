@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- On desktop, press Enter as soon as you can type. Your message waits for the chat to open. If it can’t open, the text goes back in the box.
+- The desktop app can use the Codex process for your chat to list past conversations, saving memory at startup.
+
 ## 5.4.1 — 2026-12-29
 
 **Links in a command's output work.**

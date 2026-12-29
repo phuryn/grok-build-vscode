@@ -300,6 +300,7 @@ describe("provider config host dispatch", () => {
   it.each([false, true])("loads the shared editor assets in real generated HTML (desktop=%s)", (desktop) => {
     const sidebar = host();
     sidebar.host.canSwitchWorkspaceFolder = desktop;
+    sidebar.host.getConfiguration = () => ({ get: (_key: string, fallback: unknown) => fallback });
     sidebar.context = { extensionUri: Uri.file(path.resolve(__dirname, "..")) };
     sidebar.showThinking = () => false;
     sidebar.chatFontScale = () => 1;

@@ -61,6 +61,22 @@ function host(saved: Record<string, any> = {}) {
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe("a cold start reopens the conversation the window last showed (#233)", () => {
+  it.each(["loaded", "failed", "replaced"])("acknowledges only the requested desktop restore (%s)", async outcome => {
+    const { s } = host({ [KEY]: { [normalizeRepoPath(dir)]: "remembered" } });
+    s.host.canSwitchWorkspaceFolder = true;
+    const postMessage = vi.fn();
+    s.view = { webview: { postMessage } };
+    s.openSession = async () => {
+      const sessionId = outcome === "replaced" ? "new" : "remembered";
+      s.focused.activeSessionId = sessionId;
+      if (outcome !== "failed") s.focused.client = { sessionId };
+    };
+    s.postInitialState();
+    await settle();
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: "desktopLaunchSettled", sessionId: outcome === "loaded" ? "remembered" : null,
+    }));
+  });
   it("opens the remembered conversation instead of a blank session", async () => {
     const { s } = host({ [KEY]: { [normalizeRepoPath(dir)]: "conv-1" } });
     s.postInitialState();

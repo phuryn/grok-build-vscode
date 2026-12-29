@@ -4397,7 +4397,11 @@ export class GrokSidebar {
       localResourceRoots: this.chatLocalResourceRoots(),
     };
     this.chatReadyForHandoff = false;
-    view.webview.html = this.getHtml(view.webview, false, this.focused.provider);
+    const reopen = this.host.canSwitchWorkspaceFolder && !this.focused.client && !this.focused.hasHistory
+      ? this.conversationToReopen() : undefined;
+    const agent = reopen ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[reopen]?.provider ?? "grok"
+      : this.focused.provider;
+    view.webview.html = this.getHtml(view.webview, false, agent);
     if (view.visible) this.noteChatPanelOpened();
     // Message handlers run async; without this catch a throw (e.g. an fs error
     // in an image-attach path) becomes a silent unhandled rejection and the
@@ -5196,6 +5200,7 @@ export class GrokSidebar {
     try {
       if (id && await this.noticeMissingDesktopWorktree(id, session)) {
         tab.restoring = undefined;
+        if (!tab.promoted) this.settleDesktopLaunch(undefined, tab);
         if (!tab.promoted) void tab.panel.webview.postMessage({ type: "editorChatRestoreBlocked", value: false });
         postChrome({ type: "setBusy", value: false });
         return;
@@ -5240,6 +5245,7 @@ export class GrokSidebar {
           postChrome({ type: "setBusy", value: false });
           postChrome({ type: "error", text: tab.restoreError });
         }
+        if (!tab.promoted) this.settleDesktopLaunch(started && (!id || id === session.activeSessionId) ? session : undefined, tab);
         this.postProjectsRailChatTarget();
       }
     }
@@ -5482,6 +5488,11 @@ export class GrokSidebar {
       tab.desktopDraftRevision = 0;
       this.replayEditorChat(tab);
       this.focusEditorComposer(tab);
+      if (this.host.canSwitchWorkspaceFolder && !tab.restoring) {
+        const session = tab.session;
+        if (session.priming) await this.waitForSessionStart(session);
+        this.settleDesktopLaunch(tab.restoreError ? undefined : session, tab);
+      }
       void this.postRemoteStatus();
       void this.startRestoredEditor(tab);
       return;
@@ -17222,6 +17233,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         break;
       case "send":
         if (this.chatSetupInFlight) await this.chatSetupInFlight;
+        const launch = origin === "local" && msg.launchSelection !== undefined
+          ? { id: msg.sessionId, selection: msg.launchSelection } : undefined;
+        const launchMatches = launch && (() => !!launch.id && launch.id === session.activeSessionId &&
+          session.client?.sessionId === launch.id && sessionReadyForPrompt(session) &&
+          launch.selection === this.desktopLaunchSelection(session));
+        if (launchMatches && !launchMatches()) {
+          if (tab) this.restoreComposerFor(session, undefined, msg.text, undefined, false, tab);
+          else this.postLocal({ type: "restoreComposer", sessionId: msg.sessionId, text: msg.text });
+          return;
+        }
         // A bare `/context-window` never arrives: the webview opens its context
         // popup for that. Here it is just a size that does not parse.
         if (session.provider !== "deepseek" && /^\/context-window(?:\s|$)/i.test(msg.text.trim())) {
@@ -17265,7 +17286,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (queuedSendCommit || restored) return;
           restored = true;
           // An image-only send still has a pending submission to settle.
-          this.restoreComposerFor(session, requester, msg.text, msg.text ? undefined : [], false, tab);
+          if (launch && !tab && launch.id !== session.activeSessionId) {
+            this.postLocal({ type: "restoreComposer", sessionId: launch.id, text: msg.text });
+          } else this.restoreComposerFor(session, requester, msg.text, msg.text ? undefined : [], false, tab);
         };
         try {
           // A phone can take over a running turn: its send may be queued before
@@ -17273,7 +17296,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (session.hasHistory) this.reportRemoteMessage(session, origin);
           await this.handleSend(queuedSendCommit?.text ?? msg.text, msg.bare === true, session, origin, queuedSendCommit, msg.submissionId,
             tab ? () => { tabStarted = true; } : undefined, msg.chips, restoreSend,
-            !!tab);
+            !!tab, undefined, launchMatches);
         } catch (error) {
           if (tab && !tabStarted) restoreSend();
           throw error;
@@ -20896,7 +20919,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   /**
    * The shared history process for a provider, started on first use.
    *
-   * A listing never needed a process of its own. Measured against both real
+   * A listing never needed a process per folder. Measured against both real
    * adapters, 2026-09-21: **codex sends no cwd on the wire at all** — its
    * `session/list` returns an unscoped catalog that `codex-backend.ts` filters
    * locally, and a process spawned in one repo duly returned sessions for
@@ -20906,9 +20929,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * leakage in either direction. For both, the process's own spawn cwd is
    * irrelevant to the answer, so one process can serve every repo on the rail.
    *
-   * What that buys: opening the app with five projects spawned TEN adapters in
-   * 400ms, each living ~25s and re-arming for as long as the rail was on
-   * screen. It is two now, and they are reused.
+   * Desktop Codex can also borrow the chat's own connection for session/list.
+   * That loan never enters this map: history must not keep a project alive
+   * or dispose its chat when a Recent scan ends.
    *
    * What it costs, and the reason for the exit handler: a shared process is a
    * shared failure domain. When it dies the handle is dropped, so the next
@@ -21142,7 +21165,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (signal.aborted) return;
       }
     } else if (cliPath) {
-      const client = await this.adapterHistoryClient(provider, cliPath, recentOnly);
+      const chat = this.focused;
+      const borrow = provider === "codex" && this.host.canSwitchWorkspaceFolder &&
+        chat?.provider === provider && !this.adapterHistoryClients?.has(provider);
+      if (borrow && chat.priming) await this.waitForSessionStart(chat);
+      if (signal.aborted || this.providerCliUpdate?.provider === provider) return;
+      const client = borrow && chat.client?.cliPath === cliPath && sessionReadyForPrompt(chat)
+        ? chat.client : await this.adapterHistoryClient(provider, cliPath, recentOnly);
       if (!client) return;
       try {
         if (signal.aborted) return;
@@ -24786,6 +24815,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     onPreflightFailure?: () => void,
     editorSend = false,
     worktreePrompt?: { text: string; chips: FileChip[] },
+    launchMatches?: () => boolean,
   ): Promise<void> {
     if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) {
       this.emit(target ?? this.focused, { type: "error", text: CLOUD_UPDATE_REFUSAL });
@@ -24794,7 +24824,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const session = target ?? this.focused;
     session.sendsInFlight++;
     try {
-      await this.withCloudHostWork(() => this.handleAdmittedSend(text, bare, target, origin, queuedSendCommit, submissionId, onStarted, requestedChips, onPreflightFailure, editorSend, worktreePrompt));
+      await this.withCloudHostWork(() => this.handleAdmittedSend(text, bare, target, origin, queuedSendCommit, submissionId, onStarted, requestedChips, onPreflightFailure, editorSend, worktreePrompt, launchMatches));
     } finally { session.sendsInFlight--; }
   }
 
@@ -24806,6 +24836,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     onPreflightFailure?: () => void,
     editorSend = false,
     worktreePrompt?: { text: string; chips: FileChip[] },
+    launchMatches?: () => boolean,
   ): Promise<void> {
     // `target` lets a queued-send flush fire into a BACKGROUNDED session (its
     // turn ended while another was focused). Only the focused session may spawn
@@ -24852,6 +24883,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return;
     }
     await this.waitForSessionStart(session);
+    if (launchMatches && !launchMatches()) { onPreflightFailure?.(); return; }
     if (queuedSendCommit?.canDispatch && (session.queuedSendCommit !== queuedSendCommit
         || !queuedSendCommit.canDispatch())) return;
     // Desk↔remote co-attach: the OTHER view only learns `busy` once the
@@ -24914,7 +24946,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (staging.length) {
       await Promise.allSettled(staging);
       if (gen !== session.gen) {
-        if (editorSend) onPreflightFailure?.();
+        if (editorSend || launchMatches) onPreflightFailure?.();
         return;
       }
     }
@@ -24967,7 +24999,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (chip.hidden || !isImageChip(chip)) continue;
         const read = await this.readImageChip(chip, session, gen);
         if (read === "gone") {
-          if (editorSend) onPreflightFailure?.();
+          if (editorSend || launchMatches) onPreflightFailure?.();
           return;
         }
         if (read === "failed") { onPreflightFailure?.(); return; }
@@ -24978,7 +25010,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // pre-read awaits, bail BEFORE consuming chips / unlinking staged files —
     // the composer keeps its attachments for the session that replaced us.
     if (gen !== session.gen) {
-      if (editorSend) onPreflightFailure?.();
+      if (editorSend || launchMatches) onPreflightFailure?.();
       return;
     }
 
@@ -25016,7 +25048,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // of a pasted-text attachment after an edit.
     await this.retainUploadedFilesForSession(session, chips);
     if (gen !== session.gen) {
-      if (editorSend) onPreflightFailure?.();
+      if (editorSend || launchMatches) onPreflightFailure?.();
       return;
     }
 
@@ -25041,6 +25073,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // check while one was still reading attachments, and the second prompt
     // would cancel the first turn. Runs before chips are consumed, so a
     // diverted send leaves its attachments staged for the queued flush.
+    if (launchMatches && !launchMatches()) { onPreflightFailure?.(); return; }
     if (session.forkInFlight || this.turnInFlight(session) || (session.stopAndSend && !queuedSendCommit?.stopAndSend)) {
       if (!queuedSendCommit) this.divertRacingSend(session, text, bare, explicitVisibleChips(chips));
       return;
@@ -26586,6 +26619,25 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     };
   }
 
+  // The desktop document can accept Enter before its scripts load.
+  // A busy=false frame is ambiguous (also sent on failure and during replay).
+  // Acknowledge the launch itself, never a later focus or a failed reopen's New.
+  private desktopLaunchSelection(session: Session): string {
+    return JSON.stringify([session.gen, this.sessionCwd(session), session.provider,
+      session.client?.currentModelId, session.client?.currentReasoningEffort, this.displayMode(session)]);
+  }
+
+  private settleDesktopLaunch(session?: Session, tab?: EditorChatTab): void {
+    if (!this.host.canSwitchWorkspaceFolder) return;
+    const ready = session && session === (tab ? tab.session : this.focused) && sessionReadyForPrompt(session)
+      && session.activeSessionId === session.client?.sessionId;
+    void (tab ? tab.panel : this.view)?.webview.postMessage({ type: "desktopLaunchSettled",
+      sessionId: ready ? session.activeSessionId : null,
+      ...(ready ? { selection: this.desktopLaunchSelection(session), provider: session.provider,
+        modelId: session.client?.currentModelId, effort: session.client?.currentReasoningEffort ?? "",
+        modeId: this.displayMode(session) } : {}) });
+  }
+
   private postInitialState(worktreeLaunch?: WorktreeWindowLaunch): void {
     // Once per host, and a no-op on every later boot (PROJECTS_INIT_KEY).
     void this.initializeProjects();
@@ -26623,6 +26675,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.post(this.modelPinsMessage());
     void this.postRemoteStatus();
     if (worktreeLaunch) {
+      this.settleDesktopLaunch();
       void this.applyWorktreeWindowLaunch(worktreeLaunch).catch(error => {
         this.postLocal({ type: "error", text: errorDetail(error) });
       });
@@ -26635,6 +26688,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.focused.priming = false;
       this.post({ type: "setBusy", value: false });
       this.post({ type: "onboarding", state: "connect-agent", platform: process.platform });
+      this.settleDesktopLaunch();
       this.postSessionsList();
       return;
     }
@@ -26644,6 +26698,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // client still takes the v3.1.0 startSession path below.
     if (shouldRehydrateOnWebviewReady(this.host.webviewReloadsUnderLiveSession, !!this.focused.client)) {
       this.rehydrateWebviewFromFocused();
+      this.settleDesktopLaunch(this.focused);
       return;
     }
     // Sweep abandoned empty sessions once the first session is live (so the
@@ -26674,6 +26729,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // here: a live client means the view was rebuilt under a running session,
     // which the ensure start below keeps.
     const reopen = !this.focused.client && !this.focused.hasHistory ? this.conversationToReopen() : undefined;
+    const initial = this.focused;
     const start = reopen
       ? this.openSession(reopen).catch((error) => {
           this.host.appendLine(`[sessions] could not reopen the last conversation: ${errorDetail(error)}`);
@@ -26681,8 +26737,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         })
       : this.startSession(undefined, this.focused, "ensure");
     void start.then(() => {
+      const matched = reopen ? this.focused.activeSessionId === reopen : this.focused === initial;
+      this.settleDesktopLaunch(matched ? this.focused : undefined);
       this.postSessionsList();
       this.sweepEmptySessions();
+    }, error => {
+      this.settleDesktopLaunch();
+      this.host.appendLine(`[sessions] startup failed: ${errorDetail(error)}`);
     });
   }
 
@@ -31998,6 +32059,43 @@ ${fileShellOpen}
     <div id="slash-popover" class="slash-popover" hidden></div>
     <div id="mention-popover" class="slash-popover mention-popover" hidden></div>
   </footer>
+${desktopChat ? `  <script nonce="${nonce}">
+    // The textarea can paint well before the external scripts finish.
+    // Own only the send key until chat.js takes over. Never post from here.
+    (() => {
+      const box = document.getElementById("input");
+      const ctrl = ${this.host.getConfiguration("grok").get<boolean>("useCtrlEnterToSend", false) === true};
+      const row = document.createElement("div");
+      row.className = "msg user queued";
+      row.setAttribute("role", "status");
+      const bubble = document.createElement("div");
+      bubble.className = "msg-bubble";
+      const tag = document.createElement("div");
+      tag.className = "queued-tag";
+      tag.textContent = ${JSON.stringify(l10n("Queued"))};
+      const prompt = document.createElement("div");
+      prompt.style.cssText = "white-space:pre-wrap;max-height:6em;overflow:auto";
+      bubble.append(tag, prompt);
+      row.appendChild(bubble);
+      box.launchSend = {
+        ctrl,
+        hold(text) {
+          if (!text.trim()) return;
+          this.provider ||= box.dataset.agent;
+          prompt.textContent += (prompt.textContent ? "\\n\\n" : "") + text;
+          box.closest(".composer-card").before(row);
+          box.value = "";
+        },
+        take() { row.remove(); return prompt.textContent; }
+      };
+      box.onkeydown = e => {
+        if (e.defaultPrevented || e.key !== "Enter" || e.isComposing || e.keyCode === 229 ||
+            (ctrl ? !e.ctrlKey && !e.metaKey : e.shiftKey)) return;
+        e.preventDefault();
+        box.launchSend.hold(box.value);
+      };
+    })();
+  </script>` : ""}
 ${fileShellClose}
 ${closeMain}
 

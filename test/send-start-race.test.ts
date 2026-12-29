@@ -213,6 +213,31 @@ describe("send vs concurrent startSession", () => {
   beforeEach(resetPromptControl);
   afterEach(resetPromptControl);
 
+  it.each(["same", "project", "model", "effort", "mode", "agent", "session", "generation"])(
+    "checks the desktop launch selection through prompt admission (%s)", async change => {
+      const sidebar = makeSidebar("/repo");
+      await sidebar.startSession(undefined, sidebar.focused);
+      const session = sidebar.focused;
+      sidebar.host.canSwitchWorkspaceFolder = true;
+      sidebar.settleDesktopLaunch(session);
+      const bound = sidebar.posted.at(-1);
+      expect(bound).toMatchObject({ type: "desktopLaunchSettled", sessionId: session.client.sessionId });
+      expect(bound.selection).toEqual(expect.any(String));
+      sidebar.retainUploadedFilesForSession = async () => {
+        if (change === "project") session.cwd = "/different";
+        if (change === "model") session.client.currentModelId = "different";
+        if (change === "effort") session.client.currentReasoningEffort = "high";
+        if (change === "mode") session.planActive = true;
+        if (change === "agent") session.provider = "codex";
+        if (change === "generation") session.gen++;
+      };
+      await sidebar.onMessage({ type: "send", text: "preserve this", launchSelection: bound.selection,
+        sessionId: change === "session" ? "left" : bound.sessionId }, "local");
+      expect(promptControl.calls).toBe(change === "same" ? 1 : 0);
+      const returned = sidebar.posted.filter((m: HostMsg) => m.type === "restoreComposer");
+      expect(returned).toEqual(change === "same" ? [] : [expect.objectContaining({ text: "preserve this" })]);
+    });
+
   it.each(["grok", "codex", "claude", "muse"] as const)("does not invent compaction for %s", async provider => {
     const sidebar = makeSidebar("/repo");
     await sidebar.startSession(undefined, sidebar.focused);

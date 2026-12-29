@@ -622,6 +622,8 @@ export class AcpClient extends EventEmitter {
   /** Set by the host to satisfy server→client terminal/* requests. */
   terminal?: TerminalHandler;
 
+  get cliPath(): string { return this.opts.cliPath; }
+
   constructor(private opts: AcpClientOptions) {
     super();
     this.backend = opts.backend ?? grokBackend;

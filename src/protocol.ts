@@ -1361,7 +1361,7 @@ export type WebviewMsg =
   | { type: "ready"; tabToken?: string; projectImport?: true }
   // Browser-owned remote preferences reported for session_start telemetry.
   | { type: "remotePreferences"; fontScale: number; readRepliesAloud: boolean; summarizeRepliesAloud?: boolean; usesTouch: boolean }
-  | { type: "send"; text: string; chips?: FileChip[]; requireChips?: true; bare?: boolean; queuedSendId?: string; submissionId?: string; sessionId?: string; firstPrompt?: boolean }
+  | { type: "send"; text: string; chips?: FileChip[]; requireChips?: true; bare?: boolean; queuedSendId?: string; submissionId?: string; sessionId?: string; firstPrompt?: boolean; launchSelection?: string }
   // `cwd` names the project to start in, for a client that can SEE which project
   // it is asking for — the VS Code rail's per-project "+". Optional and additive:
   // omitted, the host starts in its own scope exactly as before. The host

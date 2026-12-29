@@ -534,6 +534,8 @@ The pure heart of client-side plan enforcement. No spawn, no fs — just the cla
 
 ### `test/session-start-decision.test.ts` / `test/send-start-race.test.ts` — send vs startSession
 
+`test/desktop-launch-send.dom.test.ts` runs the desktop HTML's inline handler before loading the renderer. It checks early Enter, restore, picker changes, failure and later typing. `test/reopen-last-conversation.test.ts` checks the desktop launch reply. `test/send-start-race.test.ts` changes the destination during admission. `test/adapter-history-catalog.test.ts` checks that Recent can borrow the starting Codex chat without disposing it.
+
 A concurrent `startSession` used to swallow a send: `handleSend` echoed `userMessage`, then `gen !== session.gen` returned with no turn-failed signal. `decideSessionStart` is the pure gate (`ensure` refuses a live turn and reuses a matching ready client). The sidebar tests drive real `handleSend` / `startSession`: an opportunistic start during a turn leaves `gen` and the client untouched; a replacing start after the echo emits `INTERRUPTED_SEND_TEXT` as `error` with `code: "interrupted-send"` (not `agentError`); a send behind a paused start issues exactly one prompt after startup settles.
 
 ### `test/queued-send-commit.test.ts` — queued-send claim lifecycle (4 tests)

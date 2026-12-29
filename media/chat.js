@@ -589,6 +589,8 @@
   const $ = (id) => document.getElementById(id);
   const messagesEl = $("messages");
   const input = $("input");
+  let launchSend = IS_DESKTOP_CLIENT && !IS_REMOTE && input.launchSend;
+  if (launchSend) input.onkeydown = null;
   const composerCard = input.closest(".composer-card");
   const composerInputWrap = input.closest(".composer-input-wrap");
   const composerToolbar = composerCard.querySelector(".composer-toolbar");
@@ -844,7 +846,7 @@
     // host confirms it. Only a `changing` selection reads it.
     contextWindowRequest: undefined,
     usedTokens: 0,
-    useCtrlEnter: false,
+    useCtrlEnter: launchSend?.ctrl || false,
     commands: [],
     chips: [],
     // Start busy+locked: opening the view immediately spins up a session
@@ -9707,6 +9709,12 @@
    */
   function startRailTransition(fields) {
     if (editorChat) return; // The host binding commits editor navigation.
+    if (launchSend) {
+      // Cold resume announces its id before the first sessionName. Park
+      // the draft there even if the user leaves during history replay.
+      if (!composerSessionId && launchSend.openingId) composerSessionId = launchSend.openingId;
+      finishLaunchSend(null);
+    }
     flushPicker();
     if (!fields.fromProjectSheet) closeProjectSheet();
     endContinuationCarry(); // Navigating elsewhere: the text stays with the chat it was typed in.
@@ -25479,7 +25487,7 @@ ${fullText}`
   // both Enter and the button click funnel through, so send-intent can never
   // turn into a cancel (#37). A composer holding only an attachment is send-intent.
   function queueFromComposer(alreadyChecked = false) {
-    if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
+    if (editorChat && !launchSend && (editorChatBinding === undefined || editorChatRestoreBlocked)) return true;
     if (continuationCarry) return true;
     if (composerClosed()) return true;
     if (state.pendingPaste > 0) return pendingTextPastes.size > 0 || composerHasSendIntent(input.value, state.chips);
@@ -25489,6 +25497,7 @@ ${fullText}`
     if (!composerHasSendIntent(t, state.chips)) return false;
     if (!queueTargetReady()) return true;
     if (refuseUnsupportedComposerImages()) return true;
+    if (launchSend && t) return holdLaunchSend(t);
     const away = IS_REMOTE && !state.hostCaps?.queueSubmit && window.__grokHoldRemoteSend?.(t, visibleChipIds(chips));
     if (away) {
       if (away === "held") {
@@ -25771,8 +25780,62 @@ ${fullText}`
     vscode.postMessage({ type: "cancel" });
   }
 
-  function sendOrStop(event) {
-    if (editorChat && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
+  function launchPicks() {
+    return JSON.stringify([state.contextSelectionSessionId, state.activeProvider,
+      state.currentModelId, effectiveEffort() || state.effort, state.currentModeId]);
+  }
+
+  function holdLaunchSend(text) {
+    launchSend.sessionId ??= state.contextSelectionSessionId || composerSessionId;
+    if (currentModel()) launchSend.picks ??= launchPicks();
+    if (modeAvailable) launchSend.mode ??= state.currentModeId;
+    launchSend.chips ??= visibleChipIds(explicitVisibleChips(state.chips));
+    launchSend.provider ||= composerAgent();
+    stopVoiceForManualSend();
+    launchSend.hold(text);
+    clearSentComposer(true);
+    return true;
+  }
+
+  function finishLaunchSend(bound) {
+    const pending = launchSend;
+    if (!pending) return;
+    launchSend = input.launchSend = null;
+    const text = pending.take();
+    if (!text) return;
+    if (pending.sessionId && composerSessionId && pending.sessionId !== composerSessionId) {
+      handleHostMessage({ type: "restoreComposer", sessionId: pending.sessionId, text }, false);
+      saveComposerDrafts();
+      return;
+    }
+    // Keep later keystrokes and restored drafts out of the first prompt. Run
+    // the normal checks, including secret detection for pre-script input.
+    const later = composerWireText();
+    restoreMentionDraft(text);
+    // An adapter can apply effort after its last modelChanged. Reconcile
+    // the chip before comparing it with what was visible at Enter.
+    if (bound?.sessionId === composerSessionId && bound?.modelId && bound.modelId === state.currentModelId &&
+        bound.effort !== state.effort && effortPending === null) {
+      handleHostMessage({ type: "modelChanged", modelId: bound.modelId, effort: bound.effort }, false);
+    }
+    const ready = bound?.sessionId && bound.selection && bound.sessionId === composerSessionId &&
+      bound.sessionId === state.contextSelectionSessionId && bound.sessionId === state.activeSessionId &&
+      (!bound.provider || bound.provider === state.activeProvider) &&
+      (!bound.modelId || !currentModel() || bound.modelId === state.currentModelId) &&
+      (!bound.modeId || !modeAvailable || bound.modeId === state.currentModeId) &&
+      (!pending.openingId || pending.openingId === bound.sessionId) &&
+      (!pending.provider || pending.provider === state.activeProvider) &&
+      (!pending.mode || pending.mode === state.currentModeId) &&
+      (!pending.picks || pending.picks === launchPicks()) &&
+      sameChipIds(explicitVisibleChips(state.chips), pending.chips || []) &&
+      !state.busy && !state.replaying && !composerWaitingForConversation();
+    if (ready) sendOrStop(undefined, bound);
+    if (later) restoreMentionDraft([composerWireText(), later].filter(Boolean).join("\n\n"));
+    renderInputHighlight();
+  }
+
+  function sendOrStop(event, launch) {
+    if (editorChat && !launchSend && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
     if (remoteQueueStarting()) return;
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
     if (composerWaitingForConversation()) {
@@ -25822,10 +25885,11 @@ ${fullText}`
     // Sendable = typed text or any visible chip (file or image alike — image
     // chips render as remove-only attachment rows, so they're never hidden).
     if (!text && state.chips.every((c) => c.hidden)) return;
-    submitMessage(text);
+    if (launchSend && text) return holdLaunchSend(text);
+    submitMessage(text, false, launch);
   }
 
-  function submitMessage(text, dictated = false) {
+  function submitMessage(text, dictated = false, launch) {
     if (composerWaitingForConversation()) return;
     // A chip can have been pasted before switching provider. Refuse while the
     // composer still owns its text and attachments, before setting busy.
@@ -25870,14 +25934,14 @@ ${fullText}`
       return;
     }
     sendComposerText(text, state.chips.filter((c) => !c.hidden),
-      composerRestoredChips.length ? explicitVisibleChips(state.chips) : undefined);
+      composerRestoredChips.length ? explicitVisibleChips(state.chips) : undefined, launch);
     clearSentComposer();
   }
 
-  function sendComposerText(text, visibleChips, requestedChips) {
+  function sendComposerText(text, visibleChips, requestedChips, launch) {
     // A linked chat with history cannot be replaced in place by a picker.
     const firstPrompt = IS_REMOTE && !state.sessionName?.hasHistory && transcriptHasNoTurns(true);
-    const sessionId = IS_REMOTE && !firstPrompt ? state.activeSessionId : undefined;
+    const sessionId = IS_REMOTE && !firstPrompt ? state.activeSessionId : launch?.sessionId;
     agentErrorHandBack = null;
     state.busy = true;
     renderNewProjectSwitcher();
@@ -25920,6 +25984,7 @@ ${fullText}`
     if (state.hostCaps?.imageReceipts) requestedChips ??= explicitVisibleChips(visibleChips);
     vscode.postMessage({ type: "send", text,
       ...(sessionId ? { sessionId } : {}),
+      ...(launch ? { launchSelection: launch.selection } : {}),
       ...(firstPrompt ? { firstPrompt: true } : {}),
       ...(state.hostCaps?.imageReceipts && requestedChips?.length ? { requireChips: true } : {}),
       ...(requestedChips ? { chips: requestedChips } : {}),
@@ -28161,6 +28226,9 @@ ${fullText}`
           writeTranscriptScrollTop(msg.top);
         }
         break;
+      case "desktopLaunchSettled":
+        finishLaunchSend(msg);
+        break;
       case "desktopMainDraftScope":
         if (desktopConversations?.saveMainDraft) {
           desktopMainDraftScope = msg.sessionId;
@@ -28175,6 +28243,7 @@ ${fullText}`
         break;
       case "editorChatBinding":
         if (!editorChat) break;
+        if (launchSend) launchSend.openingId ??= msg.sessionId;
         editorChatRestoreBlocked = msg.restoreBlocked === true;
         if (typeof msg.restoreKey === "string" && uiState().editorChatRestoreKey !== msg.restoreKey) {
           setUiState({ editorChatRestoreKey: msg.restoreKey });
@@ -30869,6 +30938,7 @@ ${fullText}`
       case "xaiNotification":
         break;
       case "sessionOpening":
+        if (launchSend) launchSend.openingId ??= msg.sessionId;
         noteSessionOpening(msg);
         break;
       case "projectPrompt":

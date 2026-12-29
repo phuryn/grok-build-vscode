@@ -112,6 +112,38 @@ it.each(["codex", "claude"] as const)("keeps %s's first-seen activity after a pr
 });
 
 describe("codex: one catalog read serves every project", () => {
+  it("borrows the starting chat after initialization and never disposes it, even for Recent", async () => {
+    const calls = { pages: 0 };
+    const chat = client(new CodexBackend(), codexRequest(calls));
+    const dispose = vi.spyOn(chat, "disposeForUpdate");
+    const sidebar = makeSidebar("codex", client(new CodexBackend(), codexRequest({ pages: 0 })));
+    sidebar.focused = { provider: "codex", client: chat, priming: true };
+    sidebar.host.canSwitchWorkspaceFolder = true;
+    sidebar.withBackgroundHistoryScope = (f: () => unknown) => f();
+    sidebar.waitForSessionStart = vi.fn(async () => {
+      sidebar.focused.priming = false;
+      chat.sessionId = "active";
+    });
+    await sidebar.refreshAdapterHistory("codex", FOLDERS[0], true);
+    expect(sidebar.adapterHistoryClient).not.toHaveBeenCalled();
+    expect(calls.pages).toBe(3);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(sidebar.codexSessionCache.get(projectProviderKey(FOLDERS[0]))[0].id).toBe("a1");
+  });
+
+  it.each(["start failed", "CLI changed", "another agent"])("falls back to the catalog connection when %s", async reason => {
+    const calls = { pages: 0 };
+    const sidebar = makeSidebar("codex", client(new CodexBackend(), codexRequest(calls)));
+    sidebar.host.canSwitchWorkspaceFolder = true;
+    const chat = client(new CodexBackend(), async () => { throw new Error("wrong client"); });
+    if (reason !== "start failed") chat.sessionId = "active";
+    if (reason === "CLI changed") sidebar.locateProvider = () => "/bin/new";
+    sidebar.focused = { provider: reason === "another agent" ? "claude" : "codex", client: chat };
+    await sidebar.refreshAdapterHistory("codex", FOLDERS[0]);
+    expect(sidebar.adapterHistoryClient).toHaveBeenCalledTimes(1);
+    expect(calls.pages).toBe(3);
+  });
+
   it("gives every project exactly the rows its own listing gave, from one read", async () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
     // Before: one listing per project, each paging the whole catalog -- the
