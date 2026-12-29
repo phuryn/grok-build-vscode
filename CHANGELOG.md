@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Long desktop chats use less memory and scroll more smoothly.** In our Windows test after 80 turns, streaming the next answer took about a quarter of the CPU time and chat page memory it used before.
+
 ## 5.4.1 — 2026-12-29
 
 **Links in a command's output work.**

@@ -1858,10 +1858,12 @@ describe("split desktop Files mount", () => {
       pointer("pointerdown", 500, 1);
       pointer("pointermove", 470, 1);
       expect(h.panel.element.classList.contains("gfp-resizing")).toBe(true);
+      expect(h.window.document.body.classList.contains("desk-ft-resizing")).toBe(true);
       expect(h.panel.element.style.getPropertyValue("--gfp-width")).toBe("310px");
       pointer(interruption, 400, 0);
       pointer("pointermove", 380, 1);
       expect(h.panel.element.classList.contains("gfp-resizing")).toBe(false);
+      expect(h.window.document.body.classList.contains("desk-ft-resizing")).toBe(false);
       expect(h.panel.element.style.getPropertyValue("--gfp-width")).toBe("310px");
     } finally {
       h.panel.destroy();

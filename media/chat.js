@@ -1893,8 +1893,23 @@
     );
   }
 
-  // Render one LaTeX span to an SVG string via the vendored MathJax (loaded
-  // before this script as a global). MathJax outputs self-contained SVG, which
+  // Only getHtml supplies these two bundled URLs. The phone page still
+  // supplies the globals directly. Capture the nonce and paths at boot.
+  const chatScript = document.currentScript;
+  const rendererUrls = { mathjax: chatScript?.dataset.mathjax, mermaid: chatScript?.dataset.mermaid };
+  function loadRenderer(name, ready) {
+    const src = rendererUrls[name];
+    if (!src) return;
+    delete rendererUrls[name]; // one attempt per page, including a failed load
+    const script = document.createElement("script");
+    script.nonce = chatScript.nonce;
+    script.onload = ready;
+    script.src = src;
+    document.head.appendChild(script);
+  }
+
+  // Render one LaTeX span to an SVG string via the vendored MathJax.
+  // MathJax outputs self-contained SVG, which
   // lets us export equations later; on a parse error it renders an <merror> node
   // rather than throwing, so one bad expression never blanks the message. Until
   // MathJax's async startup completes — or if it never loads (happy-dom unit
@@ -1904,7 +1919,11 @@
   function initMathJax() {
     const MJ = globalThis.MathJax;
     if (!MJ) return;
-    if (typeof MJ.tex2svg === "function") { mathReady = true; return; }
+    if (typeof MJ.tex2svg === "function") {
+      mathReady = true;
+      upgradeMathInDom();
+      return;
+    }
     // tex2svg is wired up by MathJax's startup; gate on its promise, then upgrade
     // any math that already rendered as a raw fallback before startup finished.
     const p = MJ.startup && MJ.startup.promise;
@@ -1921,6 +1940,7 @@
   }
 
   function renderMath(latex, display) {
+    if (!mathReady) loadRenderer("mathjax", initMathJax);
     const orig = (latex == null ? "" : String(latex)).trim();
     const src = stripUnsupportedTex(orig);
     const MJ = globalThis.MathJax;
@@ -2033,6 +2053,13 @@
     if (!root || typeof root.querySelectorAll !== "function") return;
     const blocks = root.querySelectorAll(".mermaid-block");
     if (!blocks.length) return;
+    if (rendererUrls.mermaid) {
+      loadRenderer("mermaid", () => {
+        initMermaid();
+        renderMermaidIn(document);
+      });
+      return;
+    }
     const m = globalThis.mermaid;
     if (!mermaidReady || !m || typeof m.render !== "function") return; // not loaded → readable fallback stays
     blocks.forEach((block) => {
@@ -2379,7 +2406,8 @@
     const previous = el._replyCodeBlocks || [];
     const blocks = [];
     const api = globalThis.GrokSyntaxHighlight;
-    el.innerHTML = renderMarkdown(raw, (lang, code, source) => {
+    const next = document.createElement("template");
+    next.innerHTML = renderMarkdown(raw, (lang, code, source) => {
       // The parser only emits closed fences. Reuse their DOM across stream
       // repaints so even a long block is tokenized and parsed just once.
       let block = previous[blocks.length];
@@ -2396,6 +2424,28 @@
       const index = blocks.push(block) - 1;
       return `<div data-reply-code-slot="${index}"></div>`;
     });
+    // A closing delimiter can reinterpret earlier text. Keep only the prefix
+    // that still matches the complete parse, including reused code blocks.
+    const pending = next.content;
+    applyAutoDir(pending);
+    let current = el.firstChild;
+    while (current && pending.firstChild) {
+      const node = pending.firstChild;
+      const slot = node.dataset?.replyCodeSlot;
+      if (current.nodeType === 3 && node.nodeType === 3 && node.data.startsWith(current.data)) {
+        if (node.length > current.length) current.appendData(node.data.slice(current.length));
+      } else if (slot !== undefined ? blocks[Number(slot)].element !== current : !node.isEqualNode(current)) {
+        break;
+      }
+      current = current.nextSibling;
+      node.remove();
+    }
+    while (current) {
+      const rest = current.nextSibling;
+      current.remove();
+      current = rest;
+    }
+    el.appendChild(pending);
     for (const slot of el.querySelectorAll("[data-reply-code-slot]")) {
       slot.replaceWith(blocks[Number(slot.dataset.replyCodeSlot)].element);
     }
@@ -19840,7 +19890,6 @@ ${fullText}`
     el.replaceChildren();
     const body = workflowText(el, bodyClass, "");
     renderReplyMarkdown(body, text);
-    applyAutoDir(body);
     renderMermaidIn(body);
     workflowText(el, "msg-actions", "").appendChild(makeMessageCopyButton());
   }
@@ -20101,7 +20150,6 @@ ${fullText}`
     el._childRenderGen = (el._childRenderGen || 0) + 1;
     if (el._childProseEl) {
       renderReplyMarkdown(el._childProseEl, el._childProse || "");
-      applyAutoDir(el._childProseEl);
     }
     if (el._childThoughtEl) el._childThoughtEl.textContent = el._childThought || "";
     settleChildResult(el);
@@ -21870,7 +21918,6 @@ ${fullText}`
     state.agentRenderScheduled = false;
     if (!state.activeAgentEl) return;
     renderReplyMarkdown(state.activeAgentEl, state.activeAgentRaw);
-    applyAutoDir(state.activeAgentEl);
     renderMermaidIn(state.activeAgentEl);
     const wrapper = state.activeAgentEl.parentElement;
     if (wrapper) wrapper._copyText = state.activeAgentRaw;
@@ -22512,9 +22559,13 @@ ${fullText}`
 
   // Narration and tool groups can sit unchanged for hours. Once the first
   // response replaces the opening spinner, keep a quiet, stable time row.
-  function ensureActivityIndicator() {
+  function ensureActivityIndicator(eventType) {
     if (state.replaying || state.historyHydrating) return;
     const turn = state.turn;
+    // More text in the same bubble cannot change which indicator owns the
+    // tail. Cards, tools, corrections and a new segment still run the checks.
+    if (eventType === "messageChunk" && turn.working?.isConnected &&
+        state.activeAgentEl?.parentElement?.nextSibling === turn.working) return;
     if (!state.busy || state.busyLocked || turn.finished || turnAwaitsAnswer()) {
       clearWorkingRow();
       hideGrokking();
@@ -22593,9 +22644,12 @@ ${fullText}`
     if (promptNavPin) promptNavPin.classList.add("prompt-nav-target");
   }
 
-  function promptPosition() {
+  function promptPosition(firstOnly = false) {
     // Count the DOM, not history ordinals: a remote snapshot has only its tail.
-    const prompts = liveTranscriptQueryAll(".msg.user:not(.queued)");
+    const selector = ".msg.user:not(.queued)";
+    const first = firstOnly && messagesEl.querySelector(selector);
+    const prompts = firstOnly && (!first || (!chatSetupCard?.contains(first) && !isPendingClearNode(first)))
+      ? (first ? [first] : []) : liveTranscriptQueryAll(selector);
     const rect = messagesEl.getBoundingClientRect();
     const scale = rect.height / messagesEl.offsetHeight || 1;
     const inset = parseFloat(getComputedStyle(messagesEl).paddingTop) || 0;
@@ -22616,7 +22670,8 @@ ${fullText}`
     // worst: watching a long answer arrive is exactly when "what did I ask?"
     // comes up. That is also why it is not part of the scroll-to-bottom pill,
     // which correctly has nothing to say down there.
-    const available = !!state.promptNav && promptPosition().previous >= 0;
+    // Prompts are in visual order. Only a click needs the previous one's index.
+    const available = !!state.promptNav && promptPosition(true).previous >= 0;
     promptPrevBtn.classList.toggle("visible", available);
     promptPrevBtn.disabled = !available;
   }
@@ -23524,7 +23579,6 @@ ${fullText}`
       const body = document.createElement("div");
       body.className = "agent-message-text workflow-output-body";
       renderReplyMarkdown(body, text);
-      applyAutoDir(body);
       details.appendChild(body);
       renderMermaidIn(body);
     }
@@ -31264,7 +31318,7 @@ ${fullText}`
     // stand-in doesn't flash between it and agentEnd.
     if (TURN_PROGRESS_MSGS.has(msg.type) || (msg.type === "userMessage" && msg.steer) ||
         ["permissionRequest", "permissionResolved", "questionRequest", "questionResolved",
-          "planResolved", "exitPlanRequest", "runProgress", "autoCompactNotice"].includes(msg.type)) ensureActivityIndicator();
+          "planResolved", "exitPlanRequest", "runProgress", "autoCompactNotice"].includes(msg.type)) ensureActivityIndicator(msg.type);
     if (find.open && (
       TURN_PROGRESS_MSGS.has(msg.type) ||
       msg.type === "userMessage" ||

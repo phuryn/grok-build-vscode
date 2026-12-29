@@ -365,13 +365,15 @@ body.desk .desk-ft-chat > .composer {
 }
 .desk-grid-divider[aria-orientation="vertical"] { cursor: col-resize; }
 .desk-grid-divider[aria-orientation="horizontal"] { cursor: row-resize; }
+/* Keep the universal cursor rule independent of transcript mutations. A
+   body:has(...) ancestor here restyled every descendant on each reply paint. */
 body[data-desk-grid-drag="column"],
-body:has(#desk-ft-panel.gfp-resizing) { --desk-divider-drag-cursor: col-resize; }
+body.desk-ft-resizing { --desk-divider-drag-cursor: col-resize; }
 body[data-desk-grid-drag="row"] { --desk-divider-drag-cursor: row-resize; }
 body[data-desk-grid-drag],
 body[data-desk-grid-drag] *,
-body:has(#desk-ft-panel.gfp-resizing),
-body:has(#desk-ft-panel.gfp-resizing) * { cursor: var(--desk-divider-drag-cursor) !important; }
+body.desk-ft-resizing,
+body.desk-ft-resizing * { cursor: var(--desk-divider-drag-cursor) !important; }
 .desk-grid-divider[aria-orientation="vertical"]::before,
 .desk-grid-divider[aria-orientation="vertical"]::after {
   inset-block: 0;
@@ -455,19 +457,21 @@ body.desk-split-compact #projects-rail { inset-inline-start: 0; }
 }
 #desk-conversation-close[hidden] { display: none; }
 
-/* Scroll-edge fades — port of AFK Pilot web/chat.html (not shared chat.css). */
+/* Both flex items take the remaining height, like the phone scrollport.
+   An auto basis lays out the whole chat at its natural height without a
+   scrollbar, then again at the narrower scrolling width on every update. */
 #messages-wrap {
   position: relative;
   z-index: 0;
   isolation: isolate;
-  flex: 1 1 auto;
+  flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
 }
 #messages-wrap > #messages {
-  flex: 1 1 auto;
+  flex: 1;
   min-height: 0;
 }
 .msg-fade {

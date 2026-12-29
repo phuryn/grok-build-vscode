@@ -32020,8 +32020,6 @@ ${closeMain}
     };
   </script>
   ${webviewStringsScript(strings, nonce)}
-  <script nonce="${nonce}" src="${mediaUri("mathjax/tex-svg-full.js")}"></script>
-  <script nonce="${nonce}" src="${mediaUri("mermaid/mermaid.min.js")}"></script>
   <script nonce="${nonce}" src="${mediaUri("webview-helpers.js")}"></script>
   <!-- Project marks. Before the file panel AND before chat.js: both read these
        globals at render time, and a missing one degrades to the folder. -->
@@ -32033,7 +32031,8 @@ ${closeMain}
   <script nonce="${nonce}" src="${mediaUri("chat-mentions.js")}"></script>
   <script nonce="${nonce}" src="${mediaUri("chat-secret-formats.js")}"></script>
   <script nonce="${nonce}" src="${mediaUri("chat-secrets.js")}"></script>
-  <script nonce="${nonce}" src="${mediaUri("chat.js")}"></script>
+  <script nonce="${nonce}" src="${mediaUri("chat.js")}"
+    data-mathjax="${mediaUri("mathjax/tex-svg-full.js")}" data-mermaid="${mediaUri("mermaid/mermaid.min.js")}"></script>
 </body>
 </html>`;
   }
