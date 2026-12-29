@@ -1584,7 +1584,7 @@ describe("computeLineDiff", () => {
     for (const [added, removed] of [[1, 0], [0, 1], [1, 1]]) {
       const after = before.slice();
       after.splice(line - 1, removed, ...Array(added).fill("changed"));
-      const r = computeLineDiff(before.join("\n"), after.join("\n"), { maxProduct: 4 });
+      const r = computeLineDiff(before.join("\n") + "\n", after.join("\n") + "\n", { maxProduct: 4 });
       expect([r.added, r.removed, r.truncated]).toEqual([added, removed, false]);
       expect(r.lines).toHaveLength(before.length + added);
       expect(types(r).slice(line - 1, line - 1 + added + removed)).toEqual([
@@ -1597,7 +1597,7 @@ describe("computeLineDiff", () => {
     const many = Array(100_000).fill("repeat");
     many[50_000] = "shared";
     const text = many.join("\n");
-    for (const [a, b, added, removed] of [[text, "shared", 0, 99_999], ["shared", text, 99_999, 0]]) {
+    for (const [a, b, added, removed] of [[text, "shared\n", 0, 99_999], ["shared\n", text, 99_999, 0]]) {
       const r = computeLineDiff(a, b);
       expect([r.added, r.removed, r.truncated]).toEqual([added, removed, false]);
       expect(r.lines[50_000]).toEqual({ type: "ctx", text: "shared" });
@@ -1617,15 +1617,21 @@ describe("computeLineDiff", () => {
   });
 
   it("reconstructs both sides optimally for every pair of up to four repeated a/b lines", () => {
-    // Enumerate subsequences independently of the LCS recurrence.
+    // Enumerate subsequences independently of the LCS recurrence. Uppercase
+    // represents an unterminated final line in the oracle's alphabet.
     const samples = Array.from({ length: 31 }, (_, i) => {
       const rows = (i + 1).toString(2).slice(1).split("").map((bit) => bit === "0" ? "a" : "b");
-      const subsequences = [""];
-      for (const row of rows) subsequences.push(...subsequences.map((s) => s + row));
-      return { rows, subsequences };
-    });
+      return (rows.length ? [true, false] : [false]).map(terminated => {
+        const subsequences = [""];
+        rows.forEach((row, index) => {
+          const symbol = !terminated && index === rows.length - 1 ? row.toUpperCase() : row;
+          subsequences.push(...subsequences.map(s => s + symbol));
+        });
+        return { rows, text: rows.join("\n") + (terminated ? "\n" : ""), subsequences };
+      });
+    }).flat();
     for (const a of samples) for (const b of samples) {
-      const r = computeLineDiff(a.rows.join("\n"), b.rows.join("\n"));
+      const r = computeLineDiff(a.text, b.text);
       const common = Math.max(...a.subsequences.filter((s) => b.subsequences.includes(s)).map((s) => s.length));
       expect([r.added, r.removed, r.truncated]).toEqual([b.rows.length - common, a.rows.length - common, false]);
       expect(r.lines.filter((l) => l.type !== "add").map((l) => l.text)).toEqual(a.rows);

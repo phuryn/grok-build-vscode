@@ -21,10 +21,10 @@ function mockWrappedCommandLayout(win: any) {
   }
 }
 
-function seedDiffAndCard(window: any, requestId: number | string = 7) {
+function seedDiffAndCard(window: any, requestId: number | string = 7, diff = DIFF) {
   // The host posts the edit content as a toolCallUpdate; chat.js stashes it in
   // pendingDiffByToolCallId keyed by toolCallId.
-  dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "tc1", content: [DIFF] } });
+  dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "tc1", content: [diff] } });
   dispatch(window, {
     type: "permissionRequest",
     req: {
@@ -39,6 +39,12 @@ function seedDiffAndCard(window: any, requestId: number | string = 7) {
 }
 
 describe("permission card diff preview (real chat.js in a DOM)", () => {
+  it("counts empty and newline-terminated sides like the inline diff", () => {
+    const { window, doc } = bootWebview();
+    seedDiffAndCard(window, 7, { ...DIFF, oldText: "", newText: "one\r\n\r\n" });
+    expect(doc.querySelector(".card.permission .card-subtitle")?.textContent).toContain("0 → 2 lines");
+  });
+
   it("updates an existing card's options when Plan mode changes", () => {
     const { window, posted, doc } = bootWebview();
     dispatch(window, {

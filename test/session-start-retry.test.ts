@@ -126,6 +126,7 @@ vi.mock("../src/acp", async (importOriginal) => {
         throw new Error(startControl.loadFailWith);
       }
       this.sessionId = sessionId;
+      if (this.provider === "codex") this.currentReasoningEffort = "low";
       if (this.provider === "muse") {
         this.currentModeId = startControl.museMode ?? "agent";
         this.emit("modeChanged", this.currentModeId);
@@ -787,6 +788,18 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.host.appendLine.mock.calls.filter(([line]: string[]) => line.includes(pick) && line.includes("fake-model"))).toHaveLength(1);
   });
 
+  it("keeps the initial Codex choice on an unsent continuation with no turn_context", async () => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    await sidebar.startSession(undefined, session);
+    Object.assign(session.client, { currentModelId: "gpt-6-luna", currentReasoningEffort: "medium" });
+    await sidebar.recordProviderContinuation(session, {
+      parent: { id: "parent", title: "Original" }, name: "Original 2", prompt: "From Grok",
+    }, "gpt-6-luna");
+    await sidebar.startSession(session.activeSessionId, session, "replace");
+    expect(session.client).toMatchObject({ currentModelId: "gpt-6-luna", currentReasoningEffort: "medium" });
+  });
+
   it("applies the pending Codex choice to the replacement of an unsent continuation", async () => {
     const sidebar = codexSidebar();
     const session = sidebar.focused;
@@ -815,6 +828,76 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.rememberedEffortForModel("codex", model)).toBe("low");
     await sidebar.startSession("chat", session, "replace");
     expect(session.client.currentReasoningEffort).toBe("high");
+  });
+
+  it("reopens a Codex CLI turn on Luna Low even after a resume recorded Sol X-high", async () => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    const id = "019bc186-de00-7000-8000-000000000001";
+    const home = await fs.mkdtemp(path.join(tmpdir(), "codex-reopen-"));
+    vi.stubEnv("CODEX_HOME", home);
+    try {
+      const dir = path.join(home, "sessions", "2026", "01", "15");
+      await fs.mkdir(dir, { recursive: true });
+      const file = path.join(dir, `rollout-2026-01-15T12-00-00-${id}.jsonl`);
+      const luna = "gpt-6-luna", sol = "gpt-6.2-sol";
+      await fs.writeFile(file, [
+        { type: "turn_context", payload: { model: sol, effort: "high" } },
+        { type: "turn_context", payload: { model: luna, effort: "low" } },
+        { type: "event_msg", payload: { type: "thread_settings_applied",
+          thread_settings: { model: sol, model_provider_id: "openai", reasoning_effort: "xhigh" } } },
+      ].map(row => JSON.stringify(row)).join("\n") + "\n");
+
+      // Real ACP normalization and config writes. Only the RPC answers are simulated.
+      const { AcpClient } = await vi.importActual<typeof import("../src/acp")>("../src/acp");
+      const { CodexBackend } = await import("../src/codex-backend");
+      const client = new AcpClient({ cwd: "/repo", cliPath: "codex", backend: new CodexBackend(), log: vi.fn() });
+      const request = vi.fn(async (method: string, params: any) => method === "session/load" ? {
+        models: { currentModelId: sol + "[xhigh]", availableModels: [sol + "[xhigh]", luna + "[low]", luna + "[xhigh]"]
+          .map(modelId => ({ modelId, name: modelId })) },
+      } : { configOptions: [{ id: "model", currentValue: luna },
+        { id: "reasoning_effort", currentValue: params.configId === "model" ? "xhigh" : params.value }] });
+      Object.assign(client, { request, refreshCommands: vi.fn(), refreshContextSelection: vi.fn() });
+      session.client = client;
+      await client.loadSession(id);
+      expect(client).toMatchObject({ currentModelId: sol, currentReasoningEffort: "xhigh" });
+      await sidebar.restoreCodexPick(session, client, id);
+      expect(client).toMatchObject({ currentModelId: luna, currentReasoningEffort: "low" });
+      expect(request.mock.calls.slice(1).map(([, p]) => [p.configId, p.value])).toEqual([
+        ["model", luna], ["reasoning_effort", "low"],
+      ]);
+      expect(sidebar.state.get("grok.sessionMeta")?.[id]?.pendingCodexModel).toBeUndefined();
+      await sidebar.state.update("grok.sessionMeta", { [id]: { pendingCodexModel: { modelId: luna, effort: "high" } } });
+      await sidebar.startSession(id, session, "replace");
+      expect(session.client).toMatchObject({ currentModelId: luna, currentReasoningEffort: "high" });
+      await sidebar.state.update("grok.sessionMeta", {});
+      await fs.appendFile(file, JSON.stringify({ type: "turn_context", payload: { model: "retired", effort: "low" } }));
+      await sidebar.startSession(id, session, "replace");
+      expect(session.client).toMatchObject({ sessionId: id, currentModelId: "fake-model" });
+      expect(sidebar.host.appendLine).toHaveBeenCalledWith(expect.stringContaining("Could not restore retired"));
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("restores an effort-only Codex pick after a completed Low turn and restart before Send", async () => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    await sidebar.startSession("chat", session);
+    const first = session.client;
+    expect(first.currentReasoningEffort).toBe("low");
+    first.prompt = vi.fn(async () => ({}));
+    await sidebar.promptWithHandoff(session, first, "first");
+    await sidebar.applyEffort("high", session, "local");
+    expect(first.currentReasoningEffort).toBe("high");
+    await sidebar.startSession("chat", session, "replace");
+    expect(session.client).not.toBe(first);
+    expect(session.client.currentReasoningEffort).toBe("high");
+    expect(sidebar.state.get("grok.sessionMeta").chat.pendingCodexModel).toEqual({ modelId: "fake-model", effort: "high" });
+    session.client.prompt = vi.fn(async () => ({}));
+    await sidebar.promptWithHandoff(session, session.client, "second");
+    expect(sidebar.state.get("grok.sessionMeta").chat.pendingCodexModel).toBeUndefined();
   });
 
   it("reapplies only this Codex chat's unsent pick after restarting the client", async () => {

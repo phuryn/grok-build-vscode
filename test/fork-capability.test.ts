@@ -234,7 +234,7 @@ it.each(["local", "remote"])("opens the adapter fork and stores only the edit te
   const parentId = session.activeSessionId!;
   let overrides: Record<string, any> = { [parentId]: {
     uploadedFiles: ["file"], contextUsed: 200, contextWindow: 1000,
-    ...(provider === "codex" ? { codexAskApproval: true } : {}),
+    ...(provider === "codex" ? { codexAskApproval: true, pendingCodexModel: { modelId: "luna", effort: "low" } } : {}),
   } };
   host.state = {
     get: () => overrides,
@@ -260,6 +260,7 @@ it.each(["local", "remote"])("opens the adapter fork and stores only the edit te
   });
   expect(overrides.child.contextUsed).toBeUndefined();
   expect(overrides.child.codexAskApproval).toBe(parent.codexAskApproval);
+  expect(overrides.child.pendingCodexModel).toEqual(parent.pendingCodexModel);
   expect(overrides.child.queuedDraftChips).toBeUndefined();
   expect(host.reportRequester).toHaveBeenLastCalledWith(
     origin === "remote" ? expect.objectContaining({ clientId: "phone" }) : undefined, "info",
@@ -300,6 +301,7 @@ it.each(["codex", "claude", "muse"] as const)("lets go of the original's process
   let exited = false;
   const dispose = vi.fn(async () => { await Promise.resolve(); exited = true; });
   const client = Object.assign(session.client!, {
+    currentModelId: "gpt-6-luna", currentReasoningEffort: "low",
     supportsTurnFork: () => true,
     forkSession: vi.fn(async () => ({ newSessionId: "child" })),
     dispose,
@@ -313,6 +315,10 @@ it.each(["codex", "claude", "muse"] as const)("lets go of the original's process
   session.forkPoints.settle(true);
   await host.onMessage({ type: "forkSession" }, "local");
   expect(host.openSession).toHaveBeenCalledWith("child", "/work/repo");
+  // Codex 0.177.3 records a parent pointer and no turn_context in a fresh fork.
+  expect(overrides.child.pendingCodexModel).toEqual(
+    provider === "codex" ? { modelId: "gpt-6-luna", effort: "low" } : undefined,
+  );
   if (provider === "codex") {
     expect(atOpen).toEqual({ client: undefined, live: false, exited: true });
     expect(host.post).toHaveBeenCalledWith({ type: "sessionDot", id: "codex-1", dot: undefined });

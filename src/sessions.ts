@@ -76,7 +76,7 @@ export interface SessionMetaOverride {
   /** Host-only, minted once for a linked conversation. Never put its id on the alert wire. */
   remoteAlert?: { ref: string; deviceId: string; cwd: string };
   codexAskApproval?: boolean;
-  /** Codex persists the selected model only when it runs a turn. */
+  /** Unsent model or effort choice. Sent settings live in Codex's turn_context. */
   pendingCodexModel?: string | { modelId: string; effort?: string };
   /** Agent that owns the session. Existing records omit it and therefore mean Grok. */
   provider?: AcpProvider;

@@ -53,6 +53,7 @@ export function effortHost(backend: AcpBackend = new CodexBackend(), busy = true
   const host = replayHost(session);
   const { sidebar } = host;
   Object.assign(sidebar, {
+    sessionMetaWrites: Promise.resolve(),
     pool: new Set([session]), pendingAttach: new Set(),
     remoteMediaDeps: { readFile: () => Buffer.from([1, 2, 3]), toBase64: (b: Uint8Array) => Buffer.from(b).toString("base64") },
     state: { get: (k: string, fallback: any) => values[k] ?? fallback, update: async (k: string, v: any) => { values[k] = v; } },

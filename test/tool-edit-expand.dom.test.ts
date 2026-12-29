@@ -266,9 +266,9 @@ describe("single-edit tool group stays expandable + reviewable (#30, #45)", () =
 
     const label = doc.querySelector(".tool-group-label")!;
     expect(label.textContent).toContain("Edited 1 file"); // de-duped, not "2 files"
-    // Totals: e1 +1 −0, e2 +1 −1 → +2 −1.
-    expect(label.querySelector(".diff-stat-add")!.textContent).toBe("+2");
-    expect(label.querySelector(".diff-stat-del")!.textContent).toBe("−1");
+    // The first edit terminates "1" and adds "2" (+2 −1), the second replaces "x".
+    expect(label.querySelector(".diff-stat-add")!.textContent).toBe("+3");
+    expect(label.querySelector(".diff-stat-del")!.textContent).toBe("−2");
   });
 });
 
@@ -828,9 +828,6 @@ describe("a replace_all renders one hunk per replaced site (_meta.details[])", (
     expect(doc.querySelectorAll(".tool-diff-region")).toHaveLength(1);
   });
 
-  // The wire's newText ends in a trailing newline, so it is 4 lines to a line-splitter
-  // — exactly what the block-level render reports too (old_string:"" and line_prefix:""
-  // make the site byte-identical to the block). The point is the −0.
   it("a new file's details[] (old_string:'') still reads as pure additions", () => {
     const NEW = "first new line\nsecond new line\nthird new line\n";
     const { window, doc } = bootWebview();
@@ -850,8 +847,9 @@ describe("a replace_all renders one hunk per replaced site (_meta.details[])", (
       },
     });
     const item = doc.querySelector(".tool-item") as HTMLElement;
-    expect(item.querySelector(".diff-stat-add")!.textContent).toBe("+4");
+    expect(item.querySelector(".diff-stat-add")!.textContent).toBe("+3");
     expect(item.querySelector(".diff-stat-del")!.textContent).toBe("−0"); // no phantom removal
+    expect(item.querySelectorAll(".tdl-add")).toHaveLength(3);
   });
 });
 

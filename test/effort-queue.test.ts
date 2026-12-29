@@ -160,6 +160,9 @@ for (const backend of backends) {
       expect(events).toEqual(["after:low", "prompt"]);
       expect(h.prompts).toEqual(["low"]);
     } else expect(events).toEqual(["after:low"]);
+    expect(h.values["grok.sessionMeta"]?.[sessionId]?.pendingCodexModel).toEqual(
+      backend.provider === "codex" && !busy ? { modelId, effort: "low" } : undefined,
+    );
     if (backend.provider === "grok") {
       expect(request).toHaveBeenCalledWith("session/set_model", { sessionId, modelId, _meta: { reasoningEffort: "low" } });
     } else {
@@ -169,6 +172,31 @@ for (const backend of backends) {
     h.uninterrupted();
   });
 }
+
+it("keeps an accepted Codex effort when the queued turn is cancelled", async () => {
+  const h = effortHost();
+  await h.receive({ type: "setEffort", level: "low" });
+  expect(h.values["grok.sessionMeta"]).toBeUndefined();
+  h.finish();
+  h.client.lastPromptStopReason = "cancelled";
+  await h.receive({ type: "send", text: "next" });
+  expect(h.prompts).toEqual(["low"]);
+  expect(h.values["grok.sessionMeta"][h.sessionId].pendingCodexModel).toEqual({ modelId: h.modelId, effort: "low" });
+});
+
+it("still sends at the accepted effort when the Codex pick cannot be saved", async () => {
+  const h = effortHost();
+  const update = h.sidebar.state.update;
+  h.sidebar.state.update = async (key: string, value: unknown) => {
+    if (key === "grok.sessionMeta") throw Error("disk full");
+    await update(key, value);
+  };
+  await h.receive({ type: "setEffort", level: "low" });
+  h.finish();
+  await h.receive({ type: "send", text: "next" });
+  expect(h.prompts).toEqual(["low"]);
+  expect(h.sidebar.host.appendLine).toHaveBeenCalledWith(expect.stringContaining("could not save"));
+});
 
 it.each([["low"], ["low", "high"]].map(levels => ({ levels })))("serializes delayed saves and automatic drain for $levels", async ({ levels }) => {
   const h = effortHost();

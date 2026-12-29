@@ -3,6 +3,7 @@
 // same per-file tool diff on every surface, with independent card expansion.
 import { describe, it, expect, vi } from "vitest";
 import { bootWebview, dispatch, click } from "./webview-harness";
+import { normalizeCodexUpdate } from "../src/codex-backend";
 
 const diff = (path: string, oldText: string, newText: string) => ({
   type: "diff" as const,
@@ -32,6 +33,70 @@ function rowByPath(doc: Document, re: RegExp) {
 }
 
 describe("turn-level file change summary", () => {
+  it.each([false, true])("counts a mixed Codex patch once and keeps each block's operation (replay %s)", replay => {
+    const { window, doc } = bootWebview();
+    // codex-acp 1.11.0 createFileChangeUpdate. A move is an update at its destination.
+    const call = normalizeCodexUpdate({
+      sessionUpdate: "tool_call", toolCallId: "patch", kind: "edit", title: "Editing files",
+      status: replay ? "completed" : "in_progress",
+      content: [
+        { type: "diff", path: "added.ts", oldText: null, newText: "one\n", _meta: { kind: "add" } },
+        { type: "diff", path: "edited.ts", oldText: "old", newText: "new", _meta: { kind: "update" } },
+        { type: "diff", path: "moved.ts", oldText: "", newText: "filled", _meta: { kind: "update" } },
+        { type: "diff", path: "old.ts", oldText: "one\ntwo\n", newText: "", _meta: { kind: "delete" } },
+      ],
+    }).update;
+    if (replay) dispatch(window, { type: "historyReplay", active: true });
+    dispatch(window, { type: "agentStart" });
+    dispatch(window, { type: "toolCall", call });
+    const done = { type: "toolCallUpdate", call: { sessionUpdate: "tool_call_update", toolCallId: "patch", status: "completed" } };
+    if (!replay) dispatch(window, done);
+    dispatch(window, { type: "agentEnd" });
+    if (replay) dispatch(window, { type: "historyReplay", active: false });
+    dispatch(window, done);
+    expect([...doc.querySelectorAll(".turn-diff-file")].map(row =>
+      [".turn-diff-file-path", ".turn-diff-file-status", ".diff-stat-add", ".diff-stat-del"].map(s => row.querySelector(s)?.textContent)
+    )).toEqual([
+      ["added.ts", "A", "+1", "−0"], ["edited.ts", "M", "+1", "−1"],
+      ["moved.ts", "M", "+1", "−0"], ["old.ts", "D", "+0", "−2"],
+    ]);
+    for (const selector of [".tool-group-diff-totals", ".turn-diff-summary-header"]) {
+      expect(doc.querySelector(selector + " .diff-stat-add")?.textContent).toBe("+3");
+      expect(doc.querySelector(selector + " .diff-stat-del")?.textContent).toBe("−3");
+    }
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "patch", status: "failed" } });
+    expect(doc.querySelector(".turn-diff-summary")).toBeNull();
+  });
+
+  it.each([
+    ["", "one\n", 1, 0],
+    ["", "one", 1, 0],
+    ["", "", 0, 0],
+    ["", "one\r\n\r\n", 2, 0],
+    ["one", "one\n", 1, 1],
+    ["one\n", "one", 1, 1],
+    ["one\n", "one\n\n", 1, 0],
+    ["one\r\n", "one\r\n\r\n", 1, 0],
+    ["one", "one\ntwo", 2, 1],
+    ["", "\n", 1, 0],
+  ] as const)("matches numstat from %j to %j on the tool, card and expanded diff", (before, after, plus, minus) => {
+    const { window, doc } = bootWebview();
+    dispatch(window, { type: "agentStart" });
+    dispatch(window, editCall("edit", "file.txt"));
+    dispatch(window, editUpdate("edit", "file.txt", before, after));
+    dispatch(window, { type: "agentEnd" });
+    const row = rowByPath(doc, /file\.txt/)!;
+    click(window, row);
+    const tool = doc.querySelector(".tool-item-diff")!.parentElement!;
+    for (const el of [tool, row]) {
+      expect(el.querySelector(".diff-stat-add")?.textContent).toBe("+" + plus);
+      expect(el.querySelector(".diff-stat-del")?.textContent).toBe("−" + minus);
+    }
+    expect(tool.querySelectorAll(".tdl-add")).toHaveLength(plus);
+    expect(tool.querySelectorAll(".tdl-del")).toHaveLength(minus);
+    if (after.endsWith("\n\n")) expect(tool.querySelector(".tdl-add .tdl-code")?.textContent).toBe(" ");
+  });
+
   it.each([false, true])("splits a patch by path and replaces the whole call (replay %s)", replay => {
     const { window, doc, posted } = bootWebview({ remote: replay });
     const toolCallId = "patch";
@@ -254,12 +319,11 @@ describe("turn-level file change summary", () => {
       const { window, doc } = bootWebview();
       dispatch(window, { type: "agentStart" });
       dispatch(window, editCall("l1", "live.txt"));
-      // Avoid trailing "\n" — computeLineDiff would count a phantom empty line.
-      dispatch(window, editUpdate("l1", "live.txt", "", "one"));
+      dispatch(window, editUpdate("l1", "live.txt", "", "one\n"));
       expect(doc.querySelector(".turn-diff-summary")).toBeNull();
 
       dispatch(window, editCall("l2", "live.txt"));
-      dispatch(window, editUpdate("l2", "live.txt", "one", "one\ntwo"));
+      dispatch(window, editUpdate("l2", "live.txt", "one\n", "one\ntwo\n"));
       expect(doc.querySelector(".turn-diff-summary")).toBeNull();
       dispatch(window, { type: "agentEnd" });
       // One card, one row, summed counts
@@ -405,9 +469,9 @@ describe("turn-level file change summary", () => {
         },
       });
       dispatch(window, editCall("x2", "x.txt", "Write x.txt"));
-      dispatch(window, editUpdate("x2", "x.txt", "", "brand\nnew")); // +2
+      dispatch(window, editUpdate("x2", "x.txt", "", "brand\nnew\n")); // +2
       dispatch(window, editCall("x3", "x.txt"));
-      dispatch(window, editUpdate("x3", "x.txt", "brand\nnew", "brand\nnew\nplus")); // +1
+      dispatch(window, editUpdate("x3", "x.txt", "brand\nnew\n", "brand\nnew\nplus\n")); // +1
       dispatch(window, { type: "agentEnd" });
 
       const rows = [...doc.querySelectorAll(".turn-diff-file")];
@@ -529,7 +593,9 @@ describe("turn-level file change summary", () => {
     dispatch(window, { type: "historyReplay", active: false });
 
     const row = rowByPath(doc, /multi\.txt/)!;
-    expect(row.querySelector(".diff-stat-add")!.textContent).toBe("+2");
+    // The second edit also terminates "one", so it contributes +2 −1.
+    expect(row.querySelector(".diff-stat-add")!.textContent).toBe("+3");
+    expect(row.querySelector(".diff-stat-del")!.textContent).toBe("−1");
     click(window, row);
     // The row reveals that file's own tool row — there is no honest
     // turn-level diff to post (see webview-helpers.js § aggregateTurnEdits).

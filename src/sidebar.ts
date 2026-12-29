@@ -80,6 +80,7 @@ import {
   scanCodexRolloutPaths,
 } from "./automated-sessions";
 import { readCodexSubscriptionWindows } from "./codex-usage";
+import { lastCodexTurn } from "./codex-turn";
 import {
   CODEX_MANAGED_VERSION, codexManagedRelease, installManagedCodex, isCodexManagedRelease,
   managedCodexBinaryVersion, newestManagedCodex, type CodexManagedRelease,
@@ -5761,11 +5762,7 @@ export class GrokSidebar {
       }
       await client.setModel(modelId, this.rememberedEffortForModel(provider, modelId));
       if (!session.fromRoutine) {
-        if (provider === "codex" && id && client.currentModelId === modelId) {
-          await this.updateSessionMeta(current => ({
-            ...current, [id]: { ...current[id], pendingCodexModel: { modelId, effort: client.currentReasoningEffort } },
-          }));
-        }
+        if (provider === "codex") await this.saveCodexPick(session, client, id, modelId);
         if (leaving && leavingLevel) await this.rememberModelEffort(provider, leaving, leavingLevel);
         await this.rememberProjectProvider(this.sessionCwd(session), provider, modelId);
         if (provider === "grok") await this.rememberGrokConfig("defaultModel", modelId);
@@ -6019,6 +6016,8 @@ export class GrokSidebar {
     if (!accepted || level !== client.currentReasoningEffort) {
       this.emit(session, { type: "hostNotice", level: "warning",
         text: this.l10n("The agent did not confirm the requested effort for this message.") });
+    } else if (choice.provider === "codex") {
+      await this.saveCodexPick(session, client, choice.sessionId, modelId);
     }
   }
 
@@ -6083,11 +6082,8 @@ export class GrokSidebar {
     if (newLevel && session.client?.currentModelSupportsEffort()) {
       const applied = await session.client.setReasoningEffort(newLevel).catch(() => false);
       if (applied) {
-        if (provider === "codex" && sessionId && modelId && client === session.client
-            && this.pendingCodexPick(sessionId)?.modelId === modelId) {
-          await this.updateSessionMeta(current => this.pendingCodexPick(sessionId, current)?.modelId !== modelId ? null : ({
-            ...current, [sessionId]: { ...current[sessionId], pendingCodexModel: { modelId, effort: client.currentReasoningEffort } },
-          }));
+        if (provider === "codex" && client?.currentReasoningEffort === newLevel) {
+          await this.saveCodexPick(session, client, sessionId, modelId);
         }
         await this.rememberProviderEffort(session.provider, newLevel, session.client?.currentModelId);
         return;
@@ -6337,14 +6333,27 @@ See design doc for the full state machine diagram.`;
     });
   }
 
+  private currentCodexPick(client: AcpClient | undefined) {
+    if (client?.currentModelId) return { modelId: client.currentModelId, effort: client.currentReasoningEffort };
+  }
+
+  private async saveCodexPick(session: Session, client: AcpClient, id?: string, modelId?: string): Promise<void> {
+    if (!id || !modelId || session.fromRoutine || session.client !== client
+        || session.activeSessionId !== id || client.currentModelId !== modelId) return;
+    const pendingCodexModel = this.currentCodexPick(client);
+    await this.updateSessionMeta(current => ({ ...current, [id]: { ...current[id], pendingCodexModel } }))
+      .catch(() => this.host.appendLine("[codex] could not save the pending model pick"));
+  }
+
   private pendingCodexPick(id: string, meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})) {
     const pick = meta[id]?.pendingCodexModel;
     return typeof pick === "string" ? { modelId: pick } : pick;
   }
 
   private async restoreCodexPick(session: Session, client: AcpClient, id: string): Promise<void> {
-    const pick = this.pendingCodexPick(id);
-    if (!pick?.modelId) return;
+    const pending = this.pendingCodexPick(id);
+    const pick = pending ?? await lastCodexTurn(id, this.recentCatalog?.codexRollouts.get(id));
+    if (!pick?.modelId || session.client !== client) return;
     const { modelId, effort } = pick;
     try {
       if (client.currentModelId !== modelId) await client.setModel(modelId, effort);
@@ -6360,7 +6369,7 @@ See design doc for the full state machine diagram.`;
     this.host.appendLine(modelId === actual
       ? `[codex] Could not restore ${effort} effort for ${modelId}. Kept the chat's current effort.`
       : `[codex] Could not restore ${modelId}. Opened this chat on ${actual}.`);
-    await this.clearCodexPick(id, modelId);
+    if (pending) await this.clearCodexPick(id, modelId);
   }
 
   private async clearCodexPick(id: string, modelId: string): Promise<void> {
@@ -8650,6 +8659,7 @@ Only continue if you trust this code.`,
         ...current[id], customName: name, activeAt: Date.now(),
         provider: session.provider, providerCwd: this.sessionCwd(session),
         continuedFrom: parent, continuationFile: file, promptHandoff: prompt, continuationModel: modelId,
+        ...(session.provider === "codex" ? { pendingCodexModel: this.currentCodexPick(session.client) } : {}),
         ...this.worktreeBindingMeta(worktree),
       },
     }));
@@ -8826,7 +8836,12 @@ Only continue if you trust this code.`,
             } : {}),
             ...(turnFork || wholeFork ? { provider, providerCwd: cwd } : {}),
             ...(agy ? { agyProgram, agyForkHandoff: agyHandoff } : turnFork ? { forkReplyIds: keptReplyIds } : {}),
-            ...(provider === "codex" ? { codexAskApproval: parent.codexAskApproval } : {}),
+            // A fresh Codex fork can contain only a parent pointer. Carry the
+            // source choice until the fork writes its first turn_context.
+            ...(provider === "codex" ? {
+              codexAskApproval: parent.codexAskApproval,
+              pendingCodexModel: parent.pendingCodexModel ?? this.currentCodexPick(client),
+            } : {}),
             ...(provider === "muse" && session.musePosture ? { musePosture: session.musePosture } : {}),
             ...(draft ? { queuedDraft: draft } : {}),
             ...this.worktreeBindingMeta(worktree),

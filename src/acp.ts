@@ -1059,8 +1059,8 @@ export class AcpClient extends EventEmitter {
     this.emit("session", { sessionId, ...(res ?? {}) });
     if (this.backend.sessionOwnedConfig && this.lastContextWindow !== undefined) this.emit("contextUsage", this.lastContextUsed, this.lastContextWindow);
     this.emit("sessionLoaded", { sessionId });
-    // Codex returns the conversation's own model and effort together. Applying
-    // the project's new-chat model here can also replace that effort.
+    // Keep Codex's answer until the host reconciles it with the last turn
+    // or an unsent pick. The project's new-chat default has no say here.
     const restoredCodexModel = this.provider === "codex" && res?.models?.currentModelId;
     if (!this.backend.sessionOwnedConfig && !restoredCodexModel && modelId && modelId !== this.currentModelId) {
       try {

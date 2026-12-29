@@ -1870,7 +1870,7 @@
 
   // ---------- markdown ----------
 
-  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
+  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
 
   function escapeAttr(s) {
     return String(s == null ? "" : s)
@@ -16905,9 +16905,9 @@
     // miss on a case variant that the card itself folded into one row.
     const lastCallByPath = new Map();
     for (const entry of entries) {
-      if (entry && entry.kind === "edit" && entry.toolCallId) {
-        lastCallByPath.set(normalizeTurnEditPathKey(entry.path || ""), entry);
-      }
+      const key = normalizeTurnEditPathKey(entry.path || "");
+      if (entry.toolCallId) lastCallByPath.set(key, entry);
+      else if (entry.kind === "delete") lastCallByPath.delete(key);
     }
 
     const list = document.createElement("div");
@@ -16932,7 +16932,7 @@
       // exists and the host's git capture failed.
       const diffPath = turnRepositoryPath(f.path, el._turnDiffBaseline);
       const clickable = !window.GrokEnvFile?.isEnvPath(diffPath) &&
-        (!!el._turnDiffBaseline || (!hostKeepsTurnBaselines() && !isDel && !!reveal));
+        (!!el._turnDiffBaseline || (!hostKeepsTurnBaselines() && !!reveal));
       const row = document.createElement(clickable ? "button" : "div");
       row.className = "turn-diff-file"
         + (clickable ? " has-diff" : "")
@@ -16957,7 +16957,7 @@
       letter.title = isDel ? "Deleted" : f.action === "created" ? "Added" : "Modified";
       row.appendChild(letter);
       row.appendChild(turnDiffFilePathEl(el._turnDiffBaseline?.repoRoot ? diffPath : f.path, !!el._turnDiffBaseline?.repoRoot));
-      if (!isDel) row.appendChild(makeDiffStat(f.added, f.removed));
+      if (!isDel || f.removed) row.appendChild(makeDiffStat(f.added, f.removed));
       list.appendChild(row);
     }
     el.appendChild(list);
@@ -18999,7 +18999,7 @@ ${fullText}`
     const entries = [];
     for (const diff of diffs) {
       const hunks = [];
-      const entry = { kind: "edit", toolCallId, path: diff.path || "", oldText: diff.oldText, added: 0, removed: 0 };
+      const entry = { kind: diff.operation, toolCallId, path: diff.path || "", oldText: diff.oldText, added: 0, removed: 0 };
       for (const site of diff.sites) {
         const result = computeLineDiff(site.oldText, site.newText);
         entry.added += result.added;
@@ -19249,7 +19249,10 @@ ${fullText}`
       if (item?.type === "diff") {
         const oldText = item.oldText ?? "";
         const newText = item.newText ?? "";
+        // Codex labels the call "edit" even when it contains several operations.
+        const operation = item._meta?.kind;
         diffs.push({
+          operation: ["add", "update", "delete"].includes(operation) ? operation : "edit",
           path: item.path,
           oldText, // block-level: the "open diff →" payload + the permission card's line count
           newText,
@@ -23766,8 +23769,8 @@ ${fullText}`
     if (diff) {
       const subtitle = document.createElement("div");
       subtitle.className = "card-subtitle";
-      const oldLines = (diff.oldText || "").split("\n").length;
-      const newLines = (diff.newText || "").split("\n").length;
+      const oldLines = diffLines(diff.oldText).length;
+      const newLines = diffLines(diff.newText).length;
       subtitle.title = diff.path;
       subtitle.textContent = `${approvalPath(diff.path)} — ${formatCount(oldLines)} → ${formatCount(newLines)} lines`;
       el.appendChild(subtitle);

@@ -1904,15 +1904,18 @@
     return -1;
   }
 
+  // Keep the terminator in the comparison key. Adding the missing newline
+  // replaces the last line, while a second newline adds a real blank line.
+  function diffLines(text) {
+    return String(text ?? "").replace(/\r\n?/g, "\n").match(/[^\n]*\n|[^\n]+$/g) || [];
+  }
+
   // ACP may send a replaced region or two entire files. Keep every context
   // line for copying and file views, even when the middle exceeds the budget.
   function computeLineDiff(oldText, newText, opts) {
     const maxProduct = opts?.maxProduct ?? 4_000_000;
-    const norm = (t) => (t == null ? "" : String(t).replace(/\r\n?/g, "\n"));
-    const o = norm(oldText);
-    const n = norm(newText);
-    const oldLines = o === "" ? [] : o.split("\n");
-    const newLines = n === "" ? [] : n.split("\n");
+    const oldLines = diffLines(oldText);
+    const newLines = diffLines(newText);
     const lines = [];
     let prefix = 0;
     let oldEnd = oldLines.length;
@@ -1982,6 +1985,9 @@
     while (i < m) lines.push({ type: "del", text: oldLines[prefix + i++] });
     while (j < k) lines.push({ type: "add", text: newLines[prefix + j++] });
     for (let a = oldEnd; a < oldLines.length; a++) lines.push({ type: "ctx", text: oldLines[a] });
+    for (const line of lines) {
+      if (line.text.endsWith("\n")) line.text = line.text.slice(0, -1);
+    }
     return { lines, added: k - matched, removed: m - matched, truncated };
   }
 
@@ -3842,8 +3848,7 @@
    * - Paths merge case-insensitively (see normalizeTurnEditPathKey).
    * - Multiple edits on one path: **sum** every edit's +/− (each tool row's
    *   change counts toward the turn — create in batch 1 + edit in batch 2 both
-   *   count). openDiff spans **first.oldText → last.newText** when both are on
-   *   the wire so "open diff" shows the whole turn, not only the last region.
+   *   count).
    * - kind:"delete" (or shell-parsed deletes) mark the path deleted; a later
    *   edit on the same path recreates it.
    *
@@ -3875,23 +3880,23 @@
 
     const files = [];
     for (const g of groups.values()) {
-      let deleted = false;
+      let deletion;
       const edits = [];
       for (const e of g.events) {
         if (e.kind === "delete") {
-          deleted = true;
+          deletion = e;
           edits.length = 0;
           continue;
         }
-        deleted = false;
+        deletion = undefined;
         edits.push(e);
       }
-      if (deleted) {
+      if (deletion) {
         files.push({
           path: g.path,
           action: "deleted",
           added: 0,
-          removed: 0,
+          removed: Number.isFinite(deletion.removed) ? deletion.removed : 0,
         });
         continue;
       }
@@ -3912,7 +3917,8 @@
       // against disk into a confident whole-file diff of that fiction. The
       // chat card requests the host-captured baseline instead; without one it
       // reveals the last tool row. Neither path changes these summed counts.
-      const created = first.oldText === "" || (first.openDiff && first.openDiff.oldText === "");
+      const created = first.kind === "add" || (first.kind !== "update"
+        && (first.oldText === "" || first.openDiff?.oldText === ""));
       files.push({
         path: g.path,
         action: created ? "created" : "edited",
@@ -3931,7 +3937,6 @@
     let totalAdded = 0;
     let totalRemoved = 0;
     for (const f of files) {
-      if (f.action === "deleted") continue;
       totalAdded += f.added;
       totalRemoved += f.removed;
     }
@@ -3971,7 +3976,7 @@
   }
 
   const api = { chatSetupPreselection, WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy,
-    welcomeTipTarget, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, afkPilotTool, isHelperReportPrompt, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
+    welcomeTipTarget, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, afkPilotTool, isHelperReportPrompt, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
 
   // The remote page dispatches its own host messages with a source-less MessageEvent.
   function isPageHostMessage(event) {

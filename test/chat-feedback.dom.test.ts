@@ -45,7 +45,7 @@ it("uses the chat folder even if the host opened its parent, including quoted pa
   const title = doc.querySelector<HTMLElement>(".permission .card-title")!;
   expect(title.textContent).toBe("Edit `cart.js`");
   expect(title.title).toBe(call.title);
-  expect(doc.querySelector(".card-subtitle")?.textContent).toBe("cart.js — 1 → 1 lines");
+  expect(doc.querySelector(".card-subtitle")?.textContent).toBe("cart.js — 0 → 1 lines");
   post({ type: "permissionResolved", requestId: 1, optionId: "yes" });
   expect(doc.querySelector<HTMLElement>(".perm-resolved-what")?.title).toBe(call.title);
 });
@@ -87,7 +87,7 @@ it.each([
   post({ type: "toolCall", call });
   post({ type: "permissionRequest", req: { ...permission, toolCall: call } });
   const subtitle = doc.querySelector<HTMLElement>(".permission .card-subtitle")!;
-  expect(subtitle.textContent).toBe(shown + " — 1 → 1 lines");
+  expect(subtitle.textContent).toBe(shown + " — 0 → 1 lines");
   expect(subtitle.title).toBe(path);
   expect(doc.querySelector(".permission .card-title")?.textContent).toBe("Edit " + shown);
 });

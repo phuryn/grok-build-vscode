@@ -11,6 +11,12 @@ new prompt once the cancelled prompt has settled. dsh
 it is spawned without the editor's `VSCODE_*` variables. The bridge supports resume without transcript replay and lacks fork/truncate. AFK projects the pinned root JSONL history on cold reopen and uses a text handoff in ordinary new chats for branching. Client MCP startup is fatal on a single mount failure, so AFK checks connectors before opening and retries an answered mount failure without them. The initialize image flag uses the configured default model, so a pin-scoped loader negotiates from the declared catalog modalities and attachment service while preserving the original default and per-prompt checks. Evidence and verification limits:
 [DeepSeek ACP](../../research/deepseek-acp.md#first-test-feedback-source-evidence).
 
+With codex-acp 1.11.0 and Codex 0.177.3, `thread/resume` with an explicit
+`modelProvider` can return the configured defaults and append them as
+`thread_settings_applied`. After `session/load`, AFK restores an unsent
+choice or the most recent `turn_context` via `session/set_config_option`.
+The adapter still owns provider selection.
+
 Codex ACP's `read-only` mode allows workspace writes. AFK uses an ephemeral
 Codex App Server thread and explicit read-only command execution for read
 helpers. Helpers select an offered denial or return a denial the provider
