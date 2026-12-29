@@ -5115,6 +5115,28 @@ export class GrokSidebar {
     this.writeEditorWorkspaceState(DESKTOP_CONVERSATION_LAYOUT, panes.length ? { panes, lastUsed } : undefined);
   }
 
+  // Before chat.js receives its binding it cannot replace a draft (it hasn't
+  // seen it yet). Append to the same draft the host is about to restore.
+  appendDesktopDraft(text: string, pane?: HostWebview): void {
+    if (!this.context.workspaceState || this.desktopPaneLayoutFrozen) return;
+    const append = (old?: EditorChatDraft) => ({
+      text: old?.text ? old.text + "\n\n" + text : text, chips: old?.chips ?? [],
+    });
+    if (pane) {
+      const tab = [...this.editorChats].find(t => t.panel.webview === pane);
+      if (!tab) return;
+      this.editorDrafts.set(tab.session, append(this.editorDrafts.get(tab.session)));
+      this.persistEditorChat(tab);
+      return;
+    }
+    const saved = this.context.workspaceState.get<DesktopMainDraft>(DESKTOP_MAIN_DRAFT);
+    const sessionId = this.sessionHasConversation(this.focused) || !this.focused.client
+      ? this.focused.activeSessionId ?? this.conversationToReopen() : undefined;
+    const cwd = this.focused.cwd || (saved && saved.sessionId === sessionId ? saved.cwd : this.historyCwdFor("local"));
+    const previous = saved && saved.sessionId === sessionId && pathsEqual(saved.cwd, cwd) ? saved : undefined;
+    this.writeEditorWorkspaceState(DESKTOP_MAIN_DRAFT, { ...append(previous), sessionId, cwd });
+  }
+
   saveDesktopMainDraft(id: string | null, text: string, chipIds: string[]): void {
     if (!this.context.workspaceState || this.desktopPaneLayoutFrozen
         || (this.focused.activeSessionId ?? null) !== id) return;
@@ -5138,7 +5160,7 @@ export class GrokSidebar {
     const session = this.focused;
     if (this.desktopMainDraftPending) {
       const saved = this.context.workspaceState.get<DesktopMainDraft>(DESKTOP_MAIN_DRAFT);
-      if (saved && !session.activeSessionId && (saved.sessionId || this.conversationToReopen())) return;
+      if (!session.activeSessionId && (saved?.sessionId || this.conversationToReopen())) return;
       this.desktopMainDraftPending = false;
       if (saved && pathsEqual(saved.cwd, this.sessionCwd(session))
           && saved.sessionId === (this.sessionHasConversation(session) ? session.activeSessionId : undefined)) {
@@ -5728,6 +5750,11 @@ export class GrokSidebar {
       }
       await client.setModel(modelId, this.rememberedEffortForModel(provider, modelId));
       if (!session.fromRoutine) {
+        if (provider === "codex" && id && client.currentModelId === modelId) {
+          await this.updateSessionMeta(current => ({
+            ...current, [id]: { ...current[id], pendingCodexModel: modelId },
+          }));
+        }
         if (leaving && leavingLevel) await this.rememberModelEffort(provider, leaving, leavingLevel);
         await this.rememberProjectProvider(this.sessionCwd(session), provider, modelId);
         if (provider === "grok") await this.rememberGrokConfig("defaultModel", modelId);
@@ -8545,9 +8572,16 @@ Only continue if you trust this code.`,
   ): Promise<PromptResultMeta> {
     const id = client.sessionId;
     const handoff = client.replayedAgyHandoff ? undefined : this.pendingPromptHandoff(session, client);
+    const sentModel = session.provider === "codex" && id ? client.currentModelId : undefined;
     const result = handoff || session.provider === "agy" ? await client.prompt(blocks, authored, pastedText, handoff)
       : pastedText ? await client.prompt(blocks, authored, pastedText)
       : authored ? await client.prompt(blocks, authored) : await client.prompt(blocks);
+    if (id && sentModel && client.lastPromptStopReason !== "cancelled"
+        && this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id]?.pendingCodexModel === sentModel) {
+      await this.updateSessionMeta(current => current[id]?.pendingCodexModel !== sentModel ? null : ({
+        ...current, [id]: { ...current[id], pendingCodexModel: undefined },
+      })).catch(() => this.host.appendLine("[codex] could not clear the pending model pick"));
+    }
     // A stopped turn spends a continuation's handoff only once the agent showed it working: Stop during a
     // CLI's warm-up (Codex refreshes its skills first) returns before the agent took the prompt.
     if (id && handoff && (client.lastPromptStopReason !== "cancelled" || ((client.continuation || session.provider === "deepseek") && client.lastPromptShowedOutput))) {
@@ -15389,11 +15423,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // calls startSession as its own retry, and a reset would let an entitlement
     // failure (#58) pay a full restart+resend cycle on every prompt. Only a clean
     // turn re-arms it.
+    // The catalog's last Codex model can belong to a different project.
+    // Without a project pick only session/new knows the initial model.
+    const cachedModel = session.provider === "codex" ? undefined
+      : this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[session.provider]?.currentModelId;
     // A new chat names its expected agent and model before startup.
     // A reopened chat's model is the agent's to report.
     if (!resumeId) {
       const modelId = opts.modelId || this.providerDefaultForProject(this.sessionCwd(session), session.provider)
-        || this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[session.provider]?.currentModelId || undefined;
+        || cachedModel || undefined;
       this.emit(session, { type: "sessionTarget", provider: session.provider,
         ...(modelId ? { modelId, effort: this.defaultEffortForProvider(session.provider, modelId) } : {}) });
     }
@@ -15535,10 +15573,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       modelId = defaultModel || catalog?.currentModelId;
       modelWindow = resumedWindow ?? catalog?.models.find(model => model.modelId === modelId)?.totalContextTokens;
     }
-    const effortStr = opts.effort ?? this.defaultEffortForProvider(
-      session.provider,
-      defaultModel || this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[session.provider]?.currentModelId,
-    );
+    const effortStr = opts.effort ?? this.defaultEffortForProvider(session.provider, defaultModel || cachedModel);
     const effort = effortStr ? (effortStr as EffortLevel) : undefined;
     // Transient spawn/init after an update can throw once; retry the plain
     // failure only (auth and the Windows stdio pin keep their own paths).
@@ -15565,6 +15600,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       modelId,
       modelWindow,
       effort,
+      effortForModel: session.provider === "codex" && opts.effort === undefined
+        ? model => this.defaultEffortForProvider("codex", model) : undefined,
       log: (msg) => {
         if (agyAuthenticated || !msg.startsWith("[stderr]")) this.host.appendLine(redact(msg));
       },
@@ -16473,7 +16510,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         let replacedUnsent = false;
         const load = async () => {
           try {
-            await client.loadSession(resumeId, defaultModel || undefined);
+            await client.loadSession(resumeId, session.provider === "codex" ? undefined : defaultModel || undefined);
           } catch (e) {
             // Claude and Codex may publish an id before there is anything on
             // disk. A continuation that has never sent can safely get a new id.
@@ -16493,6 +16530,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
                 `[resume] kept the session's own model; default '${defaultModel}' needs a different agent`,
               );
             }
+          }
+          const pick = session.provider === "codex" && !replacedUnsent
+            ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.pendingCodexModel : undefined;
+          if (pick && pick !== client.currentModelId) {
+            await client.setModel(pick, this.rememberedEffortForModel("codex", pick));
+            if (client.currentModelId !== pick) throw new Error(`Codex could not restore model ${pick}.`);
           }
           // Events stream during session/load; replay(post) is the host wrap-up
           // after the RPC settles (no webview-complete signal exists). `new` is
@@ -26111,6 +26154,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         throw new Error(this.l10n("Check your attachments before sending."));
       }
       const mode = sending && session.client ? this.displayMode(session) : undefined;
+      const launch = sending && !requester && msg.launchSelection !== undefined;
+      if (launch && msg.launchSelection !== this.desktopLaunchSelection(session)) return;
+      const effort = launch ? session.client?.currentReasoningEffort : undefined;
       const modelId = continuing && session.provider === "deepseek"
         ? this.deepseekForkModel(session) : session.client?.currentModelId;
       const { provider, deepseekHarness } = session;
@@ -26184,11 +26230,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       this.pool.add(target); // Auth recognizes the worktree through its bound session.
       const client = await this.startSession(undefined, target, "replace", undefined, {
-        modelId, continuation, deepseekHarness,
+        modelId, continuation, deepseekHarness, ...(launch ? { effort } : {}),
         canReplace: canStart, silent: true, pinProvider: true, agyRemoteClientId: remoteOwner(), remoteStart: !!requester,
       });
       if (!canStart()) return;
       if (!client || !target.activeSessionId) throw new Error(this.l10n("The new chat did not start."));
+      if (launch && (client.currentModelId !== modelId || client.currentReasoningEffort !== effort)) return;
       if (isModeId(mode) && this.displayMode(target) !== mode) {
         await this.setMode(mode, target);
         if (this.displayMode(target) !== mode) throw new Error(this.l10n("Could not keep the selected mode in the worktree."));
@@ -26200,7 +26247,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       started = true;
       if (sending) this.desktopWorktreeCreates.delete(session);
       this.desktopWorktreeMissing.delete(session);
-      post({ type: "desktopWorktreeState", sessionId: id, state: "done", ...(sending ? { sent: true } : {}) });
+      post({ type: "desktopWorktreeState", sessionId: id, state: "done", ...(sending ? { sent: true } : {}),
+        ...(launch && showTarget ? { targetSessionId: target.activeSessionId } : {}) });
       if (sending && showTarget && !requester) {
         this.editorDrafts?.delete(session);
         if (!tab) this.writeDesktopMainDraft(session, undefined);
@@ -31941,6 +31989,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // theme toggle (no account avatar). chat.js only empties #rail-scroll.
     const desktopChrome = this.host.canSwitchWorkspaceFolder && !editorChat;
     const desktopChat = this.host.canSwitchWorkspaceFolder;
+    const secretScripts = `<script nonce="${nonce}" src="${mediaUri("chat-secret-formats.js")}"></script>
+  <script nonce="${nonce}" src="${mediaUri("chat-secrets.js")}"></script>`;
     const splitChat = desktopChat && this.host.canOpenConversationEditor;
     const railMark = desktopChrome
       ? resourceUri("grok-icon.svg")
@@ -32058,6 +32108,7 @@ ${fileShellOpen}
     </div>
   </main>
 
+  ${desktopChat ? secretScripts : ""}
   <footer class="composer">
     <button id="scroll-bottom-btn" class="scroll-bottom-btn" type="button" title="${l10n("Scroll to bottom")}"></button>
     <div class="composer-card">
@@ -32093,9 +32144,10 @@ ${fileShellOpen}
   </footer>
 ${desktopChat ? `  <script nonce="${nonce}">
     // The textarea can paint well before the external scripts finish.
-    // Own only the send key until chat.js takes over. Never post from here.
+    // Own only the send key until chat.js takes over. Save a draft, never send.
     (() => {
       const box = document.getElementById("input");
+      const { safeDraft } = GrokChatSecrets.create({ draftId: () => null });
       const ctrl = ${this.host.getConfiguration("grok").get<boolean>("useCtrlEnterToSend", false) === true};
       const row = document.createElement("div");
       row.className = "msg user queued";
@@ -32111,20 +32163,22 @@ ${desktopChat ? `  <script nonce="${nonce}">
       bubble.append(tag, prompt);
       row.appendChild(bubble);
       box.launchSend = {
-        ctrl,
+        ctrl, text: "",
         hold(text) {
           if (!text.trim()) return;
           this.provider ||= box.dataset.agent;
-          prompt.textContent += (prompt.textContent ? "\\n\\n" : "") + text;
+          this.text += (this.text ? "\\n\\n" : "") + text;
+          prompt.textContent = safeDraft(this.text);
           box.closest(".composer-card").before(row);
           box.value = "";
         },
-        take() { row.remove(); return prompt.textContent; }
+        remove() { row.remove(); }
       };
       box.onkeydown = e => {
         if (e.defaultPrevented || e.key !== "Enter" || e.isComposing || e.keyCode === 229 ||
             (ctrl ? !e.ctrlKey && !e.metaKey : e.shiftKey)) return;
         e.preventDefault();
+        if (box.value.trim()) window.grokDesktopConversations?.appendDraft?.(safeDraft(box.value));
         box.launchSend.hold(box.value);
       };
     })();
@@ -32160,8 +32214,7 @@ ${closeMain}
   <script nonce="${nonce}" src="${mediaUri("syntax-highlight.js")}"></script>
   ${filePanelScript}
   <script nonce="${nonce}" src="${mediaUri("chat-mentions.js")}"></script>
-  <script nonce="${nonce}" src="${mediaUri("chat-secret-formats.js")}"></script>
-  <script nonce="${nonce}" src="${mediaUri("chat-secrets.js")}"></script>
+  ${desktopChat ? "" : secretScripts}
   <script nonce="${nonce}" src="${mediaUri("chat.js")}"
     data-mathjax="${mediaUri("mathjax/tex-svg-full.js")}" data-mermaid="${mediaUri("mermaid/mermaid.min.js")}"></script>
 </body>

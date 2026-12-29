@@ -139,6 +139,7 @@ vi.mock("../src/acp", async (importOriginal) => {
       startControl.disposes += 1;
     }
     async deleteSession(): Promise<void> {}
+    async setModel(id: string) { this.currentModelId = id; }
     async setMode(mode: string): Promise<void> {
       startControl.setModes.push(`${this.provider}:${mode}`);
       if (this.provider === "agy" && this.pickerModes) {
@@ -747,6 +748,52 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.posted.find((message: HostMsg) => message.type === "modeChanged")).toMatchObject({ modeId: expected });
     expect(sidebar.displayMode(session)).toBe(expected);
     expect(sidebar.host.getConfiguration().update).not.toHaveBeenCalled();
+  });
+
+  function codexSidebar() {
+    const sidebar = makeSidebar("/repo");
+    sidebar.focused.provider = "codex";
+    sidebar.connectedProviders = sidebar.usableProviders = () => ["codex"];
+    sidebar.providerConnectionState = { codex: true };
+    delete sidebar.updateSessionMeta;
+    delete sidebar.providerDefaultForProject;
+    return sidebar;
+  }
+
+  it("reapplies only this Codex chat's unsent pick after restarting the client", async () => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    await sidebar.startSession("chat", session);
+    await sidebar.switchModel("chosen", session);
+    expect(session.client.currentModelId).toBe("chosen");
+    await sidebar.rememberProjectProvider("/repo", "codex", "other");
+    await sidebar.startSession("chat", session, "replace");
+    expect(session.client.currentModelId).toBe("chosen");
+    session.client.prompt = vi.fn(async () => ({}));
+    await sidebar.promptWithHandoff(session, session.client, "use it");
+    expect(sidebar.state.get("grok.sessionMeta").chat.pendingCodexModel).toBeUndefined();
+    await sidebar.startSession("different", session, "replace");
+    expect(session.client.currentModelId).toBe("fake-model");
+  });
+
+  it("uses the Codex session/new model's effort when the last catalog came from another model", async () => {
+    const sidebar = codexSidebar();
+    await sidebar.state.update("grok.providerModelCache", { codex: { currentModelId: "b", models: [] } });
+    await sidebar.state.update("grok.defaultEffortByModel", { codex: { a: "high", b: "low" } });
+    await sidebar.startSession(undefined, sidebar.focused);
+    // Run the real model selection with the options supplied by startSession.
+    const { AcpClient } = await vi.importActual<typeof import("../src/acp")>("../src/acp");
+    const { CodexBackend } = await import("../src/codex-backend");
+    const client = new AcpClient({ ...sidebar.focused.client.opts, backend: new CodexBackend(), mcpServers: undefined, clientMcpServers: undefined });
+    const request = vi.fn(async (method: string, params: any) => method === "session/new" ? {
+      sessionId: "fresh", models: { currentModelId: "a[low]",
+        availableModels: ["a[low]", "a[high]"].map(modelId => ({ modelId, name: modelId })) },
+    } : { configOptions: [{ id: "reasoning_effort", currentValue: params.value }] });
+    Object.assign(client, { request, refreshCommands: vi.fn(), refreshContextSelection: vi.fn() });
+    await client.newSession();
+    expect(client.currentModelId).toBe("a");
+    expect(client.currentReasoningEffort).toBe("high");
+    expect(request).toHaveBeenCalledWith("session/set_config_option", expect.objectContaining({ value: "high" }));
   });
 
   it("names a new chat's agent, model and effort before its mode, and a reopened chat's not at all", async () => {

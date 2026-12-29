@@ -230,6 +230,28 @@ describe("turn-level file change summary", () => {
   });
 
   describe("deletes", () => {
+    it.each([false, true])("counts only completed deletions (replay %s)", replay => {
+      const { window, doc } = bootWebview();
+      if (replay) dispatch(window, { type: "historyReplay", active: true });
+      dispatch(window, { type: "agentStart" });
+      for (const [toolCallId, status] of [["bad", "failed"], ["denied", "rejected"], ["ok", "completed"]]) {
+        dispatch(window, { type: "toolCall", call: {
+          toolCallId, kind: "execute", title: "Shell", status: replay ? status : "pending",
+          rawInput: { command: `Remove-Item '${toolCallId}.txt'` },
+        } });
+        if (!replay) {
+          expect.soft(doc.querySelectorAll(".turn-diff-file").length).toBe(0);
+          dispatch(window, { type: "toolCallUpdate", call: { toolCallId, status } });
+        }
+      }
+      dispatch(window, { type: "agentEnd" });
+      if (replay) dispatch(window, { type: "historyReplay", active: false });
+      expect(doc.querySelectorAll(".turn-diff-file")).toHaveLength(1);
+      expect(rowByPath(doc, /ok\.txt/)).toBeTruthy();
+      dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "ok", status: "failed" } });
+      expect(doc.querySelector(".turn-diff-summary")).toBeNull();
+    });
+
     it("tracks Remove-Item shell deletes as Deleted rows", () => {
       const { window, doc } = bootWebview();
       dispatch(window, { type: "agentStart" });
@@ -247,6 +269,7 @@ describe("turn-level file change summary", () => {
         call: {
           toolCallId: "d1",
           kind: "execute",
+          status: "completed",
           title: "Shell",
           rawInput: { command: "Remove-Item -Force 'd:\\Temp\\AITest\\F2.txt'" },
         },
@@ -256,6 +279,7 @@ describe("turn-level file change summary", () => {
         call: {
           toolCallId: "d2",
           kind: "execute",
+          status: "completed",
           title: "Shell",
           rawInput: { command: "Remove-Item 'd:\\Temp\\AITest\\to-delete-1.txt'" },
         },
@@ -288,6 +312,7 @@ describe("turn-level file change summary", () => {
         call: {
           toolCallId: "d1",
           kind: "execute",
+          status: "completed",
           title: "Shell",
           rawInput: { command: "Remove-Item 'd:\\Temp\\AITest\\gone.txt'" },
         },
@@ -315,6 +340,7 @@ describe("turn-level file change summary", () => {
         call: {
           toolCallId: "xd",
           kind: "execute",
+          status: "completed",
           title: "Shell",
           rawInput: { command: "rm -f x.txt" },
         },

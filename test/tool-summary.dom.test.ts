@@ -737,8 +737,8 @@ describe("plan / permission cards sit below interleaved narration + tools", () =
   it("a permission card lands below the narration + tool that triggered it", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "messageChunk", text: "I'll remove the stale files." } as any);
-    dispatch(window, tc({ toolCallId: "1", kind: "execute", rawInput: { command: "rm /a.tmp" } }));
-    dispatch(window, tc({ toolCallId: "2", kind: "execute", rawInput: { command: "rm /b.tmp" } }));
+    dispatch(window, tc({ toolCallId: "1", kind: "execute", status: "completed", rawInput: { command: "rm /a.tmp" } }));
+    dispatch(window, tc({ toolCallId: "2", kind: "execute", status: "completed", rawInput: { command: "rm /b.tmp" } }));
     dispatch(window, {
       type: "permissionRequest",
       req: { id: 9, toolCall: { toolCallId: "x", kind: "execute", title: "Run rm" }, options: [{ optionId: "a", kind: "allow_once", name: "Allow" }, { optionId: "r", kind: "reject_once", name: "Reject" }] },

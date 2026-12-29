@@ -1021,6 +1021,12 @@ async function createApp(): Promise<void> {
     ipcMain.on("desk-conversations:files-open", (event, open: unknown) => {
       if (typeof open === "boolean") conversationPanes.filePanelChanged(event, open);
     });
+    ipcMain.on("desk-conversations:append-draft", (event, text: unknown) => {
+      if (typeof text !== "string" || !text) return;
+      if (isTrustedMainFrameIpc(event, () => mainWindow)) return sidebar?.appendDesktopDraft(text);
+      const pane = conversationPanes.webviewFromEvent(event);
+      if (pane) sidebar?.appendDesktopDraft(text, pane);
+    });
     ipcMain.on("desk-conversations:main-draft", (event, id: unknown, text: unknown, chips: unknown) => {
       if (isTrustedMainFrameIpc(event, () => mainWindow) && (id === null || isValidSessionId(id))
           && typeof text === "string" && Array.isArray(chips) && chips.every(chip => typeof chip === "string")) {

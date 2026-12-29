@@ -551,6 +551,27 @@ describe("desktop managed worktree routing", () => {
     expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
   });
 
+  it.each(["same", "source", "checkout"])("checks the held launch selection before sending (changed %s)", async changed => {
+    const { sidebar, source, messages } = await desktop();
+    const picks = { currentModelId: "chosen-model", currentReasoningEffort: "low" };
+    source.client = { sessionId: "source", ...picks } as Session["client"];
+    sidebar.displayMode = () => "agent";
+    const launchSelection = sidebar.desktopLaunchSelection(source);
+    if (changed === "source") source.gen++;
+    sidebar.disposeSession = vi.fn();
+    sidebar.startSession.mockImplementation(async (_id: string, target: Session) => {
+      target.activeSessionId = "isolated";
+      return { ...picks, currentReasoningEffort: changed === "checkout" ? "high" : "low" };
+    });
+    await sidebar.onAdmittedMessage({ type: "desktopWorktree", action: "send", sessionId: "source", text: "Hello", launchSelection }, "local");
+    if (changed === "source") expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
+    else expect(sidebar.startSession.mock.calls[0][4]).toMatchObject({ modelId: "chosen-model", effort: "low" });
+    expect(sidebar.handleSend).toHaveBeenCalledTimes(changed === "same" ? 1 : 0);
+    const done = messages.find(m => m.type === "desktopWorktreeState" && m.state === "done");
+    if (changed === "same") expect(done).toMatchObject({ sent: true, targetSessionId: "isolated" });
+    else expect(done).toEqual({ type: "desktopWorktreeState", state: "done", sessionId: "source" });
+  });
+
   it("applies the selected Plan mode before sending the first worktree prompt", async () => {
     const { sidebar, source } = await desktop();
     source.client = { sessionId: "source", currentModelId: "chosen-model" } as Session["client"];

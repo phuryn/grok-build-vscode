@@ -10,13 +10,13 @@
 ### Fixed
 
 - On desktop, press Enter as soon as you can type. Your message waits for the chat to open. If it can’t open, the text goes back in the box.
-- Send a message while an approval, question or plan review is open and the card tells you when the agent will read it. The request stays open.
+- When you steer a message into a running turn during an approval, question or plan review, the card tells you the agent will read it after you answer.
 - Chats keep message times when you switch away and back. After a restart, you’ll see times we can match to the original messages.
-- New Codex chats use the effort you picked for that model. Reopened chats keep their own setting.
-- Only completed edits count towards changed files and lines. You can still preview an edit before deciding.
+- New Codex chats use the effort you picked for that model. Reopened chats keep their own settings, including a model you picked before restarting.
+- Only completed edits and deletions count towards changed files and lines. You can still preview an edit before deciding.
 - Claude’s models load after you connect, without having to pick Claude first.
 - Command output no longer shows a terminal's colour codes as text.
-- Approval cards shorten paths inside the chat folder. Hover for the full path. Paths outside the folder stay in full.
+- File approval cards shorten paths inside the chat folder. Hover for the full path. Paths outside the folder stay in full.
 - The file tree skips `.git` and keeps files such as `.gitignore`.
 
 ## 5.4.1 — 2026-12-29

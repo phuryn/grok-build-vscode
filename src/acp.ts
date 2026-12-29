@@ -112,6 +112,7 @@ export interface AcpClientOptions {
   cliPath: string;
   cwd: string;
   effort?: EffortLevel;
+  effortForModel?: (model: string | undefined) => string;
   env?: NodeJS.ProcessEnv;
   compactAt?: number;
   modelId?: string;
@@ -910,7 +911,7 @@ export class AcpClient extends EventEmitter {
     // level this session is about to be configured with -- but only one the
     // model actually offers, since an off-menu level is refused below and the
     // CLI's own value is then the honest thing to show.
-    const requestedEffort = this.opts.effort;
+    const requestedEffort = this.opts.effortForModel?.(this.currentModelId) ?? this.opts.effort;
     if (requestedEffort && this.provider !== "grok" && !this.opts.headlessHelper) {
       const current = this.availableModels.find((m) => m.modelId === this.currentModelId);
       if (current?.reasoningEfforts?.includes(requestedEffort)) {
@@ -958,15 +959,16 @@ export class AcpClient extends EventEmitter {
     // session config option after session/new — recording `opts.effort`
     // locally without this RPC left the UI showing a level Claude/Codex
     // were not running.
-    if (this.opts.effort && this.provider !== "grok") {
+    const selectedEffort = this.opts.effortForModel?.(this.currentModelId) ?? this.opts.effort;
+    if (selectedEffort && this.provider !== "grok") {
       const announced = this.currentReasoningEffort;
       try {
-        await this.setReasoningEffort(this.opts.effort);
+        await this.setReasoningEffort(selectedEffort);
         // A startup model switch can report the CLI default. The separate
         // effort write is silent, so correct the picker with the accepted level.
         if (announced !== this.currentReasoningEffort) this.emit("modelChanged", this.currentModelId);
       } catch (err) {
-        this.opts.log(`[acp] Failed to set reasoning effort to ${this.opts.effort}: ${(err as Error).message}.`);
+        this.opts.log(`[acp] Failed to set reasoning effort to ${selectedEffort}: ${(err as Error).message}.`);
       }
     }
     await this.refreshContextSelection();

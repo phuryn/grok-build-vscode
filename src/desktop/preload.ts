@@ -67,13 +67,16 @@ contextBridge.exposeInMainWorld("acquireVsCodeApi", () => api);
 contextBridge.exposeInMainWorld("grokDesktopShell", true);
 
 const isConversationPane = process.argv.includes(DesktopConversationArg.Pane);
+const appendDraft = (text: string) => ipcRenderer.send("desk-conversations:append-draft", text);
 if (isConversationPane) {
   contextBridge.exposeInMainWorld("grokDesktopConversations", {
+    appendDraft,
     close: (draft: DesktopPaneCloseSnapshot) => ipcRenderer.invoke("desk-conversations:close", draft),
     filePanelChanged: (open: boolean) => ipcRenderer.send("desk-conversations:files-open", open),
   });
 } else if (process.argv.includes(DesktopConversationArg.Enabled)) {
   contextBridge.exposeInMainWorld("grokDesktopConversations", {
+    appendDraft,
     openBeside: (id: string, cwd?: string) => ipcRenderer.send("desk-conversations:open", id, cwd, true),
     open: (id: string, cwd?: string) => ipcRenderer.send("desk-conversations:open", id, cwd, false),
     setBounds: (bounds: unknown, zoom: number, filesOpen: boolean) => ipcRenderer.send("desk-conversations:bounds", bounds, zoom, filesOpen),

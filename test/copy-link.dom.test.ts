@@ -38,6 +38,14 @@ function copyLinkItem(doc: Document): HTMLButtonElement | undefined {
 }
 
 describe("Copy Link on the chat context menu", () => {
+  it("opens the same plain command output in the VS Code View all tab", () => {
+    const { window, doc, posted } = bootWebview();
+    const output = "\x1b[31mred\x9b0m\n".repeat(12) + "\x1b[2Kend\x1b[3";
+    dispatch(window, { type: "commandOutput", command: "test", output, exitCode: 0 });
+    click(window, doc.querySelector(".cmd-out .command-view-all")!);
+    expect(posted.find(m => m.type === "openText")?.content).toBe("red\n".repeat(12) + "\x1b[2Kend");
+  });
+
   it("shows Vite's output without colour codes and copies both addresses", () => {
     const { window, doc } = bootWebview();
     const copied = mockClipboard(window);

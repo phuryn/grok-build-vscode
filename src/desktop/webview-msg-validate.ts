@@ -383,6 +383,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
           if (raw.where !== "project" && raw.where !== "worktree") return null;
           break;
         case "send":
+          if (!opt(raw.launchSelection, isString)) return null;
           if (!isString(raw.text) || (raw.chips !== undefined && !Array.isArray(raw.chips))) return null;
           break;
         case "continue":

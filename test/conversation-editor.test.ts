@@ -941,6 +941,22 @@ describe("VS Code conversation editor", () => {
 });
 
 describe("desktop Projects routing", () => {
+  it("appends pre-script Enter to the same main and pane drafts before ready", async () => {
+    const { controller, panels } = desktop();
+    const stored = editorWorkspaceState();
+    controller.context.workspaceState = stored;
+    controller.saveDesktopMainDraft("sidebar", "before", []);
+    controller.appendDesktopDraft("first");
+    expect(stored.get("grok.desktopMainDraft")).toMatchObject({ sessionId: "sidebar", text: "before\n\nfirst" });
+    await controller.openDesktopConversationBeside("one", "/repo");
+    const pane = panels[0];
+    controller.appendDesktopDraft("pane only", pane.webview);
+    pane.receive({ type: "ready" });
+    expect(pane.webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: "restoreComposer", text: "pane only", draft: true,
+    }));
+  });
+
   function desktop() {
     const h = setup();
     const main = vi.fn();

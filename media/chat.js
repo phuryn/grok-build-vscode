@@ -589,7 +589,7 @@
   const $ = (id) => document.getElementById(id);
   const messagesEl = $("messages");
   const input = $("input");
-  let launchSend = IS_DESKTOP_CLIENT && !IS_REMOTE && input.launchSend;
+  let launchSend = IS_DESKTOP_CLIENT && !IS_REMOTE ? input.launchSend : null;
   if (launchSend) input.onkeydown = null;
   const composerCard = input.closest(".composer-card");
   const composerInputWrap = input.closest(".composer-input-wrap");
@@ -681,7 +681,10 @@
   const privateDraftText = (text, id) => canDetectChatSecrets() ? chatSecrets.safeDraft(text, id) : text;
   const plainMentionText = text => chatMentions?.decodeChatMentions(text).text ?? text;
   const composerWireText = (trim = false) => chatMentionDraft?.wire(input.value, trim) ?? (trim ? input.value.trim() : input.value);
-  const savedComposerWireText = () => privateDraftText(composerWireText(), composerSessionId);
+  // Enter sets aside the first part of this draft. Saves and pane snapshots
+  // include both parts, but only the first can be submitted at launch.
+  const draftWireText = () => [launchSend?.text || worktreeRequest?.launch?.text, composerWireText()].filter(Boolean).join("\n\n");
+  const savedComposerWireText = () => privateDraftText(draftWireText(), composerSessionId);
   const restoreMentionDraft = text => {
     text = chatSecrets?.restore(text) ?? text;
     input.value = chatMentionDraft?.restore(text) ?? text;
@@ -5097,11 +5100,23 @@
     if (msg.state === "done" || msg.state === "failed") {
       settleParkedWorktreeDraft(msg.sessionId, msg.sent);
       if (worktreeRequest?.sessionId === msg.sessionId) {
-        if (msg.sent) {
-          composerDrafts.delete(msg.sessionId);
-          if (composerSessionId === msg.sessionId) clearSentComposer();
-        }
+        const held = worktreeRequest.launch;
+        const draft = held && !msg.sent && draftWireText();
         finishWorktreeRequest();
+        if (msg.sent) composerDrafts.delete(msg.sessionId);
+        if (held) {
+          if (draft) restoreMentionDraft(draft);
+          else if (msg.targetSessionId) {
+            // The checkout replaces this New. Only later typing goes with it.
+            setComposerRestoredChips([]);
+            chatSecrets?.moveDraft(composerSessionId, msg.targetSessionId);
+            composerSessionId = msg.targetSessionId;
+            composerNewDraftKey = null;
+          }
+          renderInputHighlight();
+        } else if (msg.sent && composerSessionId === msg.sessionId) {
+          clearSentComposer();
+        }
       }
     }
     if (msg.sessionId !== state.activeSessionId && msg.sessionId !== worktreeRequest?.sessionId && msg.sessionId !== worktreeRecovery) return;
@@ -5181,6 +5196,7 @@
   }
 
   function finishWorktreeRequest() {
+    worktreeRequest?.launch?.remove();
     worktreeRequest = undefined;
     const progress = $("worktree-progress");
     if (progress) setRunningWorkVisible(progress, false);
@@ -9448,13 +9464,13 @@
     savedDraftsTimer = null;
     const all = new Map();
     for (const [id, draft] of composerDrafts) if (draft?.text && !pendingComposerDrafts.has(id)) all.set(id, draft.text);
-    // A New chat's composer has no conversation yet, and text typed while one
-    // opens is bound when it arrives: neither can be matched after a rebuild.
-    if (composerSessionId && !composerExpectedSessionId && !pendingComposerDrafts.has(composerSessionId)) {
-      const key = worktreeRequest?.sessionId === composerSessionId || composerDrafts.get(composerSessionId)?.worktreeDraftKey
-        ? composerSessionId : composerNewDraftKey || composerSessionId;
+    const owner = composerSessionId || launchDraftKey();
+    if (owner && !composerExpectedSessionId && !pendingComposerDrafts.has(owner)) {
+      const key = worktreeRequest?.sessionId === owner || composerDrafts.get(owner)?.worktreeDraftKey
+        ? owner : composerNewDraftKey || owner;
       all.delete(key);
-      if (input.value) all.set(key, composerWireText());
+      const text = draftWireText();
+      if (text) all.set(key, text);
     }
     const entries = [...all].slice(-SAVED_DRAFTS_MAX).map(([id, text]) => [id, privateDraftText(text, id === composerNewDraftKey ? composerSessionId : id)]);
     const next = entries.length ? Object.fromEntries(entries) : undefined;
@@ -9480,7 +9496,7 @@
   function parkWorktreeDraft() {
     if (!composerNewDraftKey || worktreeRequest?.sessionId !== composerSessionId) return;
     // A first send in flight owns its words until the request settles.
-    composerDrafts.set(composerSessionId, { text: composerWireText(), chips: composerRestoredChips,
+    composerDrafts.set(composerSessionId, { text: worktreeRequest.launch?.text || composerWireText(), chips: composerRestoredChips,
       worktreeDraftKey: composerNewDraftKey, submissionId: worktreeRequest.submissionId });
     composerDrafts.delete(composerNewDraftKey);
     finishWorktreeRequest();
@@ -9536,6 +9552,10 @@
 
   function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false, keepOpenDraft = false, projectText) {
     if (composerSessionId === sessionId) return;
+    if (launchSend && composerSessionId) {
+      composerLoadDraft = null;
+      finishLaunchSend(null);
+    }
     parkWorktreeDraft();
     for (const settle of imageWaits.values()) settle();
     document.querySelectorAll(".attachment-warning").forEach(row => row.remove());
@@ -9760,9 +9780,7 @@
   function startRailTransition(fields) {
     if (editorChat) return; // The host binding commits editor navigation.
     if (launchSend) {
-      // Cold resume announces its id before the first sessionName. Park
-      // the draft there even if the user leaves during history replay.
-      if (!composerSessionId && launchSend.openingId) composerSessionId = launchSend.openingId;
+      composerSessionId ||= launchDraftKey();
       finishLaunchSend(null);
     }
     flushPicker();
@@ -14798,10 +14816,7 @@
     document.body.classList.remove("remote-worktree-files");
     worktreeOptions = undefined;
     parkWorktreeDraft();
-    if (worktreeRequest) {
-      worktreeRequest = undefined;
-      input.readOnly = false;
-    }
+    if (worktreeRequest) finishWorktreeRequest();
     renderNewProjectSwitcher();
     goalSessionId = undefined;
     renderSessionGoal(null);
@@ -16771,26 +16786,30 @@
     refreshTurnDiffSummaryUi(turn);
   }
 
-  function recordTurnDelete(toolCallId, path) {
+  function recordTurnDelete(turn, toolCallId, path, status) {
     if (!toolCallId || !path) return;
-    state.turn.edits.set(toolCallId, {
+    if (status !== "completed") {
+      if (turn.edits.delete(toolCallId)) refreshTurnDiffSummaryUi(turn);
+      return;
+    }
+    turn.edits.set(toolCallId, {
       kind: "delete",
       path,
       added: 0,
       removed: 0,
       openDiff: null,
     });
-    refreshTurnDiffSummaryUi(state.turn);
+    refreshTurnDiffSummaryUi(turn);
   }
 
   // kind:delete tools + shell Remove-Item/rm/del — the only ways grok deletes
   // files today (there is no dedicated ACP delete in the write path).
-  function maybeRecordTurnDelete(call) {
-    if (!call || !call.toolCallId) return;
+  function maybeRecordTurnDelete(call, turn = state.turn) {
+    if (!call?.toolCallId) return;
     const kind = toolKind(call);
     if (kind === "delete" || /^delete\b/i.test(String(call.title || "").trim())) {
       const p = toolFilePath(call);
-      if (p) recordTurnDelete(call.toolCallId, p);
+      if (p) recordTurnDelete(turn, call.toolCallId, p, call.status);
       return;
     }
     if (kind === "execute" || categorize(call) === "command") {
@@ -16799,7 +16818,7 @@
       const paths = parseShellDeletePaths(cmd);
       for (let i = 0; i < paths.length; i++) {
         // One tool call can name several paths; key each so they don't clobber.
-        recordTurnDelete(call.toolCallId + "::del::" + i, paths[i]);
+        recordTurnDelete(turn, call.toolCallId + "::del::" + i, paths[i], call.status);
       }
     }
   }
@@ -18405,13 +18424,12 @@
             return;
           }
           // VS Code names an untitled tab after its first line, which for a
-          // long command is its cut-off start (#175). A comment line on top
-          // names the tab and leaves the command runnable as written. Output
-          // stays untouched so the editor can still detect JSON and the like.
+          // long command is its cut-off start (#175). Output uses the same
+          // plain text as the rendered preview, without a comment header.
           const content = isCommand
             ? `${openLanguage === "bat" ? "REM" : "#"} Command
 ${fullText}`
-            : fullText;
+            : toolOutput ? pre.textContent : fullText;
           const message = { type: "openText", content };
           if (openLanguage) message.language = openLanguage;
           vscode.postMessage(message);
@@ -18603,6 +18621,7 @@ ${fullText}`
     if (!item || !item._call) return;
     const merged = mergeToolCall(item._call, update);
     item._call = merged;
+    if (update.status) maybeRecordTurnDelete(merged, item._turn);
     const messaging = agentMessagingTool(merged);
     if (item.classList.contains("agent-message-sent")) {
       if (isAgentMessageReceiptCheck(merged)) {
@@ -25858,7 +25877,7 @@ ${fullText}`
   }
 
   function launchPicks() {
-    return JSON.stringify([state.contextSelectionSessionId, state.activeProvider,
+    return JSON.stringify([state.activeProvider,
       state.currentModelId, effectiveEffort() || state.effort, state.currentModeId]);
   }
 
@@ -25869,26 +25888,33 @@ ${fullText}`
     launchSend.chips ??= visibleChipIds(explicitVisibleChips(state.chips));
     launchSend.provider ||= composerAgent();
     stopVoiceForManualSend();
+    if (editorChat ? editorChatBinding === undefined : desktopMainDraftScope === undefined) {
+      window.grokDesktopConversations?.appendDraft?.(privateDraftText(text, composerSessionId));
+    }
     launchSend.hold(text);
     clearSentComposer(true);
     return true;
   }
 
-  function finishLaunchSend(bound) {
+  function launchDraftKey() {
+    if (!launchSend) return null;
+    const cwd = state.activeRepoCwd || state.cwd;
+    return launchSend.openingId || launchSend.sessionId || (cwd ? "new:" + cwdKey(cwd) : null);
+  }
+
+  function endLaunchHold() {
     const pending = launchSend;
-    if (!pending) return;
     launchSend = input.launchSend = null;
-    const text = pending.take();
-    if (!text) return;
-    if (pending.sessionId && composerSessionId && pending.sessionId !== composerSessionId) {
-      handleHostMessage({ type: "restoreComposer", sessionId: pending.sessionId, text }, false);
-      saveComposerDrafts();
-      return;
-    }
+    return pending;
+  }
+
+  function finishLaunchSend(bound) {
+    const pending = endLaunchHold();
+    if (!pending?.text) return;
     // Keep later keystrokes and restored drafts out of the first prompt. Run
     // the normal checks, including secret detection for pre-script input.
     const later = composerWireText();
-    restoreMentionDraft(text);
+    restoreMentionDraft(pending.text);
     // An adapter can apply effort after its last modelChanged. Reconcile
     // the chip before comparing it with what was visible at Enter.
     if (bound?.sessionId === composerSessionId && bound?.modelId && bound.modelId === state.currentModelId &&
@@ -25901,13 +25927,20 @@ ${fullText}`
       (!bound.modelId || !currentModel() || bound.modelId === state.currentModelId) &&
       (!bound.modeId || !modeAvailable || bound.modeId === state.currentModeId) &&
       (!pending.openingId || pending.openingId === bound.sessionId) &&
+      (!pending.sessionId || pending.sessionId === bound.sessionId) &&
       (!pending.provider || pending.provider === state.activeProvider) &&
       (!pending.mode || pending.mode === state.currentModeId) &&
       (!pending.picks || pending.picks === launchPicks()) &&
       sameChipIds(explicitVisibleChips(state.chips), pending.chips || []) &&
       !state.busy && !state.replaying && !composerWaitingForConversation();
-    if (ready) sendOrStop(undefined, bound);
-    if (later) restoreMentionDraft([composerWireText(), later].filter(Boolean).join("\n\n"));
+    if (ready && !document.body.inert) sendOrStop(undefined, bound);
+    if (worktreeRequest && ready) {
+      worktreeRequest.launch = pending;
+      restoreMentionDraft(later);
+    } else {
+      pending.remove();
+      if (later) restoreMentionDraft([composerWireText(), later].filter(Boolean).join("\n\n"));
+    }
     renderInputHighlight();
   }
 
@@ -26002,6 +26035,7 @@ ${fullText}`
       updateSendButton();
       renderNewProjectSwitcher();
       const posted = vscode.postMessage({ type: "desktopWorktree", action: "send", sessionId: where.sessionId, text,
+        ...(launch ? { launchSelection: launch.selection } : {}),
         ...(submissionId ? { submissionId } : {}),
         ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}) });
       if (IS_REMOTE && posted === false) {
@@ -28277,6 +28311,7 @@ ${fullText}`
         break;
       case "desktopChatAdopted":
         if (desktopConversations?.open) {
+          endLaunchHold()?.remove();
           // The departing draft is parked by the host. Clear any renderer copy
           // of either draft before the host restores the surviving composer's text.
           composerDrafts.delete(composerSessionId);
@@ -28320,6 +28355,7 @@ ${fullText}`
         break;
       case "editorChatBinding":
         if (!editorChat) break;
+        if (msg.switchDraft) endLaunchHold()?.remove();
         if (launchSend) launchSend.openingId ??= msg.sessionId;
         editorChatRestoreBlocked = msg.restoreBlocked === true;
         if (typeof msg.restoreKey === "string" && uiState().editorChatRestoreKey !== msg.restoreKey) {
@@ -28330,8 +28366,9 @@ ${fullText}`
         editorChatBinding = undefined;
         editorDraftSignature = undefined;
         if (!msg.switchDraft) chatSecrets?.moveDraft(composerSessionId, msg.sessionId || null);
+        const changingChat = !desktopChatPane || !msg.sessionId || composerSessionId !== msg.sessionId;
         composerSessionId = msg.sessionId || null;
-        if (msg.switchDraft) {
+        if (msg.switchDraft && changingChat) {
           input.value = "";
           recalledPrompt = null;
           setComposerRestoredChips([]);
@@ -29193,6 +29230,14 @@ ${fullText}`
         // class of bug as the one Edit exists to fix. A hand-back keeps what is
         // there byte for byte (trailing spaces can be a Markdown line break).
         const existing = composerWireText();
+        // The first host snapshot includes Enter pressed before the page
+        // scripts loaded. That part of the draft is already on screen.
+        if (msg.draft && launchSend?.text) {
+          const held = privateDraftText(launchSend.text, composerSessionId);
+          if (msg.text === held || msg.text?.endsWith("\n\n" + held)) {
+            msg = { ...msg, text: msg.text.slice(0, -held.length - 2) };
+          }
+        }
         // A parked draft (`draft`) is skipped only when the composer already
         // holds it; anything else typed during the load is kept beside it.
         if (msg.text && (!msg.draft || !existing.includes(msg.text))) {

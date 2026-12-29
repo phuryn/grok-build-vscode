@@ -144,7 +144,7 @@ describe("one merged per-file turn diff inline in the card", () => {
   it("shows deleted files through the same renderer", () => {
     const { window, doc, posted } = bootWebview();
     start(window, "turn");
-    dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "delete", title: "Delete a.ts", locations: [{ path: "a.ts" }] } });
+    dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "delete", status: "completed", title: "Delete a.ts", locations: [{ path: "a.ts" }] } });
     dispatch(window, { type: "agentEnd" });
     click(window, rows(doc)[0]);
     respond(window, posted.at(-1), { patch: "@@ -1,2 +0,0 @@\n-one\n-two\n" });
@@ -156,7 +156,7 @@ describe("one merged per-file turn diff inline in the card", () => {
       window.eval(readFileSync(new URL("../media/env-file.js", import.meta.url), "utf8"));
     } });
     start(window, "turn");
-    dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "execute", title: "Run command",
+    dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "execute", status: "completed", title: "Run command",
       rawInput: { command: "rm config/.env.local config/.env.example" } } });
     dispatch(window, { type: "agentEnd" });
     const protectedRow = rows(doc).find(row => row.textContent?.includes(".env.local"))!;
@@ -282,7 +282,7 @@ describe("a row with nothing to fall back to says why", () => {
   // that does nothing when pressed.
   const deleteRow = (window: any, doc: Document) => {
     start(window, "turn");
-    dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "delete", title: "Delete a.ts", locations: [{ path: "a.ts" }] } });
+    dispatch(window, { type: "toolCall", call: { toolCallId: "delete", kind: "delete", status: "completed", title: "Delete a.ts", locations: [{ path: "a.ts" }] } });
     dispatch(window, { type: "agentEnd" });
     return [...doc.querySelectorAll(".turn-diff-file")][0];
   };

@@ -717,7 +717,7 @@ export type HostMsg =
       | { state: "options"; canChoose: boolean; canContinue: boolean; where: "project" | "worktree"; managed: boolean; canEnable?: boolean; worktree?: WorktreeDisplayInfo; remoteOptions?: true; remoteFileCwd?: string | null }
       | { state: "preparing" | "checkingOut" | "copyingFiles" }
       | { state: "starting"; cancellable?: true; waitingForWindow?: true }
-      | { state: "done"; sent?: true; windowStatus?: string }
+      | { state: "done"; sent?: true; windowStatus?: string; targetSessionId?: string }
       | { state: "files"; files: string[] }
       | { state: "missing"; canRecreate: boolean }
       | { state: "failed"; text: string }
@@ -1528,7 +1528,7 @@ export type WebviewMsg =
   | { type: "openWorktreeTrust" }
   | ({ type: "desktopWorktree"; sessionId: string } & (
       | { action: "where"; where: "project" | "worktree" }
-      | { action: "send"; text: string; chips?: FileChip[]; submissionId?: string }
+      | { action: "send"; text: string; chips?: FileChip[]; submissionId?: string; launchSelection?: string }
       | { action: "continue"; moveChanges: boolean }
       | { action: "cancel" | "preview" | "recreate" | "useProject" }
     ))
