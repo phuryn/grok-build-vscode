@@ -832,6 +832,7 @@ interface RemoteRequester {
 interface EditorChatTab {
   panel: HostEditorWebview;
   session: Session;
+  launchId?: string;
   targetId?: string;
   binding: number;
   openSeq: number;
@@ -5125,6 +5126,12 @@ export class GrokSidebar {
     if (pane) {
       const tab = [...this.editorChats].find(t => t.panel.webview === pane);
       if (!tab) return;
+      // Enter and the rail click travel from different renderer processes.
+      // The pane can still be showing its original page when the click wins.
+      if (!tab.ready && tab.launchId && tab.launchId !== (tab.targetId ?? tab.session.activeSessionId)) {
+        this.parkEditorDraftForId(tab.launchId, append(this.editorDrafts.get(tab.launchId)), true);
+        return;
+      }
       this.editorDrafts.set(tab.session, append(this.editorDrafts.get(tab.session)));
       this.persistEditorChat(tab);
       return;
@@ -5281,6 +5288,7 @@ export class GrokSidebar {
 
   private attachEditorChat(tab: EditorChatTab): void {
     const { panel } = tab;
+    tab.launchId = tab.targetId ?? tab.session.activeSessionId;
     this.editorChats.add(tab);
     if (panel.visible) this.noteChatPanelOpened();
     this.takeParkedEditorDraft(tab);
@@ -5506,9 +5514,12 @@ export class GrokSidebar {
     const frame = raw as { type: string; binding?: number; message?: WebviewMsg; text?: string; chipIds?: string[] };
     if (frame.type === "ready") {
       if (this.localVoiceOwner?.tab === tab) this.stopLocalVoiceInput();
+      // The pane was built at binding zero. Even A → B → A cancels a
+      // pre-script Enter. A later renderer reload starts on the live binding.
+      const switchedBeforeReady = !tab.ready && tab.binding !== 0;
       tab.ready = true;
       tab.desktopDraftRevision = 0;
-      this.replayEditorChat(tab);
+      this.replayEditorChat(tab, switchedBeforeReady || undefined);
       this.focusEditorComposer(tab);
       if (this.host.canSwitchWorkspaceFolder && !tab.restoring) {
         const session = tab.session;
@@ -5752,7 +5763,7 @@ export class GrokSidebar {
       if (!session.fromRoutine) {
         if (provider === "codex" && id && client.currentModelId === modelId) {
           await this.updateSessionMeta(current => ({
-            ...current, [id]: { ...current[id], pendingCodexModel: modelId },
+            ...current, [id]: { ...current[id], pendingCodexModel: { modelId, effort: client.currentReasoningEffort } },
           }));
         }
         if (leaving && leavingLevel) await this.rememberModelEffort(provider, leaving, leavingLevel);
@@ -6072,6 +6083,12 @@ export class GrokSidebar {
     if (newLevel && session.client?.currentModelSupportsEffort()) {
       const applied = await session.client.setReasoningEffort(newLevel).catch(() => false);
       if (applied) {
+        if (provider === "codex" && sessionId && modelId && client === session.client
+            && this.pendingCodexPick(sessionId)?.modelId === modelId) {
+          await this.updateSessionMeta(current => this.pendingCodexPick(sessionId, current)?.modelId !== modelId ? null : ({
+            ...current, [sessionId]: { ...current[sessionId], pendingCodexModel: { modelId, effort: client.currentReasoningEffort } },
+          }));
+        }
         await this.rememberProviderEffort(session.provider, newLevel, session.client?.currentModelId);
         return;
       }
@@ -6318,6 +6335,38 @@ See design doc for the full state machine diagram.`;
       if (!ask && !current[sessionId]?.codexAskApproval) return null;
       return { ...current, [sessionId]: { ...current[sessionId], codexAskApproval: ask || undefined } };
     });
+  }
+
+  private pendingCodexPick(id: string, meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})) {
+    const pick = meta[id]?.pendingCodexModel;
+    return typeof pick === "string" ? { modelId: pick } : pick;
+  }
+
+  private async restoreCodexPick(session: Session, client: AcpClient, id: string): Promise<void> {
+    const pick = this.pendingCodexPick(id);
+    if (!pick?.modelId) return;
+    const { modelId, effort } = pick;
+    try {
+      if (client.currentModelId !== modelId) await client.setModel(modelId, effort);
+      else if (effort && effort !== client.currentReasoningEffort) {
+        await client.setReasoningEffort(effort);
+        if (client === session.client) this.emit(session, { type: "modelChanged", modelId, effort: client.currentReasoningEffort ?? "" });
+      }
+      if (client.currentModelId === modelId && (!effort || effort === client.currentReasoningEffort)) return;
+    } catch { /* The thread is already open. Keep the settings Codex reports. */ }
+    if (client !== session.client) return;
+    session.codexPickFailedGen = session.gen;
+    const actual = client.currentModelId ?? "the chat's model";
+    this.host.appendLine(modelId === actual
+      ? `[codex] Could not restore ${effort} effort for ${modelId}. Kept the chat's current effort.`
+      : `[codex] Could not restore ${modelId}. Opened this chat on ${actual}.`);
+    await this.clearCodexPick(id, modelId);
+  }
+
+  private async clearCodexPick(id: string, modelId: string): Promise<void> {
+    await this.updateSessionMeta(current => this.pendingCodexPick(id, current)?.modelId !== modelId ? null : ({
+      ...current, [id]: { ...current[id], pendingCodexModel: undefined },
+    })).catch(() => this.host.appendLine("[codex] could not clear the pending model pick"));
   }
 
   private async restoreCodexApproval(session: Session, client: AcpClient, resumeId?: string): Promise<void> {
@@ -8577,10 +8626,8 @@ Only continue if you trust this code.`,
       : pastedText ? await client.prompt(blocks, authored, pastedText)
       : authored ? await client.prompt(blocks, authored) : await client.prompt(blocks);
     if (id && sentModel && client.lastPromptStopReason !== "cancelled"
-        && this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id]?.pendingCodexModel === sentModel) {
-      await this.updateSessionMeta(current => current[id]?.pendingCodexModel !== sentModel ? null : ({
-        ...current, [id]: { ...current[id], pendingCodexModel: undefined },
-      })).catch(() => this.host.appendLine("[codex] could not clear the pending model pick"));
+        && this.pendingCodexPick(id)?.modelId === sentModel) {
+      await this.clearCodexPick(id, sentModel);
     }
     // A stopped turn spends a continuation's handoff only once the agent showed it working: Stop during a
     // CLI's warm-up (Codex refreshes its skills first) returns before the agent took the prompt.
@@ -16531,11 +16578,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
               );
             }
           }
-          const pick = session.provider === "codex" && !replacedUnsent
-            ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[resumeId]?.pendingCodexModel : undefined;
-          if (pick && pick !== client.currentModelId) {
-            await client.setModel(pick, this.rememberedEffortForModel("codex", pick));
-            if (client.currentModelId !== pick) throw new Error(`Codex could not restore model ${pick}.`);
+          if (session.provider === "codex" && gen === session.gen && client.sessionId) {
+            await this.restoreCodexPick(session, client, client.sessionId);
           }
           // Events stream during session/load; replay(post) is the host wrap-up
           // after the RPC settles (no webview-complete signal exists). `new` is
@@ -26695,8 +26739,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private settleDesktopLaunch(session?: Session, tab?: EditorChatTab): void {
     if (!this.host.canSwitchWorkspaceFolder) return;
-    const ready = session && session === (tab ? tab.session : this.focused) && sessionReadyForPrompt(session)
+    const opened = session && session === (tab ? tab.session : this.focused) && sessionReadyForPrompt(session)
       && session.activeSessionId === session.client?.sessionId;
+    const ready = opened && session.codexPickFailedGen !== session.gen;
+    if (opened && !ready) session.codexPickFailedGen = undefined;
     void (tab ? tab.panel : this.view)?.webview.postMessage({ type: "desktopLaunchSettled",
       sessionId: ready ? session.activeSessionId : null,
       ...(ready ? { selection: this.desktopLaunchSelection(session), provider: session.provider,

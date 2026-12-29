@@ -16623,8 +16623,8 @@
   const turnFileDiffPending = new Map();
   let turnFileDiffRequestSeq = 0;
 
-  function showTurnFileDiff(card, row, path, revealId) {
-    const fallback = () => { if (revealId) revealToolDiff(revealId); };
+  function showTurnFileDiff(card, row, path, reveal) {
+    const fallback = () => { if (reveal) revealToolDiff(reveal.toolCallId, reveal.path); };
     const baseline = card._turnDiffBaseline;
     const parser = window.GrokFilePanel;
     if (!baseline || !parser || !parser.patchRowsToDiffHunks) { fallback(); return; }
@@ -16654,7 +16654,7 @@
         // and removing the region silently would leave a button that does
         // nothing when pressed. Say why instead; a dead control is the whole
         // complaint in #160 and it is not worth re-earning here.
-        if (revealId) {
+        if (reveal) {
           region.remove();
           row._turnDiffRegion = null;
           row.setAttribute("aria-expanded", "false");
@@ -16761,66 +16761,32 @@
       : path.startsWith(prefix);
   }
 
-  function recordTurnEdit(item) {
+  // One slot per call keeps its place in the turn when a correction
+  // replaces several files, including a mix of deletes and edits.
+  function recordTurnChanges(item) {
     const turn = item._turn || state.turn;
-    const { toolCallId, status } = item._call;
+    const call = item._call;
+    const { toolCallId, status } = call;
     if (!toolCallId) return;
     if (status !== "completed") {
       if (turn.edits.delete(toolCallId)) refreshTurnDiffSummaryUi(turn);
       return;
     }
-    const { added, removed, diff } = item._diffStat;
-    turn.edits.set(toolCallId, {
-      kind: "edit",
-      // The tool row this edit came from. A remote cannot open a native diff
-      // (openDiff is host-local in remote-policy.ts), so its only way to show
-      // one is to expand the row that already has it.
-      toolCallId,
-      path: diff.path || "",
-      added, removed,
-      openDiff: openDiffMessage(diff),
-      // Block-level strings for multi-edit chaining (first.old → last.new).
-      oldText: diff.oldText,
-      newText: diff.newText,
-    });
-    refreshTurnDiffSummaryUi(turn);
-  }
-
-  function recordTurnDelete(turn, toolCallId, path, status) {
-    if (!toolCallId || !path) return;
-    if (status !== "completed") {
-      if (turn.edits.delete(toolCallId)) refreshTurnDiffSummaryUi(turn);
-      return;
-    }
-    turn.edits.set(toolCallId, {
-      kind: "delete",
-      path,
-      added: 0,
-      removed: 0,
-      openDiff: null,
-    });
-    refreshTurnDiffSummaryUi(turn);
-  }
-
-  // kind:delete tools + shell Remove-Item/rm/del — the only ways grok deletes
-  // files today (there is no dedicated ACP delete in the write path).
-  function maybeRecordTurnDelete(call, turn = state.turn) {
-    if (!call?.toolCallId) return;
+    const changes = [];
     const kind = toolKind(call);
     if (kind === "delete" || /^delete\b/i.test(String(call.title || "").trim())) {
-      const p = toolFilePath(call);
-      if (p) recordTurnDelete(turn, call.toolCallId, p, call.status);
-      return;
-    }
-    if (kind === "execute" || categorize(call) === "command") {
+      const path = toolFilePath(call);
+      if (path) changes.push({ kind: "delete", path });
+    } else if (kind === "execute" || categorize(call) === "command") {
       const r = call.rawInput || call.input || {};
-      const cmd = r.command || r.cmd || "";
-      const paths = parseShellDeletePaths(cmd);
-      for (let i = 0; i < paths.length; i++) {
-        // One tool call can name several paths; key each so they don't clobber.
-        recordTurnDelete(turn, call.toolCallId + "::del::" + i, paths[i], call.status);
+      for (const path of parseShellDeletePaths(r.command || r.cmd || "")) {
+        changes.push({ kind: "delete", path });
       }
     }
+    if (item._diffStat) changes.push(...item._diffStat.entries);
+    if (changes.length) turn.edits.set(toolCallId, changes);
+    else if (!turn.edits.delete(toolCallId)) return;
+    refreshTurnDiffSummaryUi(turn);
   }
 
   /** The row's path, filename FIRST and directory second — the same order the
@@ -16882,7 +16848,8 @@
 
   function refreshTurnDiffSummaryUi(turn) {
     if (!turn.finished) return;
-    const agg = aggregateTurnEdits(turn.edits.values());
+    const entries = [...turn.edits.values()].flat();
+    const agg = aggregateTurnEdits(entries);
     if (!agg.files.length) {
       if (turn.card) {
         turn.card.remove();
@@ -16926,9 +16893,9 @@
     // Same normalization aggregateTurnEdits merges on, so the lookup cannot
     // miss on a case variant that the card itself folded into one row.
     const lastCallByPath = new Map();
-    for (const entry of turn.edits.values()) {
+    for (const entry of entries) {
       if (entry && entry.kind === "edit" && entry.toolCallId) {
-        lastCallByPath.set(normalizeTurnEditPathKey(entry.path || ""), entry.toolCallId);
+        lastCallByPath.set(normalizeTurnEditPathKey(entry.path || ""), entry);
       }
     }
 
@@ -16936,7 +16903,7 @@
     list.className = "turn-diff-summary-list";
     for (const f of agg.files) {
       const isDel = f.action === "deleted";
-      const revealId = lastCallByPath.get(normalizeTurnEditPathKey(f.path || ""));
+      const reveal = lastCallByPath.get(normalizeTurnEditPathKey(f.path || ""));
       // Clickable while this turn's baseline is still on the host — or on a
       // host too old to have baselines at all.
       //
@@ -16950,11 +16917,11 @@
       //
       // On an OLDER host it stays, because there the absence means something
       // else entirely and the reveal is the only thing the card ever had.
-      // `revealId` is wired below in both cases for a third one: a baseline
+      // `reveal` is wired below in both cases for a third one: a baseline
       // exists and the host's git capture failed.
       const diffPath = turnRepositoryPath(f.path, el._turnDiffBaseline);
       const clickable = !window.GrokEnvFile?.isEnvPath(diffPath) &&
-        (!!el._turnDiffBaseline || (!hostKeepsTurnBaselines() && !isDel && !!revealId));
+        (!!el._turnDiffBaseline || (!hostKeepsTurnBaselines() && !isDel && !!reveal));
       const row = document.createElement(clickable ? "button" : "div");
       row.className = "turn-diff-file"
         + (clickable ? " has-diff" : "")
@@ -16965,7 +16932,7 @@
         if (el._turnDiffBaseline) row.setAttribute("aria-expanded", "false");
         row.onclick = (e) => {
           e.stopPropagation();
-          showTurnFileDiff(el, row, diffPath, revealId);
+          showTurnFileDiff(el, row, diffPath, reveal);
         };
       }
       // M / A / D in front of the path — git's own letters, the ones the
@@ -17469,11 +17436,13 @@
       const backgroundStatus = backgroundCommands.get(c.toolCallId)?.status;
       if (backgroundStatus === "running") runningCommand = true;
       if (backgroundStatus === "failed" && !failedIds.has(c.toolCallId)) failed[cat] = (failed[cat] || 0) + 1;
-      if (cat === "edit") {
-        if (c.status === "completed") editFiles.add(toolFilePath(c) || "__anon" + editFiles.size);
-        else proposed = true;
+      if (cat !== "edit") n[cat]++;
+      else if (c.status !== "completed") proposed = true;
+      else {
+        const entries = state.toolItemsByToolCallId.get(c.toolCallId)?._diffStat?.entries;
+        const paths = entries ? entries.map(entry => entry.path) : [toolFilePath(c)];
+        for (const path of paths) editFiles.add(normalizeTurnEditPathKey(path) || c);
       }
-      else n[cat]++;
     }
     n.edit = editFiles.size;
     const parts = [];
@@ -17864,6 +17833,7 @@
       flat._call = calls[0];
       const item = el.querySelector(".tool-item");
       flat._turn = item?._turn;
+      flat._diffStat = item?._diffStat;
       if (calls[0].toolCallId) state.toolItemsByToolCallId.set(calls[0].toolCallId, flat);
       paintBackgroundCommand(flat, backgroundCommands.get(calls[0].toolCallId));
       const fail = calls[0].toolCallId && state.toolFailuresById.get(calls[0].toolCallId);
@@ -17911,9 +17881,6 @@
     hideGrokking(); // a tool card is the first content of this turn
     finishThought(); // a running tool now conveys the activity
     if (addWorkflowToolMarker(call)) return;
-    // Deletes never carry a type:"diff" block — catch kind:delete + shell
-    // Remove-Item/rm here (and on restore's completed tool_call).
-    maybeRecordTurnDelete(call);
     let el = replaceRow ? null : state.activeToolGroupEl;
     if (!el) {
       // Starting a fresh batch of tools after some agent narration: detach the
@@ -17950,6 +17917,7 @@
     item.appendChild(itemLabel);
     item._call = call;
     item._turn = state.turn;
+    recordTurnChanges(item);
     body.appendChild(item);
     if (call.toolCallId) state.toolItemsByToolCallId.set(call.toolCallId, item);
     // #41: a shell command's row carries an expandable detail — the FULL
@@ -18204,7 +18172,7 @@
     });
   }
 
-  function revealToolDiff(toolCallId) {
+  function revealToolDiff(toolCallId, path) {
     const item = state.toolItemsByToolCallId.get(toolCallId);
     if (!item) return false;
     const details = item.querySelector(".tool-item-diff");
@@ -18212,7 +18180,8 @@
     const group = item.closest(".tool-group");
     if (group) setGroupExpanded(group, true);
     setDetailExpanded(item, true);
-    item.scrollIntoView({ block: "nearest" });
+    const region = path && [...details.children].find(el => el._diffPath === path);
+    (region || item).scrollIntoView({ block: "nearest" });
     return true;
   }
 
@@ -18621,7 +18590,7 @@ ${fullText}`
     if (!item || !item._call) return;
     const merged = mergeToolCall(item._call, update);
     item._call = merged;
-    if (update.status) maybeRecordTurnDelete(merged, item._turn);
+    recordTurnChanges(item);
     const messaging = agentMessagingTool(merged);
     if (item.classList.contains("agent-message-sent")) {
       if (isAgentMessageReceiptCheck(merged)) {
@@ -18646,10 +18615,7 @@ ${fullText}`
       if (idx >= 0) groupCalls._calls[idx] = merged;
       // Approval closes the group before a status-only result can arrive.
       if (update.status && (item._diffStat || categorize(merged) === "edit")) {
-        if (item._diffStat) {
-          recordTurnEdit(item);
-          recomputeGroupDiffTotals(item);
-        }
+        if (item._diffStat) recomputeGroupDiffTotals(item);
         if (!groupCalls.classList.contains("in-progress")) showToolGroupSummary(groupCalls);
       }
     }
@@ -19001,8 +18967,15 @@ ${fullText}`
     // what keeps buffer replay idempotent.
     const sig = JSON.stringify(diffs);
     if (item._diffSig === sig) return;
-    const existing = item.querySelector(".tool-item-details");
-    if (existing && !existing.classList.contains("tool-item-diff")) return; // a command's IN/OUT owns this row
+    // A shell call can also report a patch. Keep its IN/OUT and toggle
+    // intact, and replace only the patch inside the shared detail.
+    const container = item.querySelector(".tool-item-details");
+    let details = item.querySelector(".tool-item-diff");
+    if (container && !details) {
+      details = document.createElement("div");
+      details.className = "tool-item-diff";
+      container.appendChild(details);
+    }
     item._diffSig = sig;
 
     // Count over EVERY site of every block — that's the whole point of expanding
@@ -19012,23 +18985,23 @@ ${fullText}`
     let added = 0;
     let removed = 0;
     const blocks = [];
+    const entries = [];
     for (const diff of diffs) {
       const hunks = [];
+      const entry = { kind: "edit", toolCallId, path: diff.path || "", oldText: diff.oldText, added: 0, removed: 0 };
       for (const site of diff.sites) {
         const result = computeLineDiff(site.oldText, site.newText);
-        added += result.added;
-        removed += result.removed;
+        entry.added += result.added;
+        entry.removed += result.removed;
         hunks.push({ site, result });
       }
+      added += entry.added;
+      removed += entry.removed;
+      entries.push(entry);
       blocks.push({ diff, hunks });
     }
-    item._diffStat = { added, removed, diff: diffs[0] };
-
-    // Turn-level summary: same counts as the row, keyed by toolCallId so an
-    // echo→completed repaint replaces rather than double-counts. Block-level
-    // old/new text enable chained multi-edit net recompute (first→last).
-    // openDiff uses the first block (matches the row's "open diff →").
-    recordTurnEdit(item);
+    item._diffStat = { added, removed, entries };
+    recordTurnChanges(item);
     const diffPath = diffs[0] && diffs[0].path;
     if (diffPath && item._call && !toolFilePath(item._call)) {
       item._call.rawInput = { ...(item._call.rawInput || {}), path: diffPath };
@@ -19044,12 +19017,12 @@ ${fullText}`
     if (prevStat) prevStat.replaceWith(stat);
     else item.appendChild(stat);
     recomputeGroupDiffTotals(item);
+    if (group && !group.classList.contains("in-progress")) showToolGroupSummary(group);
 
     // On a repaint, REUSE the existing detail node: swapping in a new one would
     // leave wireCommandToggle's click listener bound to the detached node (and
     // double-bind a second), and reusing it preserves whatever expand state the row
     // is already in.
-    let details = existing;
     const fresh = !details;
     if (fresh) {
       const chevron = document.createElement("span");
@@ -19067,7 +19040,9 @@ ${fullText}`
     // the block's oldText/newText and adds positioned sites for whole-file
     // reconstruction in the native editor.
     for (const { diff, hunks } of blocks) {
-      details.appendChild(buildInlineDiffRegion(hunks));
+      const region = buildInlineDiffRegion(hunks);
+      region._diffPath = diff.path;
+      details.appendChild(region);
       // Desk only, and this was the inconsistency the owner asked about from
       // the other side: a remote's click posts `openDiff`, which is host-local,
       // so policy refuses it and NOTHING happens. Unlike the permission card
@@ -19122,14 +19097,12 @@ ${fullText}`
   function recomputeGroupDiffTotals(item) {
     const group = item.closest && item.closest(".tool-group");
     if (!group) return;
-    const t = { added: 0, removed: 0, files: new Set() };
-    let anon = 0;
+    const t = { added: 0, removed: 0 };
     for (const row of group.querySelectorAll(".tool-item")) {
       const s = row._diffStat;
       if (!s || row._call.status !== "completed") continue;
       t.added += s.added;
       t.removed += s.removed;
-      t.files.add(s.diff.path || "__anon" + anon++);
     }
     group._diffTotals = t;
     paintGroupDiffTotals(group);
@@ -19274,7 +19247,13 @@ ${fullText}`
         });
       }
     }
-    if (!diffs.length) return;
+    if (!diffs.length) {
+      if (!c.length && state.toolItemsByToolCallId.get(call.toolCallId)?._diffStat) {
+        state.pendingDiffByToolCallId.delete(call.toolCallId);
+        attachDiffPreviewToToolItem(call.toolCallId, []);
+      }
+      return;
+    }
     state.pendingDiffByToolCallId.set(call.toolCallId, diffs[0]); // permission card / openDiff use the first
     attachDiffPreviewToToolItem(call.toolCallId, diffs);
   }
