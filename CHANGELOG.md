@@ -12,7 +12,7 @@
 - On desktop, press Enter as soon as you can type. Your message waits for the chat to open. If it can’t open, the text goes back in the box. If you switch chats first, the message stays in the original chat as a draft.
 - When you steer a message into a running turn during an approval, question or plan review, the card tells you the agent will read it after you answer.
 - Chats keep message times when you switch away and back. After a restart, you’ll see times we can match to the original messages.
-- New Codex chats use the effort you picked for that model. Codex remembers a model and effort you picked before restarting, even on an unsent continuation. If that model is unavailable, the chat opens on its own model and any waiting message goes back in the box.
+- New Codex chats use the effort you picked for that model. Codex remembers a model you picked before restarting, with its effort. If that model is unavailable, the chat opens on its own model.
 - The changed-files card counts completed edits and deletions and shows each file’s line counts when one edit changes several files. You can still preview a proposed edit.
 - Claude’s models load after you connect, without having to pick Claude first.
 - Command output no longer shows a terminal's colour codes as text.
